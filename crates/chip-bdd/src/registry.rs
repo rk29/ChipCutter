@@ -18,7 +18,7 @@ use crate::{
     template::{
         CompiledTemplate, ParamType, ParamTypeSpec, StepArgs, StepParam, StepTemplateError,
         find_template_overlap_witness, normalize_step_text, normalize_step_text_cow,
-        validate_param_type_spec,
+        validate_param_type_spec, validate_param_type_spec_with_kebab,
     },
     world::BddWorld,
 };
@@ -376,16 +376,27 @@ impl StepRegistry {
     /// Registers a closed-set [`StepParam`] domain enum so templates may reference
     /// `{name:TYPE_NAME}`. Re-registering the same `TYPE_NAME` with identical `VARIANTS` is
     /// idempotent; invalid specs or conflicting variant tables are recorded for
-    /// [`Self::validate_templates`].
+    /// [`Self::validate_templates`]. Enforces strict `kebab-case` variants when
+    /// `E::REQUIRE_KEBAB_CASE` is `true`.
     pub fn register_param<E: StepParam>(&mut self) {
-        let spec = match validate_param_type_spec::<E>() {
+        self.register_param_spec(validate_param_type_spec::<E>());
+    }
+
+    /// Registers a closed-set [`StepParam`] domain enum with opt-in strict `kebab-case`
+    /// (`^[a-z0-9]+(-[a-z0-9]+)*$`) variant enforcement regardless of `E::REQUIRE_KEBAB_CASE`.
+    pub fn register_kebab_param<E: StepParam>(&mut self) {
+        self.register_param_spec(validate_param_type_spec_with_kebab::<E>(true));
+    }
+
+    fn register_param_spec(&mut self, validated: Result<ParamTypeSpec, StepTemplateError>) {
+        let spec = match validated {
             Ok(s) => s,
             Err(err) => {
                 self.registration_errors.push(err.to_string());
                 return;
             }
         };
-        if let Some(existing) = self.param_types.get(spec.type_name) {
+        if let Some(existing) = self.param_types.get_mut(spec.type_name) {
             if existing.variants != spec.variants {
                 self.registration_errors.push(
                     StepTemplateError::ConflictingParamType {
@@ -393,6 +404,8 @@ impl StepRegistry {
                     }
                     .to_string(),
                 );
+            } else {
+                existing.kebab_only |= spec.kebab_only;
             }
             return;
         }
@@ -908,4 +921,59 @@ fn ratio(num: usize, den: usize) -> f64 {
 
 fn round_2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
+}
+
+/// Returns `true` when normalized `Given` step `text` represents a contextual operation-adding
+/// step (e.g., `a 3d-adaptive operation`, `an adaptive-3d operation with a flat-endmill cutter`).
+#[must_use]
+pub fn is_operation_adding_step_text(text: &str) -> bool {
+    let norm = normalize_step_text(text);
+    let lower = norm.to_ascii_lowercase();
+    if !(lower.starts_with("a ") || lower.starts_with("an ")) {
+        return false;
+    }
+    lower
+        .split_whitespace()
+        .any(|tok| tok.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()) == "operation")
+}
+
+/// Mechanical meta-audit verifying no scenario contains two consecutive identical
+/// operation-adding `Given` steps without an intervening distinguishing modifier step.
+///
+/// Prevents implicit-default ambiguity in contextual BDD scenarios (e.g., two back-to-back
+/// `And a 3d-edge-deburring operation` lines without an explicit `And a full-part boundary`
+/// contrasting modifier between them).
+pub fn audit_no_ambiguous_adjacent_contextual_ops(
+    scenarios: &[ScenarioSpec],
+) -> Result<(), Vec<String>> {
+    let mut violations = Vec::new();
+    for sc in scenarios {
+        let mut prev_op_step: Option<String> = None;
+        for (idx, step) in sc.steps.iter().enumerate() {
+            if step.kind != StepKind::Given {
+                prev_op_step = None;
+                continue;
+            }
+            let norm = normalize_step_text(step.text);
+            if is_operation_adding_step_text(&norm) {
+                if prev_op_step.as_deref() == Some(norm.as_str()) {
+                    violations.push(format!(
+                        "{} (Scenario '{}'): consecutive identical operation-adding step `Given {norm}` at steps #{} and #{}; add an explicit contrasting modifier step between them (e.g. `And a full-part boundary` vs. `And a selected-region boundary with half-part-region`)",
+                        sc.file_path,
+                        sc.scenario_name,
+                        idx,
+                        idx + 1,
+                    ));
+                }
+                prev_op_step = Some(norm);
+            } else {
+                prev_op_step = None;
+            }
+        }
+    }
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations)
+    }
 }

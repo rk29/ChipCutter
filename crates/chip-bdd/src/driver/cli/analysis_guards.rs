@@ -117,7 +117,7 @@ impl CliDriver {
         model_bytes: Option<(&str, &[u8])>,
         tool: &Tool,
     ) -> Result<ReachAnalysisResult, StepError> {
-        require_project_model_bytes(project, model_bytes, "analyze_tool_reach")?;
+        require_project_model_bytes(project, model_bytes, None, "analyze_tool_reach")?;
         let mut proj_copy = project.clone();
         proj_copy.ensure_tool_embedded(tool);
         let (_dir, proj_path) =

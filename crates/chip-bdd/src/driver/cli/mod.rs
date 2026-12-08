@@ -13,7 +13,10 @@ mod orientation_workholding;
 mod sim_post_bundle;
 mod workholding;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
 use chip_cam::{
@@ -65,24 +68,43 @@ impl CliDriver {
         self.workspaces.alloc_dir(prefix)
     }
 
-    pub(super) fn write_project_and_optional_model(
+    pub(crate) fn write_project_and_models(
         &mut self,
         prefix: &str,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
     ) -> Result<(PathBuf, PathBuf), StepError> {
         let dir = self.alloc_workspace(prefix)?;
+        if let Some(files) = extra_model_files {
+            for (rel_path, bytes) in files {
+                if !chip_project::is_builtin_asset_uri(rel_path) {
+                    TempWorkspacePool::write_file(&dir, rel_path, bytes)?;
+                }
+            }
+        }
         if let Some((model_name, bytes)) = model_bytes {
             let model_rel = project
                 .primary_part_model()
                 .map_or(model_name, |m| m.path.as_str());
-            TempWorkspacePool::write_file(&dir, model_rel, bytes)?;
+            if !chip_project::is_builtin_asset_uri(model_rel) {
+                TempWorkspacePool::write_file(&dir, model_rel, bytes)?;
+            }
         }
         let proj_path = dir.join("job.chip.toml");
         project
             .save_to_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("save temp CLI project: {e}")))?;
         Ok((dir, proj_path))
+    }
+
+    pub(crate) fn write_project_and_optional_model(
+        &mut self,
+        prefix: &str,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(PathBuf, PathBuf), StepError> {
+        self.write_project_and_models(prefix, project, model_bytes, None)
     }
 }
 
@@ -163,16 +185,23 @@ pub(super) fn require_model_bytes<'a>(
 }
 
 /// Requires raw CAD model bytes whenever `project` references one or more non-built-in 3D models.
-pub(super) fn require_project_model_bytes(
+pub(crate) fn require_project_model_bytes(
     project: &ProjectDocument,
     model_bytes: Option<(&str, &[u8])>,
+    extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
     action: &str,
 ) -> Result<(), StepError> {
     let has_disk_models = project
         .models
         .iter()
         .any(|m| !chip_project::is_builtin_asset_uri(&m.path));
-    if has_disk_models && model_bytes.is_none() {
+    let has_any_bytes = model_bytes.is_some()
+        || extra_model_files.is_some_and(|files| {
+            files
+                .keys()
+                .any(|rel| !chip_project::is_builtin_asset_uri(rel))
+        });
+    if has_disk_models && !has_any_bytes {
         return Err(unsupported(
             DriverKind::Cli,
             format!("{action} (missing model bytes for 3D project)"),

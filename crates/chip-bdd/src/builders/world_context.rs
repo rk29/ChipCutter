@@ -1,0 +1,807 @@
+//! Composable [`WorldCursor`] mutators for contextual BDD `Given`/`And` steps.
+//!
+//! Provides high-level, `GenCtx`-driven building blocks that attach procedural
+//! [`ModelArchetype`]s, add setups with stock presets auto-sized from [`ModelFeatures`],
+//! embed cutters by [`ContextCutterClass`], append operations with [`OpTag`] /
+//! [`OpContextParams`], attach boundary/fixture/fault modifiers to the active slot, and apply
+//! [`ContextSimPlan`] to [`DriverSimSetupRequest`].
+
+#![allow(dead_code)] // Wired into contextual step bindings in p40-m2; exercised by context_tests in p40-m1.
+
+use chip_cad::CadDocument;
+use chip_cam::{
+    BoxAnchor27, FixtureBody, FixtureKind, FixtureZRef, GeometrySelectionItem, HeightReference,
+    HeightSpec, MachiningBoundaryConfig, MachiningBoundaryMode, Operation, OperationKind,
+    PocketStrategyKind, Setup, StockAxis, StockConfig, StrategyParams, ToolContainmentMode,
+    WcsOriginMode, WorkOffsetSlot,
+};
+use chip_math::{DVec2, DVec3, ParamLength};
+use chip_project::{ModelEntry, compute_sha256_hex};
+use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
+use chip_tools::{
+    CutterGeometry, Tool, ToolId, default_starter_tool_library, starter_lollipop_6mm,
+};
+
+use crate::{
+    builders::{
+        geometry::{make_centered_rect_sketch, rect_ccw_polyline},
+        model_archetypes::{build_model_archetype, build_prismatic_block},
+        project::{fixed_box_stock, fixed_cylinder_stock, relative_box_stock_with_sheet},
+        tools::{ball_endmill, custom_flat_endmill_with_preset, flat_endmill},
+    },
+    context::{
+        ContextSimPlan, ModelArchetype, ModelFeatures, OpContextParams, OpTag, SetupTag,
+        SimFaultKind,
+    },
+    driver::DriverSimSetupRequest,
+    gen_ctx::GenCtx,
+    registry::StepError,
+    world::BddWorld,
+};
+
+/// Setup axis / workflow kind used by contextual setup steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextSetupKind {
+    ThreeAxis,
+    Pure2D,
+}
+
+/// Stock geometry preset auto-sized from [`ModelFeatures`] (or `GenCtx` for pure-2D setups).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextStockPreset {
+    RectangularBox,
+    ExtendedRectangularBox,
+    Cylindrical,
+    DeepRectangularBox,
+}
+
+/// Semantic cutter equivalence class resolved or embedded onto the active project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextCutterClass {
+    FlatEndmill,
+    BallEndmill,
+    ChamferMill,
+    Lollipop,
+    LargerFlatEndmill,
+    SmallerFlatEndmill,
+    ShortStickoutEndmill,
+    ShortFluteEndmill,
+}
+
+/// Boundary modifier applied to the active operation in [`WorldCursor`].
+#[derive(Debug, Clone)]
+pub struct ContextBoundarySpec {
+    pub mode: MachiningBoundaryMode,
+    pub containment: ToolContainmentMode,
+    pub offset_mm: f64,
+    pub silhouette_fill_holes: bool,
+    /// Optional signed per-side offsets `[x_neg, x_pos, y_neg, y_pos]` for `ModelBoundingBox`.
+    pub per_side_offsets_mm: Option<[f64; 4]>,
+    /// Optional rectangular selection region `(center_xy, size_xy)` attached as a setup sketch.
+    pub selected_rect_xy: Option<(DVec2, DVec2)>,
+}
+
+impl Default for ContextBoundarySpec {
+    fn default() -> Self {
+        Self {
+            mode: MachiningBoundaryMode::StockBox,
+            containment: ToolContainmentMode::ToolCenterOnBoundary,
+            offset_mm: 0.0,
+            silhouette_fill_holes: true,
+            per_side_offsets_mm: None,
+            selected_rect_xy: None,
+        }
+    }
+}
+
+/// Fixture preset attached to the active setup in [`WorldCursor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextFixtureSpec {
+    WorkholdingClampOverlappingCut,
+    SpoilboardWithAllowedOvercut,
+}
+
+/// Fault modifier applied to the active operation for simulation hazard scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextFaultSpec {
+    RapidBelowStockTop,
+    OverTolerancePartGouge,
+    ShortStickoutDeepPocket,
+    ExceedingFluteDepth,
+}
+
+// ── 1. Model Attachment ──────────────────────────────────────────────────────────────────────────
+
+/// Implicitly resets the contextual project, procedurally generates `archetype` from `world.rng`,
+/// attaches its `ModelEntry`, `CadDocument`, and raw bytes to `world`, and updates `world.cursor`.
+pub fn attach_model_archetype(
+    world: &mut BddWorld,
+    archetype: ModelArchetype,
+) -> Result<ModelFeatures, StepError> {
+    world.reset_contextual_project();
+    let generated = build_model_archetype(&mut world.rng, archetype)?;
+    let model_id = format!("model_{}", archetype.as_kebab_str().replace('-', "_"));
+    let sha = compute_sha256_hex(&generated.bytes);
+    let file_name = generated.features.file_name.clone();
+
+    let project = world.ensure_contextual_project();
+    project
+        .models
+        .push(ModelEntry::new(&model_id, &file_name, &sha));
+
+    world.set_primary_model_bytes(&file_name, generated.bytes);
+    world.cad_doc = Some(generated.doc);
+    world.cursor.active_model_id = Some(model_id);
+    world.cursor.model_features = Some(generated.features.clone());
+
+    // Populate archetype-specific declarative simulation probe rays when applicable.
+    if let (Some(arm), Some(_deck_z)) = (generated.features.l_arm_mm, generated.features.deck_z_mm)
+    {
+        let boss_c = 0.5 * arm;
+        let far = 1.6 * arm;
+        world.cursor.sim_plan.probe_rays = [
+            (boss_c, boss_c),
+            (far, boss_c),
+            (boss_c, far),
+            (5.0, 5.0),
+            (far, far),
+        ]
+        .into_iter()
+        .map(|(x, y)| (DVec3::new(x, y, -100.0), DVec3::Z))
+        .collect();
+    }
+
+    Ok(generated.features)
+}
+
+/// Registers an additional disk-backed CAD or fixture model file into `world.project.models` and
+/// `world.model_files` so multi-model `CliDriver` workspaces materialize every referenced file.
+pub fn attach_secondary_model_bytes(
+    world: &mut BddWorld,
+    model_id: &str,
+    rel_path: &str,
+    bytes: Vec<u8>,
+    is_fixture: bool,
+) -> Result<(), StepError> {
+    let sha = compute_sha256_hex(&bytes);
+    let project = world.ensure_contextual_project();
+    let entry = if is_fixture {
+        ModelEntry::new_fixture(model_id, rel_path, &sha)
+    } else {
+        ModelEntry::new(model_id, rel_path, &sha)
+    };
+    project.models.push(entry);
+    world.register_model_bytes(rel_path, bytes);
+    Ok(())
+}
+
+// ── 2. Setup & Stock Builders ────────────────────────────────────────────────────────────────────
+
+/// Appends a new setup auto-sized from `world.cursor.model_features` (implicitly initializing the
+/// project and, for 3-axis setups without a model, a `PrismaticBlock` CAD solid) and advances
+/// `world.cursor.active_setup_idx` and `world.active_setup_idx`.
+pub fn add_contextual_setup(
+    world: &mut BddWorld,
+    kind: ContextSetupKind,
+    stock_preset: ContextStockPreset,
+    tag: Option<SetupTag>,
+) -> Result<usize, StepError> {
+    if world.project.is_none() {
+        world.reset_contextual_project();
+    }
+
+    // Ensure a matching CadDocument exists for the requested setup kind.
+    if kind == ContextSetupKind::ThreeAxis && world.cad_doc.is_none() {
+        let deep = stock_preset == ContextStockPreset::DeepRectangularBox;
+        let generated = build_prismatic_block(&mut world.rng, deep)?;
+        let sha = compute_sha256_hex(&generated.bytes);
+        let file_name = generated.features.file_name.clone();
+        let project = world.ensure_contextual_project();
+        project
+            .models
+            .push(ModelEntry::new("model_prismatic_block", &file_name, &sha));
+        world.set_primary_model_bytes(&file_name, generated.bytes);
+        world.cad_doc = Some(generated.doc);
+        world.cursor.active_model_id = Some("model_prismatic_block".to_string());
+        world.cursor.model_features = Some(generated.features);
+    } else if kind == ContextSetupKind::Pure2D && world.cad_doc.is_none() {
+        world.cad_doc = Some(CadDocument::empty());
+    }
+
+    let features = world.cursor.model_features.clone();
+    let setup_num = world.project.as_ref().map_or(1, |p| p.setups.len() + 1);
+    let setup_id = format!("setup_{setup_num}");
+    let setup_name = format!("Setup {setup_num}");
+    let mut setup = Setup::new(&setup_id, &setup_name, WorkOffsetSlot::G54);
+
+    let (stock, wcs_origin) = build_stock_and_wcs(world, kind, stock_preset, features.as_ref());
+    setup.stock = stock;
+    setup.wcs.origin = wcs_origin;
+
+    let setup_idx = {
+        let project = world.ensure_contextual_project();
+        project.setups.push(setup);
+        project.setups.len().saturating_sub(1)
+    };
+
+    world.set_active_setup(setup_idx);
+    if let Some(t) = tag {
+        world.cursor.tag_setup(t, setup_idx);
+    } else if setup_idx == 0 {
+        world.cursor.tag_setup(SetupTag::Primary, setup_idx);
+    }
+
+    Ok(setup_idx)
+}
+
+fn build_stock_and_wcs(
+    world: &mut BddWorld,
+    kind: ContextSetupKind,
+    stock_preset: ContextStockPreset,
+    features: Option<&ModelFeatures>,
+) -> (StockConfig, WcsOriginMode) {
+    if kind == ContextSetupKind::Pure2D {
+        let stock_w = world.rng.f64_step("ctx_2d_stock_w_mm", 60.0, 72.0, 4.0);
+        let stock_h = world.rng.f64_step("ctx_2d_stock_h_mm", 50.0, 62.0, 4.0);
+        let stock_z = match stock_preset {
+            ContextStockPreset::DeepRectangularBox => 24.0,
+            _ => 12.0,
+        };
+        return (
+            fixed_box_stock(stock_w, stock_h, stock_z, 0.0),
+            WcsOriginMode::StockBoxPoint {
+                anchor: BoxAnchor27::TOP_FRONT_LEFT,
+            },
+        );
+    }
+
+    let part_z = features.map_or(16.0, |f| f.size_mm.z.max(4.0));
+    match stock_preset {
+        ContextStockPreset::RectangularBox => {
+            let margin_xy = 4.0;
+            let top_extra = 1.0;
+            (
+                relative_box_stock_with_sheet(margin_xy, top_extra, 0.0, part_z + top_extra),
+                WcsOriginMode::StockBoxPoint {
+                    anchor: BoxAnchor27::TOP_CENTER,
+                },
+            )
+        }
+        ContextStockPreset::ExtendedRectangularBox => (
+            StockConfig::RelativeBox {
+                symmetric_xy: false,
+                side_pos_x: ParamLength::from_mm(18.0),
+                side_neg_x: ParamLength::from_mm(18.0),
+                side_pos_y: ParamLength::from_mm(6.0),
+                side_neg_y: ParamLength::from_mm(6.0),
+                top_offset_z: ParamLength::from_mm(1.5),
+                bottom_offset_z: ParamLength::from_mm(0.0),
+                sheet_thickness_z: ParamLength::from_mm(part_z + 1.5),
+                round_increment_mm: None,
+            },
+            WcsOriginMode::ModelBoxPoint {
+                anchor: BoxAnchor27::TOP_CENTER,
+            },
+        ),
+        ContextStockPreset::Cylindrical => {
+            let part_r = features.and_then(|f| f.outer_radius_mm).unwrap_or_else(|| {
+                features.map_or(16.0, |f| f.half_size_xy().x.hypot(f.half_size_xy().y))
+            });
+            let cyl_margin = world.rng.f64_step("ctx_cyl_margin_mm", 5.0, 7.0, 1.0);
+            let cyl_r = part_r + cyl_margin;
+            (
+                fixed_cylinder_stock(StockAxis::Z, 2.0 * cyl_r, part_z + 1.0, 0.5),
+                WcsOriginMode::StockBoxPoint {
+                    anchor: BoxAnchor27::TOP_CENTER,
+                },
+            )
+        }
+        ContextStockPreset::DeepRectangularBox => {
+            let top_extra = 2.0;
+            let deep_z = part_z.max(22.0) + top_extra;
+            (
+                relative_box_stock_with_sheet(2.0, top_extra, 0.0, deep_z),
+                WcsOriginMode::StockBoxPoint {
+                    anchor: BoxAnchor27::TOP_CENTER,
+                },
+            )
+        }
+    }
+}
+
+// ── 3. Tool Resolution & Embedding ───────────────────────────────────────────────────────────────
+
+/// Resolves or creates a cutter for `cutter_class`, embeds it into `world.project`, updates
+/// `world.cursor.active_tool_id`, and returns its [`ToolId`].
+pub fn resolve_or_embed_cutter(
+    world: &mut BddWorld,
+    cutter_class: ContextCutterClass,
+) -> Result<ToolId, StepError> {
+    let tool = build_cutter_for_class(&mut world.rng, cutter_class)?;
+    let tool_id = tool.id.clone();
+    let project = world.ensure_contextual_project();
+    project.ensure_tool_embedded(&tool);
+    world.cursor.active_tool_id = Some(tool_id.0.clone());
+    Ok(tool_id)
+}
+
+fn build_cutter_for_class(
+    rng: &mut GenCtx,
+    cutter_class: ContextCutterClass,
+) -> Result<Tool, StepError> {
+    match cutter_class {
+        ContextCutterClass::FlatEndmill => Ok(flat_endmill("ctx_flat_6", 1, 6.0)
+            .flute_length(22.0)
+            .stickout(30.0)
+            .build()),
+        ContextCutterClass::BallEndmill => {
+            Ok(ball_endmill("ctx_ball_6", 2, 6.0).stickout(32.0).build())
+        }
+        ContextCutterClass::ChamferMill => default_starter_tool_library()
+            .tools
+            .into_iter()
+            .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
+            .ok_or_else(|| StepError::Execution("missing starter ChamferMill".to_string())),
+        ContextCutterClass::Lollipop => Ok(starter_lollipop_6mm()),
+        ContextCutterClass::LargerFlatEndmill => Ok(flat_endmill("ctx_flat_10", 10, 10.0)
+            .flute_length(22.0)
+            .stickout(30.0)
+            .build()),
+        ContextCutterClass::SmallerFlatEndmill => Ok(flat_endmill("ctx_flat_3", 3, 3.0)
+            .flute_length(14.0)
+            .stickout(20.0)
+            .build()),
+        ContextCutterClass::ShortStickoutEndmill => {
+            let stickout = rng.f64_step("ctx_short_stickout_mm", 7.0, 10.0, 1.0);
+            Ok(custom_flat_endmill_with_preset(
+                "ctx_short_stickout",
+                91,
+                6.0,
+                stickout.min(7.0),
+                stickout,
+            ))
+        }
+        ContextCutterClass::ShortFluteEndmill => {
+            let flute_len = rng.f64_step("ctx_short_flute_mm", 4.0, 6.0, 0.5);
+            Ok(custom_flat_endmill_with_preset(
+                "ctx_short_flute",
+                92,
+                6.0,
+                flute_len,
+                30.0,
+            ))
+        }
+    }
+}
+
+// ── 4. Operation & Cursor Accessors ──────────────────────────────────────────────────────────────
+
+/// Returns a mutable reference to the active [`Setup`] pointed to by `world.cursor`.
+pub fn active_setup_mut(world: &mut BddWorld) -> Result<&mut Setup, StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup_count = project.setups.len();
+    project.setups.get_mut(setup_idx).ok_or_else(|| {
+        StepError::MissingState(format!(
+            "active setup index {setup_idx} out of bounds (setups.len()={setup_count})"
+        ))
+    })
+}
+
+/// Returns a mutable reference to the active [`Operation`] pointed to by `world.cursor`.
+pub fn active_op_mut(world: &mut BddWorld) -> Result<&mut Operation, StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup = project.setups.get_mut(setup_idx).ok_or_else(|| {
+        StepError::MissingState(format!("active setup index {setup_idx} out of bounds"))
+    })?;
+    setup.operations.get_mut(op_idx).ok_or_else(|| {
+        StepError::MissingState(format!(
+            "active operation index {op_idx} out of bounds in setup {setup_idx}"
+        ))
+    })
+}
+
+/// Appends a new operation of `kind` to the active setup, assigns `cutter` (defaulting to a
+/// sensible cutter for `kind` if `None`), records its tool radius in [`OpContextParams`],
+/// updates `world.cursor.active_op_idx`, and optionally tags it with `tag`.
+pub fn append_contextual_operation(
+    world: &mut BddWorld,
+    kind: OperationKind,
+    name: &str,
+    cutter: Option<ContextCutterClass>,
+    tag: Option<OpTag>,
+) -> Result<(usize, usize), StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let default_cutter = match kind {
+        OperationKind::Parallel3D | OperationKind::Scallop3D => ContextCutterClass::BallEndmill,
+        OperationKind::Deburr3D => ContextCutterClass::ChamferMill,
+        OperationKind::Undercut3D => ContextCutterClass::Lollipop,
+        _ => ContextCutterClass::FlatEndmill,
+    };
+    let tool_id = resolve_or_embed_cutter(world, cutter.unwrap_or(default_cutter))?;
+
+    let (tool_radius_mm, preset_id) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let tool = project.tool(&tool_id).ok_or_else(|| {
+            StepError::MissingState(format!("embedded tool '{}' not found", tool_id.0))
+        })?;
+        (
+            0.5 * tool.geometry.cutting_diameter_mm(),
+            tool.presets.first().map(|p| p.id.clone()),
+        )
+    };
+
+    let op_idx = {
+        let setup = active_setup_mut(world)?;
+        let next_idx = setup.operations.len();
+        let op_id = format!("op_{}_{}", setup_idx + 1, next_idx + 1);
+        let mut op = Operation::new(&op_id, name, kind);
+        op.tool_id = Some(tool_id);
+        op.preset_id = preset_id;
+        setup.operations.push(op);
+        next_idx
+    };
+
+    let coords = (setup_idx, op_idx);
+    world.cursor.active_op_idx = Some(op_idx);
+    if let Some(t) = tag {
+        world.cursor.tag_op(t, setup_idx, op_idx);
+    }
+    world.cursor.set_op_params(
+        coords,
+        OpContextParams {
+            tool_radius_mm: Some(tool_radius_mm),
+            ..OpContextParams::default()
+        },
+    );
+    Ok(coords)
+}
+
+// ── 5. Operation & Setup Modifiers ───────────────────────────────────────────────────────────────
+
+/// Applies a [`ContextBoundarySpec`] to the active operation in `world.cursor`, optionally
+/// creating a centered rectangular boundary sketch and tagging the operation with `tag`.
+pub fn apply_boundary_to_active_op(
+    world: &mut BddWorld,
+    spec: ContextBoundarySpec,
+    tag: Option<OpTag>,
+) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let setup_id = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+
+    let mut attached_sketch_id: Option<String> = None;
+    if let Some((center, size)) = spec.selected_rect_xy {
+        let sketch_id = format!("sk_bnd_{}_{}", setup_idx + 1, op_idx + 1);
+        let sk = make_centered_rect_sketch(
+            &sketch_id,
+            "Contextual Boundary Sketch",
+            &setup_id,
+            center.x,
+            center.y,
+            size.x,
+            size.y,
+        );
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.sketches.push(sk);
+        world.cursor.active_sketch_idx = Some(project.sketches.len().saturating_sub(1));
+        attached_sketch_id = Some(sketch_id);
+    }
+
+    let mut cfg = MachiningBoundaryConfig::new(spec.mode, spec.containment, spec.offset_mm);
+    cfg.silhouette_fill_holes = spec.silhouette_fill_holes;
+    if let Some([xn, xp, yn, yp]) = spec.per_side_offsets_mm {
+        cfg.model_bounds_offset_x_neg = ParamLength::from_mm(xn);
+        cfg.model_bounds_offset_x_pos = ParamLength::from_mm(xp);
+        cfg.model_bounds_offset_y_neg = ParamLength::from_mm(yn);
+        cfg.model_bounds_offset_y_pos = ParamLength::from_mm(yp);
+    }
+
+    {
+        let op = active_op_mut(world)?;
+        if let Some(ref sk_id) = attached_sketch_id {
+            op.selections.push(GeometrySelectionItem::SketchLayerAll {
+                sketch_id: sk_id.clone(),
+                sub_layer: None,
+                reverse: false,
+                side_flip: false,
+            });
+        }
+        match op.strategy_mut() {
+            StrategyParams::Adaptive3D(p) => p.boundary = cfg,
+            StrategyParams::Parallel3D(p) => p.boundary = cfg,
+            StrategyParams::Scallop3D(p) => p.boundary = cfg,
+            StrategyParams::Facing(p) => p.boundary = cfg,
+            StrategyParams::Undercut3D(p) => p.boundary = cfg,
+            StrategyParams::Deburr3D(p) => p.boundary = cfg,
+            other => {
+                return Err(StepError::Execution(format!(
+                    "operation strategy `{other:?}` does not accept a 3D MachiningBoundaryConfig"
+                )));
+            }
+        }
+    }
+
+    if let Some(t) = tag {
+        world.cursor.tag_op(t, setup_idx, op_idx);
+    }
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.boundary_offset_mm = Some(spec.offset_mm);
+    params.per_side_offsets_mm = spec.per_side_offsets_mm;
+    if let Some((center, size)) = spec.selected_rect_xy {
+        params.region_center_xy_mm = Some(center);
+        params.region_size_xy_mm = Some(size);
+    }
+    Ok(())
+}
+
+/// Attaches a [`ContextFixtureSpec`] to the active setup and records any associated simulation
+/// plan parameters in `world.cursor.sim_plan`.
+pub fn add_fixture_to_active_setup(
+    world: &mut BddWorld,
+    spec: ContextFixtureSpec,
+) -> Result<usize, StepError> {
+    let _setup_idx = world.cursor.require_setup_idx()?;
+    let fixture = match spec {
+        ContextFixtureSpec::WorkholdingClampOverlappingCut => {
+            let mut clamp = FixtureBody::default_toe_clamp(
+                "ctx_clamp_overlap",
+                "Overlapping Toe Clamp",
+                DVec2::ZERO,
+                0.0,
+            );
+            if let FixtureKind::ToeClamp {
+                z_reference,
+                strap_height,
+                stud_height_above_strap,
+                ..
+            } = &mut clamp.kind
+            {
+                *z_reference = FixtureZRef::StockTop;
+                *strap_height = ParamLength::from_mm(8.0);
+                *stud_height_above_strap = ParamLength::from_mm(10.0);
+            }
+            clamp
+        }
+        ContextFixtureSpec::SpoilboardWithAllowedOvercut => {
+            let allowed = world
+                .rng
+                .f64_step("ctx_spoilboard_allowed_overcut_mm", 0.8, 1.8, 0.2);
+            let shallow_frac = world
+                .rng
+                .f64_range("ctx_spoilboard_shallow_frac", 0.25, 0.65);
+            let shallow = (allowed * shallow_frac).max(0.15);
+            world.cursor.sim_plan.spoilboard_allowed_overcut_mm = Some(allowed);
+            world.cursor.sim_plan.spoilboard_shallow_overcut_mm = Some(shallow);
+            let mut spoil = FixtureBody::default_spoilboard("ctx_spoilboard", "MDF Spoilboard");
+            spoil.allowed_overcut = ParamLength::from_mm(allowed);
+            spoil
+        }
+    };
+
+    let setup = active_setup_mut(world)?;
+    if spec == ContextFixtureSpec::WorkholdingClampOverlappingCut {
+        setup.auto_avoid_fixtures_on_rapids = false;
+    }
+    setup.fixtures.push(fixture);
+    let idx = setup.fixtures.len().saturating_sub(1);
+    world.cursor.active_fixture_idx = Some(idx);
+    Ok(idx)
+}
+
+/// Applies a [`ContextFaultSpec`] to the active operation, configuring physically valid heights,
+/// sketches, and tool geometry so stock simulation deterministically catches the target hazard.
+pub fn apply_fault_to_active_op(
+    world: &mut BddWorld,
+    spec: ContextFaultSpec,
+) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let setup_id = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+
+    match spec {
+        ContextFaultSpec::RapidBelowStockTop => {
+            let crash_depth = world
+                .rng
+                .f64_step("ctx_rapid_crash_depth_mm", 1.5, 3.0, 0.5);
+            let sk_id = format!("sk_fault_rapid_{}_{}", setup_idx + 1, op_idx + 1);
+            let mut sk = SketchLayer::new(&sk_id, "Two Disjoint Pockets", &setup_id);
+            sk.anchor = SketchAnchor::SetupXy {
+                setup_id,
+                plane_ref: SketchPlaneRef::StockTop,
+                z_offset: ParamLength::from_mm(0.0),
+            };
+            sk.entities.push(SketchEntityEntry {
+                id: "e_left".to_string(),
+                name: "Left Pocket".to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::new_polyline(rect_ccw_polyline(-22.0, -8.0, -10.0, 8.0)),
+            });
+            sk.entities.push(SketchEntityEntry {
+                id: "e_right".to_string(),
+                name: "Right Pocket".to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::new_polyline(rect_ccw_polyline(10.0, -8.0, 22.0, 8.0)),
+            });
+            sk.rebuild_regions(None);
+            let selections: Vec<GeometrySelectionItem> = sk
+                .regions
+                .iter()
+                .map(|r| GeometrySelectionItem::SketchRegion {
+                    sketch_id: sk_id.clone(),
+                    region_id: r.id.clone(),
+                })
+                .collect();
+            let project = world
+                .project
+                .as_mut()
+                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            project.sketches.push(sk);
+
+            let op = active_op_mut(world)?;
+            op.kind = OperationKind::Pocket2D;
+            op.selections = selections;
+            op.heights.clearance = HeightSpec::new(HeightReference::StockTop, -crash_depth);
+            op.heights.retract = HeightSpec::new(HeightReference::StockTop, -crash_depth);
+            op.heights.feed = HeightSpec::new(HeightReference::StockTop, -(crash_depth + 0.4));
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, -(crash_depth + 0.5));
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -(crash_depth + 1.5));
+            op.passes.multiple_depths = false;
+            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                p.strategy = PocketStrategyKind::ContourParallel;
+            }
+            let params = world.cursor.op_params_mut((setup_idx, op_idx));
+            params.fault_kind = Some(SimFaultKind::RapidBelowStockTop);
+            params.fault_depth_mm = Some(crash_depth);
+        }
+        ContextFaultSpec::OverTolerancePartGouge => {
+            let gouge_depth = world.rng.f64_step("ctx_gouge_excess_mm", 0.6, 2.0, 0.2);
+            let op = active_op_mut(world)?;
+            op.kind = OperationKind::Facing;
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -gouge_depth);
+            op.passes.multiple_depths = false;
+            op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+            let params = world.cursor.op_params_mut((setup_idx, op_idx));
+            params.fault_kind = Some(SimFaultKind::OverTolerancePartGouge);
+            params.fault_depth_mm = Some(gouge_depth);
+        }
+        ContextFaultSpec::ShortStickoutDeepPocket => {
+            let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::ShortStickoutEndmill)?;
+            let stickout = world
+                .project
+                .as_ref()
+                .and_then(|p| p.tool(&tool_id))
+                .map_or(8.0, |t| t.stickout_length_mm);
+            let cut_depth = stickout + world.rng.f64_step("ctx_holder_extra_mm", 4.0, 7.0, 1.0);
+            let half_w = world
+                .rng
+                .f64_step("ctx_holder_pkt_half_w_mm", 7.0, 10.0, 1.0);
+            let sk_id = format!("sk_fault_holder_{}_{}", setup_idx + 1, op_idx + 1);
+            let mut sk = SketchLayer::new(&sk_id, "Deep Narrow Pocket", &setup_id);
+            sk.anchor = SketchAnchor::SetupXy {
+                setup_id,
+                plane_ref: SketchPlaneRef::StockTop,
+                z_offset: ParamLength::from_mm(0.0),
+            };
+            sk.entities.push(SketchEntityEntry {
+                id: "e_deep".to_string(),
+                name: "Deep Pocket".to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::new_polyline(rect_ccw_polyline(
+                    -half_w, -half_w, half_w, half_w,
+                )),
+            });
+            sk.rebuild_regions(None);
+            let reg_id = sk
+                .regions
+                .first()
+                .ok_or_else(|| {
+                    StepError::Execution("deep pocket sketch has no region".to_string())
+                })?
+                .id
+                .clone();
+            let project = world
+                .project
+                .as_mut()
+                .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+            project.sketches.push(sk);
+
+            let op = active_op_mut(world)?;
+            op.kind = OperationKind::Pocket2D;
+            op.tool_id = Some(tool_id);
+            op.selections = vec![GeometrySelectionItem::SketchRegion {
+                sketch_id: sk_id,
+                region_id: reg_id,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(3.0);
+            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                p.strategy = PocketStrategyKind::ContourParallel;
+            }
+            let params = world.cursor.op_params_mut((setup_idx, op_idx));
+            params.fault_kind = Some(SimFaultKind::ShortStickoutHolderCollision);
+            params.fault_depth_mm = Some(cut_depth);
+        }
+        ContextFaultSpec::ExceedingFluteDepth => {
+            let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::ShortFluteEndmill)?;
+            let flute_len = world
+                .project
+                .as_ref()
+                .and_then(|p| p.tool(&tool_id))
+                .map_or(5.0, |t| t.geometry.flute_length_mm());
+            let excess = world.rng.f64_step("ctx_flute_excess_mm", 2.0, 4.0, 0.5);
+            let cut_depth = flute_len + excess;
+
+            let op = active_op_mut(world)?;
+            op.kind = OperationKind::Facing;
+            op.tool_id = Some(tool_id);
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
+            op.passes.multiple_depths = false;
+            let params = world.cursor.op_params_mut((setup_idx, op_idx));
+            params.fault_kind = Some(SimFaultKind::ExceedingFluteDepth);
+            params.fault_depth_mm = Some(cut_depth);
+        }
+    }
+
+    world.cursor.tag_op(OpTag::FaultOp, setup_idx, op_idx);
+    Ok(())
+}
+
+// ── 6. Declarative ContextSimPlan Application ────────────────────────────────────────────────────
+
+/// Applies declarative overrides from `plan` onto a [`DriverSimSetupRequest`].
+pub fn apply_sim_plan_to_request(plan: &ContextSimPlan, req: &mut DriverSimSetupRequest<'_>) {
+    if !plan.probe_rays.is_empty() {
+        req.probe_rays.extend(plan.probe_rays.iter().copied());
+    }
+    if let Some(tol) = plan.gouge_tolerance_override_mm {
+        req.verify_config.gouge_tol_mm = tol;
+        req.tolerance_mm = Some(tol);
+    }
+    if plan.verify_tabs {
+        req.verify_tabs = true;
+    }
+    if plan.smooth_preview {
+        req.smooth_preview = true;
+    }
+    if plan.surface_finish {
+        req.surface_finish = true;
+    }
+    if plan.initial_stock_from_part {
+        req.initial_stock_from_part = true;
+    }
+    if let Some(engine) = plan.preferred_engine {
+        req.engine = engine;
+    }
+    if let Some(resolution) = plan.preferred_resolution {
+        req.resolution = resolution;
+    }
+}

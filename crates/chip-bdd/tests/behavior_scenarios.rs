@@ -176,3 +176,14 @@ fn no_runner_mechanic_tags_in_feature_files() {
         );
     }
 }
+
+#[test]
+fn no_ambiguous_adjacent_contextual_ops() {
+    if let Err(violations) = chip_bdd::audit_no_ambiguous_adjacent_contextual_ops(ALL_SCENARIOS) {
+        panic!(
+            "Ambiguous adjacent contextual operation steps detected ({}):\n  - {}",
+            violations.len(),
+            violations.join("\n  - ")
+        );
+    }
+}

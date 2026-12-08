@@ -84,12 +84,14 @@ pub fn generate_project_for_world(
         .primary_model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
     let outcome = world.driver.generate_project(DriverGenerateRequest {
         project,
         cad_doc,
         cad_revision: world.cad_revision,
         cache: &mut world.toolpath_cache,
         model_bytes: model_ref,
+        extra_model_files,
         setup_filter,
         op_filter,
     })?;
@@ -113,6 +115,7 @@ pub fn generate_for_project(
         cad_revision,
         cache,
         model_bytes,
+        extra_model_files: None,
         setup_filter: None,
         op_filter: None,
     })?;
@@ -157,6 +160,7 @@ where
         engine,
         verify_config,
     );
+    req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
     configure(&mut req);
     let sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();

@@ -834,6 +834,7 @@ fn when_simulate_encroaching_parallels_pass(world: &mut BddWorld) -> Result<(), 
         cad_revision: world.cad_revision,
         cache: &mut scratch_cache,
         model_bytes: model_ref,
+        extra_model_files: None,
         setup_filter: Some(&setup_id),
         op_filter: None,
     })?;

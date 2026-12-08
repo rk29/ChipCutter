@@ -110,6 +110,7 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
         SimEngineKind::Heightmap,
         verify_config,
     );
+    req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
     req.verify_tabs = world.holding_tabs.is_some();
     req.smooth_preview = true;
     if let Some(f3d) = &world.finishing_3d {

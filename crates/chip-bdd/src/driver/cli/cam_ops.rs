@@ -90,11 +90,17 @@ impl CliDriver {
         &mut self,
         req: DriverGenerateRequest<'_>,
     ) -> Result<DriverGenerateOutcome, StepError> {
-        require_project_model_bytes(req.project, req.model_bytes, "generate_project")?;
-        let (dir, proj_path) = self.write_project_and_optional_model(
+        require_project_model_bytes(
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
+            "generate_project",
+        )?;
+        let (dir, proj_path) = self.write_project_and_models(
             "bdd_cli_generate",
             req.project,
             req.model_bytes,
+            req.extra_model_files,
         )?;
         let cl_path = dir.join("generated_cl.json");
         let proj_arg = proj_path.to_string_lossy();
@@ -251,7 +257,7 @@ impl CliDriver {
         _cad_doc: &CadDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<ResolvedSetup, StepError> {
-        require_project_model_bytes(project, model_bytes, "resolve_setup")?;
+        require_project_model_bytes(project, model_bytes, None, "resolve_setup")?;
         let (_dir, proj_path) =
             self.write_project_and_optional_model("bdd_cli_setup_inspect", project, model_bytes)?;
         let setup_id = setup_id_at(project, setup_idx)?;

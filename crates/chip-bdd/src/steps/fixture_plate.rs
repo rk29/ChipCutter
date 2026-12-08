@@ -196,6 +196,7 @@ fn post_setup0(
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: mb,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: profile,
             program_stem: stem,
         })?

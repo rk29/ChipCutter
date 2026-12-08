@@ -13,7 +13,7 @@ pub mod in_process;
 pub(crate) mod mcp_shared;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fmt, fs,
     path::{Path, PathBuf},
     str::FromStr,
@@ -387,6 +387,9 @@ pub struct DriverSimSetupRequest<'a> {
     pub cad_revision: u64,
     pub cache: &'a ToolpathCache,
     pub model_bytes: Option<(&'a str, &'a [u8])>,
+    /// Optional multi-model map (`rel_path -> raw bytes`) materialized alongside `model_bytes`
+    /// by disk-backed drivers (`CliDriver`).
+    pub extra_model_files: Option<&'a BTreeMap<String, Vec<u8>>>,
     pub resolution: SimResolution,
     pub engine: SimEngineKind,
     pub verify_config: SimVerificationConfig,
@@ -430,6 +433,7 @@ impl<'a> DriverSimSetupRequest<'a> {
             cad_revision,
             cache,
             model_bytes,
+            extra_model_files: None,
             resolution,
             engine,
             verify_config,
@@ -452,6 +456,9 @@ pub struct DriverGenerateRequest<'a> {
     pub cad_revision: u64,
     pub cache: &'a mut ToolpathCache,
     pub model_bytes: Option<(&'a str, &'a [u8])>,
+    /// Optional multi-model map (`rel_path -> raw bytes`) materialized alongside `model_bytes`
+    /// by disk-backed drivers (`CliDriver`).
+    pub extra_model_files: Option<&'a BTreeMap<String, Vec<u8>>>,
     pub setup_filter: Option<&'a str>,
     pub op_filter: Option<&'a str>,
 }
@@ -599,6 +606,9 @@ pub struct DriverPostRequest<'a> {
     pub cad_revision: u64,
     pub cache: &'a ToolpathCache,
     pub model_bytes: Option<(&'a str, &'a [u8])>,
+    /// Optional multi-model map (`rel_path -> raw bytes`) materialized alongside `model_bytes`
+    /// by disk-backed drivers (`CliDriver`).
+    pub extra_model_files: Option<&'a BTreeMap<String, Vec<u8>>>,
     pub post_profile: &'a PostProfile,
     pub program_stem: &'a str,
 }

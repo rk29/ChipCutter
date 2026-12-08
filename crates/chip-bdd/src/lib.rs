@@ -8,6 +8,7 @@
 
 pub(crate) mod builders;
 pub mod catalog;
+pub mod context;
 pub(crate) mod driver;
 #[path = "gen.rs"]
 pub(crate) mod gen_ctx;
@@ -17,6 +18,8 @@ pub(crate) mod template;
 pub(crate) mod workflows;
 pub(crate) mod world;
 
+#[cfg(test)]
+mod context_tests;
 #[cfg(test)]
 mod param_negative_tests;
 #[cfg(test)]
@@ -31,10 +34,13 @@ use std::{fmt::Write as _, time::Instant};
 use driver::DriverKind;
 pub use driver::{DriverSelection, configured_driver_selection};
 use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
-use registry::{ExecutionMode, StepError, StepKind, StepRegistry, StepSpec};
-pub use registry::{ScenarioSpec, StepReuseStats, StepUsageEntry};
+use registry::{ExecutionMode, StepKind, StepRegistry, StepSpec};
+pub use registry::{
+    ScenarioSpec, StepError, StepReuseStats, StepUsageEntry,
+    audit_no_ambiguous_adjacent_contextual_ops, is_operation_adding_step_text,
+};
 pub use steps::build_default_registry;
-pub use template::{ParamTypeSpec, StepArgs, StepParam, StepTemplateError};
+pub use template::{ParamTypeSpec, StepArgs, StepParam, StepTemplateError, is_valid_kebab_case};
 use world::BddWorld;
 
 /// Outcome of running a [`ScenarioSpec`] under its resolved [`ExecutionMode`] and [`DriverKind`].

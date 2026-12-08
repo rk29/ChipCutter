@@ -3,5 +3,7 @@
 
 pub mod geometry;
 pub mod gui_harness;
+pub mod model_archetypes;
 pub mod project;
 pub mod tools;
+pub mod world_context;

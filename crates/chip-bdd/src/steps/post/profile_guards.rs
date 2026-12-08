@@ -431,6 +431,7 @@ fn when_attempt_post_empty_setup(world: &mut BddWorld) -> Result<(), StepError> 
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: model_ref,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: &good_profile,
             program_stem: "empty_job",
         })?
@@ -467,6 +468,7 @@ fn when_attempt_post_with_unsafe_control_chars(world: &mut BddWorld) -> Result<(
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: model_ref,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: bad_profile,
             program_stem: "ctrl_inject_job",
         })?

@@ -494,6 +494,7 @@ fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError>
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: model_ref,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: &native_inch,
             program_stem: "bdd_drill_native_in",
         })?
@@ -535,6 +536,7 @@ fn when_post_drilling_expanded_inch(world: &mut BddWorld) -> Result<(), StepErro
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: model_ref,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: &expanded_inch,
             program_stem: "bdd_drill_expanded_in",
         })?
@@ -851,6 +853,7 @@ fn when_post_rotary_4axis(world: &mut BddWorld) -> Result<(), StepError> {
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: model_ref,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: &sim_prof,
             program_stem: "bdd_rotary_4axis",
         })?
@@ -898,6 +901,7 @@ fn when_post_rotary_wrap(world: &mut BddWorld) -> Result<(), StepError> {
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: model_ref,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: &wrap_prof,
             program_stem: "bdd_rotary_wrap",
         })?

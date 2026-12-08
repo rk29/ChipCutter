@@ -306,6 +306,7 @@ fn when_simulate_encroaching_rotary_cutter_pass(world: &mut BddWorld) -> Result<
         cad_revision: 1,
         cache: &mut enc_cache,
         model_bytes: model_ref,
+        extra_model_files: None,
         setup_filter: None,
         op_filter: None,
     })?;

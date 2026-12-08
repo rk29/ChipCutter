@@ -128,11 +128,17 @@ impl CliDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
     ) -> Result<DriverSimResult, StepError> {
-        require_project_model_bytes(req.project, req.model_bytes, "simulate_setup")?;
-        let (dir, proj_path) = self.write_project_and_optional_model(
+        require_project_model_bytes(
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
+            "simulate_setup",
+        )?;
+        let (dir, proj_path) = self.write_project_and_models(
             "bdd_cli_sim_setup",
             req.project,
             req.model_bytes,
+            req.extra_model_files,
         )?;
         let report_path = dir.join("sim_report.json");
         let setup_id = setup_id_at(req.project, req.setup_idx)?;
@@ -343,9 +349,18 @@ impl CliDriver {
         &mut self,
         req: DriverPostRequest<'_>,
     ) -> Result<Result<Vec<PostOutputFile>, String>, StepError> {
-        require_project_model_bytes(req.project, req.model_bytes, "post_project_setup")?;
-        let (dir, proj_path) =
-            self.write_project_and_optional_model("bdd_cli_build", req.project, req.model_bytes)?;
+        require_project_model_bytes(
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
+            "post_project_setup",
+        )?;
+        let (dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_build",
+            req.project,
+            req.model_bytes,
+            req.extra_model_files,
+        )?;
         let out_dir = dir.join("gcode_out");
 
         // Write custom post profile to a `.post.toml` file when not built-in (or modified clone).

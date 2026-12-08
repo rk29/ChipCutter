@@ -1,6 +1,8 @@
 //! Typed scenario execution world (`BddWorld`) holding `GenCtx`, core ChipCutter documents,
 //! and domain-specific scenario state slots.
 
+use std::collections::BTreeMap;
+
 use chip_cad::CadDocument;
 use chip_cam::ResolvedFixtureSolid;
 use chip_math::{ArcPolyline2D, DVec2};
@@ -9,6 +11,7 @@ use chip_project::{ProjectDocument, ToolpathCache};
 use chip_sim::SetupSimulationResult;
 
 use crate::{
+    context::WorldCursor,
     driver::{BddDriver, DriverKind, DriverSimResult},
     gen_ctx::GenCtx,
     registry::StepError,
@@ -142,9 +145,15 @@ pub struct BddWorld {
     pub project: Option<ProjectDocument>,
     pub cad_doc: Option<CadDocument>,
     pub primary_model_bytes: Option<(String, Vec<u8>)>,
+    /// All disk-backed CAD/fixture model files registered by this scenario, keyed by relative path.
+    /// Synchronized with `primary_model_bytes` via [`Self::set_primary_model_bytes`] and
+    /// [`Self::register_model_bytes`] so multi-model CLI workspaces materialize every file cleanly.
+    pub model_files: BTreeMap<String, Vec<u8>>,
     pub cad_revision: u64,
     pub toolpath_cache: ToolpathCache,
     pub active_setup_idx: usize,
+    /// Composable contextual builder cursor, `ModelFeatures`, semantic tags, and `ContextSimPlan`.
+    pub cursor: WorldCursor,
     pub sim_results: Vec<SetupSimulationResult>,
     pub driver_sim_results: Vec<DriverSimResult>,
     pub posted_files: Vec<PostOutputFile>,
@@ -196,9 +205,11 @@ impl BddWorld {
             project: None,
             cad_doc: None,
             primary_model_bytes: None,
+            model_files: BTreeMap::new(),
             cad_revision: 1,
             toolpath_cache: ToolpathCache::new(64),
             active_setup_idx: 0,
+            cursor: WorldCursor::default(),
             sim_results: Vec::new(),
             driver_sim_results: Vec::new(),
             posted_files: Vec::new(),
@@ -250,8 +261,66 @@ impl BddWorld {
     }
 
     /// Records raw bytes for the primary CAD model so filesystem-backed drivers (e.g. `CliDriver`)
-    /// can materialize the exact CAD file on disk.
+    /// can materialize the exact CAD file on disk, keeping `model_files` synchronized.
     pub fn set_primary_model_bytes(&mut self, file_name: impl Into<String>, bytes: Vec<u8>) {
-        self.primary_model_bytes = Some((file_name.into(), bytes));
+        let name = file_name.into();
+        self.model_files.insert(name.clone(), bytes.clone());
+        self.primary_model_bytes = Some((name, bytes));
+    }
+
+    /// Registers an additional (or initial) disk-backed CAD/fixture model file under `rel_path`.
+    /// When `primary_model_bytes` is not yet set, also populates `primary_model_bytes` for
+    /// backward compatibility with single-model driver helpers.
+    pub fn register_model_bytes(&mut self, rel_path: impl Into<String>, bytes: Vec<u8>) {
+        let path = rel_path.into();
+        if self.primary_model_bytes.is_none() {
+            self.primary_model_bytes = Some((path.clone(), bytes.clone()));
+        }
+        self.model_files.insert(path, bytes);
+    }
+
+    /// Synchronizes both `self.active_setup_idx` and `self.cursor.active_setup_idx`, clearing the
+    /// active operation slot when switching setups.
+    pub fn set_active_setup(&mut self, setup_idx: usize) {
+        self.active_setup_idx = setup_idx;
+        self.cursor.active_setup_idx = Some(setup_idx);
+        self.cursor.active_op_idx = None;
+    }
+
+    /// Implicitly initializes a clean contextual [`ProjectDocument`] (starting with empty setups
+    /// so explicit setup steps establish the active setup cursor), clearing toolpath/simulation
+    /// caches, registered model files, and [`WorldCursor`].
+    pub fn reset_contextual_project(&mut self) -> &mut ProjectDocument {
+        let mut project = ProjectDocument::new("Contextual BDD Project");
+        project.setups.clear();
+        self.project = Some(project);
+        self.cad_doc = None;
+        self.primary_model_bytes = None;
+        self.model_files.clear();
+        self.cad_revision = 1;
+        self.toolpath_cache.clear();
+        self.active_setup_idx = 0;
+        self.sim_results.clear();
+        self.driver_sim_results.clear();
+        self.posted_files.clear();
+        self.cursor.reset();
+        self.project.get_or_insert_with(|| {
+            let mut fallback = ProjectDocument::new("Contextual BDD Project");
+            fallback.setups.clear();
+            fallback
+        })
+    }
+
+    /// Ensures a contextual [`ProjectDocument`] exists on `self`, implicitly calling
+    /// [`Self::reset_contextual_project`] when no project has been initialized yet.
+    pub fn ensure_contextual_project(&mut self) -> &mut ProjectDocument {
+        if self.project.is_none() {
+            return self.reset_contextual_project();
+        }
+        self.project.get_or_insert_with(|| {
+            let mut fallback = ProjectDocument::new("Contextual BDD Project");
+            fallback.setups.clear();
+            fallback
+        })
     }
 }

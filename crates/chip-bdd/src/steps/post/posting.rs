@@ -260,6 +260,7 @@ fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: model_ref,
+            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
             post_profile: &profile,
             program_stem: "bdd_atc_job",
         })?

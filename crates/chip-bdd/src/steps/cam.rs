@@ -130,12 +130,14 @@ fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepErr
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
+    let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
     let outcome = world.driver.generate_project(DriverGenerateRequest {
         project: &mut project,
         cad_doc,
         cad_revision: world.cad_revision,
         cache: &mut world.toolpath_cache,
         model_bytes: model_ref,
+        extra_model_files,
         setup_filter: None,
         op_filter: None,
     })?;

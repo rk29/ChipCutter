@@ -451,6 +451,7 @@ fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepE
                 cad_revision: world.cad_revision,
                 cache: &world.toolpath_cache,
                 model_bytes: None,
+                extra_model_files: None,
                 post_profile: &profile,
                 program_stem: "thread_mill_job",
             })?
@@ -483,6 +484,7 @@ fn when_post_thread_mill_native_helical(world: &mut BddWorld) -> Result<(), Step
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
             model_bytes: None,
+            extra_model_files: None,
             post_profile: &linuxcnc,
             program_stem: "thread_mill_job",
         })?
