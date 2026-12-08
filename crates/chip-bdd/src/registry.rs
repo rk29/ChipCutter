@@ -1,13 +1,27 @@
 //! Decoupled synchronous step registry (`StepRegistry`, Rules 4 & 5).
 //!
-//! Maps `(StepKind, canonical_text | alias)` to pure synchronous Rust handlers
-//! `fn(&mut BddWorld) -> Result<(), StepError>`, detecting missing or ambiguous bindings.
+//! Maps `(StepKind, canonical_text | alias)` exact-literal bindings and typed parameterized
+//! [`CompiledTemplate`] bindings (`{name:type}` + optional plural `(s)`) to pure synchronous Rust
+//! handlers, detecting missing, ambiguous, invalid, or orphaned bindings and unused enum variants.
 
-use std::fmt;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::{self, Write as _},
+    sync::Arc,
+};
 
+use serde::Serialize;
 use thiserror::Error;
 
-use crate::{driver::DriverKind, world::BddWorld};
+use crate::{
+    driver::DriverKind,
+    template::{
+        CompiledTemplate, ParamType, ParamTypeSpec, StepArgs, StepParam, StepTemplateError,
+        find_template_overlap_witness, normalize_step_text, normalize_step_text_cow,
+        validate_param_type_spec,
+    },
+    world::BddWorld,
+};
 
 /// Fundamental Gherkin step kind (`And`/`But` inherit the preceding kind at parse time).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -17,13 +31,21 @@ pub enum StepKind {
     Then,
 }
 
+impl StepKind {
+    /// Returns the canonical Gherkin keyword (`"Given"`, `"When"`, or `"Then"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Given => "Given",
+            Self::When => "When",
+            Self::Then => "Then",
+        }
+    }
+}
+
 impl fmt::Display for StepKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Given => f.write_str("Given"),
-            Self::When => f.write_str("When"),
-            Self::Then => f.write_str("Then"),
-        }
+        f.write_str(self.as_str())
     }
 }
 
@@ -107,6 +129,9 @@ pub enum StepError {
         matched_canonicals: Vec<&'static str>,
     },
 
+    #[error("invalid step parameter: {0}")]
+    InvalidParameter(String),
+
     #[error("missing required scenario state: {0}")]
     MissingState(String),
 
@@ -123,30 +148,222 @@ pub enum StepError {
     NotApplicableToDriver { driver: DriverKind, action: String },
 }
 
-/// Pure synchronous BDD step handler function pointer.
+/// Pure synchronous exact-literal BDD step handler function pointer.
 pub type StepHandler = fn(&mut BddWorld) -> Result<(), StepError>;
+
+/// Pure synchronous parameterized BDD step handler function pointer.
+pub type ParamStepHandler = fn(&mut BddWorld, &StepArgs) -> Result<(), StepError>;
+
+type BoxedParamHandler =
+    Arc<dyn Fn(&mut BddWorld, &StepArgs) -> Result<(), StepError> + Send + Sync>;
+
+enum RegisteredHandler {
+    Literal(StepHandler),
+    Parameterized(BoxedParamHandler),
+}
+
+enum StepMatcher {
+    Literal { aliases: &'static [&'static str] },
+    Template(CompiledTemplate),
+}
 
 struct StepEntry {
     kind: StepKind,
     canonical: &'static str,
-    aliases: &'static [&'static str],
-    handler: StepHandler,
+    matcher: StepMatcher,
+    handler: RegisteredHandler,
 }
 
 impl StepEntry {
-    fn matches(&self, kind: StepKind, text: &str) -> bool {
+    const fn is_template(&self) -> bool {
+        matches!(self.matcher, StepMatcher::Template(_))
+    }
+
+    fn match_with_args(
+        &self,
+        kind: StepKind,
+        text: &str,
+        param_types: &BTreeMap<String, ParamTypeSpec>,
+    ) -> Option<StepArgs> {
         if self.kind != kind {
-            return false;
+            return None;
         }
-        let norm = text.trim();
-        self.canonical == norm || self.aliases.contains(&norm)
+        match &self.matcher {
+            StepMatcher::Literal { aliases } => {
+                let norm = normalize_step_text_cow(text);
+                if normalize_step_text_cow(self.canonical) == norm
+                    || aliases
+                        .iter()
+                        .any(|alias| normalize_step_text_cow(alias) == norm)
+                {
+                    Some(StepArgs::default())
+                } else {
+                    None
+                }
+            }
+            StepMatcher::Template(compiled) => compiled.match_text(text, param_types),
+        }
     }
 }
 
-/// Registry mapping canonical Gherkin step strings (and optional aliases) to Rust handlers.
+/// Resolved step binding and extracted typed parameters ready for execution against [`BddWorld`].
+pub struct ResolvedStep<'a> {
+    pub canonical: &'static str,
+    pub is_template: bool,
+    pub args: StepArgs,
+    handler: &'a RegisteredHandler,
+}
+
+impl ResolvedStep<'_> {
+    /// Invokes the resolved step handler against `world`.
+    pub fn invoke(&self, world: &mut BddWorld) -> Result<(), StepError> {
+        match self.handler {
+            RegisteredHandler::Literal(h) => h(world),
+            RegisteredHandler::Parameterized(h) => h(world, &self.args),
+        }
+    }
+}
+
+/// Invocation count entry for a single canonical step or parameterized template.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepUsageEntry {
+    pub kind: String,
+    pub canonical: String,
+    pub count: usize,
+    pub is_template: bool,
+}
+
+/// Exact-string and template-aware BDD step reuse statistics for a scenario catalog.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StepReuseStats {
+    pub total_scenarios: usize,
+    pub active_scenarios: usize,
+    pub ignored_scenarios: usize,
+    pub disabled_scenarios: usize,
+    pub total_invocations: usize,
+
+    pub exact_unique_steps: usize,
+    pub exact_reused_steps: usize,
+    pub exact_reuse_pct: f64,
+    pub exact_reuse_ratio: f64,
+
+    pub template_unique_steps: usize,
+    pub template_reused_steps: usize,
+    pub template_reuse_pct: f64,
+    pub template_reuse_ratio: f64,
+
+    pub parameterized_template_count: usize,
+    pub parameterized_invocations: usize,
+
+    pub top_reused: Vec<StepUsageEntry>,
+    pub single_use_steps: Vec<StepUsageEntry>,
+    pub canonical_counts: Vec<StepUsageEntry>,
+    pub unused_bindings: Vec<String>,
+    pub unused_enum_variants: Vec<String>,
+}
+
+impl StepReuseStats {
+    /// Formats a concise terminal summary table of step reuse statistics and audit health.
+    #[must_use]
+    pub fn format_terminal(&self) -> String {
+        let mut out = String::new();
+        let _ = writeln!(
+            out,
+            "\n========================================================================"
+        );
+        let _ = writeln!(out, "  ChipCutter BDD Step Reuse & Template Statistics");
+        let _ = writeln!(
+            out,
+            "========================================================================"
+        );
+        let _ = writeln!(
+            out,
+            "  Scenarios:                {:>4} total ({} active, {} @ignore, {} @disabled)",
+            self.total_scenarios,
+            self.active_scenarios,
+            self.ignored_scenarios,
+            self.disabled_scenarios
+        );
+        let _ = writeln!(
+            out,
+            "  Step invocations:         {:>4}",
+            self.total_invocations
+        );
+        let _ = writeln!(
+            out,
+            "  Exact-string unique:      {:>4} ({} reused, {:.2}%, {:.2}x ratio)",
+            self.exact_unique_steps,
+            self.exact_reused_steps,
+            self.exact_reuse_pct,
+            self.exact_reuse_ratio
+        );
+        let _ = writeln!(
+            out,
+            "  Template-aware unique:    {:>4} ({} reused, {:.2}%, {:.2}x ratio)",
+            self.template_unique_steps,
+            self.template_reused_steps,
+            self.template_reuse_pct,
+            self.template_reuse_ratio
+        );
+        let _ = writeln!(
+            out,
+            "  Parameterized templates:  {:>4} registered ({} matched invocations)",
+            self.parameterized_template_count, self.parameterized_invocations
+        );
+        let _ = writeln!(
+            out,
+            "  Single-use canonical:     {:>4}",
+            self.single_use_steps.len()
+        );
+        let _ = writeln!(
+            out,
+            "  Audit health:             {} unused binding(s), {} unused enum variant(s)",
+            self.unused_bindings.len(),
+            self.unused_enum_variants.len()
+        );
+        let _ = writeln!(
+            out,
+            "========================================================================"
+        );
+
+        if !self.top_reused.is_empty() {
+            let _ = writeln!(out, "\nTop Reused Canonical Steps / Templates:");
+            for entry in &self.top_reused {
+                let badge = if entry.is_template { "[T]" } else { "[L]" };
+                let _ = writeln!(
+                    out,
+                    "  {:>4}x {badge} {} {}",
+                    entry.count, entry.kind, entry.canonical
+                );
+            }
+        }
+        if !self.unused_bindings.is_empty() {
+            let _ = writeln!(out, "\nUnused Bindings ({}):", self.unused_bindings.len());
+            for item in &self.unused_bindings {
+                let _ = writeln!(out, "  - {item}");
+            }
+        }
+        if !self.unused_enum_variants.is_empty() {
+            let _ = writeln!(
+                out,
+                "\nUnused StepParam Enum Variants ({}):",
+                self.unused_enum_variants.len()
+            );
+            for item in &self.unused_enum_variants {
+                let _ = writeln!(out, "  - {item}");
+            }
+        }
+        out
+    }
+}
+
+/// Registry mapping canonical Gherkin step strings (exact literals, optional aliases, and typed
+/// parameterized templates) to synchronous Rust handlers.
 #[derive(Default)]
 pub struct StepRegistry {
     entries: Vec<StepEntry>,
+    param_types: BTreeMap<String, ParamTypeSpec>,
+    registration_errors: Vec<String>,
 }
 
 impl StepRegistry {
@@ -156,7 +373,39 @@ impl StepRegistry {
         Self::default()
     }
 
-    /// Registers a handler for `(kind, canonical)` with optional `aliases`.
+    /// Registers a closed-set [`StepParam`] domain enum so templates may reference
+    /// `{name:TYPE_NAME}`. Re-registering the same `TYPE_NAME` with identical `VARIANTS` is
+    /// idempotent; invalid specs or conflicting variant tables are recorded for
+    /// [`Self::validate_templates`].
+    pub fn register_param<E: StepParam>(&mut self) {
+        let spec = match validate_param_type_spec::<E>() {
+            Ok(s) => s,
+            Err(err) => {
+                self.registration_errors.push(err.to_string());
+                return;
+            }
+        };
+        if let Some(existing) = self.param_types.get(spec.type_name) {
+            if existing.variants != spec.variants {
+                self.registration_errors.push(
+                    StepTemplateError::ConflictingParamType {
+                        type_name: spec.type_name.to_string(),
+                    }
+                    .to_string(),
+                );
+            }
+            return;
+        }
+        self.param_types.insert(spec.type_name.to_string(), spec);
+    }
+
+    /// Returns the map of registered closed-set [`StepParam`] specifications.
+    #[must_use]
+    pub fn param_types(&self) -> &BTreeMap<String, ParamTypeSpec> {
+        &self.param_types
+    }
+
+    /// Registers an exact-literal handler for `(kind, canonical)` with optional `aliases`.
     pub fn register(
         &mut self,
         kind: StepKind,
@@ -167,49 +416,192 @@ impl StepRegistry {
         self.entries.push(StepEntry {
             kind,
             canonical,
-            aliases,
-            handler,
+            matcher: StepMatcher::Literal { aliases },
+            handler: RegisteredHandler::Literal(handler),
         });
     }
 
-    /// Convenience registration for a `Given` step without aliases.
+    /// Convenience registration for an exact-literal `Given` step without aliases.
     pub fn given(&mut self, canonical: &'static str, handler: StepHandler) {
         self.register(StepKind::Given, canonical, &[], handler);
     }
 
-    /// Convenience registration for a `When` step without aliases.
+    /// Convenience registration for an exact-literal `When` step without aliases.
     pub fn when(&mut self, canonical: &'static str, handler: StepHandler) {
         self.register(StepKind::When, canonical, &[], handler);
     }
 
-    /// Convenience registration for a `Then` step without aliases.
+    /// Convenience registration for an exact-literal `Then` step without aliases.
     pub fn then(&mut self, canonical: &'static str, handler: StepHandler) {
         self.register(StepKind::Then, canonical, &[], handler);
     }
 
-    /// Resolves `(kind, text)` to a unique handler, returning `MissingBinding` or `AmbiguousBinding`.
-    pub fn resolve(&self, kind: StepKind, text: &str) -> Result<StepHandler, StepError> {
-        let mut matched_handlers: Vec<(&'static str, StepHandler)> = Vec::new();
-        for entry in &self.entries {
-            if entry.matches(kind, text) {
-                matched_handlers.push((entry.canonical, entry.handler));
+    /// Registers a typed parameterized template handler for `(kind, template)`.
+    ///
+    /// Syntax or Rule-1 violations are recorded and reported deterministically by
+    /// [`Self::validate_templates`].
+    pub fn register_template(
+        &mut self,
+        kind: StepKind,
+        template: &'static str,
+        handler: ParamStepHandler,
+    ) {
+        let compiled = match CompiledTemplate::parse(template) {
+            Ok(c) => c,
+            Err(err) => {
+                self.registration_errors.push(format!("{kind}: {err}"));
+                return;
             }
-        }
-        match matched_handlers.as_slice() {
-            [] => Err(StepError::MissingBinding {
-                kind,
-                text: text.trim().to_string(),
-            }),
-            [(_, handler)] => Ok(*handler),
-            many => Err(StepError::AmbiguousBinding {
-                kind,
-                text: text.trim().to_string(),
-                matched_canonicals: many.iter().map(|(c, _)| *c).collect(),
-            }),
-        }
+        };
+        let boxed: BoxedParamHandler = Arc::new(handler);
+        self.entries.push(StepEntry {
+            kind,
+            canonical: template,
+            matcher: StepMatcher::Template(compiled),
+            handler: RegisteredHandler::Parameterized(boxed),
+        });
     }
 
-    /// Returns total number of registered canonical step entries.
+    /// Convenience registration for a parameterized `Given` template.
+    pub fn given_template(&mut self, template: &'static str, handler: ParamStepHandler) {
+        self.register_template(StepKind::Given, template, handler);
+    }
+
+    /// Convenience registration for a parameterized `When` template.
+    pub fn when_template(&mut self, template: &'static str, handler: ParamStepHandler) {
+        self.register_template(StepKind::When, template, handler);
+    }
+
+    /// Convenience registration for a parameterized `Then` template.
+    pub fn then_template(&mut self, template: &'static str, handler: ParamStepHandler) {
+        self.register_template(StepKind::Then, template, handler);
+    }
+
+    /// Ergonomic helper registering a single-parameter closed-set [`StepParam`] template.
+    ///
+    /// Automatically registers `E` via [`Self::register_param`] (idempotently), verifies that
+    /// `template` contains exactly one placeholder whose type matches `E::TYPE_NAME`, and invokes
+    /// `handler(world, parsed_enum)` with zero boilerplate argument extraction.
+    pub fn register_param_step<E: StepParam>(
+        &mut self,
+        kind: StepKind,
+        template: &'static str,
+        handler: fn(&mut BddWorld, E) -> Result<(), StepError>,
+    ) {
+        self.register_param::<E>();
+        let compiled = match CompiledTemplate::parse(template) {
+            Ok(c) => c,
+            Err(err) => {
+                self.registration_errors.push(format!("{kind}: {err}"));
+                return;
+            }
+        };
+        let placeholders = compiled.placeholders();
+        if placeholders.len() != 1 {
+            self.registration_errors.push(
+                StepTemplateError::SingleParamMismatch {
+                    template: template.to_string(),
+                    expected_type: E::TYPE_NAME.to_string(),
+                    detail: format!(
+                        "expected exactly 1 placeholder, found {}",
+                        placeholders.len()
+                    ),
+                }
+                .to_string(),
+            );
+            return;
+        }
+        let ph = &placeholders[0];
+        if ph.param_type != ParamType::Enum(E::TYPE_NAME.to_string()) {
+            self.registration_errors.push(
+                StepTemplateError::SingleParamMismatch {
+                    template: template.to_string(),
+                    expected_type: E::TYPE_NAME.to_string(),
+                    detail: format!(
+                        "placeholder `{}` has type `{}`, expected `{}`",
+                        ph.name,
+                        ph.param_type.type_name(),
+                        E::TYPE_NAME
+                    ),
+                }
+                .to_string(),
+            );
+            return;
+        }
+        let param_name = ph.name.clone();
+        let boxed: BoxedParamHandler = Arc::new(move |world: &mut BddWorld, args: &StepArgs| {
+            let value = args.param::<E>(&param_name)?;
+            handler(world, value)
+        });
+        self.entries.push(StepEntry {
+            kind,
+            canonical: template,
+            matcher: StepMatcher::Template(compiled),
+            handler: RegisteredHandler::Parameterized(boxed),
+        });
+    }
+
+    /// Ergonomic single-parameter `Given` template registration for closed-set [`StepParam`] `E`.
+    pub fn given_param<E: StepParam>(
+        &mut self,
+        template: &'static str,
+        handler: fn(&mut BddWorld, E) -> Result<(), StepError>,
+    ) {
+        self.register_param_step(StepKind::Given, template, handler);
+    }
+
+    /// Ergonomic single-parameter `When` template registration for closed-set [`StepParam`] `E`.
+    pub fn when_param<E: StepParam>(
+        &mut self,
+        template: &'static str,
+        handler: fn(&mut BddWorld, E) -> Result<(), StepError>,
+    ) {
+        self.register_param_step(StepKind::When, template, handler);
+    }
+
+    /// Ergonomic single-parameter `Then` template registration for closed-set [`StepParam`] `E`.
+    pub fn then_param<E: StepParam>(
+        &mut self,
+        template: &'static str,
+        handler: fn(&mut BddWorld, E) -> Result<(), StepError>,
+    ) {
+        self.register_param_step(StepKind::Then, template, handler);
+    }
+
+    /// Resolves `(kind, text)` to a unique handler and extracted [`StepArgs`], evaluating all
+    /// entries of `kind` and returning [`StepError::MissingBinding`] or
+    /// [`StepError::AmbiguousBinding`] when matches != 1.
+    pub fn resolve(&self, kind: StepKind, text: &str) -> Result<ResolvedStep<'_>, StepError> {
+        let mut matched: Vec<ResolvedStep<'_>> = Vec::new();
+        for entry in &self.entries {
+            if let Some(args) = entry.match_with_args(kind, text, &self.param_types) {
+                matched.push(ResolvedStep {
+                    canonical: entry.canonical,
+                    is_template: entry.is_template(),
+                    args,
+                    handler: &entry.handler,
+                });
+            }
+        }
+        if matched.is_empty() {
+            return Err(StepError::MissingBinding {
+                kind,
+                text: normalize_step_text(text),
+            });
+        }
+        if matched.len() == 1
+            && let Some(only) = matched.pop()
+        {
+            return Ok(only);
+        }
+        Err(StepError::AmbiguousBinding {
+            kind,
+            text: normalize_step_text(text),
+            matched_canonicals: matched.into_iter().map(|m| m.canonical).collect(),
+        })
+    }
+
+    /// Returns total number of registered canonical step entries (literals + templates).
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -219,6 +611,79 @@ impl StepRegistry {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Returns the number of registered parameterized template entries.
+    #[must_use]
+    pub fn template_count(&self) -> usize {
+        self.entries.iter().filter(|e| e.is_template()).count()
+    }
+
+    /// Statically validates all registered [`StepParam`] types and parameterized templates:
+    /// 1. Syntax, Rule-1 disallowed-type checks, and `StepParam` spec validity.
+    /// 2. Completeness of all referenced enum placeholder types against `param_types`.
+    /// 3. Literal-vs-template conflict detection (same `StepKind`).
+    /// 4. Template-vs-template ambiguity detection via bidirectional prefix-pruned witness search.
+    pub fn validate_templates(&self) -> Result<(), Vec<String>> {
+        let mut errors = self.registration_errors.clone();
+
+        // Collect valid template entries (those whose enum placeholder types are all registered).
+        let mut valid_templates: Vec<(usize, StepKind, &CompiledTemplate)> = Vec::new();
+        for (idx, entry) in self.entries.iter().enumerate() {
+            if let StepMatcher::Template(compiled) = &entry.matcher {
+                match compiled.validate_types(&self.param_types) {
+                    Ok(()) => valid_templates.push((idx, entry.kind, compiled)),
+                    Err(err) => errors.push(format!("{}: {err}", entry.kind)),
+                }
+            }
+        }
+
+        // Literal-vs-template conflicts.
+        for entry in &self.entries {
+            let StepMatcher::Literal { aliases } = &entry.matcher else {
+                continue;
+            };
+            for &(_, tpl_kind, compiled) in &valid_templates {
+                if tpl_kind != entry.kind {
+                    continue;
+                }
+                for lit_text in std::iter::once(entry.canonical).chain(aliases.iter().copied()) {
+                    if compiled.match_text(lit_text, &self.param_types).is_some() {
+                        errors.push(format!(
+                            "literal-vs-template conflict ({}): literal `{lit_text}` (canonical `{}`) is also matched by template `{}`",
+                            entry.kind,
+                            entry.canonical,
+                            compiled.raw()
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Template-vs-template ambiguities.
+        for i in 0..valid_templates.len() {
+            let (_, kind_a, tpl_a) = valid_templates[i];
+            for &(_, kind_b, tpl_b) in &valid_templates[(i + 1)..] {
+                if kind_a != kind_b {
+                    continue;
+                }
+                if let Some(witness) =
+                    find_template_overlap_witness(tpl_a, tpl_b, &self.param_types)
+                {
+                    errors.push(format!(
+                        "template-vs-template ambiguity ({kind_a}): `{}` and `{}` both match `{witness}`",
+                        tpl_a.raw(),
+                        tpl_b.raw()
+                    ));
+                }
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     /// Verifies that every step across every discovered [`ScenarioSpec`] resolves unambiguously.
@@ -257,20 +722,190 @@ impl StepRegistry {
         }
     }
 
-    /// Returns every registered `(StepKind, canonical)` entry that is never matched by any step
-    /// across `scenarios`. Used to mechanically prevent dead/orphaned step handlers.
+    /// Returns every registered `(StepKind, canonical)` entry (literal or parameterized template)
+    /// that is never matched by any step across `scenarios`.
     #[must_use]
     pub fn unused_bindings(&self, scenarios: &[ScenarioSpec]) -> Vec<String> {
         self.entries
             .iter()
             .filter(|entry| {
                 !scenarios.iter().any(|sc| {
-                    sc.steps
-                        .iter()
-                        .any(|step| entry.matches(step.kind, step.text))
+                    sc.steps.iter().any(|step| {
+                        entry
+                            .match_with_args(step.kind, step.text, &self.param_types)
+                            .is_some()
+                    })
                 })
             })
             .map(|entry| format!("{} {}", entry.kind, entry.canonical))
             .collect()
     }
+
+    /// Returns every registered closed-set [`StepParam`] enum variant (`<TYPE_NAME>::"<variant>"`)
+    /// that is never matched by any step across `scenarios`.
+    #[must_use]
+    pub fn unused_enum_variants(&self, scenarios: &[ScenarioSpec]) -> Vec<String> {
+        let mut used: BTreeSet<(String, &'static str)> = BTreeSet::new();
+        for sc in scenarios {
+            for step in sc.steps {
+                for entry in &self.entries {
+                    if let StepMatcher::Template(compiled) = &entry.matcher
+                        && entry.kind == step.kind
+                        && let Some(args) = compiled.match_text(step.text, &self.param_types)
+                    {
+                        for (type_name, variant) in args.enum_matches() {
+                            used.insert((type_name.to_string(), variant));
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut unused = Vec::new();
+        for (type_name, spec) in &self.param_types {
+            for &variant in spec.variants {
+                if !used.contains(&(type_name.clone(), variant)) {
+                    unused.push(format!("{type_name}::\"{variant}\""));
+                }
+            }
+        }
+        unused
+    }
+
+    /// Computes deterministic exact-string and template-aware step reuse statistics across
+    /// `scenarios`, matching `scripts/update_progression.py`'s canonicalization semantics.
+    #[must_use]
+    pub fn step_reuse_stats(&self, scenarios: &[ScenarioSpec]) -> StepReuseStats {
+        let mut active_scenarios = 0usize;
+        let mut ignored_scenarios = 0usize;
+        let mut disabled_scenarios = 0usize;
+        let mut total_invocations = 0usize;
+        let mut parameterized_invocations = 0usize;
+
+        let mut exact_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut template_counts: BTreeMap<(String, String), (usize, bool)> = BTreeMap::new();
+
+        for sc in scenarios {
+            match sc.execution_mode_from_tags().unwrap_or(sc.execution_mode) {
+                ExecutionMode::Active => active_scenarios += 1,
+                ExecutionMode::Ignored => ignored_scenarios += 1,
+                ExecutionMode::Disabled => disabled_scenarios += 1,
+            }
+            for step in sc.steps {
+                total_invocations += 1;
+                let kind_str = step.kind.as_str().to_string();
+                let norm_text = normalize_step_text(step.text);
+
+                *exact_counts
+                    .entry((kind_str.clone(), norm_text.clone()))
+                    .or_insert(0) += 1;
+
+                match self.resolve(step.kind, &norm_text) {
+                    Ok(resolved) => {
+                        if resolved.is_template {
+                            parameterized_invocations += 1;
+                        }
+                        let slot = template_counts
+                            .entry((kind_str, resolved.canonical.to_string()))
+                            .or_insert((0, resolved.is_template));
+                        slot.0 += 1;
+                        slot.1 = slot.1 || resolved.is_template;
+                    }
+                    Err(_) => {
+                        let slot = template_counts
+                            .entry((kind_str, norm_text))
+                            .or_insert((0, false));
+                        slot.0 += 1;
+                    }
+                }
+            }
+        }
+
+        let exact_unique_steps = exact_counts.len();
+        let exact_reused_steps = exact_counts.values().filter(|&&c| c > 1).count();
+        let exact_reuse_pct = round_2(pct(exact_reused_steps, exact_unique_steps));
+        let exact_reuse_ratio = round_2(ratio(total_invocations, exact_unique_steps));
+
+        let template_unique_steps = template_counts.len();
+        let template_reused_steps = template_counts.values().filter(|&&(c, _)| c > 1).count();
+        let template_reuse_pct = round_2(pct(template_reused_steps, template_unique_steps));
+        let template_reuse_ratio = round_2(ratio(total_invocations, template_unique_steps));
+
+        let mut canonical_counts: Vec<StepUsageEntry> = template_counts
+            .into_iter()
+            .map(|((kind, canonical), (count, is_template))| StepUsageEntry {
+                kind,
+                canonical,
+                count,
+                is_template,
+            })
+            .collect();
+        canonical_counts.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| a.kind.cmp(&b.kind))
+                .then_with(|| a.canonical.cmp(&b.canonical))
+        });
+
+        let top_reused: Vec<StepUsageEntry> = canonical_counts
+            .iter()
+            .filter(|e| e.count > 1)
+            .take(15)
+            .cloned()
+            .collect();
+
+        let mut single_use_steps: Vec<StepUsageEntry> = canonical_counts
+            .iter()
+            .filter(|e| e.count == 1)
+            .cloned()
+            .collect();
+        single_use_steps.sort_by(|a, b| {
+            a.kind
+                .cmp(&b.kind)
+                .then_with(|| a.canonical.cmp(&b.canonical))
+        });
+
+        StepReuseStats {
+            total_scenarios: scenarios.len(),
+            active_scenarios,
+            ignored_scenarios,
+            disabled_scenarios,
+            total_invocations,
+            exact_unique_steps,
+            exact_reused_steps,
+            exact_reuse_pct,
+            exact_reuse_ratio,
+            template_unique_steps,
+            template_reused_steps,
+            template_reuse_pct,
+            template_reuse_ratio,
+            parameterized_template_count: self.template_count(),
+            parameterized_invocations,
+            top_reused,
+            single_use_steps,
+            canonical_counts,
+            unused_bindings: self.unused_bindings(scenarios),
+            unused_enum_variants: self.unused_enum_variants(scenarios),
+        }
+    }
+}
+
+fn pct(part: usize, whole: usize) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        100.0 * (part as f64) / (whole as f64)
+    }
+}
+
+fn ratio(num: usize, den: usize) -> f64 {
+    if den == 0 {
+        0.0
+    } else {
+        (num as f64) / (den as f64)
+    }
+}
+
+fn round_2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
 }

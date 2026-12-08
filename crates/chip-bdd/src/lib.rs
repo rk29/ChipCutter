@@ -13,9 +13,12 @@ pub(crate) mod driver;
 pub(crate) mod gen_ctx;
 pub(crate) mod registry;
 pub(crate) mod steps;
+pub(crate) mod template;
 pub(crate) mod workflows;
 pub(crate) mod world;
 
+#[cfg(test)]
+mod template_tests;
 #[cfg(test)]
 mod tests;
 
@@ -24,9 +27,10 @@ use std::{fmt::Write as _, time::Instant};
 use driver::DriverKind;
 pub use driver::{DriverSelection, configured_driver_selection};
 use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
-pub use registry::ScenarioSpec;
 use registry::{ExecutionMode, StepError, StepKind, StepRegistry, StepSpec};
+pub use registry::{ScenarioSpec, StepReuseStats, StepUsageEntry};
 pub use steps::build_default_registry;
+pub use template::{ParamTypeSpec, StepArgs, StepParam, StepTemplateError};
 use world::BddWorld;
 
 /// Outcome of running a [`ScenarioSpec`] under its resolved [`ExecutionMode`] and [`DriverKind`].
@@ -98,8 +102,8 @@ pub fn run_scenario_once_with_driver(
     let mut world = BddWorld::new_with_driver(gen_ctx, driver_kind);
 
     for (idx, step) in spec.steps.iter().enumerate() {
-        let handler = match registry.resolve(step.kind, step.text) {
-            Ok(h) => h,
+        let resolved = match registry.resolve(step.kind, step.text) {
+            Ok(r) => r,
             Err(error) => {
                 return Err(Box::new(ScenarioFailure {
                     driver: driver_kind,
@@ -116,7 +120,7 @@ pub fn run_scenario_once_with_driver(
                 }));
             }
         };
-        if let Err(error) = handler(&mut world) {
+        if let Err(error) = resolved.invoke(&mut world) {
             return Err(Box::new(ScenarioFailure {
                 driver: driver_kind,
                 scenario_id: spec.id,

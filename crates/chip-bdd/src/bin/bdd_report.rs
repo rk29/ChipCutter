@@ -11,13 +11,18 @@
 
 use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromStr as _};
 
-use chip_bdd::{DriverSelection, configured_driver_selection, run_default_multi_driver_report};
+use chip_bdd::{
+    DriverSelection, build_default_registry, catalog::ALL_SCENARIOS, configured_driver_selection,
+    run_default_multi_driver_report,
+};
 
 fn main() -> ExitCode {
     let mut markdown_out: Option<PathBuf> = None;
     let mut driver_override: Option<DriverSelection> = None;
     let mut fail_on_unsupported = false;
     let mut fail_on_ignored = false;
+    let mut step_stats = false;
+    let mut json_out = false;
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -52,16 +57,25 @@ fn main() -> ExitCode {
             "--fail-on-ignored" => {
                 fail_on_ignored = true;
             }
+            "--step-stats" => {
+                step_stats = true;
+            }
+            "--json" => {
+                json_out = true;
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--step-stats [--json]]\n\n\
                      Flags:\n  \
                        --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, or `all`)\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
                        --fail-on-unsupported   Exit non-zero if any selected driver reports `Not Yet Supported > 0`\n  \
                                                (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n  \
                        --fail-on-ignored       Exit non-zero if any selected driver reports `Ignored (@ignore) > 0`\n  \
-                                               (enforces zero remaining `@ignore` scenarios at phase completion / release)\n\n\
+                                               (enforces zero remaining `@ignore` scenarios at phase completion / release)\n  \
+                       --step-stats            Validate templates and print instant catalog step reuse statistics\n  \
+                                               without executing scenario bodies\n  \
+                       --json                  Emit deterministic JSON output (requires `--step-stats`)\n\n\
                      Environment variables:\n  \
                        CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, or `all`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
@@ -85,6 +99,44 @@ fn main() -> ExitCode {
                 }
             }
         }
+    }
+
+    if json_out && !step_stats {
+        eprintln!("error: --json requires --step-stats");
+        return ExitCode::from(2);
+    }
+
+    if step_stats {
+        let registry = build_default_registry();
+        if let Err(errors) = registry.validate_templates() {
+            eprintln!(
+                "error: BDD step template validation failed ({}):\n  - {}",
+                errors.len(),
+                errors.join("\n  - ")
+            );
+            return ExitCode::FAILURE;
+        }
+        let stats = registry.step_reuse_stats(ALL_SCENARIOS);
+        if json_out {
+            match serde_json::to_string_pretty(&stats) {
+                Ok(rendered) => {
+                    let mut stdout = std::io::stdout().lock();
+                    if let Err(e) = writeln!(stdout, "{rendered}")
+                        && e.kind() != std::io::ErrorKind::BrokenPipe
+                    {
+                        eprintln!("error: failed to write step reuse stats JSON: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: failed to serialize step reuse stats as JSON: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        } else {
+            print!("{}", stats.format_terminal());
+        }
+        return ExitCode::SUCCESS;
     }
 
     let selection = match driver_override {

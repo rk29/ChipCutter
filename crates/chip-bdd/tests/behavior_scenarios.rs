@@ -12,6 +12,13 @@ fn all_discovered_feature_steps_are_bound() {
         ALL_SCENARIOS.len()
     );
     let registry = chip_bdd::build_default_registry();
+    if let Err(errors) = registry.validate_templates() {
+        panic!(
+            "Invalid or ambiguous parameterized step templates detected ({}):\n  - {}",
+            errors.len(),
+            errors.join("\n  - ")
+        );
+    }
     if let Err(errors) = registry.audit_scenarios(ALL_SCENARIOS) {
         panic!(
             "Unbound or ambiguous Gherkin steps detected ({}):\n  - {}",
@@ -25,6 +32,14 @@ fn all_discovered_feature_steps_are_bound() {
             "Orphaned/unused step bindings detected in StepRegistry ({}):\n  - {}",
             unused.len(),
             unused.join("\n  - ")
+        );
+    }
+    let unused_variants = registry.unused_enum_variants(ALL_SCENARIOS);
+    if !unused_variants.is_empty() {
+        panic!(
+            "Unused StepParam enum variants detected in StepRegistry ({}):\n  - {}",
+            unused_variants.len(),
+            unused_variants.join("\n  - ")
         );
     }
 }
