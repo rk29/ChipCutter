@@ -12,6 +12,7 @@ Usage:
     ./scripts/update_progression.py --json-out /tmp/progression_data.json
     ./scripts/update_progression.py --update-html
     ./scripts/update_progression.py --update-html --no-ledger-refresh
+    ./scripts/update_progression.py --check-step-stats-parity
 """
 
 from __future__ import annotations
@@ -19,12 +20,15 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_right
 import json
+import math
 import os
 import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -54,6 +58,27 @@ RE_CFG_TEST_MOD = re.compile(
 RE_TAG = re.compile(r"@[A-Za-z0-9_:-]+")
 RE_SCENARIO = re.compile(r"^Scenario(?: Outline)?:")
 RE_STEP = re.compile(r"^(Given|When|Then|And|But)\s+(.+?)\s*$")
+RE_ASCII_WS = re.compile(r"[ \t\n\x0c\r]+")
+RE_PLACEHOLDER_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+RE_TYPE_IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+RE_IMPL_STEP_PARAM = re.compile(
+    r"\bimpl\b(?:\s*<[^>]*>)?\s+(?:[A-Za-z_]\w*::)*StepParam\s+for\s+[A-Za-z_]\w*(?:\s*<[^>]*>)?\s*\{"
+)
+RE_CONST_STR = re.compile(
+    r"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&\s*(?:'static\s+)?str\s*=\s*"
+)
+RE_TYPE_NAME_CONST = re.compile(
+    r"\bconst\s+TYPE_NAME\s*:\s*&\s*(?:'static\s+)?str\s*=\s*"
+)
+RE_VARIANTS_CONST = re.compile(
+    r"\bconst\s+VARIANTS\s*:\s*&\s*(?:'static\s+)?\[\s*&\s*(?:'static\s+)?str\s*\]\s*=\s*&\s*\["
+)
+DISALLOWED_PARAM_TYPES = frozenset({"str", "string", "text", "f32", "f64", "float"})
+BUILTIN_INT_TYPES = frozenset({"usize", "u32", "i32"})
+U32_MAX = (1 << 32) - 1
+I32_MIN = -(1 << 31)
+I32_MAX = (1 << 31) - 1
+USIZE_MAX = (1 << 64) - 1
 
 # Release summaries for releases not yet recorded in an existing progression.html
 NEW_RELEASE_SUMMARIES: dict[str, str] = {
@@ -402,10 +427,36 @@ def analyze_rs(src: str) -> tuple[int, int, int, int, int, int, int, int, int]:
     return phys, sloc, traits, types, fns, tests, ignored, cx, inline_test_sloc
 
 
+def normalize_step_text(text: str) -> str:
+    """Normalize outer whitespace and collapse internal ASCII whitespace to single spaces.
+
+    Mirrors `chip_bdd::template::normalize_step_text`.
+    """
+    return RE_ASCII_WS.sub(" ", text.strip())
+
+
+def round_2_half_away(val: float) -> float:
+    """Round to 2 decimal places using half-away-from-zero semantics (matching Rust `f64::round`)."""
+    scaled = val * 100.0
+    if scaled >= 0.0:
+        return math.floor(scaled + 0.5) / 100.0
+    return -math.floor(-scaled + 0.5) / 100.0
+
+
+def bdd_area_for_path(path: str) -> str:
+    """Extract top-level functional area under `behavior/<area>/...`."""
+    norm = path.replace("\\", "/")
+    parts = norm.split("/")
+    if len(parts) >= 3 and parts[0] == "behavior":
+        return parts[1]
+    return "other"
+
+
 def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
     """Return (sloc, active, ignored, disabled, cli_na, gui_na)."""
     fsl = active = ignored = disabled = cli_na = gui_na = 0
     feature_tags: set[str] = set()
+    rule_tags: set[str] = set()
     pending_tags: set[str] = set()
     seen_feature = False
     cur_active = False
@@ -415,15 +466,20 @@ def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
         if s and not s.startswith("#"):
             fsl += 1
         if s.startswith("@"):
-            tags = set(RE_TAG.findall(s))
+            tags = {t.lower() for t in RE_TAG.findall(s)}
             if not seen_feature:
                 feature_tags |= tags
             else:
                 pending_tags |= tags
         elif s.startswith("Feature:"):
             seen_feature = True
+            rule_tags = set()
+            pending_tags = set()
+        elif s.startswith("Rule:"):
+            rule_tags = set(pending_tags)
+            pending_tags = set()
         elif RE_SCENARIO.match(s):
-            eff = feature_tags | pending_tags
+            eff = feature_tags | rule_tags | pending_tags
             cur_active = False
             cur_cli_na = False
             if "@disabled" in eff:
@@ -451,10 +507,15 @@ def extract_feature_steps(src: str) -> Counter[tuple[str, str]]:
     """Extract normalized (resolved_kind, step_text) invocation counts from a .feature blob.
 
     Resolves `And` and `But` keywords to the preceding `Given`, `When`, or `Then`
-    keyword within the current Scenario / Background block, skipping comments
-    and fenced docstrings.
+    keyword within each Background / Scenario block, prepends Feature and Rule
+    Background steps to every scenario they cover (matching `crates/chip-bdd/build.rs`),
+    and skips comments and fenced docstrings.
     """
     counts: Counter[tuple[str, str]] = Counter()
+    feature_bg: list[tuple[str, str]] = []
+    rule_bg: list[tuple[str, str]] = []
+    in_rule = False
+    section: str | None = None
     cur_kind: str | None = None
     in_docstring = False
     for raw in src.splitlines():
@@ -464,18 +525,912 @@ def extract_feature_steps(src: str) -> Counter[tuple[str, str]]:
             continue
         if in_docstring or not s or s.startswith("#"):
             continue
-        if s.startswith(("Feature:", "Rule:", "Background:", "Scenario:", "Scenario Outline:", "Examples:")):
+        if s.startswith("Feature:"):
+            in_rule = False
+            feature_bg = []
+            rule_bg = []
+            section = None
+            cur_kind = None
+            continue
+        if s.startswith("Rule:"):
+            in_rule = True
+            rule_bg = []
+            section = None
+            cur_kind = None
+            continue
+        if s.startswith("Background:"):
+            section = "rule_bg" if in_rule else "feature_bg"
+            cur_kind = None
+            continue
+        if RE_SCENARIO.match(s):
+            section = "scenario"
+            cur_kind = None
+            for bg_step in feature_bg:
+                counts[bg_step] += 1
+            for bg_step in rule_bg:
+                counts[bg_step] += 1
+            continue
+        if s.startswith("Examples:"):
+            section = None
             cur_kind = None
             continue
         m = RE_STEP.match(s)
         if not m:
             continue
-        kw, text = m.group(1), re.sub(r"\s+", " ", m.group(2))
+        kw, text = m.group(1), normalize_step_text(m.group(2))
         if kw in ("Given", "When", "Then"):
             cur_kind = kw
         resolved_kind = cur_kind if cur_kind is not None else kw
-        counts[(resolved_kind, text)] += 1
+        if section == "feature_bg":
+            feature_bg.append((resolved_kind, text))
+        elif section == "rule_bg":
+            rule_bg.append((resolved_kind, text))
+        else:
+            counts[(resolved_kind, text)] += 1
     return counts
+
+
+def _skip_rust_string_or_char(src: str, i: int) -> int | None:
+    """If a Rust string/raw-string/char literal starts at `i`, return the index just past it."""
+    n = len(src)
+    c = src[i]
+    nxt = src[i + 1] if i + 1 < n else ""
+
+    # Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+    if c == "r" or (c in ("b", "c") and nxt == "r"):
+        j = i + (2 if c in ("b", "c") else 1)
+        hashes = 0
+        while j < n and src[j] == "#":
+            hashes += 1
+            j += 1
+        if j < n and src[j] == '"':
+            prev = src[i - 1] if i > 0 else " "
+            if not (prev.isalnum() or prev == "_"):
+                end_seq = '"' + "#" * hashes
+                end_idx = src.find(end_seq, j + 1)
+                return n if end_idx == -1 else end_idx + len(end_seq)
+
+    # Byte/C standard string literal b"..." / c"..."
+    if c in ("b", "c") and nxt == '"':
+        prev = src[i - 1] if i > 0 else " "
+        if not (prev.isalnum() or prev == "_"):
+            j = i + 2
+            while j < n:
+                if src[j] == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if src[j] == '"':
+                    return j + 1
+                j += 1
+            return n
+
+    # Standard string literal "..."
+    if c == '"':
+        j = i + 1
+        while j < n:
+            if src[j] == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if src[j] == '"':
+                return j + 1
+            j += 1
+        return n
+
+    # Char literal '...' (distinguished from lifetimes)
+    if c == "'":
+        if i + 1 < n and src[i + 1] == "\\":
+            end_q = src.find("'", i + 2)
+            if end_q != -1 and end_q - i <= 12 and "\n" not in src[i:end_q]:
+                return end_q + 1
+        elif i + 2 < n and src[i + 2] == "'" and src[i + 1] != "\n":
+            return i + 3
+
+    return None
+
+
+def strip_rust_comments_keep_strings(src: str) -> str:
+    """Strip `//` and nested `/* ... */` comments while preserving Rust string literals intact."""
+    out: list[str] = []
+    n = len(src)
+    i = 0
+    block_depth = 0
+    while i < n:
+        c = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if c == "/" and nxt == "*":
+                block_depth += 1
+                i += 2
+            elif c == "*" and nxt == "/":
+                block_depth -= 1
+                i += 2
+            elif c == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                i += 1
+            continue
+
+        if c == "/" and nxt == "/":
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+
+        if c == "/" and nxt == "*":
+            block_depth = 1
+            i += 2
+            continue
+
+        lit_end = _skip_rust_string_or_char(src, i)
+        if lit_end is not None:
+            out.append(src[i:lit_end])
+            i = lit_end
+            continue
+
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _find_matching_delim(code: str, open_idx: int, open_ch: str, close_ch: str) -> int:
+    """Find matching closing delimiter starting at `open_idx`, skipping Rust strings/chars."""
+    n = len(code)
+    depth = 0
+    i = open_idx
+    while i < n:
+        lit_end = _skip_rust_string_or_char(code, i)
+        if lit_end is not None:
+            i = lit_end
+            continue
+        ch = code[i]
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def strip_cfg_test_blocks(code: str) -> str:
+    """Remove `#[cfg(test)]` items/modules from comment-stripped Rust code."""
+    re_cfg_test = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+    n = len(code)
+    out: list[str] = []
+    i = 0
+    while i < n:
+        lit_end = _skip_rust_string_or_char(code, i)
+        if lit_end is not None:
+            out.append(code[i:lit_end])
+            i = lit_end
+            continue
+        m = re_cfg_test.match(code, i)
+        if not m:
+            out.append(code[i])
+            i += 1
+            continue
+
+        # Advance past subsequent attributes and the annotated item's body or `;`.
+        j = m.end()
+        while j < n:
+            while j < n and code[j].isspace():
+                j += 1
+            if j < n and code[j : j + 2] == "#[":
+                close_attr = _find_matching_delim(code, j + 1, "[", "]")
+                if close_attr == -1:
+                    j = n
+                    break
+                j = close_attr + 1
+                continue
+            break
+
+        # Scan to the first `{` or `;` at top-level.
+        end_item = j
+        while end_item < n:
+            sub_lit = _skip_rust_string_or_char(code, end_item)
+            if sub_lit is not None:
+                end_item = sub_lit
+                continue
+            if code[end_item] == ";":
+                end_item += 1
+                break
+            if code[end_item] == "{":
+                close_b = _find_matching_delim(code, end_item, "{", "}")
+                end_item = n if close_b == -1 else close_b + 1
+                break
+            end_item += 1
+        out.append("\n" * code[i:end_item].count("\n"))
+        i = end_item
+    return "".join(out)
+
+
+def parse_rust_string_literal(src: str, pos: int) -> tuple[str, int] | None:
+    """Parse a Rust standard (`"..."`) or raw (`r#"..."#`) string literal starting at `pos`."""
+    n = len(src)
+    while pos < n and src[pos].isspace():
+        pos += 1
+    if pos >= n:
+        return None
+
+    # Raw string literal: r"..." or r#"..."#
+    if src[pos] == "r":
+        j = pos + 1
+        hashes = 0
+        while j < n and src[j] == "#":
+            hashes += 1
+            j += 1
+        if j < n and src[j] == '"':
+            end_seq = '"' + "#" * hashes
+            end_idx = src.find(end_seq, j + 1)
+            if end_idx == -1:
+                return None
+            return src[j + 1 : end_idx], end_idx + len(end_seq)
+        return None
+
+    if src[pos] != '"':
+        return None
+
+    chars: list[str] = []
+    i = pos + 1
+    while i < n:
+        ch = src[i]
+        if ch == '"':
+            return "".join(chars), i + 1
+        if ch == "\\" and i + 1 < n:
+            esc = src[i + 1]
+            if esc == "n":
+                chars.append("\n")
+                i += 2
+            elif esc == "r":
+                chars.append("\r")
+                i += 2
+            elif esc == "t":
+                chars.append("\t")
+                i += 2
+            elif esc == "0":
+                chars.append("\0")
+                i += 2
+            elif esc in ("\\", '"', "'"):
+                chars.append(esc)
+                i += 2
+            elif esc == "x" and i + 3 < n:
+                try:
+                    chars.append(chr(int(src[i + 2 : i + 4], 16)))
+                    i += 4
+                except ValueError:
+                    chars.append(esc)
+                    i += 2
+            elif esc == "u" and i + 2 < n and src[i + 2] == "{":
+                close_u = src.find("}", i + 3)
+                if close_u != -1:
+                    hex_digits = src[i + 3 : close_u].replace("_", "")
+                    try:
+                        chars.append(chr(int(hex_digits, 16)))
+                        i = close_u + 1
+                        continue
+                    except ValueError:
+                        pass
+                chars.append(esc)
+                i += 2
+            elif esc in ("\n", "\r"):
+                # Rust string line continuation: skip newline + following horizontal whitespace
+                i += 2
+                if esc == "\r" and i < n and src[i] == "\n":
+                    i += 1
+                while i < n and src[i] in (" ", "\t", "\n", "\r"):
+                    i += 1
+            else:
+                chars.append(esc)
+                i += 2
+            continue
+        chars.append(ch)
+        i += 1
+    return None
+
+
+def extract_step_params_from_rs(src: str) -> dict[str, list[str]]:
+    """Extract `impl StepParam for ...` `TYPE_NAME` -> `VARIANTS` mappings from a Rust source blob."""
+    if "StepParam" not in src:
+        return {}
+    code = strip_cfg_test_blocks(strip_rust_comments_keep_strings(src))
+    params: dict[str, list[str]] = {}
+    for m in RE_IMPL_STEP_PARAM.finditer(code):
+        brace_open = m.end() - 1
+        brace_close = _find_matching_delim(code, brace_open, "{", "}")
+        if brace_close == -1:
+            continue
+        body = code[brace_open + 1 : brace_close]
+
+        m_type = RE_TYPE_NAME_CONST.search(body)
+        if not m_type:
+            continue
+        parsed_type = parse_rust_string_literal(body, m_type.end())
+        if parsed_type is None:
+            continue
+        type_name, _ = parsed_type
+
+        m_vars = RE_VARIANTS_CONST.search(body)
+        if not m_vars:
+            continue
+        bracket_open = m_vars.end() - 1
+        bracket_close = _find_matching_delim(body, bracket_open, "[", "]")
+        if bracket_close == -1:
+            continue
+        arr_body = body[bracket_open + 1 : bracket_close]
+
+        variants: list[str] = []
+        pos = 0
+        arr_len = len(arr_body)
+        while pos < arr_len:
+            while pos < arr_len and (arr_body[pos].isspace() or arr_body[pos] == ","):
+                pos += 1
+            if pos >= arr_len:
+                break
+            parsed_var = parse_rust_string_literal(arr_body, pos)
+            if parsed_var is None:
+                # Skip unexpected token defensively until next comma
+                next_comma = arr_body.find(",", pos)
+                pos = arr_len if next_comma == -1 else next_comma + 1
+                continue
+            val, pos = parsed_var
+            variants.append(val)
+
+        if type_name and variants:
+            params[type_name] = variants
+    return params
+
+
+_TEMPLATE_METHOD_KINDS: dict[str, str] = {
+    "given_template": "Given",
+    "when_template": "When",
+    "then_template": "Then",
+    "given_param": "Given",
+    "when_param": "When",
+    "then_param": "Then",
+}
+_EXPLICIT_KIND_METHODS = frozenset({"register_template", "register_param_step"})
+_RE_CALL_AFTER_DOT = re.compile(
+    r"\s*(given_template|when_template|then_template|given_param|when_param|then_param|register_template|register_param_step)\b"
+)
+_RE_STEP_KIND_ARG = re.compile(r"\s*(?:[A-Za-z_]\w*::)*(Given|When|Then)\b\s*,")
+_RE_IDENT_ARG = re.compile(r"\s*([A-Z][A-Z0-9_]*)\b")
+
+
+def _extract_const_strings(code: str) -> dict[str, str]:
+    consts: dict[str, str] = {}
+    for m in RE_CONST_STR.finditer(code):
+        parsed = parse_rust_string_literal(code, m.end())
+        if parsed is not None:
+            consts[m.group(1)] = parsed[0]
+    return consts
+
+
+def extract_step_templates_from_rs(src: str) -> list[tuple[str, str]]:
+    """Extract `(StepKind, template_str)` registrations from a Rust source blob.
+
+    Supports `.given_template`, `.when_template`, `.then_template`, `.register_template`,
+    `.given_param`, `.when_param`, `.then_param`, and `.register_param_step` (with optional
+    turbofish `::<...>` and multi-line arguments), ignoring comments, string contents, and
+    `#[cfg(test)]` blocks.
+    """
+    if (
+        "_template" not in src
+        and "_param" not in src
+        and "register_template" not in src
+        and "register_param_step" not in src
+    ):
+        return []
+    code = strip_cfg_test_blocks(strip_rust_comments_keep_strings(src))
+    const_strs = _extract_const_strings(code)
+    results: list[tuple[str, str]] = []
+    n = len(code)
+    i = 0
+    while i < n:
+        lit_end = _skip_rust_string_or_char(code, i)
+        if lit_end is not None:
+            i = lit_end
+            continue
+        if code[i] != ".":
+            i += 1
+            continue
+        m_call = _RE_CALL_AFTER_DOT.match(code, i + 1)
+        if not m_call:
+            i += 1
+            continue
+        method = m_call.group(1)
+        pos = m_call.end()
+
+        # Skip whitespace and optional turbofish `::<...>`
+        while pos < n and code[pos].isspace():
+            pos += 1
+        if pos + 2 < n and code[pos : pos + 2] == "::":
+            pos += 2
+            while pos < n and code[pos].isspace():
+                pos += 1
+            if pos < n and code[pos] == "<":
+                close_t = _find_matching_delim(code, pos, "<", ">")
+                if close_t == -1:
+                    i = m_call.end()
+                    continue
+                pos = close_t + 1
+                while pos < n and code[pos].isspace():
+                    pos += 1
+
+        if pos >= n or code[pos] != "(":
+            i = m_call.end()
+            continue
+        pos += 1  # Past '('
+
+        if method in _TEMPLATE_METHOD_KINDS:
+            kind = _TEMPLATE_METHOD_KINDS[method]
+        else:
+            m_kind = _RE_STEP_KIND_ARG.match(code, pos)
+            if not m_kind:
+                i = pos
+                continue
+            kind = m_kind.group(1)
+            pos = m_kind.end()
+
+        parsed_tpl = parse_rust_string_literal(code, pos)
+        if parsed_tpl is not None:
+            tpl_str, next_pos = parsed_tpl
+            results.append((kind, tpl_str))
+            i = next_pos
+            continue
+
+        m_ident = _RE_IDENT_ARG.match(code, pos)
+        if m_ident and m_ident.group(1) in const_strs:
+            results.append((kind, const_strs[m_ident.group(1)]))
+            i = m_ident.end()
+            continue
+
+        i = pos
+    return results
+
+
+@dataclass(frozen=True)
+class CompiledStepTemplate:
+    """Pure-Python mirror of `chip_bdd::template::CompiledTemplate`."""
+
+    raw: str
+    segments: tuple[tuple[str, ...], ...]
+    leading_literal: str
+
+    def match_text(
+        self,
+        step_text: str,
+        sorted_param_types: dict[str, tuple[str, ...]],
+    ) -> dict[str, Any] | None:
+        norm = normalize_step_text(step_text)
+        if self.leading_literal and not norm.startswith(self.leading_literal):
+            return None
+        captures: list[tuple[str, Any]] = []
+        if self._match_from(0, 0, norm, sorted_param_types, captures):
+            return dict(captures)
+        return None
+
+    def _match_from(
+        self,
+        seg_idx: int,
+        pos: int,
+        text: str,
+        sorted_param_types: dict[str, tuple[str, ...]],
+        captures: list[tuple[str, Any]],
+    ) -> bool:
+        if seg_idx >= len(self.segments):
+            return pos == len(text)
+        seg = self.segments[seg_idx]
+        tag = seg[0]
+        n = len(text)
+
+        if tag == "lit":
+            lit = seg[1]
+            if text.startswith(lit, pos):
+                return self._match_from(seg_idx + 1, pos + len(lit), text, sorted_param_types, captures)
+            return False
+
+        if tag == "plural":
+            # Plural branch: 's' only at an ASCII alphanumeric word boundary
+            if pos < n and text[pos] == "s":
+                nxt_pos = pos + 1
+                if (nxt_pos == n or not _is_ascii_alnum(text[nxt_pos])) and self._match_from(
+                    seg_idx + 1, nxt_pos, text, sorted_param_types, captures
+                ):
+                    return True
+            # Singular branch: "" only at an ASCII alphanumeric word boundary
+            if pos == n or not _is_ascii_alnum(text[pos]):
+                return self._match_from(seg_idx + 1, pos, text, sorted_param_types, captures)
+            return False
+
+        # Placeholder segment: ("ph", name, ptype)
+        name, ptype = seg[1], seg[2]
+        if ptype in ("usize", "u32"):
+            j = pos
+            while j < n and "0" <= text[j] <= "9":
+                j += 1
+            if j == pos:
+                return False
+            val = int(text[pos:j])
+            upper = USIZE_MAX if ptype == "usize" else U32_MAX
+            if val < 0 or val > upper:
+                return False
+            captures.append((name, val))
+            if self._match_from(seg_idx + 1, j, text, sorted_param_types, captures):
+                return True
+            captures.pop()
+            return False
+
+        if ptype == "i32":
+            j = pos + 1 if (pos < n and text[pos] == "-") else pos
+            digit_start = j
+            while j < n and "0" <= text[j] <= "9":
+                j += 1
+            if j == digit_start:
+                return False
+            val = int(text[pos:j])
+            if val < I32_MIN or val > I32_MAX:
+                return False
+            captures.append((name, val))
+            if self._match_from(seg_idx + 1, j, text, sorted_param_types, captures):
+                return True
+            captures.pop()
+            return False
+
+        variants = sorted_param_types.get(ptype)
+        if not variants:
+            return False
+        for variant in variants:
+            if text.startswith(variant, pos):
+                captures.append((name, variant))
+                if self._match_from(seg_idx + 1, pos + len(variant), text, sorted_param_types, captures):
+                    return True
+                captures.pop()
+        return False
+
+
+def _is_ascii_alpha(ch: str) -> bool:
+    return ("a" <= ch <= "z") or ("A" <= ch <= "Z")
+
+
+def _is_ascii_alnum(ch: str) -> bool:
+    return _is_ascii_alpha(ch) or ("0" <= ch <= "9")
+
+
+def sort_param_types_longest_first(
+    param_types: dict[str, list[str] | tuple[str, ...]],
+) -> dict[str, tuple[str, ...]]:
+    """Sort each StepParam's variants longest UTF-8 byte length first, tie-broken lexicographically."""
+    out: dict[str, tuple[str, ...]] = {}
+    for type_name, variants in param_types.items():
+        deduped = list(dict.fromkeys(variants))
+        deduped.sort(key=lambda v: (-len(v.encode("utf-8")), v))
+        out[type_name] = tuple(deduped)
+    return out
+
+
+def parse_step_template(raw: str) -> CompiledStepTemplate:
+    """Parse and compile a parameterized BDD step template string.
+
+    Mirrors `chip_bdd::template::CompiledTemplate::parse`.
+    """
+    norm = normalize_step_text(raw)
+    if not norm:
+        raise ValueError("step template must not be empty")
+
+    segments: list[tuple[str, ...]] = []
+    seen_names: set[str] = set()
+    lit_buf: list[str] = []
+    n = len(norm)
+    i = 0
+
+    def flush_lit() -> None:
+        if lit_buf:
+            segments.append(("lit", "".join(lit_buf)))
+            lit_buf.clear()
+
+    while i < n:
+        ch = norm[i]
+        if ch == "}":
+            raise ValueError(f"unmatched `}}` at index {i} in template `{raw}`")
+        if ch == "{":
+            flush_lit()
+            close = norm.find("}", i + 1)
+            if close == -1:
+                raise ValueError(f"unclosed `{{` at index {i} in template `{raw}`")
+            inner = norm[i + 1 : close]
+            if "{" in inner:
+                raise ValueError(f"nested `{{` in template `{raw}`")
+            if ":" not in inner:
+                raise ValueError(f"malformed placeholder `{{{inner}}}` in template `{raw}`")
+            name, ptype = inner.split(":", 1)
+            if ":" in ptype:
+                raise ValueError(f"malformed placeholder `{{{inner}}}` in template `{raw}`")
+            if not name or not RE_PLACEHOLDER_NAME.match(name):
+                raise ValueError(f"invalid placeholder name `{name}` in template `{raw}`")
+            if name in seen_names:
+                raise ValueError(f"duplicate placeholder name `{name}` in template `{raw}`")
+            seen_names.add(name)
+            if ptype.lower() in DISALLOWED_PARAM_TYPES:
+                raise ValueError(f"disallowed placeholder type `{ptype}` in template `{raw}`")
+            if ptype not in BUILTIN_INT_TYPES and not RE_TYPE_IDENT.match(ptype):
+                raise ValueError(f"invalid placeholder type `{ptype}` in template `{raw}`")
+            if segments and segments[-1][0] == "ph":
+                raise ValueError(f"adjacent unseparated placeholders in template `{raw}`")
+            segments.append(("ph", name, ptype))
+            i = close + 1
+            continue
+        if norm.startswith("(s)", i):
+            preceded_by_alpha = bool(lit_buf) and _is_ascii_alpha(lit_buf[-1])
+            after_idx = i + 3
+            followed_by_boundary = (after_idx >= n) or (
+                not _is_ascii_alnum(norm[after_idx]) and norm[after_idx] != "{"
+            )
+            if not preceded_by_alpha or not followed_by_boundary:
+                raise ValueError(f"invalid optional plural suffix `(s)` at index {i} in template `{raw}`")
+            flush_lit()
+            segments.append(("plural",))
+            i += 3
+            continue
+        lit_buf.append(ch)
+        i += 1
+
+    flush_lit()
+    leading_lit = segments[0][1] if (segments and segments[0][0] == "lit") else ""
+    return CompiledStepTemplate(raw=raw, segments=tuple(segments), leading_literal=leading_lit)
+
+
+def canonicalize_step_counts(
+    exact_counts: Counter[tuple[str, str]],
+    templates: list[tuple[str, str]],
+    param_types: dict[str, list[str] | tuple[str, ...]],
+) -> tuple[Counter[tuple[str, str]], set[tuple[str, str]], int]:
+    """Map exact `(kind, step_text)` counts onto canonical template keys when templates exist.
+
+    When `templates` is empty, returns `exact_counts` unchanged so pre-Phase-39 historical
+    commits remain bit-for-bit identical.
+    """
+    if not templates:
+        return Counter(exact_counts), set(), 0
+
+    sorted_params = sort_param_types_longest_first(param_types)
+    compiled_by_kind: dict[str, list[CompiledStepTemplate]] = defaultdict(list)
+    for kind, raw_tpl in templates:
+        try:
+            compiled = parse_step_template(raw_tpl)
+        except ValueError:
+            continue
+        compiled_by_kind[kind].append(compiled)
+
+    template_counts: Counter[tuple[str, str]] = Counter()
+    template_keys: set[tuple[str, str]] = set()
+    parameterized_invocations = 0
+
+    for (kind, text), count in exact_counts.items():
+        candidates = compiled_by_kind.get(kind)
+        if not candidates:
+            template_counts[(kind, text)] += count
+            continue
+        matched = [tpl for tpl in candidates if tpl.match_text(text, sorted_params) is not None]
+        if len(matched) == 1:
+            key = (kind, matched[0].raw)
+            template_counts[key] += count
+            template_keys.add(key)
+            parameterized_invocations += count
+        else:
+            template_counts[(kind, text)] += count
+
+    return template_counts, template_keys, parameterized_invocations
+
+
+def compute_step_reuse_stats_dict(
+    total_scenarios: int,
+    active_scenarios: int,
+    ignored_scenarios: int,
+    disabled_scenarios: int,
+    exact_counts: Counter[tuple[str, str]],
+    templates: list[tuple[str, str]],
+    param_types: dict[str, list[str] | tuple[str, ...]],
+) -> dict[str, Any]:
+    """Compute Rust `StepReuseStats`-compatible dictionary from exact step counts and templates."""
+    total_invocations = sum(exact_counts.values())
+    exact_unique = len(exact_counts)
+    exact_reused = sum(1 for c in exact_counts.values() if c > 1)
+    exact_reuse_pct = round_2_half_away(100.0 * exact_reused / exact_unique) if exact_unique > 0 else 0.0
+    exact_reuse_ratio = round_2_half_away(total_invocations / exact_unique) if exact_unique > 0 else 0.0
+
+    template_counts, template_keys, param_invocations = canonicalize_step_counts(
+        exact_counts, templates, param_types
+    )
+    tpl_unique = len(template_counts)
+    tpl_reused = sum(1 for c in template_counts.values() if c > 1)
+    tpl_reuse_pct = round_2_half_away(100.0 * tpl_reused / tpl_unique) if tpl_unique > 0 else 0.0
+    tpl_reuse_ratio = round_2_half_away(total_invocations / tpl_unique) if tpl_unique > 0 else 0.0
+
+    canonical_counts = [
+        {
+            "kind": kind,
+            "canonical": canonical,
+            "count": count,
+            "is_template": (kind, canonical) in template_keys,
+        }
+        for (kind, canonical), count in sorted(
+            template_counts.items(),
+            key=lambda item: (-item[1], item[0][0], item[0][1]),
+        )
+    ]
+
+    return {
+        "total_scenarios": total_scenarios,
+        "active_scenarios": active_scenarios,
+        "ignored_scenarios": ignored_scenarios,
+        "disabled_scenarios": disabled_scenarios,
+        "total_invocations": total_invocations,
+        "exact_unique_steps": exact_unique,
+        "exact_reused_steps": exact_reused,
+        "exact_reuse_pct": exact_reuse_pct,
+        "exact_reuse_ratio": exact_reuse_ratio,
+        "template_unique_steps": tpl_unique,
+        "template_reused_steps": tpl_reused,
+        "template_reuse_pct": tpl_reuse_pct,
+        "template_reuse_ratio": tpl_reuse_ratio,
+        "parameterized_template_count": len(templates),
+        "parameterized_invocations": param_invocations,
+        "canonical_counts": canonical_counts,
+    }
+
+
+def collect_working_tree_step_stats(repo_dir: Path) -> dict[str, Any]:
+    """Collect working-tree `.feature` steps and `crates/chip-bdd/src/**/*.rs` templates."""
+    behavior_dir = repo_dir / "behavior"
+    bdd_src_dir = repo_dir / "crates" / "chip-bdd" / "src"
+
+    active = ignored = disabled = 0
+    exact_counts: Counter[tuple[str, str]] = Counter()
+    if behavior_dir.is_dir():
+        for feat_path in sorted(behavior_dir.rglob("*.feature")):
+            src = feat_path.read_text(encoding="utf-8", errors="replace")
+            _, ac, ig, di, _, _ = analyze_feature(src)
+            active += ac
+            ignored += ig
+            disabled += di
+            exact_counts.update(extract_feature_steps(src))
+
+    param_types: dict[str, list[str]] = {}
+    templates: list[tuple[str, str]] = []
+    if bdd_src_dir.is_dir():
+        for rs_path in sorted(bdd_src_dir.rglob("*.rs")):
+            rel = rs_path.relative_to(repo_dir).as_posix()
+            if is_test_rs_path(rel):
+                continue
+            src = rs_path.read_text(encoding="utf-8", errors="replace")
+            param_types.update(extract_step_params_from_rs(src))
+            templates.extend(extract_step_templates_from_rs(src))
+
+    return compute_step_reuse_stats_dict(
+        total_scenarios=active + ignored + disabled,
+        active_scenarios=active,
+        ignored_scenarios=ignored,
+        disabled_scenarios=disabled,
+        exact_counts=exact_counts,
+        templates=templates,
+        param_types=param_types,
+    )
+
+
+def check_step_stats_parity(
+    repo_dir: Path,
+    bdd_stats_json: Path | None = None,
+) -> tuple[bool, list[str], dict[str, Any], dict[str, Any]]:
+    """Verify exact numerical and canonical-map parity between Python and `bdd-report --step-stats --json`."""
+    py_stats = collect_working_tree_step_stats(repo_dir)
+
+    if bdd_stats_json is not None:
+        rust_stats = json.loads(bdd_stats_json.read_text(encoding="utf-8"))
+    else:
+        cmd = [
+            "cargo",
+            "run",
+            "--locked",
+            "-p",
+            "chip-bdd",
+            "--bin",
+            "bdd-report",
+            "--",
+            "--step-stats",
+            "--json",
+        ]
+        run_env = os.environ.copy()
+        shared_target_dir = run_env.get("CARGO_TARGET_DIR", "").strip()
+        # In linked git worktrees sharing CARGO_TARGET_DIR, Cargo's build-script-run cache
+        # and uplifted binary path can collide with sibling worktrees editing `behavior/`.
+        # Keep the shared build cache via CARGO_BUILD_BUILD_DIR while isolating `chip-bdd`'s
+        # per-package profile hash and uplifted executable into a private temporary target dir.
+        if shared_target_dir and (repo_dir / ".git").is_file():
+            with tempfile.TemporaryDirectory(prefix="chip-bdd-parity-") as tmp_target:
+                run_env.setdefault("CARGO_BUILD_BUILD_DIR", shared_target_dir)
+                run_env["CARGO_TARGET_DIR"] = tmp_target
+                wt_cmd = [
+                    "cargo",
+                    "run",
+                    "--locked",
+                    "--config",
+                    'profile.dev.package.chip-bdd.debug="line-tables-only"',
+                    "-p",
+                    "chip-bdd",
+                    "--bin",
+                    "bdd-report",
+                    "--",
+                    "--step-stats",
+                    "--json",
+                ]
+                proc = subprocess.run(
+                    wt_cmd,
+                    cwd=str(repo_dir),
+                    env=run_env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+        else:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(repo_dir),
+                env=run_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"bdd-report --step-stats --json failed (exit {proc.returncode}):\n{proc.stderr.strip()}"
+            )
+        rust_stats = json.loads(proc.stdout)
+
+    diffs: list[str] = []
+    scalar_keys = (
+        "total_scenarios",
+        "active_scenarios",
+        "ignored_scenarios",
+        "disabled_scenarios",
+        "total_invocations",
+        "exact_unique_steps",
+        "exact_reused_steps",
+        "exact_reuse_pct",
+        "exact_reuse_ratio",
+        "template_unique_steps",
+        "template_reused_steps",
+        "template_reuse_pct",
+        "template_reuse_ratio",
+        "parameterized_template_count",
+        "parameterized_invocations",
+    )
+    for key in scalar_keys:
+        py_val = py_stats.get(key)
+        rs_val = rust_stats.get(key)
+        if py_val != rs_val:
+            diffs.append(f"scalar mismatch `{key}`: python={py_val!r} vs rust={rs_val!r}")
+
+    py_map = {
+        (e["kind"], e["canonical"]): (e["count"], bool(e["is_template"]))
+        for e in py_stats.get("canonical_counts", [])
+    }
+    rs_map = {
+        (e["kind"], e["canonical"]): (e["count"], bool(e["is_template"]))
+        for e in rust_stats.get("canonical_counts", [])
+    }
+
+    for key in sorted(set(py_map) | set(rs_map)):
+        if key not in py_map:
+            diffs.append(f"missing in python: {key[0]} `{key[1]}` (rust={rs_map[key]})")
+        elif key not in rs_map:
+            diffs.append(f"extra in python: {key[0]} `{key[1]}` (python={py_map[key]})")
+        elif py_map[key] != rs_map[key]:
+            diffs.append(
+                f"entry mismatch {key[0]} `{key[1]}`: python={py_map[key]} vs rust={rs_map[key]}"
+            )
+
+    return len(diffs) == 0, diffs, py_stats, rust_stats
 
 
 def is_test_rs_path(path: str) -> bool:
@@ -1057,6 +2012,48 @@ def build_token_usage_summary(ledger: dict[str, Any], head_rust_sloc: int) -> di
     }
 
 
+def build_bdd_coverage_by_area(
+    feature_entries: list[tuple[str, int, int, int, int]],
+) -> list[dict[str, Any]]:
+    """Aggregate per-area BDD coverage stats from `(path, active, ignored, disabled, steps)` tuples.
+
+    Returns entries sorted descending by total `scenarios`, then `active_scenarios`, then `area`.
+    """
+    acc: dict[str, dict[str, int]] = {}
+    total_scenarios = 0
+    for path, active, ignored, disabled, steps in feature_entries:
+        area = bdd_area_for_path(path)
+        bucket = acc.setdefault(
+            area,
+            {"features": 0, "active": 0, "ignored": 0, "disabled": 0, "steps": 0},
+        )
+        bucket["features"] += 1
+        bucket["active"] += active
+        bucket["ignored"] += ignored
+        bucket["disabled"] += disabled
+        bucket["steps"] += steps
+        total_scenarios += active + ignored + disabled
+
+    rows: list[dict[str, Any]] = []
+    for area, b in acc.items():
+        sc_tot = b["active"] + b["ignored"] + b["disabled"]
+        rows.append(
+            {
+                "area": area,
+                "features": b["features"],
+                "scenarios": sc_tot,
+                "active_scenarios": b["active"],
+                "ignored_scenarios": b["ignored"],
+                "disabled_scenarios": b["disabled"],
+                "steps": b["steps"],
+                "steps_per_scenario": round(b["steps"] / sc_tot, 2) if sc_tot > 0 else 0.0,
+                "share_pct": round(100.0 * sc_tot / total_scenarios, 1) if total_scenarios > 0 else 0.0,
+            }
+        )
+    rows.sort(key=lambda r: (-r["scenarios"], -r["active_scenarios"], r["area"]))
+    return rows
+
+
 def build_progression_data(
     repo_dir: Path,
     ref: str,
@@ -1088,6 +2085,7 @@ def build_progression_data(
     # Collect trees & unique blob SHAs
     trees: list[list[tuple[str, str]]] = []
     rs_shas: set[str] = set()
+    bdd_rs_shas: set[str] = set()
     wgsl_shas: set[str] = set()
     feat_shas: set[str] = set()
     md_shas: set[str] = set()
@@ -1101,6 +2099,8 @@ def build_progression_data(
                 fl.append((path, bsha))
                 if path.endswith(".rs"):
                     rs_shas.add(bsha)
+                    if path.startswith("crates/chip-bdd/src/") and not is_test_rs_path(path):
+                        bdd_rs_shas.add(bsha)
                 elif path.endswith(".wgsl"):
                     wgsl_shas.add(bsha)
                 elif path.endswith(".feature"):
@@ -1111,20 +2111,30 @@ def build_progression_data(
 
     blobs = git_cat_batch(list(rs_shas | wgsl_shas | feat_shas | md_shas), repo_dir)
     rs_cache = {s: analyze_rs(blobs[s]) for s in rs_shas}
+    rs_params_cache = {s: extract_step_params_from_rs(blobs[s]) for s in bdd_rs_shas}
+    rs_templates_cache = {s: extract_step_templates_from_rs(blobs[s]) for s in bdd_rs_shas}
     wgsl_cache = {s: lex_rust_or_wgsl(blobs[s])[0] for s in wgsl_shas}
     md_cache = {s: sum(1 for ln in blobs[s].splitlines() if ln.strip()) for s in md_shas}
     feat_cache = {s: analyze_feature(blobs[s]) for s in feat_shas}
     feat_steps_cache = {s: extract_feature_steps(blobs[s]) for s in feat_shas}
+    feat_step_total_cache = {s: sum(c.values()) for s, c in feat_steps_cache.items()}
 
     # Determine final crate ordering (descending by SLOC at HEAD)
     head_crate_sloc: dict[str, int] = defaultdict(int)
+    head_feat_entries: list[tuple[str, int, int, int, int]] = []
     for path, bsha in trees[-1]:
         if path.endswith(".rs") and path.startswith("crates/"):
             cr = path.split("/")[1]
             head_crate_sloc[cr] += rs_cache[bsha][1]
+        elif path.endswith(".feature"):
+            _, ac, ig, di, _, _ = feat_cache[bsha]
+            head_feat_entries.append((path, ac, ig, di, feat_step_total_cache[bsha]))
     all_crates = [cr for cr, _ in sorted(head_crate_sloc.items(), key=lambda x: (-x[1], x[0]))]
     top_crates = all_crates[:10]
     other_crates = all_crates[10:]
+
+    bdd_coverage_by_area = build_bdd_coverage_by_area(head_feat_entries)
+    bdd_areas = [row["area"] for row in bdd_coverage_by_area]
 
     series: list[dict[str, Any]] = []
     seen_milestones: set[int] = set()
@@ -1141,15 +2151,18 @@ def build_progression_data(
         seen_milestones.update(ms_new)
 
         rust_sloc = rust_phys = wgsl_sloc = docs_lines = 0
-        feat_sloc = feat_files = bdd_sc = bdd_ign = bdd_dis = bdd_sloc = 0
+        feat_sloc = feat_files = bdd_active = bdd_ign = bdd_dis = bdd_sloc = 0
         rs_files = wgsl_files = traits = types = fns = tests = bdd_meta = 0
         ignored_unit = test_sloc = cx = 0
         crate_sloc: dict[str, int] = defaultdict(int)
+        area_scenarios: dict[str, int] = defaultdict(int)
         prod_files: list[tuple[int, int, int, int, str]] = []
         test_files: list[tuple[int, int, int, int, str]] = []
         bdd_files: list[tuple[int, int, int, int, str]] = []
         all_rs_locs: list[tuple[int, str]] = []
-        step_counts: Counter[tuple[str, str]] = Counter()
+        exact_step_counts: Counter[tuple[str, str]] = Counter()
+        commit_param_types: dict[str, list[str]] = {}
+        commit_templates: list[tuple[str, str]] = []
 
         for path, bsha in trees[idx]:
             if path.endswith(".rs"):
@@ -1170,6 +2183,14 @@ def build_progression_data(
                     bdd_meta += t_cnt
                     bdd_sloc += sloc
                     bdd_files.append((phys, sloc, fn, t_cnt, path))
+                    if bsha in rs_params_cache:
+                        b_params = rs_params_cache[bsha]
+                        if b_params:
+                            commit_param_types.update(b_params)
+                    if bsha in rs_templates_cache:
+                        b_tpls = rs_templates_cache[bsha]
+                        if b_tpls:
+                            commit_templates.extend(b_tpls)
                 elif is_test_rs_path(path):
                     test_sloc += sloc
                     test_files.append((phys, sloc, fn, t_cnt, path))
@@ -1185,10 +2206,11 @@ def build_progression_data(
                 feat_files += 1
                 fsl, ac, ig, di, _, _ = feat_cache[bsha]
                 feat_sloc += fsl
-                bdd_sc += ac
+                bdd_active += ac
                 bdd_ign += ig
                 bdd_dis += di
-                step_counts.update(feat_steps_cache[bsha])
+                area_scenarios[bdd_area_for_path(path)] += ac + ig + di
+                exact_step_counts.update(feat_steps_cache[bsha])
 
         prod_files.sort(key=lambda x: (x[0], x[4]))
         bdd_files.sort(key=lambda x: (x[0], x[4]))
@@ -1208,11 +2230,15 @@ def build_progression_data(
             peak_max_file_name = max_file_name
 
         non_bdd_sloc = rust_sloc - bdd_sloc
+        prod_loc = max(0, non_bdd_sloc - test_sloc)
         total_verif_sloc = test_sloc + bdd_sloc + feat_sloc
         test_density = round(tests / (rust_sloc / 1000.0), 2) if rust_sloc > 0 else 0.0
         avg_fn_cx = round(cx / fns, 2) if fns > 0 else 0.0
         avg_fn_len = round(rust_sloc / fns, 1) if fns > 0 else 0.0
 
+        step_counts, matched_template_keys, parameterized_invocations = canonicalize_step_counts(
+            exact_step_counts, commit_templates, commit_param_types
+        )
         bdd_step_invocations = sum(step_counts.values())
         bdd_unique_steps = len(step_counts)
         bdd_reused_steps = sum(1 for c in step_counts.values() if c > 1)
@@ -1225,6 +2251,17 @@ def build_progression_data(
             round(bdd_step_invocations / bdd_unique_steps, 2)
             if bdd_unique_steps > 0
             else 0.0
+        )
+
+        bdd_total_scenarios = bdd_active + bdd_ign + bdd_dis
+        bdd_scenarios_per_feature = (
+            round(bdd_total_scenarios / feat_files, 2) if feat_files > 0 else 0.0
+        )
+        bdd_steps_per_scenario = (
+            round(bdd_step_invocations / bdd_total_scenarios, 2) if bdd_total_scenarios > 0 else 0.0
+        )
+        bdd_scenarios_per_kloc = (
+            round(bdd_active * 1000.0 / prod_loc, 2) if prod_loc > 0 else 0.0
         )
 
         raw_calls, raw_in, raw_cache, raw_out = token_index.cumulative_at(ts)
@@ -1250,13 +2287,21 @@ def build_progression_data(
             "rust_sloc": rust_sloc,
             "rust_phys": rust_phys,
             "non_bdd_sloc": non_bdd_sloc,
+            "prod_sloc": prod_loc,
             "wgsl_sloc": wgsl_sloc,
             "docs_lines": docs_lines,
             "feature_sloc": feat_sloc,
             "feature_files": feat_files,
-            "bdd_scenarios": bdd_sc,
+            "bdd_features": feat_files,
+            "bdd_scenarios": bdd_total_scenarios,
+            "bdd_active_scenarios": bdd_active,
             "bdd_ignored": bdd_ign,
+            "bdd_ignored_scenarios": bdd_ign,
             "bdd_disabled": bdd_dis,
+            "bdd_disabled_scenarios": bdd_dis,
+            "bdd_scenarios_per_feature": bdd_scenarios_per_feature,
+            "bdd_steps_per_scenario": bdd_steps_per_scenario,
+            "bdd_scenarios_per_kloc": bdd_scenarios_per_kloc,
             "bdd_sloc": bdd_sloc,
             "bdd_step_invocations": bdd_step_invocations,
             "bdd_unique_steps": bdd_unique_steps,
@@ -1293,6 +2338,7 @@ def build_progression_data(
             "cum_output_tokens": cum_out,
             "cum_total_tokens": cum_tot,
             "c": [crate_sloc.get(cr, 0) for cr in all_crates],
+            "ba": [area_scenarios.get(a, 0) for a in bdd_areas],
         }
         series.append(pt)
 
@@ -1301,7 +2347,12 @@ def build_progression_data(
             test_files.sort(key=lambda x: x[0], reverse=True)
             bdd_files.sort(key=lambda x: x[0], reverse=True)
             top_reused_steps = [
-                {"kind": kind, "text": text, "count": count}
+                {
+                    "kind": kind,
+                    "text": text,
+                    "count": count,
+                    "is_template": (kind, text) in matched_template_keys,
+                }
                 for (kind, text), count in sorted(
                     ((k, c) for k, c in step_counts.items() if c > 1),
                     key=lambda item: (-item[1], item[0][0], item[0][1]),
@@ -1314,6 +2365,11 @@ def build_progression_data(
                 "ignored_unit_tests": ignored_unit,
                 "crate_sloc": dict(crate_sloc),
                 "top_reused_steps": top_reused_steps,
+                "bdd_exact_unique_steps": len(exact_step_counts),
+                "bdd_exact_reused_steps": sum(1 for c in exact_step_counts.values() if c > 1),
+                "bdd_parameterized_templates": len(commit_templates),
+                "bdd_parameterized_invocations": parameterized_invocations,
+                "bdd_coverage_by_area": bdd_coverage_by_area,
             }
 
     # Build releases array
@@ -1360,8 +2416,12 @@ def build_progression_data(
             "d_files": pt["source_files"] - (prev_pt["source_files"] if prev_pt else 0),
             "tests": pt["tests"],
             "d_tests": pt["tests"] - (prev_pt["tests"] if prev_pt else 0),
-            "bdd_scenarios": pt["bdd_scenarios"],
-            "d_bdd_scenarios": pt["bdd_scenarios"] - (prev_pt["bdd_scenarios"] if prev_pt else 0),
+            "bdd_features": pt["bdd_features"],
+            "bdd_scenarios": pt["bdd_active_scenarios"],
+            "bdd_active_scenarios": pt["bdd_active_scenarios"],
+            "bdd_ignored_scenarios": pt["bdd_ignored_scenarios"],
+            "bdd_scenarios_per_kloc": pt["bdd_scenarios_per_kloc"],
+            "d_bdd_scenarios": pt["bdd_active_scenarios"] - (prev_pt["bdd_active_scenarios"] if prev_pt else 0),
             "bdd_reused_steps": pt["bdd_reused_steps"],
             "bdd_unique_steps": pt["bdd_unique_steps"],
             "bdd_step_invocations": pt["bdd_step_invocations"],
@@ -1405,7 +2465,7 @@ def build_progression_data(
     head_pt = series[-1]
 
     # Exact 3-driver parity (@gui-tagged CLI N/A + 1 CLI-only GUI N/A across behavior suite)
-    active_sc = head_pt["bdd_scenarios"]
+    active_sc = head_pt["bdd_active_scenarios"]
     head_cli_na = sum(
         feat_cache[bsha][4] for path, bsha in trees[-1] if path.endswith(".feature")
     )
@@ -1443,6 +2503,8 @@ def build_progression_data(
         "verif_pct": round(100.0 * (head_pt["test_sloc"] + head_pt["bdd_sloc"]) / head_pt["rust_sloc"], 1),
         "bdd_parity": {
             "active_scenarios": active_sc,
+            "ignored_scenarios": head_pt["bdd_ignored_scenarios"],
+            "disabled_scenarios": head_pt["bdd_disabled_scenarios"],
             "feature_files": head_pt["feature_files"],
             "in_process": f"{active_sc}/{active_sc}",
             "cli": f"{cli_sc}/{cli_sc}",
@@ -1459,7 +2521,25 @@ def build_progression_data(
         "single_use_steps": head_pt["bdd_unique_steps"] - head_pt["bdd_reused_steps"],
         "reuse_pct": head_pt["bdd_step_reuse_pct"],
         "reuse_ratio": head_pt["bdd_reuse_ratio"],
+        "exact_unique_steps": head_details.get("bdd_exact_unique_steps", head_pt["bdd_unique_steps"]),
+        "exact_reused_steps": head_details.get("bdd_exact_reused_steps", head_pt["bdd_reused_steps"]),
+        "parameterized_templates": head_details.get("bdd_parameterized_templates", 0),
+        "parameterized_invocations": head_details.get("bdd_parameterized_invocations", 0),
         "top_reused_steps": head_details.get("top_reused_steps", []),
+    }
+
+    bdd_coverage = {
+        "features": head_pt["bdd_features"],
+        "scenarios": head_pt["bdd_scenarios"],
+        "active_scenarios": head_pt["bdd_active_scenarios"],
+        "ignored_scenarios": head_pt["bdd_ignored_scenarios"],
+        "disabled_scenarios": head_pt["bdd_disabled_scenarios"],
+        "step_invocations": head_pt["bdd_step_invocations"],
+        "scenarios_per_feature": head_pt["bdd_scenarios_per_feature"],
+        "steps_per_scenario": head_pt["bdd_steps_per_scenario"],
+        "scenarios_per_kloc": head_pt["bdd_scenarios_per_kloc"],
+        "prod_sloc": head_pt["prod_sloc"],
+        "by_area": bdd_coverage_by_area,
     }
 
     token_usage = build_token_usage_summary(ledger or {}, head_pt["rust_sloc"])
@@ -1467,6 +2547,9 @@ def build_progression_data(
     data = {
         "meta": meta,
         "bdd_step_reuse": bdd_step_reuse,
+        "bdd_coverage": bdd_coverage,
+        "bdd_coverage_by_area": bdd_coverage_by_area,
+        "bdd_areas": bdd_areas,
         "token_usage": token_usage,
         "top_crates": top_crates,
         "other_crates": other_crates,
@@ -1488,6 +2571,27 @@ def print_summary(
     head = series[-1]
     print(f"=== HEAD SUMMARY ({head['sha']} · {meta['head_tag_label']}) ===")
     print(json.dumps(meta, indent=2))
+    cov = data.get("bdd_coverage", {})
+    print("\n=== BDD BEHAVIORAL COVERAGE (HEAD) ===")
+    print(
+        f"  Features: {cov.get('features', 0)} · Scenarios: {cov.get('scenarios', 0)} total "
+        f"({cov.get('active_scenarios', 0)} active, {cov.get('ignored_scenarios', 0)} @ignore, "
+        f"{cov.get('disabled_scenarios', 0)} @disabled)"
+    )
+    print(
+        f"  Density: {cov.get('scenarios_per_feature', 0.0):.2f} scen/feature · "
+        f"{cov.get('steps_per_scenario', 0.0):.2f} steps/scen · "
+        f"{cov.get('scenarios_per_kloc', 0.0):.2f} active scen/kLOC "
+        f"({cov.get('prod_sloc', 0):,} prod SLOC)"
+    )
+    for row in data.get("bdd_coverage_by_area", []):
+        ign_tag = f" (+{row['ignored_scenarios']} @ignore)" if row["ignored_scenarios"] else ""
+        print(
+            f"    - {row['area']:12s} features={row['features']:2d}  "
+            f"scenarios={row['scenarios']:3d} ({row['share_pct']:4.1f}%){ign_tag:14s}  "
+            f"steps={row['steps']:4d} ({row['steps_per_scenario']:.2f}/scen)"
+        )
+
     reuse = data.get("bdd_step_reuse", {})
     print("\n=== BDD STEP REUSE (HEAD) ===")
     print(
@@ -1496,8 +2600,14 @@ def print_summary(
         f"· Reuse ratio: {reuse.get('reuse_ratio', 0.0):.2f}x "
         f"· Single-use: {reuse.get('single_use_steps', 0)}"
     )
+    print(
+        f"  Templates: {reuse.get('parameterized_templates', 0)} registered "
+        f"({reuse.get('parameterized_invocations', 0)} matched invocations) · "
+        f"Exact unique: {reuse.get('exact_reused_steps', 0)} / {reuse.get('exact_unique_steps', 0)}"
+    )
     for rank, item in enumerate(reuse.get("top_reused_steps", []), 1):
-        print(f"  {rank:2d}. {item['count']:3d}x  {item['kind']:5s} {item['text']}")
+        badge = "[T]" if item.get("is_template") else "[L]"
+        print(f"  {rank:2d}. {item['count']:3d}x {badge} {item['kind']:5s} {item['text']}")
 
     tok = data.get("token_usage", {})
     print("\n=== TOKEN USAGE (CUMULATIVE) ===")
@@ -1547,7 +2657,7 @@ def print_summary(
         if day >= "2026-12-01":
             print(
                 f"| {day} | {len(pts)} | {d_sloc:+,} | {last['rust_sloc']:,} | +{d_ms} (`{last['milestones']}`) "
-                f"| {last['tests']} | {last['bdd_scenarios']} | {u_pct:.1f}% | {v_pct:.1f}% "
+                f"| {last['tests']} | {last['bdd_active_scenarios']} | {u_pct:.1f}% | {v_pct:.1f}% "
                 f"| {last['avg_fn_cx']:.2f} | {last['max_file_loc']:,} | {last['p95_file_loc']:,} |"
             )
         prev_sloc = last["rust_sloc"]
@@ -1564,7 +2674,7 @@ def print_summary(
             f"max={r['max_file_loc']:,} ({r['d_max_file']:+d})"
         )
 
-    print("\n=== PHASE 32-38 COMMITS (since 74a6340) ===")
+    print("\n=== PHASE 32-39 COMMITS (since 74a6340) ===")
     start_idx = next(i for i, p in enumerate(series) if p["sha"] == "74a6340")
     for i in range(start_idx + 1, len(series)):
         p = series[i]
@@ -1573,7 +2683,7 @@ def print_summary(
         dp = p["rust_phys"] - prev["rust_phys"]
         dt = p["tests"] - prev["tests"]
         dts = p["test_sloc"] - prev["test_sloc"]
-        db = p["bdd_scenarios"] - prev["bdd_scenarios"]
+        db = p["bdd_active_scenarios"] - prev["bdd_active_scenarios"]
         ms = ",".join(fmt_ms_id(m) for m in p["ms_new"]) or (p["tag"] or "-")
         print(
             f"  #{p['i']:3d} `{p['sha']}` {ms:8s} dSLOC={ds:+6,d} (dPhys={dp:+6,d}) "
@@ -1621,12 +2731,47 @@ def main() -> int:
         action="store_true",
         help="Write refreshed aggregate token ledger JSON to --ledger",
     )
+    parser.add_argument(
+        "--check-step-stats-parity",
+        action="store_true",
+        help="Verify exact Rust<->Python BDD step reuse stats parity against `bdd-report --step-stats --json` without modifying files",
+    )
+    parser.add_argument(
+        "--bdd-stats-json",
+        default=None,
+        help="Optional pre-captured JSON file from `bdd-report --step-stats --json` (used with --check-step-stats-parity)",
+    )
     parser.add_argument("--json-out", help="Write full DATA JSON snapshot to this file")
     parser.add_argument("--update-html", action="store_true", help="Replace `const DATA = ...;` in --html")
     parser.add_argument("--print-summary", action="store_true", help="Print summary tables to stdout")
     args = parser.parse_args()
 
     repo_dir = Path(args.repo).resolve()
+
+    if args.check_step_stats_parity:
+        stats_json_path = Path(args.bdd_stats_json).resolve() if args.bdd_stats_json else None
+        ok, diffs, py_stats, _ = check_step_stats_parity(repo_dir, bdd_stats_json=stats_json_path)
+        if ok:
+            print(
+                f"PASS: Rust<->Python BDD step stats parity verified "
+                f"(scenarios={py_stats['total_scenarios']} [{py_stats['active_scenarios']} active, "
+                f"{py_stats['ignored_scenarios']} @ignore, {py_stats['disabled_scenarios']} @disabled], "
+                f"invocations={py_stats['total_invocations']}, "
+                f"exact={py_stats['exact_reused_steps']}/{py_stats['exact_unique_steps']} "
+                f"({py_stats['exact_reuse_pct']:.2f}%, {py_stats['exact_reuse_ratio']:.2f}x), "
+                f"template={py_stats['template_reused_steps']}/{py_stats['template_unique_steps']} "
+                f"({py_stats['template_reuse_pct']:.2f}%, {py_stats['template_reuse_ratio']:.2f}x), "
+                f"templates={py_stats['parameterized_template_count']}, "
+                f"canonical_entries={len(py_stats['canonical_counts'])})"
+            )
+            return 0
+        print(f"FAIL: Rust<->Python BDD step stats parity check found {len(diffs)} mismatch(es):", file=sys.stderr)
+        for line in diffs[:40]:
+            print(f"  - {line}", file=sys.stderr)
+        if len(diffs) > 40:
+            print(f"  ... and {len(diffs) - 40} more mismatch(es)", file=sys.stderr)
+        return 1
+
     html_path = (repo_dir / args.html).resolve() if not os.path.isabs(args.html) else Path(args.html)
     ledger_path = (repo_dir / args.ledger).resolve() if not os.path.isabs(args.ledger) else Path(args.ledger)
 

@@ -1,8 +1,11 @@
-# Milestone p39-m3 Implementation Plan — Template-Aware Reuse Accounting in `scripts/update_progression.py` & Rust↔Python Parity Gate
+# Milestone p39-m3 Implementation Plan — Template-Aware Reuse Accounting, BDD Behavioral Coverage Dashboard, & Rust↔Python Parity Gate
 
 ## Goal
 
-Upgrade `scripts/update_progression.py` so its BDD step reuse accounting (`bdd_step_invocations`, `bdd_unique_steps`, `bdd_reused_steps`, `bdd_step_reuse_pct`, `bdd_reuse_ratio`) recognizes ChipCutter's typed parameterized step templates (`{name:type}` and optional plural `(s)` suffixes) accurately across git history without distorting any pre-Phase-39 commit data, and lock in an automated **Rust↔Python parity gate** (`--check-step-stats-parity`) asserting exact numerical agreement between `scripts/update_progression.py` and `bdd-report --step-stats --json` at `HEAD`.
+Upgrade `scripts/update_progression.py` and `docs/progression.html` so:
+1. BDD step reuse accounting (`bdd_step_invocations`, `bdd_unique_steps`, `bdd_reused_steps`, `bdd_step_reuse_pct`, `bdd_reuse_ratio`) recognizes ChipCutter's typed parameterized step templates (`{name:type}` and optional plural `(s)` suffixes) accurately across git history without distorting any pre-Phase-39 commit data.
+2. An automated **Rust↔Python parity gate** (`--check-step-stats-parity`) asserts exact numerical and canonical-map agreement between `scripts/update_progression.py` and `bdd-report --step-stats --json` at `HEAD`.
+3. Per-commit **BDD Behavioral Coverage** (`bdd_features`, `bdd_scenarios`, `bdd_active_scenarios`, `bdd_ignored_scenarios`, `bdd_disabled_scenarios`, `bdd_scenarios_per_feature`, `bdd_steps_per_scenario`, `bdd_scenarios_per_kloc`, and functional area breakdown `bdd_coverage_by_area`) is extracted across git history and visualized on `docs/progression.html` alongside the existing BDD Step Reuse and Unified Engineering Timeline panels.
 
 > [!TIP]
 > **Parallel Execution Window:** Because `p39-m3` owns only `scripts/update_progression.py` (and a lightweight Python unit/parity test script) and depends strictly on `p39-m1`'s template grammar and `bdd-report --step-stats --json` contract, `p39-m3` can execute **in parallel with `p39-m2`** in a separate `git worktree` once `p39-m1` lands on the phase branch.
@@ -13,8 +16,10 @@ Upgrade `scripts/update_progression.py` so its BDD step reuse accounting (`bdd_s
 
 - **Branch / Worktree:** `phase-39-m3` / `../ChipCutter-wt-p39-m3`
 - **Files:**
-  - `scripts/update_progression.py` — add per-commit extraction of parameterized templates and closed-set `StepParam` `VARIANTS` from `crates/chip-bdd/src/**/*.rs` git blobs, compile template matchers mirroring `crates/chip-bdd/src/template.rs` (`usize`, `u32`, `i32`, closed-set enums, optional `(s)` suffix), collapse matched step invocations onto their canonical `(StepKind, template)` key when templates are present, retain exact-string accounting on commits prior to parameterized templates, expose `bdd_exact_unique_steps` / `bdd_template_count` in HEAD details if helpful while preserving existing `progression.html` schema compatibility, and add `--check-step-stats-parity` CLI flag
-  - `scripts/tests/test_progression_templates.py` *(NEW)* — standalone Python `unittest` suite exercising template parsing, `(s)` pluralization, multi-word closed-set enum matching, integer parsing, historical zero-template fallback, and `bdd-report --step-stats --json` parity
+  - `scripts/update_progression.py` — add per-commit extraction of parameterized templates and closed-set `StepParam` `VARIANTS` from `crates/chip-bdd/src/**/*.rs` git blobs, compile template matchers mirroring `crates/chip-bdd/src/template.rs` (`usize`, `u32`, `i32`, closed-set enums, optional `(s)` suffix), collapse matched step invocations onto their canonical `(StepKind, template)` key when templates are present, retain exact-string accounting on commits prior to parameterized templates, extend per-commit `.feature` extraction with behavioral coverage & functional area metrics (`bdd_features`, `bdd_scenarios`, `bdd_active_scenarios`, `bdd_ignored_scenarios`, `bdd_disabled_scenarios`, `bdd_scenarios_per_feature`, `bdd_steps_per_scenario`, `bdd_scenarios_per_kloc`, `bdd_coverage_by_area`), and add `--check-step-stats-parity` (plus optional `--bdd-stats-json <path>`) CLI flags
+  - `docs/progression.html` — add the two-column **BDD Behavioral Coverage Trajectory** & **BDD Coverage by Functional Area** section (with `BDD Era` / `Sync Window` scope toggle, synced zoom/hover/release markers, interactive legend for Active Scenarios, Pending `@ignore`, Feature Files, and Scenarios / kLOC overlay, 5-box KPI parity strip, and area horizontal-bar breakdown table), add `BDD Feature Files` & `BDD Scenarios / kLOC` hero traces, render `[T]` template badges on parameterized steps, and update the Methodology footer
+  - `scripts/tests/test_progression_templates.py` *(NEW)* — standalone Python `unittest` suite exercising `StepParam` & template extraction, `(s)` pluralization, multi-word closed-set enum matching, integer range bounds, historical zero-template fallback, BDD feature/scenario/tag/area/kLOC extraction, and live `bdd-report --step-stats --json` parity
+  - `plans/p039-parameterized-bdd-templates/003-progression-template-accounting.md` — document the template accounting, behavioral coverage telemetry, and dashboard additions
 - **New Dependencies:** None (Python standard library only).
 - **Invariants Preserved:**
   - **Zero Historical Drift:** Every commit before `p39-m1` (which has zero parameterized templates in `crates/chip-bdd/src/`) produces **identical** `bdd_unique_steps`, `bdd_reused_steps`, `bdd_step_reuse_pct`, and `bdd_reuse_ratio` values to the existing exact-string calculation.
@@ -55,13 +60,24 @@ Upgrade `scripts/update_progression.py` so its BDD step reuse accounting (`bdd_s
      - `parameterized_template_count` / `parameterized_invocations`
      - Full canonical `(kind, canonical) -> count` map (printing a crisp diff of any discrepant template or step on failure).
 
-### 4. Standalone Python Unit Tests (`scripts/tests/test_progression_templates.py`)
+### 4. BDD Behavioral Coverage Telemetry & Dashboard Panels (`scripts/update_progression.py` + `docs/progression.html`)
+- Extend per-commit `.feature` extraction (SHA-cached) with:
+  - `bdd_features`, `bdd_scenarios` (total), `bdd_active_scenarios`, `bdd_ignored_scenarios`, `bdd_disabled_scenarios`
+  - `bdd_scenarios_per_feature`, `bdd_steps_per_scenario`, `bdd_scenarios_per_kloc` (active scenarios per 1,000 non-test shipped Rust SLOC)
+  - `bdd_coverage_by_area` at `HEAD` (sorted descending by total scenarios across `cam`, `setups`, `gui`, `cad`, `simulation`, `post`, `sketches`, `project`, `automation`) plus compact per-commit `ba` counts aligned with `bdd_areas`
+- Render a cohesive two-column section in `docs/progression.html` beside **BDD Step Reuse**:
+  - **BDD Behavioral Coverage Trajectory** (`BDD Era` / `Sync Window` scope toggle, synced timeline zoom/crosshair/release markers, Active Scenarios solid emerald area, Pending `@ignore` dashed amber line, Feature Files cyan right-axis line, and toggleable Scenarios / kLOC violet density overlay).
+  - **BDD Coverage by Functional Area** (5-box KPI parity strip + horizontal share-bar & depth breakdown table across all areas).
+- Update the Methodology footer to document both template-aware step reuse accounting and BDD behavioral coverage telemetry.
+
+### 5. Standalone Python Unit Tests (`scripts/tests/test_progression_templates.py`)
 - Test:
-  - Parsing multi-line `impl StepParam for ...` blocks and template registration calls from Rust source snippets.
-  - Singular and plural `(s)` matching (`0 active connections`, `1 active connection`, `2 active connections`).
+  - Parsing multi-line `impl StepParam for ...` blocks and all template registration calls (`given_template`, `when_template`, `then_template`, `register_template`, `given_param`, `when_param`, `then_param`, `register_param_step`) from Rust source snippets while ignoring comments, strings, and `#[cfg(test)]` blocks.
+  - Singular and plural `(s)` matching (`0 active connections`, `1 active connection`, `2 active connections`) and word-boundary rejection.
   - Integer range boundaries (`u32`, `i32`, `usize`) and rejection of non-numeric or floating-point values.
   - Multi-word closed-set enum variants (`"authenticated network"`, `"volumetric 3D"`, `"fixture collision"`).
   - Exact historical fallback when no templates are registered.
+  - BDD feature/scenario/tag/Background/area extraction (`Active` vs `@ignore` vs `@disabled`, `scenarios_per_kloc`, per-area breakdown) and live `--check-step-stats-parity`.
 
 ---
 
