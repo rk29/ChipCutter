@@ -13,6 +13,7 @@ Feature: Machine Profile Protection and Travel Envelope Limits
     And the cloned custom profile persists its updated settings
 
   Scenario: Project validation warns when setup stock exceeds the target machine's travel envelope
-    Given a project whose setup raw stock exceeds the target machine's travel limits
+    Given a target machine of class compact-travel-limit
+    And a pure-2d setup with oversized-for-machine-travel stock
     When I validate the project
-    Then project validation reports a validation warning
+    Then project validation reports validation-warning

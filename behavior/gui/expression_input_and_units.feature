@@ -6,7 +6,7 @@ Feature: Formula Expression Input and Unit Conversion
 
   Scenario: Entering mixed-unit and variable formula expressions evaluates exact lengths, while invalid expression syntax reports an error without corrupting the value
     Given a formula expression input configured with generated cutting tool and stock variables
-    When I enter valid mixed-unit and variable formula expressions into the input
-    And I enter an invalid formula expression into the input
+    When I enter valid-mixed-unit-and-variable-formulas into the input
+    And I enter invalid-formula-expression into the input
     Then the valid mixed-unit and variable expressions evaluate to exact lengths
     And the invalid formula expression reports an error without corrupting the stored value

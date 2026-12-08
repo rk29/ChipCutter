@@ -6,10 +6,10 @@ Feature: Triangle Mesh Import, Unit Conversion, and Archive Safety
 
   Scenario: Importing a triangle mesh with an inch unit override converts dimensions cleanly into millimeters
     Given a triangle mesh file with generated box dimensions in inches
-    When I import the triangle mesh with an inch unit override
+    When I import the triangle-mesh-inch-override
     Then the imported model bounds match the generated dimensions within geometric tolerance
 
   Scenario: Importing a malformed or path-traversal triangle mesh archive is rejected with a clear error
-    Given a malformed or path-traversal triangle mesh archive on disk
+    Given invalid-mesh-archive on disk
     When I attempt to import the invalid file
-    Then attempting to import rejects the invalid file with a clear error
+    Then attempting to import rejects the invalid-file with a clear error

@@ -5,25 +5,16 @@
 
 use std::process::ExitCode;
 
-use chip_cam::{
-    BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, WcsOriginMode,
-    WorkOffsetSlot,
-};
 use chip_machines::builtin_machine_definitions;
-use chip_post::{PostError, builtin_post_profiles, clone_post_profile, resolve_post_profile};
+use chip_post::{PostError, builtin_post_profiles, resolve_post_profile};
 use chip_project::{
-    DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport, TempExtractGuard,
-    compute_sha256_hex, create_private_temp_extract_dir, generate_project_blocking,
+    DiagnosticSeverity, ProjectValidationReport, TempExtractGuard, create_private_temp_extract_dir,
 };
-use chip_tools::{CutterGeometry, default_starter_tool_library};
 
 use crate::{
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
-    steps::{
-        cad::build_parametric_plate_step,
-        params::{PostRejectReason, ProfileKind},
-    },
+    steps::params::{PostRejectReason, ProfileKind},
     world::BddWorld,
 };
 
@@ -61,20 +52,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // Empty setup & unsafe control characters
-    reg.given(
-        "a setup with no enabled operations and a custom post-processor profile containing unsafe injected control characters",
-        given_empty_setup_and_unsafe_control_char_post,
-    );
     reg.then_param(
         "G-code posting rejects the {reason:PostRejectReason} with a clear error",
         then_post_rejects_reason,
     );
 
     // CLI build pre-post crash gate
-    reg.given(
-        "a saved project on disk whose generated setup causes a critical crash in stock simulation",
-        given_saved_project_with_critical_sim_crash,
-    );
     reg.when(
         "I run command-line build for the project",
         when_run_cli_build_for_project,
@@ -88,12 +71,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "the built-in machine profile remains read-only",
         then_builtin_machine_profile_remains_readonly,
-    );
-
-    // Machine travel-envelope validation
-    reg.given(
-        "a project whose setup raw stock exceeds the target machine's travel limits",
-        given_project_with_stock_exceeding_machine_travel,
     );
 }
 
@@ -336,76 +313,6 @@ fn then_deleted_custom_post_profile_no_longer_listed(
 
 // ── Empty setup & unsafe control characters ──────────────────────────────────────────────────────
 
-fn given_empty_setup_and_unsafe_control_char_post(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("unsafe_plate_x_mm", 40.0, 64.0, 4.0);
-    let ly = world.rng.f64_step("unsafe_plate_y_mm", 36.0, 56.0, 4.0);
-    let lz = world.rng.f64_step("unsafe_plate_z_mm", 10.0, 14.0, 2.0);
-    let ctrl_char = *world
-        .rng
-        .pick("unsafe_ctrl_char", &['\n', '\r'])
-        .ok_or_else(|| StepError::Execution("failed to pick control char".to_string()))?;
-
-    let step =
-        build_parametric_plate_step("bdd_unsafe_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = crate::steps::common::load_step_doc("bdd_unsafe_part.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new("Unsafe Post Input Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_unsafe_part.step", &sha));
-    let starter = default_starter_tool_library();
-    let flat = starter
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing starter FlatEndmill".to_string()))?;
-    project.ensure_tool_embedded(&flat);
-
-    // Setup 0: empty setup (no enabled operations)
-    let setup_empty = Setup::new("setup_empty", "Empty Setup", WorkOffsetSlot::G54);
-
-    // Setup 1: valid setup with a generated facing op (used to test control-char injection)
-    let mut setup_valid = Setup::new("setup_valid", "Valid Setup", WorkOffsetSlot::G54);
-    setup_valid.stock = crate::steps::common::relative_box_stock_z(2.0, 1.0, 0.0, lz + 1.0);
-    let mut op = Operation::new("op_face", "Face Top", OperationKind::Facing);
-    op.tool_id = Some(flat.id.clone());
-    op.preset_id = flat.presets.first().map(|p| p.id.clone());
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.passes.multiple_depths = false;
-    setup_valid.operations.push(op);
-
-    project.setups = vec![setup_empty, setup_valid];
-    let batch = generate_project_blocking(
-        &mut project,
-        &doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "valid setup generation errors: {:?}",
-            batch.errors
-        )));
-    }
-
-    let base = resolve_post_profile("grbl", None)
-        .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
-    let mut bad_profile = clone_post_profile(&base, "bdd_ctrl_inject", "BDD Injected Ctrl")
-        .map_err(|e| StepError::Execution(format!("clone ctrl profile: {e}")))?;
-    bad_profile
-        .program_header
-        .push(format!("G90 G17{ctrl_char}M30"));
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_unsafe_part.step", step.into_bytes());
-    world.post_state.unsafe_ctrl_profile = Some(bad_profile);
-    Ok(())
-}
-
 fn when_attempt_post_empty_setup(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
@@ -527,66 +434,38 @@ fn then_post_rejects_unsafe_control_chars(world: &mut BddWorld) -> Result<(), St
 
 // ── CLI build blocks G-code export on critical crash ─────────────────────────────────────────────
 
-fn given_saved_project_with_critical_sim_crash(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("cli_crash_x_mm", 48.0, 68.0, 4.0);
-    let ly = world.rng.f64_step("cli_crash_y_mm", 36.0, 52.0, 4.0);
-    let lz = world.rng.f64_step("cli_crash_z_mm", 12.0, 18.0, 2.0);
-    let gouge_depth = world
-        .rng
-        .f64_step("cli_crash_gouge_depth_mm", 2.5, 4.5, 0.5);
-
-    let step = build_parametric_plate_step("crash_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let temp_dir = create_private_temp_extract_dir("bdd_cli_crash")
-        .map_err(|e| StepError::Execution(format!("create cli temp dir: {e}")))?;
-    let step_path = temp_dir.join("crash_part.step");
-    std::fs::write(&step_path, step.as_bytes())
-        .map_err(|e| StepError::Execution(format!("write crash STEP: {e}")))?;
-
-    let mut project = ProjectDocument::new("CLI Crash Gate Project");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "crash_part.step", &sha));
-    let starter = default_starter_tool_library();
-    let flat = starter
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::FlatEndmill { .. }))
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing starter FlatEndmill".to_string()))?;
-    project.ensure_tool_embedded(&flat);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Crash Gate", WorkOffsetSlot::G54);
-    setup.post_profile = "grbl".to_string();
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
-
-    // Intentionally machine deep into the solid CAD part below ModelTop to trigger a CriticalError gouge.
-    let mut op = Operation::new("op_crash_face", "Over-Deep Face", OperationKind::Facing);
-    op.tool_id = Some(flat.id.clone());
-    op.preset_id = flat.presets.first().map(|p| p.id.clone());
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.5);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -gouge_depth);
-    op.passes.multiple_depths = false;
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    let proj_path = temp_dir.join("crash_job.chip.toml");
-    project
-        .save_to_path(&proj_path)
-        .map_err(|e| StepError::Execution(format!("save crash project: {e}")))?;
-
-    let out_dir = temp_dir.join("gcode_out");
-    world.post_state.cli_temp_guard = Some(TempExtractGuard::new(temp_dir));
-    world.post_state.cli_project_path = Some(proj_path);
-    world.post_state.cli_output_dir = Some(out_dir);
-    Ok(())
-}
-
 fn when_run_cli_build_for_project(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.post_state.cli_project_path.is_none() {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let temp_dir = create_private_temp_extract_dir("bdd_cli_crash")
+            .map_err(|e| StepError::Execution(format!("create cli temp dir: {e}")))?;
+        for (rel_path, bytes) in &world.model_files {
+            if rel_path.starts_with("builtin://") {
+                continue;
+            }
+            let out_path = temp_dir.join(rel_path);
+            if let Some(parent) = out_path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| StepError::Execution(format!("create model dir: {e}")))?;
+            }
+            std::fs::write(&out_path, bytes)
+                .map_err(|e| StepError::Execution(format!("write model '{rel_path}': {e}")))?;
+        }
+        let proj_path = temp_dir.join("crash_job.chip.toml");
+        project
+            .save_to_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("save crash project: {e}")))?;
+        let out_dir = temp_dir.join("gcode_out");
+        world.post_state.cli_temp_guard = Some(TempExtractGuard::new(temp_dir));
+        world.post_state.cli_project_path = Some(proj_path);
+        world.post_state.cli_output_dir = Some(out_dir);
+    }
+
     let proj_path = world
         .post_state
         .cli_project_path
@@ -812,40 +691,6 @@ fn then_cloned_custom_machine_persists_limits_and_tools(
 
 // ── Travel-envelope warning ──────────────────────────────────────────────────────────────────────
 
-fn given_project_with_stock_exceeding_machine_travel(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let builtins = builtin_machine_definitions();
-    let machine = world
-        .rng
-        .pick("travel_machine_id", &builtins)
-        .cloned()
-        .ok_or_else(|| StepError::Execution("no built-in machines available".to_string()))?;
-    let axis = world.rng.usize_range("travel_exceed_axis", 0, 2);
-    let excess_mm = world.rng.f64_step("travel_excess_mm", 20.0, 60.0, 10.0);
-
-    let mut stock_x = (machine.travel_mm.x_mm * 0.5).clamp(40.0, 120.0);
-    let mut stock_y = (machine.travel_mm.y_mm * 0.5).clamp(40.0, 120.0);
-    let mut stock_z = (machine.travel_mm.z_mm * 0.4).clamp(12.0, 40.0);
-    match axis {
-        0 => stock_x = machine.travel_mm.x_mm + excess_mm,
-        1 => stock_y = machine.travel_mm.y_mm + excess_mm,
-        _ => stock_z = machine.travel_mm.z_mm + excess_mm,
-    }
-
-    let mut project = ProjectDocument::new("Oversized Stock Validation Job");
-    project.machine_id = Some(machine.id.clone());
-    let mut setup = Setup::new("setup_1", "Setup 1 — Oversized", WorkOffsetSlot::G54);
-    setup.stock = crate::steps::common::fixed_box_stock(stock_x, stock_y, stock_z);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(chip_cad::CadDocument::empty());
-    world.post_state.travel_target_machine = Some(machine);
-    world.cam_2d.expected_validation_warning = Some(then_verify_travel_limit_warning);
-    Ok(())
-}
-
 fn when_validate_project_against_target_machine(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
@@ -893,7 +738,7 @@ pub fn verify_travel_envelope_warning(
     Ok(())
 }
 
-fn then_verify_travel_limit_warning(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_verify_travel_limit_warning(world: &mut BddWorld) -> Result<(), StepError> {
     let report = world
         .post_state
         .travel_validation_report

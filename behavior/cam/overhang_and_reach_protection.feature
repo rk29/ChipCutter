@@ -10,10 +10,10 @@ Feature: Overhang Avoidance and Cutter Reach Protection
     And a 3d-adaptive operation with a reduced-flute-wider-shank cutter
     And a 3d-waterline operation with a reduced-flute-wider-shank cutter
     When I generate toolpaths for the setup
-    And I run volumetric 3D stock simulation
+    And I run volumetric-3d stock simulation
     Then both 3-axis operations emit reach-limit warnings
-    And volumetric stock simulation reports zero shank rubs
-    And volumetric stock simulation reports zero critical crashes or gouges
+    And volumetric stock simulation reports zero shank-rubs
+    And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: 3-axis roughing and waterline operations with limited stickout warn of holder clearance limits and avoid tall overhanging roofs
     Given a tall-overhanging-t-flange 3D model
@@ -21,9 +21,9 @@ Feature: Overhang Avoidance and Cutter Reach Protection
     And a 3d-adaptive operation with a limited-stickout cutter
     And a 3d-waterline operation with a limited-stickout cutter
     When I generate toolpaths for the setup
-    And I run volumetric 3D stock simulation
+    And I run volumetric-3d stock simulation
     Then both 3-axis operations emit reach-limit warnings
-    And volumetric stock simulation reports zero critical crashes or gouges
+    And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: 2.5D operations beneath an overhanging bridge warn by default and stay clear when overhang avoidance is enabled
     Given a overhanging-bridge 3D model
@@ -34,10 +34,10 @@ Feature: Overhang Avoidance and Cutter Reach Protection
     And a drilling operation with a twist-drill cutter
     And the operation uses overhang-avoidance-comparison
     When I generate toolpaths for the setup
-    And I run volumetric 3D stock simulation
+    And I run volumetric-3d stock simulation
     Then toolpath generation emits a diagnostic warning
     And the overhang-avoiding 2.5D operations generate safe passes and skip occluded holes
-    And volumetric stock simulation reports zero target-part gouges or holder collisions
+    And volumetric stock simulation reports zero target-part-gouges-or-holder-collisions
 
   Scenario: 2.5D operations on a standard non-overhanging prismatic part emit no false overhang warnings
     Given a prismatic-bracket 3D model

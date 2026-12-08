@@ -21,7 +21,7 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And a rotary-4-axis-sim operation with a ball-nose cutter
     When I generate toolpaths for the setup
     And I enable surface cutting-speed and finish analysis for stock simulation
-    And I run 4th-axis rotary stock simulation
+    And I run 4th-axis-rotary stock simulation
     Then stock simulation reports combined linear-and-rotary effective surface velocity along with dwell and speed-spike percentages
 
   Scenario: Enabling surface cutting-speed and finish analysis leaves remaining-stock metrology and collision diagnostics unchanged

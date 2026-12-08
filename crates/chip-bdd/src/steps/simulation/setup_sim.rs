@@ -54,11 +54,7 @@ fn when_configure_encroaching_fixture_pass(world: &mut BddWorld) -> Result<(), S
         .expected_parallels
         .is_some()
     {
-        world
-            .setups_state
-            .expanded_workholding
-            .pending_encroaching_parallels = true;
-        return Ok(());
+        return crate::steps::setups::configure_encroaching_parallels_pass(world);
     }
     if world.orientation_workholding.rotary_req.is_some() {
         world.orientation_workholding.pending_rotary_encroach = true;
@@ -69,12 +65,6 @@ fn when_configure_encroaching_fixture_pass(world: &mut BddWorld) -> Result<(), S
 }
 
 fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::keepout_reach::try_sim_rapid_avoid(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::setups::try_sim_encroaching_parallels(world) {
-        return res;
-    }
     if let Some(res) = super::volumetric_and_collision::try_sim_clamp_or_spoilboard(world) {
         return res;
     }
@@ -497,13 +487,18 @@ fn then_stock_sim_reports_diagnostic(
 }
 
 fn then_stock_sim_critical_fixture_collision(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::setups::try_verify_encroaching_parallels_collision(world) {
-        return res;
-    }
     if let Some(res) =
         crate::steps::orientation_workholding::try_verify_encroaching_rotary_collision(world)
     {
         return res;
+    }
+    if world
+        .setups_state
+        .expanded_workholding
+        .expected_parallels
+        .is_some()
+    {
+        return crate::steps::setups::verify_encroaching_parallels_collision(world);
     }
     super::volumetric_and_collision::then_clamp_sim_reports_critical_fixture_collision(world)
 }

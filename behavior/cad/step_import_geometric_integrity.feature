@@ -6,6 +6,6 @@ Feature: STEP Model Import Geometric Integrity
 
   Scenario: Importing a STEP model with cylindrical bores and counterbores preserves exact vertical bounds and clean holes
     Given a STEP model containing cylindrical through-holes and cylindrical counterbores with generated dimensions
-    When I import the STEP model
+    When I import the step-model
     Then the imported model bounds match the generated dimensions within geometric tolerance
     And every cylindrical bore and counterbore is closed without stray surface artifacts extending outside the generated part bounds

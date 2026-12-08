@@ -12,12 +12,12 @@ Feature: Tool Library Feeds, Speeds, and Fusion 360 Import
 
   Scenario: Importing a Fusion 360 tool library converts supported cutters and presets while warning on unsupported tool types
     Given a Fusion 360 tool library archive containing supported metric and inch cutters with presets alongside an unsupported tool type
-    When I import the Fusion 360 tool library
+    When I import the fusion-360-tool-library
     Then every supported cutter and cutting preset is converted accurately to canonical millimeter dimensions
     And the import report includes a warning for the unsupported tool type without failing the import
 
   Scenario: Importing a malformed or path-traversal Fusion 360 tool archive is rejected with a clear error
-    Given malformed and path-traversal Fusion 360 tool archives on disk
+    Given invalid-fusion-archives on disk
     When I attempt to import the invalid file
-    Then attempting to import rejects the malformed Fusion 360 archive with a clear error
-    And attempting to import rejects the path-traversal Fusion 360 archive with a clear error
+    Then attempting to import rejects the malformed-fusion-360-archive with a clear error
+    And attempting to import rejects the path-traversal-fusion-360-archive with a clear error

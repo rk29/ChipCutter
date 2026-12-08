@@ -14,12 +14,18 @@ Feature: Post-Processor Safety and Built-In Profile Guards
     And the deleted custom post-processor profile is no longer listed
 
   Scenario: G-code posting rejects an empty setup or unsafe injected control characters with a clear error
-    Given a setup with no enabled operations and a custom post-processor profile containing unsafe injected control characters
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a facing operation with a flat-endmill cutter
+    And the operation uses empty-setup-and-unsafe-post-pair
     When I attempt to post G-code for the setup
-    Then G-code posting rejects the empty setup with a clear error
-    And G-code posting rejects the unsafe injected control characters with a clear error
+    Then G-code posting rejects the empty-setup with a clear error
+    And G-code posting rejects the unsafe-control-characters with a clear error
 
   Scenario: Command-line build blocks G-code export when pre-post stock simulation detects a critical crash
-    Given a saved project on disk whose generated setup causes a critical crash in stock simulation
+    Given a prismatic-block 3D model
+    And a 3-axis setup with exact-model-box stock
+    And a facing operation with a flat-endmill cutter
+    And a configured over-tolerance-part-gouge fault
     When I run command-line build for the project
     Then the command-line build fails and writes no G-code files to the output directory

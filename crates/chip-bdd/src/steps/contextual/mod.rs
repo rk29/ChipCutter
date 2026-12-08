@@ -9,6 +9,7 @@ mod passes_2d;
 mod passes_3d;
 mod passes_reach;
 mod passes_rotary;
+mod passes_setups_post;
 mod setup_and_ops;
 
 use crate::registry::StepRegistry;

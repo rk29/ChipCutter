@@ -10,25 +10,22 @@ use chip_cam::{
     Adaptive3DParams, BoxAnchor27, Contour2DParams, Deburr3DParams, DrillBoreParams,
     FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind, FixtureZRef, GeometrySelectionItem,
     HeightReference, HeightSpec, HoleMachiningMode, MachiningBoundaryMode, Operation,
-    OperationKind, Parallel3DParams, Pocket2DParams, PocketStrategyKind, Scallop3DParams,
-    SegmentMotion3D, Setup, StockConfig, StrategyParams, ToolContainmentMode, VCarveParams,
-    Waterline3DParams, WcsOriginMode, WorkOffsetSlot, extract_selection_features,
+    OperationKind, Parallel3DParams, Pocket2DParams, PocketStrategyKind, Setup, StockConfig,
+    StrategyParams, ToolContainmentMode, VCarveParams, Waterline3DParams, WcsOriginMode,
+    WorkOffsetSlot, extract_selection_features,
 };
 use chip_fixtures::{sample_multi_feature_bracket_step, sample_sculpted_dome_stl_bytes};
 use chip_math::{DVec2, DisplayUnit, ParamLength};
-use chip_project::{
-    ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex, generate_project_blocking,
-};
-use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimVerificationConfig};
+use chip_project::{ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex};
+use chip_sim::{SimEngineKind, SimIssueKind};
 
 use crate::{
     registry::{StepError, StepRegistry},
     steps::{
-        cad::build_parametric_plate_step,
         common::{
             ball_endmill, box_stl_bytes, chamfer_mill, flat_endmill, generate_for_project,
             generate_project_for_world, make_rect_sketch, make_single_setup_project,
-            simulate_project_setup, simulate_setup_for_world, sketch_layer_all, twist_drill,
+            simulate_project_setup, sketch_layer_all, twist_drill,
         },
         params::EnableDisable,
     },
@@ -36,16 +33,12 @@ use crate::{
 };
 
 use super::{
-    state::{FixtureTrim25d3dState, FixtureTrimSimCheck, MultiOpKeepoutState, RapidAvoidState},
+    state::{FixtureTrim25d3dState, FixtureTrimSimCheck, MultiOpKeepoutState},
     verify::verify_no_cuts_inside_keepout_rect,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // K1
-    reg.given(
-        "a setup with multiple drilled holes and a toe clamp positioned across the rapid path between holes",
-        given_drill_holes_with_bridge_clamp,
-    );
     reg.when_param(
         "I {toggle:EnableDisable} automatic rapid fixture avoidance for the setup",
         when_toggle_rapid_avoid,
@@ -60,20 +53,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // K2
-    reg.given(
-        "2.5D and 3D setups with workholding clamps overlapping the machining zone, a spoilboard beneath the stock, and Avoid All Setup Fixtures enabled",
-        given_fixture_trimmed_25d_and_3d,
-    );
     reg.then(
         "cutting passes remove expected material while ignoring the spoilboard beneath the stock",
         then_fixture_trimmed_removes_expected_material,
     );
 
     // K3
-    reg.given(
-        "contour, V-Carve, drilling, 3D surfacing, and 3D edge deburring operations paired with sketched keep-out regions",
-        given_multi_op_keepout_scenarios,
-    );
     reg.then(
         "every operation excludes cutting moves inside its inflated keep-out region",
         then_multi_op_keepout_excludes_blocked_moves,
@@ -86,12 +71,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "every operation still cuts its remaining unblocked areas",
         then_multi_op_keepout_cuts_unblocked_areas,
     );
-
-    // K4
-    reg.given(
-        "a 3D surfacing operation whose keep-out region covers the entire machining area",
-        given_fully_blocked_keepout_op,
-    );
 }
 
 // ── Scenario K1: Automatic rapid fixture avoidance off vs on ─────────────────────────────────────
@@ -101,148 +80,6 @@ fn when_toggle_rapid_avoid(world: &mut BddWorld, toggle: EnableDisable) -> Resul
         EnableDisable::Disable => when_disable_rapid_avoid(world),
         EnableDisable::Enable => when_enable_rapid_avoid(world),
     }
-}
-
-fn given_drill_holes_with_bridge_clamp(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("plate_x_mm", 90.0, 110.0, 5.0);
-    let ly = world.rng.f64_step("plate_y_mm", 70.0, 90.0, 5.0);
-    let lz = world.rng.f64_step("plate_z_mm", 14.0, 18.0, 2.0);
-    let hole_r = 3.0;
-    let margin = 15.0;
-    let holes = [
-        (margin, margin, hole_r),
-        (lx - margin, margin, hole_r),
-        (lx - margin, ly - margin, hole_r),
-        (margin, ly - margin, hole_r),
-    ];
-    let step = build_parametric_plate_step(
-        "rapid_avoid_plate.step",
-        [lx, ly, lz],
-        0.0,
-        &holes,
-        &[],
-        false,
-    )?;
-    let cad_doc = crate::steps::common::load_step_doc("rapid_avoid_plate.step", step.as_bytes())?;
-
-    let drill = twist_drill("drill_6", 1, 6.0).stickout(40.0).build();
-    let retract_z = world.rng.f64_step("retract_z_mm", 3.5, 4.5, 0.5);
-    let strap_h = world.rng.f64_step("strap_height_mm", 7.0, 10.0, 1.0);
-    let stud_h = world.rng.f64_step("stud_height_mm", 8.0, 12.0, 1.0);
-
-    let mut project = ProjectDocument::new("Rapid Fixture Avoidance");
-    let sha = compute_sha256_hex(step.as_bytes());
-    project
-        .models
-        .push(ModelEntry::new("model_1", "rapid_avoid_plate.step", &sha));
-    project.tools.push(drill.clone());
-    let setup = &mut project.setups[0];
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, 12.0);
-
-    let seed_hole = cad_doc
-        .faces
-        .iter()
-        .find(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Cylinder {
-                    radius_mm,
-                    is_internal: true,
-                    ..
-                } if (radius_mm - hole_r).abs() < 1e-2
-            )
-        })
-        .ok_or_else(|| StepError::Execution("failed to find cylindrical hole face".to_string()))?
-        .id;
-
-    let mut hole_items = Vec::new();
-    for fid in find_same_diameter_holes(&cad_doc, seed_hole, 1e-2, 1e-2) {
-        let binding = cad_doc
-            .bind_face(fid)
-            .ok_or_else(|| StepError::Execution("bind hole face failed".to_string()))?;
-        hole_items.push(GeometrySelectionItem::CylindricalHole { binding });
-    }
-
-    let mut op = Operation::new("op_drill_4", "Drill 4 Holes", OperationKind::DrillBore);
-    op.tool_id = Some(drill.id.clone());
-    op.selections = hole_items;
-    op.heights.retract = HeightSpec::new(HeightReference::StockTop, retract_z);
-    op.heights.feed = HeightSpec::new(HeightReference::StockTop, 2.0);
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -5.0);
-    op.strategy = Some(StrategyParams::DrillBore(DrillBoreParams {
-        mode: HoleMachiningMode::Drill,
-        ..DrillBoreParams::default()
-    }));
-    project.setups[0].operations.push(op);
-
-    // Generate baseline without fixtures to locate the longest horizontal rapid between holes
-    let mut base_cache = ToolpathCache::new(16);
-    let base_batch = generate_project_blocking(&mut project, &cad_doc, &mut base_cache, 1);
-    if !base_batch.is_ok() || base_batch.generated.is_empty() {
-        return Err(StepError::Execution(format!(
-            "baseline drill generation failed: {:?}",
-            base_batch.errors
-        )));
-    }
-    let longest_rapid = base_batch
-        .generated
-        .iter()
-        .flat_map(|(_, _, tp)| tp.segments_wcs.iter())
-        .filter(|seg| matches!(seg.motion, SegmentMotion3D::Rapid))
-        .max_by(|a, b| {
-            let la = (a.end_wcs.x - a.start_wcs.x).hypot(a.end_wcs.y - a.start_wcs.y);
-            let lb = (b.end_wcs.x - b.start_wcs.x).hypot(b.end_wcs.y - b.start_wcs.y);
-            la.total_cmp(&lb)
-        })
-        .ok_or_else(|| {
-            StepError::Execution("no horizontal rapid found between holes".to_string())
-        })?;
-
-    let dxy = DVec2::new(
-        longest_rapid.end_wcs.x - longest_rapid.start_wcs.x,
-        longest_rapid.end_wcs.y - longest_rapid.start_wcs.y,
-    );
-    let mid = longest_rapid.start_wcs.lerp(longest_rapid.end_wcs, 0.5);
-    let perp_yaw_deg = dxy.y.atan2(dxy.x).to_degrees() + 90.0;
-    let clamp_id = "bridge_clamp".to_string();
-    let mut clamp = FixtureBody::default_toe_clamp(
-        clamp_id.clone(),
-        "Bridge Toe Clamp",
-        DVec2::new(mid.x, mid.y),
-        perp_yaw_deg,
-    );
-    if let FixtureKind::ToeClamp {
-        strap_length,
-        strap_width,
-        strap_height,
-        stud_height_above_strap,
-        ..
-    } = &mut clamp.kind
-    {
-        *strap_length = ParamLength::from_mm(22.0);
-        *strap_width = ParamLength::from_mm(8.0);
-        *strap_height = ParamLength::from_mm(strap_h);
-        *stud_height_above_strap = ParamLength::from_mm(stud_h);
-    }
-    project.setups[0].fixtures.push(clamp);
-
-    world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.set_primary_model_bytes("rapid_avoid_plate.step", step.into_bytes());
-    world.active_setup_idx = 0;
-    world.keepout_reach.rapid_avoid = Some(RapidAvoidState {
-        clamp_id,
-        rapid_avoid_enabled: false,
-        lifts_off: 0,
-        lifts_on: 0,
-        collision_off: false,
-        collision_on: false,
-    });
-    Ok(())
 }
 
 fn when_disable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
@@ -256,11 +93,24 @@ fn when_disable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_enable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
+    // Capture the fixture collision result from the immediately preceding disabled-mode simulation.
+    let clamp_id = world
+        .keepout_reach
+        .rapid_avoid
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
+        .clamp_id
+        .clone();
+    let collided_off = world
+        .driver_sim_results
+        .first()
+        .is_some_and(|sim| sim.colliding_fixture_ids().contains(&clamp_id));
     let st = world
         .keepout_reach
         .rapid_avoid
         .as_mut()
         .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
+    st.collision_off = collided_off;
     st.rapid_avoid_enabled = true;
     Ok(())
 }
@@ -273,35 +123,6 @@ pub(super) fn when_gen_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError
         .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
         .rapid_avoid_enabled;
     generate_rapid_avoid_mode(world, enabled)
-}
-
-pub(super) fn when_sim_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
-    let enabled = world
-        .keepout_reach
-        .rapid_avoid
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
-        .rapid_avoid_enabled;
-    let sim = simulate_setup_for_world(
-        world,
-        0,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    )?;
-    let st = world
-        .keepout_reach
-        .rapid_avoid
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
-    if enabled {
-        st.collision_on = sim
-            .diagnostic_counts()
-            .has_kind(SimIssueKind::FixtureCollision);
-    } else {
-        st.collision_off = sim.colliding_fixture_ids().contains(&st.clamp_id);
-    }
-    Ok(())
 }
 
 fn generate_rapid_avoid_mode(world: &mut BddWorld, enabled: bool) -> Result<(), StepError> {
@@ -366,6 +187,12 @@ fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), St
         .rapid_avoid
         .as_ref()
         .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
+    let collision_on = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?
+        .diagnostic_counts()
+        .has_kind(SimIssueKind::FixtureCollision);
 
     if st.lifts_on < 1 {
         return Err(StepError::Assertion(
@@ -373,7 +200,7 @@ fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), St
                 .to_string(),
         ));
     }
-    if st.collision_on {
+    if collision_on {
         return Err(StepError::Assertion(
             "expected 0 FixtureCollision diagnostics once automatic rapid avoidance is enabled"
                 .to_string(),
@@ -384,7 +211,7 @@ fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), St
 
 // ── Scenario K2: Avoid All Setup Fixtures trims 2.5D & 3D while ignoring spoilboard ──────────────
 
-fn given_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
     let radial_clr = world
         .rng
         .f64_step("avoid_radial_clearance_mm", 0.8, 1.4, 0.2);
@@ -714,7 +541,7 @@ pub(super) fn then_fixture_trimmed_zero_collisions_and_crashes(
 
 // ── Scenario K3: Multi-op sketch keep-out (Contour, VCarve, Drill, Deburr3D, Waterline3D) ────────
 
-fn given_multi_op_keepout_scenarios(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_multi_op_keepout_scenarios(world: &mut BddWorld) -> Result<(), StepError> {
     let radial_clr = world.rng.f64_step("radial_clearance_mm", 1.0, 1.6, 0.2);
     let contour_depth = world.rng.f64_step("contour_depth_mm", 3.0, 5.0, 0.5);
     let vcarve_flat_depth = world.rng.f64_step("vcarve_flat_depth_mm", 1.8, 2.4, 0.2);
@@ -1171,61 +998,7 @@ fn then_multi_op_keepout_cuts_unblocked_areas(world: &mut BddWorld) -> Result<()
 
 // ── Scenario K4: 100%-excluded cutting area returns EmptyToolpath ────────────────────────────────
 
-fn given_fully_blocked_keepout_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let dome_stl = sample_sculpted_dome_stl_bytes();
-    let doc = load_mesh_cad_document(
-        "sculpted_dome.stl",
-        &dome_stl,
-        &MeshImportOptions::default(),
-    )
-    .map_err(|e| StepError::Execution(format!("load dome STL: {e}")))?;
-    let margin = world.rng.f64_step("cover_margin_mm", 5.0, 15.0, 2.5);
-    let radial_clr = world.rng.f64_step("radial_clearance_mm", 0.5, 1.5, 0.25);
-
-    let mut setup = Setup::new("s1", "Dome", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
-    };
-    let sk_full = make_rect_sketch(
-        "sk_full",
-        "Full Avoid",
-        "s1",
-        -margin,
-        -margin,
-        70.0 + 2.0 * margin,
-        70.0 + 2.0 * margin,
-    );
-    let sketches = vec![sk_full];
-    let ball6 = ball_endmill("ball_6", 1, 6.0)
-        .flute_length(24.0)
-        .stickout(40.0)
-        .build();
-
-    let mut op = Operation::new("op_sc", "Scallop Blocked", OperationKind::Scallop3D);
-    op.tool_id = Some(ball6.id.clone());
-    op.strategy = Some(StrategyParams::Scallop3D(Scallop3DParams::default()));
-    op.avoid.selections.push(sketch_layer_all("sk_full"));
-    op.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
-
-    let model_ref = Some(("sculpted_dome.stl", dome_stl.as_slice()));
-    let project = make_single_setup_project(
-        "Fully Blocked Keepout",
-        model_ref,
-        setup,
-        sketches,
-        vec![ball6],
-        vec![op],
-    );
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("sculpted_dome.stl", dome_stl);
-    world.active_setup_idx = 0;
-    world.cam_2d.expected_gen_error = Some(then_fully_blocked_empty_toolpath);
-    Ok(())
-}
-
-fn then_fully_blocked_empty_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn then_fully_blocked_empty_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
     let err_msg = world
         .cam_2d
         .last_gen_errors

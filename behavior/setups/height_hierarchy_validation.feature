@@ -5,10 +5,11 @@ Feature: Operation Z Height Hierarchy Validation
   So that unsafe clearance, retract, feed, top, or bottom height inversions cannot generate dangerous toolpaths
 
   Scenario: Configuring inverted operation Z height planes fails before toolpath generation
-    Given a setup with a 3D part model
-    And a machining operation in the setup
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a facing operation with a flat-endmill cutter
     When I invert an operation Z height plane order
     And I validate the project
     And I attempt to generate toolpaths for the setup
-    Then project validation reports a validation error
+    Then project validation reports validation-error
     And toolpath generation fails with an actionable error

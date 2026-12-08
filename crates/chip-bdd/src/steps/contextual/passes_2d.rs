@@ -739,7 +739,7 @@ fn apply_fixture_avoidance_clearance(world: &mut BddWorld) -> Result<(), StepErr
         });
     }
 
-    if let Some(af) = world.adaptive_fixture.as_mut() {
+    if let Some(af) = world.cursor.adaptive_fixture.as_mut() {
         af.clearance_margin_mm = margin;
         af.tool_radius_mm = 0.5 * tool_d;
     }

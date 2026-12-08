@@ -17,8 +17,8 @@ Feature: Operation Lifecycle, Feedrate Optimization, and Machinability Advisor
     And I generate toolpaths for the setup
     And I post G-code for the setup
     And I edit the upstream roughing operation parameters
-    Then the suppressed operation is excluded from the generated toolpaths
-    And the suppressed operation is excluded from the posted G-code
+    Then the suppressed operation is excluded from the generated-toolpaths
+    And the suppressed operation is excluded from the posted-gcode
     And both the edited roughing operation and the downstream rest machining operation are flagged out of date
 
   Scenario: Engagement-aware feedrate optimization slows cutting moves into concave arcs and sharp corners without altering rapids, plunges, or canned drill cycles
@@ -41,5 +41,5 @@ Feature: Operation Lifecycle, Feedrate Optimization, and Machinability Advisor
     When I run the Machinability Advisor on the setup
     And I apply the recommended Machinability Advisor fixes
     And I run the Machinability Advisor on the setup
-    Then the Machinability Advisor reports a critical cutting hazard
-    And the Machinability Advisor reports zero critical hazards
+    Then the Machinability Advisor reports critical-cutting-hazard
+    And the Machinability Advisor reports zero-critical-hazards

@@ -12,6 +12,6 @@ Feature: Outline and Single-Line Engraving Typography
 
   Scenario: Placing single-line engraving typography produces open single-pass strokes
     Given a pure-2D sketch prepared for lettering
-    When I place single-line engraving typography at a generated height
+    When I place single-line-engraving typography at a generated height
     Then the typography produces open single-pass strokes with no filled outline regions
     And the engraved strokes match the generated lettering height within tolerance

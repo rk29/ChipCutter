@@ -5,7 +5,7 @@ Feature: Setup Work Coordinate System Orientation and Origin
   So that part coordinates align accurately on the machine and invalid work coordinate system configurations are rejected clearly
 
   Scenario: Anchoring a setup work coordinate system to a stock box point with an XYZ offset aligns part coordinates accurately
-    Given a 3D part model in relative box raw stock with generated dimensions
+    Given a 3D part model in relative-box-stock with generated dimensions
     When I anchor the setup work coordinate system to a stock box point with a generated XYZ offset
     Then the resolved work coordinate system places the anchored stock point shifted by the generated offset at the origin
     And the resolved part bounds match the generated model dimensions relative to the shifted work coordinate system
@@ -14,4 +14,4 @@ Feature: Setup Work Coordinate System Orientation and Origin
     Given a pure-2D project with flat stock
     When I configure the setup work coordinate system to reference a 3D CAD feature
     And I validate the project
-    Then project validation reports a validation error
+    Then project validation reports validation-error

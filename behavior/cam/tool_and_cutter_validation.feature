@@ -7,7 +7,7 @@ Feature: Tool Geometry and Operation Cutter Compatibility Validation
   Scenario: Defining a cutter with invalid physical dimensions fails project validation
     Given a project whose tool library contains cutters with invalid physical dimensions
     When I validate the project
-    Then project validation reports a validation error
+    Then project validation reports validation-error
 
   Scenario: Assigning an incompatible cutter type to a machining operation is rejected with a clear error
     Given a through-hole-plate 3D model
@@ -17,5 +17,5 @@ Feature: Tool Geometry and Operation Cutter Compatibility Validation
     And a 2d-pocket operation with a twist-drill cutter
     When I validate the project
     And I attempt to generate toolpaths for the setup
-    Then project validation reports a validation error
+    Then project validation reports validation-error
     And toolpath generation fails with an actionable error

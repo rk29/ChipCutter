@@ -1,16 +1,15 @@
 //! Strictly `kebab-case` closed-set [`StepParam`] domain enums for composable contextual BDD
 //! `Given` step templates (`Phase 40`, Rule 1 & Rule 4).
 //!
-//! Every enum sets `REQUIRE_KEBAB_CASE = true` and is registered via
-//! [`StepRegistry::register_kebab_param`] so `validate_templates()` mechanically enforces
-//! `^[a-z0-9]+(-[a-z0-9]+)*$` tokens with zero unused variants.
+//! Every enum is registered via [`StepRegistry::register_param`] so `validate_templates()`
+//! mechanically enforces `^[a-z0-9]+(-[a-z0-9]+)*$` tokens globally with zero unused variants.
 
 use chip_cam::OperationKind;
 
 use crate::{
     builders::world_context::{
-        ContextCutterClass, ContextFaultSpec, ContextFixtureSpec, ContextSetupKind,
-        ContextStockPreset,
+        ContextCutterClass, ContextFaultSpec, ContextFixtureSpec, ContextKeepoutSpec,
+        ContextMachineClass, ContextSetupKind, ContextStockPreset,
     },
     context::ModelArchetype,
     registry::StepRegistry,
@@ -19,16 +18,18 @@ use crate::{
 
 /// Registers every contextual `kebab-case` [`StepParam`] domain enum on `reg`.
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.register_kebab_param::<ModelArchetype>();
-    reg.register_kebab_param::<SetupKind>();
-    reg.register_kebab_param::<StockPreset>();
-    reg.register_kebab_param::<CutterClass>();
-    reg.register_kebab_param::<CamOpKind>();
-    reg.register_kebab_param::<BoundaryMode>();
-    reg.register_kebab_param::<BoundaryModifier>();
-    reg.register_kebab_param::<OpPassModifier>();
-    reg.register_kebab_param::<FixturePreset>();
-    reg.register_kebab_param::<SimFaultMode>();
+    reg.register_param::<ModelArchetype>();
+    reg.register_param::<SetupKind>();
+    reg.register_param::<StockPreset>();
+    reg.register_param::<CutterClass>();
+    reg.register_param::<CamOpKind>();
+    reg.register_param::<BoundaryMode>();
+    reg.register_param::<BoundaryModifier>();
+    reg.register_param::<OpPassModifier>();
+    reg.register_param::<FixturePreset>();
+    reg.register_param::<KeepoutPreset>();
+    reg.register_param::<MachineClass>();
+    reg.register_param::<SimFaultMode>();
 }
 
 // ── ModelArchetype ───────────────────────────────────────────────────────────────────────────────
@@ -69,7 +70,6 @@ impl StepParam for ModelArchetype {
         "eccentric-crankshaft",
         "eccentric-void-shaft",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         Self::from_kebab_str(token)
@@ -110,7 +110,6 @@ impl StepParam for SetupKind {
         "2-linear-plus-rotary",
         "indexed-3-plus-1",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -136,6 +135,18 @@ pub enum StockPreset {
     Cylindrical,
     DeepRectangularBox,
     RectangularBoxRotary,
+    TwoSidedAllowanceBox,
+    Flipped180CarryoverBox,
+    CarryoverBox,
+    OversizedForMachineTravel,
+    FixturePlateBox,
+    FixturePlateFlipBox,
+    ViseCapacityBox,
+    OversizedViseBox,
+    ThroughCutBox,
+    RiserBlockBox,
+    CylindricalBarX,
+    ArbitraryOrientationBox,
 }
 
 impl StockPreset {
@@ -149,6 +160,18 @@ impl StockPreset {
             Self::Cylindrical => ContextStockPreset::Cylindrical,
             Self::DeepRectangularBox => ContextStockPreset::DeepRectangularBox,
             Self::RectangularBoxRotary => ContextStockPreset::RectangularBoxRotary,
+            Self::TwoSidedAllowanceBox => ContextStockPreset::TwoSidedAllowanceBox,
+            Self::Flipped180CarryoverBox => ContextStockPreset::Flipped180CarryoverBox,
+            Self::CarryoverBox => ContextStockPreset::CarryoverBox,
+            Self::OversizedForMachineTravel => ContextStockPreset::OversizedForMachineTravel,
+            Self::FixturePlateBox => ContextStockPreset::FixturePlateBox,
+            Self::FixturePlateFlipBox => ContextStockPreset::FixturePlateFlipBox,
+            Self::ViseCapacityBox => ContextStockPreset::ViseCapacityBox,
+            Self::OversizedViseBox => ContextStockPreset::OversizedViseBox,
+            Self::ThroughCutBox => ContextStockPreset::ThroughCutBox,
+            Self::RiserBlockBox => ContextStockPreset::RiserBlockBox,
+            Self::CylindricalBarX => ContextStockPreset::CylindricalBarX,
+            Self::ArbitraryOrientationBox => ContextStockPreset::ArbitraryOrientationBox,
         }
     }
 }
@@ -163,8 +186,19 @@ impl StepParam for StockPreset {
         "cylindrical",
         "deep-rectangular-box",
         "rectangular-box-rotary",
+        "two-sided-allowance-box",
+        "flipped-180-carryover-box",
+        "carryover-box",
+        "oversized-for-machine-travel",
+        "fixture-plate-box",
+        "fixture-plate-flip-box",
+        "vise-capacity-box",
+        "oversized-vise-box",
+        "through-cut-box",
+        "riser-block-box",
+        "cylindrical-bar-x",
+        "arbitrary-orientation-box",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -175,6 +209,18 @@ impl StepParam for StockPreset {
             "cylindrical" => Some(Self::Cylindrical),
             "deep-rectangular-box" => Some(Self::DeepRectangularBox),
             "rectangular-box-rotary" => Some(Self::RectangularBoxRotary),
+            "two-sided-allowance-box" => Some(Self::TwoSidedAllowanceBox),
+            "flipped-180-carryover-box" => Some(Self::Flipped180CarryoverBox),
+            "carryover-box" => Some(Self::CarryoverBox),
+            "oversized-for-machine-travel" => Some(Self::OversizedForMachineTravel),
+            "fixture-plate-box" => Some(Self::FixturePlateBox),
+            "fixture-plate-flip-box" => Some(Self::FixturePlateFlipBox),
+            "vise-capacity-box" => Some(Self::ViseCapacityBox),
+            "oversized-vise-box" => Some(Self::OversizedViseBox),
+            "through-cut-box" => Some(Self::ThroughCutBox),
+            "riser-block-box" => Some(Self::RiserBlockBox),
+            "cylindrical-bar-x" => Some(Self::CylindricalBarX),
+            "arbitrary-orientation-box" => Some(Self::ArbitraryOrientationBox),
             _ => None,
         }
     }
@@ -264,7 +310,6 @@ impl StepParam for CutterClass {
         "reduced-flute-wider-shank",
         "limited-stickout",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -396,7 +441,6 @@ impl StepParam for CamOpKind {
         "rotary-2-linear",
         "rotary-4-axis-sim",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -446,7 +490,6 @@ impl StepParam for BoundaryMode {
         "selected-region",
         "full-part",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -495,7 +538,6 @@ impl StepParam for BoundaryModifier {
         "l-shaped-deck-around-boss",
         "inset-boss-region",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -583,6 +625,16 @@ pub enum OpPassModifier {
     RotaryAdvisorAndCycleParity,
     PolarVoidAndStubMetrology,
     OverhangingRoofTslotUndercut,
+    AvoidAllSetupFixtures,
+    MultiOpSketchedKeepouts,
+    IndexedOppositeAngleFixtureAvoidance,
+    SharedFacePocketRegion,
+    TwoZoneAcrossStockPockets,
+    CentralThroughCutPocket,
+    GeneratedInchPeckDrilling,
+    GeneratedRotaryPostSpiral,
+    InternalAndExternalThreadPost,
+    EmptySetupAndUnsafePostPair,
 }
 
 impl StepParam for OpPassModifier {
@@ -650,8 +702,17 @@ impl StepParam for OpPassModifier {
         "rotary-advisor-and-cycle-parity",
         "polar-void-and-stub-metrology",
         "overhanging-roof-tslot-undercut",
+        "avoid-all-setup-fixtures",
+        "multi-op-sketched-keepouts",
+        "indexed-opposite-angle-fixture-avoidance",
+        "shared-face-pocket-region",
+        "two-zone-across-stock-pockets",
+        "central-through-cut-pocket",
+        "generated-inch-peck-drilling",
+        "generated-rotary-post-spiral",
+        "internal-and-external-thread-post",
+        "empty-setup-and-unsafe-post-pair",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -717,6 +778,18 @@ impl StepParam for OpPassModifier {
             "rotary-advisor-and-cycle-parity" => Some(Self::RotaryAdvisorAndCycleParity),
             "polar-void-and-stub-metrology" => Some(Self::PolarVoidAndStubMetrology),
             "overhanging-roof-tslot-undercut" => Some(Self::OverhangingRoofTslotUndercut),
+            "avoid-all-setup-fixtures" => Some(Self::AvoidAllSetupFixtures),
+            "multi-op-sketched-keepouts" => Some(Self::MultiOpSketchedKeepouts),
+            "indexed-opposite-angle-fixture-avoidance" => {
+                Some(Self::IndexedOppositeAngleFixtureAvoidance)
+            }
+            "shared-face-pocket-region" => Some(Self::SharedFacePocketRegion),
+            "two-zone-across-stock-pockets" => Some(Self::TwoZoneAcrossStockPockets),
+            "central-through-cut-pocket" => Some(Self::CentralThroughCutPocket),
+            "generated-inch-peck-drilling" => Some(Self::GeneratedInchPeckDrilling),
+            "generated-rotary-post-spiral" => Some(Self::GeneratedRotaryPostSpiral),
+            "internal-and-external-thread-post" => Some(Self::InternalAndExternalThreadPost),
+            "empty-setup-and-unsafe-post-pair" => Some(Self::EmptySetupAndUnsafePostPair),
             _ => None,
         }
     }
@@ -731,6 +804,8 @@ pub enum FixturePreset {
     WorkholdingClampWithClearance,
     SpoilboardWithAllowedOvercut,
     RotaryChuckKeepout,
+    BridgeToeClampAcrossRapids,
+    TopSideIndexedClamp,
 }
 
 impl FixturePreset {
@@ -745,6 +820,8 @@ impl FixturePreset {
             }
             Self::SpoilboardWithAllowedOvercut => ContextFixtureSpec::SpoilboardWithAllowedOvercut,
             Self::RotaryChuckKeepout => ContextFixtureSpec::RotaryChuckKeepout,
+            Self::BridgeToeClampAcrossRapids => ContextFixtureSpec::BridgeToeClampAcrossRapids,
+            Self::TopSideIndexedClamp => ContextFixtureSpec::TopSideIndexedClamp,
         }
     }
 }
@@ -756,8 +833,9 @@ impl StepParam for FixturePreset {
         "workholding-clamp-with-clearance",
         "spoilboard-with-allowed-overcut",
         "rotary-chuck-keepout",
+        "bridge-toe-clamp-across-rapids",
+        "top-side-indexed-clamp",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -765,6 +843,94 @@ impl StepParam for FixturePreset {
             "workholding-clamp-with-clearance" => Some(Self::WorkholdingClampWithClearance),
             "spoilboard-with-allowed-overcut" => Some(Self::SpoilboardWithAllowedOvercut),
             "rotary-chuck-keepout" => Some(Self::RotaryChuckKeepout),
+            "bridge-toe-clamp-across-rapids" => Some(Self::BridgeToeClampAcrossRapids),
+            "top-side-indexed-clamp" => Some(Self::TopSideIndexedClamp),
+            _ => None,
+        }
+    }
+}
+
+// ── KeepoutPreset ────────────────────────────────────────────────────────────────────────────────
+
+/// Reusable or operation-scoped keep-out region preset attached to the active contextual setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepoutPreset {
+    PositiveClearanceReusable,
+    BareReusable,
+    FullMachiningArea,
+    RotaryAxialCenterBand,
+}
+
+impl KeepoutPreset {
+    #[must_use]
+    pub const fn to_context(self) -> ContextKeepoutSpec {
+        match self {
+            Self::PositiveClearanceReusable => ContextKeepoutSpec::PositiveClearanceReusable,
+            Self::BareReusable => ContextKeepoutSpec::BareReusable,
+            Self::FullMachiningArea => ContextKeepoutSpec::FullMachiningArea,
+            Self::RotaryAxialCenterBand => ContextKeepoutSpec::RotaryAxialCenterBand,
+        }
+    }
+}
+
+impl StepParam for KeepoutPreset {
+    const TYPE_NAME: &'static str = "KeepoutPreset";
+    const VARIANTS: &'static [&'static str] = &[
+        "positive-clearance-reusable",
+        "bare-reusable",
+        "full-machining-area",
+        "rotary-axial-center-band",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "positive-clearance-reusable" => Some(Self::PositiveClearanceReusable),
+            "bare-reusable" => Some(Self::BareReusable),
+            "full-machining-area" => Some(Self::FullMachiningArea),
+            "rotary-axial-center-band" => Some(Self::RotaryAxialCenterBand),
+            _ => None,
+        }
+    }
+}
+
+// ── MachineClass ─────────────────────────────────────────────────────────────────────────────────
+
+/// Semantic machine profile equivalence class targeted by contextual setup/post scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineClass {
+    AtcCapable,
+    SplitByTool,
+    FourAxisRotary,
+    CompactTravelLimit,
+}
+
+impl MachineClass {
+    #[must_use]
+    pub const fn to_context(self) -> ContextMachineClass {
+        match self {
+            Self::AtcCapable => ContextMachineClass::AtcCapable,
+            Self::SplitByTool => ContextMachineClass::SplitByTool,
+            Self::FourAxisRotary => ContextMachineClass::FourAxisRotary,
+            Self::CompactTravelLimit => ContextMachineClass::CompactTravelLimit,
+        }
+    }
+}
+
+impl StepParam for MachineClass {
+    const TYPE_NAME: &'static str = "MachineClass";
+    const VARIANTS: &'static [&'static str] = &[
+        "atc-capable",
+        "split-by-tool",
+        "4-axis-rotary",
+        "compact-travel-limit",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "atc-capable" => Some(Self::AtcCapable),
+            "split-by-tool" => Some(Self::SplitByTool),
+            "4-axis-rotary" => Some(Self::FourAxisRotary),
+            "compact-travel-limit" => Some(Self::CompactTravelLimit),
             _ => None,
         }
     }
@@ -802,7 +968,6 @@ impl StepParam for SimFaultMode {
         "short-stickout-deep-pocket",
         "exceeding-flute-depth",
     ];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {

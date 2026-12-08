@@ -58,14 +58,12 @@ fn given_model_archetype(world: &mut BddWorld, model: ModelArchetype) -> Result<
 fn given_setup_with_stock(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let kind: SetupKind = args.param("kind")?;
     let stock: StockPreset = args.param("stock")?;
+    if super::passes_setups_post::try_apply_special_setup_preset(world, kind, stock)? {
+        return Ok(());
+    }
     let tag = match stock {
         StockPreset::Cylindrical => Some(SetupTag::CylindricalStock),
-        StockPreset::RectangularBox
-        | StockPreset::ExtendedRectangularBox
-        | StockPreset::FacingAllowanceBox
-        | StockPreset::ExactModelBox
-        | StockPreset::DeepRectangularBox
-        | StockPreset::RectangularBoxRotary => {
+        _ => {
             if world.cursor.setup_tags.contains_key(&SetupTag::Primary) {
                 Some(SetupTag::Secondary)
             } else {

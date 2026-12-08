@@ -5,25 +5,25 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
   So that 4th-axis and modular fixture-plate setups stay protected against headstock, chuck, tailstock, and clamp collisions
 
   Scenario: Built-in 4th-axis rotary module fixtures protect headstock, chuck, and tailstock from collisions
-    Given a 4th-axis rotary setup with cylindrical stock and a built-in rotary machine profile
-    When I add a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock to the setup
+    Given a target machine of class 4-axis-rotary
+    When I add rotary-module-with-chuck-and-tailstock to the setup
     And I generate toolpaths for the setup
     And I run setup stock simulation
     And I configure a cutter pass encroaching into the setup fixture
-    And I run 4th-axis rotary stock simulation
+    And I run 4th-axis-rotary stock simulation
     Then the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry
-    And setup stock simulation reports zero fixture collisions
-    And setup stock simulation reports a critical fixture collision diagnostic
+    And setup stock simulation reports zero fixture-collisions
+    And setup stock simulation reports critical fixture-collision diagnostic
 
   Scenario: Metric modular fixture plate defaults to staggered combined holes, resolves friendly machine aliases, and balances clamps on opposite ends
-    Given a part mounted on raw stock ready for a metric modular fixture plate flip setup
-    When I add a default metric modular fixture plate to the setup
+    Given a 3-axis setup with fixture-plate-flip-box stock
+    When I add default-metric-fixture-plate to the setup
     And I resolve the Makera Z1 machine alias
-    And I run the modular fixture plate flip wizard
+    And I run the modular-fixture-plate-flip wizard
     And I generate toolpaths for the setup
     And I run multi-setup stock simulation
     Then the metric modular fixture plate defaults to a staggered combined hole grid
     And the Makera Z1 machine alias resolves cleanly to the Makera Z1 profile
     And the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece
-    And setup stock simulation reports zero fixture collisions
-    And setup stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero fixture-collisions
+    And setup stock simulation reports zero critical-crashes-or-gouges

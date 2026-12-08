@@ -102,17 +102,15 @@ pub fn is_valid_kebab_case(token: &str) -> bool {
 
 /// Closed-set domain enum usable as a typed `{name:TYPE_NAME}` placeholder in BDD step templates.
 ///
-/// Rule 1 guardrail: only finite, enumerated equivalence-class tokens may implement `StepParam`;
-/// unconstrained string and floating-point wildcards are deliberately forbidden.
+/// Rule 1 guardrail: only finite, enumerated equivalence-class tokens in strict `kebab-case`
+/// (`^[a-z0-9]+(-[a-z0-9]+)*$`) may implement `StepParam`; unconstrained string and
+/// floating-point wildcards are deliberately forbidden.
 pub trait StepParam: Sized + Copy + 'static {
-    /// Canonical type name referenced in template placeholders (e.g. `"CriticalSimDiagnostic"`).
+    /// Canonical type name referenced in template placeholders (e.g. `"SimDiagnosticKind"`).
     const TYPE_NAME: &'static str;
-    /// Complete finite set of exact Gherkin tokens accepted by this parameter type.
+    /// Complete finite set of exact lowercase ASCII `kebab-case` Gherkin tokens accepted by this
+    /// parameter type.
     const VARIANTS: &'static [&'static str];
-    /// Opt-in strict `kebab-case` enforcement (`^[a-z0-9]+(-[a-z0-9]+)*$`) for contextual enums
-    /// (`p40-m1`–`p40-m3`). Defaults to `false` so Phase 39 prose enums remain untouched until
-    /// `p40-m4` activates global enforcement.
-    const REQUIRE_KEBAB_CASE: bool = false;
     /// Parses a matched Gherkin token into the strongly-typed enum variant.
     fn parse(token: &str) -> Option<Self>;
 }
@@ -122,10 +120,8 @@ pub trait StepParam: Sized + Copy + 'static {
 pub struct ParamTypeSpec {
     pub type_name: &'static str,
     pub variants: &'static [&'static str],
-    /// Whether this parameter type enforces strict `kebab-case` variants.
-    pub kebab_only: bool,
     /// Variants sorted longest-first (tie-broken lexicographically) for deterministic greedy
-    /// matching of multi-word variants that share a prefix.
+    /// matching of variants that share a prefix.
     pub(crate) variants_longest_first: Vec<&'static str>,
 }
 
@@ -213,19 +209,10 @@ pub enum StepTemplateError {
     },
 }
 
-/// Validates a [`StepParam`] implementation and builds its [`ParamTypeSpec`], enforcing strict
-/// `kebab-case` variants whenever `E::REQUIRE_KEBAB_CASE` is `true`.
+/// Validates a [`StepParam`] implementation and builds its [`ParamTypeSpec`], unconditionally
+/// enforcing strict `kebab-case` (`^[a-z0-9]+(-[a-z0-9]+)*$`) on every variant.
 pub fn validate_param_type_spec<E: StepParam>() -> Result<ParamTypeSpec, StepTemplateError> {
-    validate_param_type_spec_with_kebab::<E>(E::REQUIRE_KEBAB_CASE)
-}
-
-/// Validates a [`StepParam`] implementation and builds its [`ParamTypeSpec`], enforcing strict
-/// `kebab-case` variants when `require_kebab || E::REQUIRE_KEBAB_CASE`.
-pub fn validate_param_type_spec_with_kebab<E: StepParam>(
-    require_kebab: bool,
-) -> Result<ParamTypeSpec, StepTemplateError> {
     let type_name = E::TYPE_NAME;
-    let enforce_kebab = require_kebab || E::REQUIRE_KEBAB_CASE;
     if !is_valid_type_ident(type_name) {
         return Err(StepTemplateError::InvalidParamSpec {
             type_name: type_name.to_string(),
@@ -264,7 +251,7 @@ pub fn validate_param_type_spec_with_kebab<E: StepParam>(
                 ),
             });
         }
-        if enforce_kebab && !is_valid_kebab_case(variant) {
+        if !is_valid_kebab_case(variant) {
             return Err(StepTemplateError::InvalidKebabCaseVariant {
                 type_name: type_name.to_string(),
                 variant: variant.to_string(),
@@ -290,7 +277,6 @@ pub fn validate_param_type_spec_with_kebab<E: StepParam>(
     Ok(ParamTypeSpec {
         type_name,
         variants: E::VARIANTS,
-        kebab_only: enforce_kebab,
         variants_longest_first,
     })
 }

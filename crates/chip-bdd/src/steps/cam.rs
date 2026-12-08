@@ -111,7 +111,7 @@ fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepErr
 
     // If 2D adaptive fixture avoidance is active, capture resolved fixture solids in the active setup WCS frame
     // so both cutting-pass clearance and rapid-retract height checks evaluate the exact fixture geometry.
-    if let Some(af) = world.adaptive_fixture.as_mut()
+    if let Some(af) = world.cursor.adaptive_fixture.as_mut()
         && let Some(setup) = project.setups.get(world.active_setup_idx)
     {
         let resolved = setup
@@ -340,9 +340,10 @@ fn then_cutting_passes_outside_fixture_margin(world: &mut BddWorld) -> Result<()
         return res;
     }
     let af = world
+        .cursor
         .adaptive_fixture
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("adaptive_fixture".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("cursor.adaptive_fixture".to_string()))?;
     let project = world
         .project
         .as_ref()
@@ -367,9 +368,10 @@ fn then_rapids_retract_above_fixture_clearance_height(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let af = world
+        .cursor
         .adaptive_fixture
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("adaptive_fixture".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("cursor.adaptive_fixture".to_string()))?;
     let tp = active_first_toolpath(world)?;
     verify_rapids_above_fixture_clearance_height(
         &tp,

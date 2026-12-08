@@ -5,18 +5,18 @@ Feature: Per-Setup Model Orientation and Arbitrary Stock Placement
   So that multi-sided setups and tilted or offset blanks machine cleanly without duplicating CAD files or suffering rapid crashes
 
   Scenario: Independent per-setup model orientation and placement across two setups with volumetric stock carryover and Undo
-    Given a two-setup project sharing one 3D part model with stock carryover from Setup 1 to Setup 2
-    When I orient and position the part in Setup 1 using axis-angle rotation and linear placement
-    And I orient and position the part in Setup 2 using Euler angles and linear placement
+    Given a 3-axis setup with carryover-box stock
+    When I orient and position the part in Setup 1 using axis-angle and linear placement
+    And I orient and position the part in Setup 2 using euler-angles and linear placement
     And I generate toolpaths for the setup
     And I run multi-setup stock simulation
-    And I invoke Undo
+    And I invoke undo
     Then Setup 1 and Setup 2 resolve independent part bounds without altering each other
     And two-setup volumetric carryover reduces Setup 2 starting stock with zero critical crashes or gouges
-    And Undo restores the prior project state
+    And undo-restores the prior project-state
 
   Scenario: Arbitrary rotated and translated stock orientation promotes volumetric simulation, clears oriented toolpaths, and round-trips in project files
-    Given a setup with a 3D part model and raw stock ready for arbitrary orientation and placement
+    Given a 3-axis setup with arbitrary-orientation-box stock
     When I rotate and translate the raw stock with an out-of-plane tilt
     And I generate toolpaths for the setup
     And I run setup stock simulation

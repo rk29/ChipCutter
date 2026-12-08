@@ -33,5 +33,5 @@ Feature: 4th-Axis Rotary Machining Bounds, Indexed Carryover, and Validation
     And a 2d-contour operation with a ball-nose cutter
     And the operation uses wrapped-chuck-intrusion
     When I validate the project
-    Then project validation reports a validation error
-    And project validation reports a validation warning
+    Then project validation reports validation-error
+    And project validation reports validation-warning

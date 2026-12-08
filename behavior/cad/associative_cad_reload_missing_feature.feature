@@ -6,6 +6,6 @@ Feature: Associative CAD Reload Missing Feature Handling
 
   Scenario: Reloading a revised STEP model where a bound bore was removed flags the operation as needing re-selection while preserving its configured machining parameters
     Given a project referencing an initial STEP model with a generated hole operation bound to a cylindrical bore
-    When I reload a revised STEP model with a removed cylindrical bore
-    Then the hole operation is flagged as needing re-selection
+    When I reload a revised STEP model with removed-cylindrical-bore
+    Then the hole operation is flagged as needs-reselection
     And the hole operation preserves its configured tool, preset, and machining parameters

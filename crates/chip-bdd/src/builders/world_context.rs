@@ -12,7 +12,8 @@ use chip_cam::{
     FixtureZRef, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryConfig,
     MachiningBoundaryMode, Operation, OperationKind, PocketStrategyKind, RotaryAxisKind,
     RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, Setup, StockAxis,
-    StockConfig, StrategyParams, ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
+    StockConfig, StrategyParams, ToolContainmentMode, WcsOrientationMode, WcsOriginMode,
+    WorkOffsetSlot,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
@@ -32,8 +33,8 @@ use crate::{
         },
     },
     context::{
-        ContextSimPlan, ModelArchetype, ModelFeatures, OpContextParams, OpTag, SetupTag,
-        SimFaultKind,
+        AdaptiveFixtureContext, ContextSimPlan, ModelArchetype, ModelFeatures, OpContextParams,
+        OpTag, SetupTag, SimFaultKind,
     },
     driver::DriverSimSetupRequest,
     gen_ctx::GenCtx,
@@ -61,6 +62,18 @@ pub enum ContextStockPreset {
     Cylindrical,
     DeepRectangularBox,
     RectangularBoxRotary,
+    TwoSidedAllowanceBox,
+    Flipped180CarryoverBox,
+    CarryoverBox,
+    OversizedForMachineTravel,
+    FixturePlateBox,
+    FixturePlateFlipBox,
+    ViseCapacityBox,
+    OversizedViseBox,
+    ThroughCutBox,
+    RiserBlockBox,
+    CylindricalBarX,
+    ArbitraryOrientationBox,
 }
 
 /// Semantic cutter equivalence class resolved or embedded onto the active project.
@@ -122,6 +135,26 @@ pub enum ContextFixtureSpec {
     WorkholdingClampWithClearance,
     SpoilboardWithAllowedOvercut,
     RotaryChuckKeepout,
+    BridgeToeClampAcrossRapids,
+    TopSideIndexedClamp,
+}
+
+/// Semantic machine profile class targeted by contextual setup/post scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextMachineClass {
+    AtcCapable,
+    SplitByTool,
+    FourAxisRotary,
+    CompactTravelLimit,
+}
+
+/// Reusable or operation-scoped keep-out region preset attached to the active contextual setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContextKeepoutSpec {
+    PositiveClearanceReusable,
+    BareReusable,
+    FullMachiningArea,
+    RotaryAxialCenterBand,
 }
 
 /// Fault modifier applied to the active operation for simulation hazard scenarios.
@@ -279,6 +312,25 @@ pub fn add_contextual_setup(
 
     let setup_idx = {
         let project = world.ensure_contextual_project();
+        if stock_preset == ContextStockPreset::TwoSidedAllowanceBox {
+            setup.wcs.orientation = WcsOrientationMode::ModelOrientation {
+                flip_z: false,
+                flip_x: false,
+                clock_90: 0,
+                extra_z_rot_deg: 0.0,
+            };
+        } else if stock_preset == ContextStockPreset::Flipped180CarryoverBox {
+            setup.wcs_slot = WorkOffsetSlot::G55;
+            setup.wcs.orientation = WcsOrientationMode::ModelOrientation {
+                flip_z: true,
+                flip_x: false,
+                clock_90: 0,
+                extra_z_rot_deg: 0.0,
+            };
+            if let Some(op1) = project.setups.first() {
+                setup.carryover_from_setup_id = Some(op1.id.clone());
+            }
+        }
         project.setups.push(setup);
         project.setups.len().saturating_sub(1)
     };
@@ -466,6 +518,69 @@ fn build_stock_and_wcs(
                 },
             )
         }
+        ContextStockPreset::TwoSidedAllowanceBox => {
+            let top_extra = world.rng.f64_step("two_sided_top_extra_mm", 1.5, 3.5, 0.5);
+            let bottom_extra = world
+                .rng
+                .f64_step("two_sided_bottom_extra_mm", 2.0, 4.5, 0.5);
+            let xy_margin = world.rng.f64_step("two_sided_xy_margin_mm", 2.0, 4.0, 0.5);
+            (
+                relative_box_stock_with_sheet(
+                    xy_margin,
+                    top_extra,
+                    bottom_extra,
+                    part_z + top_extra + bottom_extra,
+                ),
+                WcsOriginMode::StockBoxPoint {
+                    anchor: BoxAnchor27::TOP_CENTER,
+                },
+            )
+        }
+        ContextStockPreset::Flipped180CarryoverBox => {
+            let (xy_margin, op1_top, op1_bot) = world
+                .project
+                .as_ref()
+                .and_then(|p| p.setups.first())
+                .map_or((3.0, 2.0, 3.0), |s| match &s.stock {
+                    StockConfig::RelativeBox {
+                        side_pos_x,
+                        top_offset_z,
+                        bottom_offset_z,
+                        ..
+                    } => (
+                        side_pos_x.value_mm,
+                        top_offset_z.value_mm,
+                        bottom_offset_z.value_mm,
+                    ),
+                    _ => (3.0, 2.0, 3.0),
+                });
+            (
+                relative_box_stock_with_sheet(
+                    xy_margin,
+                    op1_bot,
+                    op1_top,
+                    part_z + op1_top + op1_bot,
+                ),
+                WcsOriginMode::StockBoxPoint {
+                    anchor: BoxAnchor27::TOP_CENTER,
+                },
+            )
+        }
+        ContextStockPreset::CarryoverBox
+        | ContextStockPreset::OversizedForMachineTravel
+        | ContextStockPreset::FixturePlateBox
+        | ContextStockPreset::FixturePlateFlipBox
+        | ContextStockPreset::ViseCapacityBox
+        | ContextStockPreset::OversizedViseBox
+        | ContextStockPreset::ThroughCutBox
+        | ContextStockPreset::RiserBlockBox
+        | ContextStockPreset::CylindricalBarX
+        | ContextStockPreset::ArbitraryOrientationBox => (
+            relative_box_stock_with_sheet(3.0, 1.5, 2.0, part_z + 3.5),
+            WcsOriginMode::StockBoxPoint {
+                anchor: BoxAnchor27::TOP_CENTER,
+            },
+        ),
     }
 }
 
@@ -1022,7 +1137,7 @@ pub fn add_fixture_to_active_setup(
                 *stud_diameter = ParamLength::from_mm(8.0);
                 *stud_height_above_strap = ParamLength::from_mm(12.0);
             }
-            world.adaptive_fixture = Some(crate::world::AdaptiveFixtureState {
+            world.cursor.adaptive_fixture = Some(AdaptiveFixtureContext {
                 fixture_id: "fix_toe_clamp".to_string(),
                 clearance_margin_mm: 0.0,
                 resolved_fixtures: Vec::new(),
@@ -1032,7 +1147,9 @@ pub fn add_fixture_to_active_setup(
             clamp
         }
         ContextFixtureSpec::SpoilboardWithAllowedOvercut
-        | ContextFixtureSpec::RotaryChuckKeepout => {
+        | ContextFixtureSpec::RotaryChuckKeepout
+        | ContextFixtureSpec::BridgeToeClampAcrossRapids
+        | ContextFixtureSpec::TopSideIndexedClamp => {
             let allowed = world
                 .rng
                 .f64_step("ctx_spoilboard_allowed_overcut_mm", 0.8, 1.8, 0.2);
@@ -1057,7 +1174,9 @@ pub fn add_fixture_to_active_setup(
             setup.auto_avoid_fixtures_on_rapids = true;
         }
         ContextFixtureSpec::SpoilboardWithAllowedOvercut
-        | ContextFixtureSpec::RotaryChuckKeepout => {}
+        | ContextFixtureSpec::RotaryChuckKeepout
+        | ContextFixtureSpec::BridgeToeClampAcrossRapids
+        | ContextFixtureSpec::TopSideIndexedClamp => {}
     }
     setup.fixtures.push(fixture);
     let idx = setup.fixtures.len().saturating_sub(1);

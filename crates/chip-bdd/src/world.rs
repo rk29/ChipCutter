@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use chip_cad::CadDocument;
-use chip_cam::ResolvedFixtureSolid;
 use chip_math::DVec2;
 use chip_post::PostOutputFile;
 use chip_project::{ProjectDocument, ToolpathCache};
@@ -51,34 +50,6 @@ pub struct ReloadRebindState {
     pub other_holes_xyr: Vec<(f64, f64, f64)>,
     pub op_id: String,
     pub reload_report: Option<chip_project::CadReloadReport>,
-}
-
-/// Two-sided carryover state: multi-setup part & carryover stock parameters.
-#[derive(Debug, Clone)]
-pub struct TwoSidedCarryoverState {
-    pub part_size_xyz_mm: [f64; 3],
-    pub top_extra_stock_mm: f64,
-    pub bottom_extra_stock_mm: f64,
-    pub setup1_id: String,
-    pub setup2_id: String,
-}
-
-/// Adaptive fixture avoidance state: pocketed part, overlapping fixture, and clearance margin.
-#[derive(Debug, Clone)]
-pub struct AdaptiveFixtureState {
-    pub fixture_id: String,
-    pub clearance_margin_mm: f64,
-    pub resolved_fixtures: Vec<ResolvedFixtureSolid>,
-    pub expected_fixture_clearance_z_wcs: f64,
-    pub tool_radius_mm: f64,
-}
-
-/// ATC post-processing state: ATC-capable machine & multi-tool setup expectations.
-#[derive(Debug, Clone)]
-pub struct AtcPostState {
-    pub machine_id: String,
-    pub post_profile_id: String,
-    pub expected_tool_sequence: Vec<u32>,
 }
 
 /// Project Browser hover safety state: headless egui sketch hover interaction capture.
@@ -130,9 +101,6 @@ pub struct BddWorld {
 
     pub step_integrity: Option<StepIntegrityState>,
     pub reload_rebind: Option<ReloadRebindState>,
-    pub two_sided: Option<TwoSidedCarryoverState>,
-    pub adaptive_fixture: Option<AdaptiveFixtureState>,
-    pub atc_post: Option<AtcPostState>,
     pub browser_hover: Option<BrowserHoverState>,
     pub viewport_perf: Option<ViewportPerfState>,
     pub cad_state: CadState,
@@ -182,9 +150,6 @@ impl BddWorld {
             posted_files: Vec::new(),
             step_integrity: None,
             reload_rebind: None,
-            two_sided: None,
-            adaptive_fixture: None,
-            atc_post: None,
             browser_hover: None,
             viewport_perf: None,
             cad_state: CadState::default(),

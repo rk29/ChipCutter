@@ -20,10 +20,6 @@ use crate::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── behavior/post/thread_mill_posting.feature ────────────────────────────────────────────
-    reg.given(
-        "a setup containing generated internal and external helical thread milling operations with a generated thread pitch",
-        given_internal_and_external_thread_mill_ops,
-    );
     reg.then_param(
         "the {mode:ThreadMillArcMode} thread milling G-code emits valid helical passes within line-length limits",
         then_verify_thread_mill_posting_for_mode,
@@ -178,7 +174,9 @@ pub fn verify_thread_mill_helical_post(
     Ok(())
 }
 
-fn given_internal_and_external_thread_mill_ops(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_internal_and_external_thread_mill_ops(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let lib = default_starter_tool_library();
     let mut tm = lib
         .tools

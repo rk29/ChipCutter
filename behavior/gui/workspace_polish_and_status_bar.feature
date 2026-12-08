@@ -7,9 +7,9 @@ Feature: Workspace Polish, Sample Gallery Previews, Camera Framing, and Status B
   Scenario: Sample Projects Gallery displays preview thumbnails for every built-in sample while keeping dialog dimensions stable across filters
     Given an open desktop workspace
     When I open the Sample Projects Gallery dialog
-    And I update the Sample Projects Gallery filter by switching category filters
-    And I update the Sample Projects Gallery filter by entering a search query
-    And I update the Sample Projects Gallery filter by clearing the filter
+    And I update the Sample Projects Gallery filter by switching-category-filters
+    And I update the Sample Projects Gallery filter by entering-search-query
+    And I update the Sample Projects Gallery filter by clearing-filter
     Then every built-in sample card displays a non-empty preview thumbnail
     And the Sample Projects Gallery dialog maintains stable outer dimensions without layout drift
 
@@ -30,7 +30,7 @@ Feature: Workspace Polish, Sample Gallery Previews, Camera Framing, and Status B
 
   Scenario: Clicking the bottom status bar automation control in network mode without an access token opens server settings instead of starting unauthenticated
     Given an open desktop workspace
-    And the local automation server is configured for unauthenticated network mode
+    And the local automation server is configured for unauthenticated-network mode
     When I click the bottom status bar automation control
     Then the local automation server remains stopped instead of listening unauthenticated on the network
     And the desktop workspace opens the automation server settings panel so an access token can be configured

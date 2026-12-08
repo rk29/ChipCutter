@@ -5,12 +5,12 @@ Feature: Project Browser Selection and Drag-and-Drop Reordering
   So that I can navigate and organize my setups, operations, sketches, keep-out regions, and fixtures accurately
 
   Scenario: Selecting items in the Project Browser focuses the corresponding inspector panel
-    Given an open project with a complete item hierarchy for inspector selection in the Project Browser
+    Given an open project with inspector-selection-hierarchy in the Project Browser
     When I select each item row in the Project Browser
     Then each browser selection focuses the corresponding inspector panel and displays its controls
 
   Scenario: Drag-and-drop reordering in the Project Browser stays confined to reorderable sections and rejects cross-section drops
-    Given an open project with multiple reorderable sections in the Project Browser
+    Given an open project with multiple-reorderable-sections in the Project Browser
     When I reorder items within their own sections in the Project Browser
     And I attempt cross-section drops between unrelated Project Browser sections
     Then same-section drag-and-drop reordering updates item order and preserves selection focus

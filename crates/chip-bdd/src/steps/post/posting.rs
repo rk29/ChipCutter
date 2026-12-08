@@ -2,25 +2,19 @@
 
 use std::collections::BTreeSet;
 
-use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind, Setup, WorkOffsetSlot};
-use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
-use chip_post::{PostOutputFile, ToolChangeMode, resolve_post_profile};
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
+use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind};
+use chip_post::{PostOutputFile, resolve_post_profile};
+use chip_project::generate_project_blocking;
 use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
 use crate::{
     builders::tools::flat_endmill,
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
-    steps::{cad::build_parametric_plate_step, params::ToolChangePostTarget},
-    world::{AtcPostState, BddWorld},
+    world::BddWorld,
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    reg.given_param(
-        "a project targeting {target:ToolChangePostTarget} profile",
-        given_project_targeting_tool_change_profile,
-    );
     reg.given(
         "a setup containing generated operations that use distinct tools",
         given_setup_with_distinct_tool_operations,
@@ -38,76 +32,6 @@ pub fn register(reg: &mut StepRegistry) {
         "the posted G-code emits a valid ATC tool-change sequence referencing each generated tool number whenever the active tool changes",
         then_gcode_emits_valid_atc_tool_changes,
     );
-}
-
-fn given_project_targeting_tool_change_profile(
-    world: &mut BddWorld,
-    target: ToolChangePostTarget,
-) -> Result<(), StepError> {
-    match target {
-        ToolChangePostTarget::AtcCapableMachine => given_project_targeting_atc_machine(world),
-        ToolChangePostTarget::SplitByToolPostProcessor => {
-            super::dialects_and_split::given_project_targeting_split_by_tool_post(world)
-        }
-    }
-}
-
-fn given_project_targeting_atc_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let atc_machines: Vec<_> = builtin_machine_definitions()
-        .into_iter()
-        .filter(|m| m.tool_change == MachineToolChangeKind::AutomaticAtc)
-        .collect();
-    let machine = world
-        .rng
-        .pick("atc_machine_id", &atc_machines)
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Execution("no built-in AutomaticAtc machine profile found".to_string())
-        })?;
-
-    let post_profile = resolve_post_profile(&machine.default_post_profile, None).map_err(|e| {
-        StepError::Execution(format!(
-            "failed to resolve ATC post profile '{}': {e}",
-            machine.default_post_profile
-        ))
-    })?;
-    if post_profile.tool_change_mode != ToolChangeMode::M6 {
-        return Err(StepError::Execution(format!(
-            "machine '{}' default post profile '{}' is not ToolChangeMode::M6 ({:?})",
-            machine.id, post_profile.id, post_profile.tool_change_mode
-        )));
-    }
-
-    let lx = world.rng.f64_step("atc_plate_x_mm", 50.0, 80.0, 5.0);
-    let ly = world.rng.f64_step("atc_plate_y_mm", 40.0, 60.0, 5.0);
-    let lz = world.rng.f64_step("atc_plate_z_mm", 10.0, 16.0, 2.0);
-    let step =
-        build_parametric_plate_step("bdd_atc_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = crate::steps::common::load_step_doc("bdd_atc_part.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new("ATC Multi-Tool Project");
-    project.machine_id = Some(machine.id.clone());
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_atc_part.step", &sha));
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — ATC Multi-Tool", WorkOffsetSlot::G54);
-    setup.post_profile = post_profile.id.clone();
-    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.5, 0.0, lz + 1.5);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_atc_part.step", step.into_bytes());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    world.atc_post = Some(AtcPostState {
-        machine_id: machine.id,
-        post_profile_id: post_profile.id,
-        expected_tool_sequence: Vec::new(),
-    });
-    Ok(())
 }
 
 fn make_atc_flat_endmill(tool_number: u32, diameter_mm: f64) -> Tool {
@@ -199,10 +123,6 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
             "ATC toolpath generation errors: {:?}",
             batch.errors
         )));
-    }
-
-    if let Some(st) = world.atc_post.as_mut() {
-        st.expected_tool_sequence = tool_numbers;
     }
     Ok(())
 }
@@ -349,9 +269,27 @@ fn strip_gcode_comments(line: &str) -> String {
 }
 
 fn then_gcode_emits_valid_atc_tool_changes(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .atc_post
+    let project = world
+        .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("atc_post".to_string()))?;
-    verify_atc_tool_change_sequences(&world.posted_files, &st.expected_tool_sequence)
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup = project
+        .setups
+        .get(world.active_setup_idx)
+        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let mut expected_tools = Vec::new();
+    for op in &setup.operations {
+        if op.suppressed {
+            continue;
+        }
+        let tid = op
+            .tool_id
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState(format!("tool_id on op '{}'", op.name)))?;
+        let tool = project
+            .tool(tid)
+            .ok_or_else(|| StepError::MissingState(format!("embedded tool '{tid}'")))?;
+        expected_tools.push(tool.tool_number);
+    }
+    verify_atc_tool_change_sequences(&world.posted_files, &expected_tools)
 }

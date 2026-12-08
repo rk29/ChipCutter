@@ -13,4 +13,4 @@ Feature: Non-Destructive Model Orientation, Scaling, and Placement Transforms
   Scenario: Applying a non-positive model scale factor is rejected with a clear validation error
     Given a CAD model file saved on disk with generated dimensions
     When I attempt to apply a non-positive model scale factor
-    Then project validation reports a validation error
+    Then project validation reports validation-error

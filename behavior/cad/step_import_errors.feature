@@ -5,11 +5,11 @@ Feature: STEP Import Error Reporting
   So that I immediately know why a CAD file could not be opened
 
   Scenario: Importing an empty STEP file fails with a clear load error
-    Given an empty STEP file on disk
+    Given empty-step-file on disk
     When I attempt to import the invalid file
-    Then attempting to import rejects the invalid file with a clear error
+    Then attempting to import rejects the invalid-file with a clear error
 
   Scenario: Importing a malformed or geometry-less STEP file fails with a clear load error
-    Given a malformed or geometry-less STEP file on disk
+    Given malformed-step-file on disk
     When I attempt to import the invalid file
-    Then attempting to import rejects the invalid file with a clear error
+    Then attempting to import rejects the invalid-file with a clear error

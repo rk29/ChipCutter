@@ -12,6 +12,10 @@ mod reach_advisor;
 mod state;
 mod verify;
 
+pub(crate) use keepout_25d_3d::{
+    setup_fixture_trimmed_25d_and_3d, setup_multi_op_keepout_scenarios,
+    then_fully_blocked_empty_toolpath,
+};
 pub use state::*;
 
 use crate::{
@@ -39,14 +43,6 @@ pub(crate) fn try_generate_keepout_toolpaths(
     }
     if world.keepout_reach.multi_op_keepout.is_some() {
         return Some(keepout_25d_3d::when_gen_multi_op_keepout(world));
-    }
-    None
-}
-
-/// Dispatches canonical `When I run stock simulation for the setup` when rapid-avoidance state is active.
-pub(crate) fn try_sim_rapid_avoid(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.keepout_reach.rapid_avoid.is_some() {
-        return Some(keepout_25d_3d::when_sim_rapid_avoid(world));
     }
     None
 }

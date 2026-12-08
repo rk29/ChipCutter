@@ -12,7 +12,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<SuppressionOutput>();
     reg.register_param::<PostRejectReason>();
     reg.register_param::<SketchAnchorFace>();
-    reg.register_param::<ToolChangePostTarget>();
     reg.register_param::<ToolReachFinding>();
     reg.register_param::<MaterialMatchScope>();
     reg.register_param::<SpindleStallOutcome>();
@@ -46,13 +45,13 @@ pub enum ValidationOutcome {
 impl StepParam for ValidationOutcome {
     const TYPE_NAME: &'static str = "ValidationOutcome";
     const VARIANTS: &'static [&'static str] =
-        &["zero errors", "a validation error", "a validation warning"];
+        &["zero-errors", "validation-error", "validation-warning"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "zero errors" => Some(Self::ZeroErrors),
-            "a validation error" => Some(Self::ValidationError),
-            "a validation warning" => Some(Self::ValidationWarning),
+            "zero-errors" => Some(Self::ZeroErrors),
+            "validation-error" => Some(Self::ValidationError),
+            "validation-warning" => Some(Self::ValidationWarning),
             _ => None,
         }
     }
@@ -117,20 +116,20 @@ pub enum ImportAssetKind {
 impl StepParam for ImportAssetKind {
     const TYPE_NAME: &'static str = "ImportAssetKind";
     const VARIANTS: &'static [&'static str] = &[
-        "STEP model",
-        "DXF drawing with an inch unit override",
-        "triangle mesh with an inch unit override",
-        "SVG artwork with a configured DPI scale",
-        "Fusion 360 tool library",
+        "step-model",
+        "dxf-inch-override",
+        "triangle-mesh-inch-override",
+        "svg-with-dpi-scale",
+        "fusion-360-tool-library",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "STEP model" => Some(Self::StepModel),
-            "DXF drawing with an inch unit override" => Some(Self::DxfInchOverride),
-            "triangle mesh with an inch unit override" => Some(Self::TriangleMeshInchOverride),
-            "SVG artwork with a configured DPI scale" => Some(Self::SvgWithDpiScale),
-            "Fusion 360 tool library" => Some(Self::Fusion360ToolLibrary),
+            "step-model" => Some(Self::StepModel),
+            "dxf-inch-override" => Some(Self::DxfInchOverride),
+            "triangle-mesh-inch-override" => Some(Self::TriangleMeshInchOverride),
+            "svg-with-dpi-scale" => Some(Self::SvgWithDpiScale),
+            "fusion-360-tool-library" => Some(Self::Fusion360ToolLibrary),
             _ => None,
         }
     }
@@ -147,12 +146,12 @@ pub enum MachinePowerTier {
 
 impl StepParam for MachinePowerTier {
     const TYPE_NAME: &'static str = "MachinePowerTier";
-    const VARIANTS: &'static [&'static str] = &["higher-power mill", "lower-power machine"];
+    const VARIANTS: &'static [&'static str] = &["higher-power-mill", "lower-power-machine"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "higher-power mill" => Some(Self::HigherPowerMill),
-            "lower-power machine" => Some(Self::LowerPowerMachine),
+            "higher-power-mill" => Some(Self::HigherPowerMill),
+            "lower-power-machine" => Some(Self::LowerPowerMachine),
             _ => None,
         }
     }
@@ -169,12 +168,12 @@ pub enum SuppressionOutput {
 
 impl StepParam for SuppressionOutput {
     const TYPE_NAME: &'static str = "SuppressionOutput";
-    const VARIANTS: &'static [&'static str] = &["generated toolpaths", "posted G-code"];
+    const VARIANTS: &'static [&'static str] = &["generated-toolpaths", "posted-gcode"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "generated toolpaths" => Some(Self::GeneratedToolpaths),
-            "posted G-code" => Some(Self::PostedGcode),
+            "generated-toolpaths" => Some(Self::GeneratedToolpaths),
+            "posted-gcode" => Some(Self::PostedGcode),
             _ => None,
         }
     }
@@ -191,13 +190,12 @@ pub enum PostRejectReason {
 
 impl StepParam for PostRejectReason {
     const TYPE_NAME: &'static str = "PostRejectReason";
-    const VARIANTS: &'static [&'static str] =
-        &["empty setup", "unsafe injected control characters"];
+    const VARIANTS: &'static [&'static str] = &["empty-setup", "unsafe-control-characters"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "empty setup" => Some(Self::EmptySetup),
-            "unsafe injected control characters" => Some(Self::UnsafeInjectedControlChars),
+            "empty-setup" => Some(Self::EmptySetup),
+            "unsafe-control-characters" => Some(Self::UnsafeInjectedControlChars),
             _ => None,
         }
     }
@@ -215,39 +213,16 @@ pub enum SketchAnchorFace {
 impl StepParam for SketchAnchorFace {
     const TYPE_NAME: &'static str = "SketchAnchorFace";
     const VARIANTS: &'static [&'static str] = &[
-        "its top planar face",
-        "a side planar face perpendicular to the setup spindle axis",
+        "top-planar-face",
+        "side-planar-face-perpendicular-to-spindle",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "its top planar face" => Some(Self::TopPlanarFace),
-            "a side planar face perpendicular to the setup spindle axis" => {
+            "top-planar-face" => Some(Self::TopPlanarFace),
+            "side-planar-face-perpendicular-to-spindle" => {
                 Some(Self::SidePlanarFacePerpendicularToSpindle)
             }
-            _ => None,
-        }
-    }
-}
-
-// ── ToolChangePostTarget ─────────────────────────────────────────────────────────────────────────
-
-/// Multi-tool posting target profile (`ATC-capable machine` vs `split-by-tool post-processor`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolChangePostTarget {
-    AtcCapableMachine,
-    SplitByToolPostProcessor,
-}
-
-impl StepParam for ToolChangePostTarget {
-    const TYPE_NAME: &'static str = "ToolChangePostTarget";
-    const VARIANTS: &'static [&'static str] =
-        &["an ATC-capable machine", "a split-by-tool post-processor"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "an ATC-capable machine" => Some(Self::AtcCapableMachine),
-            "a split-by-tool post-processor" => Some(Self::SplitByToolPostProcessor),
             _ => None,
         }
     }
@@ -267,18 +242,18 @@ pub enum ToolReachFinding {
 impl StepParam for ToolReachFinding {
     const TYPE_NAME: &'static str = "ToolReachFinding";
     const VARIANTS: &'static [&'static str] = &[
-        "zero reach issues",
-        "a critical stickout error",
-        "a flute-length warning",
-        "tight concave corners and a blocked hole",
+        "zero-reach-issues",
+        "critical-stickout-error",
+        "flute-length-warning",
+        "tight-corners-and-blocked-hole",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "zero reach issues" => Some(Self::ZeroIssues),
-            "a critical stickout error" => Some(Self::CriticalStickoutError),
-            "a flute-length warning" => Some(Self::FluteLengthWarning),
-            "tight concave corners and a blocked hole" => Some(Self::TightCornersAndBlockedHole),
+            "zero-reach-issues" => Some(Self::ZeroIssues),
+            "critical-stickout-error" => Some(Self::CriticalStickoutError),
+            "flute-length-warning" => Some(Self::FluteLengthWarning),
+            "tight-corners-and-blocked-hole" => Some(Self::TightCornersAndBlockedHole),
             _ => None,
         }
     }
@@ -295,15 +270,13 @@ pub enum MaterialMatchScope {
 
 impl StepParam for MaterialMatchScope {
     const TYPE_NAME: &'static str = "MaterialMatchScope";
-    const VARIANTS: &'static [&'static str] = &[
-        "exact built-in workpiece materials",
-        "a related alloy without an exact preset",
-    ];
+    const VARIANTS: &'static [&'static str] =
+        &["exact-builtin-materials", "related-alloy-fallback"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "exact built-in workpiece materials" => Some(Self::ExactBuiltinMaterials),
-            "a related alloy without an exact preset" => Some(Self::RelatedAlloyFallback),
+            "exact-builtin-materials" => Some(Self::ExactBuiltinMaterials),
+            "related-alloy-fallback" => Some(Self::RelatedAlloyFallback),
             _ => None,
         }
     }
@@ -320,15 +293,13 @@ pub enum SpindleStallOutcome {
 
 impl StepParam for SpindleStallOutcome {
     const TYPE_NAME: &'static str = "SpindleStallOutcome";
-    const VARIANTS: &'static [&'static str] = &[
-        "flags a critical spindle-power stall",
-        "reports no spindle-power stall",
-    ];
+    const VARIANTS: &'static [&'static str] =
+        &["flags-critical-spindle-stall", "reports-no-spindle-stall"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "flags a critical spindle-power stall" => Some(Self::FlagsCriticalStall),
-            "reports no spindle-power stall" => Some(Self::ReportsNoStall),
+            "flags-critical-spindle-stall" => Some(Self::FlagsCriticalStall),
+            "reports-no-spindle-stall" => Some(Self::ReportsNoStall),
             _ => None,
         }
     }
@@ -345,13 +316,12 @@ pub enum AdvisorHazardOutcome {
 
 impl StepParam for AdvisorHazardOutcome {
     const TYPE_NAME: &'static str = "AdvisorHazardOutcome";
-    const VARIANTS: &'static [&'static str] =
-        &["a critical cutting hazard", "zero critical hazards"];
+    const VARIANTS: &'static [&'static str] = &["critical-cutting-hazard", "zero-critical-hazards"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "a critical cutting hazard" => Some(Self::CriticalCuttingHazard),
-            "zero critical hazards" => Some(Self::ZeroCriticalHazards),
+            "critical-cutting-hazard" => Some(Self::CriticalCuttingHazard),
+            "zero-critical-hazards" => Some(Self::ZeroCriticalHazards),
             _ => None,
         }
     }
@@ -369,16 +339,14 @@ pub enum ThreadMillFault {
 impl StepParam for ThreadMillFault {
     const TYPE_NAME: &'static str = "ThreadMillFault";
     const VARIANTS: &'static [&'static str] = &[
-        "un-drilled plunge into solid stock",
-        "over-depth pass exceeding cutter neck reach",
+        "un-drilled-plunge-into-solid-stock",
+        "over-depth-exceeding-neck-reach",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "un-drilled plunge into solid stock" => Some(Self::UnDrilledPlungeIntoSolidStock),
-            "over-depth pass exceeding cutter neck reach" => {
-                Some(Self::OverDepthExceedingNeckReach)
-            }
+            "un-drilled-plunge-into-solid-stock" => Some(Self::UnDrilledPlungeIntoSolidStock),
+            "over-depth-exceeding-neck-reach" => Some(Self::OverDepthExceedingNeckReach),
             _ => None,
         }
     }
@@ -423,28 +391,24 @@ pub enum InvalidAssetFixture {
 impl StepParam for InvalidAssetFixture {
     const TYPE_NAME: &'static str = "InvalidAssetFixture";
     const VARIANTS: &'static [&'static str] = &[
-        "an empty STEP file",
-        "a malformed or geometry-less STEP file",
-        "a malformed or path-traversal triangle mesh archive",
-        "a malformed DXF or SVG vector file",
-        "malformed and path-traversal Fusion 360 tool archives",
-        "corrupted and future-format project files",
-        "corrupted and path-traversal portable .chipz bundles",
+        "empty-step-file",
+        "malformed-step-file",
+        "invalid-mesh-archive",
+        "malformed-vector-file",
+        "invalid-fusion-archives",
+        "invalid-project-files",
+        "invalid-chipz-bundles",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "an empty STEP file" => Some(Self::EmptyStepFile),
-            "a malformed or geometry-less STEP file" => Some(Self::MalformedStepFile),
-            "a malformed or path-traversal triangle mesh archive" => Some(Self::InvalidMeshArchive),
-            "a malformed DXF or SVG vector file" => Some(Self::MalformedVectorFile),
-            "malformed and path-traversal Fusion 360 tool archives" => {
-                Some(Self::InvalidFusionArchives)
-            }
-            "corrupted and future-format project files" => Some(Self::InvalidProjectFiles),
-            "corrupted and path-traversal portable .chipz bundles" => {
-                Some(Self::InvalidChipzBundles)
-            }
+            "empty-step-file" => Some(Self::EmptyStepFile),
+            "malformed-step-file" => Some(Self::MalformedStepFile),
+            "invalid-mesh-archive" => Some(Self::InvalidMeshArchive),
+            "malformed-vector-file" => Some(Self::MalformedVectorFile),
+            "invalid-fusion-archives" => Some(Self::InvalidFusionArchives),
+            "invalid-project-files" => Some(Self::InvalidProjectFiles),
+            "invalid-chipz-bundles" => Some(Self::InvalidChipzBundles),
             _ => None,
         }
     }
@@ -486,13 +450,13 @@ pub enum InvalidAssetTarget {
 
 impl StepParam for InvalidAssetTarget {
     const TYPE_NAME: &'static str = "InvalidAssetTarget";
-    const VARIANTS: &'static [&'static str] = &["file", "project files", "portable .chipz bundles"];
+    const VARIANTS: &'static [&'static str] = &["file", "project-files", "chipz-bundles"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "file" => Some(Self::File),
-            "project files" => Some(Self::ProjectFiles),
-            "portable .chipz bundles" => Some(Self::ChipzBundles),
+            "project-files" => Some(Self::ProjectFiles),
+            "chipz-bundles" => Some(Self::ChipzBundles),
             _ => None,
         }
     }
@@ -515,24 +479,24 @@ pub enum InvalidAssetFault {
 impl StepParam for InvalidAssetFault {
     const TYPE_NAME: &'static str = "InvalidAssetFault";
     const VARIANTS: &'static [&'static str] = &[
-        "invalid file",
-        "malformed Fusion 360 archive",
-        "path-traversal Fusion 360 archive",
-        "corrupted project file",
-        "unsupported future project version",
-        "corrupted portable .chipz bundle",
-        "path-traversal portable .chipz bundle",
+        "invalid-file",
+        "malformed-fusion-360-archive",
+        "path-traversal-fusion-360-archive",
+        "corrupted-project-file",
+        "unsupported-future-project-version",
+        "corrupted-chipz-bundle",
+        "path-traversal-chipz-bundle",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "invalid file" => Some(Self::InvalidFile),
-            "malformed Fusion 360 archive" => Some(Self::MalformedFusionArchive),
-            "path-traversal Fusion 360 archive" => Some(Self::PathTraversalFusionArchive),
-            "corrupted project file" => Some(Self::CorruptedProjectFile),
-            "unsupported future project version" => Some(Self::UnsupportedFutureProjectVersion),
-            "corrupted portable .chipz bundle" => Some(Self::CorruptedChipzBundle),
-            "path-traversal portable .chipz bundle" => Some(Self::PathTraversalChipzBundle),
+            "invalid-file" => Some(Self::InvalidFile),
+            "malformed-fusion-360-archive" => Some(Self::MalformedFusionArchive),
+            "path-traversal-fusion-360-archive" => Some(Self::PathTraversalFusionArchive),
+            "corrupted-project-file" => Some(Self::CorruptedProjectFile),
+            "unsupported-future-project-version" => Some(Self::UnsupportedFutureProjectVersion),
+            "corrupted-chipz-bundle" => Some(Self::CorruptedChipzBundle),
+            "path-traversal-chipz-bundle" => Some(Self::PathTraversalChipzBundle),
             _ => None,
         }
     }
@@ -551,16 +515,16 @@ pub enum StepRevisionChange {
 impl StepParam for StepRevisionChange {
     const TYPE_NAME: &'static str = "StepRevisionChange";
     const VARIANTS: &'static [&'static str] = &[
-        "a moved cylindrical bore",
-        "a removed cylindrical bore",
-        "a shifted top planar face height",
+        "moved-cylindrical-bore",
+        "removed-cylindrical-bore",
+        "shifted-top-planar-face-height",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "a moved cylindrical bore" => Some(Self::MovedBore),
-            "a removed cylindrical bore" => Some(Self::RemovedBore),
-            "a shifted top planar face height" => Some(Self::ShiftedTopPlanarFaceHeight),
+            "moved-cylindrical-bore" => Some(Self::MovedBore),
+            "removed-cylindrical-bore" => Some(Self::RemovedBore),
+            "shifted-top-planar-face-height" => Some(Self::ShiftedTopPlanarFaceHeight),
             _ => None,
         }
     }
@@ -577,15 +541,12 @@ pub enum OperationFlagStatus {
 
 impl StepParam for OperationFlagStatus {
     const TYPE_NAME: &'static str = "OperationFlagStatus";
-    const VARIANTS: &'static [&'static str] = &[
-        "out of date and needing regeneration",
-        "needing re-selection",
-    ];
+    const VARIANTS: &'static [&'static str] = &["out-of-date-needs-regen", "needs-reselection"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "out of date and needing regeneration" => Some(Self::OutOfDateNeedsRegen),
-            "needing re-selection" => Some(Self::NeedsReselection),
+            "out-of-date-needs-regen" => Some(Self::OutOfDateNeedsRegen),
+            "needs-reselection" => Some(Self::NeedsReselection),
             _ => None,
         }
     }
@@ -602,12 +563,12 @@ pub enum PostDialect {
 
 impl StepParam for PostDialect {
     const TYPE_NAME: &'static str = "PostDialect";
-    const VARIANTS: &'static [&'static str] = &["GRBL", "LinuxCNC"];
+    const VARIANTS: &'static [&'static str] = &["grbl", "linuxcnc"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "GRBL" => Some(Self::Grbl),
-            "LinuxCNC" => Some(Self::LinuxCnc),
+            "grbl" => Some(Self::Grbl),
+            "linuxcnc" => Some(Self::LinuxCnc),
             _ => None,
         }
     }
@@ -669,18 +630,14 @@ pub enum InchDrillOutput {
 impl StepParam for InchDrillOutput {
     const TYPE_NAME: &'static str = "InchDrillOutput";
     const VARIANTS: &'static [&'static str] = &[
-        "inch mode with canned drill cycles at scaled hole coordinates",
-        "linear peck moves without canned cycle commands",
+        "canned-cycles-at-scaled-inch-coords",
+        "expanded-linear-peck-moves",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "inch mode with canned drill cycles at scaled hole coordinates" => {
-                Some(Self::CannedCyclesAtScaledCoords)
-            }
-            "linear peck moves without canned cycle commands" => {
-                Some(Self::ExpandedLinearPeckMoves)
-            }
+            "canned-cycles-at-scaled-inch-coords" => Some(Self::CannedCyclesAtScaledCoords),
+            "expanded-linear-peck-moves" => Some(Self::ExpandedLinearPeckMoves),
             _ => None,
         }
     }
@@ -697,12 +654,12 @@ pub enum TypographyStyle {
 
 impl StepParam for TypographyStyle {
     const TYPE_NAME: &'static str = "TypographyStyle";
-    const VARIANTS: &'static [&'static str] = &["outline", "single-line engraving"];
+    const VARIANTS: &'static [&'static str] = &["outline", "single-line-engraving"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "outline" => Some(Self::Outline),
-            "single-line engraving" => Some(Self::SingleLineEngraving),
+            "single-line-engraving" => Some(Self::SingleLineEngraving),
             _ => None,
         }
     }
@@ -722,18 +679,18 @@ pub enum CadMeasurementMetric {
 impl StepParam for CadMeasurementMetric {
     const TYPE_NAME: &'static str = "CadMeasurementMetric";
     const VARIANTS: &'static [&'static str] = &[
-        "bore diameter",
-        "bore center-to-center spacing",
-        "parallel face gap",
-        "dihedral angle",
+        "bore-diameter",
+        "bore-center-spacing",
+        "parallel-face-gap",
+        "dihedral-angle",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "bore diameter" => Some(Self::BoreDiameter),
-            "bore center-to-center spacing" => Some(Self::BoreCenterSpacing),
-            "parallel face gap" => Some(Self::ParallelFaceGap),
-            "dihedral angle" => Some(Self::DihedralAngle),
+            "bore-diameter" => Some(Self::BoreDiameter),
+            "bore-center-spacing" => Some(Self::BoreCenterSpacing),
+            "parallel-face-gap" => Some(Self::ParallelFaceGap),
+            "dihedral-angle" => Some(Self::DihedralAngle),
             _ => None,
         }
     }

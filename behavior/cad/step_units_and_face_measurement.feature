@@ -6,15 +6,15 @@ Feature: Imperial STEP Unit Conversion and Planar Face Measurement
 
   Scenario: Importing an imperial inch STEP model converts part bounds accurately into millimeters
     Given an imperial inch STEP model with generated part dimensions
-    When I import the STEP model
+    When I import the step-model
     Then the imported model bounds match the generated dimensions within geometric tolerance
 
   Scenario: Measuring two parallel planar faces reports their exact parallel gap within measurement tolerance
     Given an imported STEP model containing parallel planar faces separated by a generated gap
     When I measure the target CAD geometry with the measurement tool
-    Then the measurement tool reports the exact generated parallel face gap within tolerance
+    Then the measurement tool reports the exact generated parallel-face-gap within tolerance
 
   Scenario: Measuring two angled planar faces reports their dihedral angle within measurement tolerance
     Given two planar faces meeting at a generated acute angle
     When I measure the target CAD geometry with the measurement tool
-    Then the measurement tool reports the exact generated dihedral angle within tolerance
+    Then the measurement tool reports the exact generated dihedral-angle within tolerance

@@ -1,20 +1,15 @@
 //! Operation Z height hierarchy validation BDD steps.
 
-use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind};
+use chip_cam::{HeightReference, HeightSpec};
 
 use super::helpers::verify_validation_report_has_error_matching;
 use crate::{
-    builders::tools::find_flat_endmill_id,
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── Height hierarchy validation ────────────────────────────────────────────────────────────
-    reg.given(
-        "a machining operation in the setup",
-        given_machining_operation_in_setup,
-    );
     reg.when(
         "I invert an operation Z height plane order",
         when_invert_height_planes,
@@ -22,25 +17,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
 }
 
 // ── Operation Z Height Hierarchy Validation ──────────────────────────────────────────────────────
-
-fn given_machining_operation_in_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tool_id = find_flat_endmill_id(project)?;
-    let preset_id = project
-        .tool(&tool_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    let mut op = Operation::new("op_face", "Face Top", OperationKind::Facing);
-    op.tool_id = Some(tool_id);
-    op.preset_id = preset_id;
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    project.setups[0].operations.push(op);
-    Ok(())
-}
 
 fn when_invert_height_planes(world: &mut BddWorld) -> Result<(), StepError> {
     world.cam_2d.expected_validation_error = Some(then_validation_rejects_inverted_heights);

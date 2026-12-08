@@ -70,19 +70,11 @@ pub struct OrientationWorkholdingState {
 /// Registers canonical composable step bindings for orientation, stock placement, and workholding.
 pub fn register(reg: &mut StepRegistry) {
     // ── rotary_fixtures_and_plate_clamps.feature ──
-    reg.given(
-        "a 4th-axis rotary setup with cylindrical stock and a built-in rotary machine profile",
-        given_rotary_setup_for_module_fixture,
-    );
     reg.then(
         "the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry",
         then_rotary_fixture_resolves_geometry_and_jaws,
     );
 
-    reg.given(
-        "a part mounted on raw stock ready for a metric modular fixture plate flip setup",
-        given_part_for_metric_plate_flip,
-    );
     reg.when(
         "I resolve the Makera Z1 machine alias",
         when_resolve_makera_z1_machine_alias,
@@ -101,10 +93,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // ── per_setup_orientation_and_stock_placement.feature ──
-    reg.given(
-        "a two-setup project sharing one 3D part model with stock carryover from Setup 1 to Setup 2",
-        given_two_setup_shared_model_carryover,
-    );
     reg.when_template(
         "I orient and position the part in Setup {setup:usize} using {rotation:PoseRotationMode} and linear placement",
         when_orient_part_in_setup_pose,
@@ -118,10 +106,6 @@ pub fn register(reg: &mut StepRegistry) {
         then_two_setup_carryover_reduces_stock_cleanly,
     );
 
-    reg.given(
-        "a setup with a 3D part model and raw stock ready for arbitrary orientation and placement",
-        given_setup_ready_for_oriented_stock,
-    );
     reg.when(
         "I rotate and translate the raw stock with an out-of-plane tilt",
         when_rotate_and_translate_raw_stock,
@@ -138,7 +122,7 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── 4th-axis rotary module fixtures ──────────────────────────────────────────────────────────────
 
-fn given_rotary_setup_for_module_fixture(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_rotary_module_fixture_project(world: &mut BddWorld) -> Result<(), StepError> {
     let preset = *world
         .rng
         .pick(
@@ -477,7 +461,7 @@ fn then_encroaching_rotary_sim_catches_fixture_collision(
 
 // ── SMW 20mm Staggered + Makera Z1 Alias + Opposing Clamps ───────────────────────────────────────
 
-fn given_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_part_for_metric_plate_flip(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("smw_flip_part_x_mm", 56.0, 72.0, 4.0);
     let ly = world.rng.f64_step("smw_flip_part_y_mm", 36.0, 48.0, 4.0);
     let lz = world.rng.f64_step("smw_flip_part_z_mm", 10.0, 14.0, 2.0);
@@ -713,7 +697,9 @@ fn then_all_setups_sim_zero_fixture_and_rapid_crashes(
 
 // ── Per-Setup Model Pose + Carryover + Undo ──────────────────────────────────────────────────────
 
-fn given_two_setup_shared_model_carryover(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_two_setup_shared_model_carryover(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let lx = world.rng.f64_step("setup_pose_part_x_mm", 44.0, 56.0, 4.0);
     let ly = world.rng.f64_step("setup_pose_part_y_mm", 26.0, 34.0, 4.0);
     let lz = world.rng.f64_step("setup_pose_part_z_mm", 10.0, 14.0, 2.0);
@@ -1066,7 +1052,7 @@ fn then_undo_restores_setup2_pose(world: &mut BddWorld) -> Result<(), StepError>
 
 // ── Arbitrary Oriented/Tilted Stock + Volumetric Promotion + Round-Trip ──────────────────────────
 
-fn given_setup_ready_for_oriented_stock(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_ready_for_oriented_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world
         .rng
         .f64_step("oriented_stock_part_x_mm", 34.0, 42.0, 4.0);

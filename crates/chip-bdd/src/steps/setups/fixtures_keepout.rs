@@ -1,21 +1,11 @@
 //! Workholding fixtures and reusable keep-out region BDD steps (Domain 3, Scenarios 7–9).
 
-use chip_cam::{
-    AdaptiveClearingParams, BoxAnchor27, GeneratedToolpath, GeometrySelectionItem, HeightReference,
-    HeightSpec, MotionRole, Operation, OperationKind, PocketStrategyKind, ResolvedSetup,
-    SegmentMotion3D, SharedAvoidRegion, StrategyParams, WcsOriginMode,
-};
+use chip_cam::{GeneratedToolpath, MotionRole, ResolvedSetup, SegmentMotion3D};
 use chip_math::{Aabb2, DVec2, ParamLength};
 use chip_project::{ModelRole, TempExtractGuard, create_private_temp_extract_dir};
-use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 
 use super::helpers::verify_validation_report_has_error_matching;
 use crate::{
-    builders::{
-        geometry::rect_ccw_polyline,
-        project::{build_plate_project_and_doc_named, relative_box_stock_with_sheet},
-        tools::find_flat_endmill_id,
-    },
     driver::DriverKind,
     registry::{StepError, StepRegistry},
     world::BddWorld,
@@ -36,14 +26,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_validation_recognizes_fixture_role_model,
     );
 
-    reg.given(
-        "two machining operations over the same face",
-        given_setup_with_two_ops_over_same_face,
-    );
-    reg.given(
-        "a reusable keep-out region placed inside the machining area with a positive clearance margin",
-        given_reusable_keepout_region_inside_machining_area,
-    );
     reg.when(
         "I link the reusable keep-out region to both operations",
         when_link_reusable_keepout_to_both_ops,
@@ -53,10 +35,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_linked_ops_cutting_passes_stay_outside_keepout,
     );
 
-    reg.given(
-        "a reusable keep-out region in the setup",
-        given_setup_with_part_and_reusable_keepout,
-    );
     reg.when(
         "I configure a negative clearance margin on the keep-out region",
         when_set_negative_keepout_clearance,
@@ -227,159 +205,6 @@ fn then_validation_recognizes_fixture_role_model(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn given_setup_with_two_ops_over_same_face(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("keepout_part_x_mm", 76.0, 96.0, 2.0);
-    let ly = world.rng.f64_step("keepout_part_y_mm", 64.0, 80.0, 2.0);
-    let lz = world.rng.f64_step("keepout_part_z_mm", 12.0, 18.0, 1.0);
-
-    let (mut project, doc, step_bytes) = build_plate_project_and_doc_named(
-        "Shared Keep-Out Project",
-        "bdd_keepout_part.step",
-        lx,
-        ly,
-        lz,
-    )?;
-    world.set_primary_model_bytes("bdd_keepout_part.step", step_bytes);
-    project.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    project.setups[0].stock = relative_box_stock_with_sheet(2.0, 2.0, 0.0, lz + 2.0);
-
-    let tool_id = find_flat_endmill_id(&project)?;
-    let tool = project
-        .tool(&tool_id)
-        .ok_or_else(|| StepError::Execution("flat endmill lookup failed".to_string()))?;
-    let tool_r = 0.5 * tool.geometry.cutting_diameter_mm();
-    let preset_id = tool.presets.first().map(|p| p.id.clone());
-
-    // Build a machining pocket sketch centered on the top face
-    let half_px = 0.42 * lx;
-    let half_py = 0.42 * ly;
-    let mut mach_sk = SketchLayer::new("sk_mach_area", "Machining Area", "setup_1");
-    mach_sk.anchor = SketchAnchor::SetupXy {
-        setup_id: "setup_1".to_string(),
-        plane_ref: SketchPlaneRef::StockTop,
-        z_offset: ParamLength::from_mm(0.0),
-    };
-    mach_sk.entities.push(SketchEntityEntry {
-        id: "e_mach_rect".to_string(),
-        name: "Pocket Boundary".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_polyline(-half_px, -half_py, half_px, half_py)),
-    });
-    mach_sk.rebuild_regions(None);
-    let mach_region_id = mach_sk
-        .regions
-        .first()
-        .ok_or_else(|| {
-            StepError::Execution("machining sketch produced no closed region".to_string())
-        })?
-        .id
-        .clone();
-    project.sketches.push(mach_sk);
-
-    let sel = vec![GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_mach_area".to_string(),
-        region_id: mach_region_id,
-    }];
-
-    // Op 1: 2D Pocket (ContourParallel)
-    let mut op1 = Operation::new("op1_pocket", "Pocket Pass 1", OperationKind::Pocket2D);
-    op1.tool_id = Some(tool_id.clone());
-    op1.preset_id = preset_id.clone();
-    op1.selections = sel.clone();
-    op1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op1.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
-    op1.passes.multiple_depths = false;
-    op1.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op1.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Pocket2D(p) = op1.strategy_mut() {
-        p.strategy = PocketStrategyKind::ContourParallel;
-    }
-
-    // Op 2: 2D Adaptive Clearing (`Pocket2D` with `PocketStrategyKind::Adaptive`)
-    let mut op2 = Operation::new_adaptive_2d("op2_adaptive", "Adaptive Pass 2");
-    op2.tool_id = Some(tool_id);
-    op2.preset_id = preset_id;
-    op2.selections = sel;
-    op2.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op2.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
-    op2.passes.multiple_depths = false;
-    op2.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op2.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Pocket2D(p) = op2.strategy_mut() {
-        p.strategy = PocketStrategyKind::Adaptive(AdaptiveClearingParams::default());
-    }
-
-    project.setups[0].operations = vec![op1, op2];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.setups_state.part_size_xyz_mm = [lx, ly, lz];
-    world.setups_state.keepout_tool_radius_mm = tool_r;
-    Ok(())
-}
-
-fn given_reusable_keepout_region_inside_machining_area(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let keep_w = world.rng.f64_step("keepout_width_mm", 12.0, 18.0, 1.0);
-    let keep_h = world.rng.f64_step("keepout_height_mm", 10.0, 16.0, 1.0);
-    let cx = world.rng.f64_step("keepout_cx_mm", -5.0, 5.0, 1.0);
-    let cy = world.rng.f64_step("keepout_cy_mm", -4.0, 4.0, 1.0);
-    let clearance = world.rng.f64_step("keepout_clearance_mm", 1.0, 3.0, 0.5);
-
-    let min_x = cx - 0.5 * keep_w;
-    let max_x = cx + 0.5 * keep_w;
-    let min_y = cy - 0.5 * keep_h;
-    let max_y = cy + 0.5 * keep_h;
-
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-
-    let mut keep_sk = SketchLayer::new("sk_keepout", "Keep-Out Footprint", "setup_1");
-    keep_sk.anchor = SketchAnchor::SetupXy {
-        setup_id: "setup_1".to_string(),
-        plane_ref: SketchPlaneRef::StockTop,
-        z_offset: ParamLength::from_mm(0.0),
-    };
-    keep_sk.entities.push(SketchEntityEntry {
-        id: "e_keepout_rect".to_string(),
-        name: "Clamp Keep-Out".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_polyline(min_x, min_y, max_x, max_y)),
-    });
-    keep_sk.rebuild_regions(None);
-    let keep_region_id = keep_sk
-        .regions
-        .first()
-        .ok_or_else(|| {
-            StepError::Execution("keep-out sketch produced no closed region".to_string())
-        })?
-        .id
-        .clone();
-    project.sketches.push(keep_sk);
-
-    let mut shared = SharedAvoidRegion::new("shared_keepout_1", "Reusable Clamp Keep-Out");
-    shared.selections.push(GeometrySelectionItem::SketchRegion {
-        sketch_id: "sk_keepout".to_string(),
-        region_id: keep_region_id,
-    });
-    shared.radial_clearance = Some(ParamLength::from_mm(clearance));
-    project.avoid_regions.push(shared);
-
-    world.setups_state.keepout_box_aabb_wcs = Some(Aabb2 {
-        min: DVec2::new(min_x, min_y),
-        max: DVec2::new(max_x, max_y),
-    });
-    world.setups_state.keepout_clearance_mm = clearance;
-    Ok(())
-}
-
 fn when_link_reusable_keepout_to_both_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world
         .project
@@ -509,16 +334,6 @@ fn then_linked_ops_cutting_passes_stay_outside_keepout(
             |e| StepError::Assertion(format!("linked op #{op_idx} failed keep-out check: {e}")),
         )?;
     }
-    Ok(())
-}
-
-fn given_setup_with_part_and_reusable_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let shared = SharedAvoidRegion::new("shared_keepout_neg", "Keep-Out Negative Test");
-    project.avoid_regions.push(shared);
     Ok(())
 }
 

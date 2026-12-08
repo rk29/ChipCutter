@@ -13,7 +13,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<HoldingTabShape>();
     reg.register_param::<DowelPinZDatum>();
     reg.register_param::<InvalidCarryoverRef>();
-    reg.register_param::<WorkholdingStockCase>();
     reg.register_param::<ThroughHoleFillBehavior>();
     reg.register_param::<WorkholdingFixturePreset>();
     reg.register_param::<WorkholdingWizardKind>();
@@ -38,19 +37,19 @@ impl StepParam for StockSimMode {
     const TYPE_NAME: &'static str = "StockSimMode";
     const VARIANTS: &'static [&'static str] = &[
         "setup",
-        "volumetric 3D",
-        "4th-axis rotary",
+        "volumetric-3d",
+        "4th-axis-rotary",
         "multi-setup",
-        "machined-part volumetric 3D",
+        "machined-part-volumetric-3d",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "setup" => Some(Self::Setup),
-            "volumetric 3D" => Some(Self::Volumetric3d),
-            "4th-axis rotary" => Some(Self::Rotary4thAxis),
+            "volumetric-3d" => Some(Self::Volumetric3d),
+            "4th-axis-rotary" => Some(Self::Rotary4thAxis),
             "multi-setup" => Some(Self::MultiSetup),
-            "machined-part volumetric 3D" => Some(Self::MachinedPartVolumetric3d),
+            "machined-part-volumetric-3d" => Some(Self::MachinedPartVolumetric3d),
             _ => None,
         }
     }
@@ -68,13 +67,13 @@ pub enum SimScope {
 
 impl StepParam for SimScope {
     const TYPE_NAME: &'static str = "SimScope";
-    const VARIANTS: &'static [&'static str] = &["setup", "volumetric", "4th-axis rotary"];
+    const VARIANTS: &'static [&'static str] = &["setup", "volumetric", "4th-axis-rotary"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "setup" => Some(Self::Setup),
             "volumetric" => Some(Self::Volumetric),
-            "4th-axis rotary" => Some(Self::Rotary4thAxis),
+            "4th-axis-rotary" => Some(Self::Rotary4thAxis),
             _ => None,
         }
     }
@@ -85,20 +84,18 @@ impl StepParam for SimScope {
 /// Diagnostic severity qualifier asserted on stock simulation diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimDiagSeverity {
-    ACritical,
+    Critical,
     Any,
-    CriticalPlural,
 }
 
 impl StepParam for SimDiagSeverity {
     const TYPE_NAME: &'static str = "SimDiagSeverity";
-    const VARIANTS: &'static [&'static str] = &["a critical", "a", "critical"];
+    const VARIANTS: &'static [&'static str] = &["critical", "any"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "a critical" => Some(Self::ACritical),
-            "a" => Some(Self::Any),
-            "critical" => Some(Self::CriticalPlural),
+            "critical" => Some(Self::Critical),
+            "any" => Some(Self::Any),
             _ => None,
         }
     }
@@ -122,26 +119,26 @@ pub enum SimDiagnosticKind {
 impl StepParam for SimDiagnosticKind {
     const TYPE_NAME: &'static str = "SimDiagnosticKind";
     const VARIANTS: &'static [&'static str] = &[
-        "fixture collision",
-        "rapid crash",
-        "target-part gouge",
-        "tool holder collision",
+        "fixture-collision",
+        "rapid-crash",
+        "target-part-gouge",
+        "tool-holder-collision",
         "flute-reach",
-        "chuck collision",
-        "unsafe plunge",
-        "neck-reach collision",
+        "chuck-collision",
+        "unsafe-plunge",
+        "neck-reach-collision",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "fixture collision" => Some(Self::FixtureCollision),
-            "rapid crash" => Some(Self::RapidCrash),
-            "target-part gouge" => Some(Self::TargetPartGouge),
-            "tool holder collision" => Some(Self::ToolHolderCollision),
+            "fixture-collision" => Some(Self::FixtureCollision),
+            "rapid-crash" => Some(Self::RapidCrash),
+            "target-part-gouge" => Some(Self::TargetPartGouge),
+            "tool-holder-collision" => Some(Self::ToolHolderCollision),
             "flute-reach" => Some(Self::FluteReach),
-            "chuck collision" => Some(Self::ChuckCollision),
-            "unsafe plunge" => Some(Self::UnsafePlunge),
-            "neck-reach collision" => Some(Self::NeckReachCollision),
+            "chuck-collision" => Some(Self::ChuckCollision),
+            "unsafe-plunge" => Some(Self::UnsafePlunge),
+            "neck-reach-collision" => Some(Self::NeckReachCollision),
             _ => None,
         }
     }
@@ -163,26 +160,24 @@ pub enum SimCleanOutcome {
 impl StepParam for SimCleanOutcome {
     const TYPE_NAME: &'static str = "SimCleanOutcome";
     const VARIANTS: &'static [&'static str] = &[
-        "critical crashes or gouges",
-        "fixture collisions",
+        "critical-crashes-or-gouges",
+        "fixture-collisions",
         "collisions",
-        "shank rubs",
-        "target-part gouges or holder collisions",
-        "flute-reach diagnostics for the thread milling operation",
+        "shank-rubs",
+        "target-part-gouges-or-holder-collisions",
+        "thread-mill-flute-reach-diagnostics",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "critical crashes or gouges" => Some(Self::CriticalCrashesOrGouges),
-            "fixture collisions" => Some(Self::FixtureCollisions),
+            "critical-crashes-or-gouges" => Some(Self::CriticalCrashesOrGouges),
+            "fixture-collisions" => Some(Self::FixtureCollisions),
             "collisions" => Some(Self::Collisions),
-            "shank rubs" => Some(Self::ShankRubs),
-            "target-part gouges or holder collisions" => {
+            "shank-rubs" => Some(Self::ShankRubs),
+            "target-part-gouges-or-holder-collisions" => {
                 Some(Self::TargetPartGougesOrHolderCollisions)
             }
-            "flute-reach diagnostics for the thread milling operation" => {
-                Some(Self::ThreadMillFluteReach)
-            }
+            "thread-mill-flute-reach-diagnostics" => Some(Self::ThreadMillFluteReach),
             _ => None,
         }
     }
@@ -199,15 +194,13 @@ pub enum RotarySimMoveCase {
 
 impl StepParam for RotarySimMoveCase {
     const TYPE_NAME: &'static str = "RotarySimMoveCase";
-    const VARIANTS: &'static [&'static str] = &[
-        "valid rotary cutting moves",
-        "a rotary move entering the chuck keep-out zone",
-    ];
+    const VARIANTS: &'static [&'static str] =
+        &["valid-rotary-cutting-moves", "chuck-intruding-rotary-move"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "valid rotary cutting moves" => Some(Self::ValidCuttingMoves),
-            "a rotary move entering the chuck keep-out zone" => Some(Self::ChuckIntrudingMove),
+            "valid-rotary-cutting-moves" => Some(Self::ValidCuttingMoves),
+            "chuck-intruding-rotary-move" => Some(Self::ChuckIntrudingMove),
             _ => None,
         }
     }
@@ -268,56 +261,12 @@ pub enum InvalidCarryoverRef {
 
 impl StepParam for InvalidCarryoverRef {
     const TYPE_NAME: &'static str = "InvalidCarryoverRef";
-    const VARIANTS: &'static [&'static str] = &["a later", "the same"];
+    const VARIANTS: &'static [&'static str] = &["later", "same"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "a later" => Some(Self::Later),
-            "the same" => Some(Self::Same),
-            _ => None,
-        }
-    }
-}
-
-// ── WorkholdingStockCase ─────────────────────────────────────────────────────────────────────────
-
-/// Expanded workholding raw-stock & operation setup configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkholdingStockCase {
-    CylindricalStockAndOp,
-    WithinLowProfileViseCapacity,
-    WiderThanLowProfileViseCapacity,
-    CentralThroughCutOp,
-    RawStockAndOpAcrossStock,
-}
-
-impl StepParam for WorkholdingStockCase {
-    const TYPE_NAME: &'static str = "WorkholdingStockCase";
-    const VARIANTS: &'static [&'static str] = &[
-        "cylindrical raw stock and a machining operation across the stock",
-        "raw stock within the low-profile vise jaw capacity and a machining operation",
-        "raw stock wider than the low-profile vise maximum jaw opening",
-        "raw stock and a central through-cut machining operation",
-        "raw stock and a machining operation across the stock",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "cylindrical raw stock and a machining operation across the stock" => {
-                Some(Self::CylindricalStockAndOp)
-            }
-            "raw stock within the low-profile vise jaw capacity and a machining operation" => {
-                Some(Self::WithinLowProfileViseCapacity)
-            }
-            "raw stock wider than the low-profile vise maximum jaw opening" => {
-                Some(Self::WiderThanLowProfileViseCapacity)
-            }
-            "raw stock and a central through-cut machining operation" => {
-                Some(Self::CentralThroughCutOp)
-            }
-            "raw stock and a machining operation across the stock" => {
-                Some(Self::RawStockAndOpAcrossStock)
-            }
+            "later" => Some(Self::Later),
+            "same" => Some(Self::Same),
             _ => None,
         }
     }
@@ -335,14 +284,14 @@ pub enum ThroughHoleFillBehavior {
 impl StepParam for ThroughHoleFillBehavior {
     const TYPE_NAME: &'static str = "ThroughHoleFillBehavior";
     const VARIANTS: &'static [&'static str] = &[
-        "filling through-holes machines inside",
-        "keeping through-holes unfilled skips",
+        "filling-through-holes-machines-inside",
+        "keeping-through-holes-unfilled-skips",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "filling through-holes machines inside" => Some(Self::FilledMachinesInside),
-            "keeping through-holes unfilled skips" => Some(Self::UnfilledSkips),
+            "filling-through-holes-machines-inside" => Some(Self::FilledMachinesInside),
+            "keeping-through-holes-unfilled-skips" => Some(Self::UnfilledSkips),
             _ => None,
         }
     }
@@ -366,34 +315,28 @@ pub enum WorkholdingFixturePreset {
 impl StepParam for WorkholdingFixturePreset {
     const TYPE_NAME: &'static str = "WorkholdingFixturePreset";
     const VARIANTS: &'static [&'static str] = &[
-        "a V-block fixture with an overhead clamp",
-        "a low-profile vise preset with reversible step jaws",
-        "a low-profile vise preset",
-        "matched machinist parallels supporting the stock outer edges",
-        "1-2-3 setup blocks in a selected face-up orientation",
-        "a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock",
-        "a default metric modular fixture plate",
-        "a modular fixture plate with grid-snapped dowel pins and low-profile bolt-down clamps",
+        "v-block-with-overhead-clamp",
+        "low-profile-vise-step-jaws",
+        "low-profile-vise",
+        "matched-machinist-parallels",
+        "setup-blocks-1-2-3",
+        "rotary-module-with-chuck-and-tailstock",
+        "default-metric-fixture-plate",
+        "fixture-plate-with-pins-and-clamps",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "a V-block fixture with an overhead clamp" => Some(Self::VBlockWithOverheadClamp),
-            "a low-profile vise preset with reversible step jaws" => {
-                Some(Self::LowProfileViseStepJaws)
-            }
-            "a low-profile vise preset" => Some(Self::LowProfileVise),
-            "matched machinist parallels supporting the stock outer edges" => {
-                Some(Self::MatchedParallels)
-            }
-            "1-2-3 setup blocks in a selected face-up orientation" => Some(Self::SetupBlocks123),
-            "a built-in 4th-axis rotary module fixture with configurable jaw chuck and tailstock" => {
+            "v-block-with-overhead-clamp" => Some(Self::VBlockWithOverheadClamp),
+            "low-profile-vise-step-jaws" => Some(Self::LowProfileViseStepJaws),
+            "low-profile-vise" => Some(Self::LowProfileVise),
+            "matched-machinist-parallels" => Some(Self::MatchedParallels),
+            "setup-blocks-1-2-3" => Some(Self::SetupBlocks123),
+            "rotary-module-with-chuck-and-tailstock" => {
                 Some(Self::RotaryModuleWithChuckAndTailstock)
             }
-            "a default metric modular fixture plate" => Some(Self::DefaultMetricFixturePlate),
-            "a modular fixture plate with grid-snapped dowel pins and low-profile bolt-down clamps" => {
-                Some(Self::FixturePlateWithPinsAndClamps)
-            }
+            "default-metric-fixture-plate" => Some(Self::DefaultMetricFixturePlate),
+            "fixture-plate-with-pins-and-clamps" => Some(Self::FixturePlateWithPinsAndClamps),
             _ => None,
         }
     }
@@ -413,18 +356,18 @@ pub enum WorkholdingWizardKind {
 impl StepParam for WorkholdingWizardKind {
     const TYPE_NAME: &'static str = "WorkholdingWizardKind";
     const VARIANTS: &'static [&'static str] = &[
-        "Flip-Jig",
-        "Auto Soft-Jaw",
-        "modular fixture plate flip",
-        "vise-to-fixture-plate dowel flip",
+        "flip-jig",
+        "auto-soft-jaw",
+        "modular-fixture-plate-flip",
+        "vise-to-fixture-plate-dowel-flip",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "Flip-Jig" => Some(Self::FlipJig),
-            "Auto Soft-Jaw" => Some(Self::AutoSoftJaw),
-            "modular fixture plate flip" => Some(Self::ModularFixturePlateFlip),
-            "vise-to-fixture-plate dowel flip" => Some(Self::ViseToFixturePlateDowelFlip),
+            "flip-jig" => Some(Self::FlipJig),
+            "auto-soft-jaw" => Some(Self::AutoSoftJaw),
+            "modular-fixture-plate-flip" => Some(Self::ModularFixturePlateFlip),
+            "vise-to-fixture-plate-dowel-flip" => Some(Self::ViseToFixturePlateDowelFlip),
             _ => None,
         }
     }
@@ -441,13 +384,12 @@ pub enum FixedStockFault {
 
 impl StepParam for FixedStockFault {
     const TYPE_NAME: &'static str = "FixedStockFault";
-    const VARIANTS: &'static [&'static str] =
-        &["smaller than the part", "with a non-positive dimension"];
+    const VARIANTS: &'static [&'static str] = &["smaller-than-part", "non-positive-dimension"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "smaller than the part" => Some(Self::SmallerThanPart),
-            "with a non-positive dimension" => Some(Self::NonPositiveDimension),
+            "smaller-than-part" => Some(Self::SmallerThanPart),
+            "non-positive-dimension" => Some(Self::NonPositiveDimension),
             _ => None,
         }
     }
@@ -465,17 +407,14 @@ pub enum PartStockConfig {
 
 impl StepParam for PartStockConfig {
     const TYPE_NAME: &'static str = "PartStockConfig";
-    const VARIANTS: &'static [&'static str] = &[
-        "default stock",
-        "relative box raw stock",
-        "cylindrical stock",
-    ];
+    const VARIANTS: &'static [&'static str] =
+        &["default-stock", "relative-box-stock", "cylindrical-stock"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "default stock" => Some(Self::Default),
-            "relative box raw stock" => Some(Self::RelativeBox),
-            "cylindrical stock" => Some(Self::Cylindrical),
+            "default-stock" => Some(Self::Default),
+            "relative-box-stock" => Some(Self::RelativeBox),
+            "cylindrical-stock" => Some(Self::Cylindrical),
             _ => None,
         }
     }
@@ -492,12 +431,12 @@ pub enum PoseRotationMode {
 
 impl StepParam for PoseRotationMode {
     const TYPE_NAME: &'static str = "PoseRotationMode";
-    const VARIANTS: &'static [&'static str] = &["axis-angle rotation", "Euler angles"];
+    const VARIANTS: &'static [&'static str] = &["axis-angle", "euler-angles"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "axis-angle rotation" => Some(Self::AxisAngle),
-            "Euler angles" => Some(Self::EulerAngles),
+            "axis-angle" => Some(Self::AxisAngle),
+            "euler-angles" => Some(Self::EulerAngles),
             _ => None,
         }
     }

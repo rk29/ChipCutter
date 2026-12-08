@@ -1,9 +1,6 @@
 //! Stock modes, stock validation, and multi-setup carryover BDD steps (Domain 3, Scenarios 3–5).
 
-use chip_cam::{
-    FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, Setup, StockAxis, StockConfig,
-    WorkOffsetSlot,
-};
+use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, ResolvedStockGeometry, StockAxis, StockConfig};
 use chip_math::{DVec3, ParamLength};
 
 use super::{
@@ -37,10 +34,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_configure_fixed_stock_fault,
     );
 
-    reg.given(
-        "a multi-setup project with a 3D part model",
-        given_multi_setup_project_with_3d_part,
-    );
     reg.when_param(
         "I configure stock carryover to reference {rel:InvalidCarryoverRef} setup",
         when_configure_invalid_carryover_ref,
@@ -380,17 +373,6 @@ fn then_validation_fails_with_non_positive_stock_error(
         &["must be finite and > 0", "stock dimension"],
         "non-positive fixed stock",
     )
-}
-
-fn given_multi_setup_project_with_3d_part(world: &mut BddWorld) -> Result<(), StepError> {
-    given_3d_part_model(world)?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let setup2 = Setup::new("setup_2", "Setup 2 — Flipped", WorkOffsetSlot::G55);
-    project.setups.push(setup2);
-    Ok(())
 }
 
 fn when_configure_carryover_self_reference(world: &mut BddWorld) -> Result<(), StepError> {

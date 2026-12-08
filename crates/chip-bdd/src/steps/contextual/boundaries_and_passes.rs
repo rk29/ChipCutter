@@ -596,6 +596,18 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::OverhangingRoofTslotUndercut => {
             super::passes_rotary::apply_rotary_pass_modifier(world, modifier)
         }
+        OpPassModifier::AvoidAllSetupFixtures
+        | OpPassModifier::MultiOpSketchedKeepouts
+        | OpPassModifier::IndexedOppositeAngleFixtureAvoidance
+        | OpPassModifier::SharedFacePocketRegion
+        | OpPassModifier::TwoZoneAcrossStockPockets
+        | OpPassModifier::CentralThroughCutPocket
+        | OpPassModifier::GeneratedInchPeckDrilling
+        | OpPassModifier::GeneratedRotaryPostSpiral
+        | OpPassModifier::InternalAndExternalThreadPost
+        | OpPassModifier::EmptySetupAndUnsafePostPair => {
+            super::passes_setups_post::apply_setups_post_pass_modifier(world, modifier)
+        }
         other => super::passes_2d::apply_2d_pass_modifier(world, other),
     }
 }

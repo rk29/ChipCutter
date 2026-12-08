@@ -53,14 +53,6 @@ pub struct FixturePlateBddState {
 
 pub fn register(reg: &mut StepRegistry) {
     reg.given(
-        "a setup with a 3D part model mounted on raw stock for fixture-plate workholding",
-        given_setup_for_fixture_plate_workholding,
-    );
-    reg.given(
-        "a setup with a rough-stock 3D part model ready for a two-sided fixture-plate flip",
-        given_rough_stock_part_for_plate_flip,
-    );
-    reg.given(
         "a setup with a 3D part model mounted on a modular fixture plate with a named reference dowel pin",
         given_setup_with_plate_and_named_ref_pin,
     );
@@ -245,7 +237,7 @@ fn build_plate_part_project(
 
 // ── Given Steps ──────────────────────────────────────────────────────────────────────────────
 
-fn given_setup_for_fixture_plate_workholding(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn setup_fixture_plate_workholding(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("fp_s1_lx_mm", 48.0, 64.0, 2.0);
     let ly = world.rng.f64_step("fp_s1_ly_mm", 36.0, 48.0, 2.0);
     let lz = world.rng.f64_step("fp_s1_lz_mm", 10.0, 14.0, 1.0);
@@ -258,23 +250,6 @@ fn given_setup_for_fixture_plate_workholding(world: &mut BddWorld) -> Result<(),
         top,
         2.0,
         true,
-    )
-}
-
-fn given_rough_stock_part_for_plate_flip(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("fp_s2_lx_mm", 46.0, 60.0, 2.0);
-    let ly = world.rng.f64_step("fp_s2_ly_mm", 34.0, 44.0, 2.0);
-    let lz = world.rng.f64_step("fp_s2_lz_mm", 10.0, 12.0, 1.0);
-    let top = world.rng.f64_step("fp_s2_top_mm", 1.0, 2.0, 0.5);
-    let bot = world.rng.f64_step("fp_s2_bot_mm", 2.0, 3.0, 0.5);
-    build_plate_part_project(
-        world,
-        "bdd_plate_flip_part.step",
-        [lx, ly, lz],
-        4.0,
-        top,
-        bot,
-        false,
     )
 }
 

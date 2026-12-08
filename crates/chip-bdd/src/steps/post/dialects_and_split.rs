@@ -1,32 +1,16 @@
 //! Split-by-tool posting, inch/canned-drill cycles, and 4th-axis rotary vs. rotary-wrap
 //! G-code dialect BDD steps (`behavior/post/split_by_tool_and_dialects.feature`).
 
-use chip_cad::SurfaceKind;
-use chip_cam::{
-    BoxAnchor27, DrillCycleKind, GeometrySelectionItem, HoleMachiningMode, Operation,
-    OperationKind, RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryPatternMode, Setup,
-    StockAxis, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
-};
-use chip_cl::ClEvent;
-use chip_math::{MM_PER_INCH, ParamLength};
+use chip_cam::RotaryDriveMode;
+use chip_math::MM_PER_INCH;
 use chip_post::{
-    PostOutputFile, PostUnits, SwapAxisTarget, ToolChangeMode, builtin_post_profiles,
-    clone_post_profile, resolve_post_profile,
-};
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex, generate_project_blocking};
-use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SurfaceSpeedPresetSpec, Tool,
-    default_starter_tool_library,
+    PostOutputFile, PostUnits, SwapAxisTarget, clone_post_profile, resolve_post_profile,
 };
 
 use crate::{
-    builders::tools::twist_drill,
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
-    steps::{
-        cad::build_parametric_plate_step,
-        params::{InchDrillMode, InchDrillOutput},
-    },
+    steps::params::{InchDrillMode, InchDrillOutput},
     template::StepArgs,
     world::BddWorld,
 };
@@ -43,20 +27,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // Inch units & native vs. expanded canned drill cycles
-    reg.given(
-        "a setup containing a generated peck-drilling operation across cylindrical holes",
-        given_setup_with_generated_peck_drilling,
-    );
     reg.then_template(
         "the {mode:InchDrillMode} inch drilling output emits {output:InchDrillOutput}",
         then_verify_inch_drilling_output,
     );
 
     // Simultaneous 4th-axis G93 vs. rotary-wrap linear-axis mapping
-    reg.given(
-        "a 4th-axis rotary setup containing a generated simultaneous rotary operation",
-        given_rotary_4axis_setup_with_simultaneous_op,
-    );
     reg.then(
         "the simultaneous 4th-axis G-code emits inverse-time feedrates with rotary axis motion and restores feed-per-minute mode",
         then_verify_rotary_4axis_gcode,
@@ -114,51 +90,6 @@ fn parse_word_f64(line: &str, prefix: char) -> Option<f64> {
 }
 
 // ── Split-by-tool posting ────────────────────────────────────────────────────────────────────────
-
-pub(super) fn given_project_targeting_split_by_tool_post(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let split_profiles: Vec<_> = builtin_post_profiles()
-        .into_iter()
-        .filter(|p| p.tool_change_mode == ToolChangeMode::SplitFilesByTool && !p.rotary.enabled)
-        .collect();
-    let profile = world
-        .rng
-        .pick("split_post_profile_id", &split_profiles)
-        .cloned()
-        .ok_or_else(|| {
-            StepError::Execution("no built-in SplitFilesByTool post profile found".to_string())
-        })?;
-
-    let lx = world.rng.f64_step("split_plate_x_mm", 50.0, 80.0, 5.0);
-    let ly = world.rng.f64_step("split_plate_y_mm", 40.0, 65.0, 5.0);
-    let lz = world.rng.f64_step("split_plate_z_mm", 10.0, 16.0, 2.0);
-    let suffix = world.rng.u32_range("split_job_suffix", 100, 999);
-    let step =
-        build_parametric_plate_step("bdd_split_part.step", [lx, ly, lz], 0.0, &[], &[], false)?;
-    let doc = crate::steps::common::load_step_doc("bdd_split_part.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new(format!("Split Tool Job {suffix}"));
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_split_part.step", &sha));
-    let mut setup = Setup::new(
-        "setup_1",
-        format!("Setup 1 Split {suffix}"),
-        WorkOffsetSlot::G54,
-    );
-    setup.post_profile = profile.id;
-    setup.stock = crate::steps::common::relative_box_stock_z(2.0, 1.5, 0.0, lz + 1.5);
-    project.setups = vec![setup];
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_split_part.step", step.into_bytes());
-    world.cad_revision = 1;
-    world.active_setup_idx = 0;
-    Ok(())
-}
 
 /// Verifies split-by-tool multi-file ordering, per-tool assignments, and setup header summaries.
 pub fn verify_split_by_tool_files_and_headers(
@@ -290,158 +221,6 @@ fn then_split_by_tool_files_contain_no_m6(world: &mut BddWorld) -> Result<(), St
 }
 
 // ── Inch units & native vs expanded canned drill cycles ──────────────────────────────────────────
-
-fn make_twist_drill(tool_number: u32, diameter_mm: f64) -> Tool {
-    twist_drill(
-        &format!("bdd_drill_t{tool_number}"),
-        tool_number,
-        diameter_mm,
-    )
-    .name(format!("{diameter_mm:.2}mm Twist Drill T{tool_number}"))
-    .coolant(CoolantMode::Flood)
-    .flute_length(24.0)
-    .stickout(32.0)
-    .overall_length(55.0)
-    .with_preset(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-        id: "drill_al",
-        name: "Aluminum Drill",
-        material: "Aluminum 6061",
-        diameter_mm,
-        flutes: 2,
-        surface_speed_m_min: 60.0,
-        chipload_mm_tooth: 0.04,
-        default_stepdown_mm: 3.0,
-        default_stepover_mm: diameter_mm * 0.5,
-        coolant_override: Some(CoolantMode::Flood),
-    }))
-    .build()
-}
-
-fn given_setup_with_generated_peck_drilling(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("drill_plate_x_mm", 70.0, 96.0, 4.0);
-    let ly = world.rng.f64_step("drill_plate_y_mm", 52.0, 72.0, 4.0);
-    let lz = world.rng.f64_step("drill_plate_z_mm", 12.0, 18.0, 2.0);
-    let hole_count = world.rng.usize_range("drill_hole_count", 2, 4);
-    let hole_radius = world.rng.f64_step("drill_hole_radius_mm", 2.0, 3.0, 0.5);
-    let peck_q = world.rng.f64_step("drill_peck_q_mm", 2.0, 4.0, 0.5);
-    let tool_num = world.rng.u32_range("drill_tool_num", 1, 10);
-
-    let mut holes = Vec::with_capacity(hole_count);
-    let spacing_x = (lx - 24.0) / (hole_count as f64);
-    for i in 0..hole_count {
-        let cx = 12.0 + spacing_x * (i as f64 + 0.5);
-        let cy_off = if i % 2 == 0 { -6.0 } else { 6.0 };
-        let cy = (ly * 0.5 + cy_off).clamp(12.0, ly - 12.0);
-        holes.push((cx, cy, hole_radius));
-    }
-
-    let step = build_parametric_plate_step(
-        "bdd_drill_plate.step",
-        [lx, ly, lz],
-        0.0,
-        &holes,
-        &[],
-        false,
-    )?;
-    let doc = crate::steps::common::load_step_doc("bdd_drill_plate.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new("Inch Canned Drill Job");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_drill_plate.step", &sha));
-    let drill = make_twist_drill(tool_num, hole_radius * 2.0);
-    project.ensure_tool_embedded(&drill);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — Drilling", WorkOffsetSlot::G54);
-    setup.post_profile = "linuxcnc".to_string();
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = crate::steps::common::relative_box_stock_z(0.0, 0.0, 0.0, lz);
-
-    let mut op = Operation::new("op_peck_drill", "Deep Peck Drill", OperationKind::DrillBore);
-    op.tool_id = Some(drill.id.clone());
-    op.preset_id = drill.presets.first().map(|p| p.id.clone());
-    if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-        p.mode = HoleMachiningMode::Drill;
-        p.cycle_kind = DrillCycleKind::DeepPeck;
-        p.peck_depth = ParamLength::from_mm(peck_q);
-        p.decreasing_peck_factor = None;
-        p.tip_breakthrough = false;
-    }
-
-    let mut seen_centers: Vec<(i64, i64)> = Vec::new();
-    for face in &doc.faces {
-        if let SurfaceKind::Cylinder {
-            axis_origin_mm,
-            is_internal: true,
-            ..
-        } = face.surface
-        {
-            let key = (
-                (axis_origin_mm.x * 10.0).round() as i64,
-                (axis_origin_mm.y * 10.0).round() as i64,
-            );
-            if !seen_centers.contains(&key)
-                && let Some(binding) = doc.bind_face(face.id)
-            {
-                seen_centers.push(key);
-                op.selections
-                    .push(GeometrySelectionItem::CylindricalHole { binding });
-            }
-        }
-    }
-    if op.selections.len() != hole_count {
-        return Err(StepError::Execution(format!(
-            "expected {hole_count} unique internal cylindrical holes, bound {}",
-            op.selections.len()
-        )));
-    }
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    let batch = generate_project_blocking(
-        &mut project,
-        &doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "peck drill generation errors: {:?}",
-            batch.errors
-        )));
-    }
-
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(&project, 0, 0, world.cad_revision)
-        .ok_or_else(|| StepError::Execution("missing generated drill toolpath".to_string()))?;
-    let expected_holes: Vec<[f64; 3]> = tp
-        .events
-        .iter()
-        .filter_map(|ev| match ev {
-            ClEvent::DrillCycle { bottom_wcs, .. } => {
-                Some([bottom_wcs.x, bottom_wcs.y, bottom_wcs.z])
-            }
-            _ => None,
-        })
-        .collect();
-    if expected_holes.len() != hole_count {
-        return Err(StepError::Execution(format!(
-            "expected {hole_count} ClEvent::DrillCycle events, got {}",
-            expected_holes.len()
-        )));
-    }
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_drill_plate.step", step.into_bytes());
-    world.active_setup_idx = 0;
-    world.post_state.expected_drill_holes_wcs_mm = expected_holes;
-    Ok(())
-}
 
 pub(super) fn try_post_dialects(world: &mut BddWorld) -> Option<Result<(), StepError>> {
     if !world.post_state.expected_drill_holes_wcs_mm.is_empty() {
@@ -735,92 +514,6 @@ fn then_verify_inch_expanded_drilling(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 // ── Simultaneous 4th-axis G93 vs rotary-wrap linear-axis mapping ─────────────────────────────────
-
-fn given_rotary_4axis_setup_with_simultaneous_op(world: &mut BddWorld) -> Result<(), StepError> {
-    let stock_dia = world.rng.f64_step("rotary_stock_dia_mm", 36.0, 48.0, 4.0);
-    let stock_len = world.rng.f64_step("rotary_stock_len_mm", 64.0, 88.0, 8.0);
-    let part_w = stock_dia * 0.52;
-    let step = build_parametric_plate_step(
-        "bdd_rotary_part.step",
-        [stock_len * 0.7, part_w, part_w],
-        0.0,
-        &[],
-        &[],
-        false,
-    )?;
-    let doc = crate::steps::common::load_step_doc("bdd_rotary_part.step", step.as_bytes())?;
-    let sha = compute_sha256_hex(step.as_bytes());
-
-    let mut project = ProjectDocument::new("4th-Axis Simultaneous Rotary Job");
-    project
-        .models
-        .push(ModelEntry::new("model_1", "bdd_rotary_part.step", &sha));
-    let starter = default_starter_tool_library();
-    let ball = starter
-        .tools
-        .iter()
-        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
-        .cloned()
-        .ok_or_else(|| StepError::Execution("missing starter BallEndmill".to_string()))?;
-    project.ensure_tool_embedded(&ball);
-
-    let mut setup = Setup::new("setup_1", "Setup 1 — 4th-Axis Rotary", WorkOffsetSlot::G54);
-    setup.post_profile = "linuxcnc_4axis".to_string();
-    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-    };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(stock_dia),
-        length: ParamLength::from_mm(stock_len),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    setup.rotary.direction = RotaryDirection::RightHandCcw;
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
-    setup.rotary.chuck_length = ParamLength::from_mm(18.0);
-    setup.rotary.chuck_diameter = ParamLength::from_mm(stock_dia + 16.0);
-
-    let mut op = Operation::new(
-        "op_rotary_spiral",
-        "4-Axis Spiral Finish",
-        OperationKind::Rotary2Linear,
-    );
-    op.tool_id = Some(ball.id.clone());
-    op.preset_id = ball.presets.first().map(|p| p.id.clone());
-    op.passes.multiple_depths = false;
-    if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
-        p.pattern = RotaryPatternMode::ContinuousSpiral;
-        p.stepover = ParamLength::from_mm(6.0);
-        p.use_cusp_height = false;
-        p.angular_sample_deg = 20.0;
-        p.axial_sample_step = ParamLength::from_mm(2.0);
-        p.axial_boundary.axial_margin_start = ParamLength::from_mm(14.0);
-        p.axial_boundary.axial_margin_end = ParamLength::from_mm(14.0);
-    }
-    setup.operations.push(op);
-    project.setups = vec![setup];
-
-    let batch = generate_project_blocking(
-        &mut project,
-        &doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "4th-axis rotary generation errors: {:?}",
-            batch.errors
-        )));
-    }
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_rotary_part.step", step.into_bytes());
-    world.active_setup_idx = 0;
-    Ok(())
-}
 
 fn when_post_rotary_4axis(world: &mut BddWorld) -> Result<(), StepError> {
     let sim_post_id = *world

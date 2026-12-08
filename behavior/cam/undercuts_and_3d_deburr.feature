@@ -29,4 +29,4 @@ Feature: 3D Edge Deburring and Undercut Machining Safety
     And a dovetail operation with a mismatched-angle-dovetail-cutter cutter
     And a slot-undercut operation with a wide-neck-slot-mill cutter
     When I validate the project
-    Then project validation reports a validation error
+    Then project validation reports validation-error

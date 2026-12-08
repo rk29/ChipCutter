@@ -615,15 +615,6 @@ pub fn build_rotary_shaft_stl(
     })
 }
 
-/// Builds watertight binary STL bytes for a 2-lobed rotary shaft along the X axis spanning
-/// `[x0, x1]`.
-#[must_use]
-pub fn build_rotary_lobe_stl_bytes(x0: f64, x1: f64, r_base: f64, r_amp: f64) -> Vec<u8> {
-    build_rotary_surface_stl_bytes(x0, x1, 20, 36, |_x, th| {
-        r_base + r_amp * (0.5 + 0.5 * (2.0 * th).cos())
-    })
-}
-
 /// Builds a closed watertight binary STL buffer for a smooth sculpted cosine dome centered at
 /// `(0, 0)` spanning `[-lx/2..lx/2] × [-ly/2..ly/2]` rising from `base_h` to `base_h + amp`.
 #[must_use]

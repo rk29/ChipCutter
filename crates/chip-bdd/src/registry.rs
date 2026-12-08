@@ -17,8 +17,8 @@ use crate::{
     driver::DriverKind,
     template::{
         CompiledTemplate, ParamType, ParamTypeSpec, StepArgs, StepParam, StepTemplateError,
-        find_template_overlap_witness, normalize_step_text, normalize_step_text_cow,
-        validate_param_type_spec, validate_param_type_spec_with_kebab,
+        find_template_overlap_witness, is_valid_kebab_case, normalize_step_text,
+        normalize_step_text_cow, validate_param_type_spec,
     },
     world::BddWorld,
 };
@@ -375,17 +375,10 @@ impl StepRegistry {
 
     /// Registers a closed-set [`StepParam`] domain enum so templates may reference
     /// `{name:TYPE_NAME}`. Re-registering the same `TYPE_NAME` with identical `VARIANTS` is
-    /// idempotent; invalid specs or conflicting variant tables are recorded for
-    /// [`Self::validate_templates`]. Enforces strict `kebab-case` variants when
-    /// `E::REQUIRE_KEBAB_CASE` is `true`.
+    /// idempotent; invalid specs (including any non-`kebab-case` variant) or conflicting variant
+    /// tables are recorded for [`Self::validate_templates`].
     pub fn register_param<E: StepParam>(&mut self) {
         self.register_param_spec(validate_param_type_spec::<E>());
-    }
-
-    /// Registers a closed-set [`StepParam`] domain enum with opt-in strict `kebab-case`
-    /// (`^[a-z0-9]+(-[a-z0-9]+)*$`) variant enforcement regardless of `E::REQUIRE_KEBAB_CASE`.
-    pub fn register_kebab_param<E: StepParam>(&mut self) {
-        self.register_param_spec(validate_param_type_spec_with_kebab::<E>(true));
     }
 
     fn register_param_spec(&mut self, validated: Result<ParamTypeSpec, StepTemplateError>) {
@@ -396,7 +389,7 @@ impl StepRegistry {
                 return;
             }
         };
-        if let Some(existing) = self.param_types.get_mut(spec.type_name) {
+        if let Some(existing) = self.param_types.get(spec.type_name) {
             if existing.variants != spec.variants {
                 self.registration_errors.push(
                     StepTemplateError::ConflictingParamType {
@@ -404,8 +397,6 @@ impl StepRegistry {
                     }
                     .to_string(),
                 );
-            } else {
-                existing.kebab_only |= spec.kebab_only;
             }
             return;
         }
@@ -639,6 +630,21 @@ impl StepRegistry {
     /// 4. Template-vs-template ambiguity detection via bidirectional prefix-pruned witness search.
     pub fn validate_templates(&self) -> Result<(), Vec<String>> {
         let mut errors = self.registration_errors.clone();
+
+        // Enforce strict global kebab-case across every registered StepParam variant.
+        for spec in self.param_types.values() {
+            for &variant in spec.variants {
+                if !is_valid_kebab_case(variant) {
+                    errors.push(
+                        StepTemplateError::InvalidKebabCaseVariant {
+                            type_name: spec.type_name.to_string(),
+                            variant: variant.to_string(),
+                        }
+                        .to_string(),
+                    );
+                }
+            }
+        }
 
         // Collect valid template entries (those whose enum placeholder types are all registered).
         let mut valid_templates: Vec<(usize, StepKind, &CompiledTemplate)> = Vec::new();

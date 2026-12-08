@@ -307,10 +307,10 @@ fn negative_m4_sim_diagnostic_and_clean_outcome_templates_reject_defects() {
         .push(("G2", make_driver_sim(Vec::new())));
 
     for step in [
-        "setup stock simulation reports a flute-reach diagnostic",
-        "4th-axis rotary stock simulation reports a critical chuck collision diagnostic",
-        "volumetric stock simulation reports a critical unsafe plunge diagnostic",
-        "volumetric stock simulation reports critical neck-reach collision diagnostics",
+        "setup stock simulation reports any flute-reach diagnostic",
+        "4th-axis-rotary stock simulation reports critical chuck-collision diagnostic",
+        "volumetric stock simulation reports critical unsafe-plunge diagnostic",
+        "volumetric stock simulation reports critical neck-reach-collision diagnostics",
     ] {
         assert_fails_assertion(&reg, step, &mut w_clean);
     }
@@ -349,13 +349,13 @@ fn negative_m4_sim_diagnostic_and_clean_outcome_templates_reject_defects() {
         .push(make_driver_sim(dirty_diags));
 
     for step in [
-        "setup stock simulation reports zero critical crashes or gouges",
-        "volumetric stock simulation reports zero critical crashes or gouges",
-        "setup stock simulation reports zero fixture collisions",
-        "4th-axis rotary stock simulation reports zero collisions",
-        "volumetric stock simulation reports zero shank rubs",
-        "volumetric stock simulation reports zero target-part gouges or holder collisions",
-        "volumetric stock simulation reports zero flute-reach diagnostics for the thread milling operation",
+        "setup stock simulation reports zero critical-crashes-or-gouges",
+        "volumetric stock simulation reports zero critical-crashes-or-gouges",
+        "setup stock simulation reports zero fixture-collisions",
+        "4th-axis-rotary stock simulation reports zero collisions",
+        "volumetric stock simulation reports zero shank-rubs",
+        "volumetric stock simulation reports zero target-part-gouges-or-holder-collisions",
+        "volumetric stock simulation reports zero thread-mill-flute-reach-diagnostics",
     ] {
         assert_fails_assertion(&reg, step, &mut w_dirty);
     }
@@ -396,13 +396,13 @@ fn negative_m4_invalid_asset_fault_template_rejects_unreported_errors() {
     w.project_state.traversal_unpack_err = None;
 
     for step in [
-        "attempting to import rejects the invalid file with a clear error",
-        "attempting to import rejects the malformed Fusion 360 archive with a clear error",
-        "attempting to import rejects the path-traversal Fusion 360 archive with a clear error",
-        "attempting to open rejects the corrupted project file with a clear error",
-        "attempting to open rejects the unsupported future project version with a clear error",
-        "attempting to unpack rejects the corrupted portable .chipz bundle with a clear error",
-        "attempting to unpack rejects the path-traversal portable .chipz bundle with a clear error",
+        "attempting to import rejects the invalid-file with a clear error",
+        "attempting to import rejects the malformed-fusion-360-archive with a clear error",
+        "attempting to import rejects the path-traversal-fusion-360-archive with a clear error",
+        "attempting to open rejects the corrupted-project-file with a clear error",
+        "attempting to open rejects the unsupported-future-project-version with a clear error",
+        "attempting to unpack rejects the corrupted-chipz-bundle with a clear error",
+        "attempting to unpack rejects the path-traversal-chipz-bundle with a clear error",
     ] {
         assert_fails_assertion(&reg, step, &mut w);
     }
@@ -445,12 +445,12 @@ fn negative_m4_tool_reach_finding_template_rejects_inverted_results() {
     });
     assert_fails_assertion(
         &reg,
-        "tool reach inspection reports tight concave corners and a blocked hole",
+        "tool reach inspection reports tight-corners-and-blocked-hole",
         &mut w_corner,
     );
     assert_fails_assertion(
         &reg,
-        "tool reach inspection reports zero reach issues",
+        "tool reach inspection reports zero-reach-issues",
         &mut w_corner,
     );
 
@@ -471,17 +471,17 @@ fn negative_m4_tool_reach_finding_template_rejects_inverted_results() {
     });
     assert_fails_assertion(
         &reg,
-        "tool reach inspection reports a flute-length warning",
+        "tool reach inspection reports flute-length-warning",
         &mut w_depth,
     );
     assert_fails_assertion(
         &reg,
-        "tool reach inspection reports a critical stickout error",
+        "tool reach inspection reports critical-stickout-error",
         &mut w_depth,
     );
     assert_fails_assertion(
         &reg,
-        "tool reach inspection reports zero reach issues",
+        "tool reach inspection reports zero-reach-issues",
         &mut w_depth,
     );
 }
@@ -518,12 +518,12 @@ fn negative_m4_operation_flag_status_template_rejects_clean_operations() {
 
     assert_fails_assertion(
         &reg,
-        "the hole operation is flagged as out of date and needing regeneration",
+        "the hole operation is flagged as out-of-date-needs-regen",
         &mut w,
     );
     assert_fails_assertion(
         &reg,
-        "the hole operation is flagged as needing re-selection",
+        "the hole operation is flagged as needs-reselection",
         &mut w,
     );
 }
@@ -607,14 +607,14 @@ fn negative_m4_browser_hover_toggle_and_inline_rename_templates_reject_defects()
 
     for step in [
         "the operation hover controls remain stationary with Delete positioned strictly to the left",
-        "the keep-out region hover controls remain stationary with Delete positioned strictly to the left",
+        "the keep-out-region hover controls remain stationary with Delete positioned strictly to the left",
         "the setup hover controls remain stationary with Delete positioned strictly to the left",
         "the sketch hover controls remain stationary with Delete positioned strictly to the left",
-        "clicking the operation visibility control toggles state without deleting the item",
-        "clicking the keep-out suppression control toggles state without deleting the item",
-        "clicking the sketch visibility control toggles state without deleting the item",
-        "inline renaming cancels and preserves the original operation name",
-        "inline renaming commits and applies the new operation name",
+        "clicking the operation-visibility-control toggles state without deleting the item",
+        "clicking the keep-out-suppression-control toggles state without deleting the item",
+        "clicking the sketch-visibility-control toggles state without deleting the item",
+        "inline renaming cancels-and-preserves-original operation name",
+        "inline renaming commits-and-applies-new operation name",
     ] {
         assert_fails_assertion(&reg, step, &mut w);
     }
@@ -687,12 +687,12 @@ fn negative_m4_gcode_dialect_thread_mill_and_inch_drill_templates_reject_defects
     )];
 
     for step in [
-        "posted GRBL G-code headers report the pin-to-origin XY offset and opt-in probe macro",
-        "posted LinuxCNC G-code headers report the pin-to-origin XY offset and opt-in probe macro",
+        "posted grbl G-code headers report the pin-to-origin XY offset and opt-in probe macro",
+        "posted linuxcnc G-code headers report the pin-to-origin XY offset and opt-in probe macro",
         "the native-helical thread milling G-code emits valid helical passes within line-length limits",
         "the arc-splitting thread milling G-code emits valid helical passes within line-length limits",
-        "the native inch drilling output emits inch mode with canned drill cycles at scaled hole coordinates",
-        "the expanded inch drilling output emits linear peck moves without canned cycle commands",
+        "the native inch drilling output emits canned-cycles-at-scaled-inch-coords",
+        "the expanded inch drilling output emits expanded-linear-peck-moves",
     ] {
         assert_fails_assertion(&reg, step, &mut w);
     }
@@ -736,12 +736,12 @@ fn negative_m4_spindle_stall_and_advisor_hazard_templates_reject_inverted_report
     });
     assert_fails_assertion(
         &reg,
-        "the lower-power machine flags a critical spindle-power stall",
+        "the lower-power-machine flags-critical-spindle-stall",
         &mut w_stall,
     );
     assert_fails_assertion(
         &reg,
-        "the higher-power mill reports no spindle-power stall",
+        "the higher-power-mill reports-no-spindle-stall",
         &mut w_stall,
     );
 
@@ -756,12 +756,12 @@ fn negative_m4_spindle_stall_and_advisor_hazard_templates_reject_inverted_report
     });
     assert_fails_assertion(
         &reg,
-        "the Machinability Advisor reports a critical cutting hazard",
+        "the Machinability Advisor reports critical-cutting-hazard",
         &mut w_adv,
     );
     assert_fails_assertion(
         &reg,
-        "the Machinability Advisor reports zero critical hazards",
+        "the Machinability Advisor reports zero-critical-hazards",
         &mut w_adv,
     );
 }
@@ -780,7 +780,7 @@ fn negative_m4_history_measurement_and_validation_zero_errors_reject_defects() {
     ];
     assert_fails_assertion(
         &reg,
-        "Undo and Redo restore the prior project state",
+        "undo-and-redo-restore the prior project-state",
         &mut w_hist,
     );
 
@@ -841,10 +841,10 @@ fn negative_m4_history_measurement_and_validation_zero_errors_reject_defects() {
     });
 
     for step in [
-        "the measurement tool reports the exact generated bore diameter within tolerance",
-        "the measurement tool reports the exact generated bore center-to-center spacing within tolerance",
-        "the measurement tool reports the exact generated parallel face gap within tolerance",
-        "the measurement tool reports the exact generated dihedral angle within tolerance",
+        "the measurement tool reports the exact generated bore-diameter within tolerance",
+        "the measurement tool reports the exact generated bore-center-spacing within tolerance",
+        "the measurement tool reports the exact generated parallel-face-gap within tolerance",
+        "the measurement tool reports the exact generated dihedral-angle within tolerance",
     ] {
         assert_fails_assertion(&reg, step, &mut w_meas);
     }
@@ -858,5 +858,5 @@ fn negative_m4_history_measurement_and_validation_zero_errors_reject_defects() {
             message: "blocking validation error".to_string(),
         }],
     });
-    assert_fails_assertion(&reg, "project validation reports zero errors", &mut w_val);
+    assert_fails_assertion(&reg, "project validation reports zero-errors", &mut w_val);
 }

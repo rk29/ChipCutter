@@ -77,13 +77,13 @@ pub enum AutomationServerMode {
 impl StepParam for AutomationServerMode {
     const TYPE_NAME: &'static str = "AutomationServerMode";
     const VARIANTS: &'static [&'static str] =
-        &["local", "authenticated network", "unauthenticated network"];
+        &["local", "authenticated-network", "unauthenticated-network"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "local" => Some(Self::Local),
-            "authenticated network" => Some(Self::AuthenticatedNetwork),
-            "unauthenticated network" => Some(Self::UnauthenticatedNetwork),
+            "authenticated-network" => Some(Self::AuthenticatedNetwork),
+            "unauthenticated-network" => Some(Self::UnauthenticatedNetwork),
             _ => None,
         }
     }
@@ -100,12 +100,12 @@ pub enum UndoRestoreScope {
 
 impl StepParam for UndoRestoreScope {
     const TYPE_NAME: &'static str = "UndoRestoreScope";
-    const VARIANTS: &'static [&'static str] = &["cutting preset", "project state"];
+    const VARIANTS: &'static [&'static str] = &["cutting-preset", "project-state"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "cutting preset" => Some(Self::CuttingPreset),
-            "project state" => Some(Self::ProjectState),
+            "cutting-preset" => Some(Self::CuttingPreset),
+            "project-state" => Some(Self::ProjectState),
             _ => None,
         }
     }
@@ -123,16 +123,14 @@ pub enum FormulaInputKind {
 impl StepParam for FormulaInputKind {
     const TYPE_NAME: &'static str = "FormulaInputKind";
     const VARIANTS: &'static [&'static str] = &[
-        "valid mixed-unit and variable formula expressions",
-        "an invalid formula expression",
+        "valid-mixed-unit-and-variable-formulas",
+        "invalid-formula-expression",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "valid mixed-unit and variable formula expressions" => {
-                Some(Self::ValidMixedUnitAndVariables)
-            }
-            "an invalid formula expression" => Some(Self::InvalidExpression),
+            "valid-mixed-unit-and-variable-formulas" => Some(Self::ValidMixedUnitAndVariables),
+            "invalid-formula-expression" => Some(Self::InvalidExpression),
             _ => None,
         }
     }
@@ -151,16 +149,16 @@ pub enum GalleryFilterAction {
 impl StepParam for GalleryFilterAction {
     const TYPE_NAME: &'static str = "GalleryFilterAction";
     const VARIANTS: &'static [&'static str] = &[
-        "switching category filters",
-        "entering a search query",
-        "clearing the filter",
+        "switching-category-filters",
+        "entering-search-query",
+        "clearing-filter",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "switching category filters" => Some(Self::SwitchCategories),
-            "entering a search query" => Some(Self::SearchQuery),
-            "clearing the filter" => Some(Self::ClearFilter),
+            "switching-category-filters" => Some(Self::SwitchCategories),
+            "entering-search-query" => Some(Self::SearchQuery),
+            "clearing-filter" => Some(Self::ClearFilter),
             _ => None,
         }
     }
@@ -183,26 +181,24 @@ pub enum BrowserProjectFixture {
 impl StepParam for BrowserProjectFixture {
     const TYPE_NAME: &'static str = "BrowserProjectFixture";
     const VARIANTS: &'static [&'static str] = &[
-        "a hidden operation",
-        "a named operation",
-        "a keep-out region and setups",
-        "a sketch",
-        "full project items for context menu actions",
-        "a complete item hierarchy for inspector selection",
-        "multiple reorderable sections",
+        "hidden-operation",
+        "named-operation",
+        "keep-out-region-and-setups",
+        "sketch",
+        "context-menu-items",
+        "inspector-selection-hierarchy",
+        "multiple-reorderable-sections",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "a hidden operation" => Some(Self::HiddenOperation),
-            "a named operation" => Some(Self::NamedOperation),
-            "a keep-out region and setups" => Some(Self::KeepOutAndSetups),
-            "a sketch" => Some(Self::Sketch),
-            "full project items for context menu actions" => Some(Self::ContextMenuItems),
-            "a complete item hierarchy for inspector selection" => {
-                Some(Self::InspectorSelectionHierarchy)
-            }
-            "multiple reorderable sections" => Some(Self::MultipleReorderableSections),
+            "hidden-operation" => Some(Self::HiddenOperation),
+            "named-operation" => Some(Self::NamedOperation),
+            "keep-out-region-and-setups" => Some(Self::KeepOutAndSetups),
+            "sketch" => Some(Self::Sketch),
+            "context-menu-items" => Some(Self::ContextMenuItems),
+            "inspector-selection-hierarchy" => Some(Self::InspectorSelectionHierarchy),
+            "multiple-reorderable-sections" => Some(Self::MultipleReorderableSections),
             _ => None,
         }
     }
@@ -223,22 +219,20 @@ pub enum BrowserHoverTarget {
 impl StepParam for BrowserHoverTarget {
     const TYPE_NAME: &'static str = "BrowserHoverTarget";
     const VARIANTS: &'static [&'static str] = &[
-        "hidden operation visibility control",
-        "keep-out region suppression control",
-        "single setup row",
-        "first setup row after adding a second setup",
-        "sketch visibility control",
+        "hidden-operation-visibility-control",
+        "keep-out-region-suppression-control",
+        "single-setup-row",
+        "first-setup-row-after-adding-second",
+        "sketch-visibility-control",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "hidden operation visibility control" => Some(Self::HiddenOpVisibility),
-            "keep-out region suppression control" => Some(Self::KeepOutSuppression),
-            "single setup row" => Some(Self::SingleSetupRow),
-            "first setup row after adding a second setup" => {
-                Some(Self::FirstSetupRowAfterAddingSecond)
-            }
-            "sketch visibility control" => Some(Self::SketchVisibility),
+            "hidden-operation-visibility-control" => Some(Self::HiddenOpVisibility),
+            "keep-out-region-suppression-control" => Some(Self::KeepOutSuppression),
+            "single-setup-row" => Some(Self::SingleSetupRow),
+            "first-setup-row-after-adding-second" => Some(Self::FirstSetupRowAfterAddingSecond),
+            "sketch-visibility-control" => Some(Self::SketchVisibility),
             _ => None,
         }
     }
@@ -257,12 +251,12 @@ pub enum BrowserRowKind {
 
 impl StepParam for BrowserRowKind {
     const TYPE_NAME: &'static str = "BrowserRowKind";
-    const VARIANTS: &'static [&'static str] = &["operation", "keep-out region", "setup", "sketch"];
+    const VARIANTS: &'static [&'static str] = &["operation", "keep-out-region", "setup", "sketch"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "operation" => Some(Self::Operation),
-            "keep-out region" => Some(Self::KeepOutRegion),
+            "keep-out-region" => Some(Self::KeepOutRegion),
             "setup" => Some(Self::Setup),
             "sketch" => Some(Self::Sketch),
             _ => None,
@@ -283,16 +277,16 @@ pub enum BrowserRowToggleControl {
 impl StepParam for BrowserRowToggleControl {
     const TYPE_NAME: &'static str = "BrowserRowToggleControl";
     const VARIANTS: &'static [&'static str] = &[
-        "operation visibility control",
-        "keep-out suppression control",
-        "sketch visibility control",
+        "operation-visibility-control",
+        "keep-out-suppression-control",
+        "sketch-visibility-control",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "operation visibility control" => Some(Self::OperationVisibility),
-            "keep-out suppression control" => Some(Self::KeepOutSuppression),
-            "sketch visibility control" => Some(Self::SketchVisibility),
+            "operation-visibility-control" => Some(Self::OperationVisibility),
+            "keep-out-suppression-control" => Some(Self::KeepOutSuppression),
+            "sketch-visibility-control" => Some(Self::SketchVisibility),
             _ => None,
         }
     }
@@ -309,13 +303,12 @@ pub enum InlineRenameAction {
 
 impl StepParam for InlineRenameAction {
     const TYPE_NAME: &'static str = "InlineRenameAction";
-    const VARIANTS: &'static [&'static str] =
-        &["canceling with Escape", "committing a new name with Enter"];
+    const VARIANTS: &'static [&'static str] = &["canceling-with-escape", "committing-with-enter"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "canceling with Escape" => Some(Self::CancelWithEscape),
-            "committing a new name with Enter" => Some(Self::CommitWithEnter),
+            "canceling-with-escape" => Some(Self::CancelWithEscape),
+            "committing-with-enter" => Some(Self::CommitWithEnter),
             _ => None,
         }
     }
@@ -332,15 +325,13 @@ pub enum InlineRenameOutcome {
 
 impl StepParam for InlineRenameOutcome {
     const TYPE_NAME: &'static str = "InlineRenameOutcome";
-    const VARIANTS: &'static [&'static str] = &[
-        "cancels and preserves the original",
-        "commits and applies the new",
-    ];
+    const VARIANTS: &'static [&'static str] =
+        &["cancels-and-preserves-original", "commits-and-applies-new"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "cancels and preserves the original" => Some(Self::CancelsAndPreservesOriginal),
-            "commits and applies the new" => Some(Self::CommitsAndAppliesNew),
+            "cancels-and-preserves-original" => Some(Self::CancelsAndPreservesOriginal),
+            "commits-and-applies-new" => Some(Self::CommitsAndAppliesNew),
             _ => None,
         }
     }
@@ -357,12 +348,12 @@ pub enum HistoryAction {
 
 impl StepParam for HistoryAction {
     const TYPE_NAME: &'static str = "HistoryAction";
-    const VARIANTS: &'static [&'static str] = &["Undo", "Redo"];
+    const VARIANTS: &'static [&'static str] = &["undo", "redo"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "Undo" => Some(Self::Undo),
-            "Redo" => Some(Self::Redo),
+            "undo" => Some(Self::Undo),
+            "redo" => Some(Self::Redo),
             _ => None,
         }
     }
@@ -379,12 +370,12 @@ pub enum HistoryRestoreAction {
 
 impl StepParam for HistoryRestoreAction {
     const TYPE_NAME: &'static str = "HistoryRestoreAction";
-    const VARIANTS: &'static [&'static str] = &["Undo restores", "Undo and Redo restore"];
+    const VARIANTS: &'static [&'static str] = &["undo-restores", "undo-and-redo-restore"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "Undo restores" => Some(Self::UndoRestores),
-            "Undo and Redo restore" => Some(Self::UndoAndRedoRestore),
+            "undo-restores" => Some(Self::UndoRestores),
+            "undo-and-redo-restore" => Some(Self::UndoAndRedoRestore),
             _ => None,
         }
     }

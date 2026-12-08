@@ -27,12 +27,12 @@ enum TestSimMode {
 
 impl StepParam for TestSimMode {
     const TYPE_NAME: &'static str = "TestSimMode";
-    const VARIANTS: &'static [&'static str] = &["volumetric 3D", "4th-axis rotary"];
+    const VARIANTS: &'static [&'static str] = &["volumetric-3d", "4th-axis-rotary"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "volumetric 3D" => Some(Self::Volumetric3D),
-            "4th-axis rotary" => Some(Self::Rotary4Axis),
+            "volumetric-3d" => Some(Self::Volumetric3D),
+            "4th-axis-rotary" => Some(Self::Rotary4Axis),
             _ => None,
         }
     }
@@ -48,16 +48,16 @@ enum TestStockCase {
 impl StepParam for TestStockCase {
     const TYPE_NAME: &'static str = "TestStockCase";
     const VARIANTS: &'static [&'static str] = &[
-        "raw stock",
-        "raw stock and a central through-cut machining operation",
-        "raw stock and a machining operation across the stock",
+        "raw-stock",
+        "raw-stock-with-through-cut",
+        "raw-stock-across-stock",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "raw stock" => Some(Self::Plain),
-            "raw stock and a central through-cut machining operation" => Some(Self::WithThroughCut),
-            "raw stock and a machining operation across the stock" => Some(Self::AcrossStock),
+            "raw-stock" => Some(Self::Plain),
+            "raw-stock-with-through-cut" => Some(Self::WithThroughCut),
+            "raw-stock-across-stock" => Some(Self::AcrossStock),
             _ => None,
         }
     }
@@ -440,7 +440,7 @@ fn typed_integer_extraction_and_error_handling() {
 }
 
 #[test]
-fn multi_word_closed_set_enum_matching_with_shared_prefixes() {
+fn kebab_closed_set_enum_matching_with_shared_prefixes() {
     let mut params = BTreeMap::new();
     param_map_with::<TestSimMode>(&mut params);
     param_map_with::<TestStockCase>(&mut params);
@@ -449,8 +449,8 @@ fn multi_word_closed_set_enum_matching_with_shared_prefixes() {
         Ok(t) => t,
         Err(e) => panic!("parse failed: {e}"),
     };
-    let Some(a1) = sim_tpl.match_text("I run volumetric 3D stock simulation", &params) else {
-        panic!("expected volumetric 3D match");
+    let Some(a1) = sim_tpl.match_text("I run volumetric-3d stock simulation", &params) else {
+        panic!("expected volumetric-3d match");
     };
     assert_eq!(
         a1.param::<TestSimMode>("mode").ok(),
@@ -461,8 +461,8 @@ fn multi_word_closed_set_enum_matching_with_shared_prefixes() {
         Err(StepError::InvalidParameter(_))
     ));
 
-    let Some(a2) = sim_tpl.match_text("I run 4th-axis rotary stock simulation", &params) else {
-        panic!("expected 4th-axis rotary match");
+    let Some(a2) = sim_tpl.match_text("I run 4th-axis-rotary stock simulation", &params) else {
+        panic!("expected 4th-axis-rotary match");
     };
     assert_eq!(
         a2.param::<TestSimMode>("mode").ok(),
@@ -474,19 +474,19 @@ fn multi_word_closed_set_enum_matching_with_shared_prefixes() {
             .is_none()
     );
 
-    // Prefix-overlapping multi-word variants must all match unambiguously
+    // Prefix-overlapping kebab-case variants must all match unambiguously
     let stock_tpl = match CompiledTemplate::parse("a setup with {case:TestStockCase}") {
         Ok(t) => t,
         Err(e) => panic!("parse failed: {e}"),
     };
     for (text, expected) in [
-        ("a setup with raw stock", TestStockCase::Plain),
+        ("a setup with raw-stock", TestStockCase::Plain),
         (
-            "a setup with raw stock and a central through-cut machining operation",
+            "a setup with raw-stock-with-through-cut",
             TestStockCase::WithThroughCut,
         ),
         (
-            "a setup with raw stock and a machining operation across the stock",
+            "a setup with raw-stock-across-stock",
             TestStockCase::AcrossStock,
         ),
     ] {
@@ -592,7 +592,7 @@ fn static_validation_detects_literal_vs_template_conflicts_on_canonical_and_alia
     reg_alias.register(
         StepKind::When,
         "a distinct canonical step",
-        &["I run volumetric 3D simulation"],
+        &["I run volumetric-3d simulation"],
         noop_literal,
     );
     let Err(alias_errs) = reg_alias.validate_templates() else {
@@ -601,7 +601,7 @@ fn static_validation_detects_literal_vs_template_conflicts_on_canonical_and_alia
     assert!(
         alias_errs
             .iter()
-            .any(|e| e.contains("I run volumetric 3D simulation")),
+            .any(|e| e.contains("I run volumetric-3d simulation")),
         "unexpected alias errors: {alias_errs:?}"
     );
 
@@ -720,7 +720,7 @@ fn execute_scenario_invokes_parameterized_and_single_param_handlers() {
         },
         StepSpec {
             kind: StepKind::When,
-            text: "I run 4th-axis rotary simulation",
+            text: "I run 4th-axis-rotary simulation",
         },
         StepSpec {
             kind: StepKind::Then,
@@ -765,7 +765,7 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
         },
         StepSpec {
             kind: StepKind::When,
-            text: "I run volumetric 3D simulation",
+            text: "I run volumetric-3d simulation",
         },
         StepSpec {
             kind: StepKind::Then,
@@ -783,7 +783,7 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
         },
         StepSpec {
             kind: StepKind::When,
-            text: "I run 4th-axis rotary simulation",
+            text: "I run 4th-axis-rotary simulation",
         },
         StepSpec {
             kind: StepKind::Then,

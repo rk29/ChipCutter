@@ -367,10 +367,10 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
     clean.simulation.clamp_strike_sim = Some(make_driver_sim(Vec::new()));
 
     for step in [
-        "setup stock simulation reports a critical fixture collision diagnostic",
-        "setup stock simulation reports a critical rapid crash diagnostic",
-        "setup stock simulation reports a critical target-part gouge diagnostic",
-        "setup stock simulation reports a critical tool holder collision diagnostic",
+        "setup stock simulation reports critical fixture-collision diagnostic",
+        "setup stock simulation reports critical rapid-crash diagnostic",
+        "setup stock simulation reports critical target-part-gouge diagnostic",
+        "setup stock simulation reports critical tool-holder-collision diagnostic",
     ] {
         let res = invoke_step(&reg, StepKind::Then, step, &mut clean);
         assert!(
@@ -394,9 +394,9 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
     )]));
 
     for step in [
-        "setup stock simulation reports a critical fixture collision diagnostic",
-        "setup stock simulation reports a critical target-part gouge diagnostic",
-        "setup stock simulation reports a critical tool holder collision diagnostic",
+        "setup stock simulation reports critical fixture-collision diagnostic",
+        "setup stock simulation reports critical target-part-gouge diagnostic",
+        "setup stock simulation reports critical tool-holder-collision diagnostic",
     ] {
         let res = invoke_step(&reg, StepKind::Then, step, &mut mismatched);
         assert!(
@@ -408,7 +408,7 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
         invoke_step(
             &reg,
             StepKind::Then,
-            "setup stock simulation reports a critical rapid crash diagnostic",
+            "setup stock simulation reports critical rapid-crash diagnostic",
             &mut mismatched
         )
         .is_ok()
@@ -428,7 +428,7 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         invoke_step(
             &reg,
             StepKind::Then,
-            "project validation reports a validation error",
+            "project validation reports validation-error",
             &mut clean
         ),
         Err(StepError::Assertion(_))
@@ -437,7 +437,7 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         invoke_step(
             &reg,
             StepKind::Then,
-            "project validation reports a validation warning",
+            "project validation reports validation-warning",
             &mut clean
         ),
         Err(StepError::Assertion(_))
@@ -456,7 +456,7 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         invoke_step(
             &reg,
             StepKind::Then,
-            "project validation reports a validation error",
+            "project validation reports validation-error",
             &mut warn_only
         ),
         Err(StepError::Assertion(_))
@@ -465,7 +465,7 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         invoke_step(
             &reg,
             StepKind::Then,
-            "project validation reports a validation warning",
+            "project validation reports validation-warning",
             &mut warn_only
         )
         .is_ok()
@@ -484,7 +484,7 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         invoke_step(
             &reg,
             StepKind::Then,
-            "project validation reports a validation warning",
+            "project validation reports validation-warning",
             &mut err_only
         ),
         Err(StepError::Assertion(_))
@@ -493,7 +493,7 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         invoke_step(
             &reg,
             StepKind::Then,
-            "project validation reports a validation error",
+            "project validation reports validation-error",
             &mut err_only
         )
         .is_ok()
@@ -567,7 +567,7 @@ fn negative_suppression_output_template_rejects_leaked_suppressed_op() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "the suppressed operation is excluded from the generated toolpaths",
+            "the suppressed operation is excluded from the generated-toolpaths",
             &mut world
         ),
         Err(StepError::Assertion(_))
@@ -576,7 +576,7 @@ fn negative_suppression_output_template_rejects_leaked_suppressed_op() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "the suppressed operation is excluded from the posted G-code",
+            "the suppressed operation is excluded from the posted-gcode",
             &mut world
         ),
         Err(StepError::Assertion(_))
@@ -595,7 +595,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the empty setup with a clear error",
+            "G-code posting rejects the empty-setup with a clear error",
             &mut ok_world
         ),
         Err(StepError::Assertion(_))
@@ -604,7 +604,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the unsafe injected control characters with a clear error",
+            "G-code posting rejects the unsafe-control-characters with a clear error",
             &mut ok_world
         ),
         Err(StepError::Assertion(_))
@@ -618,7 +618,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the empty setup with a clear error",
+            "G-code posting rejects the empty-setup with a clear error",
             &mut vague_world
         ),
         Err(StepError::Assertion(_))
@@ -627,7 +627,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the unsafe injected control characters with a clear error",
+            "G-code posting rejects the unsafe-control-characters with a clear error",
             &mut vague_world
         ),
         Err(StepError::Assertion(_))
@@ -648,7 +648,7 @@ fn negative_undo_restore_scope_template_rejects_unrestored_preset_and_project_st
         invoke_step(
             &reg,
             StepKind::Then,
-            "Undo restores the prior cutting preset",
+            "undo-restores the prior cutting-preset",
             &mut preset_world
         ),
         Err(StepError::Assertion(_))
@@ -665,7 +665,7 @@ fn negative_undo_restore_scope_template_rejects_unrestored_preset_and_project_st
         invoke_step(
             &reg,
             StepKind::Then,
-            "Undo restores the prior project state",
+            "undo-restores the prior project-state",
             &mut proj_world
         ),
         Err(StepError::Assertion(_))
@@ -760,7 +760,7 @@ fn negative_through_hole_fill_behavior_template_rejects_inverted_toolpath_state(
         invoke_step(
             &reg,
             StepKind::Then,
-            "filling through-holes machines inside the central through-hole void",
+            "filling-through-holes-machines-inside the central through-hole void",
             &mut world
         ),
         Err(StepError::Assertion(_))
@@ -771,7 +771,7 @@ fn negative_through_hole_fill_behavior_template_rejects_inverted_toolpath_state(
         invoke_step(
             &reg,
             StepKind::Then,
-            "keeping through-holes unfilled skips the central through-hole void",
+            "keeping-through-holes-unfilled-skips the central through-hole void",
             &mut world
         ),
         Err(StepError::Assertion(_))

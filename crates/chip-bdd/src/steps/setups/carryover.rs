@@ -1,33 +1,13 @@
 //! Multi-setup & two-sided stock carryover BDD steps.
 
-use chip_cam::{
-    BoxAnchor27, HeightReference, HeightSpec, Operation, OperationKind, Setup, StockConfig,
-    StrategyParams, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
-};
-use chip_math::{DisplayUnit, ParamLength};
+use chip_math::DisplayUnit;
 
 use crate::{
-    builders::{
-        project::{build_plate_project_with_stock, relative_box_stock_with_sheet},
-        tools::find_flat_endmill_id,
-    },
     registry::{StepError, StepRegistry},
-    world::{BddWorld, TwoSidedCarryoverState},
+    world::BddWorld,
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a project with a part model inside raw stock thicker than the part",
-        given_project_with_part_inside_thicker_stock,
-    );
-    reg.given(
-        "Setup 1 removes material from the top side of the stock",
-        given_setup1_removes_top_material,
-    );
-    reg.given(
-        "Setup 2 flips the part 180 degrees and enables stock carryover from Setup 1",
-        given_setup2_flips_180_with_carryover,
-    );
     reg.then(
         "Setup 2 begins from the stock already machined by Setup 1 rather than an uncut raw block",
         then_setup2_begins_from_setup1_remaining_stock,
@@ -36,136 +16,6 @@ pub fn register(reg: &mut StepRegistry) {
         "the simulated stock after Setup 2 preserves the cumulative material removed by both setups",
         then_setup2_preserves_cumulative_removal,
     );
-}
-
-fn given_project_with_part_inside_thicker_stock(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx = world.rng.f64_step("two_sided_part_x_mm", 44.0, 68.0, 2.0);
-    let ly = world.rng.f64_step("two_sided_part_y_mm", 36.0, 54.0, 2.0);
-    let lz = world.rng.f64_step("two_sided_part_z_mm", 10.0, 16.0, 1.0);
-    let top_extra = world.rng.f64_step("two_sided_top_extra_mm", 1.5, 3.5, 0.5);
-    let bottom_extra = world
-        .rng
-        .f64_step("two_sided_bottom_extra_mm", 2.0, 4.5, 0.5);
-    let xy_margin = world.rng.f64_step("two_sided_xy_margin_mm", 2.0, 4.0, 0.5);
-
-    let (mut project, doc, step_bytes) = build_plate_project_with_stock(
-        "Two-Sided Carryover Project",
-        "bdd_two_sided_part.step",
-        [lx, ly, lz],
-        xy_margin,
-        top_extra,
-        bottom_extra,
-    )?;
-    let setup_1 = &mut project.setups[0];
-    setup_1.id = "setup_1".to_string();
-    setup_1.name = "Setup 1 — Top Side".to_string();
-    setup_1.wcs_slot = WorkOffsetSlot::G54;
-    setup_1.wcs.orientation = WcsOrientationMode::ModelOrientation {
-        flip_z: false,
-        flip_x: false,
-        clock_90: 0,
-        extra_z_rot_deg: 0.0,
-    };
-
-    world.project = Some(project);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("bdd_two_sided_part.step", step_bytes);
-    world.cad_revision = 1;
-    world.two_sided = Some(TwoSidedCarryoverState {
-        part_size_xyz_mm: [lx, ly, lz],
-        top_extra_stock_mm: top_extra,
-        bottom_extra_stock_mm: bottom_extra,
-        setup1_id: "setup_1".to_string(),
-        setup2_id: "setup_2".to_string(),
-    });
-    Ok(())
-}
-
-fn given_setup1_removes_top_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tool_id = find_flat_endmill_id(project)?;
-    let preset_id = project
-        .tool(&tool_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    let mut op1 = Operation::new("op1_face_top", "Face Top Allowance", OperationKind::Facing);
-    op1.tool_id = Some(tool_id);
-    op1.preset_id = preset_id;
-    op1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op1.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op1.passes.multiple_depths = false;
-    op1.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Facing(p) = op1.strategy_mut() {
-        p.pass_extension = ParamLength::from_mm(2.0);
-    }
-
-    let s1 = project
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::MissingState("setup 1".to_string()))?;
-    s1.operations.push(op1);
-    Ok(())
-}
-
-fn given_setup2_flips_180_with_carryover(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .two_sided
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("two_sided".to_string()))?
-        .clone();
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let tool_id = find_flat_endmill_id(project)?;
-    let preset_id = project
-        .tool(&tool_id)
-        .and_then(|t| t.presets.first().map(|p| p.id.clone()));
-
-    let xy_margin = match &project.setups[0].stock {
-        StockConfig::RelativeBox { side_pos_x, .. } => side_pos_x.value_mm,
-        _ => 3.0,
-    };
-
-    let mut setup_2 = Setup::new(&st.setup2_id, "Setup 2 — Flipped 180°", WorkOffsetSlot::G55);
-    setup_2.wcs.orientation = WcsOrientationMode::ModelOrientation {
-        flip_z: true,
-        flip_x: false,
-        clock_90: 0,
-        extra_z_rot_deg: 0.0,
-    };
-    setup_2.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup_2.stock = relative_box_stock_with_sheet(
-        xy_margin,
-        st.bottom_extra_stock_mm,
-        st.top_extra_stock_mm,
-        st.part_size_xyz_mm[2] + st.top_extra_stock_mm + st.bottom_extra_stock_mm,
-    );
-    setup_2.carryover_from_setup_id = Some(st.setup1_id);
-
-    let mut op2 = Operation::new(
-        "op2_face_bottom",
-        "Face Flipped Bottom Allowance",
-        OperationKind::Facing,
-    );
-    op2.tool_id = Some(tool_id);
-    op2.preset_id = preset_id;
-    op2.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op2.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op2.passes.multiple_depths = false;
-    op2.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    if let StrategyParams::Facing(p) = op2.strategy_mut() {
-        p.pass_extension = ParamLength::from_mm(2.0);
-    }
-    setup_2.operations.push(op2);
-
-    project.setups.push(setup_2);
-    Ok(())
 }
 
 pub(super) fn when_run_stock_simulation_across_all_setups(
@@ -249,10 +99,7 @@ fn then_setup2_begins_from_setup1_remaining_stock(world: &mut BddWorld) -> Resul
 }
 
 fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .two_sided
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("two_sided".to_string()))?;
+    let part_size = world.cursor.require_model_features()?.size_mm;
     if world.driver_sim_results.len() < 2 {
         return Err(StepError::Assertion(format!(
             "expected >= 2 simulated setups, got {}",
@@ -286,8 +133,7 @@ fn then_setup2_preserves_cumulative_removal(world: &mut BddWorld) -> Result<(), 
             "Setup 2 did not produce TriDexelStock".to_string(),
         ));
     }
-    let expected_vol_min =
-        st.part_size_xyz_mm[0] * st.part_size_xyz_mm[1] * st.part_size_xyz_mm[2] * 0.90;
+    let expected_vol_min = part_size.x * part_size.y * part_size.z * 0.90;
     if sim2.remaining_stock_volume_mm3 < expected_vol_min {
         return Err(StepError::Assertion(format!(
             "Setup 2 remaining volume {:.1} mm³ fell below expected part volume {:.1} mm³",

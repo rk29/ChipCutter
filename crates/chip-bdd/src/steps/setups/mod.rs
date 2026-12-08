@@ -20,6 +20,11 @@ use crate::{
     world::BddWorld,
 };
 
+pub(crate) use expanded_workholding::{
+    add_two_pocket_sketch_and_op, configure_encroaching_parallels_pass,
+    then_reloaded_project_preserves_block123, then_validation_reports_jaw_opening_error,
+    verify_encroaching_parallels_collision,
+};
 pub use state::SetupsState;
 
 pub fn register(reg: &mut StepRegistry) {
@@ -40,18 +45,8 @@ pub(crate) fn when_run_stock_simulation_across_all_setups(
     carryover::when_run_stock_simulation_across_all_setups(world)
 }
 
-pub(crate) fn try_sim_encroaching_parallels(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    expanded_workholding::try_sim_encroaching_parallels(world)
-}
-
 pub(crate) fn try_verify_safe_parallels_zero_collisions(
     world: &mut BddWorld,
 ) -> Option<Result<(), StepError>> {
     expanded_workholding::try_verify_safe_parallels_zero_collisions(world)
-}
-
-pub(crate) fn try_verify_encroaching_parallels_collision(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    expanded_workholding::try_verify_encroaching_parallels_collision(world)
 }

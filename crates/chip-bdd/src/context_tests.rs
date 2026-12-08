@@ -28,10 +28,7 @@ use crate::{
         ExecutionMode, ScenarioSpec, StepError, StepKind, StepRegistry, StepSpec,
         audit_no_ambiguous_adjacent_contextual_ops, is_operation_adding_step_text,
     },
-    template::{
-        StepParam, StepTemplateError, is_valid_kebab_case, validate_param_type_spec,
-        validate_param_type_spec_with_kebab,
-    },
+    template::{StepParam, StepTemplateError, is_valid_kebab_case, validate_param_type_spec},
     world::BddWorld,
 };
 
@@ -584,7 +581,7 @@ fn cli_driver_materializes_single_and_multi_model_workspaces_skipping_builtins()
     );
 }
 
-// ── 4. Opt-In kebab-case Validation ──────────────────────────────────────────────────────────────
+// ── 4. Strict Global kebab-case Validation ───────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GoodKebabEnum {
@@ -595,7 +592,6 @@ enum GoodKebabEnum {
 impl StepParam for GoodKebabEnum {
     const TYPE_NAME: &'static str = "GoodKebabEnum";
     const VARIANTS: &'static [&'static str] = &["3-axis", "circular-dome"];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         match token {
@@ -607,14 +603,13 @@ impl StepParam for GoodKebabEnum {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BadKebabFlaggedEnum {
+enum BadSpacedEnum {
     HasSpace,
 }
 
-impl StepParam for BadKebabFlaggedEnum {
-    const TYPE_NAME: &'static str = "BadKebabFlaggedEnum";
+impl StepParam for BadSpacedEnum {
+    const TYPE_NAME: &'static str = "BadSpacedEnum";
     const VARIANTS: &'static [&'static str] = &["circular dome"];
-    const REQUIRE_KEBAB_CASE: bool = true;
 
     fn parse(token: &str) -> Option<Self> {
         (token == "circular dome").then_some(Self::HasSpace)
@@ -622,16 +617,30 @@ impl StepParam for BadKebabFlaggedEnum {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LegacyProseEnum {
+enum BadUppercaseEnum {
     Volumetric3D,
 }
 
-impl StepParam for LegacyProseEnum {
-    const TYPE_NAME: &'static str = "LegacyProseEnum";
-    const VARIANTS: &'static [&'static str] = &["volumetric 3D"];
+impl StepParam for BadUppercaseEnum {
+    const TYPE_NAME: &'static str = "BadUppercaseEnum";
+    const VARIANTS: &'static [&'static str] = &["volumetric-3D"];
 
     fn parse(token: &str) -> Option<Self> {
-        (token == "volumetric 3D").then_some(Self::Volumetric3D)
+        (token == "volumetric-3D").then_some(Self::Volumetric3D)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BadUnderscoreEnum {
+    WithUnderscore,
+}
+
+impl StepParam for BadUnderscoreEnum {
+    const TYPE_NAME: &'static str = "BadUnderscoreEnum";
+    const VARIANTS: &'static [&'static str] = &["circular_dome"];
+
+    fn parse(token: &str) -> Option<Self> {
+        (token == "circular_dome").then_some(Self::WithUnderscore)
     }
 }
 
@@ -675,52 +684,39 @@ fn is_valid_kebab_case_accepts_and_rejects_expected_tokens() {
 }
 
 #[test]
-fn opt_in_kebab_validation_rejects_non_kebab_variants_without_breaking_legacy_prose() {
-    // 1. Valid kebab enum passes both validate_param_type_spec and register_kebab_param.
-    let spec = match validate_param_type_spec::<GoodKebabEnum>() {
-        Ok(s) => s,
-        Err(e) => panic!("GoodKebabEnum should pass: {e}"),
-    };
-    assert!(spec.kebab_only);
+fn global_kebab_validation_rejects_any_non_kebab_step_param_variant() {
+    // 1. Valid kebab enum passes validate_param_type_spec and register_param.
+    assert!(validate_param_type_spec::<GoodKebabEnum>().is_ok());
 
     let mut reg_ok = StepRegistry::new();
-    reg_ok.register_kebab_param::<GoodKebabEnum>();
+    reg_ok.register_param::<GoodKebabEnum>();
     assert!(reg_ok.validate_templates().is_ok());
 
-    // 2. REQUIRE_KEBAB_CASE = true with spaces fails immediately.
+    // 2. Spaced, uppercase, and underscored StepParam variants are rejected globally.
     assert!(matches!(
-        validate_param_type_spec::<BadKebabFlaggedEnum>(),
+        validate_param_type_spec::<BadSpacedEnum>(),
         Err(StepTemplateError::InvalidKebabCaseVariant { .. })
     ));
-    let mut reg_bad_const = StepRegistry::new();
-    reg_bad_const.register_param::<BadKebabFlaggedEnum>();
-    let Err(errs_const) = reg_bad_const.validate_templates() else {
-        panic!("expected InvalidKebabCaseVariant error from validate_templates()");
-    };
-    assert!(
-        errs_const.iter().any(|e| e.contains("invalid kebab-case")),
-        "unexpected errors: {errs_const:?}"
-    );
-
-    // 3. Legacy prose enum (REQUIRE_KEBAB_CASE = false) passes register_param(),
-    //    but is rejected by register_kebab_param() and validate_param_type_spec_with_kebab(true).
-    let mut reg_legacy = StepRegistry::new();
-    reg_legacy.register_param::<LegacyProseEnum>();
-    assert!(reg_legacy.validate_templates().is_ok());
-
     assert!(matches!(
-        validate_param_type_spec_with_kebab::<LegacyProseEnum>(true),
+        validate_param_type_spec::<BadUppercaseEnum>(),
         Err(StepTemplateError::InvalidKebabCaseVariant { .. })
     ));
-    let mut reg_kebab_strict = StepRegistry::new();
-    reg_kebab_strict.register_kebab_param::<LegacyProseEnum>();
-    let Err(errs_strict) = reg_kebab_strict.validate_templates() else {
-        panic!("expected register_kebab_param to reject LegacyProseEnum");
+    assert!(matches!(
+        validate_param_type_spec::<BadUnderscoreEnum>(),
+        Err(StepTemplateError::InvalidKebabCaseVariant { .. })
+    ));
+
+    let mut reg_bad = StepRegistry::new();
+    reg_bad.register_param::<BadSpacedEnum>();
+    reg_bad.register_param::<BadUppercaseEnum>();
+    reg_bad.register_param::<BadUnderscoreEnum>();
+    let Err(errs) = reg_bad.validate_templates() else {
+        panic!("expected InvalidKebabCaseVariant errors from validate_templates()");
     };
-    assert!(
-        errs_strict.iter().any(|e| e.contains("volumetric 3D")),
-        "unexpected errors: {errs_strict:?}"
-    );
+    assert_eq!(errs.len(), 3, "expected 3 kebab violations, got: {errs:?}");
+    assert!(errs.iter().any(|e| e.contains("circular dome")));
+    assert!(errs.iter().any(|e| e.contains("volumetric-3D")));
+    assert!(errs.iter().any(|e| e.contains("circular_dome")));
 }
 
 // ── 5. Adjacent-Op Contrast Meta-Audit ───────────────────────────────────────────────────────────
@@ -853,6 +849,20 @@ fn adjacent_contextual_op_audit_detects_bare_duplicates_and_accepts_contrasted_p
 #[test]
 fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
     let reg = crate::build_default_registry();
+    assert!(
+        reg.validate_templates().is_ok(),
+        "default StepRegistry must pass strict global kebab-case template validation"
+    );
+    // Every single registered StepParam across the entire default registry must be strict kebab-case.
+    assert!(!reg.param_types().is_empty());
+    for (type_name, spec) in reg.param_types() {
+        for &variant in spec.variants {
+            assert!(
+                is_valid_kebab_case(variant),
+                "StepParam variant `{type_name}::\"{variant}\"` must be strict kebab-case"
+            );
+        }
+    }
     let contextual_types = [
         "ModelArchetype",
         "SetupKind",
@@ -863,22 +873,15 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
         "BoundaryModifier",
         "OpPassModifier",
         "FixturePreset",
+        "KeepoutPreset",
+        "MachineClass",
         "SimFaultMode",
     ];
     for type_name in contextual_types {
-        let Some(spec) = reg.param_types().get(type_name) else {
-            panic!("missing contextual StepParam `{type_name}` in default registry");
-        };
         assert!(
-            spec.kebab_only,
-            "contextual StepParam `{type_name}` must enforce strict kebab-case"
+            reg.param_types().contains_key(type_name),
+            "missing contextual StepParam `{type_name}` in default registry"
         );
-        for &variant in spec.variants {
-            assert!(
-                is_valid_kebab_case(variant),
-                "contextual variant `{type_name}::\"{variant}\"` must be strict kebab-case"
-            );
-        }
     }
 
     // Verify implicit project initialization via root contextual steps (3D model, 3-axis setup, pure-2d setup).

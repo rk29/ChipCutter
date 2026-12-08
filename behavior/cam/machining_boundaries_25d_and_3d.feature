@@ -14,7 +14,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then the model silhouette matches the circular part outline without corner air-cuts
-    And setup stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Selecting a region-based 3D machining boundary with no selected contours emits a fallback warning
     Given a circular-dome 3D model
@@ -34,7 +34,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then 3D Adaptive roughing honors tool inside, center, outside, and negative boundary offsets on box stock
-    And setup stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: 3D Adaptive roughing stays within a circular cylindrical raw-stock footprint
     Given a circular-dome 3D model
@@ -43,7 +43,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then 3D Adaptive roughing stays within the circular cylindrical raw stock footprint
-    And setup stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Toggling through-hole filling on a model silhouette controls whether 3D roughing machines interior through-hole voids
     Given a hollow-ring 3D model
@@ -54,9 +54,9 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a model-silhouette boundary with unfilled-through-holes
     When I generate toolpaths for the setup
     And I run setup stock simulation
-    Then filling through-holes machines inside the central through-hole void
-    And keeping through-holes unfilled skips the central through-hole void
-    And setup stock simulation reports zero critical crashes or gouges
+    Then filling-through-holes-machines-inside the central through-hole void
+    And keeping-through-holes-unfilled-skips the central through-hole void
+    And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Model bounding-box boundary with per-side offsets clears concave exterior bays while stopping short of extended raw stock ends
     Given a concave-waisted 3D model
@@ -69,7 +69,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And I run setup stock simulation
     Then the model bounding-box boundary applies signed per-side offsets while preserving sharp corners
     And the 3D Adaptive roughing toolpath clears the concave exterior bays while stopping short of the extended stock ends
-    And setup stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Collapsing a model bounding-box boundary with excessive negative offsets warns clearly without generating invalid passes
     Given a concave-waisted 3D model
@@ -88,9 +88,9 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a 3d-undercut operation with a lollipop cutter
     And a selected-region boundary with tool-outside
     When I generate toolpaths for the setup
-    And I run volumetric 3D stock simulation
+    And I run volumetric-3d stock simulation
     Then 3D undercut passes stay strictly within each configured containment boundary
-    And volumetric stock simulation reports zero critical crashes or gouges
+    And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Auto-detected 3D edge deburring restricts chamfered edges to a selected machining boundary
     Given a machined-plate 3D model
@@ -103,7 +103,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary
-    And setup stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Facing a non-rectangular region with a raised boss clears the flat deck while avoiding the boss and empty quadrants
     Given a l-shaped-raised-boss 3D model
@@ -114,7 +114,7 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And I run setup stock simulation
     Then the facing toolpath avoids the raised boss and empty quadrant with a finishing pass
     And simulated stock clears the L-shaped deck to target depth while leaving the raised boss and empty quadrant untouched
-    And setup stock simulation reports zero critical crashes or gouges
+    And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Treating a 2D pocket outer boundary as open approaches from outside the boundary while closed pockets stay inside
     Given a pure-2d setup with rectangular-box stock

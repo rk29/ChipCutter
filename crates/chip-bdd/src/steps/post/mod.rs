@@ -14,7 +14,9 @@ use crate::{
 
 #[cfg(test)]
 pub use posting::verify_atc_tool_change_sequences;
+pub(crate) use profile_guards::then_verify_travel_limit_warning;
 pub use state::PostState;
+pub(crate) use thread_mill::setup_internal_and_external_thread_mill_ops;
 
 /// Registers all G-code post-processing and machine profile BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {

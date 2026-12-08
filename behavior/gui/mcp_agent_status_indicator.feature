@@ -27,7 +27,7 @@ Feature: Status Bar Connected Automation Agent Indicator
 
   Scenario: Network-bound automation server with an active connected agent never exposes the access token in the status bar indicator or hover details
     Given an open desktop workspace
-    And the local automation server is configured for authenticated network mode
+    And the local automation server is configured for authenticated-network mode
     And the local automation server is running
     When I connect 1 external automation agent to the running automation server
     Then the bottom status bar displays 1 active connection

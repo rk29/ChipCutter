@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use chip_cam::ResolvedFixtureSolid;
 use chip_math::{DVec2, DVec3};
 use chip_sim::{SimEngineKind, SimResolution};
 
@@ -438,6 +439,17 @@ impl ModelFeatures {
     }
 }
 
+/// Adaptive fixture avoidance state carried on [`WorldCursor`] so fixture clearance & rapid
+/// retract assertions read directly from contextual state without top-level `BddWorld` shadow slots.
+#[derive(Debug, Clone, Default)]
+pub struct AdaptiveFixtureContext {
+    pub fixture_id: String,
+    pub clearance_margin_mm: f64,
+    pub resolved_fixtures: Vec<ResolvedFixtureSolid>,
+    pub expected_fixture_clearance_z_wcs: f64,
+    pub tool_radius_mm: f64,
+}
+
 /// Active-slot cursor and semantic tag registry carried by `BddWorld` for composable contextual
 /// BDD scenarios.
 #[derive(Debug, Clone, Default)]
@@ -448,6 +460,9 @@ pub struct WorldCursor {
     pub active_tool_id: Option<String>,
     pub active_sketch_idx: Option<usize>,
     pub active_fixture_idx: Option<usize>,
+    pub target_machine_id: Option<String>,
+    pub target_post_profile_id: Option<String>,
+    pub adaptive_fixture: Option<AdaptiveFixtureContext>,
 
     pub model_features: Option<ModelFeatures>,
     pub setup_tags: BTreeMap<SetupTag, usize>,

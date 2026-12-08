@@ -6,6 +6,6 @@ Feature: Associative Feature Rebinding on CAD Reload
 
   Scenario: Reloading a revised STEP model with a moved bore rebinds the hole operation and flags it for regeneration
     Given a project referencing an initial STEP model with a generated hole operation bound to a cylindrical bore
-    When I reload a revised STEP model with a moved cylindrical bore
+    When I reload a revised STEP model with moved-cylindrical-bore
     Then the hole operation automatically rebinds to the moved bore in the revised model
-    And the hole operation is flagged as out of date and needing regeneration
+    And the hole operation is flagged as out-of-date-needs-regen
