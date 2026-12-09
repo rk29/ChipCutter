@@ -171,6 +171,14 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "and added a 4th-axis rotary axial holding-stub and chuck/tailstock clipping guard so rotary indexed setups clear square-bar corners while preserving unmachined holding stubs and staying clear of chuck/tailstock exclusion zones (fd2bb67); "
         "+1,057 Rust SLOC (+3 #[test] -> 1,144 distinct tests: 942 #[test] + 202 BDD across 74 features, 577/577 3-driver parity, 0 NYS, 0 @ignore), avg_fn_cx 4.71, 0 files >2.5k"
     ),
+    "v0.41.0": (
+        "Phase 41 (p41-m1\u2013p41-m5): Pocket & 3D Clearing Behavioral Completeness, Analytical 3D Rest, & Inspector Parity \u2014 "
+        "implemented Adaptive3D analytical FromPreviousTool Minkowski rest subtraction, wired Waterline3D even_stepdowns distribution, and added Pocket2D finish-wall tangent leads/seam-overlap & linking_tab_visibility inspector cleanup (p41-m1), "
+        "implemented and untagged 9 Pocket2D & rotary open-pocket BDD scenarios (p41-m2), 5 Adaptive3D strategy & analytical rest BDD scenarios plus a chip-geom2d courtyard-hole union_simple_ccw_loops boolean fix (p41-m3), "
+        "and 5 Waterline3D + 1 pocket inspector parity BDD scenarios (p41-m4), and synced Phase 41 specs & release gate (p41-m5); "
+        "+8,411 Rust SLOC (+32 #[test] + +20 BDD -> 1,196 distinct tests: 974 #[test] + 222 Active BDD across 79 features, 636/636 3-driver parity, 0 NYS, 0 @ignore), "
+        "template-aware reuse 117/453 (25.83%, 3.45x ratio across 1,561 inv, 69 templates matching 934 inv, 78.5% of all inv reused, single-use Givens 34 -> 35), avg_fn_cx 4.73, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -218,6 +226,11 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "fe02c52": [158],  # p40-m3
     "302fb1c": [159],  # p40-m4
     "c99a721": [160],  # p40-m5
+    "657901d": [161],  # p41-m1
+    "51c6ab6": [162],  # p41-m2
+    "19b6ac3": [163],  # p41-m3
+    "ecca1ea": [164],  # p41-m4
+    "bde0854": [165],  # p41-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -291,6 +304,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1796774542,
         "label": "Phase 40 \u00b7 v0.40.0 Contextual BDD",
         "detail": "p40-m1\u2013p40-m5: composable contextual BDD world (WorldCursor, ModelFeatures, ContextSimPlan), global kebab-case across 67 StepParam enums (371 variants), chip-math ArcPolyline2D::contains_point precision fix; single-use Givens 146 -> 34, template reuse 20.72% -> 27.29% (116/425, 3.25x, 1,381 inv, 68 templates / 805 matched, 77.6% inv reused), 202 BDD (577/577, 0 NYS, 0 @ignore), 1,141 tests, Cx 4.71, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1796802933,
+        "label": "Phase 41 \u00b7 v0.41.0 Pocket & 3D Clearing",
+        "detail": "p41-m1\u2013p41-m5: Adaptive3D analytical FromPreviousTool Minkowski rest, Waterline3D even_stepdowns, Pocket2D finish-wall tangent leads/seam-overlap & linking_tab_visibility parity, chip-geom2d courtyard-hole boolean fix; +20 BDD scenarios -> 222 Active across 79 features (636/636 3-driver parity, 0 NYS, 0 @ignore), 1,196 distinct tests (974 #[test] + 222 BDD), reuse 117/453 (25.83%, 3.45x across 1,561 inv, 69 templates / 934 matched), Cx 4.73, 0 >2.5k",
         "kind": "milestone",
     },
 ]
@@ -1513,6 +1532,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p39-m{m - 150}"
     if 156 <= m <= 160:
         return f"p40-m{m - 155}"
+    if 161 <= m <= 165:
+        return f"p41-m{m - 160}"
     return f"M{m}"
 
 
