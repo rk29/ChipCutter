@@ -154,6 +154,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "and Phase 39 spec/rules/release-gate sync (p39-m5); "
         "1,130 distinct tests (929 #[test] + 201 BDD across 74 features, 574/574 3-driver parity, 0 NYS, 0 @ignore), all-time low avg_fn_cx 4.69, 0 files >2.5k"
     ),
+    "v0.40.0": (
+        "Phase 40 (p40-m1\u2013p40-m5): Composable Contextual BDD World, Global Kebab-Case Enums, & Multi-Seed Geometry Hardening \u2014 "
+        "cursor-based composable BddWorld architecture (WorldCursor, ModelFeatures, SetupTag/OpTag, OpContextParams, ContextSimPlan, multi-model CliDriver via world.model_files) with implicit project initialization & no_ambiguous_adjacent_contextual_ops audit (p40-m1), "
+        "2-file contextual BDD Pilot validated with User Go/No-Go checkpoint (p40-m2), "
+        "contextual builder rollout across cam/ & simulation/ with ContextSimPlan replacing setup_sim.rs side-channel peeks (p40-m3), "
+        "setups/ & post/ rollout retiring 6 top-level BddWorld shadow structs & enforcing global lowercase ASCII kebab-case across all 67 StepParam enums / 371 variants (p40-m4), "
+        "and Phase 40 spec/rules/release-gate sync + chip-math ArcPolyline2D::contains_point watertight precision fix (p40-m5); "
+        "single-use Givens slashed 146 -> 34, template-aware reuse lifted 20.72% -> 27.29% (116/425, 3.25x across 1,381 inv, 68 templates matching 805 inv, 77.6% of all inv reused), "
+        "1,141 distinct tests (939 #[test] + 202 BDD across 74 features, 577/577 3-driver parity, 0 NYS, 0 @ignore), avg_fn_cx 4.71, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -196,6 +206,11 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "d519b8f": [153],  # p39-m3
     "1c63162": [154],  # p39-m4
     "885dc1f": [155],  # p39-m5
+    "1aa08c0": [156],  # p40-m1
+    "7f317c1": [157],  # p40-m2
+    "fe02c52": [158],  # p40-m3
+    "302fb1c": [159],  # p40-m4
+    "c99a721": [160],  # p40-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -263,6 +278,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1796744236,
         "label": "Phase 39 \u00b7 v0.39.0 BDD Templates",
         "detail": "p39-m1\u2013p39-m5 + Carvera built-in G28/M2 posts: typed parameterized BDD step templates (59 templates, 58 StepParam enums, 334 matched inv), multi-agent MCP status bar scenarios, template-aware reuse parity & BDD coverage/area dashboard charts, step reuse 12.54% -> 20.72% (110/531, 1.94x, 1,031 inv), 201 BDD across 74 features (574/574, 0 NYS, 0 @ignore), 1,130 tests, Cx -> 4.69, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1796774542,
+        "label": "Phase 40 \u00b7 v0.40.0 Contextual BDD",
+        "detail": "p40-m1\u2013p40-m5: composable contextual BDD world (WorldCursor, ModelFeatures, ContextSimPlan), global kebab-case across 67 StepParam enums (371 variants), chip-math ArcPolyline2D::contains_point precision fix; single-use Givens 146 -> 34, template reuse 20.72% -> 27.29% (116/425, 3.25x, 1,381 inv, 68 templates / 805 matched, 77.6% inv reused), 202 BDD (577/577, 0 NYS, 0 @ignore), 1,141 tests, Cx 4.71, 0 >2.5k",
         "kind": "milestone",
     },
 ]
@@ -1483,6 +1504,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p38-m{m - 145}"
     if 151 <= m <= 155:
         return f"p39-m{m - 150}"
+    if 156 <= m <= 160:
+        return f"p40-m{m - 155}"
     return f"M{m}"
 
 
