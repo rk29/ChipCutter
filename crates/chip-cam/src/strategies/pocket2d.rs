@@ -430,6 +430,7 @@ pub fn generate_pocket2d(
                                     outer_boundary_wcs,
                                     open_outer_segments,
                                     ctx.setup.stock.aabb_wcs(),
+                                    ctx.setup.rotary,
                                 )
                             } else {
                                 0.0
@@ -482,11 +483,17 @@ pub fn generate_pocket2d(
                                 }
                             }
                             if has_open {
+                                let axial_overhang = tool_r
+                                    + radial_leave
+                                    + finish_allowance
+                                    + params.open_edge_overhang.value_mm.max(0.2);
                                 region = clip_pocket_region_to_rotary_guards(
                                     region,
+                                    outer_ccw.exact_aabb(),
                                     ctx.setup.rotary,
                                     tool_d,
                                     d_finish,
+                                    axial_overhang,
                                 );
                             }
                             raw_pockets.push((region, outer_ccw, has_open, false));
@@ -982,35 +989,62 @@ pub fn generate_pocket2d(
     Ok(())
 }
 
-/// Clamps open-edge pocket expansions against any active 4th-axis rotary chuck or tailstock
-/// axial keep-out plane so outward stock overhang never drives a cutter into the chuck jaws.
+/// Clamps open-edge pocket expansions on active 4th-axis rotary setups (`XAxis` / `YAxis`):
+/// 1. Preserves unmachined bar holding stubs by capping open-edge expansion along the rotary
+///    axis `U` to the feature's axial bounds plus `axial_overhang` (while keeping full
+///    cross-axis stock-margin clearing across square-bar corners).
+/// 2. Enforces any active rotary chuck or tailstock axial keep-out plane so outward overhang
+///    never drives a cutter into chuck jaws or tailstock centers.
 fn clip_pocket_region_to_rotary_guards(
     region: PocketRegion2D,
+    feat_aabb: chip_math::Aabb2,
     rotary: Option<ResolvedRotaryConfig>,
     tool_d: f64,
     d_finish: f64,
+    axial_overhang: f64,
 ) -> PocketRegion2D {
     let Some(rot) = rotary else {
         return region;
     };
-    if rot.axis == RotaryAxisKind::ZAxis || (rot.chuck_u_max - rot.chuck_u_min).abs() <= 1e-6 {
+    if rot.axis == RotaryAxisKind::ZAxis {
         return region;
     }
     let reg_aabb = region.exact_aabb();
     if !reg_aabb.is_valid() {
         return region;
     }
-    let chuck_u = rotary_chuck_guard_u(&rot, tool_d);
-    let tail_u = rotary_tailstock_guard_u(&rot, tool_d);
-    let pad = (d_finish - 0.01).max(0.0);
-    let (safe_u_min, safe_u_max) = if rot.chuck_end_positive {
-        (
-            tail_u.map_or(f64::NEG_INFINITY, |tu| tu - pad),
-            chuck_u + pad,
-        )
+
+    // 1. Preserve axial holding stubs beyond the selected feature's rotary-axis span.
+    let (mut safe_u_min, mut safe_u_max) = if feat_aabb.is_valid() {
+        let ov = axial_overhang.max(0.0);
+        match rot.axis {
+            RotaryAxisKind::XAxis => (feat_aabb.min.x - ov, feat_aabb.max.x + ov),
+            RotaryAxisKind::YAxis => (feat_aabb.min.y - ov, feat_aabb.max.y + ov),
+            RotaryAxisKind::ZAxis => return region,
+        }
     } else {
-        (chuck_u - pad, tail_u.map_or(f64::INFINITY, |tu| tu + pad))
+        (f64::NEG_INFINITY, f64::INFINITY)
     };
+
+    // 2. Enforce hard chuck & tailstock axial safety planes when configured.
+    let pad = (d_finish - 0.01).max(0.0);
+    let has_chuck = (rot.chuck_u_max - rot.chuck_u_min).abs() > 1e-6;
+    let tail_u = rotary_tailstock_guard_u(&rot, tool_d);
+    if has_chuck {
+        let chuck_u = rotary_chuck_guard_u(&rot, tool_d);
+        if rot.chuck_end_positive {
+            safe_u_max = safe_u_max.min(chuck_u + pad);
+        } else {
+            safe_u_min = safe_u_min.max(chuck_u - pad);
+        }
+    }
+    if let Some(tu) = tail_u {
+        if rot.chuck_end_positive {
+            safe_u_min = safe_u_min.max(tu - pad);
+        } else {
+            safe_u_max = safe_u_max.min(tu + pad);
+        }
+    }
 
     let (x0, x1, y0, y1, needs_clip) = match rot.axis {
         RotaryAxisKind::XAxis => {
@@ -1066,10 +1100,14 @@ fn clip_pocket_region_to_rotary_guards(
 
 /// Computes the maximum outward distance (`[0.0, 25.0] mm`) from open outer segments of a planar
 /// pocket boundary to the exterior of `stock_aabb` along each open segment's outward 2D normal.
+///
+/// On active 4th-axis rotary setups (`XAxis` / `YAxis`), excludes the rotary-axis stock extent
+/// so unmachined axial holding stubs do not inflate open-edge clearing distance.
 fn open_edges_stock_margin_mm(
     outer_boundary_wcs: &ArcPolyline2D,
     open_outer_segments: &[bool],
     stock_aabb: chip_math::Aabb3,
+    rotary: Option<ResolvedRotaryConfig>,
 ) -> f64 {
     if !stock_aabb.is_valid()
         || outer_boundary_wcs.segments.is_empty()
@@ -1077,6 +1115,9 @@ fn open_edges_stock_margin_mm(
     {
         return 0.0;
     }
+
+    let ignore_x = matches!(rotary.map(|r| r.axis), Some(RotaryAxisKind::XAxis));
+    let ignore_y = matches!(rotary.map(|r| r.axis), Some(RotaryAxisKind::YAxis));
 
     let (outer_ccw, flags_ccw): (ArcPolyline2D, Vec<bool>) =
         if outer_boundary_wcs.signed_area() >= 0.0 {
@@ -1101,14 +1142,18 @@ fn open_edges_stock_margin_mm(
             if n.length_squared() < 0.5 {
                 continue;
             }
-            let tx = if n.x > 1e-9 {
+            let tx = if ignore_x {
+                f64::INFINITY
+            } else if n.x > 1e-9 {
                 (stock_aabb.max.x - p.x) / n.x
             } else if n.x < -1e-9 {
                 (stock_aabb.min.x - p.x) / n.x
             } else {
                 f64::INFINITY
             };
-            let ty = if n.y > 1e-9 {
+            let ty = if ignore_y {
+                f64::INFINITY
+            } else if n.y > 1e-9 {
                 (stock_aabb.max.y - p.y) / n.y
             } else if n.y < -1e-9 {
                 (stock_aabb.min.y - p.y) / n.y
@@ -1854,6 +1899,102 @@ mod tests {
                 .any(|w| w.contains("narrower than min helix diameter")),
             "expected linear-ramp fallback warning on genuinely narrow slot, got: {:?}",
             tp.warnings
+        );
+    }
+
+    #[test]
+    fn rotary_open_pocket_preserves_axial_holding_stubs_and_clears_cross_axis_margin() {
+        use super::{
+            ArcPolyline2D, ArcSegment2D, DVec2, DVec3, PocketRegion2D, ResolvedRotaryConfig,
+            RotaryAxisKind, clip_pocket_region_to_rotary_guards, open_edges_stock_margin_mm,
+        };
+        use crate::rotary::{RotaryDirection, RotaryDriveMode, RotaryUnwindMode};
+
+        // 70 mm x 24 mm indexed planar face centered in a 90 mm x 36 mm x 36 mm X-axis bar
+        // (10 mm holding stubs at ±X, 6 mm cross-axis stock margin at ±Y).
+        let outer = ArcPolyline2D {
+            segments: vec![
+                ArcSegment2D::Line {
+                    start: DVec2::new(-35.0, -12.0),
+                    end: DVec2::new(35.0, -12.0),
+                },
+                ArcSegment2D::Line {
+                    start: DVec2::new(35.0, -12.0),
+                    end: DVec2::new(35.0, 12.0),
+                },
+                ArcSegment2D::Line {
+                    start: DVec2::new(35.0, 12.0),
+                    end: DVec2::new(-35.0, 12.0),
+                },
+                ArcSegment2D::Line {
+                    start: DVec2::new(-35.0, 12.0),
+                    end: DVec2::new(-35.0, -12.0),
+                },
+            ],
+            closed: true,
+        };
+        let all_open = [true, true, true, true];
+        let stock_aabb = chip_math::Aabb3 {
+            min: DVec3::new(-45.0, -18.0, -18.0),
+            max: DVec3::new(45.0, 18.0, 18.0),
+        };
+        let rot = ResolvedRotaryConfig {
+            mode: RotaryDriveMode::Indexed3Plus1,
+            axis: RotaryAxisKind::XAxis,
+            direction: RotaryDirection::RightHandCcw,
+            axis_letter: 'A',
+            center_wcs: DVec3::ZERO,
+            stock_u_min: -45.0,
+            stock_u_max: 45.0,
+            stock_outer_radius_mm: 25.5,
+            clearance_radius_mm: 35.5,
+            chuck_end_positive: false,
+            chuck_u_min: -65.0,
+            chuck_u_max: -45.0,
+            chuck_radius_mm: 32.5,
+            tailstock_tip_u_mm: None,
+            unwind_mode: RotaryUnwindMode::WrapShortestPath,
+        };
+
+        // Cross-axis stock margin is 6 mm (±Y), NOT 10 mm (±X holding stub).
+        let margin = open_edges_stock_margin_mm(&outer, &all_open, stock_aabb, Some(rot));
+        assert!(
+            (margin - 6.0).abs() < 1e-6,
+            "expected 6.0 mm cross-axis margin ignoring axial stub, got {margin:.4}"
+        );
+
+        let tool_d = 6.0;
+        let tool_r = 3.0;
+        let d_finish = tool_r;
+        let base_open_shift = 2.0 * tool_r + 0.5;
+        let axial_overhang = tool_r + 0.5;
+        let expanded = PocketRegion2D::from_face_with_open_extensions(
+            &outer,
+            &all_open,
+            &[],
+            base_open_shift + margin,
+        );
+        let clipped = clip_pocket_region_to_rotary_guards(
+            expanded,
+            outer.exact_aabb(),
+            Some(rot),
+            tool_d,
+            d_finish,
+            axial_overhang,
+        );
+        let bb = clipped.exact_aabb();
+        assert!(
+            (bb.min.x - (-35.0 - axial_overhang)).abs() < 1e-4
+                && (bb.max.x - (35.0 + axial_overhang)).abs() < 1e-4,
+            "expected axial bounds capped to feature ± {axial_overhang} mm, got [{:.3}, {:.3}]",
+            bb.min.x,
+            bb.max.x
+        );
+        assert!(
+            bb.min.y <= -18.0 - tool_r && bb.max.y >= 18.0 + tool_r,
+            "expected cross-axis bounds to still clear square bar corners (±18 ± tool_r), got [{:.3}, {:.3}]",
+            bb.min.y,
+            bb.max.y
         );
     }
 }
