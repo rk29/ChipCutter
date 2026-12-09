@@ -476,6 +476,16 @@ fn model_archetypes_produce_deterministic_valid_geometry_and_model_features() {
                 ModelArchetype::StubbedRotaryFlatBar => {
                     assert!(f.rotary_stub_bar_spec.is_some());
                 }
+                ModelArchetype::SteppedSlopedDome => {
+                    assert!(f.stepped_dome_spec.is_some());
+                    assert!(f.outer_radius_mm.is_some());
+                    assert!(f.deck_z_mm.is_some());
+                }
+                ModelArchetype::ClosedCavityMold => {
+                    assert!(f.closed_cavity_spec.is_some());
+                    assert!(f.pocket_floor_z_mm.is_some());
+                    assert!(f.pocket_depth_mm.is_some());
+                }
                 ModelArchetype::MachinedPlate
                 | ModelArchetype::PrismaticBlock
                 | ModelArchetype::CurvedDome

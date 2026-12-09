@@ -263,6 +263,11 @@ fn append_configured_operation(
         None
     };
 
+    let has_3d_geometry = world
+        .cad_doc
+        .as_ref()
+        .is_some_and(chip_cad::CadDocument::has_3d_geometry);
+
     let op = active_op_mut(world)?;
     match op_kind {
         CamOpKind::Parallel3D => {
@@ -401,9 +406,49 @@ fn append_configured_operation(
                     p.fine_stepdown = ParamLength::from_mm(0.0);
                 }
             }
-            _ => {
+            Some(ModelArchetype::SteppedSlopedDome) => {
                 op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
                 op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
+                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
+                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                    p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                    p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+                    p.max_roughing_stepdown = ParamLength::from_mm(5.0);
+                    p.fine_stepdown = ParamLength::from_mm(0.0);
+                    p.detect_flats = false;
+                    p.adaptive.optimal_load = ParamLength::from_mm((0.30 * tool_d).clamp(0.8, 2.5));
+                }
+            }
+            Some(ModelArchetype::ClosedCavityMold) => {
+                let cav_depth = features
+                    .as_ref()
+                    .and_then(|f| f.pocket_depth_mm)
+                    .unwrap_or(6.0);
+                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
+                op.passes.stock_to_leave_radial = ParamLength::from_mm(0.2);
+                op.passes.stock_to_leave_axial = ParamLength::from_mm(0.2);
+                if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+                    p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                    p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+                    p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+                    p.max_roughing_stepdown = ParamLength::from_mm(3.5);
+                    p.fine_stepdown = ParamLength::from_mm(0.0);
+                    p.detect_flats = false;
+                    p.adaptive.optimal_load = ParamLength::from_mm((0.30 * tool_d).clamp(0.8, 2.5));
+                }
+            }
+            _ => {
+                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                if has_3d_geometry {
+                    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+                } else {
+                    op.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
+                    let _ = op;
+                    world.cam_2d.expected_gen_error =
+                        Some(crate::steps::cam_3d::then_adaptive3d_empty_cad_error);
+                }
             }
         },
         CamOpKind::Waterline3D => {

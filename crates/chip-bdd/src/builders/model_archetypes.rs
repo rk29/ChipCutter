@@ -82,6 +82,8 @@ pub fn build_model_archetype(
         ModelArchetype::EccentricVoidShaft => build_eccentric_void_shaft(rng),
         ModelArchetype::UChannelBracket => build_u_channel_bracket(rng),
         ModelArchetype::StubbedRotaryFlatBar => build_stubbed_rotary_flat_bar(rng),
+        ModelArchetype::SteppedSlopedDome => build_stepped_sloped_dome(rng),
+        ModelArchetype::ClosedCavityMold => build_closed_cavity_mold(rng),
     }
 }
 
@@ -1468,4 +1470,258 @@ fn build_stubbed_rotary_flat_bar(rng: &mut GenCtx) -> Result<GeneratedArchetype,
         bytes,
         features,
     })
+}
+
+fn build_stepped_sloped_dome(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let r_base = rng.f64_step("ssd_base_r_mm", 22.0, 26.0, 2.0);
+    let r_mid = rng.f64_step("ssd_mid_r_mm", 14.0, 16.0, 1.0);
+    let r_top = rng.f64_step("ssd_top_r_mm", 6.0, 7.5, 0.5);
+    let shelf_h = rng.f64_step("ssd_shelf_h_mm", 3.5, 4.5, 0.5);
+    let slope_h = rng.f64_step("ssd_slope_h_mm", 6.5, 7.5, 0.5);
+    let total_h = shelf_h + slope_h;
+
+    let bytes = encode_stepped_sloped_dome_stl(r_base, r_mid, r_top, shelf_h, slope_h);
+    let file_name = ModelArchetype::SteppedSlopedDome.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load stepped sloped dome STL: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::SteppedSlopedDome),
+        file_name,
+        ModelFormat::Stl,
+        DVec3::new(-r_base, -r_base, 0.0),
+        DVec3::new(r_base, r_base, total_h),
+    );
+    features.outer_radius_mm = Some(r_base);
+    features.base_height_mm = Some(shelf_h);
+    features.deck_z_mm = Some(shelf_h);
+    features.stepped_dome_spec = Some([r_base, r_mid, r_top, shelf_h, slope_h]);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn encode_stepped_sloped_dome_stl(
+    r_base: f64,
+    r_mid: f64,
+    r_top: f64,
+    shelf_h: f64,
+    slope_h: f64,
+) -> Vec<u8> {
+    let n_theta = 72usize;
+    let n_slope_rings = 16usize;
+    let total_h = shelf_h + slope_h;
+
+    let mut profile: Vec<(f64, f64)> = Vec::with_capacity(3 + n_slope_rings);
+    profile.push((r_base, 0.0));
+    profile.push((r_base, shelf_h));
+    profile.push((r_mid, shelf_h));
+    for k in 1..=n_slope_rings {
+        let phi = (k as f64 / n_slope_rings as f64) * FRAC_PI_2;
+        let r = r_top + (r_mid - r_top) * phi.cos();
+        let z = shelf_h + slope_h * phi.sin();
+        profile.push((r, z));
+    }
+
+    let mut tris: Vec<[DVec3; 3]> = Vec::with_capacity(n_theta * (2 * (profile.len() - 1) + 2));
+
+    let ring_pt = |r: f64, z: f64, idx: usize| -> DVec3 {
+        let a = ((idx % n_theta) as f64 / n_theta as f64) * TAU;
+        DVec3::new(r * a.cos(), r * a.sin(), z)
+    };
+
+    for pair in profile.windows(2) {
+        let (r0, z0) = pair[0];
+        let (r1, z1) = pair[1];
+        for i in 0..n_theta {
+            let p00 = ring_pt(r0, z0, i);
+            let p10 = ring_pt(r0, z0, i + 1);
+            let p11 = ring_pt(r1, z1, i + 1);
+            let p01 = ring_pt(r1, z1, i);
+            tris.push([p00, p10, p11]);
+            tris.push([p00, p11, p01]);
+        }
+    }
+
+    let bot_c = DVec3::ZERO;
+    let top_c = DVec3::new(0.0, 0.0, total_h);
+    for i in 0..n_theta {
+        let b0 = ring_pt(r_base, 0.0, i);
+        let b1 = ring_pt(r_base, 0.0, i + 1);
+        tris.push([bot_c, b1, b0]);
+
+        let t0 = ring_pt(r_top, total_h, i);
+        let t1 = ring_pt(r_top, total_h, i + 1);
+        tris.push([top_c, t0, t1]);
+    }
+
+    encode_binary_stl(&tris)
+}
+
+fn build_closed_cavity_mold(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let outer_hx = rng.f64_step("ccm_outer_hx_mm", 32.0, 36.0, 2.0);
+    let outer_hy = rng.f64_step("ccm_outer_hy_mm", 22.0, 26.0, 2.0);
+    let rim_w = rng.f64_step("ccm_rim_w_mm", 5.0, 6.0, 0.5);
+    let div_hx = rng.f64_step("ccm_div_hx_mm", 2.5, 3.5, 0.5);
+    let cav_depth = rng.f64_step("ccm_cav_depth_mm", 5.0, 6.5, 0.5);
+    let floor_z = rng.f64_step("ccm_floor_z_mm", 4.0, 5.0, 1.0);
+    let total_z = floor_z + cav_depth;
+    let inner_hx = outer_hx - rim_w;
+    let inner_hy = outer_hy - rim_w;
+
+    let bytes = encode_closed_cavity_mold_stl(
+        outer_hx, outer_hy, inner_hx, inner_hy, div_hx, floor_z, total_z,
+    );
+    let file_name = ModelArchetype::ClosedCavityMold.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load closed cavity mold STL: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::ClosedCavityMold),
+        file_name,
+        ModelFormat::Stl,
+        DVec3::new(-outer_hx, -outer_hy, 0.0),
+        DVec3::new(outer_hx, outer_hy, total_z),
+    );
+    features.pocket_floor_z_mm = Some(floor_z);
+    features.pocket_depth_mm = Some(cav_depth);
+    features.closed_cavity_spec = Some([
+        outer_hx, outer_hy, inner_hx, inner_hy, div_hx, floor_z, total_z,
+    ]);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn encode_closed_cavity_mold_stl(
+    outer_hx: f64,
+    outer_hy: f64,
+    inner_hx: f64,
+    inner_hy: f64,
+    div_hx: f64,
+    floor_z: f64,
+    total_z: f64,
+) -> Vec<u8> {
+    let mut tris: Vec<[DVec3; 3]> = Vec::with_capacity(128);
+    let push_quad =
+        |tris: &mut Vec<[DVec3; 3]>, a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| {
+            let va = DVec3::from_array(a);
+            let vb = DVec3::from_array(b);
+            let vc = DVec3::from_array(c);
+            let vd = DVec3::from_array(d);
+            tris.push([va, vb, vc]);
+            tris.push([va, vc, vd]);
+        };
+
+    let xs = [-outer_hx, -inner_hx, -div_hx, div_hx, inner_hx, outer_hx];
+    let ys = [-outer_hy, -inner_hy, inner_hy, outer_hy];
+
+    // Top rim (+Z), two recessed cavity floors (+Z), and matched bottom face (-Z) with zero T-junctions
+    for ix in 0..5 {
+        let x0 = xs[ix];
+        let x1 = xs[ix + 1];
+        for iy in 0..3 {
+            let y0 = ys[iy];
+            let y1 = ys[iy + 1];
+            let z_top = if iy == 1 && (ix == 1 || ix == 3) {
+                floor_z
+            } else {
+                total_z
+            };
+            push_quad(
+                &mut tris,
+                [x0, y0, z_top],
+                [x1, y0, z_top],
+                [x1, y1, z_top],
+                [x0, y1, z_top],
+            );
+            push_quad(
+                &mut tris,
+                [x0, y1, 0.0],
+                [x1, y1, 0.0],
+                [x1, y0, 0.0],
+                [x0, y0, 0.0],
+            );
+        }
+    }
+
+    // Outer perimeter vertical walls matching the 5x3 grid stops
+    for ix in 0..5 {
+        let x0 = xs[ix];
+        let x1 = xs[ix + 1];
+        push_quad(
+            &mut tris,
+            [x0, -outer_hy, 0.0],
+            [x1, -outer_hy, 0.0],
+            [x1, -outer_hy, total_z],
+            [x0, -outer_hy, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [x1, outer_hy, 0.0],
+            [x0, outer_hy, 0.0],
+            [x0, outer_hy, total_z],
+            [x1, outer_hy, total_z],
+        );
+    }
+    for iy in 0..3 {
+        let y0 = ys[iy];
+        let y1 = ys[iy + 1];
+        push_quad(
+            &mut tris,
+            [outer_hx, y0, 0.0],
+            [outer_hx, y1, 0.0],
+            [outer_hx, y1, total_z],
+            [outer_hx, y0, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [-outer_hx, y1, 0.0],
+            [-outer_hx, y0, 0.0],
+            [-outer_hx, y0, total_z],
+            [-outer_hx, y1, total_z],
+        );
+    }
+
+    // Inner cavity walls for left and right enclosed lobes (normals pointing inward into each cavity)
+    for (x_lo, x_hi) in [(-inner_hx, -div_hx), (div_hx, inner_hx)] {
+        let y_lo = -inner_hy;
+        let y_hi = inner_hy;
+        push_quad(
+            &mut tris,
+            [x_hi, y_lo, floor_z],
+            [x_lo, y_lo, floor_z],
+            [x_lo, y_lo, total_z],
+            [x_hi, y_lo, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [x_lo, y_hi, floor_z],
+            [x_hi, y_hi, floor_z],
+            [x_hi, y_hi, total_z],
+            [x_lo, y_hi, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [x_lo, y_lo, floor_z],
+            [x_lo, y_hi, floor_z],
+            [x_lo, y_hi, total_z],
+            [x_lo, y_lo, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [x_hi, y_hi, floor_z],
+            [x_hi, y_lo, floor_z],
+            [x_hi, y_lo, total_z],
+            [x_hi, y_hi, total_z],
+        );
+    }
+
+    encode_binary_stl(&tris)
 }

@@ -1,7 +1,7 @@
-//! Rule 4 negative assertion unit tests for Phase 41 Milestone `p41-m2`:
-//! proves every new `Pocket2D`, `2D Adaptive`, and indexed `3+1` rotary open-pocket
-//! `verify_*` assertion fails deterministically with `StepError::Assertion` when the
-//! corresponding defect is injected.
+//! Rule 4 negative assertion unit tests for Phase 41 Milestones `p41-m2` and `p41-m3`:
+//! proves every new `Pocket2D`, `2D Adaptive`, indexed `3+1` rotary open-pocket, and
+//! `Adaptive3D` `verify_*` assertion fails deterministically with `StepError::Assertion` when
+//! the corresponding defect is injected.
 
 use chip_cam::{
     MotionRole, ResolvedRotaryConfig, RotaryAxisKind, RotaryDirection, RotaryDriveMode,
@@ -20,6 +20,11 @@ use crate::{
             verify_pre_drilled_pilot_entry, verify_rough_only_pocket_omits_finish,
             verify_u_channel_simulated_stock_probes, verify_uneven_stepdown_full_clearance,
             verify_wall_finish_leads_overlap_and_allowance, verify_zigzag_angle_and_perimeter,
+        },
+        cam_3d::{
+            verify_adaptive3d_analytical_previous_tool_rest, verify_adaptive3d_empty_cad_error,
+            verify_adaptive3d_enclosed_cavity_helical_and_full_clearance,
+            verify_adaptive3d_fine_stepup_and_flat_detection, verify_adaptive3d_preceding_op_rest,
         },
         cam_rotary::{
             verify_indexed_open_pocket_cross_and_axial_bounds,
@@ -340,6 +345,174 @@ fn negative_rotary_open_pocket_rejects_stub_intrusion_and_guard_breach() {
     ];
     assert!(matches!(
         verify_rotary_holding_stub_probes(&bad_probes, 16.0, 12.0),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+// ── Phase 41 Milestone p41-m3: Adaptive3D Negative Assertion Unit Tests ──────────────────────────
+
+#[test]
+fn negative_adaptive3d_fine_stepup_and_flat_detection_rejects_missing_levels_and_missed_flat() {
+    let make_levels_tp = |zs: &[f64]| {
+        let mut b = ToolpathBuilder::new("a3d_levels");
+        for &z in zs {
+            b.rapid_to(DVec3::new(0.0, 0.0, 5.0));
+            b.linear_to(DVec3::new(0.0, 0.0, z), 300.0, MotionRole::Plunge);
+            b.linear_to(DVec3::new(15.0, 0.0, z), 800.0, MotionRole::Cut);
+        }
+        b.finish()
+    };
+
+    let tp_coarse = make_levels_tp(&[-5.6, -11.2]);
+
+    // Defect 1: fine op has fine terraces, but MISSES expected flat plateau Z=-7.3 mm
+    let tp_missed_flat = make_levels_tp(&[-2.0, -4.0, -5.6, -6.5, -8.5, -11.2]);
+    assert!(matches!(
+        verify_adaptive3d_fine_stepup_and_flat_detection(
+            &tp_coarse,
+            &tp_missed_flat,
+            -7.3,
+            0.0,
+            -11.2,
+        ),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: fine op hits flat plateau Z=-7.3 mm, but inserts too few intermediate step-up levels
+    let tp_no_stepups = make_levels_tp(&[-5.6, -7.3, -11.2]);
+    assert!(matches!(
+        verify_adaptive3d_fine_stepup_and_flat_detection(
+            &tp_coarse,
+            &tp_no_stepups,
+            -7.3,
+            0.0,
+            -11.2,
+        ),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_adaptive3d_enclosed_cavity_rejects_non_helical_entry_and_low_retract() {
+    // Defect 1: direct plunges instead of helical ramp arcs (even with FullClearance rapid)
+    let mut b_plunge = ToolpathBuilder::new("bad_plunge_cav");
+    b_plunge.rapid_to(DVec3::new(-15.0, 0.0, 12.0));
+    b_plunge.linear_to(DVec3::new(-15.0, 0.0, -3.0), 300.0, MotionRole::Plunge);
+    b_plunge.linear_to(DVec3::new(-12.0, 0.0, -3.0), 800.0, MotionRole::Cut);
+    b_plunge.rapid_to(DVec3::new(-12.0, 0.0, 12.0));
+    b_plunge.rapid_to(DVec3::new(15.0, 0.0, 12.0));
+    b_plunge.linear_to(DVec3::new(15.0, 0.0, -3.0), 300.0, MotionRole::Plunge);
+    b_plunge.linear_to(DVec3::new(12.0, 0.0, -3.0), 800.0, MotionRole::Cut);
+    assert!(matches!(
+        verify_adaptive3d_enclosed_cavity_helical_and_full_clearance(
+            &b_plunge.finish(),
+            28.0,
+            18.0,
+            3.0,
+            1.5,
+            4.0,
+            12.0,
+        ),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: valid helical ramp entries in both lobes, but inter-lobe rapid at MinimumRetract (Z=4.0) instead of FullClearance (Z=12.0)
+    let mut b_low_ret = ToolpathBuilder::new("bad_low_ret");
+    b_low_ret.rapid_to(DVec3::new(-14.0, 0.0, 4.0));
+    b_low_ret.arc_xy_to(XyArcMove {
+        end_wcs: DVec3::new(-16.0, 0.0, -3.0),
+        center_xy: DVec2::new(-15.0, 0.0),
+        radius_mm: 1.0,
+        ccw: true,
+        turns: 0,
+        feed_mm_min: 300.0,
+        role: MotionRole::Ramp,
+    });
+    b_low_ret.linear_to(DVec3::new(-12.0, 0.0, -3.0), 800.0, MotionRole::Cut);
+    b_low_ret.rapid_to(DVec3::new(-12.0, 0.0, 4.0));
+    b_low_ret.rapid_to(DVec3::new(14.0, 0.0, 4.0));
+    b_low_ret.arc_xy_to(XyArcMove {
+        end_wcs: DVec3::new(16.0, 0.0, -3.0),
+        center_xy: DVec2::new(15.0, 0.0),
+        radius_mm: 1.0,
+        ccw: true,
+        turns: 0,
+        feed_mm_min: 300.0,
+        role: MotionRole::Ramp,
+    });
+    b_low_ret.linear_to(DVec3::new(12.0, 0.0, -3.0), 800.0, MotionRole::Cut);
+    assert!(matches!(
+        verify_adaptive3d_enclosed_cavity_helical_and_full_clearance(
+            &b_low_ret.finish(),
+            28.0,
+            18.0,
+            3.0,
+            1.5,
+            4.0,
+            12.0,
+        ),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_adaptive3d_preceding_op_rest_rejects_unreduced_full_length() {
+    let mut b = ToolpathBuilder::new("full_a3d");
+    b.rapid_to(DVec3::new(-32.0, -32.0, 5.0));
+    b.linear_to(DVec3::new(-32.0, -32.0, -5.0), 300.0, MotionRole::Plunge);
+    b.linear_to(DVec3::new(32.0, -32.0, -5.0), 800.0, MotionRole::Cut);
+    b.linear_to(DVec3::new(32.0, 32.0, -5.0), 800.0, MotionRole::Cut);
+    b.linear_to(DVec3::new(-32.0, 32.0, -5.0), 800.0, MotionRole::Cut);
+    let tp_full = b.finish();
+    // Passing identical full-length toolpath as rest toolpath must fail!
+    assert!(matches!(
+        verify_adaptive3d_preceding_op_rest(&tp_full, &tp_full, &tp_full, 24.0, 0.75, 1.5),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_adaptive3d_analytical_rest_rejects_center_cuts_and_missing_corners() {
+    let mut b_full = ToolpathBuilder::new("full_cav");
+    b_full.rapid_to(DVec3::new(-25.0, -15.0, 5.0));
+    b_full.linear_to(DVec3::new(-25.0, -15.0, -3.0), 300.0, MotionRole::Plunge);
+    b_full.linear_to(DVec3::new(-5.0, -15.0, -3.0), 800.0, MotionRole::Cut);
+    b_full.linear_to(DVec3::new(-5.0, 15.0, -3.0), 800.0, MotionRole::Cut);
+    b_full.linear_to(DVec3::new(-25.0, 15.0, -3.0), 800.0, MotionRole::Cut);
+    b_full.linear_to(DVec3::new(-25.0, -15.0, -3.0), 800.0, MotionRole::Cut);
+    let tp_full = b_full.finish();
+
+    // Defect: short path that cuts straight through the left lobe center (-15.5, 0.0) and misses corners
+    let mut b_center = ToolpathBuilder::new("bad_center_rest");
+    b_center.rapid_to(DVec3::new(-18.0, 0.0, 5.0));
+    b_center.linear_to(DVec3::new(-18.0, 0.0, -3.0), 300.0, MotionRole::Plunge);
+    b_center.linear_to(DVec3::new(-13.0, 0.0, -3.0), 800.0, MotionRole::Cut);
+    b_center.linear_to(DVec3::new(-13.0, 3.0, -3.0), 800.0, MotionRole::Cut);
+    assert!(matches!(
+        verify_adaptive3d_analytical_previous_tool_rest(
+            &tp_full,
+            &b_center.finish(),
+            28.0,
+            18.0,
+            3.0,
+            12.0,
+        ),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_adaptive3d_empty_cad_error_rejects_empty_and_unrelated_errors() {
+    assert!(matches!(
+        verify_adaptive3d_empty_cad_error(&[]),
+        Err(StepError::Assertion(_))
+    ));
+    let unrelated = vec![(
+        "op_1".to_string(),
+        "stepover exceeds tool diameter".to_string(),
+    )];
+    assert!(matches!(
+        verify_adaptive3d_empty_cad_error(&unrelated),
         Err(StepError::Assertion(_))
     ));
 }

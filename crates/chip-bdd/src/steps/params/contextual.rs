@@ -72,6 +72,8 @@ impl StepParam for ModelArchetype {
         "eccentric-void-shaft",
         "u-channel-bracket",
         "stubbed-rotary-flat-bar",
+        "stepped-sloped-dome",
+        "closed-cavity-mold",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -654,6 +656,11 @@ pub enum OpPassModifier {
     EmptySelectionPocket,
     OversizedStepoverPocket,
     IndexedOpenFlatPreservingStubs,
+    CoarseOnlyNoFlatsAdaptive3D,
+    FineStepupAndDetectFlatsAdaptive3D,
+    EnclosedCavityHelicalFullClearance,
+    FullClearingAdaptive3D,
+    AnalyticalPreviousToolRestAdaptive3D,
 }
 
 impl StepParam for OpPassModifier {
@@ -747,6 +754,11 @@ impl StepParam for OpPassModifier {
         "empty-selection-pocket",
         "oversized-stepover-pocket",
         "indexed-open-flat-preserving-stubs",
+        "coarse-only-no-flats-adaptive-3d",
+        "fine-stepup-and-detect-flats-adaptive-3d",
+        "enclosed-cavity-helical-full-clearance",
+        "full-clearing-adaptive-3d",
+        "analytical-previous-tool-rest-adaptive-3d",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -847,6 +859,17 @@ impl StepParam for OpPassModifier {
             "empty-selection-pocket" => Some(Self::EmptySelectionPocket),
             "oversized-stepover-pocket" => Some(Self::OversizedStepoverPocket),
             "indexed-open-flat-preserving-stubs" => Some(Self::IndexedOpenFlatPreservingStubs),
+            "coarse-only-no-flats-adaptive-3d" => Some(Self::CoarseOnlyNoFlatsAdaptive3D),
+            "fine-stepup-and-detect-flats-adaptive-3d" => {
+                Some(Self::FineStepupAndDetectFlatsAdaptive3D)
+            }
+            "enclosed-cavity-helical-full-clearance" => {
+                Some(Self::EnclosedCavityHelicalFullClearance)
+            }
+            "full-clearing-adaptive-3d" => Some(Self::FullClearingAdaptive3D),
+            "analytical-previous-tool-rest-adaptive-3d" => {
+                Some(Self::AnalyticalPreviousToolRestAdaptive3D)
+            }
             _ => None,
         }
     }

@@ -511,6 +511,26 @@ fn union_simple_ccw_loops(
     let mut outers: Vec<Polyline<f64>> = Vec::new();
     let mut holes: Vec<Polyline<f64>> = Vec::new();
 
+    let subtract_loop_from_holes =
+        |holes_in: Vec<Polyline<f64>>, cutter: &Polyline<f64>| -> Vec<Polyline<f64>> {
+            let mut surviving = Vec::new();
+            for mut h in holes_in {
+                if h.vertex_count() < 2 {
+                    continue;
+                }
+                if h.orientation() != PlineOrientation::CounterClockwise {
+                    h.invert_direction_mut();
+                }
+                let (pos_plines, _) = safe_pline_boolean(&h, cutter, BooleanOp::Not);
+                for pos in pos_plines {
+                    if pos.vertex_count() >= 2 && pos.area().abs() > 1e-5 {
+                        surviving.push(pos);
+                    }
+                }
+            }
+            surviving
+        };
+
     for mut cand in loops {
         if cand.vertex_count() < 2 || cand.area().abs() <= 1e-5 {
             continue;
@@ -518,7 +538,10 @@ fn union_simple_ccw_loops(
         if cand.orientation() != PlineOrientation::CounterClockwise {
             cand.invert_direction_mut();
         }
+        let orig_cand = cand.clone();
         let mut current_outers = Vec::with_capacity(outers.len() + 1);
+        let mut new_holes: Vec<Polyline<f64>> = Vec::new();
+
         for existing in outers {
             let (pos_plines, neg_plines) = safe_pline_boolean(&existing, &cand, BooleanOp::Or);
             if pos_plines.len() == 1 {
@@ -528,9 +551,12 @@ fn union_simple_ccw_loops(
                 {
                     cand.invert_direction_mut();
                 }
+                if !new_holes.is_empty() {
+                    new_holes = subtract_loop_from_holes(new_holes, &existing);
+                }
                 for neg in neg_plines {
-                    if neg.vertex_count() >= 2 {
-                        holes.push(neg);
+                    if neg.vertex_count() >= 2 && neg.area().abs() > 1e-5 {
+                        new_holes.push(neg);
                     }
                 }
             } else {
@@ -538,23 +564,10 @@ fn union_simple_ccw_loops(
                 current_outers.push(existing);
             }
         }
-        // Filter any previously formed courtyard holes that were covered by `cand`
-        let mut surviving_holes = Vec::new();
-        for mut h in holes {
-            if h.vertex_count() < 2 {
-                continue;
-            }
-            if h.orientation() != PlineOrientation::CounterClockwise {
-                h.invert_direction_mut();
-            }
-            let (pos_plines, _) = safe_pline_boolean(&h, &cand, BooleanOp::Not);
-            for pos in pos_plines {
-                if pos.vertex_count() >= 2 && pos.area().abs() > 1e-5 {
-                    surviving_holes.push(pos);
-                }
-            }
-        }
-        holes = surviving_holes;
+        // Filter any previously formed courtyard holes covered by `orig_cand` (NOT the merged
+        // outer `cand`, which encloses both pre-existing and newly formed courtyard holes).
+        holes = subtract_loop_from_holes(holes, &orig_cand);
+        holes.extend(new_holes);
         if cand.vertex_count() >= 2 && cand.area().abs() > 1e-5 {
             current_outers.push(cand);
         }
@@ -1217,5 +1230,42 @@ mod tests {
         assert_eq!(outside.len(), 2);
         let total_len: f64 = outside.iter().map(ArcPolyline2D::perimeter).sum();
         assert!(approx_eq(total_len, 12.0, 0.5));
+    }
+
+    #[test]
+    fn union_many_preserves_courtyard_hole_enclosed_by_overlapping_bars() {
+        // 4 overlapping bars forming a closed 40x40 frame around a 20x20 central void:
+        // outer area = 1600, void area = 400, expected net frame area = 1200.
+        let mut bars = vec![
+            RegionSet2D::from_single(PocketRegion2D::new(
+                rect_ccw(-20.0, -20.0, 20.0, -10.0),
+                vec![],
+            )),
+            RegionSet2D::from_single(PocketRegion2D::new(
+                rect_ccw(10.0, -20.0, 20.0, 20.0),
+                vec![],
+            )),
+            RegionSet2D::from_single(PocketRegion2D::new(
+                rect_ccw(-20.0, 10.0, 20.0, 20.0),
+                vec![],
+            )),
+            RegionSet2D::from_single(PocketRegion2D::new(
+                rect_ccw(-20.0, -20.0, -10.0, 20.0),
+                vec![],
+            )),
+        ];
+        let frame = RegionSet2D::union_many(&mut bars);
+        assert_eq!(frame.regions.len(), 1);
+        assert_eq!(
+            frame.regions[0].islands_cw.len(),
+            1,
+            "closing a loop of overlapping bars must preserve the central courtyard hole"
+        );
+        assert!(approx_eq(frame.total_area_mm2(), 1200.0, 0.2));
+        assert!(frame.contains_point(DVec2::new(15.0, 0.0)));
+        assert!(
+            !frame.contains_point(DVec2::ZERO),
+            "central void must remain excluded from the union"
+        );
     }
 }

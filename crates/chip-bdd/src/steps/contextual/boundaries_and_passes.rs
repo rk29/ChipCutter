@@ -557,7 +557,12 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::UndersideBackChamfer
         | OpPassModifier::LifecyclePregeneratedExtra
         | OpPassModifier::CornerAndConcaveArcPocket
-        | OpPassModifier::AggressiveLowPowerCut => {
+        | OpPassModifier::AggressiveLowPowerCut
+        | OpPassModifier::CoarseOnlyNoFlatsAdaptive3D
+        | OpPassModifier::FineStepupAndDetectFlatsAdaptive3D
+        | OpPassModifier::EnclosedCavityHelicalFullClearance
+        | OpPassModifier::FullClearingAdaptive3D
+        | OpPassModifier::AnalyticalPreviousToolRestAdaptive3D => {
             super::passes_3d::apply_3d_pass_modifier(world, modifier)
         }
         OpPassModifier::OverhangAvoidanceComparison
@@ -807,9 +812,33 @@ fn apply_inside_out_island_sliver(world: &mut BddWorld) -> Result<(), StepError>
 
 fn apply_radial_stock_to_leave(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let rough_stl = world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05);
+    let is_adaptive_3d = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .and_then(|s| s.operations.get(op_idx))
+        .is_some_and(|o| o.kind == chip_cam::OperationKind::Adaptive3D);
+    let rough_stl = if is_adaptive_3d {
+        world
+            .rng
+            .f64_step("a3d_rest_rough_stl_mm", 0.65, 0.95, 0.10)
+    } else {
+        world.rng.f64_step("rest_rough_stl_mm", 0.15, 0.30, 0.05)
+    };
     let op = active_op_mut(world)?;
     op.passes.stock_to_leave_radial = ParamLength::from_mm(rough_stl);
+    if is_adaptive_3d {
+        op.name = "3D Adaptive Rough".to_string();
+        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.20);
+        if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+            p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+            p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+            p.max_roughing_stepdown = ParamLength::from_mm(6.0);
+            p.fine_stepdown = ParamLength::from_mm(0.0);
+            p.detect_flats = false;
+            p.adaptive.optimal_load = ParamLength::from_mm(3.5);
+        }
+    }
     world.cursor.tag_op(OpTag::PrimaryRough, setup_idx, op_idx);
     world
         .cursor
@@ -855,8 +884,12 @@ fn apply_rest_machining_from_previous(world: &mut BddWorld) -> Result<(), StepEr
     let op = active_op_mut(world)?;
     let is_3d_parallel = matches!(op.strategy, Some(StrategyParams::Parallel3D(_)))
         || op.kind == chip_cam::OperationKind::Parallel3D;
-    let inherited_2d_pocket =
-        !is_3d_parallel && op.selections.is_empty() && !prev_selections.is_empty();
+    let is_3d_adaptive = matches!(op.strategy, Some(StrategyParams::Adaptive3D(_)))
+        || op.kind == chip_cam::OperationKind::Adaptive3D;
+    let inherited_2d_pocket = !is_3d_parallel
+        && !is_3d_adaptive
+        && op.selections.is_empty()
+        && !prev_selections.is_empty();
     if is_3d_parallel {
         if op.selections.is_empty() && !prev_selections.is_empty() {
             op.selections = prev_selections;
@@ -872,6 +905,20 @@ fn apply_rest_machining_from_previous(world: &mut BddWorld) -> Result<(), StepEr
             p.stepover = ParamLength::from_mm(0.35 * finish_d);
             p.pass_angle_deg = 0.0;
             p.cut_direction = ParallelCutDirection::ZigZag;
+        }
+    } else if is_3d_adaptive {
+        op.name = "3D Adaptive Rest".to_string();
+        op.heights = prev_heights;
+        op.passes.stock_to_leave_radial = ParamLength::from_mm(0.10);
+        op.passes.stock_to_leave_axial = ParamLength::from_mm(0.20);
+        if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+            if let Some(bnd) = prev_3d_boundary {
+                p.boundary = bnd;
+            }
+            p.max_roughing_stepdown = ParamLength::from_mm(6.0);
+            p.fine_stepdown = ParamLength::from_mm(2.0);
+            p.detect_flats = true;
+            p.adaptive.optimal_load = ParamLength::from_mm((0.40 * finish_d).clamp(0.9, 1.5));
         }
     } else if inherited_2d_pocket {
         op.selections = prev_selections;

@@ -67,6 +67,11 @@ pub enum OpTag {
     AdaptiveConventionalNominal,
     AdaptiveBothWaysMicroLift,
     IndexedOpenFlatStubs,
+    Adaptive3DCoarseNoFlats,
+    Adaptive3DFineDetectFlats,
+    Adaptive3DEnclosedHelical,
+    Adaptive3DFullClearing,
+    Adaptive3DAnalyticalRest,
 }
 
 /// Fault class intentionally injected into a contextual operation for crash/gouge verification.
@@ -121,6 +126,11 @@ pub struct OpContextParams {
     pub nominal_cut_feed_mm_min: Option<f64>,
     pub micro_lift_z_mm: Option<f64>,
     pub open_edge_overhang_mm: Option<f64>,
+    pub flat_shelf_z_wcs: Option<f64>,
+    pub cut_z_top_wcs: Option<f64>,
+    pub cut_z_bottom_wcs: Option<f64>,
+    pub coarse_stepdown_mm: Option<f64>,
+    pub fine_stepdown_mm: Option<f64>,
 }
 
 /// Declarative simulation plan configured by contextual `Given`/`When` steps and consumed by
@@ -187,6 +197,8 @@ pub enum ModelArchetype {
     EccentricVoidShaft,
     UChannelBracket,
     StubbedRotaryFlatBar,
+    SteppedSlopedDome,
+    ClosedCavityMold,
 }
 
 impl ModelArchetype {
@@ -226,6 +238,8 @@ impl ModelArchetype {
         Self::EccentricVoidShaft,
         Self::UChannelBracket,
         Self::StubbedRotaryFlatBar,
+        Self::SteppedSlopedDome,
+        Self::ClosedCavityMold,
     ];
 
     /// Canonical `kebab-case` Gherkin token for this archetype.
@@ -266,6 +280,8 @@ impl ModelArchetype {
             Self::EccentricVoidShaft => "eccentric-void-shaft",
             Self::UChannelBracket => "u-channel-bracket",
             Self::StubbedRotaryFlatBar => "stubbed-rotary-flat-bar",
+            Self::SteppedSlopedDome => "stepped-sloped-dome",
+            Self::ClosedCavityMold => "closed-cavity-mold",
         }
     }
 
@@ -307,6 +323,8 @@ impl ModelArchetype {
             "eccentric-void-shaft" => Some(Self::EccentricVoidShaft),
             "u-channel-bracket" => Some(Self::UChannelBracket),
             "stubbed-rotary-flat-bar" => Some(Self::StubbedRotaryFlatBar),
+            "stepped-sloped-dome" => Some(Self::SteppedSlopedDome),
+            "closed-cavity-mold" => Some(Self::ClosedCavityMold),
             _ => None,
         }
     }
@@ -349,6 +367,8 @@ impl ModelArchetype {
             Self::EccentricVoidShaft => "eccentric_void_shaft.stl",
             Self::UChannelBracket => "u_channel_bracket.step",
             Self::StubbedRotaryFlatBar => "stubbed_rotary_flat_bar.step",
+            Self::SteppedSlopedDome => "stepped_sloped_dome.stl",
+            Self::ClosedCavityMold => "closed_cavity_mold.stl",
         }
     }
 
@@ -389,7 +409,9 @@ impl ModelArchetype {
             | Self::LobedRotaryShaft
             | Self::BoxCrankshaft
             | Self::EccentricCrankshaft
-            | Self::EccentricVoidShaft => ModelFormat::Stl,
+            | Self::EccentricVoidShaft
+            | Self::SteppedSlopedDome
+            | Self::ClosedCavityMold => ModelFormat::Stl,
         }
     }
 }
@@ -452,6 +474,10 @@ pub struct ModelFeatures {
     pub u_channel_spec: Option<[f64; 5]>,
     /// Optional rotary stubbed flat bar dimensions `[part_len_x, part_w_y, part_h_z, stub_len_x, cross_margin_y, top_cut_depth_z]`.
     pub rotary_stub_bar_spec: Option<[f64; 6]>,
+    /// Optional stepped sloped dome dimensions `[r_base, r_mid, r_top, shelf_h, slope_h]` in model coordinates.
+    pub stepped_dome_spec: Option<[f64; 5]>,
+    /// Optional closed cavity mold dimensions `[outer_hx, outer_hy, inner_hx, inner_hy, div_hx, floor_z, total_z]` in model coordinates.
+    pub closed_cavity_spec: Option<[f64; 7]>,
 }
 
 impl ModelFeatures {

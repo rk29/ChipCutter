@@ -4,9 +4,10 @@
 use chip_cad::OrientedEdgeUse;
 use chip_cam::{
     BoxAnchor27, DovetailMode, EntryStrategy, FeedOptimizationConfig, FixedBoxXyAlign,
-    FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec, OperationKind,
-    ParallelCutDirection, PocketStrategyKind, SlotUndercutMode, StockConfig, StrategyParams,
-    UndercutEntryMode, WcsOriginMode,
+    FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryMode,
+    OperationKind, ParallelCutDirection, PocketStrategyKind, RestMachiningConfig,
+    RestMachiningMode, RetractPolicy, SlotUndercutMode, StockConfig, StrategyParams,
+    ToolContainmentMode, UndercutEntryMode, WcsOriginMode,
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, DisplayUnit, ParamLength};
@@ -22,6 +23,7 @@ use crate::{
         tools::{ball_endmill, chamfer_mill, dovetail_cutter, flat_endmill, slot_mill},
         world_context::{active_op_mut, active_setup_mut},
     },
+    context::OpTag,
     registry::StepError,
     steps::{
         cam_3d::{
@@ -46,6 +48,19 @@ pub(super) fn apply_3d_pass_modifier(
         OpPassModifier::LifecyclePregeneratedExtra => apply_lifecycle_pregenerated_extra(world),
         OpPassModifier::CornerAndConcaveArcPocket => apply_corner_and_concave_arc_pocket(world),
         OpPassModifier::AggressiveLowPowerCut => apply_aggressive_low_power_cut(world),
+        OpPassModifier::CoarseOnlyNoFlatsAdaptive3D => {
+            apply_coarse_only_no_flats_adaptive_3d(world)
+        }
+        OpPassModifier::FineStepupAndDetectFlatsAdaptive3D => {
+            apply_fine_stepup_and_detect_flats_adaptive_3d(world)
+        }
+        OpPassModifier::EnclosedCavityHelicalFullClearance => {
+            apply_enclosed_cavity_helical_full_clearance(world)
+        }
+        OpPassModifier::FullClearingAdaptive3D => apply_full_clearing_adaptive_3d(world),
+        OpPassModifier::AnalyticalPreviousToolRestAdaptive3D => {
+            apply_analytical_previous_tool_rest_adaptive_3d(world)
+        }
         other => Err(StepError::InvalidParameter(format!(
             "unsupported 3D pass modifier `{other:?}`"
         ))),
@@ -680,5 +695,242 @@ fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError>
         applied_fix: None,
         after_fix_report: None,
     });
+    Ok(())
+}
+
+// ── 3D Adaptive Roughing Contextual Modifiers (p41-m3) ───────────────────────────────────────────
+
+fn apply_coarse_only_no_flats_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
+        .stepped_dome_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+
+    let top_extra = 0.5;
+    let axial_stl = 0.20;
+    let radial_stl = 0.20;
+    let total_h = shelf_h + slope_h;
+    let z_top_wcs = 0.0;
+    let z_bottom_wcs = -(total_h + top_extra) + axial_stl;
+    let span = z_top_wcs - z_bottom_wcs;
+    let rough_step = (0.60 * span).clamp(5.5, 8.0);
+    let flat_shelf_z_wcs = -(slope_h + top_extra);
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(axial_stl);
+    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+        p.max_roughing_stepdown = ParamLength::from_mm(rough_step);
+        p.fine_stepdown = ParamLength::from_mm(0.0);
+        p.detect_flats = false;
+        p.adaptive.optimal_load = ParamLength::from_mm(1.8);
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::Adaptive3DCoarseNoFlats, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.flat_shelf_z_wcs = Some(flat_shelf_z_wcs);
+    params.stock_to_leave_axial_mm = Some(axial_stl);
+    params.cut_z_top_wcs = Some(z_top_wcs);
+    params.cut_z_bottom_wcs = Some(z_bottom_wcs);
+    params.coarse_stepdown_mm = Some(rough_step);
+    Ok(())
+}
+
+fn apply_fine_stepup_and_detect_flats_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
+        .stepped_dome_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+
+    let top_extra = 0.5;
+    let axial_stl = 0.20;
+    let radial_stl = 0.20;
+    let total_h = shelf_h + slope_h;
+    let z_top_wcs = 0.0;
+    let z_bottom_wcs = -(total_h + top_extra) + axial_stl;
+    let span = z_top_wcs - z_bottom_wcs;
+    let rough_step = world
+        .cursor
+        .op_params_by_tag(OpTag::Adaptive3DCoarseNoFlats)
+        .ok()
+        .and_then(|p| p.coarse_stepdown_mm)
+        .unwrap_or_else(|| (0.60 * span).clamp(5.5, 8.0));
+    let fine_step = world.rng.f64_step("a3d_fine_step_mm", 1.0, 1.4, 0.2);
+    let flat_shelf_z_wcs = -(slope_h + top_extra);
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(axial_stl);
+    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+        p.max_roughing_stepdown = ParamLength::from_mm(rough_step);
+        p.fine_stepdown = ParamLength::from_mm(fine_step);
+        p.detect_flats = true;
+        p.flat_area_min_mm2 = 10.0;
+        p.adaptive.optimal_load = ParamLength::from_mm(1.8);
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::Adaptive3DFineDetectFlats, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.flat_shelf_z_wcs = Some(flat_shelf_z_wcs);
+    params.stock_to_leave_axial_mm = Some(axial_stl);
+    params.cut_z_top_wcs = Some(z_top_wcs);
+    params.cut_z_bottom_wcs = Some(z_bottom_wcs);
+    params.coarse_stepdown_mm = Some(rough_step);
+    params.fine_stepdown_mm = Some(fine_step);
+    Ok(())
+}
+
+fn apply_enclosed_cavity_helical_full_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_ox, _oy, _ix, _iy, _div_hx, floor_z, total_z] = features
+        .closed_cavity_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.closed_cavity_spec".to_string()))?;
+
+    let cav_depth = (total_z - floor_z).max(4.0);
+    let retract_z = world.rng.f64_step("a3d_cav_retract_z_mm", 3.0, 5.0, 1.0);
+    let clearance_z = retract_z + world.rng.f64_step("a3d_cav_clr_delta_mm", 6.0, 9.0, 1.0);
+    let rough_step = (0.55 * cav_depth).clamp(2.5, 4.0);
+
+    let op = active_op_mut(world)?;
+    op.heights.clearance = HeightSpec::new(HeightReference::StockTop, clearance_z);
+    op.heights.retract = HeightSpec::new(HeightReference::StockTop, retract_z);
+    op.heights.feed = HeightSpec::new(HeightReference::StockTop, 2.0);
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.20);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.20);
+    op.linking.entry_mode = EntryStrategy::HelicalRamp;
+    op.linking.retract_policy = RetractPolicy::FullClearance;
+    op.linking.min_ramp_diameter = ParamLength::from_mm(1.0);
+    op.linking.ramp_angle_deg = 3.0;
+    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+        p.max_roughing_stepdown = ParamLength::from_mm(rough_step);
+        p.fine_stepdown = ParamLength::from_mm(0.0);
+        p.detect_flats = false;
+        p.adaptive.optimal_load = ParamLength::from_mm(0.9);
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::Adaptive3DEnclosedHelical, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.retract_z_wcs = Some(retract_z);
+    params.clearance_z_wcs = Some(clearance_z);
+    params.cut_z_bottom_wcs = Some(-cav_depth + 0.20);
+    Ok(())
+}
+
+fn apply_full_clearing_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_ox, _oy, _ix, _iy, _div_hx, floor_z, total_z] = features
+        .closed_cavity_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.closed_cavity_spec".to_string()))?;
+
+    let cav_depth = (total_z - floor_z).max(4.0);
+    let rough_step = (0.55 * cav_depth).clamp(2.5, 4.0);
+    let radial_stl = 0.25;
+    let axial_stl = 0.20;
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(axial_stl);
+    op.passes.rest_machining.mode = RestMachiningMode::Disabled;
+    op.linking.entry_mode = EntryStrategy::HelicalRamp;
+    op.linking.min_ramp_diameter = ParamLength::from_mm(1.0);
+    op.linking.ramp_angle_deg = 3.0;
+    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+        p.max_roughing_stepdown = ParamLength::from_mm(rough_step);
+        p.fine_stepdown = ParamLength::from_mm(0.0);
+        p.detect_flats = false;
+        p.adaptive.optimal_load = ParamLength::from_mm(0.9);
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::Adaptive3DFullClearing, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.cut_z_bottom_wcs = Some(-cav_depth + axial_stl);
+    params.rough_stock_to_leave_mm = Some(radial_stl);
+    params.coarse_stepdown_mm = Some(rough_step);
+    Ok(())
+}
+
+fn apply_analytical_previous_tool_rest_adaptive_3d(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_ox, _oy, _ix, _iy, _div_hx, floor_z, total_z] = features
+        .closed_cavity_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.closed_cavity_spec".to_string()))?;
+
+    let cav_depth = (total_z - floor_z).max(4.0);
+    let rough_step = world
+        .cursor
+        .op_params_by_tag(OpTag::Adaptive3DFullClearing)
+        .ok()
+        .and_then(|p| p.coarse_stepdown_mm)
+        .unwrap_or_else(|| (0.55 * cav_depth).clamp(2.5, 4.0));
+    let prev_tool_d = world.rng.f64_step("a3d_prev_tool_d_mm", 11.0, 13.0, 1.0);
+    let radial_stl = 0.25;
+    let axial_stl = 0.20;
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cav_depth);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(axial_stl);
+    op.passes.rest_machining = RestMachiningConfig {
+        mode: RestMachiningMode::FromPreviousTool {
+            prev_tool_diameter: ParamLength::from_mm(prev_tool_d),
+            prev_stock_to_leave: ParamLength::from_mm(radial_stl),
+        },
+        rest_overlap: ParamLength::from_mm(0.35),
+        min_rest_thickness: ParamLength::from_mm(0.10),
+    };
+    op.linking.entry_mode = EntryStrategy::HelicalRamp;
+    op.linking.min_ramp_diameter = ParamLength::from_mm(1.0);
+    op.linking.ramp_angle_deg = 3.0;
+    if let StrategyParams::Adaptive3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+        p.max_roughing_stepdown = ParamLength::from_mm(rough_step);
+        p.fine_stepdown = ParamLength::from_mm(0.0);
+        p.detect_flats = false;
+        p.adaptive.optimal_load = ParamLength::from_mm(0.9);
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::Adaptive3DAnalyticalRest, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.prev_tool_diameter_mm = Some(prev_tool_d);
+    params.rough_stock_to_leave_mm = Some(radial_stl);
+    params.cut_z_bottom_wcs = Some(-cav_depth + axial_stl);
     Ok(())
 }

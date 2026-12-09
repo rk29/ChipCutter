@@ -423,6 +423,15 @@ fn build_stock_and_wcs(
                         anchor: BoxAnchor27::TOP_CENTER,
                     },
                 )
+            } else if archetype == Some(ModelArchetype::SteppedSlopedDome) {
+                let margin_xy = world.rng.f64_step("ctx_ssd_box_margin_mm", 7.0, 9.0, 1.0);
+                let top_extra = 0.5;
+                (
+                    relative_box_stock_with_sheet(margin_xy, top_extra, 0.0, part_z + top_extra),
+                    WcsOriginMode::StockBoxPoint {
+                        anchor: BoxAnchor27::TOP_CENTER,
+                    },
+                )
             } else {
                 let margin_xy = if archetype == Some(ModelArchetype::CircularDome) {
                     world.rng.f64_step("ctx_dome_box_margin_mm", 7.0, 9.0, 1.0)
@@ -448,7 +457,9 @@ fn build_stock_and_wcs(
                     | ModelArchetype::SteppedBossPlate
                     | ModelArchetype::CurvedDome
                     | ModelArchetype::FilletedPocketPlate
-                    | ModelArchetype::DeepFilletedPocketPlate,
+                    | ModelArchetype::DeepFilletedPocketPlate
+                    | ModelArchetype::SteppedSlopedDome
+                    | ModelArchetype::ClosedCavityMold,
                 ) => BoxAnchor27::TOP_CENTER,
                 Some(ModelArchetype::OverhangingBridge) => BoxAnchor27 {
                     x: AxisAnchor::Center,

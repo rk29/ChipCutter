@@ -2,6 +2,7 @@
 //! 4th-Axis Rotary Machining, Operation Lifecycle/Rest Invalidation, Feedrate Optimization,
 //! and the Machinability Advisor (`Rule 3`, `Rule 4`, `Rule 7`).
 
+mod adaptive_roughing;
 mod deburr_undercut;
 mod lifecycle_advisor;
 mod rotary;
@@ -12,6 +13,13 @@ mod tests;
 
 use crate::registry::StepRegistry;
 
+pub(crate) use adaptive_roughing::then_adaptive3d_empty_cad_error;
+#[cfg(test)]
+pub use adaptive_roughing::{
+    verify_adaptive3d_analytical_previous_tool_rest, verify_adaptive3d_empty_cad_error,
+    verify_adaptive3d_enclosed_cavity_helical_and_full_clearance,
+    verify_adaptive3d_fine_stepup_and_flat_detection, verify_adaptive3d_preceding_op_rest,
+};
 pub(crate) use deburr_undercut::then_validation_rejects_invalid_undercut_and_deburr_ops;
 #[cfg(test)]
 pub use deburr_undercut::{
@@ -41,6 +49,7 @@ pub use surfacing::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
+    adaptive_roughing::register(reg);
     surfacing::register(reg);
     deburr_undercut::register(reg);
     rotary::register(reg);
