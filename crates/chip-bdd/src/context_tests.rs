@@ -486,6 +486,11 @@ fn model_archetypes_produce_deterministic_valid_geometry_and_model_features() {
                     assert!(f.pocket_floor_z_mm.is_some());
                     assert!(f.pocket_depth_mm.is_some());
                 }
+                ModelArchetype::DualBossPlate => {
+                    assert!(f.dual_boss_spec.is_some());
+                    assert!(f.deck_z_mm.is_some());
+                    assert!(f.boss_top_z_mm.is_some());
+                }
                 ModelArchetype::MachinedPlate
                 | ModelArchetype::PrismaticBlock
                 | ModelArchetype::CurvedDome

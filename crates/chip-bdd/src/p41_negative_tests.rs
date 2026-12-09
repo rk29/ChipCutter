@@ -1,11 +1,14 @@
-//! Rule 4 negative assertion unit tests for Phase 41 Milestones `p41-m2` and `p41-m3`:
-//! proves every new `Pocket2D`, `2D Adaptive`, indexed `3+1` rotary open-pocket, and
-//! `Adaptive3D` `verify_*` assertion fails deterministically with `StepError::Assertion` when
-//! the corresponding defect is injected.
+//! Rule 4 negative assertion unit tests for Phase 41 Milestones `p41-m2`, `p41-m3`, and `p41-m4`:
+//! proves every new `Pocket2D`, `2D Adaptive`, indexed `3+1` rotary open-pocket, `Adaptive3D`,
+//! `Waterline3D`, and Operation Inspector parity `verify_*` assertion fails deterministically
+//! with `StepError::Assertion` when the corresponding defect is injected.
 
 use chip_cam::{
     MotionRole, ResolvedRotaryConfig, RotaryAxisKind, RotaryDirection, RotaryDriveMode,
     RotaryUnwindMode, ToolpathBuilder, XyArcMove,
+};
+use chip_gui::panels::operation_inspector::{
+    linking_tab::LinkingTabVisibility, passes_tab::DepthStockCardVisibility,
 };
 use chip_math::{DVec2, DVec3};
 
@@ -25,10 +28,17 @@ use crate::{
             verify_adaptive3d_analytical_previous_tool_rest, verify_adaptive3d_empty_cad_error,
             verify_adaptive3d_enclosed_cavity_helical_and_full_clearance,
             verify_adaptive3d_fine_stepup_and_flat_detection, verify_adaptive3d_preceding_op_rest,
+            verify_waterline_adaptive_cusp_and_flats, verify_waterline_boundary_stock_and_ramp,
+            verify_waterline_even_vs_uneven_stepdowns, verify_waterline_excluded_slope_error,
+            verify_waterline_ordering_and_cut_direction, verify_waterline_steep_walls_only,
         },
         cam_rotary::{
             verify_indexed_open_pocket_cross_and_axial_bounds,
             verify_rotary_chuck_and_tailstock_guards, verify_rotary_holding_stub_probes,
+        },
+        gui::{
+            PocketLinkingInspectCapture, WaterlinePassesInspectCapture,
+            verify_pocket_linking_inspector_parity, verify_waterline_passes_inspector_parity,
         },
     },
 };
@@ -513,6 +523,280 @@ fn negative_adaptive3d_empty_cad_error_rejects_empty_and_unrelated_errors() {
     )];
     assert!(matches!(
         verify_adaptive3d_empty_cad_error(&unrelated),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+// ── Phase 41 Milestone p41-m4: Waterline3D & Inspector Parity Negative Assertion Unit Tests ──────
+
+fn make_wl_levels_tp(zs: &[f64]) -> chip_cam::GeneratedToolpath {
+    let mut b = ToolpathBuilder::new("wl_levels");
+    for &z in zs {
+        b.rapid_to(DVec3::new(0.0, 0.0, 5.0));
+        b.linear_to(DVec3::new(0.0, 0.0, z), 300.0, MotionRole::Plunge);
+        b.linear_to(DVec3::new(15.0, 0.0, z), 800.0, MotionRole::FinishCut);
+    }
+    b.finish()
+}
+
+fn push_boss_square_loop(b: &mut ToolpathBuilder, cx: f64, z: f64, half: f64, cw: bool) {
+    let pts = if cw {
+        [
+            DVec2::new(cx - half, -half),
+            DVec2::new(cx - half, half),
+            DVec2::new(cx + half, half),
+            DVec2::new(cx + half, -half),
+        ]
+    } else {
+        [
+            DVec2::new(cx - half, -half),
+            DVec2::new(cx + half, -half),
+            DVec2::new(cx + half, half),
+            DVec2::new(cx - half, half),
+        ]
+    };
+    b.rapid_to(DVec3::new(pts[0].x, pts[0].y, 5.0));
+    b.linear_to(DVec3::new(pts[0].x, pts[0].y, z), 300.0, MotionRole::Plunge);
+    for p in &pts[1..] {
+        b.linear_to(DVec3::new(p.x, p.y, z), 800.0, MotionRole::FinishCut);
+    }
+    b.linear_to(
+        DVec3::new(pts[0].x, pts[0].y, z),
+        800.0,
+        MotionRole::FinishCut,
+    );
+}
+
+#[test]
+fn negative_waterline_adaptive_cusp_and_flats_rejects_missed_flat_and_coarse_spacing() {
+    let tp_uniform = make_wl_levels_tp(&[-4.4, -8.8, -10.5]);
+
+    // Defect 1: refined upper slope levels, but misses horizontal flat plateau Z = -7.0
+    let tp_missed_flat = make_wl_levels_tp(&[-1.0, -2.0, -3.5, -5.0, -6.2, -8.8, -10.5]);
+    assert!(matches!(
+        verify_waterline_adaptive_cusp_and_flats(&tp_uniform, &tp_missed_flat, -7.0, 0.0, 4.4),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: hits flat plateau Z = -7.0, but fails to subdivide shallow upper slope below 60% of max_step
+    let tp_no_subdiv = make_wl_levels_tp(&[-3.0, -6.0, -7.0, -8.5, -9.5, -10.5]);
+    assert!(matches!(
+        verify_waterline_adaptive_cusp_and_flats(&tp_uniform, &tp_no_subdiv, -7.0, 0.0, 4.4),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_waterline_even_vs_uneven_rejects_swapped_and_unequal_spacing() {
+    let tp_even = make_wl_levels_tp(&[-2.8, -5.6, -8.4]);
+    let tp_uneven = make_wl_levels_tp(&[-3.5, -7.0, -8.4]);
+
+    // Defect 1: swapped even/uneven toolpaths must fail
+    assert!(matches!(
+        verify_waterline_even_vs_uneven_stepdowns(&tp_uneven, &tp_even, 0.0, -8.4, 3.5, 1.4, 3),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: both uniform even (missing shorter final remainder on uneven op) must fail
+    assert!(matches!(
+        verify_waterline_even_vs_uneven_stepdowns(&tp_even, &tp_even, 0.0, -8.4, 3.5, 1.4, 3),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_waterline_steep_walls_and_excluded_slope_reject_defects() {
+    // Defect 1: emits shallow crown level at Z=-0.8 above shallow limit Z=-1.5
+    let tp_with_crown = make_wl_levels_tp(&[-0.8, -8.0, -9.5]);
+    assert!(matches!(
+        verify_waterline_steep_walls_only(&tp_with_crown, -1.5, -7.0),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: omits steep vertical skirt passes below flat shelf Z=-7.0
+    let tp_no_skirt = make_wl_levels_tp(&[-5.0, -6.0]);
+    assert!(matches!(
+        verify_waterline_steep_walls_only(&tp_no_skirt, -1.5, -7.0),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 3: empty or non-waterline error list must fail excluded-slope verification
+    assert!(matches!(
+        verify_waterline_excluded_slope_error(&[]),
+        Err(StepError::Assertion(_))
+    ));
+    let unrelated = vec![("Op Pocket".to_string(), "empty selection".to_string())];
+    assert!(matches!(
+        verify_waterline_excluded_slope_error(&unrelated),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_waterline_ordering_and_cut_direction_rejects_wrong_order_and_reversed_winding() {
+    let mut b_level_climb = ToolpathBuilder::new("lvl_climb");
+    for z in [-2.5, -5.0, -7.5] {
+        push_boss_square_loop(&mut b_level_climb, -18.0, z, 8.0, true);
+        push_boss_square_loop(&mut b_level_climb, 18.0, z, 8.0, true);
+    }
+    let tp_level_climb = b_level_climb.finish();
+
+    let mut b_depth_conv = ToolpathBuilder::new("dep_conv");
+    for cx in [-18.0, 18.0] {
+        for z in [-2.5, -5.0, -7.5] {
+            push_boss_square_loop(&mut b_depth_conv, cx, z, 8.0, false);
+        }
+    }
+    let tp_depth_conv = b_depth_conv.finish();
+
+    // Defect 1: swapped ByLevel vs ByDepthRegion must fail
+    assert!(matches!(
+        verify_waterline_ordering_and_cut_direction(&tp_depth_conv, &tp_level_climb, 18.0),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: ByLevel ordering with WRONG winding (CCW instead of CW Climb) must fail
+    let mut b_level_wrong_wind = ToolpathBuilder::new("lvl_ccw");
+    for z in [-2.5, -5.0, -7.5] {
+        push_boss_square_loop(&mut b_level_wrong_wind, -18.0, z, 8.0, false);
+        push_boss_square_loop(&mut b_level_wrong_wind, 18.0, z, 8.0, false);
+    }
+    assert!(matches!(
+        verify_waterline_ordering_and_cut_direction(
+            &b_level_wrong_wind.finish(),
+            &tp_depth_conv,
+            18.0,
+        ),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_waterline_boundary_stock_and_ramp_rejects_outside_breach_stock_violation_and_direct_plunge()
+ {
+    // Dome R=18, center Z=-19, tool_r=3 -> max_inside_r=15, nominal_contact_r=21
+    // Defect 1: cutting point outside ModelSilhouette + ToolInside (r=16.5 > 15.0)
+    let mut b_outside = ToolpathBuilder::new("bad_outside");
+    b_outside.rapid_to(DVec3::new(16.5, 0.0, 5.0));
+    b_outside.linear_to(DVec3::new(16.5, 0.0, -2.0), 300.0, MotionRole::Ramp);
+    b_outside.linear_to(DVec3::new(16.5, 5.0, -2.0), 800.0, MotionRole::FinishCut);
+    assert!(matches!(
+        verify_waterline_boundary_stock_and_ramp(
+            &b_outside.finish(),
+            18.0,
+            -19.0,
+            3.0,
+            0.6,
+            0.5,
+            3.0
+        ),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: inside silhouette and ramped, but breaches stock-to-leave (zero allowance contact)
+    let mut b_no_stock = ToolpathBuilder::new("bad_no_stock");
+    b_no_stock.rapid_to(DVec3::new(8.0, 0.0, 2.0));
+    b_no_stock.linear_to(DVec3::new(0.0, 8.0, -2.5), 300.0, MotionRole::Ramp);
+    b_no_stock.linear_to(DVec3::new(-8.0, 0.0, -2.5), 800.0, MotionRole::FinishCut);
+    b_no_stock.linear_to(DVec3::new(0.0, -8.0, -3.5), 300.0, MotionRole::Ramp);
+    b_no_stock.linear_to(DVec3::new(8.0, 0.0, -3.5), 800.0, MotionRole::FinishCut);
+    assert!(matches!(
+        verify_waterline_boundary_stock_and_ramp(
+            &b_no_stock.finish(),
+            18.0,
+            -19.0,
+            3.0,
+            0.6,
+            0.5,
+            3.0
+        ),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 3: preserves stock allowance & silhouette, but plunges straight down onto cut Z without ramps
+    let mut b_plunge = ToolpathBuilder::new("bad_plunge");
+    b_plunge.rapid_to(DVec3::new(10.0, 0.0, 5.0));
+    b_plunge.linear_to(DVec3::new(10.0, 0.0, -0.5), 300.0, MotionRole::Plunge);
+    b_plunge.linear_to(DVec3::new(0.0, 10.0, -0.5), 800.0, MotionRole::FinishCut);
+    b_plunge.linear_to(DVec3::new(0.0, 10.0, -1.5), 300.0, MotionRole::Plunge);
+    b_plunge.linear_to(DVec3::new(-10.0, 0.0, -1.5), 800.0, MotionRole::FinishCut);
+    assert!(matches!(
+        verify_waterline_boundary_stock_and_ramp(
+            &b_plunge.finish(),
+            18.0,
+            -19.0,
+            3.0,
+            0.6,
+            0.5,
+            3.0
+        ),
+        Err(StepError::Assertion(_))
+    ));
+}
+
+#[test]
+fn negative_inspector_parity_verifiers_reject_hidden_or_leaked_controls() {
+    let good_vis = DepthStockCardVisibility {
+        show_card: true,
+        show_multiple_depths: false,
+        show_radial_stock: true,
+        show_axial_stock: true,
+    };
+
+    // Defect 1: Waterline3D leaks Multiple Depths toggle or shows Even Stepdowns in adaptive mode
+    let bad_wl_cap = WaterlinePassesInspectCapture {
+        adaptive_vis: DepthStockCardVisibility {
+            show_multiple_depths: true,
+            ..good_vis
+        },
+        fixed_vis: good_vis,
+        adaptive_texts: vec![
+            "Maximum Stepdown".into(),
+            "Min Stepdown".into(),
+            "Max Cusp Height".into(),
+            "Even Stepdowns".into(),
+        ],
+        fixed_texts: vec![
+            "Maximum Stepdown".into(),
+            "Even Stepdowns".into(),
+            "Equalize Z Levels".into(),
+        ],
+    };
+    assert!(matches!(
+        verify_waterline_passes_inspector_parity(&bad_wl_cap),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Defect 2: Pocket2D leaks Finish Wall Lead-In / Lead-Out & Seam when finish_wall_pass=false
+    let bad_pkt_cap = PocketLinkingInspectCapture {
+        finish_on_vis: LinkingTabVisibility {
+            show_retract_card: true,
+            show_entry_card: true,
+            show_lead_card: true,
+            lead_card_title: "Finish Wall Lead-In / Lead-Out & Seam",
+        },
+        finish_off_vis: LinkingTabVisibility {
+            show_retract_card: true,
+            show_entry_card: true,
+            show_lead_card: false,
+            lead_card_title: "Finish Wall Lead-In / Lead-Out & Seam",
+        },
+        finish_on_texts: vec![
+            "Retract & Stay-Down Policy".into(),
+            "Ramp & Cavity Entry".into(),
+            "Finish Wall Lead-In / Lead-Out & Seam".into(),
+            "Tangent Lead-In".into(),
+            "Lead-Out".into(),
+            "Seam Overlap".into(),
+        ],
+        finish_off_texts: vec![
+            "Retract & Stay-Down Policy".into(),
+            "Ramp & Cavity Entry".into(),
+            "Tangent Lead-In".into(),
+        ],
+    };
+    assert!(matches!(
+        verify_pocket_linking_inspector_parity(&bad_pkt_cap),
         Err(StepError::Assertion(_))
     ));
 }

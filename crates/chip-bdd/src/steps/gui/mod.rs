@@ -5,6 +5,7 @@
 mod browser_and_undo;
 mod browser_controls;
 mod mcp_agent_status;
+mod pocket_inspector;
 mod session_and_viewport;
 mod state;
 mod viewport_and_hover;
@@ -17,6 +18,12 @@ pub use mcp_agent_status::McpAgentStatusCapture;
 #[cfg(test)]
 pub use mcp_agent_status::{
     TrackedAgentSession, verify_status_bar_active_connections, verify_status_bar_plural_multi_agent,
+};
+pub use pocket_inspector::PocketInspectorParityCapture;
+#[cfg(test)]
+pub use pocket_inspector::{
+    PocketLinkingInspectCapture, WaterlinePassesInspectCapture,
+    verify_pocket_linking_inspector_parity, verify_waterline_passes_inspector_parity,
 };
 pub use state::GuiState;
 #[cfg(test)]
@@ -36,4 +43,5 @@ pub fn register(reg: &mut StepRegistry) {
     session_and_viewport::register(reg);
     workspace_polish::register(reg);
     mcp_agent_status::register(reg);
+    pocket_inspector::register(reg);
 }

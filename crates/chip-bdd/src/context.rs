@@ -72,6 +72,15 @@ pub enum OpTag {
     Adaptive3DEnclosedHelical,
     Adaptive3DFullClearing,
     Adaptive3DAnalyticalRest,
+    WaterlineUniformNoFlats,
+    WaterlineAdaptiveFlats,
+    WaterlineUniformEven,
+    WaterlineUniformUneven,
+    WaterlineSteepOnly,
+    WaterlineExcludedSlope,
+    WaterlineByLevelClimb,
+    WaterlineByDepthRegionConventional,
+    WaterlineRampedStockAllowance,
 }
 
 /// Fault class intentionally injected into a contextual operation for crash/gouge verification.
@@ -131,6 +140,10 @@ pub struct OpContextParams {
     pub cut_z_bottom_wcs: Option<f64>,
     pub coarse_stepdown_mm: Option<f64>,
     pub fine_stepdown_mm: Option<f64>,
+    pub min_slope_deg: Option<f64>,
+    pub max_slope_deg: Option<f64>,
+    pub ramp_angle_deg: Option<f64>,
+    pub dome_center_z_wcs: Option<f64>,
 }
 
 /// Declarative simulation plan configured by contextual `Given`/`When` steps and consumed by
@@ -199,6 +212,7 @@ pub enum ModelArchetype {
     StubbedRotaryFlatBar,
     SteppedSlopedDome,
     ClosedCavityMold,
+    DualBossPlate,
 }
 
 impl ModelArchetype {
@@ -240,6 +254,7 @@ impl ModelArchetype {
         Self::StubbedRotaryFlatBar,
         Self::SteppedSlopedDome,
         Self::ClosedCavityMold,
+        Self::DualBossPlate,
     ];
 
     /// Canonical `kebab-case` Gherkin token for this archetype.
@@ -282,6 +297,7 @@ impl ModelArchetype {
             Self::StubbedRotaryFlatBar => "stubbed-rotary-flat-bar",
             Self::SteppedSlopedDome => "stepped-sloped-dome",
             Self::ClosedCavityMold => "closed-cavity-mold",
+            Self::DualBossPlate => "dual-boss-plate",
         }
     }
 
@@ -325,6 +341,7 @@ impl ModelArchetype {
             "stubbed-rotary-flat-bar" => Some(Self::StubbedRotaryFlatBar),
             "stepped-sloped-dome" => Some(Self::SteppedSlopedDome),
             "closed-cavity-mold" => Some(Self::ClosedCavityMold),
+            "dual-boss-plate" => Some(Self::DualBossPlate),
             _ => None,
         }
     }
@@ -369,6 +386,7 @@ impl ModelArchetype {
             Self::StubbedRotaryFlatBar => "stubbed_rotary_flat_bar.step",
             Self::SteppedSlopedDome => "stepped_sloped_dome.stl",
             Self::ClosedCavityMold => "closed_cavity_mold.stl",
+            Self::DualBossPlate => "dual_boss_plate.stl",
         }
     }
 
@@ -411,7 +429,8 @@ impl ModelArchetype {
             | Self::EccentricCrankshaft
             | Self::EccentricVoidShaft
             | Self::SteppedSlopedDome
-            | Self::ClosedCavityMold => ModelFormat::Stl,
+            | Self::ClosedCavityMold
+            | Self::DualBossPlate => ModelFormat::Stl,
         }
     }
 }
@@ -478,6 +497,8 @@ pub struct ModelFeatures {
     pub stepped_dome_spec: Option<[f64; 5]>,
     /// Optional closed cavity mold dimensions `[outer_hx, outer_hy, inner_hx, inner_hy, div_hx, floor_z, total_z]` in model coordinates.
     pub closed_cavity_spec: Option<[f64; 7]>,
+    /// Optional dual-boss plate dimensions `[plate_hx, plate_hy, sep_half, boss_hx, boss_hy, base_h, boss_h]` in model coordinates.
+    pub dual_boss_spec: Option<[f64; 7]>,
 }
 
 impl ModelFeatures {

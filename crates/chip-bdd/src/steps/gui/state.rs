@@ -280,4 +280,5 @@ pub struct GuiState {
     pub vp_measure: Option<ViewportMeasureCapture>,
     pub workspace_polish: super::WorkspacePolishCapture,
     pub mcp_agent_status: super::McpAgentStatusCapture,
+    pub pocket_inspector: super::PocketInspectorParityCapture,
 }

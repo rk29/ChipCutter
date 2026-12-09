@@ -458,8 +458,10 @@ fn build_stock_and_wcs(
                     | ModelArchetype::CurvedDome
                     | ModelArchetype::FilletedPocketPlate
                     | ModelArchetype::DeepFilletedPocketPlate
+                    | ModelArchetype::CircularDome
                     | ModelArchetype::SteppedSlopedDome
-                    | ModelArchetype::ClosedCavityMold,
+                    | ModelArchetype::ClosedCavityMold
+                    | ModelArchetype::DualBossPlate,
                 ) => BoxAnchor27::TOP_CENTER,
                 Some(ModelArchetype::OverhangingBridge) => BoxAnchor27 {
                     x: AxisAnchor::Center,
@@ -1064,6 +1066,7 @@ pub fn apply_boundary_to_active_op(
         }
         match op.strategy_mut() {
             StrategyParams::Adaptive3D(p) => p.boundary = cfg,
+            StrategyParams::Waterline3D(p) => p.boundary = cfg,
             StrategyParams::Parallel3D(p) => p.boundary = cfg,
             StrategyParams::Scallop3D(p) => p.boundary = cfg,
             StrategyParams::Facing(p) => p.boundary = cfg,

@@ -10,6 +10,7 @@ mod state;
 mod surfacing;
 #[cfg(test)]
 mod tests;
+mod waterline_steps;
 
 use crate::registry::StepRegistry;
 
@@ -47,9 +48,17 @@ pub use surfacing::{
     verify_finishing_overhang_protection, verify_rest_finishing_focuses_on_boss_and_skips_flats,
     verify_toolpath_inside_rect_boundary,
 };
+pub(crate) use waterline_steps::then_waterline_excluded_slope_error;
+#[cfg(test)]
+pub use waterline_steps::{
+    verify_waterline_adaptive_cusp_and_flats, verify_waterline_boundary_stock_and_ramp,
+    verify_waterline_even_vs_uneven_stepdowns, verify_waterline_excluded_slope_error,
+    verify_waterline_ordering_and_cut_direction, verify_waterline_steep_walls_only,
+};
 
 pub fn register(reg: &mut StepRegistry) {
     adaptive_roughing::register(reg);
+    waterline_steps::register(reg);
     surfacing::register(reg);
     deburr_undercut::register(reg);
     rotary::register(reg);

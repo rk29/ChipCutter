@@ -7,7 +7,7 @@ use chip_cam::{
     FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryMode,
     OperationKind, ParallelCutDirection, PocketStrategyKind, RestMachiningConfig,
     RestMachiningMode, RetractPolicy, SlotUndercutMode, StockConfig, StrategyParams,
-    ToolContainmentMode, UndercutEntryMode, WcsOriginMode,
+    ToolContainmentMode, UndercutEntryMode, WaterlineOrderMode, WcsOriginMode,
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, DisplayUnit, ParamLength};
@@ -60,6 +60,27 @@ pub(super) fn apply_3d_pass_modifier(
         OpPassModifier::FullClearingAdaptive3D => apply_full_clearing_adaptive_3d(world),
         OpPassModifier::AnalyticalPreviousToolRestAdaptive3D => {
             apply_analytical_previous_tool_rest_adaptive_3d(world)
+        }
+        OpPassModifier::UniformStepdownNoFlatsWaterline => {
+            apply_uniform_stepdown_no_flats_waterline(world)
+        }
+        OpPassModifier::AdaptiveCuspAndDetectFlatsWaterline => {
+            apply_adaptive_cusp_and_detect_flats_waterline(world)
+        }
+        OpPassModifier::UniformEvenStepdownWaterline => {
+            apply_uniform_even_stepdown_waterline(world)
+        }
+        OpPassModifier::UniformUnevenStepdownWaterline => {
+            apply_uniform_uneven_stepdown_waterline(world)
+        }
+        OpPassModifier::SteepWallsOnlyWaterline => apply_steep_walls_only_waterline(world),
+        OpPassModifier::ExcludedSlopeBandWaterline => apply_excluded_slope_band_waterline(world),
+        OpPassModifier::ByLevelClimbWaterline => apply_by_level_climb_waterline(world),
+        OpPassModifier::ByDepthRegionConventionalWaterline => {
+            apply_by_depth_region_conventional_waterline(world)
+        }
+        OpPassModifier::WaterlineRampedWithStockAllowance => {
+            apply_waterline_ramped_with_stock_allowance(world)
         }
         other => Err(StepError::InvalidParameter(format!(
             "unsupported 3D pass modifier `{other:?}`"
@@ -932,5 +953,431 @@ fn apply_analytical_previous_tool_rest_adaptive_3d(world: &mut BddWorld) -> Resu
     params.prev_tool_diameter_mm = Some(prev_tool_d);
     params.rough_stock_to_leave_mm = Some(radial_stl);
     params.cut_z_bottom_wcs = Some(-cav_depth + axial_stl);
+    Ok(())
+}
+
+// ── 3D Waterline Contextual Modifiers (p41-m4) ───────────────────────────────────────────────────
+
+fn apply_uniform_stepdown_no_flats_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
+        .stepped_dome_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+
+    // Choose max_step in [4.2, 4.6] mm so uniform levels (-max_step, -2*max_step, -span)
+    // stay >= 0.9 mm away from the flat shelf at z_shelf_wcs = -slope_h (in [-7.5, -6.5]).
+    let max_step = world.rng.f64_step("wl_s1_max_step_mm", 4.2, 4.6, 0.2);
+    let total_h = shelf_h + slope_h;
+    let z_bottom_wcs = -(total_h - 0.5);
+    let flat_shelf_z_wcs = -slope_h;
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.5);
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 90.0;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineUniformNoFlats, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.max_stepdown_mm = Some(max_step);
+    params.flat_shelf_z_wcs = Some(flat_shelf_z_wcs);
+    params.cut_z_top_wcs = Some(0.0);
+    params.cut_z_bottom_wcs = Some(z_bottom_wcs);
+    Ok(())
+}
+
+fn apply_adaptive_cusp_and_detect_flats_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_r_base, _r_mid, _r_top, shelf_h, slope_h] = features
+        .stepped_dome_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+
+    let max_step = world
+        .cursor
+        .op_params_by_tag(OpTag::WaterlineUniformNoFlats)
+        .ok()
+        .and_then(|p| p.max_stepdown_mm)
+        .unwrap_or_else(|| world.rng.f64_step("wl_s1_max_step_mm", 4.2, 4.6, 0.2));
+    let min_step = world.rng.f64_step("wl_s1_min_step_mm", 0.55, 0.70, 0.05);
+    let max_cusp = world.rng.f64_step("wl_s1_max_cusp_mm", 0.06, 0.08, 0.01);
+    let total_h = shelf_h + slope_h;
+    let z_bottom_wcs = -(total_h - 0.5);
+    let flat_shelf_z_wcs = -slope_h;
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.5);
+        p.adaptive_stepdown = true;
+        p.min_stepdown = ParamLength::from_mm(min_step);
+        p.max_cusp_height = ParamLength::from_mm(max_cusp);
+        p.detect_flats = true;
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 90.0;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineAdaptiveFlats, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.max_stepdown_mm = Some(max_step);
+    params.fine_stepdown_mm = Some(min_step);
+    params.flat_shelf_z_wcs = Some(flat_shelf_z_wcs);
+    params.cut_z_top_wcs = Some(0.0);
+    params.cut_z_bottom_wcs = Some(z_bottom_wcs);
+    Ok(())
+}
+
+fn apply_uniform_even_stepdown_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let full_steps = world.rng.usize_range("wl_s2_full_steps", 2, 3);
+    let max_step = world.rng.f64_step("wl_s2_max_step_mm", 3.0, 4.0, 0.5);
+    let rem_frac = world.rng.f64_step("wl_s2_rem_frac", 0.30, 0.60, 0.10);
+    let rem_step = (rem_frac * max_step * 100.0).round() / 100.0;
+    let span = full_steps as f64 * max_step + rem_step;
+    let level_count = full_steps + 1;
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -span);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = true;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.5);
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 90.0;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineUniformEven, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.max_stepdown_mm = Some(max_step);
+    params.remainder_stepdown_mm = Some(rem_step);
+    params.expected_level_count = Some(level_count);
+    params.cut_z_top_wcs = Some(0.0);
+    params.cut_z_bottom_wcs = Some(-span);
+    Ok(())
+}
+
+fn apply_uniform_uneven_stepdown_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let sibling = world
+        .cursor
+        .op_params_by_tag(OpTag::WaterlineUniformEven)
+        .ok()
+        .cloned();
+    let max_step = sibling
+        .as_ref()
+        .and_then(|p| p.max_stepdown_mm)
+        .unwrap_or(3.5);
+    let rem_step = sibling
+        .as_ref()
+        .and_then(|p| p.remainder_stepdown_mm)
+        .unwrap_or(1.4);
+    let level_count = sibling
+        .as_ref()
+        .and_then(|p| p.expected_level_count)
+        .unwrap_or(3);
+    let z_bottom = sibling
+        .as_ref()
+        .and_then(|p| p.cut_z_bottom_wcs)
+        .unwrap_or(-8.4);
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, z_bottom);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.5);
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 90.0;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineUniformUneven, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.max_stepdown_mm = Some(max_step);
+    params.remainder_stepdown_mm = Some(rem_step);
+    params.expected_level_count = Some(level_count);
+    params.cut_z_top_wcs = Some(0.0);
+    params.cut_z_bottom_wcs = Some(z_bottom);
+    Ok(())
+}
+
+fn apply_steep_walls_only_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_r_base, _r_mid, _r_top, _shelf_h, slope_h] = features
+        .stepped_dome_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+
+    let min_slope = world.rng.f64_step("wl_s3_min_slope_deg", 55.0, 65.0, 5.0);
+    let max_step = 1.0;
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.5);
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = min_slope;
+        p.max_slope_deg = 90.0;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineSteepOnly, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.min_slope_deg = Some(min_slope);
+    params.max_slope_deg = Some(90.0);
+    params.flat_shelf_z_wcs = Some(-slope_h);
+    params.max_stepdown_mm = Some(max_step);
+    Ok(())
+}
+
+fn apply_excluded_slope_band_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [_r_base, _r_mid, _r_top, _shelf_h, slope_h] = features
+        .stepped_dome_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.stepped_dome_spec".to_string()))?;
+
+    // Slice strictly on the steep vertical skirt below the shelf with a shallow [1°, 6..10°]
+    // slope band so 100% of mesh geometry in range is excluded and EmptyToolpath is triggered.
+    let excl_max_slope = world.rng.f64_step("wl_s3_excl_max_deg", 6.0, 10.0, 2.0);
+    let op = active_op_mut(world)?;
+    op.name = "3D Waterline Excluded Slope Band".to_string();
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, -(slope_h + 0.6));
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
+    op.passes.max_stepdown = ParamLength::from_mm(1.5);
+    op.passes.even_stepdowns = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.5);
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = 1.0;
+        p.max_slope_deg = excl_max_slope;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineExcludedSlope, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.min_slope_deg = Some(1.0);
+    params.max_slope_deg = Some(excl_max_slope);
+    world.cam_2d.expected_gen_error =
+        Some(crate::steps::cam_3d::then_waterline_excluded_slope_error);
+    Ok(())
+}
+
+fn apply_by_level_climb_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [
+        _plate_hx,
+        _plate_hy,
+        _sep_half,
+        _boss_hx,
+        _boss_hy,
+        _base_h,
+        boss_h,
+    ] = features
+        .dual_boss_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
+
+    let z_bottom_wcs = -(boss_h - 0.5);
+    let max_step = world.rng.f64_step("wl_s4_max_step_mm", 2.0, 2.5, 0.5);
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, z_bottom_wcs);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = true;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 90.0;
+        p.order_mode = WaterlineOrderMode::ByLevel;
+        p.climb_milling = true;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineByLevelClimb, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.max_stepdown_mm = Some(max_step);
+    params.cut_z_top_wcs = Some(0.0);
+    params.cut_z_bottom_wcs = Some(z_bottom_wcs);
+    Ok(())
+}
+
+fn apply_by_depth_region_conventional_waterline(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [
+        _plate_hx,
+        _plate_hy,
+        _sep_half,
+        _boss_hx,
+        _boss_hy,
+        _base_h,
+        boss_h,
+    ] = features
+        .dual_boss_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
+
+    let z_bottom_wcs = -(boss_h - 0.5);
+    let max_step = world
+        .cursor
+        .op_params_by_tag(OpTag::WaterlineByLevelClimb)
+        .ok()
+        .and_then(|p| p.max_stepdown_mm)
+        .unwrap_or(2.25);
+
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, z_bottom_wcs);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = true;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+        p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
+        p.boundary.boundary_offset = ParamLength::from_mm(0.0);
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 90.0;
+        p.order_mode = WaterlineOrderMode::ByDepthRegion;
+        p.climb_milling = false;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineByDepthRegionConventional, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.max_stepdown_mm = Some(max_step);
+    params.cut_z_top_wcs = Some(0.0);
+    params.cut_z_bottom_wcs = Some(z_bottom_wcs);
+    Ok(())
+}
+
+fn apply_waterline_ramped_with_stock_allowance(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let radius = features
+        .outer_radius_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.outer_radius_mm".to_string()))?;
+
+    let model_top_z_wcs = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let setup = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+        setup
+            .resolve_immutable(doc, DisplayUnit::Millimeter)
+            .map_err(|e| StepError::Execution(format!("resolve waterline ramp setup: {e}")))?
+            .model_aabb_wcs
+            .max
+            .z
+    };
+    let dome_center_z_wcs = model_top_z_wcs - radius;
+
+    let radial_stl = world.rng.f64_step("wl_s5_radial_stl_mm", 0.4, 0.8, 0.1);
+    let axial_stl = world.rng.f64_step("wl_s5_axial_stl_mm", 0.3, 0.6, 0.1);
+    let ramp_angle = world.rng.f64_step("wl_s5_ramp_deg", 2.5, 5.0, 0.5);
+    let max_step = world.rng.f64_step("wl_s5_max_step_mm", 1.0, 1.4, 0.2);
+    let cut_depth = (0.45 * radius).clamp(7.0, 10.0);
+
+    // Preserve the ModelSilhouette + ToolInside boundary configured by the prior step!
+    let op = active_op_mut(world)?;
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -cut_depth);
+    op.passes.max_stepdown = ParamLength::from_mm(max_step);
+    op.passes.even_stepdowns = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(radial_stl);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(axial_stl);
+    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+        p.adaptive_stepdown = false;
+        p.detect_flats = false;
+        p.min_slope_deg = 0.0;
+        p.max_slope_deg = 90.0;
+        p.ramp_angle_deg = ramp_angle;
+    }
+
+    world
+        .cursor
+        .tag_op(OpTag::WaterlineRampedStockAllowance, setup_idx, op_idx);
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.rough_stock_to_leave_mm = Some(radial_stl);
+    params.stock_to_leave_axial_mm = Some(axial_stl);
+    params.ramp_angle_deg = Some(ramp_angle);
+    params.max_stepdown_mm = Some(max_step);
+    params.dome_center_z_wcs = Some(dome_center_z_wcs);
+    params.cut_z_top_wcs = Some(model_top_z_wcs + axial_stl);
+    params.cut_z_bottom_wcs = Some(model_top_z_wcs - cut_depth + axial_stl);
     Ok(())
 }

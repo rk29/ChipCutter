@@ -74,6 +74,7 @@ impl StepParam for ModelArchetype {
         "stubbed-rotary-flat-bar",
         "stepped-sloped-dome",
         "closed-cavity-mold",
+        "dual-boss-plate",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -661,6 +662,15 @@ pub enum OpPassModifier {
     EnclosedCavityHelicalFullClearance,
     FullClearingAdaptive3D,
     AnalyticalPreviousToolRestAdaptive3D,
+    UniformStepdownNoFlatsWaterline,
+    AdaptiveCuspAndDetectFlatsWaterline,
+    UniformEvenStepdownWaterline,
+    UniformUnevenStepdownWaterline,
+    SteepWallsOnlyWaterline,
+    ExcludedSlopeBandWaterline,
+    ByLevelClimbWaterline,
+    ByDepthRegionConventionalWaterline,
+    WaterlineRampedWithStockAllowance,
 }
 
 impl StepParam for OpPassModifier {
@@ -759,6 +769,15 @@ impl StepParam for OpPassModifier {
         "enclosed-cavity-helical-full-clearance",
         "full-clearing-adaptive-3d",
         "analytical-previous-tool-rest-adaptive-3d",
+        "uniform-stepdown-no-flats-waterline",
+        "adaptive-cusp-and-detect-flats-waterline",
+        "uniform-even-stepdown-waterline",
+        "uniform-uneven-stepdown-waterline",
+        "steep-walls-only-waterline",
+        "excluded-slope-band-waterline",
+        "by-level-climb-waterline",
+        "by-depth-region-conventional-waterline",
+        "waterline-ramped-with-stock-allowance",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -869,6 +888,21 @@ impl StepParam for OpPassModifier {
             "full-clearing-adaptive-3d" => Some(Self::FullClearingAdaptive3D),
             "analytical-previous-tool-rest-adaptive-3d" => {
                 Some(Self::AnalyticalPreviousToolRestAdaptive3D)
+            }
+            "uniform-stepdown-no-flats-waterline" => Some(Self::UniformStepdownNoFlatsWaterline),
+            "adaptive-cusp-and-detect-flats-waterline" => {
+                Some(Self::AdaptiveCuspAndDetectFlatsWaterline)
+            }
+            "uniform-even-stepdown-waterline" => Some(Self::UniformEvenStepdownWaterline),
+            "uniform-uneven-stepdown-waterline" => Some(Self::UniformUnevenStepdownWaterline),
+            "steep-walls-only-waterline" => Some(Self::SteepWallsOnlyWaterline),
+            "excluded-slope-band-waterline" => Some(Self::ExcludedSlopeBandWaterline),
+            "by-level-climb-waterline" => Some(Self::ByLevelClimbWaterline),
+            "by-depth-region-conventional-waterline" => {
+                Some(Self::ByDepthRegionConventionalWaterline)
+            }
+            "waterline-ramped-with-stock-allowance" => {
+                Some(Self::WaterlineRampedWithStockAllowance)
             }
             _ => None,
         }

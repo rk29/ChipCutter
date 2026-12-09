@@ -562,7 +562,16 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::FineStepupAndDetectFlatsAdaptive3D
         | OpPassModifier::EnclosedCavityHelicalFullClearance
         | OpPassModifier::FullClearingAdaptive3D
-        | OpPassModifier::AnalyticalPreviousToolRestAdaptive3D => {
+        | OpPassModifier::AnalyticalPreviousToolRestAdaptive3D
+        | OpPassModifier::UniformStepdownNoFlatsWaterline
+        | OpPassModifier::AdaptiveCuspAndDetectFlatsWaterline
+        | OpPassModifier::UniformEvenStepdownWaterline
+        | OpPassModifier::UniformUnevenStepdownWaterline
+        | OpPassModifier::SteepWallsOnlyWaterline
+        | OpPassModifier::ExcludedSlopeBandWaterline
+        | OpPassModifier::ByLevelClimbWaterline
+        | OpPassModifier::ByDepthRegionConventionalWaterline
+        | OpPassModifier::WaterlineRampedWithStockAllowance => {
             super::passes_3d::apply_3d_pass_modifier(world, modifier)
         }
         OpPassModifier::OverhangAvoidanceComparison

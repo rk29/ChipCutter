@@ -84,6 +84,7 @@ pub fn build_model_archetype(
         ModelArchetype::StubbedRotaryFlatBar => build_stubbed_rotary_flat_bar(rng),
         ModelArchetype::SteppedSlopedDome => build_stepped_sloped_dome(rng),
         ModelArchetype::ClosedCavityMold => build_closed_cavity_mold(rng),
+        ModelArchetype::DualBossPlate => build_dual_boss_plate(rng),
     }
 }
 
@@ -1720,6 +1721,184 @@ fn encode_closed_cavity_mold_stl(
             [x_hi, y_lo, floor_z],
             [x_hi, y_lo, total_z],
             [x_hi, y_hi, total_z],
+        );
+    }
+
+    encode_binary_stl(&tris)
+}
+
+fn build_dual_boss_plate(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let boss_hx = rng.f64_step("dbp_boss_hx_mm", 5.0, 7.0, 1.0);
+    let boss_hy = rng.f64_step("dbp_boss_hy_mm", 5.0, 7.0, 1.0);
+    // Keep boss center separation >= 34 mm (>> 2 * cluster_radius = 24 mm for a Ø6 ball-nose)
+    // so ByLevel vs. ByDepthRegion ordering cleanly clusters the two boss stacks separately.
+    let sep_half = rng.f64_step("dbp_boss_sep_half_mm", 17.0, 21.0, 2.0);
+    let base_h = rng.f64_step("dbp_base_h_mm", 4.0, 6.0, 1.0);
+    let boss_h = rng.f64_step("dbp_boss_h_mm", 8.0, 10.0, 1.0);
+    let deck_margin = 12.0;
+    let plate_hx = sep_half + boss_hx + deck_margin;
+    let plate_hy = boss_hy + deck_margin;
+    let total_z = base_h + boss_h;
+
+    let bytes = encode_dual_boss_plate_stl(
+        plate_hx, plate_hy, sep_half, boss_hx, boss_hy, base_h, total_z,
+    );
+    let file_name = ModelArchetype::DualBossPlate.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load dual-boss plate STL: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::DualBossPlate),
+        file_name,
+        ModelFormat::Stl,
+        DVec3::new(-plate_hx, -plate_hy, 0.0),
+        DVec3::new(plate_hx, plate_hy, total_z),
+    );
+    features.base_height_mm = Some(base_h);
+    features.deck_z_mm = Some(base_h);
+    features.boss_top_z_mm = Some(total_z);
+    features.dual_boss_spec = Some([
+        plate_hx, plate_hy, sep_half, boss_hx, boss_hy, base_h, boss_h,
+    ]);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn encode_dual_boss_plate_stl(
+    plate_hx: f64,
+    plate_hy: f64,
+    sep_half: f64,
+    boss_hx: f64,
+    boss_hy: f64,
+    base_h: f64,
+    total_z: f64,
+) -> Vec<u8> {
+    let mut tris: Vec<[DVec3; 3]> = Vec::with_capacity(128);
+    let push_quad =
+        |tris: &mut Vec<[DVec3; 3]>, a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| {
+            let va = DVec3::from_array(a);
+            let vb = DVec3::from_array(b);
+            let vc = DVec3::from_array(c);
+            let vd = DVec3::from_array(d);
+            tris.push([va, vb, vc]);
+            tris.push([va, vc, vd]);
+        };
+
+    let xs = [
+        -plate_hx,
+        -(sep_half + boss_hx),
+        -(sep_half - boss_hx),
+        sep_half - boss_hx,
+        sep_half + boss_hx,
+        plate_hx,
+    ];
+    let ys = [-plate_hy, -boss_hy, boss_hy, plate_hy];
+
+    // Watertight 5x3 top deck (+Z), two raised boss caps (+Z), and matched bottom (-Z) with zero T-junctions
+    for ix in 0..5 {
+        let x0 = xs[ix];
+        let x1 = xs[ix + 1];
+        for iy in 0..3 {
+            let y0 = ys[iy];
+            let y1 = ys[iy + 1];
+            let z_top = if iy == 1 && (ix == 1 || ix == 3) {
+                total_z
+            } else {
+                base_h
+            };
+            push_quad(
+                &mut tris,
+                [x0, y0, z_top],
+                [x1, y0, z_top],
+                [x1, y1, z_top],
+                [x0, y1, z_top],
+            );
+            push_quad(
+                &mut tris,
+                [x0, y1, 0.0],
+                [x1, y1, 0.0],
+                [x1, y0, 0.0],
+                [x0, y0, 0.0],
+            );
+        }
+    }
+
+    // Outer perimeter vertical walls matching the 5x3 grid stops (0..base_h)
+    for ix in 0..5 {
+        let x0 = xs[ix];
+        let x1 = xs[ix + 1];
+        push_quad(
+            &mut tris,
+            [x0, -plate_hy, 0.0],
+            [x1, -plate_hy, 0.0],
+            [x1, -plate_hy, base_h],
+            [x0, -plate_hy, base_h],
+        );
+        push_quad(
+            &mut tris,
+            [x1, plate_hy, 0.0],
+            [x0, plate_hy, 0.0],
+            [x0, plate_hy, base_h],
+            [x1, plate_hy, base_h],
+        );
+    }
+    for iy in 0..3 {
+        let y0 = ys[iy];
+        let y1 = ys[iy + 1];
+        push_quad(
+            &mut tris,
+            [plate_hx, y0, 0.0],
+            [plate_hx, y1, 0.0],
+            [plate_hx, y1, base_h],
+            [plate_hx, y0, base_h],
+        );
+        push_quad(
+            &mut tris,
+            [-plate_hx, y1, 0.0],
+            [-plate_hx, y0, 0.0],
+            [-plate_hx, y0, base_h],
+            [-plate_hx, y1, base_h],
+        );
+    }
+
+    // Outward-facing vertical walls for left and right raised bosses (base_h..total_z)
+    for (x_lo, x_hi) in [
+        (-(sep_half + boss_hx), -(sep_half - boss_hx)),
+        (sep_half - boss_hx, sep_half + boss_hx),
+    ] {
+        let y_lo = -boss_hy;
+        let y_hi = boss_hy;
+        push_quad(
+            &mut tris,
+            [x_lo, y_lo, base_h],
+            [x_hi, y_lo, base_h],
+            [x_hi, y_lo, total_z],
+            [x_lo, y_lo, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [x_hi, y_hi, base_h],
+            [x_lo, y_hi, base_h],
+            [x_lo, y_hi, total_z],
+            [x_hi, y_hi, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [x_hi, y_lo, base_h],
+            [x_hi, y_hi, base_h],
+            [x_hi, y_hi, total_z],
+            [x_hi, y_lo, total_z],
+        );
+        push_quad(
+            &mut tris,
+            [x_lo, y_hi, base_h],
+            [x_lo, y_lo, base_h],
+            [x_lo, y_lo, total_z],
+            [x_lo, y_hi, total_z],
         );
     }
 
