@@ -50,6 +50,16 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.40.1" date="2026-12-09">
+      <description>
+        <p>Point release fixing open-pocket B-Rep edge detection and open-edge stock clearance:</p>
+        <ul>
+          <li>Fixed B-Rep open-edge detection on U-shaped and L-shaped open-channel faces so outward-facing floor edges without adjacent rising walls are classified accurately as open edges rather than closed walls.</li>
+          <li>Unified open-pocket stock-margin and free-air clearance across ContourParallel, ZigZag, and Adaptive 2D pocket strategies so open boundaries clear cleanly past outer stock walls without leaving uncut standing rims.</li>
+          <li>Added a 4th-axis rotary axial holding-stub and chuck/tailstock clipping guard on open-pocket free-air extensions so rotary indexed setups clear square-bar corners while preserving unmachined holding stubs and staying clear of chuck jaws and tailstock exclusion zones.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.40.0" date="2026-12-08">
       <description>
         <p>Feature release completing Phase 40 Composable Contextual BDD Builders, Global Kebab-Case Step Enums, and Multi-Seed Geometry Hardening (p40-m1–p40-m5):</p>
