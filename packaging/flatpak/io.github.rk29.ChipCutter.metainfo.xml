@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.40.0" date="2026-12-08">
+      <description>
+        <p>Feature release completing Phase 40 Composable Contextual BDD Builders, Global Kebab-Case Step Enums, and Multi-Seed Geometry Hardening (p40-m1–p40-m5):</p>
+        <ul>
+          <li>Introduced a cursor-based composable BDD world architecture (WorldCursor, ModelFeatures, SetupTag/OpTag, OpContextParams, ContextSimPlan, and multi-model CliDriver materialization via world.model_files) with implicit project initialization on root contextual steps and a mechanical no_ambiguous_adjacent_contextual_ops audit.</li>
+          <li>Rolled contextual builders across cam/, simulation/, setups/, and post/ after an approved 2-file Pilot Go/No-Go checkpoint, retiring six top-level BddWorld shadow state structs and replacing side-channel peeks in setup_sim.rs with ContextSimPlan.</li>
+          <li>Enforced global lowercase ASCII kebab-case across all 67 StepParam enums (371 variants, 0 non-kebab-case), slashing single-use Given steps from 146 to 34 and lifting template-aware BDD step reuse from 20.72% to 27.29% (116/425, 3.25× ratio across 1,381 invocations; 68 templates matching 805 invocations; 202 Active scenarios across 74 features with 577/577 3-driver parity, 0 @ignore, 0 unsupported).</li>
+          <li>Hardened chip-math ArcPolyline2D::contains_point with iterative minor-arc subdivision, watertight chord vertex rings preserving exact split endpoints, and consistent chord tie-breaking to eliminate 1-ULP ray-casting seams on full 360° circles and perturbed hole arcs.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.39.0" date="2026-12-08">
       <description>
         <p>Feature release completing Phase 39 Parameterized BDD Step Templates, Behavioral Coverage Telemetry, and Makera Carvera Built-In Post-Processor Profiles (p39-m1–p39-m5):</p>
