@@ -2591,6 +2591,26 @@ def build_progression_data(
 
     token_usage = build_token_usage_summary(ledger or {}, head_pt["rust_sloc"])
 
+    top_prod_files = [
+        {
+            "path": path,
+            "phys": phys,
+            "sloc": sloc,
+            "fns": fn,
+            "inline_test_sloc": inl,
+        }
+        for phys, sloc, fn, inl, path in head_details.get("prod_files", [])[:8]
+    ]
+    top_bdd_files = [
+        {
+            "path": path,
+            "phys": phys,
+            "sloc": sloc,
+            "fns": fn,
+        }
+        for phys, sloc, fn, _, path in head_details.get("bdd_files", [])[:6]
+    ]
+
     data = {
         "meta": meta,
         "bdd_step_reuse": bdd_step_reuse,
@@ -2598,6 +2618,8 @@ def build_progression_data(
         "bdd_coverage_by_area": bdd_coverage_by_area,
         "bdd_areas": bdd_areas,
         "token_usage": token_usage,
+        "top_prod_files": top_prod_files,
+        "top_bdd_files": top_bdd_files,
         "top_crates": top_crates,
         "other_crates": other_crates,
         "all_crates": all_crates,
@@ -2746,6 +2768,19 @@ def update_html_data(html_path: Path, data: dict[str, Any]) -> None:
     new_txt, n = re.subn(r"^const DATA = \{.*\};$", lambda _: payload, txt, count=1, flags=re.M)
     if n != 1:
         raise RuntimeError(f"Expected exactly 1 `const DATA = {{...}};` line in {html_path}, found {n}")
+    meta = data.get("meta") or {}
+    series = data.get("series") or []
+    first_sha = series[0]["sha"] if series else ""
+    head_sha = meta.get("head_sha", "")
+    tag_label = meta.get("head_tag_label") or meta.get("latest_tag", "")
+    if first_sha and head_sha and tag_label:
+        new_title = f"<title>ChipCutter \u2014 Engineering Progression ({first_sha} \u2192 {head_sha} \u00b7 {tag_label})</title>"
+        new_txt, _ = re.subn(
+            r"<title>ChipCutter \u2014 Engineering Progression \([^<]*\)</title>",
+            lambda _: new_title,
+            new_txt,
+            count=1,
+        )
     html_path.write_text(new_txt, encoding="utf-8")
 
 
