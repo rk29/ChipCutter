@@ -164,6 +164,13 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "single-use Givens slashed 146 -> 34, template-aware reuse lifted 20.72% -> 27.29% (116/425, 3.25x across 1,381 inv, 68 templates matching 805 inv, 77.6% of all inv reused), "
         "1,141 distinct tests (939 #[test] + 202 BDD across 74 features, 577/577 3-driver parity, 0 NYS, 0 @ignore), avg_fn_cx 4.71, 0 files >2.5k"
     ),
+    "v0.40.1": (
+        "Point Release (Open-Pocket U/L-Channel B-Rep Edge Detection, Free-Air Stock Clearance, & 4th-Axis Rotary Holding-Stub Guard): "
+        "fixed B-Rep open-edge detection on U-shaped and L-shaped open-channel faces so outward floor edges without adjacent rising walls classify accurately as open edges (d249200), "
+        "unified open-pocket stock-margin and free-air clearance across ContourParallel/ZigZag/Adaptive so open boundaries clear cleanly past outer stock walls with zero leftover standing rims, "
+        "and added a 4th-axis rotary axial holding-stub and chuck/tailstock clipping guard so rotary indexed setups clear square-bar corners while preserving unmachined holding stubs and staying clear of chuck/tailstock exclusion zones (fd2bb67); "
+        "+1,057 Rust SLOC (+3 #[test] -> 1,144 distinct tests: 942 #[test] + 202 BDD across 74 features, 577/577 3-driver parity, 0 NYS, 0 @ignore), avg_fn_cx 4.71, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
