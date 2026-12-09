@@ -229,3 +229,15 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - Extends `StatusBarMcpPillState` with `ConnectedAgents { port, endpoint_url, active_agent_count, primary_agent_label, in_flight_tool, is_network_auth }` (`BadgeTone::Info`) while preserving exact zero-agent labels (`MCP: Off`, `MCP: 127.0.0.1:<port>`, `MCP: <host>:<port> [Auth]`, `MCP: Error`) and single-line `24 px` height stability across Studio Dark and Daylight Light themes.
    - Renders compact connected-agent pill labels (`MCP: <Agent> (<port>)` / `MCP: <N> Agents (<port>)`, appending `[Auth]` in authenticated network mode) with sanitized printable-ASCII hover tooltips listing connected client names/versions, active in-flight tool, request/tool counts, and idle expiry — strictly guaranteeing **zero bearer-token exposure** in labels, tooltips, or Settings readouts — plus bounded TTL repaint scheduling driven by `on_session_change` callbacks.
    - Mirrors active connected-agent sessions inside `Application Settings -> MCP Server` (`panels/settings.rs`).
+
+---
+
+## Phase 41 (Completed — p41-m1–p41-m5) — Operation Inspector Visibility Parity & Rest Tooltip Alignment
+
+1. **`Waterline3D` `[Passes]` Tab Stepdown Controls (`panels/operation_inspector/passes_tab/mod.rs`, `passes_tab/surface_3d.rs`, `p41-m1`):**
+   - Excludes `OperationKind::Waterline3D` from the shared `Multiple Depths` checkbox in `depth_stock_card_visibility(op)` (which had no kernel effect on Z-level slicing) while keeping `Stock to Leave` visible.
+   - Places `Maximum Stepdown` (always visible) and `Even Stepdowns` (`"Equalize Z Levels"`, visible conditionally when `!adaptive_stepdown`; replaced by `Min Stepdown` and `Max Cusp Height` when `adaptive_stepdown` is enabled) directly inside the `3D Waterline / Z-Level Passes` card (`show_waterline3d_params`).
+2. **3D Rest Machining `"Preceding"` Mode Tooltip (`panels/operation_inspector/passes_tab/mod.rs`, `p41-m1`):**
+   - Distinguishes the `"Preceding"` mode hover tooltip between 3D surface operations (`"Subtract 3D swept toolpath footprints and carried-over stock from earlier operations in this Setup"`) and 2.5D operations (`"Subtract exact 2D swept footprints of earlier operations in this Setup"`).
+3. **`Pocket2D` Conditional `[Linking]` Tab Visibility (`panels/operation_inspector/linking_tab.rs`, `p41-m1`):**
+   - Introduces `linking_tab_visibility(op) -> LinkingTabVisibility` so `OperationKind::Pocket2D` displays the `"Finish Wall Lead-In / Lead-Out & Seam"` card conditionally iff `finish_wall_pass` is enabled (while contour-driven operations retain the standard `"Lead-In / Lead-Out & Seam"` card), verified by headless `egui` inspector unit tests and `behavior/gui/pocket_inspector_parity.feature`.

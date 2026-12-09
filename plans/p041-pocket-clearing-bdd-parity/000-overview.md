@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 41 — Pocket & 3D Clearing Behavioral Completeness & Inspector Parity (Planned — p41-m1–p41-m5)
+# Phase 41 — Pocket & 3D Clearing Behavioral Completeness & Inspector Parity (Completed — p41-m1–p41-m5)
 
 Closes every behavioral test gap and UI-versus-kernel discrepancy uncovered in the post-`v0.40.1` audit of ChipCutter's pocketing and 3D cavity-clearing strategies (`Pocket2D`, `2D Adaptive`, `Adaptive3D`, and `Waterline3D`). Ships three targeted CAM-kernel and operation-inspector parity fixes—analytical `FromPreviousTool` rest roughing in `Adaptive3D`, `even_stepdowns` honoring plus dedicated stepdown UI placement in `Waterline3D`, and region-validated tangent finish-wall leads plus conditional Linking-tab visibility in `Pocket2D`—and promotes **`20` new contextual `kebab-case` BDD scenarios** across five new `.feature` files (including full coverage of the `v0.40.1` 3D open-channel breakout and indexed `3+1` holding-stub preservation fixes) to `100%` passing three-driver parity (`InProcess`, `CLI`, `GUI`) with zero remaining `@ignore` scenarios.
 
@@ -28,15 +28,16 @@ Closes every behavioral test gap and UI-versus-kernel discrepancy uncovered in t
 
 ---
 
-## Quantitative Baseline & Phase Targets
+## Quantitative Baseline & Verified Outcomes
 
-| Metric | Phase 40 Baseline (`v0.40.1`) | Target After `p41-m5` |
+| Metric | Phase 40 Baseline (`v0.40.1`) | Verified After `p41-m5` |
 |---|---|---|
 | Feature files / Active scenarios | `74` files / `202` Active (`0` `@ignore`) | **`79` files / `222` Active** (`+20` new scenarios, **`0` `@ignore`**, `0` `@disabled`) |
-| 3-driver parity (`InProcess` / `CLI` / `GUI`) | `577/577`, `0` `Not Yet Supported` | **`635/635`** (`222` in-process + `193` cli + `220` gui; `1` `@gui`-only inspector parity scenario runs on `InProcess`+`GUI`), **`0` NYS** |
+| 3-driver parity (`InProcess` / `CLI` / `GUI`) | `577/577`, `0` `Not Yet Supported` | **`636/636`** (`222` in-process + `193` cli + `221` gui; `1` `@gui`-only scenario runs on `InProcess`+`GUI` while `1` CLI-only scenario is `N/A` on `GUI`), **`0` NYS** (`CHIP_BDD_SEEDS=3`) |
+| Step invocations / Template-aware reuse | `1,381` / `27.29%` (`116/425`, `3.25×`) | **`1,561` / `25.83%`** (`117/453`, **`3.45×`** ratio; `69` templates / `68` `StepParam` enums / `411` variants matching `934` invocations; exact-string `152/816` = `18.63%`, `1.91×`) |
 | Unused bindings / unused `StepParam` variants | `0` / `0` | **`0` / `0`** |
 | Non-`kebab-case` `StepParam` variants / ambiguous adjacent ops | `0` / `0` | **`0` / `0`** (mechanically enforced) |
-| UI-vs-kernel dead controls on `Pocket2D`, `Adaptive3D`, `Waterline3D` | `3` known gaps | **`0`** (all 3 wired & verified) |
+| UI-vs-kernel dead controls on `Pocket2D`, `Adaptive3D`, `Waterline3D` | `3` known gaps | **`0`** (all 3 wired, unit-tested, & BDD-verified) |
 | Rust↔Python step-stats parity (`--check-step-stats-parity`) | Exact match | **Exact match** |
 
 ---
@@ -64,10 +65,10 @@ Closes every behavioral test gap and UI-versus-kernel discrepancy uncovered in t
 
 ---
 
-## Phase Exit Criteria
+## Phase Exit Criteria (Verified)
 
-- [ ] All three UI-vs-kernel parity fixes (`Adaptive3D` `FromPreviousTool` rest roughing, `Waterline3D` `even_stepdowns` + inspector stepdown controls, `Pocket2D` finish-wall tangent leads/seam overlap + conditional Linking-tab visibility) are implemented, unit-tested, simulation-verified (`0` rapid crashes, `0` target gouges), and golden-audited.
-- [ ] All **`222` Active scenarios** across **`79` `.feature` files** (`0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`) pass `100%` across `InProcess`, `CLI`, and `GUI` under `CHIP_BDD_SEEDS=3`.
-- [ ] All four `behavior_scenarios` meta-audits pass (`all_feature_personas_are_defined`, `all_discovered_feature_steps_are_bound`, `no_runner_mechanic_tags_in_feature_files`, `no_ambiguous_adjacent_contextual_ops`), with `0` unused bindings, `0` unused `StepParam` variants, `0` non-`kebab-case` variants, and Rule 4 negative assertion tests for every new `Then` helper.
-- [ ] `specs/05-operations.md`, `specs/08-ui-viewport.md`, `specs/12-behavior-testing.md`, `specs/10-roadmap.md`, and `000-overview.md` are synchronized with zero broken relative Markdown links.
-- [ ] Complete `AGENTS.md` §4 release gate passes cleanly (`fmt`, `clippy` default + `flatpak-portal`, `cargo deny check` default + `flatpak-portal`, workspace tests, `12/12` Python tests, `--check-step-stats-parity`, and `--release` `CHIP_BDD_SEEDS=3` 3-driver `bdd-report`).
+- [x] All three UI-vs-kernel parity fixes (`Adaptive3D` `FromPreviousTool` per-Z-slice Minkowski rest roughing + 3D `"Preceding"` tooltip + `chip-geom2d` `union_simple_ccw_loops` courtyard-hole preservation, `Waterline3D` `even_stepdowns` in `build_base_z_levels` + dedicated inspector stepdown controls without `Multiple Depths`, and `Pocket2D` region-validated finish-wall tangent leads/seam overlap + `linking_tab_visibility(op)` conditional Linking-tab visibility) are implemented, unit-tested, simulation-verified (`0` rapid crashes, `0` target gouges), and golden-audited.
+- [x] All **`222` Active scenarios** across **`79` `.feature` files** (`0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`) pass `100%` (**`636/636`**: `222` `in-process` + `193` `cli` + `221` `gui`) under `--release` `CHIP_BDD_SEEDS=3`.
+- [x] All four `behavior_scenarios` meta-audits pass (`all_feature_personas_are_defined`, `all_discovered_feature_steps_are_bound`, `no_runner_mechanic_tags_in_feature_files`, `no_ambiguous_adjacent_contextual_ops`), with `0` unused bindings, `0` unused `StepParam` variants, `0` non-`kebab-case` variants, `69` parameterized templates (`68` enums / `411` variants, `934/1,561` matched invocations, `25.83%` / `3.45×` template-aware reuse), and Rule 4 negative assertion tests (`crates/chip-bdd/src/p41_negative_tests.rs`) for every new `Then` helper.
+- [x] `specs/05-operations.md`, `specs/08-ui-viewport.md`, `specs/12-behavior-testing.md`, `specs/10-roadmap.md`, and `000-overview.md` are synchronized with zero broken relative Markdown links and zero production or Phase 41–touched `.rs` files exceeding `2,500` LOC (max `2,405` LOC).
+- [x] Complete `AGENTS.md` §4 release gate passes cleanly (`fmt`, `clippy` default + `flatpak-portal`, `cargo deny check` default + `flatpak-portal`, workspace tests, Python unit suite, `--check-step-stats-parity`, `--print-summary --no-ledger-refresh`, and `--release` `CHIP_BDD_SEEDS=3` 3-driver `bdd-report`).
