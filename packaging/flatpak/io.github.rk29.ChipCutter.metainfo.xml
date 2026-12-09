@@ -50,6 +50,18 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.41.0" date="2026-12-09">
+      <description>
+        <p>Feature release completing Phase 41 Pocket &amp; 3D Clearing Behavioral Completeness, Analytical 3D Rest, and Inspector Parity (p41-m1–p41-m5):</p>
+        <ul>
+          <li>Implemented analytical FromPreviousTool Minkowski rest subtraction for Adaptive3D roughing so rest passes target strictly the uncut regions left behind by a larger prior tool without unnecessary air cutting.</li>
+          <li>Wired Waterline3D even_stepdowns distribution and cleaned up inspector visibility and control parity across Pocket2D, Adaptive3D, and Waterline3D operations.</li>
+          <li>Added Pocket2D finish-wall tangent lead-in/lead-out transitions, finish-wall seam-overlap support, and linking_tab_visibility parity across operation inspectors.</li>
+          <li>Fixed chip-geom2d courtyard-hole 2D boolean subtraction so pockets and islands with nested courtyard holes retain clean, watertight boundaries.</li>
+          <li>Added 20 new multi-driver BDD scenarios across Pocket2D, rotary open pockets, Adaptive3D strategy/rest, Waterline3D, and pocket inspector parity, bringing total behavioral coverage to 222 Active scenarios (636 3-driver runs, 0 @ignore, 0 unsupported).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.40.1" date="2026-12-09">
       <description>
         <p>Point release fixing open-pocket B-Rep edge detection and open-edge stock clearance:</p>
