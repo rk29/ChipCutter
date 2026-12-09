@@ -49,6 +49,24 @@ pub enum OpTag {
     DeepPeck,
     ChipBreak,
     OuterContour,
+    OpenChannelContour,
+    OpenChannelZigZag,
+    OpenChannelAdaptive,
+    ZigZagAxisAligned,
+    ZigZagAngled,
+    WallFinishPocket,
+    RoughOnlyPocket,
+    EntryLinearRamp,
+    EntryDirectPlunge,
+    EntryPreDrilled,
+    EntryNarrowSlotFallback,
+    EvenStepdownMinRetract,
+    UnevenStepdownFullClearance,
+    AnalyticalRestPocket,
+    AdaptiveClimbThinned,
+    AdaptiveConventionalNominal,
+    AdaptiveBothWaysMicroLift,
+    IndexedOpenFlatStubs,
 }
 
 /// Fault class intentionally injected into a contextual operation for crash/gouge verification.
@@ -88,6 +106,21 @@ pub struct OpContextParams {
     pub vcarve_tip_dia_mm: Option<f64>,
     pub vcarve_stock_thickness_mm: Option<f64>,
     pub vcarve_acute_corners_xy: Vec<DVec2>,
+    pub pass_angle_deg: Option<f64>,
+    pub pocket_depth_mm: Option<f64>,
+    pub stock_to_leave_axial_mm: Option<f64>,
+    pub finish_stepover_mm: Option<f64>,
+    pub seam_overlap_mm: Option<f64>,
+    pub pilot_xy_mm: Option<DVec2>,
+    pub max_stepdown_mm: Option<f64>,
+    pub remainder_stepdown_mm: Option<f64>,
+    pub expected_level_count: Option<usize>,
+    pub retract_z_wcs: Option<f64>,
+    pub clearance_z_wcs: Option<f64>,
+    pub prev_tool_diameter_mm: Option<f64>,
+    pub nominal_cut_feed_mm_min: Option<f64>,
+    pub micro_lift_z_mm: Option<f64>,
+    pub open_edge_overhang_mm: Option<f64>,
 }
 
 /// Declarative simulation plan configured by contextual `Given`/`When` steps and consumed by
@@ -152,6 +185,8 @@ pub enum ModelArchetype {
     BoxCrankshaft,
     EccentricCrankshaft,
     EccentricVoidShaft,
+    UChannelBracket,
+    StubbedRotaryFlatBar,
 }
 
 impl ModelArchetype {
@@ -189,6 +224,8 @@ impl ModelArchetype {
         Self::BoxCrankshaft,
         Self::EccentricCrankshaft,
         Self::EccentricVoidShaft,
+        Self::UChannelBracket,
+        Self::StubbedRotaryFlatBar,
     ];
 
     /// Canonical `kebab-case` Gherkin token for this archetype.
@@ -227,6 +264,8 @@ impl ModelArchetype {
             Self::BoxCrankshaft => "box-crankshaft",
             Self::EccentricCrankshaft => "eccentric-crankshaft",
             Self::EccentricVoidShaft => "eccentric-void-shaft",
+            Self::UChannelBracket => "u-channel-bracket",
+            Self::StubbedRotaryFlatBar => "stubbed-rotary-flat-bar",
         }
     }
 
@@ -266,6 +305,8 @@ impl ModelArchetype {
             "box-crankshaft" => Some(Self::BoxCrankshaft),
             "eccentric-crankshaft" => Some(Self::EccentricCrankshaft),
             "eccentric-void-shaft" => Some(Self::EccentricVoidShaft),
+            "u-channel-bracket" => Some(Self::UChannelBracket),
+            "stubbed-rotary-flat-bar" => Some(Self::StubbedRotaryFlatBar),
             _ => None,
         }
     }
@@ -306,6 +347,8 @@ impl ModelArchetype {
             Self::BoxCrankshaft => "box_crankshaft.stl",
             Self::EccentricCrankshaft => "eccentric_crankshaft.stl",
             Self::EccentricVoidShaft => "eccentric_void_shaft.stl",
+            Self::UChannelBracket => "u_channel_bracket.step",
+            Self::StubbedRotaryFlatBar => "stubbed_rotary_flat_bar.step",
         }
     }
 
@@ -327,7 +370,9 @@ impl ModelArchetype {
             | Self::OverhangFlange
             | Self::FilletedPocketPlate
             | Self::DeepFilletedPocketPlate
-            | Self::RotarySquareBar => ModelFormat::Step,
+            | Self::RotarySquareBar
+            | Self::UChannelBracket
+            | Self::StubbedRotaryFlatBar => ModelFormat::Step,
             Self::CircularDome
             | Self::HollowRing
             | Self::ConcaveWaisted
@@ -403,6 +448,10 @@ pub struct ModelFeatures {
     pub pocket_depth_mm: Option<f64>,
     /// Optional eccentric crankpin Y offset for `EccentricVoidShaft`.
     pub eccentric_pin_y_mm: Option<f64>,
+    /// Optional U-channel bracket dimensions `[outer_half_x, channel_half_x, ly, floor_z, total_z]` in model coordinates.
+    pub u_channel_spec: Option<[f64; 5]>,
+    /// Optional rotary stubbed flat bar dimensions `[part_len_x, part_w_y, part_h_z, stub_len_x, cross_margin_y, top_cut_depth_z]`.
+    pub rotary_stub_bar_spec: Option<[f64; 6]>,
 }
 
 impl ModelFeatures {

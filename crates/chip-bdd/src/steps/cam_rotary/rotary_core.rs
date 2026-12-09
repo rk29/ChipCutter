@@ -10,7 +10,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::common::{
         cached_toolpath, generate_for_project, make_single_setup_project, simulate_project_setup,
-        simulate_setup_for_world,
+        simulate_setup_for_world_with,
     },
     world::BddWorld,
 };
@@ -70,21 +70,32 @@ pub(crate) fn when_run_rotary_stock_simulation_for_setup(
         return crate::steps::simulation::run_rotary_surface_finish_sim(world);
     }
 
-    let engines: &[SimEngineKind] = if world.cam_rotary.sim_both_engines {
-        &[SimEngineKind::Heightmap, SimEngineKind::TriDexel]
-    } else {
-        &[SimEngineKind::Heightmap]
-    };
+    let engines: Vec<SimEngineKind> =
+        if let Some(preferred) = world.cursor.sim_plan.preferred_engine {
+            vec![preferred]
+        } else if world.cam_rotary.sim_both_engines {
+            vec![SimEngineKind::Heightmap, SimEngineKind::TriDexel]
+        } else {
+            vec![SimEngineKind::Heightmap]
+        };
 
     let setup_idx = world.active_setup_idx;
+    let sim_plan = world.cursor.sim_plan.clone();
+    let res = sim_plan
+        .preferred_resolution
+        .unwrap_or(SimResolution::Standard);
     let mut results = Vec::with_capacity(engines.len());
-    for &engine in engines {
-        let sim = simulate_setup_for_world(
+    for engine in engines {
+        let sim = simulate_setup_for_world_with(
             world,
             setup_idx,
-            SimResolution::Standard,
+            res,
             engine,
             SimVerificationConfig::default(),
+            |req| {
+                crate::builders::world_context::apply_sim_plan_to_request(&sim_plan, req);
+                req.engine = engine;
+            },
         )?;
         results.push(sim);
     }

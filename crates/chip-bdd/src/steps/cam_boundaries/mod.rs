@@ -46,6 +46,9 @@ fn then_toolpath_gen_emits_diagnostic_warning(world: &mut BddWorld) -> Result<()
         Some(BoundaryGenWarnKind::OverhangBridge25d) => {
             overhang_clearance::then_overhang_bridge_default_25d_warns(world)
         }
+        Some(BoundaryGenWarnKind::NarrowSlotHelicalFallback) => {
+            crate::steps::cam_2d::then_narrow_slot_helical_fallback_warns(world)
+        }
         None => Err(StepError::MissingState(
             "expected toolpath generation diagnostic warning state".to_string(),
         )),

@@ -21,6 +21,8 @@ pub(crate) mod world;
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
+mod p41_negative_tests;
+#[cfg(test)]
 mod param_negative_tests;
 #[cfg(test)]
 mod param_negative_tests_m4;

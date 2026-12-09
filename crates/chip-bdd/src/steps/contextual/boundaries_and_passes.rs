@@ -593,8 +593,26 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::EccentricAutoTiltFinishing
         | OpPassModifier::RotaryAdvisorAndCycleParity
         | OpPassModifier::PolarVoidAndStubMetrology
-        | OpPassModifier::OverhangingRoofTslotUndercut => {
+        | OpPassModifier::OverhangingRoofTslotUndercut
+        | OpPassModifier::IndexedOpenFlatPreservingStubs => {
             super::passes_rotary::apply_rotary_pass_modifier(world, modifier)
+        }
+        OpPassModifier::OpenChannelContourParallel
+        | OpPassModifier::OpenChannelZigZag
+        | OpPassModifier::OpenChannelAdaptive
+        | OpPassModifier::ZigZagAxisAlignedPocket
+        | OpPassModifier::ZigZagAngledPocket
+        | OpPassModifier::PocketWithWallFinishLeadsAndAllowance
+        | OpPassModifier::PocketWithoutWallFinish
+        | OpPassModifier::EvenStepdownMinimumRetractPocket
+        | OpPassModifier::UnevenStepdownFullClearancePocket
+        | OpPassModifier::AnalyticalPreviousToolRestPocket
+        | OpPassModifier::AdaptiveClimbWithChipThinning
+        | OpPassModifier::AdaptiveConventionalWithoutChipThinning
+        | OpPassModifier::AdaptiveBothWaysWithMicroLift
+        | OpPassModifier::EmptySelectionPocket
+        | OpPassModifier::OversizedStepoverPocket => {
+            super::passes_pocket2d::apply_pocket_strategy_modifier(world, modifier)
         }
         OpPassModifier::AvoidAllSetupFixtures
         | OpPassModifier::MultiOpSketchedKeepouts

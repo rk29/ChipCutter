@@ -3,12 +3,18 @@
 //!
 //! Covers `behavior/cam/rotary_4axis_strategies.feature`.
 
+mod open_pocket_stubs;
 mod rotary_core;
 mod rotary_hardening;
 mod rotary_quality;
 mod state;
 mod verify;
 
+#[cfg(test)]
+pub use open_pocket_stubs::{
+    verify_indexed_open_pocket_cross_and_axial_bounds, verify_rotary_chuck_and_tailstock_guards,
+    verify_rotary_holding_stub_probes,
+};
 pub(crate) use rotary_core::when_run_rotary_stock_simulation_for_setup;
 pub use state::*;
 
@@ -22,6 +28,7 @@ pub fn register(reg: &mut StepRegistry) {
     rotary_core::register(reg);
     rotary_quality::register(reg);
     rotary_hardening::register(reg);
+    open_pocket_stubs::register(reg);
 }
 
 /// Dispatches canonical `When I generate toolpaths for the setup` when a multi-setup or

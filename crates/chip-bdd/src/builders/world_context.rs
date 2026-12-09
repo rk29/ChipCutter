@@ -11,8 +11,8 @@ use chip_cam::{
     AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind,
     FixtureZRef, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryConfig,
     MachiningBoundaryMode, Operation, OperationKind, PocketStrategyKind, RotaryAxisKind,
-    RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, Setup, StockAxis,
-    StockConfig, StrategyParams, ToolContainmentMode, WcsOrientationMode, WcsOriginMode,
+    RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryFixturePreset, RotaryUnwindMode, Setup,
+    StockAxis, StockConfig, StrategyParams, ToolContainmentMode, WcsOrientationMode, WcsOriginMode,
     WorkOffsetSlot,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
@@ -135,6 +135,7 @@ pub enum ContextFixtureSpec {
     WorkholdingClampWithClearance,
     SpoilboardWithAllowedOvercut,
     RotaryChuckKeepout,
+    RotaryChuckAndTailstock,
     BridgeToeClampAcrossRapids,
     TopSideIndexedClamp,
 }
@@ -414,6 +415,14 @@ fn build_stock_and_wcs(
                         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
                     },
                 )
+            } else if archetype == Some(ModelArchetype::UChannelBracket) {
+                let side_allow = world.rng.f64_step("uchan_stock_margin_mm", 4.0, 6.0, 1.0);
+                (
+                    relative_box_stock_with_sheet(side_allow, 0.0, 0.0, part_z),
+                    WcsOriginMode::StockBoxPoint {
+                        anchor: BoxAnchor27::TOP_CENTER,
+                    },
+                )
             } else {
                 let margin_xy = if archetype == Some(ModelArchetype::CircularDome) {
                     world.rng.f64_step("ctx_dome_box_margin_mm", 7.0, 9.0, 1.0)
@@ -610,6 +619,31 @@ fn build_rotary_stock_and_wcs(
                             y: AxisAnchor::Center,
                             z: AxisAnchor::Center,
                         },
+                    },
+                )
+            } else if archetype == Some(ModelArchetype::StubbedRotaryFlatBar) {
+                let [
+                    part_len_x,
+                    part_w_y,
+                    _part_h_z,
+                    stub_len_x,
+                    cross_margin_y,
+                    _top_cut_z,
+                ] = features
+                    .and_then(|f| f.rotary_stub_bar_spec)
+                    .unwrap_or([48.0, 20.0, 22.0, 20.0, 6.0, 4.0]);
+                let stock_len_x = part_len_x + 2.0 * stub_len_x;
+                let stock_w_y = part_w_y + 2.0 * cross_margin_y;
+                (
+                    StockConfig::FixedBox {
+                        width_x: ParamLength::from_mm(stock_len_x),
+                        depth_y: ParamLength::from_mm(stock_w_y),
+                        height_z: ParamLength::from_mm(stock_w_y),
+                        xy_align: FixedBoxXyAlign::CenterXy,
+                        z_align: FixedBoxZAlign::CenterZ,
+                    },
+                    WcsOriginMode::StockBoxPoint {
+                        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
                     },
                 )
             } else {
@@ -1146,6 +1180,22 @@ pub fn add_fixture_to_active_setup(
             });
             clamp
         }
+        ContextFixtureSpec::RotaryChuckAndTailstock => {
+            let mut rot_fix = FixtureBody::default_rotary_module(
+                "ctx_rotary_chuck_tailstock",
+                "Rotary Chuck and Tailstock",
+                RotaryFixturePreset::CarveraAir4thAxis,
+            );
+            if let FixtureKind::RotaryModule(ref mut rot) = rot_fix.kind {
+                rot.axis = RotaryAxisKind::XAxis;
+                rot.chuck_end_positive = false;
+                rot.include_tailstock = true;
+                rot.stock_grip_depth = ParamLength::from_mm(8.0);
+                rot.chuck_axial_offset = ParamLength::from_mm(0.0);
+                rot.tailstock_axial_offset = ParamLength::from_mm(0.0);
+            }
+            rot_fix
+        }
         ContextFixtureSpec::SpoilboardWithAllowedOvercut
         | ContextFixtureSpec::RotaryChuckKeepout
         | ContextFixtureSpec::BridgeToeClampAcrossRapids
@@ -1175,6 +1225,7 @@ pub fn add_fixture_to_active_setup(
         }
         ContextFixtureSpec::SpoilboardWithAllowedOvercut
         | ContextFixtureSpec::RotaryChuckKeepout
+        | ContextFixtureSpec::RotaryChuckAndTailstock
         | ContextFixtureSpec::BridgeToeClampAcrossRapids
         | ContextFixtureSpec::TopSideIndexedClamp => {}
     }

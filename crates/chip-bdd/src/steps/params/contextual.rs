@@ -26,6 +26,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<BoundaryMode>();
     reg.register_param::<BoundaryModifier>();
     reg.register_param::<OpPassModifier>();
+    reg.register_param::<CavityEntryMode>();
     reg.register_param::<FixturePreset>();
     reg.register_param::<KeepoutPreset>();
     reg.register_param::<MachineClass>();
@@ -69,6 +70,8 @@ impl StepParam for ModelArchetype {
         "box-crankshaft",
         "eccentric-crankshaft",
         "eccentric-void-shaft",
+        "u-channel-bracket",
+        "stubbed-rotary-flat-bar",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -635,6 +638,22 @@ pub enum OpPassModifier {
     GeneratedRotaryPostSpiral,
     InternalAndExternalThreadPost,
     EmptySetupAndUnsafePostPair,
+    OpenChannelContourParallel,
+    OpenChannelZigZag,
+    OpenChannelAdaptive,
+    ZigZagAxisAlignedPocket,
+    ZigZagAngledPocket,
+    PocketWithWallFinishLeadsAndAllowance,
+    PocketWithoutWallFinish,
+    EvenStepdownMinimumRetractPocket,
+    UnevenStepdownFullClearancePocket,
+    AnalyticalPreviousToolRestPocket,
+    AdaptiveClimbWithChipThinning,
+    AdaptiveConventionalWithoutChipThinning,
+    AdaptiveBothWaysWithMicroLift,
+    EmptySelectionPocket,
+    OversizedStepoverPocket,
+    IndexedOpenFlatPreservingStubs,
 }
 
 impl StepParam for OpPassModifier {
@@ -712,6 +731,22 @@ impl StepParam for OpPassModifier {
         "generated-rotary-post-spiral",
         "internal-and-external-thread-post",
         "empty-setup-and-unsafe-post-pair",
+        "open-channel-contour-parallel",
+        "open-channel-zig-zag",
+        "open-channel-adaptive",
+        "zig-zag-axis-aligned-pocket",
+        "zig-zag-angled-pocket",
+        "pocket-with-wall-finish-leads-and-allowance",
+        "pocket-without-wall-finish",
+        "even-stepdown-minimum-retract-pocket",
+        "uneven-stepdown-full-clearance-pocket",
+        "analytical-previous-tool-rest-pocket",
+        "adaptive-climb-with-chip-thinning",
+        "adaptive-conventional-without-chip-thinning",
+        "adaptive-both-ways-with-micro-lift",
+        "empty-selection-pocket",
+        "oversized-stepover-pocket",
+        "indexed-open-flat-preserving-stubs",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -790,6 +825,59 @@ impl StepParam for OpPassModifier {
             "generated-rotary-post-spiral" => Some(Self::GeneratedRotaryPostSpiral),
             "internal-and-external-thread-post" => Some(Self::InternalAndExternalThreadPost),
             "empty-setup-and-unsafe-post-pair" => Some(Self::EmptySetupAndUnsafePostPair),
+            "open-channel-contour-parallel" => Some(Self::OpenChannelContourParallel),
+            "open-channel-zig-zag" => Some(Self::OpenChannelZigZag),
+            "open-channel-adaptive" => Some(Self::OpenChannelAdaptive),
+            "zig-zag-axis-aligned-pocket" => Some(Self::ZigZagAxisAlignedPocket),
+            "zig-zag-angled-pocket" => Some(Self::ZigZagAngledPocket),
+            "pocket-with-wall-finish-leads-and-allowance" => {
+                Some(Self::PocketWithWallFinishLeadsAndAllowance)
+            }
+            "pocket-without-wall-finish" => Some(Self::PocketWithoutWallFinish),
+            "even-stepdown-minimum-retract-pocket" => Some(Self::EvenStepdownMinimumRetractPocket),
+            "uneven-stepdown-full-clearance-pocket" => {
+                Some(Self::UnevenStepdownFullClearancePocket)
+            }
+            "analytical-previous-tool-rest-pocket" => Some(Self::AnalyticalPreviousToolRestPocket),
+            "adaptive-climb-with-chip-thinning" => Some(Self::AdaptiveClimbWithChipThinning),
+            "adaptive-conventional-without-chip-thinning" => {
+                Some(Self::AdaptiveConventionalWithoutChipThinning)
+            }
+            "adaptive-both-ways-with-micro-lift" => Some(Self::AdaptiveBothWaysWithMicroLift),
+            "empty-selection-pocket" => Some(Self::EmptySelectionPocket),
+            "oversized-stepover-pocket" => Some(Self::OversizedStepoverPocket),
+            "indexed-open-flat-preserving-stubs" => Some(Self::IndexedOpenFlatPreservingStubs),
+            _ => None,
+        }
+    }
+}
+
+// ── CavityEntryMode ──────────────────────────────────────────────────────────────────────────────
+
+/// Closed-cavity Z entry mode selected by contextual 2D pocket operation steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CavityEntryMode {
+    LinearRamp,
+    DirectPlunge,
+    PreDrilled,
+    NarrowSlotHelicalFallback,
+}
+
+impl StepParam for CavityEntryMode {
+    const TYPE_NAME: &'static str = "CavityEntryMode";
+    const VARIANTS: &'static [&'static str] = &[
+        "linear-ramp",
+        "direct-plunge",
+        "pre-drilled",
+        "narrow-slot-helical-fallback",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "linear-ramp" => Some(Self::LinearRamp),
+            "direct-plunge" => Some(Self::DirectPlunge),
+            "pre-drilled" => Some(Self::PreDrilled),
+            "narrow-slot-helical-fallback" => Some(Self::NarrowSlotHelicalFallback),
             _ => None,
         }
     }
@@ -804,6 +892,7 @@ pub enum FixturePreset {
     WorkholdingClampWithClearance,
     SpoilboardWithAllowedOvercut,
     RotaryChuckKeepout,
+    RotaryChuckAndTailstock,
     BridgeToeClampAcrossRapids,
     TopSideIndexedClamp,
 }
@@ -820,6 +909,7 @@ impl FixturePreset {
             }
             Self::SpoilboardWithAllowedOvercut => ContextFixtureSpec::SpoilboardWithAllowedOvercut,
             Self::RotaryChuckKeepout => ContextFixtureSpec::RotaryChuckKeepout,
+            Self::RotaryChuckAndTailstock => ContextFixtureSpec::RotaryChuckAndTailstock,
             Self::BridgeToeClampAcrossRapids => ContextFixtureSpec::BridgeToeClampAcrossRapids,
             Self::TopSideIndexedClamp => ContextFixtureSpec::TopSideIndexedClamp,
         }
@@ -833,6 +923,7 @@ impl StepParam for FixturePreset {
         "workholding-clamp-with-clearance",
         "spoilboard-with-allowed-overcut",
         "rotary-chuck-keepout",
+        "rotary-chuck-and-tailstock",
         "bridge-toe-clamp-across-rapids",
         "top-side-indexed-clamp",
     ];
@@ -843,6 +934,7 @@ impl StepParam for FixturePreset {
             "workholding-clamp-with-clearance" => Some(Self::WorkholdingClampWithClearance),
             "spoilboard-with-allowed-overcut" => Some(Self::SpoilboardWithAllowedOvercut),
             "rotary-chuck-keepout" => Some(Self::RotaryChuckKeepout),
+            "rotary-chuck-and-tailstock" => Some(Self::RotaryChuckAndTailstock),
             "bridge-toe-clamp-across-rapids" => Some(Self::BridgeToeClampAcrossRapids),
             "top-side-indexed-clamp" => Some(Self::TopSideIndexedClamp),
             _ => None,

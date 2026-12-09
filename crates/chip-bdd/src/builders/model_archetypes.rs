@@ -80,6 +80,8 @@ pub fn build_model_archetype(
         ModelArchetype::BoxCrankshaft => build_box_crankshaft(),
         ModelArchetype::EccentricCrankshaft => build_eccentric_crankshaft(),
         ModelArchetype::EccentricVoidShaft => build_eccentric_void_shaft(rng),
+        ModelArchetype::UChannelBracket => build_u_channel_bracket(rng),
+        ModelArchetype::StubbedRotaryFlatBar => build_stubbed_rotary_flat_bar(rng),
     }
 }
 
@@ -1371,6 +1373,96 @@ fn build_eccentric_void_shaft(rng: &mut GenCtx) -> Result<GeneratedArchetype, St
         doc.aabb_mm.max,
     );
     features.eccentric_pin_y_mm = Some(pin_y);
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_u_channel_bracket(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let outer_half_x = rng.f64_step("uchan_outer_half_x_mm", 24.0, 30.0, 2.0);
+    let wall_t = rng.f64_step("uchan_wall_t_mm", 6.0, 8.0, 1.0);
+    let channel_half_x = (outer_half_x - wall_t).max(14.0);
+    let ly = rng.f64_step("uchan_len_y_mm", 34.0, 44.0, 2.0);
+    let floor_z = rng.f64_step("uchan_floor_z_mm", 5.0, 7.0, 1.0);
+    let wall_h = rng.f64_step("uchan_wall_h_mm", 6.0, 8.0, 1.0);
+    let total_z = floor_z + wall_h;
+
+    let profile = [
+        (-outer_half_x, 0.0),
+        (outer_half_x, 0.0),
+        (outer_half_x, total_z),
+        (channel_half_x, total_z),
+        (channel_half_x, floor_z),
+        (-channel_half_x, floor_z),
+        (-channel_half_x, total_z),
+        (-outer_half_x, total_z),
+    ];
+    let file_name = ModelArchetype::UChannelBracket.default_file_name();
+    let step = build_extruded_xz_profile_step(&profile, ly, file_name)?;
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load u-channel bracket STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::UChannelBracket),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.pocket_floor_z_mm = Some(floor_z);
+    features.base_height_mm = Some(floor_z);
+    features.pocket_depth_mm = Some(wall_h);
+    features.u_channel_spec = Some([outer_half_x, channel_half_x, ly, floor_z, total_z]);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
+}
+
+fn build_stubbed_rotary_flat_bar(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let part_len_x = rng.f64_step("stub_part_len_mm", 44.0, 52.0, 2.0);
+    let part_w_y = rng.f64_step("stub_part_w_mm", 18.0, 22.0, 2.0);
+    let stub_len_x = rng.f64_step("stub_end_len_mm", 18.0, 22.0, 2.0);
+    let cross_margin_y = rng.f64_step("stub_cross_margin_mm", 5.0, 7.0, 1.0);
+    let top_cut_depth_z = rng.f64_step("stub_cut_depth_mm", 3.0, 5.0, 1.0);
+    let stock_w_y = part_w_y + 2.0 * cross_margin_y;
+    let part_h_z = (stock_w_y - 2.0 * top_cut_depth_z).max(12.0);
+
+    let file_name = ModelArchetype::StubbedRotaryFlatBar.default_file_name();
+    let step_text = build_parametric_plate_step(
+        file_name,
+        [part_len_x, part_w_y, part_h_z],
+        -0.5 * part_h_z,
+        &[],
+        &[],
+        false,
+    )?;
+    let bytes = step_text.into_bytes();
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, &bytes, DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load stubbed rotary flat bar STEP: {e}")))?;
+
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::StubbedRotaryFlatBar),
+        file_name,
+        ModelFormat::Step,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.rotary_stub_bar_spec = Some([
+        part_len_x,
+        part_w_y,
+        part_h_z,
+        stub_len_x,
+        cross_margin_y,
+        top_cut_depth_z,
+    ]);
+
     Ok(GeneratedArchetype {
         doc,
         bytes,

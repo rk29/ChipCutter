@@ -160,17 +160,6 @@ where
     Ok(sim)
 }
 
-/// Runs [`crate::driver::BddDriver::simulate_setup`] against `world` with default optional flags.
-pub fn simulate_setup_for_world(
-    world: &mut BddWorld,
-    setup_idx: usize,
-    resolution: SimResolution,
-    engine: SimEngineKind,
-    verify_config: SimVerificationConfig,
-) -> Result<DriverSimResult, StepError> {
-    simulate_setup_for_world_with(world, setup_idx, resolution, engine, verify_config, |_| {})
-}
-
 /// Returns the [`MotionRole`] of a toolpath segment, or `None` for rapid moves.
 #[must_use]
 pub fn seg_role(seg: &ToolpathSegment3D) -> Option<MotionRole> {

@@ -23,6 +23,7 @@ pub enum BoundaryGenWarnKind {
     EmptySelectedRegions,
     CollapsedModelBoundingBox,
     OverhangBridge25d,
+    NarrowSlotHelicalFallback,
 }
 
 /// Scenario state carried on [`crate::world::BddWorld`] for overhang, undercut, and thread-mill

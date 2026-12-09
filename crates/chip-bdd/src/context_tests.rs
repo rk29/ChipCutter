@@ -469,6 +469,13 @@ fn model_archetypes_produce_deterministic_valid_geometry_and_model_features() {
                 ModelArchetype::EccentricVoidShaft => {
                     assert!(f.eccentric_pin_y_mm.is_some());
                 }
+                ModelArchetype::UChannelBracket => {
+                    assert!(f.u_channel_spec.is_some());
+                    assert!(f.pocket_floor_z_mm.is_some());
+                }
+                ModelArchetype::StubbedRotaryFlatBar => {
+                    assert!(f.rotary_stub_bar_spec.is_some());
+                }
                 ModelArchetype::MachinedPlate
                 | ModelArchetype::PrismaticBlock
                 | ModelArchetype::CurvedDome

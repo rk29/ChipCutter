@@ -4,7 +4,6 @@ Feature: Indexed 3+1 Rotary Open-Pocket Holding Stub Preservation
   I want indexed 3+1 open 2D pockets on rectangular bar stock to break cleanly past cross-axis bar corners while preserving axial holding stubs and respecting chuck and tailstock keep-out guards
   So that multi-face rotary bar stock parts remain safely supported on both ends without chuck or tailstock collisions
 
-  @ignore
   Scenario: Indexed 3+1 open 2D pocket on rectangular bar stock clears cross-axis bar corners while preserving both axial holding stubs and respecting chuck and tailstock guards
     Given a stubbed-rotary-flat-bar 3D model
     And a indexed-3-plus-1 setup with rectangular-box-rotary stock

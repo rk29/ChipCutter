@@ -2,16 +2,16 @@
 //! box-stock / eccentric machining, and volumetric T-slot overhanging-roof verification
 //! (`cam_rotary`, `cam_3d/rotary`, `simulation`).
 
-use chip_cad::{MeshImportOptions, encode_binary_stl, load_mesh_cad_document};
+use chip_cad::{MeshImportOptions, SurfaceKind, encode_binary_stl, load_mesh_cad_document};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem,
     HeightReference, HeightSpec, MachiningBoundaryMode, MotionRole, Operation, OperationKind,
-    OperationRotaryMode, RestMachiningMode, Rotary4AxisPattern, Rotary4AxisSimParams,
-    RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, RotaryAxisKind, RotaryCutDirection,
-    RotaryDriveMode, RotaryPatternMode, RotaryTiltMode, Setup, SlotUndercutMode,
-    SlotUndercutParams, SlotUndercutPreset, StockAxis, StockConfig, StrategyParams,
-    ToolContainmentMode, ToolpathBuilder, UndercutEntryMode, WcsOrientationMode, WcsOriginMode,
-    WorkOffsetSlot, rotary_chuck_guard_u,
+    OperationRotaryMode, PocketBoundaryMode, PocketStrategyKind, RestMachiningMode,
+    Rotary4AxisPattern, Rotary4AxisSimParams, RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode,
+    RotaryAxisKind, RotaryCutDirection, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode, Setup,
+    SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StockAxis, StockConfig,
+    StrategyParams, ToolContainmentMode, ToolpathBuilder, UndercutEntryMode, WcsOrientationMode,
+    WcsOriginMode, WorkOffsetSlot, rotary_chuck_guard_u,
 };
 use chip_fixtures::sample_rotary_shaft_stl_bytes;
 use chip_machines::builtin_carvera_air_machine;
@@ -78,6 +78,9 @@ pub(super) fn apply_rotary_pass_modifier(
         OpPassModifier::PolarVoidAndStubMetrology => apply_polar_void_and_stub_metrology(world),
         OpPassModifier::OverhangingRoofTslotUndercut => {
             apply_overhanging_roof_tslot_undercut(world)
+        }
+        OpPassModifier::IndexedOpenFlatPreservingStubs => {
+            apply_indexed_open_flat_preserving_stubs(world)
         }
         other => Err(StepError::InvalidParameter(format!(
             "unsupported rotary pass modifier `{other:?}`"
@@ -1650,5 +1653,112 @@ fn apply_overhanging_roof_tslot_undercut(world: &mut BddWorld) -> Result<(), Ste
         (DVec3::new(-8.0, wing_y, -100.0), DVec3::Z),
         (DVec3::new(8.0, -wing_y, -100.0), DVec3::Z),
     ];
+    Ok(())
+}
+
+fn apply_indexed_open_flat_preserving_stubs(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let [
+        part_len_x,
+        part_w_y,
+        part_h_z,
+        stub_len_x,
+        cross_margin_y,
+        _top_cut_depth_z,
+    ] = features
+        .rotary_stub_bar_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.rotary_stub_bar_spec".to_string()))?;
+
+    let top_z_model = 0.5 * part_h_z;
+    let top_binding = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let top_face = doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { origin_mm, normal }
+                    if normal.z > 0.99 && (origin_mm.z - top_z_model).abs() < 0.05
+                )
+            })
+            .ok_or_else(|| {
+                StepError::Execution(format!(
+                    "missing top planar flat face at Z={top_z_model:.2}"
+                ))
+            })?;
+        doc.bind_face(top_face.id)
+            .ok_or_else(|| StepError::Execution("bind stubbed rotary bar top face".to_string()))?
+    };
+
+    let open_overhang = world.rng.f64_step("stub_open_overhang_mm", 0.6, 1.2, 0.2);
+    let tool_d = world
+        .cursor
+        .op_params((setup_idx, op_idx))
+        .and_then(|p| p.tool_radius_mm)
+        .map_or(6.0, |r| 2.0 * r);
+    let tool_r = 0.5 * tool_d;
+
+    {
+        let setup = active_setup_mut(world)?;
+        setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+        setup.rotary.chuck_end_positive = false;
+        setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
+    }
+
+    let op = active_op_mut(world)?;
+    op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 0.0 };
+    op.selections = vec![GeometrySelectionItem::PlanarFace {
+        binding: top_binding,
+    }];
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.passes.multiple_depths = false;
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+        p.boundary_mode = PocketBoundaryMode::SelectedPockets;
+        p.treat_outer_boundary_as_open = false;
+        p.strategy = PocketStrategyKind::ContourParallel;
+        p.stepover = ParamLength::from_mm(tool_d * 0.45);
+        p.open_edge_overhang = ParamLength::from_mm(open_overhang);
+        p.finish_wall_pass = true;
+        p.finish_wall_stepover = ParamLength::from_mm(0.25);
+    }
+
+    let stock_half_x = 0.5 * part_len_x + stub_len_x;
+    let stock_half_y = 0.5 * part_w_y + cross_margin_y;
+    let stub_probe_x = 0.5 * part_len_x + 0.65 * stub_len_x;
+    let z_origin = -(stock_half_y + 5.0);
+
+    world.cursor.sim_plan.preferred_engine = Some(chip_sim::SimEngineKind::TriDexel);
+    world.cursor.sim_plan.preferred_resolution = Some(chip_sim::SimResolution::Standard);
+    world.cursor.sim_plan.probe_rays = vec![
+        // 0: -X (chuck-side) axial holding stub — must retain full bar height
+        (DVec3::new(-stub_probe_x, 0.0, z_origin), DVec3::Z),
+        // 1: +X (tailstock-side) axial holding stub — must retain full bar height
+        (DVec3::new(stub_probe_x, 0.0, z_origin), DVec3::Z),
+        // 2: central machined flat — must be cleared down to top_z_model
+        (DVec3::new(0.0, 0.0, z_origin), DVec3::Z),
+        // 3..5: cross-axis bar corners (±Y) — must be cleared down to top_z_model
+        (DVec3::new(0.0, -(stock_half_y - 1.0), z_origin), DVec3::Z),
+        (DVec3::new(0.0, stock_half_y - 1.0, z_origin), DVec3::Z),
+    ];
+
+    world.cursor.tag_op(
+        crate::context::OpTag::IndexedOpenFlatStubs,
+        setup_idx,
+        op_idx,
+    );
+    let params = world.cursor.op_params_mut((setup_idx, op_idx));
+    params.tool_radius_mm = Some(tool_r);
+    params.region_size_xy_mm = Some(DVec2::new(part_len_x, part_w_y));
+    params.stock_half_xy_mm = Some(DVec2::new(stock_half_x, stock_half_y));
+    params.open_edge_overhang_mm = Some(open_overhang);
     Ok(())
 }

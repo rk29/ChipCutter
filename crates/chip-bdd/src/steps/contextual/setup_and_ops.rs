@@ -27,7 +27,8 @@ use crate::{
     context::{ModelArchetype, OpTag, SetupTag},
     registry::{StepError, StepRegistry},
     steps::params::{
-        BoundaryMode, BoundaryModifier, CamOpKind, CutterClass, SetupKind, StockPreset,
+        BoundaryMode, BoundaryModifier, CamOpKind, CavityEntryMode, CutterClass, SetupKind,
+        StockPreset,
     },
     template::StepArgs,
     world::BddWorld,
@@ -47,6 +48,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given_template(
         "a {op:CamOpKind} operation with {modifier:BoundaryModifier} {mode:BoundaryMode} boundary",
         given_cam_operation_with_boundary,
+    );
+    reg.given_template(
+        "a {op:CamOpKind} operation with {entry:CavityEntryMode} cavity entry",
+        given_cam_operation_with_cavity_entry,
     );
 }
 
@@ -104,6 +109,16 @@ fn given_cam_operation_with_boundary(
     let mode: BoundaryMode = args.param("mode")?;
     append_configured_operation(world, op, None)?;
     apply_boundary_modifier(world, mode, Some(modifier))
+}
+
+fn given_cam_operation_with_cavity_entry(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let op: CamOpKind = args.param("op")?;
+    let entry: CavityEntryMode = args.param("entry")?;
+    append_configured_operation(world, op, None)?;
+    super::passes_pocket2d::apply_cavity_entry_mode(world, entry)
 }
 
 fn append_configured_operation(

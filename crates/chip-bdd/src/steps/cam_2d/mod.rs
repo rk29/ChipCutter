@@ -5,6 +5,7 @@
 mod chamfer_and_vcarve;
 mod drilling_and_thread;
 mod facing_and_pocket;
+mod pocket_strategies;
 mod state;
 mod tools_and_fusion;
 
@@ -41,6 +42,18 @@ pub(crate) use facing_and_pocket::{
 pub use facing_and_pocket::{
     verify_enclosed_pocket_helical_entry, verify_facing_bounds_and_z,
     verify_rectangular_tab_vertical_retracts, verify_rest_cuts_restricted_to_corners,
+};
+#[cfg(test)]
+pub use pocket_strategies::{
+    WallFinishExpectation, verify_adaptive_options_trio, verify_direct_plunge_entry,
+    verify_even_stepdown_minimum_retract, verify_invalid_pocket_ops_errors,
+    verify_linear_ramp_entry, verify_open_channel_free_air_and_breakout,
+    verify_pre_drilled_pilot_entry, verify_rough_only_pocket_omits_finish,
+    verify_u_channel_simulated_stock_probes, verify_uneven_stepdown_full_clearance,
+    verify_wall_finish_leads_overlap_and_allowance, verify_zigzag_angle_and_perimeter,
+};
+pub(crate) use pocket_strategies::{
+    then_invalid_pocket_ops_fail, then_narrow_slot_helical_fallback_warns,
 };
 pub use state::Cam2dState;
 pub(crate) use tools_and_fusion::{
@@ -82,6 +95,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     tools_and_fusion::register(reg);
     facing_and_pocket::register(reg);
+    pocket_strategies::register(reg);
     drilling_and_thread::register(reg);
     chamfer_and_vcarve::register(reg);
 }
