@@ -4,7 +4,7 @@ use chip_geom2d::{
     OffsetRegionNode, PocketRegion2D, build_offset_region_tree, clip_scanline_to_region,
     find_helical_entry_pole,
 };
-use chip_math::{ArcPolyline2D, DVec2, DVec3};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3};
 
 use crate::{
     avoid_regions::clip_polyline_outside_avoid,
@@ -15,6 +15,9 @@ use crate::{
     rest2d::{
         ContourRestClipQuery, PocketRestQuery, RegionSet2D, clip_contour_path_to_rest,
         compute_rest_pocket_work_items,
+    },
+    rotary::{
+        ResolvedRotaryConfig, RotaryAxisKind, rotary_chuck_guard_u, rotary_tailstock_guard_u,
     },
     selection::ExtractedFeature25D,
     strategies::{
@@ -371,7 +374,8 @@ pub fn generate_pocket2d(
     } else {
         0.0
     };
-    let is_adaptive = matches!(params.strategy, PocketStrategyKind::Adaptive(_));
+    let d_finish = (tool_r + radial_leave).max(0.01);
+    let d_rough = d_finish + finish_allowance;
 
     // `(clearing_region, raw_floor_outer_ccw, has_open_air_edges, skip_outer_finish_pass)`
     let mut raw_pockets: Vec<(PocketRegion2D, ArcPolyline2D, bool, bool)> = Vec::new();
@@ -417,35 +421,74 @@ pub fn generate_pocket2d(
                             }
                         } else {
                             let has_open = open_outer_segments.iter().any(|&b| b);
-                            let open_shift = if has_open {
-                                let stock_aabb = ctx.setup.stock.aabb_wcs();
-                                let feat_aabb = outer_boundary_wcs.exact_aabb();
-                                let extra_stock_margin =
-                                    if is_adaptive && stock_aabb.is_valid() && feat_aabb.is_valid()
-                                    {
-                                        (stock_aabb.max.x - feat_aabb.max.x)
-                                            .max(feat_aabb.min.x - stock_aabb.min.x)
-                                            .max(stock_aabb.max.y - feat_aabb.max.y)
-                                            .max(feat_aabb.min.y - stock_aabb.min.y)
-                                            .clamp(0.0, 25.0)
-                                    } else {
-                                        0.0
-                                    };
-                                let base_r = if is_adaptive {
-                                    2.0 * tool_r + extra_stock_margin
-                                } else {
-                                    tool_r
-                                };
-                                base_r + radial_leave + params.open_edge_overhang.value_mm.max(0.2)
+                            let base_open_shift = 2.0 * tool_r
+                                + radial_leave
+                                + finish_allowance
+                                + params.open_edge_overhang.value_mm.max(0.2);
+                            let open_stock_margin = if has_open {
+                                open_edges_stock_margin_mm(
+                                    outer_boundary_wcs,
+                                    open_outer_segments,
+                                    ctx.setup.stock.aabb_wcs(),
+                                )
                             } else {
                                 0.0
                             };
-                            let region = PocketRegion2D::from_face_with_open_extensions(
+                            let open_shift = if has_open {
+                                base_open_shift + open_stock_margin
+                            } else {
+                                0.0
+                            };
+                            let mut region = PocketRegion2D::from_face_with_open_extensions(
                                 outer_boundary_wcs,
                                 open_outer_segments,
                                 raised_islands_wcs,
                                 open_shift,
                             );
+                            // When different open edges have asymmetric distances to the stock
+                            // exterior (e.g. a plateau opening onto a wide lower step on +X while
+                            // sitting only 2 mm from stock on -X/-Y/+Y), cap the outward open-air
+                            // expansion to `stock + base_open_shift` so we never waste air-cutting
+                            // passes tens of millimeters beyond the physical stock boundary.
+                            if has_open && open_stock_margin > 1e-4 {
+                                let expanded_stock =
+                                    ctx.setup.stock.footprint_2d_wcs_offset(base_open_shift);
+                                if !expanded_stock.is_empty() {
+                                    let stock_aabb = ctx.setup.stock.aabb_wcs();
+                                    let feat_aabb = outer_ccw.exact_aabb();
+                                    let floor_within_stock = stock_aabb.is_valid()
+                                        && feat_aabb.is_valid()
+                                        && feat_aabb.min.x >= stock_aabb.min.x - 1e-3
+                                        && feat_aabb.max.x <= stock_aabb.max.x + 1e-3
+                                        && feat_aabb.min.y >= stock_aabb.min.y - 1e-3
+                                        && feat_aabb.max.y <= stock_aabb.max.y + 1e-3;
+                                    let mut clipped = RegionSet2D::from_single(region.clone())
+                                        .intersect(&expanded_stock);
+                                    if !floor_within_stock {
+                                        let raw_floor_reg = PocketRegion2D::new(
+                                            outer_ccw.clone(),
+                                            raised_islands_wcs.clone(),
+                                        );
+                                        clipped =
+                                            clipped.union(&RegionSet2D::from_single(raw_floor_reg));
+                                    }
+                                    if let Some(best) =
+                                        clipped.regions.into_iter().max_by(|a, b| {
+                                            a.net_area_mm2().total_cmp(&b.net_area_mm2())
+                                        })
+                                    {
+                                        region = best;
+                                    }
+                                }
+                            }
+                            if has_open {
+                                region = clip_pocket_region_to_rotary_guards(
+                                    region,
+                                    ctx.setup.rotary,
+                                    tool_d,
+                                    d_finish,
+                                );
+                            }
                             raw_pockets.push((region, outer_ccw, has_open, false));
                         }
                     }
@@ -536,9 +579,6 @@ pub fn generate_pocket2d(
         })),
         PocketStrategyKind::Adaptive(_) => None,
     };
-
-    let d_finish = (tool_r + radial_leave).max(0.01);
-    let d_rough = d_finish + finish_allowance;
 
     let mut any_valid_region = false;
     let retract_z = ctx.safe_retract_z();
@@ -940,6 +980,149 @@ pub fn generate_pocket2d(
     }
 
     Ok(())
+}
+
+/// Clamps open-edge pocket expansions against any active 4th-axis rotary chuck or tailstock
+/// axial keep-out plane so outward stock overhang never drives a cutter into the chuck jaws.
+fn clip_pocket_region_to_rotary_guards(
+    region: PocketRegion2D,
+    rotary: Option<ResolvedRotaryConfig>,
+    tool_d: f64,
+    d_finish: f64,
+) -> PocketRegion2D {
+    let Some(rot) = rotary else {
+        return region;
+    };
+    if rot.axis == RotaryAxisKind::ZAxis || (rot.chuck_u_max - rot.chuck_u_min).abs() <= 1e-6 {
+        return region;
+    }
+    let reg_aabb = region.exact_aabb();
+    if !reg_aabb.is_valid() {
+        return region;
+    }
+    let chuck_u = rotary_chuck_guard_u(&rot, tool_d);
+    let tail_u = rotary_tailstock_guard_u(&rot, tool_d);
+    let pad = (d_finish - 0.01).max(0.0);
+    let (safe_u_min, safe_u_max) = if rot.chuck_end_positive {
+        (
+            tail_u.map_or(f64::NEG_INFINITY, |tu| tu - pad),
+            chuck_u + pad,
+        )
+    } else {
+        (chuck_u - pad, tail_u.map_or(f64::INFINITY, |tu| tu + pad))
+    };
+
+    let (x0, x1, y0, y1, needs_clip) = match rot.axis {
+        RotaryAxisKind::XAxis => {
+            let needs = reg_aabb.min.x < safe_u_min - 1e-6 || reg_aabb.max.x > safe_u_max + 1e-6;
+            (
+                reg_aabb.min.x.max(safe_u_min),
+                reg_aabb.max.x.min(safe_u_max),
+                reg_aabb.min.y - 1.0,
+                reg_aabb.max.y + 1.0,
+                needs,
+            )
+        }
+        RotaryAxisKind::YAxis => {
+            let needs = reg_aabb.min.y < safe_u_min - 1e-6 || reg_aabb.max.y > safe_u_max + 1e-6;
+            (
+                reg_aabb.min.x - 1.0,
+                reg_aabb.max.x + 1.0,
+                reg_aabb.min.y.max(safe_u_min),
+                reg_aabb.max.y.min(safe_u_max),
+                needs,
+            )
+        }
+        RotaryAxisKind::ZAxis => return region,
+    };
+    if !needs_clip || x1 <= x0 + 1e-4 || y1 <= y0 + 1e-4 {
+        return region;
+    }
+
+    let p0 = DVec2::new(x0, y0);
+    let p1 = DVec2::new(x1, y0);
+    let p2 = DVec2::new(x1, y1);
+    let p3 = DVec2::new(x0, y1);
+    let safe_rect = PocketRegion2D::new(
+        ArcPolyline2D {
+            segments: vec![
+                ArcSegment2D::Line { start: p0, end: p1 },
+                ArcSegment2D::Line { start: p1, end: p2 },
+                ArcSegment2D::Line { start: p2, end: p3 },
+                ArcSegment2D::Line { start: p3, end: p0 },
+            ],
+            closed: true,
+        },
+        Vec::new(),
+    );
+    let clipped =
+        RegionSet2D::from_single(region.clone()).intersect(&RegionSet2D::from_single(safe_rect));
+    clipped
+        .regions
+        .into_iter()
+        .max_by(|a, b| a.net_area_mm2().total_cmp(&b.net_area_mm2()))
+        .unwrap_or(region)
+}
+
+/// Computes the maximum outward distance (`[0.0, 25.0] mm`) from open outer segments of a planar
+/// pocket boundary to the exterior of `stock_aabb` along each open segment's outward 2D normal.
+fn open_edges_stock_margin_mm(
+    outer_boundary_wcs: &ArcPolyline2D,
+    open_outer_segments: &[bool],
+    stock_aabb: chip_math::Aabb3,
+) -> f64 {
+    if !stock_aabb.is_valid()
+        || outer_boundary_wcs.segments.is_empty()
+        || open_outer_segments.len() != outer_boundary_wcs.segments.len()
+    {
+        return 0.0;
+    }
+
+    let (outer_ccw, flags_ccw): (ArcPolyline2D, Vec<bool>) =
+        if outer_boundary_wcs.signed_area() >= 0.0 {
+            (outer_boundary_wcs.clone(), open_outer_segments.to_vec())
+        } else {
+            let mut rev = open_outer_segments.to_vec();
+            rev.reverse();
+            (outer_boundary_wcs.reverse(), rev)
+        };
+
+    let mut max_margin = 0.0_f64;
+    for (seg, &is_open) in outer_ccw.segments.iter().zip(flags_ccw.iter()) {
+        if !is_open {
+            continue;
+        }
+        for t in [0.0_f64, 0.5, 1.0] {
+            let Some((p, tangent)) = seg.eval_at(t) else {
+                continue;
+            };
+            // Outward unit normal of a CCW outer loop points to the RIGHT of travel: `(ty, -tx)`.
+            let n = DVec2::new(tangent.y, -tangent.x).normalize_or_zero();
+            if n.length_squared() < 0.5 {
+                continue;
+            }
+            let tx = if n.x > 1e-9 {
+                (stock_aabb.max.x - p.x) / n.x
+            } else if n.x < -1e-9 {
+                (stock_aabb.min.x - p.x) / n.x
+            } else {
+                f64::INFINITY
+            };
+            let ty = if n.y > 1e-9 {
+                (stock_aabb.max.y - p.y) / n.y
+            } else if n.y < -1e-9 {
+                (stock_aabb.min.y - p.y) / n.y
+            } else {
+                f64::INFINITY
+            };
+            let exit_dist = tx.min(ty);
+            if exit_dist.is_finite() && exit_dist > max_margin {
+                max_margin = exit_dist;
+            }
+        }
+    }
+
+    max_margin.clamp(0.0, 25.0)
 }
 
 fn island_wall_has_uncut_rest_stock(

@@ -1,8 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chip_cad::{
-    CadDocument, CurveKind, EdgeId, FaceId, LoopId, OrientedEdgeUse, SelectionBinding, SurfaceKind,
-    group_coaxial_holes,
+    BRepFace, CadDocument, CurveKind, EdgeId, FaceId, LoopId, OrientedEdgeUse, SelectionBinding,
+    SurfaceKind, group_coaxial_holes,
 };
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, RigidFrame3};
 
@@ -708,6 +708,181 @@ fn append_discretized_edge(
     }
 }
 
+/// Pre-indexes `doc.render_mesh.pick_triangles` vertex triples by [`FaceId`] for the distinct
+/// faces adjacent to `floor`.
+fn collect_adjacent_face_triangles(
+    doc: &CadDocument,
+    floor: &BRepFace,
+) -> HashMap<FaceId, Vec<[DVec3; 3]>> {
+    let mut adj_ids = HashSet::new();
+    for loop_id in floor.outer_loop.iter().chain(floor.inner_loops.iter()) {
+        if let Some(lp) = doc.brep_loop(*loop_id) {
+            for u in &lp.edges {
+                if let Some(edge) = doc.edge(u.edge_id) {
+                    for &adj_fid in &edge.adjacent_faces {
+                        if adj_fid != floor.id {
+                            adj_ids.insert(adj_fid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut by_face: HashMap<FaceId, Vec<[DVec3; 3]>> = HashMap::with_capacity(adj_ids.len());
+    for tri in &doc.render_mesh.pick_triangles {
+        if adj_ids.contains(&tri.face_id) {
+            by_face
+                .entry(tri.face_id)
+                .or_default()
+                .push([tri.v0_mm, tri.v1_mm, tri.v2_mm]);
+        }
+    }
+    by_face
+}
+
+/// Samples strictly interior points and unit tangents `(p_sample, t_hat)` along `edge_id`,
+/// avoiding edge endpoints where an adjacent U/L face arm can meet a corner vertex.
+fn sample_edge_interior_points(doc: &CadDocument, edge_id: EdgeId) -> Vec<(DVec3, DVec3)> {
+    let mut samples = Vec::new();
+    if let Some(ep) = doc
+        .render_mesh
+        .edge_polylines
+        .iter()
+        .find(|ep| ep.edge_id == edge_id)
+    {
+        let segs: Vec<(DVec3, DVec3)> = ep
+            .points_mm
+            .windows(2)
+            .filter_map(|w| {
+                let a = w[0];
+                let b = w[1];
+                if a.distance_squared(b) > 1e-12 {
+                    Some((a, b))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if segs.len() == 1 {
+            let (p0, p1) = segs[0];
+            let t_hat = (p1 - p0).normalize_or_zero();
+            for t in [0.25_f64, 0.5, 0.75] {
+                samples.push((p0.lerp(p1, t), t_hat));
+            }
+            return samples;
+        } else if segs.len() > 1 {
+            let n = segs.len();
+            if n <= 5 {
+                for &(a, b) in &segs {
+                    samples.push((0.5 * (a + b), (b - a).normalize_or_zero()));
+                }
+            } else {
+                let count = 5usize;
+                for k in 0..count {
+                    let idx =
+                        ((((k + 1) as f64) / ((count + 1) as f64)) * (n as f64)).floor() as usize;
+                    let (a, b) = segs[idx.min(n - 1)];
+                    samples.push((0.5 * (a + b), (b - a).normalize_or_zero()));
+                }
+            }
+            return samples;
+        }
+    }
+
+    if let Some(edge) = doc.edge(edge_id)
+        && let CurveKind::Line { start_mm, end_mm } = edge.curve
+        && start_mm.distance_squared(end_mm) > 1e-12
+    {
+        let t_hat = (end_mm - start_mm).normalize_or_zero();
+        for t in [0.25_f64, 0.5, 0.75] {
+            samples.push((start_mm.lerp(end_mm, t), t_hat));
+        }
+    }
+
+    samples
+}
+
+/// Checks whether adjacent face `adj_tris` rises **locally along `edge_id`** above `floor_proj`
+/// along `up`.
+///
+/// Testing strictly interior edge samples against incident triangles (`dist <= min_dist + 1e-3`,
+/// `min_dist <= 0.25 mm`) distinguishes local rising walls (vertical, drafted, overhung, and
+/// tangent fillets) from U/L-shaped end faces that drop downward along the shared edge even when
+/// distant arms of the same face extend above the floor.
+fn adjacent_face_rises_along_edge(
+    doc: &CadDocument,
+    edge_id: EdgeId,
+    adj_tris: &[[DVec3; 3]],
+    up: DVec3,
+    floor_proj: f64,
+) -> bool {
+    if adj_tris.is_empty() {
+        return false;
+    }
+
+    let global_fallback = || -> bool {
+        let mut adj_max = f64::NEG_INFINITY;
+        for tri in adj_tris {
+            for v in *tri {
+                adj_max = adj_max.max(v.dot(up));
+            }
+        }
+        adj_max.is_finite() && adj_max > floor_proj + 1e-2
+    };
+
+    let samples = sample_edge_interior_points(doc, edge_id);
+    if samples.is_empty() {
+        return global_fallback();
+    }
+
+    let mut any_incident = false;
+    let mut candidates: Vec<(f64, DVec3)> = Vec::new();
+
+    for (p_sample, t_hat) in samples {
+        candidates.clear();
+        let mut min_dist = f64::INFINITY;
+
+        for &[v0, v1, v2] in adj_tris {
+            let e1 = v1 - v0;
+            let e2 = v2 - v0;
+            if e1.cross(e2).length_squared() <= 1e-12 {
+                continue;
+            }
+            let centroid = (v0 + v1 + v2) / 3.0;
+            if t_hat.length_squared() > 0.5 {
+                let rel = centroid - p_sample;
+                let perp = rel - t_hat * rel.dot(t_hat);
+                if perp.length_squared() <= 1e-12 {
+                    continue;
+                }
+            }
+            let cp = chip_bvh::closest_point_on_triangle(p_sample, v0, v1, v2).0;
+            let dist = p_sample.distance(cp);
+            if dist < min_dist {
+                min_dist = dist;
+            }
+            candidates.push((dist, centroid));
+        }
+
+        if min_dist.is_finite() && min_dist <= 0.25 {
+            any_incident = true;
+            let dist_thresh = min_dist + 1e-3;
+            for &(dist, centroid) in &candidates {
+                if dist <= dist_thresh && centroid.dot(up) > floor_proj + 1e-4 {
+                    return true;
+                }
+            }
+        }
+    }
+
+    if any_incident {
+        false
+    } else {
+        global_fallback()
+    }
+}
+
 /// Finds the highest projection (`p · spindle_up_world`) among side walls directly adjacent to
 /// a planar floor face (used for automatic Pocket `Top Height` inference).
 pub fn highest_adjacent_wall_top(
@@ -726,6 +901,7 @@ pub fn highest_adjacent_wall_top(
         _ => floor.aabb_mm.center().dot(up),
     };
 
+    let adj_tris_by_face = collect_adjacent_face_triangles(doc, floor);
     let mut max_wall_top: Option<f64> = None;
 
     for loop_id in floor.outer_loop.iter().chain(floor.inner_loops.iter()) {
@@ -740,13 +916,17 @@ pub fn highest_adjacent_wall_top(
                 if adj_fid == floor_face_id {
                     continue;
                 }
-                // Compute exact max projection of this adjacent wall's triangles/edges along `up`
+                let Some(adj_tris) = adj_tris_by_face.get(&adj_fid) else {
+                    continue;
+                };
+                if !adjacent_face_rises_along_edge(doc, use_rec.edge_id, adj_tris, up, floor_proj) {
+                    continue;
+                }
+                // Compute exact max projection of this locally rising adjacent wall along `up`
                 let mut adj_max = f64::NEG_INFINITY;
-                for tri in &doc.render_mesh.pick_triangles {
-                    if tri.face_id == adj_fid {
-                        for v in [tri.v0_mm, tri.v1_mm, tri.v2_mm] {
-                            adj_max = adj_max.max(v.dot(up));
-                        }
+                for tri in adj_tris {
+                    for v in *tri {
+                        adj_max = adj_max.max(v.dot(up));
                     }
                 }
                 if adj_max.is_finite() && adj_max > floor_proj + 1e-3 {
@@ -788,16 +968,11 @@ pub fn classify_planar_face_loops(
         _ => floor.aabb_mm.center().dot(up),
     };
 
-    let face_rises_above_floor = |adj_fid: FaceId| -> bool {
-        let mut adj_max = f64::NEG_INFINITY;
-        for tri in &doc.render_mesh.pick_triangles {
-            if tri.face_id == adj_fid {
-                for v in [tri.v0_mm, tri.v1_mm, tri.v2_mm] {
-                    adj_max = adj_max.max(v.dot(up));
-                }
-            }
-        }
-        adj_max.is_finite() && adj_max > floor_proj + 1e-2
+    let adj_tris_by_face = collect_adjacent_face_triangles(doc, floor);
+    let edge_has_rising_wall = |edge_id: EdgeId, adj_fid: FaceId| -> bool {
+        adj_tris_by_face.get(&adj_fid).is_some_and(|adj_tris| {
+            adjacent_face_rises_along_edge(doc, edge_id, adj_tris, up, floor_proj)
+        })
     };
 
     if let Some(outer_lid) = floor.outer_loop
@@ -812,7 +987,7 @@ pub fn classify_planar_face_loops(
                 .iter()
                 .copied()
                 .filter(|&fid| fid != floor_face_id)
-                .any(face_rises_above_floor);
+                .any(|adj_fid| edge_has_rising_wall(u.edge_id, adj_fid));
             if !has_rising_wall {
                 out.open_outer_edges.insert(u.edge_id);
             }
@@ -829,7 +1004,7 @@ pub fn classify_planar_face_loops(
                     .iter()
                     .copied()
                     .filter(|&fid| fid != floor_face_id)
-                    .any(face_rises_above_floor)
+                    .any(|adj_fid| edge_has_rising_wall(u.edge_id, adj_fid))
             })
         });
         if has_rising_island_wall {
@@ -1205,5 +1380,286 @@ mod tests {
         let deck_cls = classify_planar_face_loops(&man_doc, deck_z12, DVec3::Z);
         assert_eq!(deck_cls.open_outer_edges.len(), 4);
         assert_eq!(deck_cls.raised_inner_loops.len(), 1);
+    }
+
+    /// Emits a closed manifold AP214 STEP solid obtained by extruding a CCW `(y, z)` polygon along
+    /// `+X` over `[0.0, x_len]`, producing single `n`-edge planar end faces at `X = 0` and `X = x_len`.
+    fn build_extruded_yz_profile_step(name: &str, profile_yz: &[(f64, f64)], x_len: f64) -> String {
+        use std::fmt::Write as _;
+
+        let n = profile_yz.len();
+        let mut s = String::new();
+        let _ = writeln!(s, "ISO-10303-21;");
+        let _ = writeln!(s, "HEADER;");
+        let _ = writeln!(s, "FILE_DESCRIPTION(('ChipCutter U-channel test'),'2;1');");
+        let _ = writeln!(
+            s,
+            "FILE_NAME('{name}','2026-12-09T00:00:00',(''),(''),'ChipCutter','ChipCutter','');"
+        );
+        let _ = writeln!(
+            s,
+            "FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));"
+        );
+        let _ = writeln!(s, "ENDSEC;");
+        let _ = writeln!(s, "DATA;");
+
+        let mut next_id = 1usize;
+        let mut emit = |line: &str| -> usize {
+            let id = next_id;
+            next_id += 1;
+            let _ = writeln!(s, "#{id}={line};");
+            id
+        };
+
+        let app_ctx = emit("APPLICATION_CONTEXT('automotive design')");
+        let _ = emit(&format!(
+            "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{app_ctx})"
+        ));
+        let prod_ctx = emit(&format!("PRODUCT_CONTEXT('',#{app_ctx},'mechanical')"));
+        let def_ctx = emit(&format!(
+            "PRODUCT_DEFINITION_CONTEXT('part definition',#{app_ctx},'design')"
+        ));
+        let len_u = emit("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+        let ang_u = emit("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
+        let sol_u = emit("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
+        let unc = emit(&format!(
+            "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5),#{len_u},'distance_accuracy_value','')"
+        ));
+        let rep_ctx = emit(&format!(
+            "(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{len_u},#{ang_u},#{sol_u}))REPRESENTATION_CONTEXT('Context','3D'))"
+        ));
+        let origin = emit("CARTESIAN_POINT('',(0.0,0.0,0.0))");
+        let dir_x = emit("DIRECTION('',(1.0,0.0,0.0))");
+        let dir_z = emit("DIRECTION('',(0.0,0.0,1.0))");
+        let world_ax = emit(&format!(
+            "AXIS2_PLACEMENT_3D('',#{origin},#{dir_z},#{dir_x})"
+        ));
+        let prod = emit(&format!("PRODUCT('{name}','{name}','',(#{prod_ctx}))"));
+        let pdf = emit(&format!("PRODUCT_DEFINITION_FORMATION('','',#{prod})"));
+        let pd = emit(&format!(
+            "PRODUCT_DEFINITION('design','',#{pdf},#{def_ctx})"
+        ));
+        let pds = emit(&format!("PRODUCT_DEFINITION_SHAPE('','',#{pd})"));
+
+        let mut cp_front = Vec::with_capacity(n);
+        let mut cp_back = Vec::with_capacity(n);
+        let mut v_front = Vec::with_capacity(n);
+        let mut v_back = Vec::with_capacity(n);
+        for &(y, z) in profile_yz {
+            let pf = emit(&format!("CARTESIAN_POINT('',(0.0,{y:.6},{z:.6}))"));
+            let pb = emit(&format!("CARTESIAN_POINT('',({x_len:.6},{y:.6},{z:.6}))"));
+            cp_front.push(pf);
+            cp_back.push(pb);
+            v_front.push(emit(&format!("VERTEX_POINT('',#{pf})")));
+            v_back.push(emit(&format!("VERTEX_POINT('',#{pb})")));
+        }
+
+        let mut make_line_edge = |v0: usize, v1: usize, p0_id: usize, d: DVec3| -> usize {
+            let u = d.normalize();
+            let dir = emit(&format!(
+                "DIRECTION('',({:.12},{:.12},{:.12}))",
+                u.x, u.y, u.z
+            ));
+            let vec_id = emit(&format!("VECTOR('',#{dir},1.0)"));
+            let line_id = emit(&format!("LINE('',#{p0_id},#{vec_id})"));
+            emit(&format!("EDGE_CURVE('',#{v0},#{v1},#{line_id},.T.)"))
+        };
+
+        let mut e_front = Vec::with_capacity(n);
+        let mut e_back = Vec::with_capacity(n);
+        let mut e_long = Vec::with_capacity(n);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (yi, zi) = profile_yz[i];
+            let (yj, zj) = profile_yz[j];
+            let d_prof = DVec3::new(0.0, yj - yi, zj - zi);
+            e_front.push(make_line_edge(v_front[i], v_front[j], cp_front[i], d_prof));
+            e_back.push(make_line_edge(v_back[i], v_back[j], cp_back[i], d_prof));
+            e_long.push(make_line_edge(
+                v_front[i],
+                v_back[i],
+                cp_front[i],
+                DVec3::new(x_len, 0.0, 0.0),
+            ));
+        }
+
+        let mut make_face = |origin_p: DVec3,
+                             normal: DVec3,
+                             ref_dir: DVec3,
+                             oriented_edges: &[(usize, bool)]|
+         -> usize {
+            let n_u = normal.normalize();
+            let r_u = ref_dir.normalize();
+            let p_id = emit(&format!(
+                "CARTESIAN_POINT('',({:.6},{:.6},{:.6}))",
+                origin_p.x, origin_p.y, origin_p.z
+            ));
+            let n_id = emit(&format!(
+                "DIRECTION('',({:.12},{:.12},{:.12}))",
+                n_u.x, n_u.y, n_u.z
+            ));
+            let r_id = emit(&format!(
+                "DIRECTION('',({:.12},{:.12},{:.12}))",
+                r_u.x, r_u.y, r_u.z
+            ));
+            let ax = emit(&format!("AXIS2_PLACEMENT_3D('',#{p_id},#{n_id},#{r_id})"));
+            let pl = emit(&format!("PLANE('',#{ax})"));
+            let mut oe_ids = Vec::with_capacity(oriented_edges.len());
+            for &(eid, fwd) in oriented_edges {
+                let flag = if fwd { ".T." } else { ".F." };
+                oe_ids.push(format!(
+                    "#{}",
+                    emit(&format!("ORIENTED_EDGE('',*,*,#{eid},{flag})"))
+                ));
+            }
+            let eloop = emit(&format!("EDGE_LOOP('',({}))", oe_ids.join(",")));
+            let fbound = emit(&format!("FACE_OUTER_BOUND('',#{eloop},.T.)"));
+            emit(&format!("ADVANCED_FACE('',(#{fbound}),#{pl},.T.)"))
+        };
+
+        let mut face_ids = Vec::with_capacity(n + 2);
+        // Front U-shaped end face at X = 0 (outward normal -X)
+        let front_oe: Vec<(usize, bool)> = (0..n).rev().map(|i| (e_front[i], false)).collect();
+        face_ids.push(make_face(
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::NEG_X,
+            DVec3::Y,
+            &front_oe,
+        ));
+        // Back U-shaped end face at X = x_len (outward normal +X)
+        let back_oe: Vec<(usize, bool)> = (0..n).map(|i| (e_back[i], true)).collect();
+        face_ids.push(make_face(
+            DVec3::new(x_len, 0.0, 0.0),
+            DVec3::X,
+            DVec3::Y,
+            &back_oe,
+        ));
+        // Rectangular side faces around the profile
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (yi, zi) = profile_yz[i];
+            let (yj, zj) = profile_yz[j];
+            let dy = yj - yi;
+            let dz = zj - zi;
+            let out_n = DVec3::new(0.0, dz, -dy).normalize();
+            let oe = [
+                (e_front[i], true),
+                (e_long[j], true),
+                (e_back[i], false),
+                (e_long[i], false),
+            ];
+            face_ids.push(make_face(DVec3::new(0.0, yi, zi), out_n, DVec3::X, &oe));
+        }
+
+        let face_list: Vec<String> = face_ids.iter().map(|id| format!("#{id}")).collect();
+        let shell = emit(&format!("CLOSED_SHELL('',({}))", face_list.join(",")));
+        let solid = emit(&format!("MANIFOLD_SOLID_BREP('{name}',#{shell})"));
+        let rep = emit(&format!(
+            "ADVANCED_BREP_SHAPE_REPRESENTATION('{name}',(#{world_ax},#{solid}),#{rep_ctx})"
+        ));
+        let _ = emit(&format!("SHAPE_DEFINITION_REPRESENTATION(#{pds},#{rep})"));
+        let _ = writeln!(s, "ENDSEC;");
+        let _ = writeln!(s, "END-ISO-10303-21;");
+        s
+    }
+
+    #[test]
+    fn u_channel_single_end_faces_classify_only_open_ends_and_ignore_dropping_u_arms() {
+        // 20 x 30 x 20 mm block with a 20 mm wide open U-channel (Y in [5, 25], Z in [8, 20]),
+        // matching TestBlock2.step topology: single 8-edge U-shaped planar end faces at X = 0 and
+        // X = 20 that span Z = [0, 20] globally while dropping downward along the Z = 8 channel floor.
+        let u_profile_yz = [
+            (0.0, 0.0),
+            (30.0, 0.0),
+            (30.0, 20.0),
+            (25.0, 20.0),
+            (25.0, 8.0),
+            (5.0, 8.0),
+            (5.0, 20.0),
+            (0.0, 20.0),
+        ];
+        let step = build_extruded_yz_profile_step("u_channel.step", &u_profile_yz, 20.0);
+        let doc = MonstertruckKernel
+            .load_step_bytes("u_channel.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+
+        // Confirm the STEP solid truly has single 8-edge U-shaped planar end faces spanning Z=[0, 20]
+        let u_end_faces: Vec<FaceId> = doc
+            .faces
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { normal, .. } if normal.x.abs() > 0.99
+                ) && approx_eq(f.aabb_mm.min.z, 0.0, 1e-2)
+                    && approx_eq(f.aabb_mm.max.z, 20.0, 1e-2)
+            })
+            .map(|f| f.id)
+            .collect();
+        assert_eq!(u_end_faces.len(), 2);
+        for &ufid in &u_end_faces {
+            let outer_lid = doc.face(ufid).unwrap().outer_loop.unwrap();
+            assert_eq!(doc.brep_loop(outer_lid).unwrap().edges.len(), 8);
+        }
+
+        // Select the Z = 8.0 mm U-channel pocket floor
+        let floor_id = doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { origin_mm, normal }
+                    if normal.z > 0.99 && approx_eq(origin_mm.z, 8.0, 1e-2)
+                )
+            })
+            .unwrap()
+            .id;
+
+        let cls = classify_planar_face_loops(&doc, floor_id, DVec3::Z);
+        assert_eq!(
+            cls.open_outer_edges.len(),
+            2,
+            "U-channel floor must classify ONLY the 2 open ends as open (got {:?})",
+            cls.open_outer_edges
+        );
+        assert!(cls.raised_inner_loops.is_empty());
+
+        // Verify the 2 open edges are specifically X = 0 and X = 20, while Y = 5 and Y = 25 remain closed
+        let floor_outer = doc
+            .brep_loop(doc.face(floor_id).unwrap().outer_loop.unwrap())
+            .unwrap();
+        assert_eq!(floor_outer.edges.len(), 4);
+        for u in &floor_outer.edges {
+            let e = doc.edge(u.edge_id).unwrap();
+            let is_end_edge = approx_eq(e.aabb_mm.min.x, e.aabb_mm.max.x, 1e-2)
+                && (approx_eq(e.aabb_mm.min.x, 0.0, 1e-2)
+                    || approx_eq(e.aabb_mm.min.x, 20.0, 1e-2));
+            assert_eq!(
+                cls.open_outer_edges.contains(&u.edge_id),
+                is_end_edge,
+                "edge {:?} (aabb {:?}) open classification mismatch",
+                u.edge_id,
+                e.aabb_mm
+            );
+        }
+
+        // With the 2 rising side walls present, highest_adjacent_wall_top reports their true top Z = 20.0
+        let wall_top = highest_adjacent_wall_top(&doc, floor_id, DVec3::Z).unwrap();
+        assert!(approx_eq(wall_top, 20.0, 0.05));
+
+        // Remove the 2 rising side-wall face adjacencies from a cloned doc so the Z = 8 floor ONLY
+        // borders the two dropping 8-edge U-shaped end faces (whose distant arms still reach Z = 20):
+        // highest_adjacent_wall_top must ignore those dropping U-end faces and return None!
+        let mut doc_only_u_ends = doc.clone();
+        for edge in &mut doc_only_u_ends.edges {
+            edge.adjacent_faces
+                .retain(|fid| *fid == floor_id || u_end_faces.contains(fid));
+        }
+        assert_eq!(
+            highest_adjacent_wall_top(&doc_only_u_ends, floor_id, DVec3::Z),
+            None,
+            "highest_adjacent_wall_top must ignore dropping U-shaped end faces when no rising walls exist"
+        );
     }
 }
