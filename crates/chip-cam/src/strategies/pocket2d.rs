@@ -10,7 +10,8 @@ use crate::{
     avoid_regions::clip_polyline_outside_avoid,
     cl_data::MotionRole,
     params::{
-        EntryStrategy, Pocket2DParams, PocketBoundaryMode, PocketPassOrder, PocketStrategyKind,
+        EntryStrategy, LeadConfig, Pocket2DParams, PocketBoundaryMode, PocketPassOrder,
+        PocketStrategyKind,
     },
     rest2d::{
         ContourRestClipQuery, PocketRestQuery, RegionSet2D, clip_contour_path_to_rest,
@@ -27,7 +28,7 @@ use crate::{
     },
     surface3d::{
         PushCutterField, SurfaceCutterProfile, SurfaceMesh3D, clip_2d_contour_outside_overhangs,
-        is_2d_segment_clear_of_avoid, stock_xy_region,
+        is_2d_arc_clear_of_avoid, is_2d_segment_clear_of_avoid, stock_xy_region,
     },
     toolpath::{ToolpathBuilder, XyArcMove},
     wcs::CamError,
@@ -939,36 +940,159 @@ pub fn generate_pocket2d(
                                 .collect();
                         }
 
-                        for span in &finish_spans {
-                            let Some((s_xy, _)) = span.sample_at_fraction(0.0) else {
+                        let effective_lead_out = if ctx.linking.lead_out_same_as_in {
+                            &ctx.linking.lead_in
+                        } else {
+                            &ctx.linking.lead_out
+                        };
+                        for raw_span in &finish_spans {
+                            let cur_xy = builder.current_pos().map(|c| DVec2::new(c.x, c.y));
+                            let span = if raw_span.closed
+                                && ctx.linking.lead_in.enabled
+                                && !(*has_open && loop_idx == 0)
+                            {
+                                choose_lead_safe_finish_seam(
+                                    raw_span,
+                                    cur_xy,
+                                    &ctx.linking.lead_in,
+                                    fin_reg,
+                                    combined_avoid.as_ref(),
+                                )
+                            } else {
+                                raw_span.clone()
+                            };
+                            let Some((s_xy, s_tan)) = span.sample_at_fraction(0.0) else {
                                 continue;
                             };
+                            let lead_in_plan = plan_pocket_finish_lead_in(
+                                s_xy,
+                                s_tan,
+                                &ctx.linking.lead_in,
+                                fin_reg,
+                                combined_avoid.as_ref(),
+                            );
+                            let approach_xy = lead_in_plan.as_ref().map_or(s_xy, |p| p.p_arc_start);
                             let stay = builder.current_pos().is_some_and(|cur| {
                                 let cur_xy = DVec2::new(cur.x, cur.y);
                                 (cur.z - z_cut).abs() <= 1e-4
-                                    && cur_xy.distance(s_xy) <= stay_down_limit
-                                    && is_chord_inside_region(cur_xy, s_xy, fin_reg)
+                                    && cur_xy.distance(approach_xy) <= stay_down_limit
+                                    && is_chord_inside_region(cur_xy, approach_xy, fin_reg)
                                     && combined_avoid.as_ref().is_none_or(|av| {
-                                        is_2d_segment_clear_of_avoid(cur_xy, s_xy, av)
+                                        is_2d_segment_clear_of_avoid(cur_xy, approach_xy, av)
                                     })
                             });
                             if stay {
-                                builder.linear_to(
-                                    DVec3::new(s_xy.x, s_xy.y, z_cut),
-                                    ctx.cutting.lead_feed_mm_min,
-                                    MotionRole::LeadIn,
-                                );
+                                if lead_in_plan.is_some() {
+                                    if builder.current_pos().is_none_or(|cur| {
+                                        DVec2::new(cur.x, cur.y).distance(approach_xy) > 1e-4
+                                    }) {
+                                        builder.linear_to(
+                                            DVec3::new(approach_xy.x, approach_xy.y, z_cut),
+                                            ctx.cutting.lead_feed_mm_min,
+                                            MotionRole::LinkTransition,
+                                        );
+                                    }
+                                } else {
+                                    builder.linear_to(
+                                        DVec3::new(s_xy.x, s_xy.y, z_cut),
+                                        ctx.cutting.lead_feed_mm_min,
+                                        MotionRole::LeadIn,
+                                    );
+                                }
                             } else {
-                                retract_and_plunge(ctx, builder, s_xy, z_cut, retract_z);
+                                retract_and_plunge(ctx, builder, approach_xy, z_cut, retract_z);
                             }
+
+                            if let Some(plan) = &lead_in_plan {
+                                if plan.has_arc {
+                                    builder.arc_xy_to(XyArcMove {
+                                        end_wcs: DVec3::new(
+                                            plan.p_arc_end.x,
+                                            plan.p_arc_end.y,
+                                            z_cut,
+                                        ),
+                                        center_xy: plan.center_xy,
+                                        radius_mm: plan.radius_mm,
+                                        ccw: plan.ccw,
+                                        turns: 0,
+                                        feed_mm_min: ctx.cutting.lead_feed_mm_min,
+                                        role: MotionRole::LeadIn,
+                                    });
+                                }
+                                if plan.has_linear {
+                                    builder.linear_to(
+                                        DVec3::new(s_xy.x, s_xy.y, z_cut),
+                                        ctx.cutting.lead_feed_mm_min,
+                                        MotionRole::LeadIn,
+                                    );
+                                }
+                            }
+
                             builder.pass_count += 1;
                             builder.emit_polyline_2d_z_interp(
-                                span,
+                                &span,
                                 z_cut,
                                 z_cut,
                                 ctx.cutting.cutting_feed_mm_min,
                                 MotionRole::FinishCut,
                             );
+
+                            let mut exit_s = if span.closed { 0.0 } else { span.perimeter() };
+                            if span.closed {
+                                let overlap = ctx
+                                    .linking
+                                    .seam_overlap
+                                    .value_mm
+                                    .clamp(0.0, 0.25 * span.perimeter());
+                                if overlap > 1e-4 {
+                                    let ov_slice = span.slice_interval(0.0, overlap);
+                                    builder.emit_polyline_2d_z_interp(
+                                        &ov_slice,
+                                        z_cut,
+                                        z_cut,
+                                        ctx.cutting.cutting_feed_mm_min,
+                                        MotionRole::FinishCut,
+                                    );
+                                    exit_s = overlap;
+                                }
+                            }
+
+                            if let Some((exit_pt, exit_tan)) = span.eval_at_distance(exit_s)
+                                && let Some(out_plan) = plan_pocket_finish_lead_out(
+                                    exit_pt,
+                                    exit_tan,
+                                    effective_lead_out,
+                                    fin_reg,
+                                    combined_avoid.as_ref(),
+                                )
+                            {
+                                if out_plan.has_linear {
+                                    builder.linear_to(
+                                        DVec3::new(
+                                            out_plan.p_arc_start.x,
+                                            out_plan.p_arc_start.y,
+                                            z_cut,
+                                        ),
+                                        ctx.cutting.lead_feed_mm_min,
+                                        MotionRole::LeadOut,
+                                    );
+                                }
+                                if out_plan.has_arc {
+                                    builder.arc_xy_to(XyArcMove {
+                                        end_wcs: DVec3::new(
+                                            out_plan.p_arc_end.x,
+                                            out_plan.p_arc_end.y,
+                                            z_cut,
+                                        ),
+                                        center_xy: out_plan.center_xy,
+                                        radius_mm: out_plan.radius_mm,
+                                        ccw: out_plan.ccw,
+                                        turns: 0,
+                                        feed_mm_min: ctx.cutting.lead_feed_mm_min,
+                                        role: MotionRole::LeadOut,
+                                    });
+                                }
+                            }
                         }
                     }
                 }
@@ -1322,6 +1446,287 @@ fn rotate_seam_to_air_overhang(
         expanded_outer_ccw.rotate_closed_seam(best_s)
     } else {
         expanded_outer_ccw.clone()
+    }
+}
+
+struct PocketFinishLeadPlan {
+    p_arc_start: DVec2,
+    p_arc_end: DVec2,
+    center_xy: DVec2,
+    radius_mm: f64,
+    ccw: bool,
+    has_arc: bool,
+    has_linear: bool,
+    scale_used: f64,
+}
+
+#[inline]
+fn is_point_inside_or_on_region(pt: DVec2, region: &PocketRegion2D) -> bool {
+    region.contains_interior_point(pt) || region.min_boundary_distance(pt) <= 1e-3
+}
+
+fn is_segment_inside_or_on_region(a: DVec2, b: DVec2, region: &PocketRegion2D) -> bool {
+    let dist = a.distance(b);
+    if dist <= 1e-5 {
+        return is_point_inside_or_on_region(a, region);
+    }
+    let steps = ((dist / 0.25).ceil() as usize).clamp(4, 32);
+    for i in 0..=steps {
+        let t = (i as f64) / (steps as f64);
+        if !is_point_inside_or_on_region(a.lerp(b, t), region) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_arc_inside_or_on_region(
+    start: DVec2,
+    center: DVec2,
+    radius: f64,
+    signed_sweep_rad: f64,
+    region: &PocketRegion2D,
+) -> bool {
+    if radius <= 1e-6 {
+        return is_point_inside_or_on_region(start, region);
+    }
+    let a0 = (start.y - center.y).atan2(start.x - center.x);
+    let arc_len = radius * signed_sweep_rad.abs();
+    let n = (arc_len / 0.25).ceil().clamp(8.0, 64.0) as usize;
+    for k in 0..=n {
+        let theta = a0 + signed_sweep_rad * (k as f64 / n as f64);
+        let pt = DVec2::new(
+            center.x + radius * theta.cos(),
+            center.y + radius * theta.sin(),
+        );
+        if !is_point_inside_or_on_region(pt, region) {
+            return false;
+        }
+    }
+    true
+}
+
+fn resolve_finish_wall_inward_normal(
+    anchor_pt: DVec2,
+    t: DVec2,
+    fin_reg: &PocketRegion2D,
+) -> Option<(DVec2, bool)> {
+    let n_left = DVec2::new(-t.y, t.x);
+    let n_right = DVec2::new(t.y, -t.x);
+    for eps in [0.05_f64, 0.01] {
+        if fin_reg.contains_interior_point(anchor_pt + n_left * eps) {
+            return Some((n_left, true));
+        }
+        if fin_reg.contains_interior_point(anchor_pt + n_right * eps) {
+            return Some((n_right, false));
+        }
+    }
+    None
+}
+
+fn plan_pocket_finish_lead_in(
+    anchor_pt: DVec2,
+    anchor_tan: DVec2,
+    lead: &LeadConfig,
+    fin_reg: &PocketRegion2D,
+    combined_avoid: Option<&RegionSet2D>,
+) -> Option<PocketFinishLeadPlan> {
+    if !lead.enabled {
+        return None;
+    }
+    let t = anchor_tan.normalize_or_zero();
+    if t.length_squared() < 0.5 {
+        return None;
+    }
+    let (n_safe, ccw) = resolve_finish_wall_inward_normal(anchor_pt, t, fin_reg)?;
+
+    let base_r = lead.horizontal_radius.value_mm.max(0.0);
+    let base_lin = lead.linear_length.value_mm.max(0.0);
+    let sweep_rad = lead.horizontal_sweep_deg.clamp(0.0, 180.0).to_radians();
+    if (base_r <= 1e-4 || sweep_rad <= 1e-3) && base_lin <= 1e-4 {
+        return None;
+    }
+
+    for &scale in &[1.0_f64, 0.75, 0.5, 0.25] {
+        let r_h = base_r * scale;
+        let l_lin = base_lin * scale;
+        let has_arc = r_h > 1e-4 && sweep_rad > 1e-3;
+        let has_linear = l_lin > 1e-4;
+        if !has_arc && !has_linear {
+            continue;
+        }
+        if base_r > 0.15 && has_arc && r_h < 0.15 {
+            continue;
+        }
+
+        let p_arc_end = anchor_pt - t * l_lin;
+        let c_in = p_arc_end + n_safe * r_h;
+        let p_arc_start = if has_arc {
+            p_arc_end + n_safe * (r_h * (1.0 - sweep_rad.cos())) - t * (r_h * sweep_rad.sin())
+        } else {
+            p_arc_end
+        };
+        let signed_sweep = if ccw { sweep_rad } else { -sweep_rad };
+
+        if has_arc {
+            if !fin_reg.contains_interior_point(p_arc_start) {
+                continue;
+            }
+            if !is_arc_inside_or_on_region(p_arc_start, c_in, r_h, signed_sweep, fin_reg) {
+                continue;
+            }
+        }
+        if has_linear && !is_segment_inside_or_on_region(p_arc_end, anchor_pt, fin_reg) {
+            continue;
+        }
+        if let Some(av) = combined_avoid {
+            if has_arc && !is_2d_arc_clear_of_avoid(p_arc_start, c_in, r_h, signed_sweep, av) {
+                continue;
+            }
+            if has_linear && !is_2d_segment_clear_of_avoid(p_arc_end, anchor_pt, av) {
+                continue;
+            }
+        }
+
+        return Some(PocketFinishLeadPlan {
+            p_arc_start,
+            p_arc_end,
+            center_xy: c_in,
+            radius_mm: r_h,
+            ccw,
+            has_arc,
+            has_linear,
+            scale_used: scale,
+        });
+    }
+    None
+}
+
+fn plan_pocket_finish_lead_out(
+    anchor_pt: DVec2,
+    anchor_tan: DVec2,
+    lead: &LeadConfig,
+    fin_reg: &PocketRegion2D,
+    combined_avoid: Option<&RegionSet2D>,
+) -> Option<PocketFinishLeadPlan> {
+    if !lead.enabled {
+        return None;
+    }
+    let t = anchor_tan.normalize_or_zero();
+    if t.length_squared() < 0.5 {
+        return None;
+    }
+    let (n_safe, ccw) = resolve_finish_wall_inward_normal(anchor_pt, t, fin_reg)?;
+
+    let base_r = lead.horizontal_radius.value_mm.max(0.0);
+    let base_lin = lead.linear_length.value_mm.max(0.0);
+    let sweep_rad = lead.horizontal_sweep_deg.clamp(0.0, 180.0).to_radians();
+    if (base_r <= 1e-4 || sweep_rad <= 1e-3) && base_lin <= 1e-4 {
+        return None;
+    }
+
+    for &scale in &[1.0_f64, 0.75, 0.5, 0.25] {
+        let r_h = base_r * scale;
+        let l_lin = base_lin * scale;
+        let has_arc = r_h > 1e-4 && sweep_rad > 1e-3;
+        let has_linear = l_lin > 1e-4;
+        if !has_arc && !has_linear {
+            continue;
+        }
+        if base_r > 0.15 && has_arc && r_h < 0.15 {
+            continue;
+        }
+
+        let p_arc_start = anchor_pt + t * l_lin;
+        let c_out = p_arc_start + n_safe * r_h;
+        let p_arc_end = if has_arc {
+            p_arc_start + n_safe * (r_h * (1.0 - sweep_rad.cos())) + t * (r_h * sweep_rad.sin())
+        } else {
+            p_arc_start
+        };
+        let signed_sweep = if ccw { sweep_rad } else { -sweep_rad };
+
+        if has_linear && !is_segment_inside_or_on_region(anchor_pt, p_arc_start, fin_reg) {
+            continue;
+        }
+        if has_arc {
+            if !fin_reg.contains_interior_point(p_arc_end) {
+                continue;
+            }
+            if !is_arc_inside_or_on_region(p_arc_start, c_out, r_h, signed_sweep, fin_reg) {
+                continue;
+            }
+        }
+        if let Some(av) = combined_avoid {
+            if has_linear && !is_2d_segment_clear_of_avoid(anchor_pt, p_arc_start, av) {
+                continue;
+            }
+            if has_arc && !is_2d_arc_clear_of_avoid(p_arc_start, c_out, r_h, signed_sweep, av) {
+                continue;
+            }
+        }
+
+        return Some(PocketFinishLeadPlan {
+            p_arc_start,
+            p_arc_end,
+            center_xy: c_out,
+            radius_mm: r_h,
+            ccw,
+            has_arc,
+            has_linear,
+            scale_used: scale,
+        });
+    }
+    None
+}
+
+fn choose_lead_safe_finish_seam(
+    span: &ArcPolyline2D,
+    cur_xy: Option<DVec2>,
+    lead_in: &LeadConfig,
+    fin_reg: &PocketRegion2D,
+    combined_avoid: Option<&RegionSet2D>,
+) -> ArcPolyline2D {
+    if !span.closed || !lead_in.enabled || span.segments.is_empty() {
+        return span.clone();
+    }
+    if let Some((s_xy, s_tan)) = span.sample_at_fraction(0.0)
+        && let Some(plan) =
+            plan_pocket_finish_lead_in(s_xy, s_tan, lead_in, fin_reg, combined_avoid)
+        && (plan.scale_used - 1.0).abs() <= 1e-6
+    {
+        return span.clone();
+    }
+
+    let mut best: Option<(f64, f64, f64)> = None; // (scale_used, metric_lower_is_better, s_mm)
+    let mut accum = 0.0_f64;
+    for seg in &span.segments {
+        let seg_len = seg.length();
+        if seg_len > 1e-4
+            && let Some((mid_pt, mid_tan)) = seg.eval_at(0.5)
+            && let Some(plan) =
+                plan_pocket_finish_lead_in(mid_pt, mid_tan, lead_in, fin_reg, combined_avoid)
+        {
+            let metric = cur_xy.map_or(-seg_len, |c| c.distance_squared(plan.p_arc_start));
+            let s_mid = accum + 0.5 * seg_len;
+            let is_better = match best {
+                None => true,
+                Some((prev_scale, prev_metric, _)) => {
+                    plan.scale_used > prev_scale + 1e-6
+                        || ((plan.scale_used - prev_scale).abs() <= 1e-6 && metric < prev_metric)
+                }
+            };
+            if is_better {
+                best = Some((plan.scale_used, metric, s_mid));
+            }
+        }
+        accum += seg_len;
+    }
+
+    if let Some((_, _, best_s)) = best {
+        span.rotate_closed_seam(best_s)
+    } else {
+        span.clone()
     }
 }
 

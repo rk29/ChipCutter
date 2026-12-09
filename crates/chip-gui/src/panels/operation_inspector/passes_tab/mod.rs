@@ -105,9 +105,10 @@ pub struct DepthStockCardVisibility {
 /// Computes which controls in the shared `Depth Passes & Stock to Leave` card apply to `op`.
 ///
 /// Hides controls ignored by a strategy kernel (e.g., `Multiple Depths` on `Parallel3D`,
-/// `Scallop3D`, `Pencil3D`, `ThreadMill`, and `Adaptive3D` which owns `Rough Stepdown` /
-/// `Fine Step-Up`; `Radial Stock` on `ThreadMill` and pure stock-box `Facing`), while keeping
-/// active `Stock to Leave` fields visible on `SlotUndercut` and `Dovetail`.
+/// `Scallop3D`, `Pencil3D`, `Waterline3D` (which owns `Maximum Stepdown` / `Even Stepdowns` inside
+/// its Z-Level card), `ThreadMill`, and `Adaptive3D` which owns `Rough Stepdown` / `Fine Step-Up`;
+/// `Radial Stock` on `ThreadMill` and pure stock-box `Facing`), while keeping active
+/// `Stock to Leave` fields visible on `SlotUndercut` and `Dovetail`.
 pub fn depth_stock_card_visibility(op: &Operation) -> DepthStockCardVisibility {
     if matches!(op.kind, OperationKind::Deburr3D | OperationKind::Undercut3D) {
         return DepthStockCardVisibility {
@@ -123,6 +124,7 @@ pub fn depth_stock_card_visibility(op: &Operation) -> DepthStockCardVisibility {
         OperationKind::Parallel3D
             | OperationKind::Scallop3D
             | OperationKind::Pencil3D
+            | OperationKind::Waterline3D
             | OperationKind::ThreadMill
             | OperationKind::Adaptive3D
             | OperationKind::SlotUndercut
@@ -282,7 +284,8 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
             | OperationKind::Parallel3D
             | OperationKind::Scallop3D
     ) {
-        let rest_title = if op.kind.is_3d_surface() {
+        let is_3d_rest = op.kind.is_3d_surface();
+        let rest_title = if is_3d_rest {
             "3D Rest Machining"
         } else {
             "2.5D Rest Machining"
@@ -290,6 +293,7 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
         show_rest_machining_card(
             ui,
             rest_title,
+            is_3d_rest,
             &mut op.passes.rest_machining,
             preceding_ops,
             &mut item,
@@ -320,7 +324,11 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
     let has_explicit_selections = !op.selections.is_empty();
     let radial_stock_mm = op.passes.stock_to_leave_radial.value_mm;
     let tool_diameter_mm = assigned_tool_geom.map(CutterGeometry::cutting_diameter_mm);
-    match op.strategy_mut() {
+    let _ = op.strategy_mut();
+    let Some(strategy) = op.strategy.as_mut() else {
+        return;
+    };
+    match strategy {
         StrategyParams::Facing(p) => milling_2d::show_facing_params(ui, p, item),
         StrategyParams::Contour2D(p) => milling_2d::show_contour2d_params(
             ui,
@@ -360,7 +368,15 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
                 item,
             },
         ),
-        StrategyParams::Waterline3D(p) => surface_3d::show_waterline3d_params(ui, p, item),
+        StrategyParams::Waterline3D(p) => surface_3d::show_waterline3d_params(
+            ui,
+            surface_3d::Waterline3DParamsUiCtx {
+                p,
+                max_stepdown: &mut op.passes.max_stepdown,
+                even_stepdowns: &mut op.passes.even_stepdowns,
+                item,
+            },
+        ),
         StrategyParams::Adaptive3D(p) => surface_3d::show_adaptive3d_params(ui, p, item),
         StrategyParams::Parallel3D(p) => surface_3d::show_parallel3d_params(ui, p, item),
         StrategyParams::Scallop3D(p) => surface_3d::show_scallop3d_params(ui, p, item),
@@ -724,6 +740,7 @@ fn show_feed_optimization_card(
 fn show_rest_machining_card(
     ui: &mut egui::Ui,
     title: &str,
+    is_3d: bool,
     rest: &mut RestMachiningConfig,
     preceding_ops: &[(String, String)],
     item: &mut PassItemCtx<'_>,
@@ -773,9 +790,14 @@ fn show_rest_machining_card(
                             rest.reevaluate(eval_ctx);
                             changed = Some("Set Rest Mode: Previous Tool");
                         }
+                        let preceding_tip = if is_3d {
+                            "Subtract 3D swept toolpath footprints and carried-over stock from earlier operations in this Setup"
+                        } else {
+                            "Subtract exact 2D swept footprints of earlier operations in this Setup"
+                        };
                         if ui
                             .selectable_value(&mut sel_mode, 2, "Preceding")
-                            .on_hover_text("Subtract exact 2D swept footprints of earlier operations in this Setup")
+                            .on_hover_text(preceding_tip)
                             .clicked()
                             && cur_mode != 2
                         {
@@ -861,11 +883,12 @@ mod tests {
 
     #[test]
     fn depth_stock_card_visibility_hides_ignored_controls_per_operation_kind() {
-        // 1. Parallel3D, Scallop3D, Pencil3D, Adaptive3D hide Multiple Depths (no dead/duplicate stepdown!)
+        // 1. Parallel3D, Scallop3D, Pencil3D, Waterline3D, Adaptive3D hide Multiple Depths (no dead/duplicate stepdown!)
         for kind in [
             OperationKind::Parallel3D,
             OperationKind::Scallop3D,
             OperationKind::Pencil3D,
+            OperationKind::Waterline3D,
             OperationKind::Adaptive3D,
         ] {
             let op = Operation::new("op", "test", kind);
@@ -920,7 +943,6 @@ mod tests {
         for kind in [
             OperationKind::Pocket2D,
             OperationKind::Contour2D,
-            OperationKind::Waterline3D,
             OperationKind::Rotary2Linear,
             OperationKind::Rotary4AxisSim,
         ] {
@@ -933,5 +955,108 @@ mod tests {
                     && vis.show_axial_stock
             );
         }
+    }
+
+    #[test]
+    fn waterline3d_passes_tab_hides_multiple_depths_and_toggles_even_stepdowns() {
+        fn collect_texts(shapes: &[egui::epaint::ClippedShape], out: &mut Vec<String>) {
+            fn visit(shape: &egui::Shape, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                    egui::Shape::Vec(v) => {
+                        for s in v {
+                            visit(s, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for cs in shapes {
+                visit(&cs.shape, out);
+            }
+        }
+
+        let render = |op: &mut Operation| -> String {
+            let ctx = egui::Context::default();
+            let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
+            let mat = chip_tools::builtin_workpiece_materials()[0].clone();
+            let mut auto_rot = false;
+            let mut pick_mode = ViewportPickMode::InspectEntity;
+            let mut applied_fix = None;
+            let mut switch_to_tool = false;
+            let mut mutated = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 1400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        show_passes_tab(
+                            ui,
+                            PassesTabCtx {
+                                op,
+                                has_3d_model: true,
+                                preceding_ops: &[],
+                                clearing_tool_candidates: &[],
+                                proj_mat: &mat,
+                                active_machine_max_rpm: None,
+                                assigned_tool_geom: None,
+                                tool_feed_preview: None,
+                                primary_hole_diameter_mm: None,
+                                resolved_thread_depth_mm: None,
+                                machinability_report: None,
+                                sim_engine: chip_sim::SimEngineKind::TriDexel,
+                                display_unit: DisplayUnit::Millimeter,
+                                setup_idx: 0,
+                                op_idx: 0,
+                                eval_ctx: &eval_ctx,
+                                resolved_rotary: None,
+                                selected_face_normal_wcs: None,
+                                auto_rotate_indexed_op: &mut auto_rot,
+                                pick_mode: &mut pick_mode,
+                                applied_fix: &mut applied_fix,
+                                switch_to_tool_tab: &mut switch_to_tool,
+                                mutated_label: &mut mutated,
+                            },
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            let mut texts = Vec::new();
+            collect_texts(&out.shapes, &mut texts);
+            texts.join("\n")
+        };
+
+        let mut wl = Operation::new("op_wl", "Waterline", OperationKind::Waterline3D);
+        // 1. Default adaptive_stepdown = true: shows Maximum Stepdown + Min Stepdown + Max Cusp Height, hides Multiple Depths & Even Stepdowns
+        if let StrategyParams::Waterline3D(p) = wl.strategy_mut() {
+            p.adaptive_stepdown = true;
+        }
+        let adaptive_texts = render(&mut wl);
+        assert!(adaptive_texts.contains("Stock to Leave"));
+        assert!(!adaptive_texts.contains("Multiple Depths"));
+        assert!(adaptive_texts.contains("Maximum Stepdown"));
+        assert!(adaptive_texts.contains("Adaptive Stepdown"));
+        assert!(adaptive_texts.contains("Min Stepdown"));
+        assert!(adaptive_texts.contains("Max Cusp Height"));
+        assert!(!adaptive_texts.contains("Even Stepdowns"));
+
+        // 2. Fixed stepdown (adaptive_stepdown = false): shows Maximum Stepdown + Even Stepdowns ("Equalize Z Levels"), hides Min Stepdown & Max Cusp Height
+        if let StrategyParams::Waterline3D(p) = wl.strategy_mut() {
+            p.adaptive_stepdown = false;
+        }
+        let fixed_texts = render(&mut wl);
+        assert!(!fixed_texts.contains("Multiple Depths"));
+        assert!(fixed_texts.contains("Maximum Stepdown"));
+        assert!(fixed_texts.contains("Adaptive Stepdown"));
+        assert!(fixed_texts.contains("Even Stepdowns"));
+        assert!(fixed_texts.contains("Equalize Z Levels"));
+        assert!(!fixed_texts.contains("Min Stepdown"));
+        assert!(!fixed_texts.contains("Max Cusp Height"));
     }
 }

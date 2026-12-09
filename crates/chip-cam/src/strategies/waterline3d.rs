@@ -95,7 +95,7 @@ pub fn generate_waterline3d(
     let min_step = params.min_stepdown.value_mm.clamp(0.05, max_step);
     let max_cusp = params.max_cusp_height.value_mm.clamp(0.005, 2.0);
 
-    let mut z_levels = build_base_z_levels(z_top, z_bottom, max_step);
+    let mut z_levels = build_base_z_levels(z_top, z_bottom, max_step, ctx.passes.even_stepdowns);
     if params.detect_flats {
         let flats =
             detect_flat_plateaus(&surface, z_bottom - axial_stock, z_top - axial_stock, 4.0);
@@ -949,19 +949,298 @@ fn polyline_centroid(poly: &ArcPolyline2D) -> Option<DVec2> {
     Some(sum / poly.segments.len() as f64)
 }
 
-fn build_base_z_levels(z_top: f64, z_bottom: f64, max_step: f64) -> Vec<f64> {
+fn build_base_z_levels(z_top: f64, z_bottom: f64, max_step: f64, even_stepdowns: bool) -> Vec<f64> {
     let span = (z_top - z_bottom).max(0.0);
-    let n = (span / max_step).ceil().max(1.0) as usize;
-    let mut levels = Vec::with_capacity(n);
-    for k in 1..=n {
-        let z = z_top - (k as f64 / n as f64) * span;
-        levels.push(z);
+    if even_stepdowns {
+        let n = (span / max_step).ceil().max(1.0) as usize;
+        let mut levels = Vec::with_capacity(n);
+        for k in 1..=n {
+            let z = z_top - (k as f64 / n as f64) * span;
+            levels.push(z);
+        }
+        levels
+    } else {
+        let step = max_step.max(0.05);
+        let est = (span / step).ceil().max(1.0) as usize;
+        let mut levels = Vec::with_capacity(est);
+        let mut z = z_top;
+        while z > z_bottom + 1e-4 {
+            z = (z - step).max(z_bottom);
+            levels.push(z);
+            if (z - z_bottom).abs() <= 1e-4 {
+                break;
+            }
+        }
+        if levels.is_empty() {
+            levels.push(z_bottom);
+        } else if let Some(last) = levels.last_mut() {
+            *last = z_bottom;
+        }
+        levels
     }
-    levels
 }
 
 fn insert_unique_z(levels: &mut Vec<f64>, z: f64, tol: f64) {
     if !levels.iter().any(|&existing| (existing - z).abs() <= tol) {
         levels.push(z);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use chip_cad::{
+        BodyId, CadDocument, MeshDiagnostics, MeshFormat, MeshTriangle, MeshUnitKind,
+        TriangleMeshBody,
+    };
+    use chip_math::{Aabb3, DVec3, DisplayUnit, ParamLength};
+    use chip_tools::{
+        CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
+        ToolId,
+    };
+
+    use super::build_base_z_levels;
+    use crate::{
+        BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, HeightReference, HeightSpec,
+        MachiningBoundaryMode, MotionRole, Operation, OperationGenRequest, OperationKind,
+        SegmentMotion3D, Setup, StockConfig, StrategyParams, ToolContainmentMode, WcsOriginMode,
+        WorkOffsetSlot, generate_operation_toolpath_with_rest,
+    };
+
+    #[test]
+    fn build_base_z_levels_honors_even_stepdowns_true_and_false() {
+        // span = 10.0, max_step = 4.0 -> even: [6.6667, 3.3333, 0.0], uneven: [6.0, 2.0, 0.0]
+        let even = build_base_z_levels(10.0, 0.0, 4.0, true);
+        assert_eq!(even.len(), 3);
+        assert!((even[0] - (10.0 - 10.0 / 3.0)).abs() < 1e-9);
+        assert!((even[1] - (10.0 - 20.0 / 3.0)).abs() < 1e-9);
+        assert!((even[2] - 0.0).abs() < 1e-9);
+
+        let fixed = build_base_z_levels(10.0, 0.0, 4.0, false);
+        assert_eq!(fixed.len(), 3);
+        assert!((fixed[0] - 6.0).abs() < 1e-9);
+        assert!((fixed[1] - 2.0).abs() < 1e-9);
+        assert!((fixed[2] - 0.0).abs() < 1e-9);
+
+        // Exact integer divisor -> identical levels
+        let exact_even = build_base_z_levels(10.0, 0.0, 5.0, true);
+        let exact_fixed = build_base_z_levels(10.0, 0.0, 5.0, false);
+        assert_eq!(exact_even, vec![5.0, 0.0]);
+        assert_eq!(exact_fixed, vec![5.0, 0.0]);
+
+        // Single level when span <= max_step
+        assert_eq!(build_base_z_levels(3.0, 0.0, 5.0, true), vec![0.0]);
+        assert_eq!(build_base_z_levels(3.0, 0.0, 5.0, false), vec![0.0]);
+
+        // Near-epsilon remainder (1e-5 mm <= 1e-4 mm) does not emit duplicate level near z_bottom
+        let near_eps = build_base_z_levels(10.0, 0.0, 3.33333, false);
+        assert_eq!(near_eps.len(), 3);
+        assert!((near_eps[2] - 0.0).abs() < 1e-9);
+    }
+
+    fn make_boss_box_doc() -> CadDocument {
+        // 20×20×12 mm vertical boss centered at XY=(0,0), Z in [-12, 0]
+        let mut verts = Vec::new();
+        let mut tris = Vec::new();
+        let mut quad = |a: DVec3, b: DVec3, c: DVec3, d: DVec3| {
+            let base = verts.len() as u32;
+            verts.extend_from_slice(&[a, b, c, d]);
+            for [i0, i1, i2] in [[base, base + 1, base + 2], [base, base + 2, base + 3]] {
+                let v0 = verts[i0 as usize];
+                let v1 = verts[i1 as usize];
+                let v2 = verts[i2 as usize];
+                tris.push(MeshTriangle {
+                    indices: [i0, i1, i2],
+                    normal: (v1 - v0).cross(v2 - v0).normalize_or_zero(),
+                    aabb: Aabb3 {
+                        min: v0.min(v1).min(v2),
+                        max: v0.max(v1).max(v2),
+                    },
+                });
+            }
+        };
+        let (hx, hy, z0, z1) = (10.0, 10.0, -12.0, 0.0);
+        quad(
+            DVec3::new(-hx, -hy, z1),
+            DVec3::new(hx, -hy, z1),
+            DVec3::new(hx, hy, z1),
+            DVec3::new(-hx, hy, z1),
+        );
+        quad(
+            DVec3::new(-hx, hy, z0),
+            DVec3::new(hx, hy, z0),
+            DVec3::new(hx, -hy, z0),
+            DVec3::new(-hx, -hy, z0),
+        );
+        quad(
+            DVec3::new(-hx, -hy, z0),
+            DVec3::new(hx, -hy, z0),
+            DVec3::new(hx, -hy, z1),
+            DVec3::new(-hx, -hy, z1),
+        );
+        quad(
+            DVec3::new(hx, -hy, z0),
+            DVec3::new(hx, hy, z0),
+            DVec3::new(hx, hy, z1),
+            DVec3::new(hx, -hy, z1),
+        );
+        quad(
+            DVec3::new(hx, hy, z0),
+            DVec3::new(-hx, hy, z0),
+            DVec3::new(-hx, hy, z1),
+            DVec3::new(hx, hy, z1),
+        );
+        quad(
+            DVec3::new(-hx, hy, z0),
+            DVec3::new(-hx, -hy, z0),
+            DVec3::new(-hx, -hy, z1),
+            DVec3::new(-hx, hy, z1),
+        );
+        let tri_count = tris.len();
+        let vert_count = verts.len();
+        let body = TriangleMeshBody {
+            id: BodyId(1),
+            name: "BossBox".to_string(),
+            format: MeshFormat::StlBinary,
+            detected_unit: Some(MeshUnitKind::Millimeter),
+            applied_unit: MeshUnitKind::Millimeter,
+            vertices_mm: verts,
+            triangles: tris,
+            aabb_mm: Aabb3 {
+                min: DVec3::new(-hx, -hy, z0),
+                max: DVec3::new(hx, hy, z1),
+            },
+            diagnostics: MeshDiagnostics {
+                raw_triangle_count: tri_count,
+                valid_triangle_count: tri_count,
+                welded_vertex_count: vert_count,
+                degenerate_triangles_removed: 0,
+                open_boundary_edges: 0,
+                non_manifold_edges: 0,
+                is_watertight: true,
+                signed_volume_mm3: (2.0 * hx) * (2.0 * hy) * (z1 - z0),
+            },
+        };
+        CadDocument::from_mesh("BossBox.stl".to_string(), body)
+    }
+
+    #[test]
+    fn waterline3d_operation_honors_even_stepdowns_end_to_end() {
+        let doc = make_boss_box_doc();
+        let mut setup = Setup::new("setup_wl", "Top", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(40.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(12.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::OffsetFromTop {
+                top_allowance: ParamLength::from_mm(0.0),
+            },
+        };
+        let resolved = setup
+            .resolve_immutable(&doc, DisplayUnit::Millimeter)
+            .unwrap();
+        let tool = Tool {
+            id: ToolId("t6_wl".to_string()),
+            tool_number: 1,
+            length_offset_number: 1,
+            diameter_offset_number: 1,
+            name: "6mm Flat".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+            presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+                id: "al",
+                name: "Al",
+                material: "Al",
+                diameter_mm: 6.0,
+                flutes: 3,
+                surface_speed_m_min: 220.0,
+                chipload_mm_tooth: 0.04,
+                default_stepdown_mm: 4.0,
+                default_stepover_mm: 2.0,
+                coolant_override: Some(CoolantMode::AirBlast),
+            })],
+        };
+
+        let run = |even_stepdowns: bool| -> Vec<f64> {
+            let mut op = Operation::new("op_wl", "WL", OperationKind::Waterline3D);
+            op.tool_id = Some(tool.id.clone());
+            op.preset_id = Some("al".to_string());
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
+            op.passes.max_stepdown = ParamLength::from_mm(4.0);
+            op.passes.even_stepdowns = even_stepdowns;
+            if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
+                p.adaptive_stepdown = false;
+                p.detect_flats = false;
+                p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+                p.boundary.tool_containment = ToolContainmentMode::ToolOutsideBoundary;
+            }
+            let cancel = AtomicBool::new(false);
+            let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+                doc: &doc,
+                sketches: &[],
+                setup: &resolved,
+                op: &op,
+                tool: &tool,
+                clearing_tool: None,
+                display_unit: DisplayUnit::Millimeter,
+                is_first_tool_in_setup: true,
+                upstream_rest: &[],
+                carryover_stock: None,
+                fixtures: &[],
+                shared_avoid_regions: &[],
+                cancel: &cancel,
+            })
+            .unwrap();
+            let mut zs: Vec<f64> = tp
+                .segments_wcs
+                .iter()
+                .filter(|s| {
+                    matches!(
+                        s.motion,
+                        SegmentMotion3D::Linear {
+                            role: MotionRole::FinishCut,
+                            ..
+                        } | SegmentMotion3D::Arc {
+                            role: MotionRole::FinishCut,
+                            ..
+                        }
+                    ) && (s.start_wcs.z - s.end_wcs.z).abs() < 1e-4
+                })
+                .map(|s| s.end_wcs.z)
+                .collect();
+            zs.sort_by(|a, b| b.total_cmp(a));
+            zs.dedup_by(|a, b| (*a - *b).abs() <= 1e-3);
+            zs
+        };
+
+        let zs_even = run(true);
+        let zs_fixed = run(false);
+        assert_eq!(zs_even.len(), 3, "zs_even={zs_even:?}");
+        assert!((zs_even[0] - (-10.0 / 3.0)).abs() < 1e-2);
+        assert!((zs_even[1] - (-20.0 / 3.0)).abs() < 1e-2);
+        assert!((zs_even[2] - (-10.0)).abs() < 1e-2);
+
+        assert_eq!(zs_fixed.len(), 3, "zs_fixed={zs_fixed:?}");
+        assert!((zs_fixed[0] - (-4.0)).abs() < 1e-2);
+        assert!((zs_fixed[1] - (-8.0)).abs() < 1e-2);
+        assert!((zs_fixed[2] - (-10.0)).abs() < 1e-2);
     }
 }

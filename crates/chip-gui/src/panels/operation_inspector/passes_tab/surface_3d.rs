@@ -3,15 +3,25 @@ use chip_cam::{
     Rotary2LinearParams, Rotary4AxisPattern, Rotary4AxisSimParams, RotaryCutDirection,
     RotaryPatternMode, RotaryTiltMode, Scallop3DParams, Waterline3DParams, WaterlineOrderMode,
 };
+use chip_math::ParamLength;
 
 use super::PassItemCtx;
 use crate::widgets::section_card;
 
-pub(super) fn show_waterline3d_params(
-    ui: &mut egui::Ui,
-    p: &mut Waterline3DParams,
-    mut item: PassItemCtx<'_>,
-) {
+pub(super) struct Waterline3DParamsUiCtx<'a> {
+    pub p: &'a mut Waterline3DParams,
+    pub max_stepdown: &'a mut ParamLength,
+    pub even_stepdowns: &'a mut bool,
+    pub item: PassItemCtx<'a>,
+}
+
+pub(super) fn show_waterline3d_params(ui: &mut egui::Ui, ctx: Waterline3DParamsUiCtx<'_>) {
+    let Waterline3DParamsUiCtx {
+        p,
+        max_stepdown,
+        even_stepdowns,
+        mut item,
+    } = ctx;
     let (setup_idx, op_idx) = item.ids();
 
     section_card(
@@ -21,6 +31,8 @@ pub(super) fn show_waterline3d_params(
         true,
         |ui| {
             item.grid(ui, "wl3d_passes_grid", |f| {
+                f.set_tip("Primary maximum vertical Z stepdown (ap) between waterline contour slices");
+                f.len("Maximum Stepdown", max_stepdown, "Edit Max Stepdown");
                 f.set_tip("Subdivide Z-levels automatically on shallow slopes to keep cusp height within target");
                 f.check(
                     "Adaptive Stepdown",
@@ -40,6 +52,16 @@ pub(super) fn show_waterline3d_params(
                         "Max Cusp Height",
                         &mut p.max_cusp_height,
                         "Edit Waterline Max Cusp Height",
+                    );
+                } else {
+                    f.set_tip(
+                        "Divide total Z span into equal stepdowns up to Maximum Stepdown instead of fixed descending increments with a shorter final remainder",
+                    );
+                    f.check(
+                        "Even Stepdowns",
+                        even_stepdowns,
+                        "Equalize Z Levels",
+                        "Toggle Even Stepdowns",
                     );
                 }
                 f.set_tip("Automatically inject exact Z-levels on detected horizontal flat plateaus");
