@@ -85,6 +85,7 @@ pub fn build_model_archetype(
         ModelArchetype::SteppedSlopedDome => build_stepped_sloped_dome(rng),
         ModelArchetype::ClosedCavityMold => build_closed_cavity_mold(rng),
         ModelArchetype::DualBossPlate => build_dual_boss_plate(rng),
+        ModelArchetype::TorusConeFilletHousing => build_torus_cone_fillet_housing(rng),
     }
 }
 
@@ -1903,4 +1904,176 @@ fn encode_dual_boss_plate_stl(
     }
 
     encode_binary_stl(&tris)
+}
+
+/// Encodes an exact watertight ISO 10303-21 STEP solid combining a planar base, a periodic
+/// conical frustum (`CONICAL_SURFACE`), a periodic toroidal shoulder fillet (`TOROIDAL_SURFACE`),
+/// an upper cylindrical boss (`CYLINDRICAL_SURFACE`), and a sharp planar top rim (`PLANE`).
+///
+/// Setting `reverse_shell_order = true` reverses the `CLOSED_SHELL` face ordering so face, loop,
+/// and edge indices permute on reload (exercising `rematch_loop` and `rematch_edge`).
+#[must_use]
+pub fn encode_torus_cone_fillet_housing_step(
+    r_base: f64,
+    h_cone: f64,
+    r_fillet: f64,
+    h_cyl: f64,
+    reverse_shell_order: bool,
+) -> String {
+    let dr_cone = 4.0_f64.min((r_base - r_fillet - 6.0).max(2.0));
+    let r_mid = r_base - dr_cone;
+    let r_top = r_mid - r_fillet;
+    let semi_angle_rad = dr_cone.atan2(h_cone);
+    let z0 = 0.0;
+    let z1 = h_cone;
+    let z2 = h_cone + r_fillet;
+    let z3 = z2 + h_cyl;
+
+    let seam_len = (dr_cone * dr_cone + h_cone * h_cone).sqrt();
+    let cone_dir_x = -dr_cone / seam_len;
+    let cone_dir_z = h_cone / seam_len;
+
+    let shell_faces = if reverse_shell_order {
+        "#60,#50,#40,#30,#20"
+    } else {
+        "#20,#30,#40,#50,#60"
+    };
+
+    format!(
+        "\
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Periodic Conical + Toroidal Fillet Housing'),'2;1');
+FILE_NAME('torus_cone_fillet_housing.step','2026-12-13T00:00:00',(''),(''),'ChipCutter','ChipCutter','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);
+#2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');
+#3 = SHAPE_DEFINITION_REPRESENTATION(#4,#10);
+#4 = PRODUCT_DEFINITION_SHAPE('','',#5);
+#5 = PRODUCT_DEFINITION('design','',#6,#9);
+#6 = PRODUCT_DEFINITION_FORMATION('','',#7);
+#7 = PRODUCT('TorusConeFilletHousing','TorusConeFilletHousing','',(#8));
+#8 = PRODUCT_CONTEXT('',#2,'mechanical');
+#9 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');
+#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#15),#900);
+#11 = AXIS2_PLACEMENT_3D('',#12,#13,#14);
+#12 = CARTESIAN_POINT('',(0.,0.,0.));
+#13 = DIRECTION('',(0.,0.,1.));
+#14 = DIRECTION('',(1.,0.,0.));
+#15 = MANIFOLD_SOLID_BREP('',#16);
+#16 = CLOSED_SHELL('',({shell_faces}));
+#17 = DIRECTION('',(0.,0.,-1.));
+#18 = DIRECTION('',(0.,-1.,0.));
+#19 = DIRECTION('',({cone_dir_x:.12},0.,{cone_dir_z:.12}));
+#100 = VERTEX_POINT('',#101);
+#101 = CARTESIAN_POINT('',({r_base:.8},0.,{z0:.8}));
+#102 = VERTEX_POINT('',#103);
+#103 = CARTESIAN_POINT('',({r_mid:.8},0.,{z1:.8}));
+#104 = VERTEX_POINT('',#105);
+#105 = CARTESIAN_POINT('',({r_top:.8},0.,{z2:.8}));
+#106 = VERTEX_POINT('',#107);
+#107 = CARTESIAN_POINT('',({r_top:.8},0.,{z3:.8}));
+#110 = AXIS2_PLACEMENT_3D('',#111,#13,#14);
+#111 = CARTESIAN_POINT('',(0.,0.,{z0:.8}));
+#112 = CIRCLE('',#110,{r_base:.8});
+#113 = EDGE_CURVE('',#100,#100,#112,.T.);
+#120 = AXIS2_PLACEMENT_3D('',#121,#13,#14);
+#121 = CARTESIAN_POINT('',(0.,0.,{z1:.8}));
+#122 = CIRCLE('',#120,{r_mid:.8});
+#123 = EDGE_CURVE('',#102,#102,#122,.T.);
+#130 = AXIS2_PLACEMENT_3D('',#131,#13,#14);
+#131 = CARTESIAN_POINT('',(0.,0.,{z2:.8}));
+#132 = CIRCLE('',#130,{r_top:.8});
+#133 = EDGE_CURVE('',#104,#104,#132,.T.);
+#140 = AXIS2_PLACEMENT_3D('',#141,#13,#14);
+#141 = CARTESIAN_POINT('',(0.,0.,{z3:.8}));
+#142 = CIRCLE('',#140,{r_top:.8});
+#143 = EDGE_CURVE('',#106,#106,#142,.T.);
+#150 = VECTOR('',#19,1.);
+#151 = LINE('',#101,#150);
+#152 = EDGE_CURVE('',#100,#102,#151,.T.);
+#160 = CARTESIAN_POINT('',({r_top:.8},0.,{z1:.8}));
+#161 = AXIS2_PLACEMENT_3D('',#160,#18,#14);
+#162 = CIRCLE('',#161,{r_fillet:.8});
+#163 = EDGE_CURVE('',#102,#104,#162,.T.);
+#170 = VECTOR('',#13,1.);
+#171 = LINE('',#105,#170);
+#172 = EDGE_CURVE('',#104,#106,#171,.T.);
+#20 = ADVANCED_FACE('',(#21),#24,.F.);
+#21 = FACE_OUTER_BOUND('',#22,.T.);
+#22 = EDGE_LOOP('',(#23));
+#23 = ORIENTED_EDGE('',*,*,#113,.F.);
+#24 = PLANE('',#110);
+#30 = ADVANCED_FACE('',(#31),#38,.T.);
+#31 = FACE_OUTER_BOUND('',#32,.T.);
+#32 = EDGE_LOOP('',(#33,#34,#35,#36));
+#33 = ORIENTED_EDGE('',*,*,#123,.F.);
+#34 = ORIENTED_EDGE('',*,*,#152,.F.);
+#35 = ORIENTED_EDGE('',*,*,#113,.T.);
+#36 = ORIENTED_EDGE('',*,*,#152,.T.);
+#37 = AXIS2_PLACEMENT_3D('',#121,#17,#14);
+#38 = CONICAL_SURFACE('',#37,{r_mid:.8},{semi_angle_rad:.12});
+#40 = ADVANCED_FACE('',(#41),#48,.T.);
+#41 = FACE_OUTER_BOUND('',#42,.T.);
+#42 = EDGE_LOOP('',(#43,#44,#45,#46));
+#43 = ORIENTED_EDGE('',*,*,#123,.T.);
+#44 = ORIENTED_EDGE('',*,*,#163,.T.);
+#45 = ORIENTED_EDGE('',*,*,#133,.F.);
+#46 = ORIENTED_EDGE('',*,*,#163,.F.);
+#48 = TOROIDAL_SURFACE('',#120,{r_top:.8},{r_fillet:.8});
+#50 = ADVANCED_FACE('',(#51),#58,.T.);
+#51 = FACE_OUTER_BOUND('',#52,.T.);
+#52 = EDGE_LOOP('',(#53,#54,#55,#56));
+#53 = ORIENTED_EDGE('',*,*,#133,.T.);
+#54 = ORIENTED_EDGE('',*,*,#172,.T.);
+#55 = ORIENTED_EDGE('',*,*,#143,.F.);
+#56 = ORIENTED_EDGE('',*,*,#172,.F.);
+#58 = CYLINDRICAL_SURFACE('',#130,{r_top:.8});
+#60 = ADVANCED_FACE('',(#61),#64,.T.);
+#61 = FACE_OUTER_BOUND('',#62,.T.);
+#62 = EDGE_LOOP('',(#63));
+#63 = ORIENTED_EDGE('',*,*,#143,.T.);
+#64 = PLANE('',#140);
+#900 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#904)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#901,#902,#903)) REPRESENTATION_CONTEXT('Context #1','3D Context') );
+#901 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#902 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#903 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#904 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#901,'distance_accuracy_value','accuracy');
+ENDSEC;
+END-ISO-10303-21;
+"
+    )
+}
+
+fn build_torus_cone_fillet_housing(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let r_base = rng.f64_step("periodic_r_base_mm", 22.0, 26.0, 1.0);
+    let h_cone = rng.f64_step("periodic_h_cone_mm", 8.0, 10.0, 1.0);
+    let r_fillet = rng.f64_step("periodic_r_fillet_mm", 3.0, 4.0, 0.5);
+    let h_cyl = rng.f64_step("periodic_h_cyl_mm", 5.0, 7.0, 1.0);
+
+    let step = encode_torus_cone_fillet_housing_step(r_base, h_cone, r_fillet, h_cyl, false);
+    let file_name = ModelArchetype::TorusConeFilletHousing.default_file_name();
+    let doc = MonstertruckKernel
+        .load_step_bytes(file_name, step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .map_err(|e| StepError::Execution(format!("load torus-cone-fillet-housing STEP: {e}")))?;
+
+    let total_h = h_cone + r_fillet + h_cyl;
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::TorusConeFilletHousing),
+        file_name,
+        ModelFormat::Step,
+        DVec3::new(-r_base, -r_base, 0.0),
+        DVec3::new(r_base, r_base, total_h),
+    );
+    features.outer_radius_mm = Some(r_base);
+    features.base_height_mm = Some(h_cone);
+    features.fillet_radius_mm = Some(r_fillet);
+
+    Ok(GeneratedArchetype {
+        doc,
+        bytes: step.into_bytes(),
+        features,
+    })
 }

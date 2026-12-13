@@ -41,6 +41,23 @@ impl ProjectDocument {
         if doc.schema_version < Self::CURRENT_SCHEMA_VERSION {
             doc.schema_version = Self::CURRENT_SCHEMA_VERSION;
         }
+        // Normalize legacy Milestone 7 `Circle { center_xy }` fields into parametric
+        // `center_x` / `center_y` on load so subsequent saves/re-serializations never lose them.
+        for sketch in &mut doc.sketches {
+            for entry in &mut sketch.entities {
+                if let chip_sketch::SketchEntity::Circle {
+                    center_x,
+                    center_y,
+                    center_xy,
+                    ..
+                } = &mut entry.entity
+                    && let Some(legacy) = center_xy.take()
+                {
+                    *center_x = chip_math::ParamLength::from_mm(legacy.x);
+                    *center_y = chip_math::ParamLength::from_mm(legacy.y);
+                }
+            }
+        }
         Ok(doc)
     }
 

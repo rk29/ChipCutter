@@ -30,6 +30,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<InchDrillOutput>();
     reg.register_param::<TypographyStyle>();
     reg.register_param::<CadMeasurementMetric>();
+    reg.register_param::<SketchPrimitiveKind>();
+    reg.register_param::<SketchEntityEdit>();
+    reg.register_param::<SampleCategoryKind>();
 }
 
 // ── ValidationOutcome ────────────────────────────────────────────────────────────────────────────
@@ -113,6 +116,12 @@ pub enum ImportAssetKind {
     TriangleMeshInchOverride,
     SvgWithDpiScale,
     Fusion360ToolLibrary,
+    ThreeMfNativeUnits,
+    ThreeMfMultiObject,
+    ObjNgonMesh,
+    DxfArcsSplinesBlocks,
+    SvgNestedTransforms,
+    Fusion360JsonLibrary,
 }
 
 impl StepParam for ImportAssetKind {
@@ -125,6 +134,12 @@ impl StepParam for ImportAssetKind {
         "triangle-mesh-inch-override",
         "svg-with-dpi-scale",
         "fusion-360-tool-library",
+        "3mf-native-units",
+        "3mf-multi-object",
+        "obj-ngon-mesh",
+        "dxf-arcs-splines-blocks",
+        "svg-nested-transforms",
+        "fusion-360-json-library",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -136,6 +151,12 @@ impl StepParam for ImportAssetKind {
             "triangle-mesh-inch-override" => Some(Self::TriangleMeshInchOverride),
             "svg-with-dpi-scale" => Some(Self::SvgWithDpiScale),
             "fusion-360-tool-library" => Some(Self::Fusion360ToolLibrary),
+            "3mf-native-units" => Some(Self::ThreeMfNativeUnits),
+            "3mf-multi-object" => Some(Self::ThreeMfMultiObject),
+            "obj-ngon-mesh" => Some(Self::ObjNgonMesh),
+            "dxf-arcs-splines-blocks" => Some(Self::DxfArcsSplinesBlocks),
+            "svg-nested-transforms" => Some(Self::SvgNestedTransforms),
+            "fusion-360-json-library" => Some(Self::Fusion360JsonLibrary),
             _ => None,
         }
     }
@@ -399,6 +420,9 @@ pub enum InvalidAssetFixture {
     InvalidProjectFiles,
     InvalidChipzBundles,
     GCodeOversizedFile,
+    ThreeMfOversizedArchive,
+    CorruptFontFile,
+    ChipzSecurityMatrix,
 }
 
 impl StepParam for InvalidAssetFixture {
@@ -412,6 +436,9 @@ impl StepParam for InvalidAssetFixture {
         "invalid-project-files",
         "invalid-chipz-bundles",
         "gcode-oversized-file",
+        "3mf-oversized-archive",
+        "corrupt-font-file",
+        "chipz-security-matrix",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -424,6 +451,9 @@ impl StepParam for InvalidAssetFixture {
             "invalid-project-files" => Some(Self::InvalidProjectFiles),
             "invalid-chipz-bundles" => Some(Self::InvalidChipzBundles),
             "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
+            "3mf-oversized-archive" => Some(Self::ThreeMfOversizedArchive),
+            "corrupt-font-file" => Some(Self::CorruptFontFile),
+            "chipz-security-matrix" => Some(Self::ChipzSecurityMatrix),
             _ => None,
         }
     }
@@ -490,6 +520,13 @@ pub enum InvalidAssetFault {
     CorruptedChipzBundle,
     PathTraversalChipzBundle,
     GCodeOversizedFile,
+    ThreeMfOversizedArchive,
+    CorruptFontFile,
+    ChipzOversizedArchive,
+    ChipzExternalAsset,
+    ChipzMissingManifest,
+    ChipzMissingModel,
+    ChipzChecksumMismatch,
 }
 
 impl StepParam for InvalidAssetFault {
@@ -503,6 +540,13 @@ impl StepParam for InvalidAssetFault {
         "corrupted-chipz-bundle",
         "path-traversal-chipz-bundle",
         "gcode-oversized-file",
+        "3mf-oversized-archive",
+        "corrupt-font-file",
+        "chipz-oversized-archive",
+        "chipz-external-asset",
+        "chipz-missing-manifest",
+        "chipz-missing-model",
+        "chipz-checksum-mismatch",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -515,6 +559,13 @@ impl StepParam for InvalidAssetFault {
             "corrupted-chipz-bundle" => Some(Self::CorruptedChipzBundle),
             "path-traversal-chipz-bundle" => Some(Self::PathTraversalChipzBundle),
             "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
+            "3mf-oversized-archive" => Some(Self::ThreeMfOversizedArchive),
+            "corrupt-font-file" => Some(Self::CorruptFontFile),
+            "chipz-oversized-archive" => Some(Self::ChipzOversizedArchive),
+            "chipz-external-asset" => Some(Self::ChipzExternalAsset),
+            "chipz-missing-manifest" => Some(Self::ChipzMissingManifest),
+            "chipz-missing-model" => Some(Self::ChipzMissingModel),
+            "chipz-checksum-mismatch" => Some(Self::ChipzChecksumMismatch),
             _ => None,
         }
     }
@@ -528,6 +579,7 @@ pub enum StepRevisionChange {
     MovedBore,
     RemovedBore,
     ShiftedTopPlanarFaceHeight,
+    ShiftedLoopEdge,
 }
 
 impl StepParam for StepRevisionChange {
@@ -536,6 +588,7 @@ impl StepParam for StepRevisionChange {
         "moved-cylindrical-bore",
         "removed-cylindrical-bore",
         "shifted-top-planar-face-height",
+        "shifted-loop-edge",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -543,6 +596,7 @@ impl StepParam for StepRevisionChange {
             "moved-cylindrical-bore" => Some(Self::MovedBore),
             "removed-cylindrical-bore" => Some(Self::RemovedBore),
             "shifted-top-planar-face-height" => Some(Self::ShiftedTopPlanarFaceHeight),
+            "shifted-loop-edge" => Some(Self::ShiftedLoopEdge),
             _ => None,
         }
     }
@@ -696,6 +750,9 @@ pub enum CadMeasurementMetric {
     BoreCenterSpacing,
     ParallelFaceGap,
     DihedralAngle,
+    EdgeLength,
+    BoreToFace,
+    MeshHitDistance,
 }
 
 impl StepParam for CadMeasurementMetric {
@@ -705,6 +762,9 @@ impl StepParam for CadMeasurementMetric {
         "bore-center-spacing",
         "parallel-face-gap",
         "dihedral-angle",
+        "edge-length",
+        "bore-to-face",
+        "mesh-hit-distance",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -713,6 +773,99 @@ impl StepParam for CadMeasurementMetric {
             "bore-center-spacing" => Some(Self::BoreCenterSpacing),
             "parallel-face-gap" => Some(Self::ParallelFaceGap),
             "dihedral-angle" => Some(Self::DihedralAngle),
+            "edge-length" => Some(Self::EdgeLength),
+            "bore-to-face" => Some(Self::BoreToFace),
+            "mesh-hit-distance" => Some(Self::MeshHitDistance),
+            _ => None,
+        }
+    }
+}
+
+// ── SketchPrimitiveKind ──────────────────────────────────────────────────────────────────────────
+
+/// Parametric 2D sketch primitive authored in extended sketch authoring scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SketchPrimitiveKind {
+    Slot,
+    RegularPolygon,
+    ArcPolyline,
+    LinearHoleGrid,
+}
+
+impl StepParam for SketchPrimitiveKind {
+    const TYPE_NAME: &'static str = "SketchPrimitiveKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "slot",
+        "regular-polygon",
+        "arc-polyline",
+        "linear-hole-grid",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "slot" => Some(Self::Slot),
+            "regular-polygon" => Some(Self::RegularPolygon),
+            "arc-polyline" => Some(Self::ArcPolyline),
+            "linear-hole-grid" => Some(Self::LinearHoleGrid),
+            _ => None,
+        }
+    }
+}
+
+// ── SketchEntityEdit ─────────────────────────────────────────────────────────────────────────────
+
+/// Mutation applied to the active entity in a 2D sketch (`move` vs `remove`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SketchEntityEdit {
+    Move,
+    Remove,
+}
+
+impl StepParam for SketchEntityEdit {
+    const TYPE_NAME: &'static str = "SketchEntityEdit";
+    const VARIANTS: &'static [&'static str] = &["move", "remove"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "move" => Some(Self::Move),
+            "remove" => Some(Self::Remove),
+            _ => None,
+        }
+    }
+}
+
+// ── SampleCategoryKind ───────────────────────────────────────────────────────────────────────────
+
+/// Built-in sample and tutorial catalog family opened in sample-coverage scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SampleCategoryKind {
+    Milling2d,
+    Surfacing3d,
+    Rotary4Axis,
+    VcarveInlay,
+    WorkholdingWizards,
+    Tutorials2dAnd3d,
+}
+
+impl StepParam for SampleCategoryKind {
+    const TYPE_NAME: &'static str = "SampleCategoryKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "2d-milling",
+        "3d-surfacing",
+        "4-axis-rotary",
+        "vcarve-inlay",
+        "workholding-wizards",
+        "2d-and-3d-tutorials",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "2d-milling" => Some(Self::Milling2d),
+            "3d-surfacing" => Some(Self::Surfacing3d),
+            "4-axis-rotary" => Some(Self::Rotary4Axis),
+            "vcarve-inlay" => Some(Self::VcarveInlay),
+            "workholding-wizards" => Some(Self::WorkholdingWizards),
+            "2d-and-3d-tutorials" => Some(Self::Tutorials2dAnd3d),
             _ => None,
         }
     }

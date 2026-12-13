@@ -19,6 +19,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<FixedStockFault>();
     reg.register_param::<PartStockConfig>();
     reg.register_param::<PoseRotationMode>();
+    reg.register_param::<TimelineScrubPoint>();
 }
 
 // ── StockSimMode ─────────────────────────────────────────────────────────────────────────────────
@@ -31,6 +32,8 @@ pub enum StockSimMode {
     Rotary4thAxis,
     MultiSetup,
     MachinedPartVolumetric3d,
+    GpuVolumetric3d,
+    GpuRotary4Axis,
 }
 
 impl StepParam for StockSimMode {
@@ -41,6 +44,8 @@ impl StepParam for StockSimMode {
         "4th-axis-rotary",
         "multi-setup",
         "machined-part-volumetric-3d",
+        "gpu-volumetric-3d",
+        "gpu-rotary-4-axis",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -50,6 +55,8 @@ impl StepParam for StockSimMode {
             "4th-axis-rotary" => Some(Self::Rotary4thAxis),
             "multi-setup" => Some(Self::MultiSetup),
             "machined-part-volumetric-3d" => Some(Self::MachinedPartVolumetric3d),
+            "gpu-volumetric-3d" => Some(Self::GpuVolumetric3d),
+            "gpu-rotary-4-axis" => Some(Self::GpuRotary4Axis),
             _ => None,
         }
     }
@@ -114,6 +121,7 @@ pub enum SimDiagnosticKind {
     ChuckCollision,
     UnsafePlunge,
     NeckReachCollision,
+    ShankCollision,
 }
 
 impl StepParam for SimDiagnosticKind {
@@ -127,6 +135,7 @@ impl StepParam for SimDiagnosticKind {
         "chuck-collision",
         "unsafe-plunge",
         "neck-reach-collision",
+        "shank-collision",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -139,6 +148,7 @@ impl StepParam for SimDiagnosticKind {
             "chuck-collision" => Some(Self::ChuckCollision),
             "unsafe-plunge" => Some(Self::UnsafePlunge),
             "neck-reach-collision" => Some(Self::NeckReachCollision),
+            "shank-collision" => Some(Self::ShankCollision),
             _ => None,
         }
     }
@@ -437,6 +447,30 @@ impl StepParam for PoseRotationMode {
         match token {
             "axis-angle" => Some(Self::AxisAngle),
             "euler-angles" => Some(Self::EulerAngles),
+            _ => None,
+        }
+    }
+}
+
+// ── TimelineScrubPoint ───────────────────────────────────────────────────────────────────────────
+
+/// Target checkpoint timestamp scrubbed along a multi-operation simulation timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimelineScrubPoint {
+    Midpoint,
+    End,
+    CrashTimestamp,
+}
+
+impl StepParam for TimelineScrubPoint {
+    const TYPE_NAME: &'static str = "TimelineScrubPoint";
+    const VARIANTS: &'static [&'static str] = &["midpoint", "end", "crash-timestamp"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "midpoint" => Some(Self::Midpoint),
+            "end" => Some(Self::End),
+            "crash-timestamp" => Some(Self::CrashTimestamp),
             _ => None,
         }
     }

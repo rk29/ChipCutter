@@ -4,7 +4,6 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
   I want GPU-accelerated volumetric and 4th-axis rotary stock simulation to match standard remaining-stock metrology, timeline scrubbing to restore intermediate checkpoints monotonically, wide-shank rubs to be detected explicitly, and top-down simulation to warn when an undercut requires full 3D volumetric simulation
   So that fast previews, timeline inspection, and collision checks stay trustworthy across every machining strategy
 
-  @ignore
   Scenario: GPU-accelerated volumetric and 4th-axis rotary stock simulation matches standard remaining-stock metrology and collision diagnostics within tolerance
     Given a overhanging-roof 3D model
     And a 3-axis setup with exact-model-box stock
@@ -17,7 +16,6 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
     Then GPU-accelerated volumetric and 4th-axis rotary stock simulation matches standard remaining-stock metrology and collision diagnostics within tolerance
     And stock simulation reports finite remaining-stock volume, removed volume, and surface deviation metrology
 
-  @ignore
   Scenario: Scrubbing a multi-operation simulation timeline to intermediate and crash timestamps restores checkpoints accurately with monotonic material removal
     Given a pocketed-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
@@ -30,7 +28,6 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
     And I scrub the simulation timeline to crash-timestamp
     Then scrubbing the simulation timeline restores intermediate and crash checkpoints accurately with monotonically decreasing remaining stock volume
 
-  @ignore
   Scenario: Wide-shank rubbing collisions are detected explicitly and top-down stock simulation warns when an undercut part requires full 3D volumetric simulation
     Given a overhanging-t-flange 3D model
     And a 3-axis setup with exact-model-box stock

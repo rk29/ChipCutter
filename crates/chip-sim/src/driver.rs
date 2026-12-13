@@ -360,6 +360,20 @@ fn prepare_initial_stock(
                 hf.rasterize_target(&horiz_up, &tris);
             }
         }
+        let mut pre_diagnostics = Vec::new();
+        let has_undercut_cutter = input.operations.iter().any(|op| {
+            matches!(
+                op.tool.geometry,
+                CutterGeometry::LollipopEndmill { .. }
+                    | CutterGeometry::SlotMill { .. }
+                    | CutterGeometry::DovetailCutter { .. }
+            )
+        });
+        if has_undercut_cutter {
+            pre_diagnostics.push(SimDiagnostic::heightmap_undercut_advisory(
+                input.setup.stock.aabb_wcs().center(),
+            ));
+        }
         if let Some(p) = progress {
             p.report(0.08, SimProgressStage::PreparingStock);
         }
@@ -367,7 +381,7 @@ fn prepare_initial_stock(
             SimEngineKind::Heightmap,
             SimulatedStock::Heightfield(hf),
             None,
-            Vec::new(),
+            pre_diagnostics,
         ))
     }
 }

@@ -20,9 +20,11 @@ pub mod orientation_workholding;
 pub mod params;
 pub mod post;
 pub mod project;
+pub mod project_p44;
 pub mod setups;
 pub mod simulation;
 pub mod sketches;
+pub mod sketches_p44;
 
 use crate::registry::StepRegistry;
 
@@ -34,6 +36,7 @@ pub fn build_default_registry() -> StepRegistry {
     contextual::register(&mut reg);
     cad::register(&mut reg);
     sketches::register(&mut reg);
+    sketches_p44::register(&mut reg);
     setups::register(&mut reg);
     fixture_plate::register(&mut reg);
     cam::register(&mut reg);
@@ -46,6 +49,7 @@ pub fn build_default_registry() -> StepRegistry {
     simulation::register(&mut reg);
     post::register(&mut reg);
     project::register(&mut reg);
+    project_p44::register(&mut reg);
     gui::register(&mut reg);
     global_tools_derived_presets::register(&mut reg);
     orientation_workholding::register(&mut reg);

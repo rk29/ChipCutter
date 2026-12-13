@@ -28,7 +28,7 @@ pub use snap::{SketchSnapContext, snap_sketch_point_2d};
 pub use svg_import::{SvgImportOptions, SvgImportReport, import_svg_bytes, import_svg_path};
 pub use typography::{
     BUILTIN_DEJAVU_SANS_BOLD_TTF, CustomFontMap, HersheyFontKind, SketchFontSource, SketchTextSpec,
-    TextHAlign, TextVAlign,
+    TextHAlign, TextVAlign, validate_ttf_font_bytes,
 };
 
 #[cfg(test)]

@@ -1,0 +1,923 @@
+//! Milestone `p44-m4` 2D sketch, custom font typography, and complex DXF/SVG vector import BDD steps
+//! (`behavior/sketches/sketch_primitives_and_vectors.feature`).
+
+use std::f64::consts::PI;
+
+use chip_cam::{
+    ContourCompensation, GeometrySelectionItem, HeightReference, HeightSpec, Operation,
+    OperationKind, Setup, StrategyParams, WorkOffsetSlot,
+};
+use chip_math::{Aabb2, ArcPolyline2D, ArcSegment2D, DVec2, DisplayUnit, ParamLength};
+use chip_project::{ProjectDocument, compute_sha256_hex};
+use chip_sketch::{
+    BUILTIN_DEJAVU_SANS_BOLD_TTF, DxfImportReport, PointPatternSpec, PolygonSizingMode,
+    SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer, SketchTextSpec, SlotLengthMode,
+    SvgImportReport, TextHAlign, TextVAlign, VectorImportUnits,
+};
+
+use crate::{
+    builders::{project::fixed_box_stock, tools::flat_endmill},
+    registry::{StepError, StepRegistry},
+    steps::{
+        cad::TempDiskFile,
+        params::{SketchEntityEdit, SketchPrimitiveKind},
+    },
+    world::BddWorld,
+};
+
+/// State for `behavior/sketches/sketch_primitives_and_vectors.feature`.
+#[derive(Debug, Default)]
+pub struct SketchesP44State {
+    // Scenario 2.1: Extended sketch primitives + entity move/remove CRUD
+    pub primitives_sketch_id: Option<String>,
+    pub active_entity_id: Option<String>,
+    pub authored_kinds: Vec<SketchPrimitiveKind>,
+    pub grid_holes_before_move: Vec<DVec2>,
+    pub grid_holes_after_move: Vec<DVec2>,
+    pub move_delta_mm: Option<(f64, f64)>,
+    pub removed_entity_id: Option<String>,
+
+    // Scenario 2.2: Custom .ttf font outline typography + corrupt .ttf rejection
+    pub custom_font_file: Option<TempDiskFile>,
+    pub corrupt_font_file: Option<TempDiskFile>,
+    pub custom_font_strokes: Vec<ArcPolyline2D>,
+    pub baseline_unrotated_aabb: Option<Aabb2>,
+    pub custom_font_aabb: Option<Aabb2>,
+    pub custom_font_region_count: usize,
+    pub corrupt_font_error: Option<String>,
+
+    // Scenario 2.3: Complex DXF (bulge arcs, splines, ellipses, blocks/inserts) & SVG (nested <g>, transforms, <use>)
+    pub complex_dxf_bytes: Vec<u8>,
+    pub complex_svg_bytes: Vec<u8>,
+    pub complex_dxf_report: Option<DxfImportReport>,
+    pub complex_svg_report: Option<SvgImportReport>,
+}
+
+pub(crate) fn register(reg: &mut StepRegistry) {
+    // Scenario 2.1
+    reg.when_param(
+        "I author a {primitive:SketchPrimitiveKind} sketch entity",
+        when_author_sketch_primitive,
+    );
+    reg.when_param(
+        "I {edit:SketchEntityEdit} the active sketch entity",
+        when_edit_active_sketch_entity,
+    );
+    reg.then(
+        "the authored sketch primitives rebuild cleanly after editing and produce valid 2D cutting toolpaths",
+        then_authored_primitives_rebuild_and_produce_toolpaths,
+    );
+
+    // Scenario 2.2
+    reg.when(
+        "I place custom-font outline typography with alignment, rotation, and letter spacing",
+        when_place_custom_font_outline_typography,
+    );
+    reg.then(
+        "the custom font outline typography produces aligned, rotated, and spaced closed letter shapes suitable for carving",
+        then_custom_font_typography_aligned_rotated_spaced,
+    );
+
+    // Scenario 2.3
+    reg.given(
+        "complex DXF and SVG vector artwork files containing arcs, splines, ellipses, blocks, and nested group transforms",
+        given_complex_dxf_and_svg_artwork,
+    );
+    reg.then(
+        "both the complex DXF drawing and nested SVG artwork resolve into closed machinable profiles",
+        then_complex_dxf_and_svg_resolve_closed_profiles,
+    );
+}
+
+// ── Scenario 2.1: Slot, RegularPolygon, ArcPolyline, LinearHoleGrid + Move/Remove CRUD ───────────
+
+fn when_author_sketch_primitive(
+    world: &mut BddWorld,
+    primitive: SketchPrimitiveKind,
+) -> Result<(), StepError> {
+    let mut project = match world.project.take() {
+        Some(p) => p,
+        None => {
+            let mut p = ProjectDocument::new("Custom Font Typography");
+            let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+            setup.stock = fixed_box_stock(80.0, 60.0, 10.0, 0.0);
+            p.setups.push(setup);
+            let sk = world
+                .sketches
+                .typography
+                .as_ref()
+                .map(|t| t.sketch.clone())
+                .unwrap_or_else(|| SketchLayer::new("sk_text_1", "Lettering Sketch", "setup_1"));
+            p.sketches.push(sk);
+            p
+        }
+    };
+    let setup_idx = world.active_setup_idx;
+    let setup = project
+        .setups
+        .get(setup_idx)
+        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let setup_id = setup.id.clone();
+    let (stock_w, stock_h) = match &setup.stock {
+        chip_cam::StockConfig::FixedBox {
+            width_x, depth_y, ..
+        } => (width_x.value_mm, depth_y.value_mm),
+        _ => (70.0, 60.0),
+    };
+
+    let sketch_id = world
+        .sketches
+        .p44_m4
+        .primitives_sketch_id
+        .clone()
+        .unwrap_or_else(|| "sk_p44_primitives".to_string());
+    if !project.sketches.iter().any(|s| s.id == sketch_id) {
+        project.sketches.push(SketchLayer::new(
+            &sketch_id,
+            "P44 Primitives Layout",
+            &setup_id,
+        ));
+    }
+
+    let entry = match primitive {
+        SketchPrimitiveKind::Slot => SketchEntityEntry {
+            id: "ent_slot".to_string(),
+            name: "Mount Slot".to_string(),
+            sub_layer: Some("SLOTS".to_string()),
+            is_construction: false,
+            entity: SketchEntity::Slot {
+                mode: SlotLengthMode::OverallLength,
+                x: ParamLength::from_mm(stock_w * 0.28),
+                y: ParamLength::from_mm(stock_h * 0.28),
+                length: ParamLength::from_mm(18.0),
+                width: ParamLength::from_mm(7.0),
+                angle_deg: 0.0,
+            },
+        },
+        SketchPrimitiveKind::RegularPolygon => SketchEntityEntry {
+            id: "ent_polygon".to_string(),
+            name: "Hex Boss".to_string(),
+            sub_layer: Some("BOSSES".to_string()),
+            is_construction: false,
+            entity: SketchEntity::RegularPolygon {
+                center_x: ParamLength::from_mm(stock_w * 0.72),
+                center_y: ParamLength::from_mm(stock_h * 0.28),
+                sides: 6,
+                sizing: PolygonSizingMode::AcrossFlats,
+                diameter: ParamLength::from_mm(14.0),
+                corner_radius: ParamLength::from_mm(1.0),
+                rotation_deg: 0.0,
+            },
+        },
+        SketchPrimitiveKind::ArcPolyline => {
+            // Closed D-shaped contour combining straight line segments with a semicircular arc.
+            let cx = stock_w * 0.28;
+            let cy = stock_h * 0.72;
+            let r = 6.0;
+            let half_len = 5.0;
+            let p_bl = DVec2::new(cx - half_len, cy - r);
+            let p_br = DVec2::new(cx + half_len, cy - r);
+            let p_tr = DVec2::new(cx + half_len, cy + r);
+            let p_tl = DVec2::new(cx - half_len, cy + r);
+            let poly = ArcPolyline2D {
+                segments: vec![
+                    ArcSegment2D::Line {
+                        start: p_bl,
+                        end: p_br,
+                    },
+                    ArcSegment2D::Arc {
+                        start: p_br,
+                        end: p_tr,
+                        center: DVec2::new(cx + half_len, cy),
+                        radius: r,
+                        ccw: true,
+                    },
+                    ArcSegment2D::Line {
+                        start: p_tr,
+                        end: p_tl,
+                    },
+                    ArcSegment2D::Arc {
+                        start: p_tl,
+                        end: p_bl,
+                        center: DVec2::new(cx - half_len, cy),
+                        radius: r,
+                        ccw: true,
+                    },
+                ],
+                closed: true,
+            };
+            SketchEntityEntry {
+                id: "ent_arc_poly".to_string(),
+                name: "Curved Polyline".to_string(),
+                sub_layer: Some("PROFILES".to_string()),
+                is_construction: false,
+                entity: SketchEntity::Polyline {
+                    polyline: poly,
+                    translate_x: ParamLength::from_mm(0.0),
+                    translate_y: ParamLength::from_mm(0.0),
+                    scale: 1.0,
+                    rotation_deg: 0.0,
+                },
+            }
+        }
+        SketchPrimitiveKind::LinearHoleGrid => SketchEntityEntry {
+            id: "ent_hole_grid".to_string(),
+            name: "Linear Hole Grid".to_string(),
+            sub_layer: Some("HOLES".to_string()),
+            is_construction: false,
+            entity: SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
+                origin_x: ParamLength::from_mm(stock_w * 0.62),
+                origin_y: ParamLength::from_mm(stock_h * 0.64),
+                count_x: 2,
+                count_y: 2,
+                spacing_x: ParamLength::from_mm(8.0),
+                spacing_y: ParamLength::from_mm(8.0),
+                angle_deg: 0.0,
+                hole_diameter: ParamLength::from_mm(4.5),
+            }),
+        },
+    };
+
+    let entity_id = entry.id.clone();
+    world
+        .driver
+        .author_sketch_entity(&mut project, &sketch_id, &entry)?;
+    world.mark_driver_exercised();
+
+    if primitive == SketchPrimitiveKind::LinearHoleGrid {
+        let sk = project
+            .sketches
+            .iter()
+            .find(|s| s.id == sketch_id)
+            .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
+        let holes: Vec<DVec2> = sk
+            .entities
+            .iter()
+            .flat_map(|e| e.entity.evaluate_holes())
+            .map(|h| h.center_xy)
+            .collect();
+        if holes.len() != 4 {
+            world.project = Some(project);
+            return Err(StepError::Assertion(format!(
+                "expected 2x2 LinearGrid to evaluate 4 holes, got {}",
+                holes.len()
+            )));
+        }
+        world.sketches.p44_m4.grid_holes_before_move = holes;
+    }
+
+    world.sketches.p44_m4.primitives_sketch_id = Some(sketch_id);
+    world.sketches.p44_m4.active_entity_id = Some(entity_id);
+    world.sketches.p44_m4.authored_kinds.push(primitive);
+    world.project = Some(project);
+    Ok(())
+}
+
+fn when_edit_active_sketch_entity(
+    world: &mut BddWorld,
+    edit: SketchEntityEdit,
+) -> Result<(), StepError> {
+    let sketch_id = world
+        .sketches
+        .p44_m4
+        .primitives_sketch_id
+        .clone()
+        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
+    let entity_id = world
+        .sketches
+        .p44_m4
+        .active_entity_id
+        .clone()
+        .ok_or_else(|| StepError::MissingState("active_entity_id".to_string()))?;
+    let mut project = match world.project.take() {
+        Some(p) => p,
+        None => {
+            let mut p = ProjectDocument::new("Custom Font Typography");
+            let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+            setup.stock = fixed_box_stock(80.0, 60.0, 10.0, 0.0);
+            p.setups.push(setup);
+            let sk = world
+                .sketches
+                .typography
+                .as_ref()
+                .map(|t| t.sketch.clone())
+                .unwrap_or_else(|| SketchLayer::new("sk_text_1", "Lettering Sketch", "setup_1"));
+            p.sketches.push(sk);
+            p
+        }
+    };
+
+    match edit {
+        SketchEntityEdit::Move => {
+            let dx = world.rng.f64_step("sketch_move_dx_mm", 2.0, 5.0, 0.5);
+            let dy = world.rng.f64_step("sketch_move_dy_mm", -4.0, -1.5, 0.5);
+            world
+                .driver
+                .move_sketch_entity(&mut project, &sketch_id, &entity_id, dx, dy)?;
+            world.mark_driver_exercised();
+
+            let sk = project
+                .sketches
+                .iter()
+                .find(|s| s.id == sketch_id)
+                .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
+            world.sketches.p44_m4.grid_holes_after_move = sk
+                .entities
+                .iter()
+                .flat_map(|e| e.entity.evaluate_holes())
+                .map(|h| h.center_xy)
+                .collect();
+            world.sketches.p44_m4.move_delta_mm = Some((dx, dy));
+        }
+        SketchEntityEdit::Remove => {
+            world
+                .driver
+                .remove_sketch_entity(&mut project, &sketch_id, &entity_id)?;
+            world.mark_driver_exercised();
+            world.sketches.p44_m4.removed_entity_id = Some(entity_id);
+
+            // Attach a 2D Contour operation targeting all remaining rebuilt sketch regions so
+            // the subsequent `And I generate toolpaths for the setup` step cuts every remaining primitive.
+            let tool = flat_endmill("p44_sk_flat_3", 1, 3.0)
+                .flute_length(12.0)
+                .stickout(20.0)
+                .build();
+            let tool_id = tool.id.clone();
+            project.ensure_tool_embedded(&tool);
+
+            let region_ids: Vec<String> = project
+                .sketches
+                .iter()
+                .find(|s| s.id == sketch_id)
+                .map(|sk| sk.regions.iter().map(|r| r.id.clone()).collect())
+                .unwrap_or_default();
+
+            let mut op = Operation::new(
+                "op_p44_sketch_contour",
+                "Primitives 2D Contour",
+                OperationKind::Contour2D,
+            );
+            op.tool_id = Some(tool_id);
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
+            op.passes.multiple_depths = false;
+            op.linking.lead_in.enabled = false;
+            if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+                p.compensation = ContourCompensation::CenterOff;
+            }
+            for rid in region_ids {
+                op.selections.push(GeometrySelectionItem::SketchRegion {
+                    sketch_id: sketch_id.clone(),
+                    region_id: rid,
+                });
+            }
+            if let Some(setup) = project.setups.get_mut(world.active_setup_idx) {
+                setup.operations.push(op);
+            }
+        }
+    }
+
+    world.project = Some(project);
+    Ok(())
+}
+
+fn then_authored_primitives_rebuild_and_produce_toolpaths(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let st = &world.sketches.p44_m4;
+    let sketch_id = st
+        .primitives_sketch_id
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("primitives_sketch_id".to_string()))?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let sk = project
+        .sketches
+        .iter()
+        .find(|s| &s.id == sketch_id)
+        .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
+
+    // 1. Verify move translated the linear hole grid coordinates accurately before removal.
+    let (dx, dy) = st
+        .move_delta_mm
+        .ok_or_else(|| StepError::Assertion("move_sketch_entity was not recorded".to_string()))?;
+    if st.grid_holes_before_move.len() != 4 || st.grid_holes_after_move.len() != 4 {
+        return Err(StepError::Assertion(format!(
+            "expected 4 grid holes before/after move, got {}/{}",
+            st.grid_holes_before_move.len(),
+            st.grid_holes_after_move.len()
+        )));
+    }
+    for (before, after) in st
+        .grid_holes_before_move
+        .iter()
+        .zip(st.grid_holes_after_move.iter())
+    {
+        let err = (*after - (*before + DVec2::new(dx, dy))).length();
+        if err > 0.05 {
+            return Err(StepError::Assertion(format!(
+                "moved linear grid hole {after:?} differs from expected {:?} (err {err:.4} mm)",
+                *before + DVec2::new(dx, dy)
+            )));
+        }
+    }
+
+    // 2. Verify removed entity is absent and the 3 remaining closed shapes rebuilt >= 3 regions.
+    let removed_id = st
+        .removed_entity_id
+        .as_ref()
+        .ok_or_else(|| StepError::Assertion("remove_sketch_entity was not recorded".to_string()))?;
+    if sk.entities.iter().any(|e| &e.id == removed_id) {
+        return Err(StepError::Assertion(format!(
+            "removed entity '{removed_id}' still present in sketch '{sketch_id}'"
+        )));
+    }
+    if sk.regions.len() < 3 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 3 rebuilt closed regions (slot, regular-polygon, arc-polyline), got {}",
+            sk.regions.len()
+        )));
+    }
+
+    // 3. Verify valid 2D cutting toolpath was generated for the remaining primitives.
+    let (_, tp) = world
+        .toolpath_cache
+        .get_for_operation(project, world.active_setup_idx, 0, world.cad_revision)
+        .ok_or_else(|| {
+            StepError::Assertion("2D contour toolpath missing from cache".to_string())
+        })?;
+    let cut_len: f64 = tp.segments_wcs.iter().map(|s| s.length_mm()).sum();
+    if tp.segments_wcs.is_empty() || cut_len <= 10.0 {
+        return Err(StepError::Assertion(format!(
+            "expected non-trivial 2D contour cutting toolpath, got {} segments ({cut_len:.2} mm)",
+            tp.segments_wcs.len(),
+        )));
+    }
+    Ok(())
+}
+
+// ── Scenario 2.2: Custom .ttf outline typography & corrupt font rejection ────────────────────────
+
+pub(crate) fn given_corrupt_font_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
+    let corrupt_bytes = b"CORRUPT_NOT_A_VALID_SFNT_OR_TTF_FONT_FILE_1234567890";
+    let tmp = TempDiskFile::create("corrupt_font", "ttf", corrupt_bytes)?;
+    world.sketches.p44_m4.corrupt_font_file = Some(tmp);
+    world.sketches.p44_m4.corrupt_font_error = None;
+    Ok(())
+}
+
+fn when_place_custom_font_outline_typography(world: &mut BddWorld) -> Result<(), StepError> {
+    // Materialize a real standalone `.ttf` custom font file on disk from embedded DejaVu Sans Bold bytes.
+    let font_file = TempDiskFile::create("custom_font", "ttf", BUILTIN_DEJAVU_SANS_BOLD_TTF)?;
+    let font_path = font_file.path.display().to_string();
+    let sha256 = compute_sha256_hex(BUILTIN_DEJAVU_SANS_BOLD_TTF);
+    let cap_h = world.rng.f64_step("custom_font_cap_h_mm", 10.0, 14.0, 1.0);
+    let rot_deg = world.rng.f64_step("custom_font_rot_deg", 20.0, 35.0, 5.0);
+    let letter_spacing = world.rng.f64_step("custom_font_spacing_mm", 1.2, 2.4, 0.4);
+
+    let baseline_spec = SketchTextSpec {
+        content: "CAM".to_string(),
+        font: SketchFontSource::CustomFile {
+            path: font_path.clone(),
+            sha256: sha256.clone(),
+            face_index: 0,
+        },
+        cap_height: ParamLength::from_mm(cap_h),
+        x: ParamLength::from_mm(0.0),
+        y: ParamLength::from_mm(0.0),
+        h_align: TextHAlign::Left,
+        v_align: TextVAlign::Baseline,
+        letter_spacing: ParamLength::from_mm(0.0),
+        line_spacing_factor: 1.35,
+        rotation_deg: 0.0,
+        mirror_x: false,
+        ..SketchTextSpec::default()
+    };
+
+    let spec = SketchTextSpec {
+        content: "CAM".to_string(),
+        font: SketchFontSource::CustomFile {
+            path: font_path,
+            sha256,
+            face_index: 0,
+        },
+        cap_height: ParamLength::from_mm(cap_h),
+        x: ParamLength::from_mm(0.0),
+        y: ParamLength::from_mm(0.0),
+        h_align: TextHAlign::Center,
+        v_align: TextVAlign::Middle,
+        letter_spacing: ParamLength::from_mm(letter_spacing),
+        line_spacing_factor: 1.35,
+        rotation_deg: rot_deg,
+        mirror_x: false,
+        ..SketchTextSpec::default()
+    };
+
+    let mut project = match world.project.take() {
+        Some(p) => p,
+        None => {
+            let mut p = ProjectDocument::new("Custom Font Typography");
+            let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+            setup.stock = fixed_box_stock(80.0, 60.0, 10.0, 0.0);
+            p.setups.push(setup);
+            let sk = world
+                .sketches
+                .typography
+                .as_ref()
+                .map(|t| t.sketch.clone())
+                .unwrap_or_else(|| SketchLayer::new("sk_text_1", "Lettering Sketch", "setup_1"));
+            p.sketches.push(sk);
+            p
+        }
+    };
+    let sketch_id = project
+        .sketches
+        .first()
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState("typography sketch".to_string()))?;
+
+    let strokes = world
+        .driver
+        .attempt_add_typography_sketch(&mut project, &sketch_id, &spec)?
+        .map_err(|e| StepError::Execution(format!("valid custom font typography rejected: {e}")))?;
+    world.mark_driver_exercised();
+
+    let custom_fonts = project.load_custom_fonts(None);
+    let baseline_strokes = baseline_spec.evaluate_polylines(Some(&custom_fonts));
+    let baseline_aabb = polylines_aabb(&baseline_strokes);
+    let custom_aabb = polylines_aabb(&strokes);
+    let region_count = project
+        .sketches
+        .iter()
+        .find(|s| s.id == sketch_id)
+        .map_or(0, |s| s.regions.len());
+
+    world.project = Some(project);
+    let st = &mut world.sketches.p44_m4;
+    st.custom_font_file = Some(font_file);
+    st.custom_font_strokes = strokes;
+    st.baseline_unrotated_aabb = Some(baseline_aabb);
+    st.custom_font_aabb = Some(custom_aabb);
+    st.custom_font_region_count = region_count;
+    Ok(())
+}
+
+pub(crate) fn try_attempt_import_corrupt_font(
+    world: &mut BddWorld,
+) -> Option<Result<(), StepError>> {
+    let corrupt_path = world
+        .sketches
+        .p44_m4
+        .corrupt_font_file
+        .as_ref()?
+        .path
+        .display()
+        .to_string();
+    Some((|| {
+        let mut project = world
+            .project
+            .take()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let sketch_id = project
+            .sketches
+            .first()
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState("typography sketch".to_string()))?;
+        let bad_spec = SketchTextSpec {
+            content: "BAD".to_string(),
+            font: SketchFontSource::CustomFile {
+                path: corrupt_path,
+                sha256: String::new(),
+                face_index: 0,
+            },
+            cap_height: ParamLength::from_mm(10.0),
+            ..SketchTextSpec::default()
+        };
+        let outcome =
+            world
+                .driver
+                .attempt_add_typography_sketch(&mut project, &sketch_id, &bad_spec)?;
+        world.mark_driver_exercised();
+        world.project = Some(project);
+        match outcome {
+            Ok(_) => {
+                world.sketches.p44_m4.corrupt_font_error = None;
+            }
+            Err(err) => {
+                world.sketches.p44_m4.corrupt_font_error = Some(err);
+            }
+        }
+        Ok(())
+    })())
+}
+
+/// Verifies `err` is `Some(non_empty_msg)` rejecting a corrupt `.ttf` font file.
+pub fn verify_corrupt_font_rejection(err: Option<&str>) -> Result<(), StepError> {
+    let msg = err.ok_or_else(|| {
+        StepError::Assertion(
+            "expected corrupt .ttf font file to be rejected, but it succeeded".to_string(),
+        )
+    })?;
+    if msg.trim().is_empty() {
+        return Err(StepError::Assertion(
+            "corrupt font rejection error returned an empty message".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn then_rejects_corrupt_font_file(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_corrupt_font_rejection(world.sketches.p44_m4.corrupt_font_error.as_deref())
+}
+
+fn polylines_aabb(polys: &[ArcPolyline2D]) -> Aabb2 {
+    let mut aabb = Aabb2::EMPTY;
+    for poly in polys {
+        let bb = poly.exact_aabb();
+        if bb.is_valid() {
+            aabb = aabb.union(&bb);
+        }
+    }
+    aabb
+}
+
+fn then_custom_font_typography_aligned_rotated_spaced(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let st = &world.sketches.p44_m4;
+    if st.custom_font_strokes.is_empty() {
+        return Err(StepError::Assertion(
+            "custom font outline typography produced zero polylines".to_string(),
+        ));
+    }
+    if !st.custom_font_strokes.iter().all(|p| p.closed) {
+        return Err(StepError::Assertion(
+            "custom font outline typography produced non-closed glyph contours".to_string(),
+        ));
+    }
+    if st.custom_font_region_count < 3 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 3 closed regions for 'CAM' custom font glyphs, got {}",
+            st.custom_font_region_count
+        )));
+    }
+    let custom = st
+        .custom_font_aabb
+        .ok_or_else(|| StepError::MissingState("custom_font_aabb".to_string()))?;
+    let base = st
+        .baseline_unrotated_aabb
+        .ok_or_else(|| StepError::MissingState("baseline_unrotated_aabb".to_string()))?;
+    if !custom.is_valid() || !base.is_valid() {
+        return Err(StepError::Assertion(
+            "invalid bounding box on custom font typography".to_string(),
+        ));
+    }
+    // Center/Middle alignment places the glyph centroid near (0, 0) (unlike Left/Baseline which starts at x>=0, y>=0).
+    let custom_center = custom.center();
+    if custom_center.length() > 3.5 {
+        return Err(StepError::Assertion(format!(
+            "Center/Middle aligned custom font centroid {custom_center:?} is not centered near (0, 0)"
+        )));
+    }
+    // Rotation + positive letter spacing increases vertical span relative to unrotated 0-deg baseline.
+    let base_sz = base.size();
+    let custom_sz = custom.size();
+    if custom_sz.y <= base_sz.y + 1.0 {
+        return Err(StepError::Assertion(format!(
+            "rotated custom font Y span ({:.2} mm) did not expand over unrotated baseline ({:.2} mm)",
+            custom_sz.y, base_sz.y
+        )));
+    }
+    Ok(())
+}
+
+// ── Scenario 2.3: Complex DXF (bulge arcs, splines, ellipses, blocks/inserts) & nested SVG ───────
+
+/// Builds a valid ASCII DXF file containing:
+/// - closed `LWPOLYLINE` with arc bulges (stadium shape),
+/// - full closed `ELLIPSE`,
+/// - closed cubic `SPLINE`, and
+/// - `BLOCKS` definition + `INSERT` instance.
+fn build_complex_dxf_bytes() -> Vec<u8> {
+    let mut dxf = String::new();
+    // HEADER
+    dxf.push_str("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
+    // BLOCKS section containing a reusable 10x8 closed rectangular block "LUG_BLK"
+    dxf.push_str(
+        "0\nSECTION\n2\nBLOCKS\n\
+         0\nBLOCK\n8\n0\n2\nLUG_BLK\n70\n0\n10\n0.0\n20\n0.0\n30\n0.0\n\
+         0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n\
+         10\n0.0\n20\n0.0\n\
+         10\n10.0\n20\n0.0\n\
+         10\n10.0\n20\n8.0\n\
+         10\n0.0\n20\n8.0\n\
+         0\nENDBLK\n\
+         0\nENDSEC\n",
+    );
+    // ENTITIES section
+    dxf.push_str("0\nSECTION\n2\nENTITIES\n");
+
+    // 1. Closed LWPOLYLINE with bulge = 1.0 semicircular ends (stadium at X=[10..30], Y=[10..18])
+    dxf.push_str(
+        "0\nLWPOLYLINE\n8\nOUTLINE\n90\n4\n70\n1\n\
+         10\n14.0\n20\n10.0\n42\n0.0\n\
+         10\n26.0\n20\n10.0\n42\n1.0\n\
+         10\n26.0\n20\n18.0\n42\n0.0\n\
+         10\n14.0\n20\n18.0\n42\n1.0\n",
+    );
+
+    // 2. Full closed ELLIPSE centered at (48, 16), major axis (+8, 0), ratio 0.625 (minor = 5)
+    let tau = 2.0 * PI;
+    dxf.push_str(&format!(
+        "0\nELLIPSE\n8\nOUTLINE\n\
+         10\n48.0\n20\n16.0\n30\n0.0\n\
+         11\n8.0\n21\n0.0\n31\n0.0\n\
+         40\n0.625\n41\n0.0\n42\n{tau:.8}\n"
+    ));
+
+    // 3. Closed quadratic B-spline (degree 2, 5 control points with wrap, 8 clamped knots)
+    dxf.push_str(
+        "0\nSPLINE\n8\nOUTLINE\n70\n1\n71\n2\n72\n8\n73\n5\n74\n0\n\
+         40\n0.0\n40\n0.0\n40\n0.0\n40\n0.333333\n40\n0.666667\n40\n1.0\n40\n1.0\n40\n1.0\n\
+         10\n12.0\n20\n34.0\n30\n0.0\n\
+         10\n22.0\n20\n30.0\n30\n0.0\n\
+         10\n26.0\n20\n42.0\n30\n0.0\n\
+         10\n16.0\n20\n46.0\n30\n0.0\n\
+         10\n12.0\n20\n34.0\n30\n0.0\n",
+    );
+
+    // 4. INSERT referencing LUG_BLK translated to (42, 34)
+    dxf.push_str(
+        "0\nINSERT\n8\nOUTLINE\n2\nLUG_BLK\n10\n42.0\n20\n34.0\n30\n0.0\n41\n1.0\n42\n1.0\n50\n0.0\n",
+    );
+
+    dxf.push_str("0\nENDSEC\n0\nEOF\n");
+    dxf.into_bytes()
+}
+
+/// Builds an SVG document with `<defs>`, nested `<g transform="...">` groups, cubic Bezier `<path>`,
+/// and `<use href="#...">` reuse.
+fn build_complex_svg_bytes() -> Vec<u8> {
+    let svg = r##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="60mm" viewBox="0 0 80 60">
+  <defs>
+    <rect id="pad_tpl" x="0" y="0" width="12" height="10" rx="2" ry="2"/>
+  </defs>
+  <g transform="translate(8, 8)">
+    <g transform="scale(1.25)">
+      <path d="M 4 4 L 22 4 C 26 4 26 16 22 16 L 4 16 C 0 16 0 4 4 4 Z" fill="none" stroke="black"/>
+      <use href="#pad_tpl" x="30" y="4"/>
+    </g>
+  </g>
+</svg>
+"##;
+    svg.as_bytes().to_vec()
+}
+
+fn ensure_complex_vector_project_setup(world: &mut BddWorld) {
+    if world.project.is_none() {
+        let mut proj = ProjectDocument::new("Complex Vector Import Job");
+        let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
+        setup.stock = fixed_box_stock(100.0, 80.0, 12.0, 0.0);
+        proj.setups.push(setup);
+        let tool = flat_endmill("p44_vec_flat_3", 1, 3.0)
+            .flute_length(12.0)
+            .stickout(20.0)
+            .build();
+        proj.ensure_tool_embedded(&tool);
+        proj.display_units = DisplayUnit::Millimeter;
+        world.project = Some(proj);
+        world.cad_doc = Some(chip_cad::CadDocument::empty());
+        world.set_active_setup(0);
+    }
+}
+
+fn given_complex_dxf_and_svg_artwork(world: &mut BddWorld) -> Result<(), StepError> {
+    world.sketches.p44_m4.complex_dxf_bytes = build_complex_dxf_bytes();
+    world.sketches.p44_m4.complex_svg_bytes = build_complex_svg_bytes();
+    world.sketches.p44_m4.complex_dxf_report = None;
+    world.sketches.p44_m4.complex_svg_report = None;
+    ensure_complex_vector_project_setup(world);
+    Ok(())
+}
+
+fn attach_sketch_contour_op(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+    op_id: &str,
+    op_name: &str,
+    mut sketch: SketchLayer,
+) {
+    sketch.rebuild_regions(None);
+    let sketch_id = sketch.id.clone();
+    let region_ids: Vec<String> = sketch.regions.iter().map(|r| r.id.clone()).collect();
+    project.sketches.push(sketch);
+
+    let tool_id = project
+        .tools
+        .first()
+        .map(|t| t.id.clone())
+        .unwrap_or_else(|| chip_tools::ToolId("p44_vec_flat_3".to_string()));
+    let mut op = Operation::new(op_id, op_name, OperationKind::Contour2D);
+    op.tool_id = Some(tool_id);
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.5);
+    op.passes.multiple_depths = false;
+    op.linking.lead_in.enabled = false;
+    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+        p.compensation = ContourCompensation::CenterOff;
+    }
+    for rid in region_ids {
+        op.selections.push(GeometrySelectionItem::SketchRegion {
+            sketch_id: sketch_id.clone(),
+            region_id: rid,
+        });
+    }
+    if let Some(setup) = project.setups.get_mut(setup_idx) {
+        setup.operations.push(op);
+    }
+}
+
+pub(crate) fn when_import_dxf_arcs_splines_blocks(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_complex_vector_project_setup(world);
+    let bytes = world.sketches.p44_m4.complex_dxf_bytes.clone();
+    if bytes.is_empty() {
+        return Err(StepError::MissingState("complex_dxf_bytes".to_string()));
+    }
+    let report = world
+        .driver
+        .import_dxf(&bytes, VectorImportUnits::Millimeters, 0.05)?
+        .map_err(|e| StepError::Execution(format!("complex DXF import failed: {e}")))?;
+    world.mark_driver_exercised();
+
+    let mut sk = report.sketch.clone();
+    sk.id = "sk_complex_dxf".to_string();
+    sk.name = "Complex DXF".to_string();
+    sk.anchor = chip_sketch::SketchAnchor::SetupXy {
+        setup_id: "setup_1".to_string(),
+        plane_ref: chip_sketch::SketchPlaneRef::StockTop,
+        z_offset: ParamLength::from_mm(0.0),
+    };
+    if let Some(project) = world.project.as_mut() {
+        attach_sketch_contour_op(project, 0, "op_dxf_contour", "Complex DXF Contour", sk);
+    }
+    world.sketches.p44_m4.complex_dxf_report = Some(report);
+    Ok(())
+}
+
+pub(crate) fn when_import_svg_nested_transforms(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_complex_vector_project_setup(world);
+    let bytes = world.sketches.p44_m4.complex_svg_bytes.clone();
+    if bytes.is_empty() {
+        return Err(StepError::MissingState("complex_svg_bytes".to_string()));
+    }
+    let report = world
+        .driver
+        .import_svg(&bytes, 96.0)?
+        .map_err(|e| StepError::Execution(format!("complex SVG import failed: {e}")))?;
+    world.mark_driver_exercised();
+
+    let mut sk = report.sketch.clone();
+    sk.id = "sk_complex_svg".to_string();
+    sk.name = "Complex SVG".to_string();
+    sk.anchor = chip_sketch::SketchAnchor::SetupXy {
+        setup_id: "setup_1".to_string(),
+        plane_ref: chip_sketch::SketchPlaneRef::StockTop,
+        z_offset: ParamLength::from_mm(0.0),
+    };
+    if let Some(project) = world.project.as_mut() {
+        attach_sketch_contour_op(project, 0, "op_svg_contour", "Complex SVG Contour", sk);
+    }
+    world.sketches.p44_m4.complex_svg_report = Some(report);
+    Ok(())
+}
+
+fn then_complex_dxf_and_svg_resolve_closed_profiles(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = &world.sketches.p44_m4;
+    let dxf = st
+        .complex_dxf_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("complex_dxf_report".to_string()))?;
+    let svg = st
+        .complex_svg_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("complex_svg_report".to_string()))?;
+
+    // DXF has bulge polyline + ellipse + spline + block INSERT -> expect >= 4 closed regions!
+    if dxf.sketch.regions.len() < 4 {
+        return Err(StepError::Assertion(format!(
+            "complex DXF expected >= 4 closed machinable regions (bulge polyline, ellipse, spline, block insert), got regions={}",
+            dxf.sketch.regions.len()
+        )));
+    }
+    // SVG has nested transformed curved <path> + <use href="#pad_tpl"> -> expect >= 2 closed regions!
+    if svg.sketch.regions.len() < 2 {
+        return Err(StepError::Assertion(format!(
+            "complex SVG expected >= 2 closed machinable regions (nested <g> path + <use>), got regions={}",
+            svg.sketch.regions.len()
+        )));
+    }
+    Ok(())
+}

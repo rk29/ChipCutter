@@ -419,8 +419,30 @@ impl ViolationBatchCoalescer {
             } else {
                 "flute length"
             };
+            let is_wide_shank_collision =
+                meta.profile.shank_radius_mm > meta.profile.cutting_radius_mm + 1e-4;
+            let severity = if is_wide_shank_collision {
+                SimSeverity::CriticalError
+            } else {
+                SimIssueKind::FluteLengthExceeded.default_severity()
+            };
+            let detail = if is_wide_shank_collision {
+                format!(
+                    "Wider non-cutting shank (Ø{:.2} mm > cutting Ø{:.2} mm) of T{} collided {depth:.2} mm with uncut stock above {reach_label} ({:.2} mm).",
+                    2.0 * meta.profile.shank_radius_mm,
+                    2.0 * meta.profile.cutting_radius_mm,
+                    meta.tool_number,
+                    meta.profile.effective_reach_mm()
+                )
+            } else {
+                format!(
+                    "Engagement depth exceeded T{} {reach_label} ({:.2} mm) by {depth:.2} mm (shank rub).",
+                    meta.tool_number,
+                    meta.profile.effective_reach_mm()
+                )
+            };
             hits.push(RuleViolationHit {
-                severity: SimIssueKind::FluteLengthExceeded.default_severity(),
+                severity,
                 kind: SimIssueKind::FluteLengthExceeded,
                 span_idx: meta.span_idx,
                 op_idx: meta.op_idx,
@@ -430,11 +452,7 @@ impl ViolationBatchCoalescer {
                 time_sec: meta.time_sec,
                 location_wcs: loc,
                 excess_mm: depth,
-                detail: format!(
-                    "Engagement depth exceeded T{} {reach_label} ({:.2} mm) by {depth:.2} mm (shank rub).",
-                    meta.tool_number,
-                    meta.profile.effective_reach_mm()
-                ),
+                detail,
                 fixture_id: None,
                 fixture_name: None,
                 part_name: None,

@@ -119,6 +119,7 @@ pub struct SketchesState {
     pub svg_import: Option<SvgImportScenarioState>,
     pub malformed_vector: Option<MalformedVectorState>,
     pub typography: Option<TypographyScenarioState>,
+    pub p44_m4: super::sketches_p44::SketchesP44State,
 }
 
 /// Registers all Domain 2 2D sketch, vector import, and typography BDD steps.

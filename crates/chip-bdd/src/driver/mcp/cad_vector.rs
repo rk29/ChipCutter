@@ -196,7 +196,14 @@ impl McpDriver {
         if is_err {
             let msg = error_payload_text(&payload);
             let lower = msg.to_ascii_lowercase();
-            let err = if lower.contains("unsafe")
+            let err = if lower.contains("exceeds maximum")
+                || lower.contains("too large")
+                || lower.contains("entry limit")
+            {
+                CadError::ArchiveTooLarge {
+                    limit_bytes: 128 * 1024 * 1024,
+                }
+            } else if lower.contains("unsafe")
                 || lower.contains("traversal")
                 || lower.contains("escape")
                 || lower.contains("..")

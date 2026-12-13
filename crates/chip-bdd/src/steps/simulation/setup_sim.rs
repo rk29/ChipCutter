@@ -107,6 +107,7 @@ fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepE
     if let Some(full) = sim.full_result.take() {
         world.sim_results.push(full);
     }
+    world.simulation.p44_m4.last_heightmap_setup_sim = Some(sim.clone_summary());
     world.driver_sim_results = vec![sim];
     Ok(())
 }
@@ -442,6 +443,10 @@ fn when_run_stock_simulation(world: &mut BddWorld, mode: StockSimMode) -> Result
         StockSimMode::MachinedPartVolumetric3d => {
             crate::steps::cam_boundaries::when_run_volumetric_sim_on_machined_part(world)
         }
+        StockSimMode::GpuVolumetric3d => {
+            super::gpu_and_scrub::when_run_gpu_volumetric_3d_sim(world)
+        }
+        StockSimMode::GpuRotary4Axis => super::gpu_and_scrub::when_run_gpu_rotary_4_axis_sim(world),
     }
 }
 
@@ -482,6 +487,9 @@ fn then_stock_sim_reports_diagnostic(
         }
         SimDiagnosticKind::NeckReachCollision => {
             crate::steps::cam_boundaries::then_undercut_missing_preslot_flags_neck_collisions(world)
+        }
+        SimDiagnosticKind::ShankCollision => {
+            super::gpu_and_scrub::then_volumetric_reports_critical_shank_collision(world)
         }
     }
 }

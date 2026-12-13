@@ -38,6 +38,8 @@ pub enum SimIssueKind {
     FixtureCollision,
     /// Polar cylindrical heightmap cannot model under-axis voids on eccentric/off-axis rotary parts.
     PolarRotaryCenterlineVoid,
+    /// Top-down 2.5D heightmap cannot model overhanging roofs or 3D undercuts.
+    HeightmapUndercutAdvisory,
 }
 
 impl SimIssueKind {
@@ -50,6 +52,7 @@ impl SimIssueKind {
             Self::UnsafeVerticalPlunge => "Excessive Vertical Plunge",
             Self::FixtureCollision => "Fixture / Clamp Collision",
             Self::PolarRotaryCenterlineVoid => "Off-Axis Rotary Geometry (Polar Limitation)",
+            Self::HeightmapUndercutAdvisory => "Undercut Feature (Heightmap Limitation)",
         }
     }
 
@@ -61,7 +64,8 @@ impl SimIssueKind {
             | Self::FixtureCollision => SimSeverity::CriticalError,
             Self::FluteLengthExceeded
             | Self::UnsafeVerticalPlunge
-            | Self::PolarRotaryCenterlineVoid => SimSeverity::Warning,
+            | Self::PolarRotaryCenterlineVoid
+            | Self::HeightmapUndercutAdvisory => SimSeverity::Warning,
         }
     }
 }
@@ -123,6 +127,30 @@ impl SimDiagnostic {
             source_gcode: None,
         }
     }
+
+    /// Builds a non-critical advisory warning explaining that 2.5D top-down heightmap simulation
+    /// cannot model overhanging roofs or undercut features and recommending **Tri-Dexel (3D
+    /// Volumetric)** stock simulation instead.
+    pub fn heightmap_undercut_advisory(location_wcs: DVec3) -> Self {
+        Self {
+            severity: SimIssueKind::HeightmapUndercutAdvisory.default_severity(),
+            kind: SimIssueKind::HeightmapUndercutAdvisory,
+            op_idx: 0,
+            op_id: String::new(),
+            op_name: "Setup Simulation".to_string(),
+            tool_number: 0,
+            global_seg_idx: 0,
+            timeline_time_sec: 0.0,
+            location_wcs,
+            max_excess_mm: 0.0,
+            message: "Undercut feature or relieved-neck undercut cutter active: 2.5D top-down heightmap simulation cannot model overhanging roofs or 3D undercuts. Switch to Tri-Dexel (3D Volumetric) simulation for accurate stock removal and collision checks.".to_string(),
+            fixture_id: None,
+            fixture_name: None,
+            part_name: None,
+            source_line: None,
+            source_gcode: None,
+        }
+    }
 }
 
 /// Single-pass canonical tally of simulation diagnostics by severity and [`SimIssueKind`].
@@ -138,6 +166,8 @@ pub struct SimDiagnosticCounts {
     pub unsafe_vertical_plunge: usize,
     pub fixture_collision: usize,
     pub polar_rotary_centerline_void: usize,
+    #[serde(default)]
+    pub heightmap_undercut_advisory: usize,
 }
 
 impl SimDiagnosticCounts {
@@ -163,6 +193,7 @@ impl SimDiagnosticCounts {
                 SimIssueKind::UnsafeVerticalPlunge => counts.unsafe_vertical_plunge += 1,
                 SimIssueKind::FixtureCollision => counts.fixture_collision += 1,
                 SimIssueKind::PolarRotaryCenterlineVoid => counts.polar_rotary_centerline_void += 1,
+                SimIssueKind::HeightmapUndercutAdvisory => counts.heightmap_undercut_advisory += 1,
             }
         }
         counts
@@ -197,6 +228,7 @@ impl SimDiagnosticCounts {
             SimIssueKind::UnsafeVerticalPlunge => self.unsafe_vertical_plunge,
             SimIssueKind::FixtureCollision => self.fixture_collision,
             SimIssueKind::PolarRotaryCenterlineVoid => self.polar_rotary_centerline_void,
+            SimIssueKind::HeightmapUndercutAdvisory => self.heightmap_undercut_advisory,
         }
     }
 
@@ -224,6 +256,7 @@ impl SimDiagnosticCounts {
         self.unsafe_vertical_plunge += other.unsafe_vertical_plunge;
         self.fixture_collision += other.fixture_collision;
         self.polar_rotary_centerline_void += other.polar_rotary_centerline_void;
+        self.heightmap_undercut_advisory += other.heightmap_undercut_advisory;
     }
 }
 

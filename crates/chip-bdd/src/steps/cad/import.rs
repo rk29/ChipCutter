@@ -70,6 +70,22 @@ fn when_import_asset(world: &mut BddWorld, asset: ImportAssetKind) -> Result<(),
         ImportAssetKind::Fusion360ToolLibrary => {
             crate::steps::cam_2d::when_import_fusion_library(world)
         }
+        ImportAssetKind::ThreeMfNativeUnits => {
+            super::mesh_formats_p44::when_import_3mf_native_units(world)
+        }
+        ImportAssetKind::ThreeMfMultiObject => {
+            super::mesh_formats_p44::when_import_3mf_multi_object(world)
+        }
+        ImportAssetKind::ObjNgonMesh => super::mesh_formats_p44::when_import_obj_ngon_mesh(world),
+        ImportAssetKind::DxfArcsSplinesBlocks => {
+            crate::steps::sketches_p44::when_import_dxf_arcs_splines_blocks(world)
+        }
+        ImportAssetKind::SvgNestedTransforms => {
+            crate::steps::sketches_p44::when_import_svg_nested_transforms(world)
+        }
+        ImportAssetKind::Fusion360JsonLibrary => {
+            crate::steps::project_p44::when_import_fusion_json_library(world)
+        }
     }
 }
 
@@ -84,6 +100,9 @@ fn when_reload_revised_step_model(
         }
         StepRevisionChange::ShiftedTopPlanarFaceHeight => {
             crate::steps::sketches::when_reload_step_with_changed_top_height(world)
+        }
+        StepRevisionChange::ShiftedLoopEdge => {
+            super::mesh_formats_p44::when_reload_revised_step_with_shifted_loop_edge(world)
         }
     }
 }

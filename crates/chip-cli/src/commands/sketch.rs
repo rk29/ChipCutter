@@ -1509,6 +1509,8 @@ fn parse_font_source(raw: &str) -> Result<SketchFontSource, String> {
     if let Some(path) = trimmed.strip_prefix('@') {
         let bytes =
             std::fs::read(path).map_err(|e| format!("failed to read custom font '{path}': {e}"))?;
+        chip_sketch::validate_ttf_font_bytes(&bytes, 0)
+            .map_err(|e| format!("corrupt or unsupported custom font '{path}': {e}"))?;
         let sha256 = chip_project::compute_sha256_hex(&bytes);
         return Ok(SketchFontSource::CustomFile {
             path: path.to_string(),

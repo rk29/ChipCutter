@@ -11,8 +11,9 @@ use chip_project::{ProjectDocument, ProjectValidationReport, ToolpathCache};
 
 use crate::{
     driver::{
-        DriverBundleRoundtripOutcome, DriverPostRequest, DriverProjectOpenOutcome, DriverSimResult,
-        DriverSimSetupRequest, DriverUnsafeBundleError, TempWorkspacePool,
+        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverPostRequest,
+        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest, DriverUnsafeBundleError,
+        TempWorkspacePool,
         cli::{
             CliDriver, cli_error_text,
             json_dto::{
@@ -144,6 +145,13 @@ impl CliDriver {
         let setup_id = setup_id_at(req.project, req.setup_idx)?;
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
 
+        let backend_arg = match req.backend_choice {
+            chip_sim::SimComputeBackendChoice::Cpu => "cpu",
+            chip_sim::SimComputeBackendChoice::Auto => "auto",
+            chip_sim::SimComputeBackendChoice::Gpu => "gpu",
+        };
+        let stl_export_path = req.export_stock_stl.then(|| dir.join("exported_stock.stl"));
+
         let mut owned_args = vec![
             "simulate".to_string(),
             proj_path.to_string_lossy().into_owned(),
@@ -154,13 +162,17 @@ impl CliDriver {
             "--resolution".to_string(),
             sim_resolution_cli_arg(req.resolution).to_string(),
             "--backend".to_string(),
-            "cpu".to_string(),
+            backend_arg.to_string(),
             "--tolerance".to_string(),
             tol_mm.to_string(),
             "--report".to_string(),
             report_path.to_string_lossy().into_owned(),
             "--json".to_string(),
         ];
+        if let Some(ref stl_p) = stl_export_path {
+            owned_args.push("--export-stock-stl".to_string());
+            owned_args.push(stl_p.to_string_lossy().into_owned());
+        }
         if req.initial_stock_from_part {
             owned_args.push("--initial-stock-from-part".to_string());
         }
@@ -276,7 +288,16 @@ impl CliDriver {
                 ));
             }
         }
-        Ok(convert_sim_report(setup_rep))
+        let mut converted = convert_sim_report(setup_rep);
+        if let Some(ref stl_p) = stl_export_path {
+            let stl_bytes = fs::read(stl_p).map_err(|e| {
+                StepError::Assertion(format!(
+                    "`chipcutter simulate --export-stock-stl` did not write readable STL file: {e}"
+                ))
+            })?;
+            converted.exported_stock_stl_bytes = Some(stl_bytes);
+        }
+        Ok(converted)
     }
 
     pub(super) fn simulate_all_setups_impl(
@@ -505,8 +526,10 @@ impl CliDriver {
             || lower.contains("zip-slip")
             || lower.contains("traversal")
             || lower.contains("absolute path");
+        let kind = DriverBundleErrorKind::classify_message(&msg);
         Ok(Err(DriverUnsafeBundleError {
-            is_unsafe_path,
+            is_unsafe_path: is_unsafe_path || kind == DriverBundleErrorKind::UnsafePath,
+            kind,
             message: msg,
         }))
     }

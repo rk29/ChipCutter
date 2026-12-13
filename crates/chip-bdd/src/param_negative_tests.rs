@@ -96,6 +96,8 @@ fn make_driver_sim(diagnostics: Vec<SimDiagnostic>) -> DriverSimResult {
         tab_verification: None,
         rotary_zone_metrics: None,
         full_result: None,
+        backend_is_gpu: false,
+        exported_stock_stl_bytes: None,
     }
 }
 

@@ -28,6 +28,27 @@ pub const BUILTIN_DEJAVU_SANS_BOLD_TTF: &[u8] = include_bytes!("../../assets/Dej
 /// Optional lookup table of project-loaded custom `.ttf`/`.otf` byte buffers keyed by `path` or `sha256`.
 pub type CustomFontMap = HashMap<String, Arc<Vec<u8>>>;
 
+/// Validates that `bytes` decode as a valid TrueType / OpenType font containing `face_index`
+/// with usable outline glyph tables.
+pub fn validate_ttf_font_bytes(bytes: &[u8], face_index: u32) -> Result<(), String> {
+    if bytes.is_empty() {
+        return Err("font file is empty".to_string());
+    }
+    let font = FontRef::from_index(bytes, face_index)
+        .map_err(|e| format!("invalid TrueType/OpenType font data: {e}"))?;
+    let outlines = font.outline_glyphs();
+    let charmap = font.charmap();
+    let has_outline = ['A', 'O', '0', 'a']
+        .into_iter()
+        .filter_map(|ch| charmap.map(ch))
+        .any(|gid| outlines.get(gid).is_some())
+        || outlines.get(GlyphId::NOTDEF).is_some();
+    if !has_outline {
+        return Err("font contains no readable outline glyph data".to_string());
+    }
+    Ok(())
+}
+
 /// Layout configuration passed to [`evaluate_ttf_outline_regions`].
 #[derive(Debug, Clone, Copy)]
 pub struct TtfOutlineParams<'a> {

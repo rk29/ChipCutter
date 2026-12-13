@@ -2,12 +2,11 @@ use std::path::PathBuf;
 
 use crate::io::CliExitCode;
 
-use chip_cad::{CadKernel, MonstertruckKernel};
+use chip_cad::load_model_bytes_cad_doc;
 use chip_demos::{SampleAssetKind, SampleBuildContext, SampleCatalog, SampleId};
 use chip_machines::resolve_machine_definition_cli_override;
-use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
 use chip_project::{compute_sha256_hex, portable_model_path};
-use chip_tools::default_starter_tool_library;
+use chip_tools::{default_starter_tool_library, starter_undercut_tools};
 use clap::Args;
 
 #[derive(Debug, Args)]
@@ -87,7 +86,12 @@ pub fn run_generate_sample_step(
     };
 
     let spec = sample_id.spec();
-    let starter = default_starter_tool_library();
+    let mut available_tools = default_starter_tool_library().tools;
+    for t in starter_undercut_tools() {
+        if !available_tools.iter().any(|x| x.id == t.id) {
+            available_tools.push(t);
+        }
+    }
 
     // Pure-2D / procedural samples with no external geometry file write the project directly.
     let Some(asset_bytes) = sample_id.generate_asset_bytes()? else {
@@ -96,7 +100,7 @@ pub fn run_generate_sample_step(
             topo: None,
             asset_path: None,
             sha256_hex: "",
-            available_tools: &starter.tools,
+            available_tools: &available_tools,
             empty_project: args.empty_project,
         })?;
         if let Some(m) = explicit_machine.as_ref() {
@@ -126,11 +130,12 @@ pub fn run_generate_sample_step(
     if let Some(proj_path) = args.project_out {
         let sha = compute_sha256_hex(&asset_bytes);
         let rel = portable_model_path(Some(&proj_path), &args.output);
-        let loaded_doc = if spec.asset_kind == SampleAssetKind::Step {
-            Some(MonstertruckKernel.load_step_bytes(
-                "sample.step",
+        let loaded_doc = if spec.asset_kind == SampleAssetKind::Step || spec.asset_kind.is_3d_mesh()
+        {
+            Some(load_model_bytes_cad_doc(
+                spec.default_filename,
                 &asset_bytes,
-                DEFAULT_TESS_CHORD_TOL_MM,
+                None,
             )?)
         } else {
             None
@@ -150,7 +155,7 @@ pub fn run_generate_sample_step(
             topo: None,
             asset_path: Some(rel),
             sha256_hex: &sha,
-            available_tools: &starter.tools,
+            available_tools: &available_tools,
             empty_project: args.empty_project,
         })?;
         if let Some(m) = explicit_machine.as_ref() {

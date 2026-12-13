@@ -28,8 +28,8 @@ pub use loader::{
 };
 pub use measurement::{
     MeasureSnapTarget, MeasurementResult, measure_pair, measure_single,
-    snap_brep_face_to_measure_target, snap_brep_pick_to_measure_target,
-    snap_mesh_hit_to_measure_target,
+    snap_brep_edge_to_measure_target, snap_brep_face_to_measure_target,
+    snap_brep_pick_to_measure_target, snap_mesh_hit_to_measure_target,
 };
 pub use mesh::{
     MeshDiagnostics, MeshFormat, MeshImportOptions, MeshTriangle, MeshUnitKind, TriangleMeshBody,

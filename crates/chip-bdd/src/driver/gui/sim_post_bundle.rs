@@ -15,12 +15,13 @@ use chip_sim::{SimComputeBackendChoice, SimResolution};
 
 use crate::{
     driver::{
-        DriverBundleRoundtripOutcome, DriverKind, DriverPostRequest, DriverProjectOpenOutcome,
-        DriverRayProbeResult, DriverSimResult, DriverSimSetupRequest, DriverSmoothPreviewSummary,
-        DriverUnsafeBundleError,
+        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverKind, DriverPostRequest,
+        DriverProjectOpenOutcome, DriverRayProbeResult, DriverSimResult, DriverSimSetupRequest,
+        DriverSmoothPreviewSummary, DriverUnsafeBundleError,
         gui::{GuiDriver, GuiWorkerPermit, HEADLESS_GUI_TIMEOUT},
         in_process::{
-            in_process_count_non_flat_quads, in_process_probe_ray, in_process_verify_tabs,
+            encode_sim_stock_mesh_stl, in_process_count_non_flat_quads, in_process_probe_ray,
+            in_process_verify_tabs,
         },
         not_applicable,
     },
@@ -97,7 +98,7 @@ impl GuiDriver {
         let opts = HeadlessSimOptions {
             engine: req.engine,
             resolution: req.resolution,
-            backend_choice: SimComputeBackendChoice::Cpu,
+            backend_choice: req.backend_choice,
             verify_config: req.verify_config,
             initial_stock_from_part: req.initial_stock_from_part,
             tolerance_mm: req.tolerance_mm,
@@ -173,10 +174,21 @@ impl GuiDriver {
             None
         };
 
+        let exported_stock_stl_bytes = if req.export_stock_stl {
+            let mesh = self
+                .app
+                .extract_preview_stock_mesh_headless(req.smooth_preview)
+                .map_err(|e| StepError::Execution(format!("GUI stock STL export mesh: {e}")))?;
+            Some(encode_sim_stock_mesh_stl("gui_sim_stock", &mesh))
+        } else {
+            None
+        };
+
         let mut out = DriverSimResult::from_in_process(sim);
         out.smooth_preview = smooth_preview;
         out.ray_probes = ray_probes;
         out.tab_verification = tab_verification;
+        out.exported_stock_stl_bytes = exported_stock_stl_bytes;
         Ok(out)
     }
 
@@ -280,6 +292,7 @@ impl GuiDriver {
             Ok(_) => Ok(Ok(())),
             Err(err) => Ok(Err(DriverUnsafeBundleError {
                 is_unsafe_path: matches!(err, BundleError::UnsafeEntryPath { .. }),
+                kind: DriverBundleErrorKind::from_bundle_error(&err),
                 message: err.to_string(),
             })),
         }

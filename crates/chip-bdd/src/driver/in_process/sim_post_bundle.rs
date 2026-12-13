@@ -28,10 +28,10 @@ use chip_sim::{
 
 use crate::{
     driver::{
-        DriverBundleRoundtripOutcome, DriverPostRequest, DriverProjectOpenOutcome,
-        DriverRayProbeResult, DriverRaySpan, DriverSimResult, DriverSimSetupRequest,
-        DriverSmoothPreviewSummary, DriverTabCheck, DriverTabVerification, DriverUnsafeBundleError,
-        in_process::InProcessDriver,
+        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverPostRequest,
+        DriverProjectOpenOutcome, DriverRayProbeResult, DriverRaySpan, DriverSimResult,
+        DriverSimSetupRequest, DriverSmoothPreviewSummary, DriverTabCheck, DriverTabVerification,
+        DriverUnsafeBundleError, in_process::InProcessDriver,
     },
     registry::StepError,
 };
@@ -132,7 +132,7 @@ impl InProcessDriver {
             input.fixtures = &resolved_fixtures;
             input.resolution = req.resolution;
             input.engine = req.engine;
-            input.backend_choice = SimComputeBackendChoice::Cpu;
+            input.backend_choice = req.backend_choice;
             input.verify_config = req.verify_config;
             input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
             input.evaluate_surface_finish = req.surface_finish;
@@ -190,7 +190,7 @@ impl InProcessDriver {
             input.fixtures = &resolved_fixtures;
             input.resolution = req.resolution;
             input.engine = SimEngineKind::TriDexel;
-            input.backend_choice = SimComputeBackendChoice::Cpu;
+            input.backend_choice = req.backend_choice;
             input.verify_config = req.verify_config;
             input.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
             input.initial_stock = Some(&init_stock);
@@ -208,7 +208,7 @@ impl InProcessDriver {
             );
             sim_req.resolution = req.resolution;
             sim_req.engine = req.engine;
-            sim_req.backend_choice = SimComputeBackendChoice::Cpu;
+            sim_req.backend_choice = req.backend_choice;
             sim_req.verify_config = req.verify_config;
             sim_req.evaluate_surface_finish = req.surface_finish;
             sim_req.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
@@ -259,10 +259,19 @@ impl InProcessDriver {
             None
         };
 
+        let exported_stock_stl_bytes = if req.export_stock_stl {
+            let mesh =
+                sim.extract_stock_mesh_with_options(&sim.final_stock, SimMeshOptions::default());
+            Some(encode_sim_stock_mesh_stl("sim_stock", &mesh))
+        } else {
+            None
+        };
+
         let mut out = DriverSimResult::from_in_process(sim);
         out.smooth_preview = smooth_preview;
         out.ray_probes = ray_probes;
         out.tab_verification = tab_verification;
+        out.exported_stock_stl_bytes = exported_stock_stl_bytes;
         Ok(out)
     }
 
@@ -363,10 +372,42 @@ impl InProcessDriver {
             Ok(_) => Ok(Ok(())),
             Err(err) => Ok(Err(DriverUnsafeBundleError {
                 is_unsafe_path: matches!(err, BundleError::UnsafeEntryPath { .. }),
+                kind: DriverBundleErrorKind::from_bundle_error(&err),
                 message: err.to_string(),
             })),
         }
     }
+}
+
+pub(crate) fn encode_sim_stock_mesh_stl(label: &str, mesh: &SimStockMesh) -> Vec<u8> {
+    let mut tris = Vec::with_capacity(mesh.indices.len() / 3);
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        let (Some(a), Some(b), Some(c)) = (
+            mesh.vertices.get(tri[0] as usize),
+            mesh.vertices.get(tri[1] as usize),
+            mesh.vertices.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        tris.push([
+            DVec3::new(
+                f64::from(a.pos_mm[0]),
+                f64::from(a.pos_mm[1]),
+                f64::from(a.pos_mm[2]),
+            ),
+            DVec3::new(
+                f64::from(b.pos_mm[0]),
+                f64::from(b.pos_mm[1]),
+                f64::from(b.pos_mm[2]),
+            ),
+            DVec3::new(
+                f64::from(c.pos_mm[0]),
+                f64::from(c.pos_mm[1]),
+                f64::from(c.pos_mm[2]),
+            ),
+        ]);
+    }
+    chip_cad::encode_binary_stl(label, &tris)
 }
 
 pub(crate) fn in_process_count_non_flat_quads(mesh: &SimStockMesh) -> usize {

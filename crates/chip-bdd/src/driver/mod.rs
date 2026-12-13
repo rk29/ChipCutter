@@ -24,7 +24,7 @@ use std::{
 };
 
 use chip_cad::{
-    CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform, PartKey,
+    CadDocument, CadError, EdgeId, FaceId, MeasurementResult, MeshUnitKind, ModelTransform, PartKey,
 };
 use chip_cam::{
     CamError, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
@@ -34,6 +34,7 @@ use chip_cam::{
     StockTransform, VBlockSpec, VisePreset,
 };
 use chip_cli::CliRunOutput;
+use chip_demos::SampleId;
 use chip_machines::MachineDefinition;
 use chip_math::{ArcPolyline2D, DVec2, DVec3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
@@ -43,10 +44,12 @@ use chip_project::{
     TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
 };
 use chip_sim::{
-    SetupSimulationResult, SimDiagnostic, SimDiagnosticCounts, SimEngineKind, SimIssueKind,
-    SimResolution, SimVerificationConfig, SurfaceFinishReport,
+    SetupSimulationResult, SimComputeBackendChoice, SimDiagnostic, SimDiagnosticCounts,
+    SimEngineKind, SimIssueKind, SimResolution, SimVerificationConfig, SurfaceFinishReport,
 };
-use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
+use chip_sketch::{
+    DxfImportReport, SketchEntityEntry, SketchTextSpec, SvgImportReport, VectorImportUnits,
+};
 use chip_stock::StockErrorReport;
 use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport, Tool};
 
@@ -308,6 +311,10 @@ pub struct DriverSimResult {
     pub rotary_zone_metrics: Option<DriverRotaryZoneMetrics>,
     /// Populated by [`InProcessDriver`] for deep stock/mesh assertions (tab bridges, display mesh).
     pub full_result: Option<SetupSimulationResult>,
+    /// Whether this simulation executed on a GPU compute backend (`wgpu`).
+    pub backend_is_gpu: bool,
+    /// Optional binary STL bytes exported from the final remaining stock mesh.
+    pub exported_stock_stl_bytes: Option<Vec<u8>>,
 }
 
 /// Cylindrical rotary U-zone surface quality metrology summary.
@@ -321,6 +328,33 @@ pub struct DriverRotaryZoneMetrics {
 }
 
 impl DriverSimResult {
+    /// Clones all driver-neutral summary, metrology, diagnostic, and backend fields without the
+    /// heavy in-process `full_result` handle.
+    #[must_use]
+    pub fn clone_summary(&self) -> Self {
+        Self {
+            carried_over_from_setup: self.carried_over_from_setup.clone(),
+            stock_kind: self.stock_kind.clone(),
+            initial_stock_volume_mm3: self.initial_stock_volume_mm3,
+            starting_stock_volume_mm3: self.starting_stock_volume_mm3,
+            remaining_stock_volume_mm3: self.remaining_stock_volume_mm3,
+            removed_volume_mm3: self.removed_volume_mm3,
+            total_time_sec: self.total_time_sec,
+            critical_error_count: self.critical_error_count,
+            warning_count: self.warning_count,
+            diagnostics: self.diagnostics.clone(),
+            error_report: self.error_report.clone(),
+            surface_finish_report: self.surface_finish_report.clone(),
+            smooth_preview: self.smooth_preview.clone(),
+            ray_probes: self.ray_probes.clone(),
+            tab_verification: self.tab_verification.clone(),
+            rotary_zone_metrics: self.rotary_zone_metrics.clone(),
+            full_result: None,
+            backend_is_gpu: self.backend_is_gpu,
+            exported_stock_stl_bytes: self.exported_stock_stl_bytes.clone(),
+        }
+    }
+
     /// Wraps a full in-process [`SetupSimulationResult`].
     #[must_use]
     pub fn from_in_process(sim: SetupSimulationResult) -> Self {
@@ -332,6 +366,7 @@ impl DriverSimResult {
         }
         .to_string();
         let counts = sim.diagnostic_counts();
+        let backend_is_gpu = sim.active_backend.is_gpu;
         Self {
             carried_over_from_setup: sim.carried_over_from_setup.clone(),
             stock_kind,
@@ -350,6 +385,8 @@ impl DriverSimResult {
             tab_verification: None,
             rotary_zone_metrics: None,
             full_result: Some(sim),
+            backend_is_gpu,
+            exported_stock_stl_bytes: None,
         }
     }
 
@@ -420,6 +457,10 @@ pub struct DriverSimSetupRequest<'a> {
     pub cl_override: Option<&'a [(String, GeneratedToolpath)]>,
     /// Optional cylindrical rotary U-intervals `(u_min, u_max)` for surface-quality metrology.
     pub rotary_u_zones: Vec<(f64, f64)>,
+    /// Compute backend selection (`Cpu`, `Auto`, or `Gpu`).
+    pub backend_choice: SimComputeBackendChoice,
+    /// When `true`, export the final remaining stock mesh as binary STL bytes.
+    pub export_stock_stl: bool,
 }
 
 impl<'a> DriverSimSetupRequest<'a> {
@@ -456,6 +497,8 @@ impl<'a> DriverSimSetupRequest<'a> {
             tolerance_mm: None,
             cl_override: None,
             rotary_u_zones: Vec::new(),
+            backend_choice: SimComputeBackendChoice::Cpu,
+            export_stock_stl: false,
         }
     }
 }
@@ -642,11 +685,135 @@ pub struct DriverBundleRoundtripOutcome {
     pub extract_dir: PathBuf,
 }
 
-/// Outcome of attempting to unpack an unsafe or corrupted `.chipz` archive.
+/// Structured classification for rejected `.chipz` bundle pack/unpack operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverBundleErrorKind {
+    CorruptZip,
+    UnsafePath,
+    ArchiveTooLarge,
+    ExternalAssetBlocked,
+    MissingProjectToml,
+    MissingModelBytes,
+    ModelHashMismatch,
+    Other,
+}
+
+impl DriverBundleErrorKind {
+    /// Classifies a human-readable CLI/MCP/GUI bundle error message into a canonical variant.
+    #[must_use]
+    pub fn classify_message(msg: &str) -> Self {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("exceeds maximum")
+            || lower.contains("too large")
+            || lower.contains("entry limit")
+        {
+            Self::ArchiveTooLarge
+        } else if lower.contains("allow-external-assets")
+            || lower.contains("allow_external_assets")
+            || lower.contains("outside the project directory")
+            || lower.contains("external or unexpected asset")
+        {
+            Self::ExternalAssetBlocked
+        } else if lower.contains("does not contain `project.chip.toml`")
+            || lower.contains("missing") && lower.contains("project.chip.toml")
+            || lower.contains("project.chip.toml") && lower.contains("not")
+        {
+            Self::MissingProjectToml
+        } else if lower.contains("sha-256 mismatch")
+            || lower.contains("hash mismatch")
+            || lower.contains("checksum")
+        {
+            Self::ModelHashMismatch
+        } else if lower.contains("missing step model bytes")
+            || lower.contains("missing model")
+            || lower.contains("no such file")
+            || lower.contains("cannot find")
+            || lower.contains("not found")
+        {
+            Self::MissingModelBytes
+        } else if lower.contains("unsafe")
+            || lower.contains("zip-slip")
+            || lower.contains("traversal")
+            || lower.contains("escape")
+            || lower.contains("..")
+        {
+            Self::UnsafePath
+        } else if lower.contains("zip") || lower.contains("archive") || lower.contains("corrupt") {
+            Self::CorruptZip
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Classifies an exact [`chip_project::BundleError`] into a canonical [`Self`].
+    #[must_use]
+    pub fn from_bundle_error(err: &chip_project::BundleError) -> Self {
+        match err {
+            chip_project::BundleError::Zip(_) => Self::CorruptZip,
+            chip_project::BundleError::UnsafeEntryPath { .. } => Self::UnsafePath,
+            chip_project::BundleError::ArchiveTooLarge => Self::ArchiveTooLarge,
+            chip_project::BundleError::ExternalAssetBlocked { .. } => Self::ExternalAssetBlocked,
+            chip_project::BundleError::MissingProjectToml => Self::MissingProjectToml,
+            chip_project::BundleError::MissingModelBytes { .. } => Self::MissingModelBytes,
+            chip_project::BundleError::ModelHashMismatch { .. } => Self::ModelHashMismatch,
+            chip_project::BundleError::Io { source, .. }
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                Self::MissingModelBytes
+            }
+            chip_project::BundleError::Io { .. } | chip_project::BundleError::ProjectIo(_) => {
+                Self::Other
+            }
+        }
+    }
+}
+
+/// Outcome of attempting to pack or unpack an unsafe or corrupted `.chipz` archive.
 #[derive(Debug)]
 pub struct DriverUnsafeBundleError {
     pub is_unsafe_path: bool,
+    pub kind: DriverBundleErrorKind,
     pub message: String,
+}
+
+/// Outcome of opening a built-in catalog sample through a [`BddDriver`].
+#[derive(Debug)]
+pub struct DriverLoadedSample {
+    pub project: ProjectDocument,
+    pub cad_doc: CadDocument,
+    pub project_dir: Option<PathBuf>,
+    pub model_bytes: Option<(String, Vec<u8>)>,
+    pub extra_model_files: BTreeMap<String, Vec<u8>>,
+}
+
+/// Outcome of measuring an edge length, bore-to-face clearance, and snapped mesh hit pair.
+#[derive(Debug, Clone)]
+pub struct DriverExtendedMeasurements {
+    pub edge_result: MeasurementResult,
+    pub bore_to_face_result: MeasurementResult,
+    pub mesh_hit_result: MeasurementResult,
+}
+
+/// Single scrubbed checkpoint sample along a simulation timeline.
+#[derive(Debug, Clone)]
+pub struct DriverTimelineScrubSample {
+    pub label: String,
+    pub time_sec: f64,
+    pub remaining_volume_mm3: f64,
+    pub global_seg_idx: usize,
+    pub op_id: String,
+    pub tip_pos_wcs: DVec3,
+}
+
+/// Aggregated timeline scrubbing outcome across initial, intermediate, end, and crash checkpoints.
+#[derive(Debug, Clone)]
+pub struct DriverTimelineScrubReport {
+    pub total_time_sec: f64,
+    pub initial_volume_mm3: f64,
+    pub final_volume_mm3: f64,
+    pub samples: Vec<DriverTimelineScrubSample>,
+    pub crash_diagnostic: Option<SimDiagnostic>,
+    pub crash_sample: Option<DriverTimelineScrubSample>,
 }
 
 /// Outcome of running the Flip-Jig Wizard through a [`BddDriver`].
@@ -1388,4 +1555,75 @@ pub trait BddDriver {
         v2_bytes: &[u8],
         model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<DriverReloadOutcome, StepError>;
+
+    /// Attempts to pack `project_path` into `archive_path`, enforcing `allow_external_assets`.
+    fn attempt_pack_bundle(
+        &mut self,
+        project_path: &Path,
+        archive_path: &Path,
+        allow_external_assets: bool,
+    ) -> Result<Result<(), DriverUnsafeBundleError>, StepError>;
+
+    /// Appends a sketch entity (`Slot`, `RegularPolygon`, `Polyline`, `PointPattern`, etc.) to
+    /// `sketch_id` and rebuilds planar regions.
+    fn author_sketch_entity(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entry: &SketchEntityEntry,
+    ) -> Result<(), StepError>;
+
+    /// Translates `entity_id` inside `sketch_id` by `(dx_mm, dy_mm)` and rebuilds planar regions.
+    fn move_sketch_entity(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+        dx_mm: f64,
+        dy_mm: f64,
+    ) -> Result<(), StepError>;
+
+    /// Removes `entity_id` from `sketch_id` and rebuilds planar regions.
+    fn remove_sketch_entity(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+    ) -> Result<(), StepError>;
+
+    /// Attempts to add a typography entity (supporting custom `.ttf` files and returning structured
+    /// domain errors on corrupt font files).
+    fn attempt_add_typography_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        spec: &SketchTextSpec,
+    ) -> Result<Result<Vec<ArcPolyline2D>, String>, StepError>;
+
+    /// Materializes and opens a built-in catalog sample or tutorial through this driver surface.
+    fn load_builtin_sample(&mut self, sample_id: SampleId)
+    -> Result<DriverLoadedSample, StepError>;
+
+    /// Measures a B-Rep edge length, cylindrical bore-to-planar-face clearance, and a snapped
+    /// mesh-hit point pair on `cad_doc`.
+    #[allow(clippy::too_many_arguments)]
+    fn measure_entity_targets(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        edge_id: EdgeId,
+        bore_face_id: FaceId,
+        plane_face_id: FaceId,
+        mesh_p1: DVec3,
+        mesh_p2: DVec3,
+    ) -> Result<DriverExtendedMeasurements, StepError>;
+
+    /// Runs simulation and scrubs checkpoints at `scrub_fractions` (and optional `crash_req`
+    /// with an injected crash timestamp) to verify monotonic volume reduction and exact cursor sync.
+    fn scrub_simulation_timeline(
+        &mut self,
+        req: DriverSimSetupRequest<'_>,
+        scrub_fractions: &[(&str, f64)],
+        crash_req: Option<DriverSimSetupRequest<'_>>,
+    ) -> Result<DriverTimelineScrubReport, StepError>;
 }

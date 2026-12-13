@@ -90,6 +90,9 @@ pub struct ProjectState {
     pub builtin_sample_active: bool,
     pub reloaded_project_dir: Option<PathBuf>,
     pub active_validation_dir: Option<PathBuf>,
+
+    // Legacy schema v1/v2 migration, Fusion JSON, bundle security matrix & sample catalog (`p44-m4`)
+    pub p44_m4: super::project_p44::ProjectP44State,
 }
 
 pub fn register(reg: &mut StepRegistry) {
@@ -420,6 +423,9 @@ fn given_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_open_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = super::project_p44::try_open_authentic_legacy_projects(world) {
+        return res;
+    }
     let path = world
         .project_state
         .legacy_path
@@ -1010,6 +1016,9 @@ pub(crate) fn given_corrupted_and_path_traversal_chipz_bundles(
 pub(crate) fn when_attempt_unpack_invalid_chipz_bundles(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    if let Some(res) = super::project_p44::try_attempt_unpack_security_matrix(world) {
+        return res;
+    }
     when_attempt_unpack_corrupted_chipz_bundle(world)?;
     when_attempt_unpack_traversal_chipz_bundle(world)
 }

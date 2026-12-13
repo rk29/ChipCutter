@@ -8,7 +8,10 @@ use chip_cam::{
 use chip_cam::{RotaryConfig, StockConfig, WcsConfig};
 use chip_math::{ArcPolyline2D, ParamLength};
 use chip_project::{mark_ops_dirty_with_rest, mark_sketch_dependent_ops_dirty};
-use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer, SketchTextSpec};
+use chip_sketch::{
+    PointPatternSpec, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
+    SketchTextSpec, validate_ttf_font_bytes,
+};
 
 use crate::{app::ChipCutterApp, panels::InspectorFocus};
 
@@ -241,6 +244,112 @@ impl ChipCutterApp {
         Ok(())
     }
 
+    /// Translates an existing sketch entity by `(dx_mm, dy_mm)` with atomic Undo and rebuilds
+    /// planar regions.
+    pub fn move_sketch_entity_headless(
+        &mut self,
+        sketch_idx: usize,
+        entity_id: &str,
+        dx_mm: f64,
+        dy_mm: f64,
+    ) -> Result<(), String> {
+        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+            return Err(format!("invalid sketch index {sketch_idx}"));
+        };
+        let Some(ent_idx) = sk.entities.iter().position(|e| e.id == entity_id) else {
+            return Err(format!(
+                "entity '{entity_id}' not found in sketch {sketch_idx}"
+            ));
+        };
+        self.history
+            .record_before_edit("Move Sketch Entity", None, &self.project);
+        match &mut self.project.sketches[sketch_idx].entities[ent_idx].entity {
+            SketchEntity::Rectangle { x, y, .. } | SketchEntity::Slot { x, y, .. } => {
+                *x = ParamLength::from_mm(x.value_mm + dx_mm);
+                *y = ParamLength::from_mm(y.value_mm + dy_mm);
+            }
+            SketchEntity::Circle {
+                center_x,
+                center_y,
+                center_xy,
+                ..
+            } => {
+                if let Some(legacy) = center_xy.take() {
+                    *center_x = ParamLength::from_mm(legacy.x);
+                    *center_y = ParamLength::from_mm(legacy.y);
+                }
+                *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
+                *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
+            }
+            SketchEntity::RegularPolygon {
+                center_x, center_y, ..
+            } => {
+                *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
+                *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
+            }
+            SketchEntity::Polyline {
+                translate_x,
+                translate_y,
+                ..
+            } => {
+                *translate_x = ParamLength::from_mm(translate_x.value_mm + dx_mm);
+                *translate_y = ParamLength::from_mm(translate_y.value_mm + dy_mm);
+            }
+            SketchEntity::PointPattern(PointPatternSpec::Single { x, y, .. }) => {
+                *x = ParamLength::from_mm(x.value_mm + dx_mm);
+                *y = ParamLength::from_mm(y.value_mm + dy_mm);
+            }
+            SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
+                origin_x, origin_y, ..
+            }) => {
+                *origin_x = ParamLength::from_mm(origin_x.value_mm + dx_mm);
+                *origin_y = ParamLength::from_mm(origin_y.value_mm + dy_mm);
+            }
+            SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
+                center_x, center_y, ..
+            }) => {
+                *center_x = ParamLength::from_mm(center_x.value_mm + dx_mm);
+                *center_y = ParamLength::from_mm(center_y.value_mm + dy_mm);
+            }
+            SketchEntity::Text(spec) => {
+                spec.x = ParamLength::from_mm(spec.x.value_mm + dx_mm);
+                spec.y = ParamLength::from_mm(spec.y.value_mm + dy_mm);
+            }
+        }
+        let sk_id = self.project.sketches[sketch_idx].id.clone();
+        self.project.sketches[sketch_idx].rebuild_regions(None);
+        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
+        self.workers.cached_frame_geo = None;
+        Ok(())
+    }
+
+    /// Removes `entity_id` from `self.project.sketches[sketch_idx]` with atomic Undo and rebuilds
+    /// planar regions.
+    pub fn remove_sketch_entity_headless(
+        &mut self,
+        sketch_idx: usize,
+        entity_id: &str,
+    ) -> Result<(), String> {
+        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+            return Err(format!("invalid sketch index {sketch_idx}"));
+        };
+        if !sk.entities.iter().any(|e| e.id == entity_id) {
+            return Err(format!(
+                "entity '{entity_id}' not found in sketch {sketch_idx}"
+            ));
+        }
+        self.history
+            .record_before_edit("Remove Sketch Entity", None, &self.project);
+        self.project.sketches[sketch_idx]
+            .entities
+            .retain(|e| e.id != entity_id);
+        let sk_id = self.project.sketches[sketch_idx].id.clone();
+        self.project.sketches[sketch_idx].rebuild_regions(None);
+        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
+        self.workers.cached_frame_geo = None;
+        Ok(())
+    }
+
     /// Adds a typography entity (`SketchEntity::Text`) to sketch `sketch_id` with atomic Undo,
     /// rebuilds closed planar regions, marks sketch-dependent operations dirty, and returns the
     /// evaluated stroke polylines.
@@ -252,7 +361,22 @@ impl ChipCutterApp {
         let Some(sk_idx) = self.project.sketches.iter().position(|s| s.id == sketch_id) else {
             return Err(format!("unknown sketch '{sketch_id}'"));
         };
-        let strokes = spec.evaluate_polylines(None);
+        if let SketchFontSource::CustomFile {
+            ref path,
+            face_index,
+            ..
+        } = spec.font
+        {
+            let resolved = chip_project::resolve_model_path(self.active_project_dir(), path);
+            let bytes = std::fs::read(&resolved)
+                .map_err(|e| format!("failed to read custom font '{}': {e}", resolved.display()))?;
+            validate_ttf_font_bytes(&bytes, face_index).map_err(|e| {
+                format!(
+                    "corrupt or unsupported custom font '{}': {e}",
+                    resolved.display()
+                )
+            })?;
+        }
         let ent_id = format!(
             "ent_text_{}",
             self.project.sketches[sk_idx].entities.len() + 1
@@ -266,9 +390,12 @@ impl ChipCutterApp {
                 name: "Typography".to_string(),
                 sub_layer: None,
                 is_construction: false,
-                entity: SketchEntity::Text(spec),
+                entity: SketchEntity::Text(spec.clone()),
             });
-        self.project.sketches[sk_idx].rebuild_regions(None);
+        let custom_fonts = self.project.load_custom_fonts(self.active_project_dir());
+        let font_ref = (!custom_fonts.is_empty()).then_some(&custom_fonts);
+        let strokes = spec.evaluate_polylines(font_ref);
+        self.project.sketches[sk_idx].rebuild_regions(font_ref);
         mark_sketch_dependent_ops_dirty(&mut self.project, sketch_id);
         self.workers.cached_frame_geo = None;
         Ok(strokes)

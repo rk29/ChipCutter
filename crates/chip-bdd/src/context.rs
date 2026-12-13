@@ -213,6 +213,7 @@ pub enum ModelArchetype {
     SteppedSlopedDome,
     ClosedCavityMold,
     DualBossPlate,
+    TorusConeFilletHousing,
 }
 
 impl ModelArchetype {
@@ -255,6 +256,7 @@ impl ModelArchetype {
         Self::SteppedSlopedDome,
         Self::ClosedCavityMold,
         Self::DualBossPlate,
+        Self::TorusConeFilletHousing,
     ];
 
     /// Canonical `kebab-case` Gherkin token for this archetype.
@@ -298,6 +300,7 @@ impl ModelArchetype {
             Self::SteppedSlopedDome => "stepped-sloped-dome",
             Self::ClosedCavityMold => "closed-cavity-mold",
             Self::DualBossPlate => "dual-boss-plate",
+            Self::TorusConeFilletHousing => "torus-cone-fillet-housing",
         }
     }
 
@@ -342,6 +345,7 @@ impl ModelArchetype {
             "stepped-sloped-dome" => Some(Self::SteppedSlopedDome),
             "closed-cavity-mold" => Some(Self::ClosedCavityMold),
             "dual-boss-plate" => Some(Self::DualBossPlate),
+            "torus-cone-fillet-housing" => Some(Self::TorusConeFilletHousing),
             _ => None,
         }
     }
@@ -387,6 +391,7 @@ impl ModelArchetype {
             Self::SteppedSlopedDome => "stepped_sloped_dome.stl",
             Self::ClosedCavityMold => "closed_cavity_mold.stl",
             Self::DualBossPlate => "dual_boss_plate.stl",
+            Self::TorusConeFilletHousing => "torus_cone_fillet_housing.step",
         }
     }
 
@@ -408,6 +413,7 @@ impl ModelArchetype {
             | Self::OverhangFlange
             | Self::FilletedPocketPlate
             | Self::DeepFilletedPocketPlate
+            | Self::TorusConeFilletHousing
             | Self::RotarySquareBar
             | Self::UChannelBracket
             | Self::StubbedRotaryFlatBar => ModelFormat::Step,

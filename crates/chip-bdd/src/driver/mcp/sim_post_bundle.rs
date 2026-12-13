@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 
 use crate::{
     driver::{
-        DriverBundleRoundtripOutcome, DriverPostRequest, DriverProjectOpenOutcome, DriverSimResult,
-        DriverSimSetupRequest, DriverUnsafeBundleError, TempWorkspacePool,
+        DriverBundleErrorKind, DriverBundleRoundtripOutcome, DriverPostRequest,
+        DriverProjectOpenOutcome, DriverSimResult, DriverSimSetupRequest, DriverUnsafeBundleError,
+        TempWorkspacePool,
         mcp::{
             McpDriver, McpSession, error_payload_text,
             json_dto::{
@@ -145,15 +146,30 @@ impl McpDriver {
         let setup_id = setup_id_at(req.project, req.setup_idx)?;
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
 
+        let backend_arg = match req.backend_choice {
+            chip_sim::SimComputeBackendChoice::Cpu => "cpu",
+            chip_sim::SimComputeBackendChoice::Auto => "auto",
+            chip_sim::SimComputeBackendChoice::Gpu => "gpu",
+        };
+        let stl_export_path = req.export_stock_stl.then(|| dir.join("exported_stock.stl"));
+
         let mut args = json!({
             "setup": setup_id,
             "engine": sim_engine_mcp_arg(req.engine),
             "resolution": sim_resolution_mcp_arg(req.resolution),
-            "backend": "cpu",
+            "backend": backend_arg,
             "tolerance_mm": tol_mm,
             "gouge_tol_mm": req.verify_config.gouge_tol_mm,
             "report_path": report_path.display().to_string(),
         });
+        if let Some(ref stl_p) = stl_export_path
+            && let Some(obj) = args.as_object_mut()
+        {
+            obj.insert(
+                "export_stock_stl".to_string(),
+                json!(stl_p.display().to_string()),
+            );
+        }
         if let Some(obj) = args.as_object_mut() {
             if req.initial_stock_from_part {
                 obj.insert("initial_stock_from_part".to_string(), json!(true));
@@ -255,7 +271,16 @@ impl McpDriver {
                 ));
             }
         }
-        Ok(convert_sim_report(setup_rep))
+        let mut converted = convert_sim_report(setup_rep);
+        if let Some(ref stl_p) = stl_export_path {
+            let stl_bytes = fs::read(stl_p).map_err(|e| {
+                StepError::Assertion(format!(
+                    "MCP `simulate` with export_stock_stl did not write readable STL file: {e}"
+                ))
+            })?;
+            converted.exported_stock_stl_bytes = Some(stl_bytes);
+        }
+        Ok(converted)
     }
 
     pub(super) fn simulate_all_setups_impl(
@@ -455,8 +480,10 @@ impl McpDriver {
             || lower.contains("zip-slip")
             || lower.contains("traversal")
             || lower.contains("absolute path");
+        let kind = DriverBundleErrorKind::classify_message(&msg);
         Ok(Err(DriverUnsafeBundleError {
-            is_unsafe_path,
+            is_unsafe_path: is_unsafe_path || kind == DriverBundleErrorKind::UnsafePath,
+            kind,
             message: msg,
         }))
     }

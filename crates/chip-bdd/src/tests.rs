@@ -2041,6 +2041,8 @@ fn step_registry_unused_bindings_and_canonical_p38_m4_negative_assertions() {
         tab_verification: None,
         rotary_zone_metrics: None,
         full_result: None,
+        backend_is_gpu: false,
+        exported_stock_stl_bytes: None,
     }];
     assert!(verify_zero_critical_diagnostics_in_results(&sims, "test").is_ok());
     assert!(verify_zero_fixture_collisions_in_results(&sims, "test").is_ok());

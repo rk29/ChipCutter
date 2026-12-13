@@ -145,4 +145,7 @@ pub struct CadState {
 
     // Multi-body STEP, NAUO assembly, independent body pose & selective reload (`p42-m3`)
     pub multi_body: super::multi_body_step::MultiBodyStepState,
+
+    // Extended 3MF/OBJ formats, periodic CAD rematch & entity measurement (`p44-m4`)
+    pub p44_m4: super::mesh_formats_p44::MeshPeriodicP44State,
 }

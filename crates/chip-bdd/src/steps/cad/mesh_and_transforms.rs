@@ -146,6 +146,15 @@ fn given_invalid_asset_fixture_on_disk(
         InvalidAssetFixture::GCodeOversizedFile => {
             crate::steps::simulation::backplot_extended::given_gcode_oversized_file_on_disk(world)
         }
+        InvalidAssetFixture::ThreeMfOversizedArchive => {
+            super::mesh_formats_p44::given_3mf_oversized_archive_on_disk(world)
+        }
+        InvalidAssetFixture::CorruptFontFile => {
+            crate::steps::sketches_p44::given_corrupt_font_file_on_disk(world)
+        }
+        InvalidAssetFixture::ChipzSecurityMatrix => {
+            crate::steps::project_p44::given_chipz_security_matrix_on_disk(world)
+        }
     }
 }
 
@@ -199,6 +208,27 @@ fn then_attempt_load_rejects_fault(world: &mut BddWorld, args: &StepArgs) -> Res
         (FileLoadAction::Open, InvalidAssetFault::GCodeOversizedFile) => {
             crate::steps::simulation::backplot_extended::then_rejects_gcode_oversized_file(world)
         }
+        (FileLoadAction::Import, InvalidAssetFault::ThreeMfOversizedArchive) => {
+            super::mesh_formats_p44::then_rejects_oversized_3mf_archive(world)
+        }
+        (FileLoadAction::Import, InvalidAssetFault::CorruptFontFile) => {
+            crate::steps::sketches_p44::then_rejects_corrupt_font_file(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetFault::ChipzOversizedArchive) => {
+            crate::steps::project_p44::then_rejects_chipz_oversized(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetFault::ChipzExternalAsset) => {
+            crate::steps::project_p44::then_rejects_chipz_external_asset(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetFault::ChipzMissingManifest) => {
+            crate::steps::project_p44::then_rejects_chipz_missing_manifest(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetFault::ChipzMissingModel) => {
+            crate::steps::project_p44::then_rejects_chipz_missing_model(world)
+        }
+        (FileLoadAction::Unpack, InvalidAssetFault::ChipzChecksumMismatch) => {
+            crate::steps::project_p44::then_rejects_chipz_checksum_mismatch(world)
+        }
         other => Err(StepError::InvalidParameter(format!(
             "unsupported invalid asset fault pair: {other:?}"
         ))),
@@ -217,6 +247,13 @@ fn then_measurement_tool_reports_metric(
         }
         CadMeasurementMetric::DihedralAngle => {
             super::units_measure::then_verify_angled_planar_dihedral(world)
+        }
+        CadMeasurementMetric::EdgeLength => super::mesh_formats_p44::then_verify_edge_length(world),
+        CadMeasurementMetric::BoreToFace => {
+            super::mesh_formats_p44::then_verify_bore_to_face(world)
+        }
+        CadMeasurementMetric::MeshHitDistance => {
+            super::mesh_formats_p44::then_verify_mesh_hit_distance(world)
         }
     }
 }
@@ -448,6 +485,12 @@ fn when_attempt_import_invalid_file(world: &mut BddWorld) -> Result<(), StepErro
     if world.cad_state.mesh_import.is_some() {
         return when_attempt_import_mesh_archive(world);
     }
+    if let Some(res) = super::mesh_formats_p44::try_attempt_import_oversized_3mf(world) {
+        return res;
+    }
+    if let Some(res) = crate::steps::sketches_p44::try_attempt_import_corrupt_font(world) {
+        return res;
+    }
     if let Some(res) = crate::steps::sketches::try_attempt_import_malformed_vector(world) {
         return res;
     }
@@ -470,6 +513,9 @@ fn when_measure_target_cad_geometry(world: &mut BddWorld) -> Result<(), StepErro
     }
     if world.cad_state.angled_faces.is_some() {
         return super::units_measure::when_measure_angled_planar_faces(world);
+    }
+    if let Some(res) = super::mesh_formats_p44::try_measure_extended_entity_targets(world) {
+        return res;
     }
     Err(StepError::MissingState(
         "CAD geometry measurement scenario state".to_string(),

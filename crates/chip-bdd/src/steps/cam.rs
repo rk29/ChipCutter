@@ -62,6 +62,9 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared canonical toolpath generation (Rule 4) ────────────────────────────────────────────────
 
 fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = crate::steps::project_p44::try_generate_opened_builtin_samples(world) {
+        return res;
+    }
     if let Some(res) = crate::steps::cam_rotary::try_generate_rotary_toolpaths(world) {
         return res;
     }

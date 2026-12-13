@@ -75,6 +75,7 @@ impl StepParam for ModelArchetype {
         "stepped-sloped-dome",
         "closed-cavity-mold",
         "dual-boss-plate",
+        "torus-cone-fillet-housing",
     ];
 
     fn parse(token: &str) -> Option<Self> {

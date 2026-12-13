@@ -48,4 +48,5 @@ pub struct SimulationState {
     pub viewport_heatmap_unit: Option<DisplayUnit>,
     pub viewport_heatmap_observations: Vec<ViewportHeatmapObservation>,
     pub backplot: StandaloneBackplotBddState,
+    pub p44_m4: super::gpu_and_scrub::GpuScrubP44State,
 }

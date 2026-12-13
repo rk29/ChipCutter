@@ -830,6 +830,7 @@ pub(crate) fn build_setup_sim_json(
         "setup_id": setup_id,
         "setup_name": setup_name,
         "engine": res.engine,
+        "backend": res.active_backend,
         "stock_kind": stock_kind_slug(res.stock_kind()),
         "carried_over_from_setup": res.carried_over_from_setup,
         "passed": counts.passed() && tab_ok,

@@ -1559,41 +1559,48 @@ pub(crate) fn tool_sketch_manage(
         }
         "add_polyline" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
-            let raw_pts = args
-                .get("points")
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    "add_polyline requires 'points' array of [x, y] pairs".to_string()
-                })?;
-            if raw_pts.len() < 2 {
-                return Err("add_polyline requires at least 2 points".to_string());
-            }
-            let mut pts = Vec::with_capacity(raw_pts.len());
-            for pt in raw_pts {
-                let pair = pt
-                    .as_array()
-                    .ok_or_else(|| "each point must be [x, y]".to_string())?;
-                if pair.len() != 2 {
-                    return Err("each point must have exactly 2 numbers [x, y]".to_string());
+            let polyline = if let Some(poly_val) = args.get("polyline") {
+                serde_json::from_value::<ArcPolyline2D>(poly_val.clone())
+                    .map_err(|e| format!("invalid 'polyline' payload: {e}"))?
+            } else {
+                let raw_pts = args
+                    .get("points")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| {
+                        "add_polyline requires 'points' array of [x, y] pairs or 'polyline' object"
+                            .to_string()
+                    })?;
+                if raw_pts.len() < 2 {
+                    return Err("add_polyline requires at least 2 points".to_string());
                 }
-                let x = pair[0].as_f64().ok_or_else(|| "invalid x".to_string())?;
-                let y = pair[1].as_f64().ok_or_else(|| "invalid y".to_string())?;
-                pts.push(DVec2::new(x, y));
-            }
-            let closed = arg_bool(args, "closed").unwrap_or(false);
-            let mut segments = Vec::new();
-            for win in pts.windows(2) {
-                segments.push(ArcSegment2D::Line {
-                    start: win[0],
-                    end: win[1],
-                });
-            }
-            if closed && pts.len() >= 3 && pts[0].distance(pts[pts.len() - 1]) > 1e-6 {
-                segments.push(ArcSegment2D::Line {
-                    start: pts[pts.len() - 1],
-                    end: pts[0],
-                });
-            }
+                let mut pts = Vec::with_capacity(raw_pts.len());
+                for pt in raw_pts {
+                    let pair = pt
+                        .as_array()
+                        .ok_or_else(|| "each point must be [x, y]".to_string())?;
+                    if pair.len() != 2 {
+                        return Err("each point must have exactly 2 numbers [x, y]".to_string());
+                    }
+                    let x = pair[0].as_f64().ok_or_else(|| "invalid x".to_string())?;
+                    let y = pair[1].as_f64().ok_or_else(|| "invalid y".to_string())?;
+                    pts.push(DVec2::new(x, y));
+                }
+                let closed = arg_bool(args, "closed").unwrap_or(false);
+                let mut segments = Vec::new();
+                for win in pts.windows(2) {
+                    segments.push(ArcSegment2D::Line {
+                        start: win[0],
+                        end: win[1],
+                    });
+                }
+                if closed && pts.len() >= 3 && pts[0].distance(pts[pts.len() - 1]) > 1e-6 {
+                    segments.push(ArcSegment2D::Line {
+                        start: pts[pts.len() - 1],
+                        end: pts[0],
+                    });
+                }
+                ArcPolyline2D { segments, closed }
+            };
             let ent_id = arg_str(args, "id")
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("polyline_{}", project.sketches[si].entities.len() + 1));
@@ -1603,12 +1610,54 @@ pub(crate) fn tool_sketch_manage(
                 sub_layer: sub_layer_opt,
                 is_construction: false,
                 entity: SketchEntity::Polyline {
-                    polyline: ArcPolyline2D { segments, closed },
+                    polyline,
                     translate_x: ParamLength::from_mm(0.0),
                     translate_y: ParamLength::from_mm(0.0),
                     scale: 1.0,
                     rotation_deg: 0.0,
                 },
+            });
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
+            Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
+        }
+        "add_linear_grid" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let origin_x = arg_param_length(args, "x", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let origin_y = arg_param_length(args, "y", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let count_x = arg_u32(args, "count_x").unwrap_or(2).clamp(1, 256);
+            let count_y = arg_u32(args, "count_y").unwrap_or(2).clamp(1, 256);
+            let spacing_x = arg_param_length(args, "spacing_x", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(10.0));
+            let spacing_y = arg_param_length(args, "spacing_y", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(10.0));
+            let angle_deg = arg_f64(args, "angle_deg").unwrap_or(0.0);
+            let hole_diameter = match arg_param_length(args, "hole_diameter", &eval_ctx)? {
+                Some(v) => v,
+                None => arg_param_length(args, "diameter", &eval_ctx)?
+                    .unwrap_or_else(|| ParamLength::from_mm(5.0)),
+            };
+            let ent_id = arg_str(args, "id")
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| format!("grid_{}", project.sketches[si].entities.len() + 1));
+            project.sketches[si].entities.push(SketchEntityEntry {
+                id: ent_id.clone(),
+                name: arg_str(args, "name")
+                    .unwrap_or("Linear Hole Grid")
+                    .to_string(),
+                sub_layer: sub_layer_opt,
+                is_construction: false,
+                entity: SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
+                    origin_x,
+                    origin_y,
+                    count_x,
+                    count_y,
+                    spacing_x,
+                    spacing_y,
+                    angle_deg,
+                    hole_diameter,
+                }),
             });
             let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
@@ -1655,9 +1704,15 @@ pub(crate) fn tool_sketch_manage(
                 .unwrap_or_else(|| ParamLength::from_mm(10.0));
             let font_raw = arg_str(args, "font").unwrap_or("sans_bold");
             let font = if let Some(custom_path) = font_raw.strip_prefix('@') {
+                let bytes = std::fs::read(custom_path)
+                    .map_err(|e| format!("failed to read custom font '{custom_path}': {e}"))?;
+                chip_sketch::validate_ttf_font_bytes(&bytes, 0).map_err(|e| {
+                    format!("corrupt or unsupported custom font '{custom_path}': {e}")
+                })?;
+                let sha256 = compute_sha256_hex(&bytes);
                 SketchFontSource::CustomFile {
                     path: custom_path.to_string(),
-                    sha256: String::new(),
+                    sha256,
                     face_index: 0,
                 }
             } else {
@@ -1708,6 +1763,12 @@ pub(crate) fn tool_sketch_manage(
             }
             if let Some(y) = arg_param_length(args, "y", &eval_ctx)? {
                 spec.y = y;
+            }
+            if let Some(rot) = arg_f64(args, "rotation_deg") {
+                spec.rotation_deg = rot;
+            }
+            if let Some(spacing) = arg_param_length(args, "letter_spacing", &eval_ctx)? {
+                spec.letter_spacing = spacing;
             }
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
@@ -1765,7 +1826,18 @@ pub(crate) fn tool_sketch_manage(
                     *center_x = ParamLength::from_mm(center_x.value_mm + dx);
                     *center_y = ParamLength::from_mm(center_y.value_mm + dy);
                 }
-                _ => {}
+                SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
+                    origin_x,
+                    origin_y,
+                    ..
+                }) => {
+                    *origin_x = ParamLength::from_mm(origin_x.value_mm + dx);
+                    *origin_y = ParamLength::from_mm(origin_y.value_mm + dy);
+                }
+                SketchEntity::PointPattern(PointPatternSpec::Single { x, y, .. }) => {
+                    *x = ParamLength::from_mm(x.value_mm + dx);
+                    *y = ParamLength::from_mm(y.value_mm + dy);
+                }
             }
             let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "moved": true, "sketch_id": sk_id, "entity": ent_sel }))

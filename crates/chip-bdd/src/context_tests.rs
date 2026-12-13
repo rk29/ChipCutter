@@ -505,6 +505,11 @@ fn model_archetypes_produce_deterministic_valid_geometry_and_model_features() {
                 | ModelArchetype::RotarySquareBar
                 | ModelArchetype::BoxCrankshaft
                 | ModelArchetype::EccentricCrankshaft => {}
+                ModelArchetype::TorusConeFilletHousing => {
+                    assert!(f.outer_radius_mm.is_some());
+                    assert!(f.base_height_mm.is_some());
+                    assert!(f.fillet_radius_mm.is_some());
+                }
             }
         }
     }

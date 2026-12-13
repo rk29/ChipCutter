@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub use hershey::{HersheyFontKind, HersheyLayoutParams, evaluate_hershey_strokes};
 pub use ttf_outline::{
     BUILTIN_DEJAVU_SANS_BOLD_TTF, CustomFontMap, TtfOutlineParams, evaluate_ttf_outline_regions,
+    validate_ttf_font_bytes,
 };
 
 use crate::model::PlanarVectorRegion;

@@ -10,6 +10,7 @@ mod cam_ops;
 mod json_dto;
 mod mcp_automation;
 mod orientation_workholding;
+mod p44_m4_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1053,5 +1054,89 @@ impl BddDriver for CliDriver {
             cad_doc: doc,
             report,
         })
+    }
+
+    fn attempt_pack_bundle(
+        &mut self,
+        project_path: &Path,
+        archive_path: &Path,
+        allow_external_assets: bool,
+    ) -> Result<Result<(), DriverUnsafeBundleError>, StepError> {
+        self.attempt_pack_bundle_impl(project_path, archive_path, allow_external_assets)
+    }
+
+    fn author_sketch_entity(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entry: &chip_sketch::SketchEntityEntry,
+    ) -> Result<(), StepError> {
+        self.author_sketch_entity_impl(project, sketch_id, entry)
+    }
+
+    fn move_sketch_entity(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+        dx_mm: f64,
+        dy_mm: f64,
+    ) -> Result<(), StepError> {
+        self.move_sketch_entity_impl(project, sketch_id, entity_id, dx_mm, dy_mm)
+    }
+
+    fn remove_sketch_entity(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+    ) -> Result<(), StepError> {
+        self.remove_sketch_entity_impl(project, sketch_id, entity_id)
+    }
+
+    fn attempt_add_typography_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        spec: &SketchTextSpec,
+    ) -> Result<Result<Vec<ArcPolyline2D>, String>, StepError> {
+        self.attempt_add_typography_sketch_impl(project, sketch_id, spec)
+    }
+
+    fn load_builtin_sample(
+        &mut self,
+        sample_id: chip_demos::SampleId,
+    ) -> Result<crate::driver::DriverLoadedSample, StepError> {
+        self.load_builtin_sample_impl(sample_id)
+    }
+
+    fn measure_entity_targets(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        edge_id: chip_cad::EdgeId,
+        bore_face_id: FaceId,
+        plane_face_id: FaceId,
+        mesh_p1: chip_math::DVec3,
+        mesh_p2: chip_math::DVec3,
+    ) -> Result<crate::driver::DriverExtendedMeasurements, StepError> {
+        self.measure_entity_targets_impl(
+            cad_doc,
+            model_bytes,
+            edge_id,
+            bore_face_id,
+            plane_face_id,
+            mesh_p1,
+            mesh_p2,
+        )
+    }
+
+    fn scrub_simulation_timeline(
+        &mut self,
+        req: DriverSimSetupRequest<'_>,
+        scrub_fractions: &[(&str, f64)],
+        crash_req: Option<DriverSimSetupRequest<'_>>,
+    ) -> Result<crate::driver::DriverTimelineScrubReport, StepError> {
+        self.scrub_simulation_timeline_impl(req, scrub_fractions, crash_req)
     }
 }

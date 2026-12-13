@@ -846,7 +846,10 @@ pub(crate) fn tool_simulate(
         out
     } else {
         let si = find_setup_index(project, arg_str(args, "setup"))?;
-        let eff_engine = if setup_requires_volumetric_sim(project, si) || initial_stock_from_part {
+        let explicit_engine = arg_str(args, "engine").is_some();
+        let eff_engine = if initial_stock_from_part
+            || (!explicit_engine && setup_requires_volumetric_sim(project, si))
+        {
             SimEngineKind::TriDexel
         } else {
             engine
@@ -1121,6 +1124,7 @@ pub(crate) fn tool_bundle_manage(
     let output_path = PathBuf::from(req_str(args, "output_path")?);
     match action {
         "pack" => {
+            let allow_external_assets = arg_bool(args, "allow_external_assets").unwrap_or(false);
             let (pack_proj, pack_dir) = if let Some(src_path) = arg_str(args, "source_path") {
                 let p = PathBuf::from(src_path);
                 let loaded = ProjectDocument::load_from_path(&p)
@@ -1129,6 +1133,18 @@ pub(crate) fn tool_bundle_manage(
             } else {
                 (project.clone(), ctx.project_dir.clone())
             };
+            let flagged = chip_project::external_or_suspicious_assets_referenced(
+                &pack_proj,
+                pack_dir.as_deref(),
+            );
+            if !allow_external_assets && let Some(first) = flagged.first() {
+                return Err(format!(
+                    "bundle pack failed: {}",
+                    chip_project::BundleError::ExternalAssetBlocked {
+                        path: first.display().to_string(),
+                    }
+                ));
+            }
             let summary =
                 export_chipz_bundle(&pack_proj, pack_dir.as_deref(), &[], &[], &output_path)
                     .map_err(|e| format!("bundle pack failed: {e}"))?;

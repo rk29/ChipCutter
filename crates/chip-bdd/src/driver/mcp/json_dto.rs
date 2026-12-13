@@ -92,12 +92,20 @@ pub(super) struct RotaryZoneMetricsMcpJson {
     pub(super) in_tol_pct: f64,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct SimBackendMcpJson {
+    #[serde(default)]
+    pub(super) is_gpu: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct SetupSimReportMcpJson {
     #[serde(default)]
     pub(super) carried_over_from_setup: Option<String>,
     #[serde(default)]
     pub(super) stock_kind: String,
+    #[serde(default)]
+    pub(super) backend: SimBackendMcpJson,
     pub(super) initial_stock_volume_mm3: f64,
     #[serde(default)]
     pub(super) starting_stock_volume_mm3: Option<f64>,
@@ -351,6 +359,8 @@ pub(super) fn convert_sim_report(s: SetupSimReportMcpJson) -> DriverSimResult {
             in_tol_pct: m.in_tol_pct,
         }),
         full_result: None,
+        backend_is_gpu: s.backend.is_gpu,
+        exported_stock_stl_bytes: None,
     }
 }
 

@@ -493,6 +493,55 @@ fn append_configured_operation(
                 z_stepdown: ParamLength::from_mm(0.5),
                 ..Undercut3DParams::default()
             }));
+            if cutter == Some(CutterClass::ReducedFluteWiderShank) {
+                if features
+                    .as_ref()
+                    .is_some_and(|f| f.archetype == Some(ModelArchetype::OverhangingTFlange))
+                {
+                    let roof_top_z = features.as_ref().map_or(16.0, |f| f.size_mm.z);
+                    let sloped_bytes = encode_sloped_t_flange_stl(roof_top_z);
+                    let sloped_doc = chip_cad::load_mesh_cad_document(
+                        "overhanging_t_flange.stl",
+                        &sloped_bytes,
+                        &chip_cad::MeshImportOptions::default(),
+                    )
+                    .map_err(|e| StepError::Execution(format!("load sloped T-flange STL: {e}")))?;
+                    let sha = chip_project::compute_sha256_hex(&sloped_bytes);
+                    let _ = op;
+                    world.cad_doc = Some(sloped_doc);
+                    world.set_primary_model_bytes("overhanging_t_flange.stl", sloped_bytes);
+                    if let Some(proj) = world.project.as_mut()
+                        && let Some(m) = proj.models.first_mut()
+                    {
+                        m.sha256 = sha;
+                    }
+                }
+                let mut wide_lolli = chip_tools::starter_lollipop_6mm();
+                wide_lolli.id = chip_tools::ToolId("ctx_wide_shank_lollipop".to_string());
+                wide_lolli.name = "6.0mm Short-Neck Wide-Shank Lollipop".to_string();
+                wide_lolli.stickout_length_mm = 26.0;
+                if let chip_tools::CutterGeometry::LollipopEndmill {
+                    ref mut neck_diameter_mm,
+                    ref mut neck_length_mm,
+                    ref mut flute_length_mm,
+                    ref mut shank_diameter_mm,
+                    ref mut overall_length_mm,
+                    ..
+                } = wide_lolli.geometry
+                {
+                    *neck_diameter_mm = 2.5;
+                    *neck_length_mm = 8.0;
+                    *flute_length_mm = 4.0;
+                    *shank_diameter_mm = 10.0;
+                    *overall_length_mm = 56.0;
+                }
+                let wide_id = wide_lolli.id.clone();
+                if let Some(proj) = world.project.as_mut() {
+                    proj.ensure_tool_embedded(&wide_lolli);
+                }
+                let op = active_op_mut(world)?;
+                op.tool_id = Some(wide_id);
+            }
         }
         CamOpKind::SlotUndercut => {
             if cutter == Some(CutterClass::WideNeckSlotMill) {
@@ -507,15 +556,89 @@ fn append_configured_operation(
             }
         }
         CamOpKind::Deburr3D => {
-            op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
-                auto_detect_edges: true,
-                ..Deburr3DParams::default()
-            }));
+            if features
+                .as_ref()
+                .is_some_and(|f| f.archetype == Some(ModelArchetype::TorusConeFilletHousing))
+            {
+                let _ = op;
+                let (loop_sel, edge_sel) = {
+                    let doc = world
+                        .cad_doc
+                        .as_ref()
+                        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+                    let top_z = doc.aabb_mm.max.z;
+                    let top_face = doc
+                        .faces
+                        .iter()
+                        .find(|f| {
+                            matches!(
+                                f.surface,
+                                SurfaceKind::Plane { origin_mm, normal }
+                                if normal.z > 0.99 && approx_eq(origin_mm.z, top_z, 0.05)
+                            )
+                        })
+                        .ok_or_else(|| {
+                            StepError::Execution(
+                                "missing top planar face on periodic housing".to_string(),
+                            )
+                        })?;
+                    let top_lp_id = top_face.outer_loop.ok_or_else(|| {
+                        StepError::Execution("top planar face missing outer loop".to_string())
+                    })?;
+                    let lp_binding = doc.bind_loop(top_lp_id).ok_or_else(|| {
+                        StepError::Execution("failed to bind top rim loop".to_string())
+                    })?;
+                    let lp = doc
+                        .brep_loop(top_lp_id)
+                        .ok_or_else(|| StepError::Execution("missing top rim loop".to_string()))?;
+                    let first_use = lp.edges.first().copied().ok_or_else(|| {
+                        StepError::Execution("top rim loop has zero edges".to_string())
+                    })?;
+                    let edge_binding = doc.bind_edge(first_use.edge_id).ok_or_else(|| {
+                        StepError::Execution("failed to bind top rim edge".to_string())
+                    })?;
+                    (
+                        GeometrySelectionItem::ClosedLoop {
+                            binding: lp_binding,
+                            reverse: false,
+                            side_flip: false,
+                        },
+                        GeometrySelectionItem::OpenChain {
+                            body_id: top_face.body_id,
+                            start_edge: edge_binding.clone(),
+                            end_edge: edge_binding,
+                            resolved_edges: vec![first_use],
+                            reverse: false,
+                            side_flip: false,
+                        },
+                    )
+                };
+                let op = active_op_mut(world)?;
+                op.selections.push(loop_sel);
+                op.selections.push(edge_sel);
+                op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
+                    auto_detect_edges: false,
+                    ..Deburr3DParams::default()
+                }));
+            } else {
+                op.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
+                    auto_detect_edges: true,
+                    ..Deburr3DParams::default()
+                }));
+            }
         }
         CamOpKind::Pocket2D => {
-            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
-            op.passes.multiple_depths = false;
+            if let Some(sel) = pocket_floor_sel {
+                op.selections.push(sel);
+                op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
+                op.passes.multiple_depths = true;
+                op.passes.max_stepdown = ParamLength::from_mm(3.0);
+            } else {
+                op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+                op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
+                op.passes.multiple_depths = false;
+            }
             op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
             op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
             if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
@@ -1282,4 +1405,46 @@ fn attach_invalid_undercut_slot_axis(
     world.cam_2d.expected_validation_error =
         Some(crate::steps::cam_3d::then_validation_rejects_invalid_undercut_and_deburr_ops);
     Ok(())
+}
+
+/// Encodes an overhanging T-flange STL with a 45° sloped underside frustum (`Z ∈ [8, 11]`)
+/// beneath its overhanging roof (`Z ∈ [11, roof_top_z]`) so `Undercut3D` generates real undercut
+/// passes that expose wide-shank rubbing collisions against uncut surrounding box stock.
+fn encode_sloped_t_flange_stl(roof_top_z: f64) -> Vec<u8> {
+    use crate::builders::geometry::{encode_binary_stl, push_box_tris};
+    use chip_math::DVec3;
+
+    let mut tris = Vec::new();
+    // Base plate & central stem
+    push_box_tris(&mut tris, -22.0, -16.0, 0.0, 22.0, 16.0, 2.0);
+    push_box_tris(&mut tris, -4.0, -4.0, 2.0, 4.0, 4.0, 8.0);
+    // Thin outer overhanging lip (`Z ∈ [11, 12.2]`) plus narrow central boss reaching `roof_top_z`
+    // so `Undercut3D` clears the part lip cleanly while the wide shank still collides with uncut
+    // surrounding `exact-model-box` stock above `Z = 12.2`.
+    push_box_tris(&mut tris, -12.0, -8.0, 11.0, 12.0, 8.0, 12.2);
+    push_box_tris(&mut tris, -5.0, -3.0, 12.2, 5.0, 3.0, roof_top_z);
+
+    // 45° sloped underside frustum connecting Z=8 ([-9..9] x [-5..5]) to Z=11 ([-12..12] x [-8..8])
+    let b = [
+        DVec3::new(-9.0, -5.0, 8.0),
+        DVec3::new(9.0, -5.0, 8.0),
+        DVec3::new(9.0, 5.0, 8.0),
+        DVec3::new(-9.0, 5.0, 8.0),
+    ];
+    let t = [
+        DVec3::new(-12.0, -8.0, 11.0),
+        DVec3::new(12.0, -8.0, 11.0),
+        DVec3::new(12.0, 8.0, 11.0),
+        DVec3::new(-12.0, 8.0, 11.0),
+    ];
+    // Bottom cap at Z=8 (normal -Z)
+    tris.push([b[0], b[2], b[1]]);
+    tris.push([b[0], b[3], b[2]]);
+    // Four outward-and-downward sloped underside walls (normal has n_z ≈ -0.707)
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        tris.push([b[i], b[j], t[j]]);
+        tris.push([b[i], t[j], t[i]]);
+    }
+    encode_binary_stl(&tris)
 }
