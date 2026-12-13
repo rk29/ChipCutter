@@ -183,6 +183,16 @@ impl ChipCutterApp {
                 self.open_step_dialog(ctx);
             }
             if ui
+                .button("Add Model to Project...")
+                .on_hover_text(
+                    "Append an additional 3D STEP or mesh part model alongside existing project models",
+                )
+                .clicked()
+            {
+                ui.close();
+                self.open_add_model_dialog(ctx);
+            }
+            if ui
                 .button("Import 3D Mesh (.stl / .obj / .3mf)…")
                 .on_hover_text(
                     "Import a sculpted 3D triangle mesh with live physical unit & manifold preview",

@@ -41,6 +41,9 @@ pub enum ProjectCommands {
     /// Attach a 3D STEP/STL/OBJ/3MF model (`part` or `fixture` role) to an existing project.
     #[command(name = "add-model")]
     AddModel(Box<ProjectAddModelArgs>),
+    /// List all 3D models (`part` and `fixture`) in a project with transforms and per-body STEP summaries.
+    #[command(name = "list-models")]
+    ListModels(Box<ProjectListModelsArgs>),
     /// Remove a 3D model entry by ID from a project.
     #[command(name = "remove-model")]
     RemoveModel(Box<ProjectRemoveModelArgs>),
@@ -171,6 +174,15 @@ pub struct ProjectAddModelArgs {
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectListModelsArgs {
+    /// Path to `.chip.toml` project file or `.chipz` bundle.
+    pub project: PathBuf,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
     pub json: bool,
@@ -313,6 +325,7 @@ pub fn dispatch_project(cmd: ProjectCommands) -> Result<CliExitCode, Box<dyn std
         ProjectCommands::SetProperties(args) => run_project_set_properties(*args),
         ProjectCommands::SwapMachine(args) => run_project_swap_machine(*args),
         ProjectCommands::AddModel(args) => run_project_add_model(*args),
+        ProjectCommands::ListModels(args) => run_project_list_models(*args),
         ProjectCommands::RemoveModel(args) => run_project_remove_model(*args),
         ProjectCommands::Save(args) => run_project_save(*args),
     }
@@ -822,6 +835,175 @@ pub fn run_project_add_model(
 }
 
 #[inline(never)]
+pub fn run_project_list_models(
+    args: ProjectListModelsArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    #[derive(Debug, Serialize)]
+    struct ModelBodyJson {
+        body_index: usize,
+        id: u32,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        step_entity_id: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occurrence_key: Option<String>,
+        faces: usize,
+        edges: usize,
+        aabb_min_mm: [f64; 3],
+        aabb_max_mm: [f64; 3],
+    }
+
+    #[derive(Debug, Serialize)]
+    struct ModelDetailJson {
+        id: String,
+        role: ModelRole,
+        path: String,
+        sha256: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unit_override: Option<chip_cad::MeshUnitKind>,
+        transform: chip_cad::ModelTransform,
+        solid_bodies: usize,
+        mesh_bodies: usize,
+        bodies: Vec<ModelBodyJson>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        aabb_min_mm: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        aabb_max_mm: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        load_error: Option<String>,
+    }
+
+    #[derive(Debug, Serialize)]
+    struct ListModelsJson {
+        project_name: String,
+        model_count: usize,
+        models: Vec<ModelDetailJson>,
+    }
+
+    let loaded = load_project_or_chipz(&args.project)?;
+    let proj = &loaded.proj;
+    let proj_dir = loaded.dir.as_deref();
+
+    let mut details = Vec::with_capacity(proj.models.len());
+    for entry in &proj.models {
+        match chip_project::load_model_entry_cad_doc_from_project(proj_dir, entry) {
+            Ok(doc) => {
+                let bodies: Vec<ModelBodyJson> = doc
+                    .bodies
+                    .iter()
+                    .enumerate()
+                    .map(|(body_index, body)| {
+                        let edge_count = doc.edges.iter().filter(|e| e.body_id == body.id).count();
+                        ModelBodyJson {
+                            body_index,
+                            id: body.id.0,
+                            name: body.name.clone(),
+                            step_entity_id: body.step_entity_id,
+                            occurrence_key: body.occurrence_key.clone(),
+                            faces: body.faces.len(),
+                            edges: edge_count,
+                            aabb_min_mm: [
+                                body.aabb_mm.min.x,
+                                body.aabb_mm.min.y,
+                                body.aabb_mm.min.z,
+                            ],
+                            aabb_max_mm: [
+                                body.aabb_mm.max.x,
+                                body.aabb_mm.max.y,
+                                body.aabb_mm.max.z,
+                            ],
+                        }
+                    })
+                    .collect();
+                let (aabb_min_mm, aabb_max_mm) = if doc.aabb_mm.is_valid() {
+                    (
+                        Some([doc.aabb_mm.min.x, doc.aabb_mm.min.y, doc.aabb_mm.min.z]),
+                        Some([doc.aabb_mm.max.x, doc.aabb_mm.max.y, doc.aabb_mm.max.z]),
+                    )
+                } else {
+                    (None, None)
+                };
+                details.push(ModelDetailJson {
+                    id: entry.id.clone(),
+                    role: entry.role,
+                    path: entry.path.clone(),
+                    sha256: entry.sha256.clone(),
+                    unit_override: entry.unit_override,
+                    transform: entry.transform,
+                    solid_bodies: doc.bodies.len(),
+                    mesh_bodies: doc.meshes.len(),
+                    bodies,
+                    aabb_min_mm,
+                    aabb_max_mm,
+                    load_error: None,
+                });
+            }
+            Err(err) => {
+                details.push(ModelDetailJson {
+                    id: entry.id.clone(),
+                    role: entry.role,
+                    path: entry.path.clone(),
+                    sha256: entry.sha256.clone(),
+                    unit_override: entry.unit_override,
+                    transform: entry.transform,
+                    solid_bodies: 0,
+                    mesh_bodies: 0,
+                    bodies: Vec::new(),
+                    aabb_min_mm: None,
+                    aabb_max_mm: None,
+                    load_error: Some(err),
+                });
+            }
+        }
+    }
+
+    if args.json {
+        print_json(&ListModelsJson {
+            project_name: proj.project_name.clone(),
+            model_count: details.len(),
+            models: details,
+        })?;
+    } else {
+        crate::cli_println!(
+            "=== Project Models: '{}' ({}) ===",
+            proj.project_name,
+            details.len()
+        );
+        for m in &details {
+            crate::cli_println!(
+                "  [{}] ({:?}) {} — {} solid(s), {} mesh(es)",
+                m.id,
+                m.role,
+                m.path,
+                m.solid_bodies,
+                m.mesh_bodies
+            );
+            if m.bodies.len() > 1 {
+                for b in &m.bodies {
+                    crate::cli_println!(
+                        "      Body [{}] '{}' ({} faces, {} edges): X=[{:.2}..{:.2}] Y=[{:.2}..{:.2}] Z=[{:.2}..{:.2}] mm",
+                        b.id,
+                        b.name,
+                        b.faces,
+                        b.edges,
+                        b.aabb_min_mm[0],
+                        b.aabb_max_mm[0],
+                        b.aabb_min_mm[1],
+                        b.aabb_max_mm[1],
+                        b.aabb_min_mm[2],
+                        b.aabb_max_mm[2],
+                    );
+                }
+            }
+            if let Some(ref err) = m.load_error {
+                crate::cli_println!("      [LOAD ERROR] {err}");
+            }
+        }
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
 pub fn run_project_remove_model(
     args: ProjectRemoveModelArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
@@ -832,6 +1014,7 @@ pub fn run_project_remove_model(
         return Err(format!("model '{}' not found in project", args.id).into());
     }
     for setup in &mut proj.setups {
+        setup.part_placements.retain(|p| p.model_id != args.id);
         for op in &mut setup.operations {
             op.mark_dirty();
         }

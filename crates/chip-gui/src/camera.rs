@@ -140,6 +140,10 @@ impl Default for CadCamera {
 
 impl CadCamera {
     /// Camera eye position, unit forward (`target - eye`), unit right, and unit up vectors in `f64` mm.
+    pub fn eye_position(&self) -> DVec3 {
+        self.basis().0
+    }
+
     pub fn basis(&self) -> (DVec3, DVec3, DVec3, DVec3) {
         match self.orbit_mode {
             OrbitMode::TurntableZUp => {

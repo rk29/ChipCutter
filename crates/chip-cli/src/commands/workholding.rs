@@ -23,8 +23,9 @@ use super::{
     author_util::{
         find_setup_index, parse_f64_vec3, parse_param_vec3, print_json, save_project_to_dest,
     },
+    compose_setup_cad_document,
     import_mesh::parse_mesh_unit_override,
-    load_primary_cad_for_project, load_project_or_chipz,
+    load_project_or_chipz, load_project_part_cads, load_setup_cad_doc,
     workholding_fixtures::{parse_inception_jaw_mode, parse_vise_preset},
     workholding_plate::{FixturePlateDetailsJson, build_fixture_plate_details_json},
 };
@@ -506,7 +507,7 @@ pub fn run_workholding_list(
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&project)?;
     let proj = &loaded.proj;
-    let cad_doc = load_primary_cad_for_project(proj, loaded.dir.as_deref())?;
+    let part_cads = load_project_part_cads(proj, loaded.dir.as_deref())?;
     let fixture_docs = proj.load_fixture_cad_documents(loaded.dir.as_deref());
 
     #[derive(Serialize)]
@@ -537,6 +538,7 @@ pub fn run_workholding_list(
         }
         matched_any = true;
 
+        let cad_doc = compose_setup_cad_document(proj, s_idx, &part_cads)?.doc;
         let resolved = setup.resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
         let eval_ctx = resolved.eval_context(proj.display_units);
 
@@ -1180,7 +1182,7 @@ pub(crate) fn validate_and_save_inserted_fixture(
     let resolve_dir = dest.parent().or_else(|| source_path.parent());
 
     // Verify the added fixture resolves cleanly against the project's CAD/stock geometry
-    let cad_doc = load_primary_cad_for_project(proj, source_path.parent())?;
+    let cad_doc = load_setup_cad_doc(proj, setup_idx, source_path.parent())?;
     let fixture_docs = proj.load_fixture_cad_documents(resolve_dir);
     let resolved = proj.setups[setup_idx].resolve_with_sketches(
         &cad_doc,
@@ -1374,7 +1376,7 @@ pub fn run_workholding_flip_jig(
     let flip_axis = parse_flip_axis(&args.axis)?;
     let pin_count = parse_pin_count(args.count)?;
 
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, s_idx, args.project.parent())?;
     let hole_dia = args.pin_dia + args.pin_clearance;
     let (pin_tool_id, pin_tool_dia) = pick_pin_tool(&proj.tools, hole_dia);
 
@@ -1498,7 +1500,7 @@ pub fn run_workholding_soft_jaws(
         (false, false) => SoftJawOutputMode::Both,
     };
 
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, s_idx, args.project.parent())?;
     let tool_id = pick_flat_endmill_id(&proj.tools);
 
     let cfg = SoftJawConfig {

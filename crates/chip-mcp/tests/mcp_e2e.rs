@@ -351,7 +351,7 @@ fn stdio_e2e_full_lifecycle_authoring_tridexel_sim_gcode_resources_and_prompts()
     assert_eq!(responses[2]["result"], json!({}));
     assert_eq!(
         responses[3]["result"]["tools"].as_array().unwrap().len(),
-        48
+        49
     );
 
     // Every tool call from id=5..=16 must succeed without isError

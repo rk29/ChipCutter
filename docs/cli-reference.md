@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.41.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 127 (115 executable leaves) |
-| Documented Arguments & Flags | 1113 |
+| Total Commands & Subcommands | 130 (118 executable leaves) |
+| Documented Arguments & Flags | 1144 |
 
 ## Quick Reference
 
@@ -36,21 +36,23 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 73 total)
+### Authoring (6 top-level · 76 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
-- [`chipcutter project`](#cmd-project) — Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `remove-model`, `save`)
+- [`chipcutter project`](#cmd-project) — Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`)
   - [`chipcutter project new`](#cmd-project-new) — Create a new `.chip.toml` project (3D or Pure-2D sheet) with optional machine & material defaults
   - [`chipcutter project info`](#cmd-project-info) — Inspect normalized project metadata (schema version, models, sketches, keep-outs, tools, setups, machine, material)
   - [`chipcutter project set-properties`](#cmd-project-set-properties) — Edit project-level properties (name, units, machine, workpiece material) and optionally auto-match presets
   - [`chipcutter project swap-machine`](#cmd-project-swap-machine) — Preview or atomically apply a machine switch with compatible tool replacement & optional unused-tool pruning
   - [`chipcutter project add-model`](#cmd-project-add-model) — Attach a 3D STEP/STL/OBJ/3MF model (`part` or `fixture` role) to an existing project
+  - [`chipcutter project list-models`](#cmd-project-list-models) — List all 3D models (`part` and `fixture`) in a project with transforms and per-body STEP summaries
   - [`chipcutter project remove-model`](#cmd-project-remove-model) — Remove a 3D model entry by ID from a project
   - [`chipcutter project save`](#cmd-project-save) — Re-serialize a project deterministically and migrate v1/v2 schemas losslessly to schema v3
-- [`chipcutter setup`](#cmd-setup) — Clamping Setup authoring (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-rotary`, `set-post`, `set-target-bodies`)
+- [`chipcutter setup`](#cmd-setup) — Clamping Setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`)
   - [`chipcutter setup list`](#cmd-setup-list) — List all Setups configured in a project
   - [`chipcutter setup inspect`](#cmd-setup-inspect) — Inspect resolved WCS origin/axes, raw stock AABB, target part AABB, fixtures, and rotary envelope
+  - [`chipcutter setup list-parts`](#cmd-setup-list-parts) — List all part models / STEP solid bodies participating in a Setup with inclusion flags, transforms, and posed bounds
   - [`chipcutter setup add`](#cmd-setup-add) — Add a new clamping Setup to a project
   - [`chipcutter setup duplicate`](#cmd-setup-duplicate) — Duplicate an existing Setup immediately after it with a unique ID and dirty cloned operations
   - [`chipcutter setup remove`](#cmd-setup-remove) — Remove a Setup from a project (updating any carryover references)
@@ -58,6 +60,7 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter setup set-stock`](#cmd-setup-set-stock) — Configure stock geometry (`relative-box`, `fixed-box`, `relative-cylinder`, `fixed-cylinder`) and carryover
   - [`chipcutter setup set-wcs`](#cmd-setup-set-wcs) — Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking
   - [`chipcutter setup set-model-pose`](#cmd-setup-set-model-pose) — Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose)
+  - [`chipcutter setup set-part-pose`](#cmd-setup-set-part-pose) — Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup
   - [`chipcutter setup set-rotary`](#cmd-setup-set-rotary) — Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind)
   - [`chipcutter setup set-post`](#cmd-setup-set-post) — Set a Setup's target post-processor profile ID
   - [`chipcutter setup set-target-bodies`](#cmd-setup-set-target-bodies) — Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies)
@@ -216,7 +219,7 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
 <a id="cmd-project"></a>
 #### `chipcutter project`
 
-Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `remove-model`, `save`)
+Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`)
 
 ```bash
 chipcutter project <COMMAND>
@@ -229,6 +232,7 @@ chipcutter project <COMMAND>
 | [`set-properties`](#cmd-project-set-properties) | Edit project-level properties (name, units, machine, workpiece material) and optionally auto-match presets |
 | [`swap-machine`](#cmd-project-swap-machine) | Preview or atomically apply a machine switch with compatible tool replacement & optional unused-tool pruning |
 | [`add-model`](#cmd-project-add-model) | Attach a 3D STEP/STL/OBJ/3MF model (`part` or `fixture` role) to an existing project |
+| [`list-models`](#cmd-project-list-models) | List all 3D models (`part` and `fixture`) in a project with transforms and per-body STEP summaries |
 | [`remove-model`](#cmd-project-remove-model) | Remove a 3D model entry by ID from a project |
 | [`save`](#cmd-project-save) | Re-serialize a project deterministically and migrate v1/v2 schemas losslessly to schema v3 |
 
@@ -365,6 +369,27 @@ chipcutter project add-model [OPTIONS] <PROJECT> <MODEL>
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
+<a id="cmd-project-list-models"></a>
+##### `chipcutter project list-models`
+
+List all 3D models (`part` and `fixture`) in a project with transforms and per-body STEP summaries
+
+```bash
+chipcutter project list-models [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file or `.chipz` bundle |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
 <a id="cmd-project-remove-model"></a>
 ##### `chipcutter project remove-model`
 
@@ -413,7 +438,7 @@ chipcutter project save [OPTIONS] <PROJECT>
 <a id="cmd-setup"></a>
 #### `chipcutter setup`
 
-Clamping Setup authoring (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-rotary`, `set-post`, `set-target-bodies`)
+Clamping Setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`)
 
 ```bash
 chipcutter setup <COMMAND>
@@ -423,6 +448,7 @@ chipcutter setup <COMMAND>
 |---|---|
 | [`list`](#cmd-setup-list) | List all Setups configured in a project |
 | [`inspect`](#cmd-setup-inspect) | Inspect resolved WCS origin/axes, raw stock AABB, target part AABB, fixtures, and rotary envelope |
+| [`list-parts`](#cmd-setup-list-parts) | List all part models / STEP solid bodies participating in a Setup with inclusion flags, transforms, and posed bounds |
 | [`add`](#cmd-setup-add) | Add a new clamping Setup to a project |
 | [`duplicate`](#cmd-setup-duplicate) | Duplicate an existing Setup immediately after it with a unique ID and dirty cloned operations |
 | [`remove`](#cmd-setup-remove) | Remove a Setup from a project (updating any carryover references) |
@@ -430,6 +456,7 @@ chipcutter setup <COMMAND>
 | [`set-stock`](#cmd-setup-set-stock) | Configure stock geometry (`relative-box`, `fixed-box`, `relative-cylinder`, `fixed-cylinder`) and carryover |
 | [`set-wcs`](#cmd-setup-set-wcs) | Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking |
 | [`set-model-pose`](#cmd-setup-set-model-pose) | Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose) |
+| [`set-part-pose`](#cmd-setup-set-part-pose) | Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup |
 | [`set-rotary`](#cmd-setup-set-rotary) | Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind) |
 | [`set-post`](#cmd-setup-set-post) | Set a Setup's target post-processor profile ID |
 | [`set-target-bodies`](#cmd-setup-set-target-bodies) | Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies) |
@@ -462,6 +489,28 @@ Inspect resolved WCS origin/axes, raw stock AABB, target part AABB, fixtures, an
 
 ```bash
 chipcutter setup inspect [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file or `.chipz` bundle |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-setup-list-parts"></a>
+##### `chipcutter setup list-parts`
+
+List all part models / STEP solid bodies participating in a Setup with inclusion flags, transforms, and posed bounds
+
+```bash
+chipcutter setup list-parts [OPTIONS] <PROJECT>
 ```
 
 **Positional Arguments**
@@ -703,6 +752,48 @@ chipcutter setup set-model-pose [OPTIONS] <PROJECT>
 | `--drop-z0` | flag | — | Drop posed bottom (`min Z`) to `Z = 0` |
 | `--align-top-z0` | flag | — | Align posed top (`max Z`) to `Z = 0` |
 | `--reset` | flag | — | Reset per-Setup model pose to identity before applying any other flags |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-setup-set-part-pose"></a>
+##### `chipcutter setup set-part-pose`
+
+Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup
+
+```bash
+chipcutter setup set-part-pose [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--part <PART>` | required, value | — | Target part selector `<model_id>` or `<model_id>:<body_index>` (e.g. `model_2` or `model_1:1`) |
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--include` | flag | — | Include this part/body in the Setup's stock and machining |
+| `--exclude` | flag | — | Exclude this part/body from the Setup's stock and machining |
+| `--translate <TRANSLATE>` | value | — | Set XYZ translation `X,Y,Z` (`mm`) in Setup space |
+| `--rotate <ROTATE>` | value | — | Set Euler XYZ rotation `RX,RY,RZ` (`deg`) in Setup space |
+| `--rot-x <ROT_X>` | value | — | Set X Euler rotation angle (`deg`) |
+| `--rot-y <ROT_Y>` | value | — | Set Y Euler rotation angle (`deg`) |
+| `--rot-z <ROT_Z>` | value | — | Set Z Euler rotation angle (`deg`) |
+| `--rot-axis <ROT_AXIS>` | value | — | Arbitrary 3D rotation axis `x,y,z` in posed world space (used with `--rot-angle`) |
+| `--rot-angle <ROT_ANGLE>` | value | — | Rotation angle in degrees around `--rot-axis` |
+| `--move-x <MOVE_X>` | value | — | Set X translation (`mm`) |
+| `--move-y <MOVE_Y>` | value | — | Set Y translation (`mm`) |
+| `--move-z <MOVE_Z>` | value | — | Set Z translation (`mm`) |
+| `--y-up-to-z-up` | flag | — | Apply `+90° X` (`Y-Up -> Z-Up`) world rotation around the part's posed center |
+| `--lay-flat-face <LAY_FLAT_FACE>` | value | — | Rotate the part so the specified planar B-Rep face ID rests flat pointing toward `-Z` |
+| `--center-xy` | flag | — | Center the part's posed XY bounds on `(0, 0)` |
+| `--drop-z0` | flag | — | Drop the part's posed bottom (`min Z`) to `Z = 0` |
+| `--align-top-z0` | flag | — | Align the part's posed top (`max Z`) to `Z = 0` |
+| `--reset` | flag | — | Reset this part's rigid pose to identity before applying other flags |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
@@ -1464,6 +1555,7 @@ chipcutter op select [OPTIONS] <PROJECT>
 |---|---|---|---|
 | `--op <OP>` | required, value | — | Target operation (ID, name, or 0-based index) |
 | `--setup <SETUP>` | value | — | Optional Setup disambiguator |
+| `--model <MODEL>` | value | — | Optional target part model ID for 3D CAD face/edge/hole selection (defaults to the primary part model) |
 | `--faces <FACES>` | value | — | Comma-separated 3D planar face IDs (e.g. `0,3`) |
 | `--edges <EDGES>` | value | — | Comma-separated 3D edge loop IDs (e.g. `12,13`) |
 | `--holes <HOLES>` | value | — | Comma-separated 3D cylindrical hole face IDs (e.g. `4,5`) |
@@ -2553,6 +2645,7 @@ chipcutter transform-model [OPTIONS] <PROJECT>
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
+| `--model <MODEL>` | value | — | Optional target model ID to transform (defaults to the project's primary part model when omitted) |
 | `--setup <SETUP>` | value | — | Optional target Setup (0-based index, ID, or name). When set, updates that Setup's rigid `Setup.model_transform` instead of the project-wide `ModelEntry.transform` |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--rot-x <ROT_X>` | value | — | Set X rotation angle (degrees) |
@@ -3622,7 +3715,8 @@ chipcutter reload-step [OPTIONS] <PROJECT>
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
-| `--step <STEP>` | value | — | Path to revised `.step` / `.stp` model (defaults to re-reading the project's existing model path if omitted) |
+| `--model <MODEL>` | value | — | Optional target model ID to reload (defaults to the project's primary part model when omitted) |
+| `--step <STEP>` | value | — | Path to revised `.step` / `.stp` model (defaults to re-reading the target model's existing path if omitted) |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (updates `project` in-place if omitted) |
 | `--allow-needs-repick` | flag | — | Exit 0 even if one or more deleted/ambiguous features require manual re-pick |
 | `--json` | flag | — | Emit structured JSON reload & re-binding report to stdout |

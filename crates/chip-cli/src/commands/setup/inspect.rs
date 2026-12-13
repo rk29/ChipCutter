@@ -8,11 +8,11 @@ use chip_cam::{
 use chip_project::ProjectDocument;
 use serde::Serialize;
 
-use super::args::SetupInspectArgs;
+use super::args::{SetupInspectArgs, SetupListPartsArgs};
 use crate::{
     commands::{
         author_util::{find_setup_index, print_json},
-        load_primary_cad_for_project, load_project_or_chipz,
+        load_project_or_chipz, load_project_part_cads, load_setup_cad_doc,
         workholding_plate::{FixturePlateDetailsJson, build_fixture_plate_details_json},
     },
     io::CliExitCode,
@@ -155,6 +155,8 @@ pub(super) struct SetupInspectJson {
     post_profile: String,
     target_bodies: Vec<u32>,
     model_transform: SetupModelTransformJson,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    part_placements: Vec<chip_cam::SetupPartPlacement>,
     pub(super) wcs_description: String,
     wcs_frame: FrameJson,
     pub(super) stock_kind: String,
@@ -251,6 +253,7 @@ pub(super) fn build_setup_inspect_json(
         post_profile: s.post_profile.clone(),
         target_bodies: s.target_bodies.iter().map(|b| b.0).collect(),
         model_transform: s.model_transform.into(),
+        part_placements: s.part_placements.clone(),
         wcs_description: s.wcs.describe_origin_with_fixtures(&s.fixtures),
         wcs_frame: FrameJson {
             origin_world_mm: [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
@@ -283,7 +286,7 @@ pub fn run_setup_inspect(
     let loaded = load_project_or_chipz(&args.project)?;
     let proj = &loaded.proj;
     let idx = find_setup_index(proj, args.setup.as_deref())?;
-    let cad_doc = load_primary_cad_for_project(proj, loaded.dir.as_deref())?;
+    let cad_doc = load_setup_cad_doc(proj, idx, loaded.dir.as_deref())?;
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
     let info = build_setup_inspect_json(proj, idx, &resolved);
@@ -393,6 +396,123 @@ pub fn run_setup_inspect(
                 pin.wcs_origin_from_pin_xy_mm[1],
                 pin.part_center_from_pin_xy_mm[0],
                 pin.part_center_from_pin_xy_mm[1]
+            );
+        }
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_setup_list_parts(
+    args: SetupListPartsArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    #[derive(Debug, Serialize)]
+    struct SetupPartEntryJson {
+        part_key: String,
+        model_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        body_index: Option<u32>,
+        display_name: String,
+        included: bool,
+        transform: SetupModelTransformJson,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        aabb_mm: Option<AabbJson>,
+    }
+
+    #[derive(Debug, Serialize)]
+    struct SetupListPartsJson {
+        setup_index: usize,
+        setup_id: String,
+        setup_name: String,
+        explicit_placements: bool,
+        included_count: usize,
+        total_count: usize,
+        parts: Vec<SetupPartEntryJson>,
+    }
+
+    let loaded = load_project_or_chipz(&args.project)?;
+    let proj = &loaded.proj;
+    let idx = find_setup_index(proj, args.setup.as_deref())?;
+    let part_cads = load_project_part_cads(proj, loaded.dir.as_deref())?;
+    let effective = proj.effective_setup_part_placements(idx, &part_cads);
+
+    let mut entries = Vec::with_capacity(effective.len());
+    for pl in &effective {
+        let part_key = match pl.body_index {
+            Some(bi) => format!("{}:{bi}", pl.model_id),
+            None => pl.model_id.clone(),
+        };
+        let doc_opt = part_cads.get(&pl.model_id);
+        let display_name = pl
+            .body_name_hint
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                pl.body_index
+                    .and_then(|bi| doc_opt.and_then(|d| d.body_display_name(chip_cad::BodyId(bi))))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| part_key.clone());
+        let aabb_mm = doc_opt.and_then(|doc| {
+            let bodies: Vec<chip_cad::BodyId> =
+                pl.body_index.map(chip_cad::BodyId).into_iter().collect();
+            let aabb = pl.transform.posed_aabb_for_doc(doc, &bodies);
+            aabb.is_valid().then(|| aabb.into())
+        });
+        entries.push(SetupPartEntryJson {
+            part_key,
+            model_id: pl.model_id.clone(),
+            body_index: pl.body_index,
+            display_name,
+            included: pl.included,
+            transform: pl.transform.into(),
+            aabb_mm,
+        });
+    }
+
+    let included_count = entries.iter().filter(|e| e.included).count();
+    let payload = SetupListPartsJson {
+        setup_index: idx,
+        setup_id: proj.setups[idx].id.clone(),
+        setup_name: proj.setups[idx].name.clone(),
+        explicit_placements: !proj.setups[idx].part_placements.is_empty(),
+        included_count,
+        total_count: entries.len(),
+        parts: entries,
+    };
+
+    if args.json {
+        print_json(&payload)?;
+    } else {
+        crate::cli_println!(
+            "=== Setup #{} Parts: '{}' [{}] ({}/{} included) ===",
+            payload.setup_index,
+            payload.setup_name,
+            payload.setup_id,
+            payload.included_count,
+            payload.total_count
+        );
+        for p in &payload.parts {
+            let state = if p.included { "INCLUDED" } else { "EXCLUDED" };
+            let bounds_txt = match &p.aabb_mm {
+                Some(b) => format!(
+                    "X:[{:.2}..{:.2}] Y:[{:.2}..{:.2}] Z:[{:.2}..{:.2}] mm",
+                    b.min[0], b.max[0], b.min[1], b.max[1], b.min[2], b.max[2]
+                ),
+                None => "empty".to_string(),
+            };
+            crate::cli_println!(
+                "  [{state}] {} ('{}') | rot=({:.1}°, {:.1}°, {:.1}°) move=({:.2}, {:.2}, {:.2}) mm | {}",
+                p.part_key,
+                p.display_name,
+                p.transform.rotate_deg[0],
+                p.transform.rotate_deg[1],
+                p.transform.rotate_deg[2],
+                p.transform.translate_mm[0],
+                p.transform.translate_mm[1],
+                p.transform.translate_mm[2],
+                bounds_txt
             );
         }
     }

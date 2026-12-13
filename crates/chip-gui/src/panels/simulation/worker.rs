@@ -9,7 +9,8 @@ use chip_cad::CadDocument;
 use chip_cam::{FixtureKind, GeneratedToolpath, Operation, resolve_setup_fixtures};
 use chip_project::{
     AllSetupsSimRequest, SetupSimRequest, collect_ready_setup_operations, format_exec_duration,
-    resolve_setup_kinematics, simulate_all_setups, simulate_project_setup,
+    resolve_setup_kinematics, simulate_all_setups, simulate_all_setups_with_parts,
+    simulate_project_setup, simulate_project_setup_with_parts,
 };
 #[cfg(feature = "gpu-compute")]
 use chip_sim::{GpuSimContext, WgpuComputeBackend};
@@ -817,13 +818,14 @@ impl SimulationPanelState {
         ));
 
         let tx = self.tx.clone();
+        let part_cads_owned = self.part_cads.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
             if let Some((proj_owned, cache_owned, proj_dir_owned)) = carryover_bundle {
                 // Multi-setup carryover path: resolves upstream Setup chain on this background
                 // thread using isolated headless GPU compute (`GpuSimContext::shared_headless()`),
                 // NEVER touching `eframe`'s presentation device!
-                let res = simulate_project_setup(&SetupSimRequest {
+                let sim_req = SetupSimRequest {
                     project: &proj_owned,
                     setup_idx,
                     cad_doc: &cad_doc,
@@ -838,7 +840,12 @@ impl SimulationPanelState {
                     evaluate_surface_finish: false,
                     cancel: Some(&cancel_flag),
                     progress: Some(progress_tracker.full_scope()),
-                });
+                };
+                let res = if let Some(ref parts) = part_cads_owned {
+                    simulate_project_setup_with_parts(&sim_req, parts)
+                } else {
+                    simulate_project_setup(&sim_req)
+                };
                 let mapped = match res {
                     Ok(sim) => Ok(Arc::new(sim)),
                     Err(e) if e.contains("cancelled") => return,
@@ -982,9 +989,10 @@ impl SimulationPanelState {
         ));
 
         let tx = self.tx.clone();
+        let part_cads_owned = self.part_cads.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
-            let res = simulate_all_setups(&AllSetupsSimRequest {
+            let all_req = AllSetupsSimRequest {
                 project: &proj_owned,
                 cad_doc: &cad_doc,
                 cad_revision,
@@ -997,7 +1005,12 @@ impl SimulationPanelState {
                 evaluate_surface_finish: false,
                 cancel: Some(&cancel_flag),
                 progress: Some(progress_tracker.full_scope()),
-            });
+            };
+            let res = if let Some(ref parts) = part_cads_owned {
+                simulate_all_setups_with_parts(&all_req, parts)
+            } else {
+                simulate_all_setups(&all_req)
+            };
             let mapped = match res {
                 Ok(sims) => Ok(proj_owned
                     .setups

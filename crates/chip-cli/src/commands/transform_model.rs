@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::{
-    commands::{author_util::find_setup_index, load_primary_cad_for_project},
+    commands::{author_util::find_setup_index, load_setup_cad_doc},
     io::CliExitCode,
 };
 
@@ -14,6 +14,9 @@ use clap::Args;
 pub struct TransformModelArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
+    /// Optional target model ID to transform (defaults to the project's primary part model when omitted).
+    #[arg(long)]
+    pub model: Option<String>,
     /// Optional target Setup (0-based index, ID, or name). When set, updates that Setup's rigid
     /// `Setup.model_transform` instead of the project-wide `ModelEntry.transform`.
     #[arg(long)]
@@ -85,9 +88,15 @@ pub fn run_transform_model(
     if let Some(setup_sel) = args.setup.clone() {
         return run_transform_setup_model(proj, &setup_sel, args);
     }
-    let part_idx = proj
-        .primary_part_model_index()
-        .ok_or("project contains no target part [[models]] entry to transform")?;
+    let part_idx = if let Some(ref mid) = args.model {
+        proj.models
+            .iter()
+            .position(|m| m.id == *mid)
+            .ok_or_else(|| format!("model '{mid}' not found in project"))?
+    } else {
+        proj.primary_part_model_index()
+            .ok_or("project contains no target part [[models]] entry to transform")?
+    };
     let first = proj.models[part_idx].clone();
     let raw_doc =
         chip_project::load_raw_model_entry_cad_doc_from_project(args.project.parent(), &first)?;
@@ -219,7 +228,7 @@ fn run_transform_setup_model(
     }
 
     let idx = find_setup_index(&proj, Some(setup_sel))?;
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let target_bodies = proj.setups[idx].target_bodies.clone();
 
     let before_pose = proj.setups[idx].model_transform;

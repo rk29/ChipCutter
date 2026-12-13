@@ -167,7 +167,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             json!({
                 "action": { "type": "string", "enum": ["list", "add", "remove", "transform", "reload"], "description": "Model action to perform." },
                 "path": { "type": "string", "description": "Model file path (for 'add' or optional revised STEP path for 'reload')." },
-                "model_id": { "type": "string", "description": "Model ID (for 'remove' or 'transform', or optional explicit ID for 'add')." },
+                "model_id": { "type": "string", "description": "Model ID (for 'remove', 'transform', or 'reload', or optional explicit ID for 'add')." },
                 "role": { "type": "string", "enum": ["part", "fixture"], "description": "Semantic role when adding a model (default 'part')." },
                 "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional mesh import unit override." },
                 "rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz] for 'transform'." },
@@ -181,9 +181,10 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         // ── 2. CAD, Mesh, Sketch, & Analysis (7) ───────────────────────────────
         tool(
             "cad_inspect",
-            "Inspect any 3D STEP (.step/.stp), Triangle Mesh (.stl/.obj/.3mf), or 2D Vector (.dxf/.svg) file (or the active project's primary model) for bounds, faces, holes, triangles, or vector regions.",
+            "Inspect any 3D STEP (.step/.stp), Triangle Mesh (.stl/.obj/.3mf), or 2D Vector (.dxf/.svg) file (or any loaded model in the active project, with per-body STEP details) for bounds, faces, holes, triangles, or vector regions.",
             json!({
-                "path": { "type": "string", "description": "Optional file path to inspect (defaults to active project's primary model)." },
+                "path": { "type": "string", "description": "Optional file path to inspect (defaults to active project's primary model or model_id)." },
+                "model_id": { "type": "string", "description": "Optional project model ID to inspect when 'path' is omitted." },
                 "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional mesh/vector unit override." }
             }),
             &[],
@@ -364,6 +365,25 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz]." },
                 "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm." },
                 "reset": { "type": "boolean", "description": "Reset Setup model pose to identity." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_set_part_pose",
+            "Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup (`Setup.part_placements`).",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "part": { "type": "string", "description": "Target part key '<model_id>' or '<model_id>:<body_index>' (alternative to model_id + body_index)." },
+                "model_id": { "type": "string", "description": "Target part model ID (optional if 'part' is supplied)." },
+                "body_index": { "type": "integer", "description": "Optional 0-based STEP solid body index within model_id." },
+                "included": { "type": "boolean", "description": "Include (true) or exclude (false) this part/body in the Setup." },
+                "rotate_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz]." },
+                "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm." },
+                "center_xy": { "type": "boolean", "description": "Center this part's posed XY bounds on (0, 0)." },
+                "drop_z0": { "type": "boolean", "description": "Drop this part's posed bottom (min Z) to Z = 0." },
+                "align_top_z0": { "type": "boolean", "description": "Align this part's posed top (max Z) to Z = 0." },
+                "reset": { "type": "boolean", "description": "Reset this part's rigid pose to identity before applying other fields." }
             }),
             &[],
             rw_annotations(false),

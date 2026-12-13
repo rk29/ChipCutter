@@ -36,7 +36,19 @@ impl GuiDriver {
         _model_bytes: Option<(&str, &[u8])>,
         machine_override: Option<&MachineDefinition>,
     ) -> Result<ProjectValidationReport, StepError> {
-        if let Some(doc) = cad_doc {
+        if crate::driver::project_uses_multimodel_composition(project)
+            && let Some(dir) = project_dir
+            && let Ok(part_cads) = chip_project::load_project_part_cads(project, Some(dir))
+        {
+            self.app.install_headless_multimodel_scene(
+                project.clone(),
+                part_cads,
+                1,
+                ToolpathCache::new(16),
+                0,
+            );
+            self.app.set_project_dir_headless(Some(dir));
+        } else if let Some(doc) = cad_doc {
             self.install_scene_for_driver(project, doc, 1, &ToolpathCache::new(16), 0);
             self.app.set_project_dir_headless(project_dir);
         } else {
@@ -73,13 +85,14 @@ impl GuiDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
     ) -> Result<DriverSimResult, StepError> {
-        self.install_scene_for_driver(
+        self.install_scene_or_multimodel_for_driver(
             req.project,
             req.cad_doc,
             req.cad_revision,
             req.cache,
             req.setup_idx,
-        );
+            req.extra_model_files,
+        )?;
 
         let opts = HeadlessSimOptions {
             engine: req.engine,
@@ -210,13 +223,14 @@ impl GuiDriver {
         &mut self,
         req: DriverPostRequest<'_>,
     ) -> Result<Result<Vec<PostOutputFile>, String>, StepError> {
-        self.install_scene_for_driver(
+        self.install_scene_or_multimodel_for_driver(
             req.project,
             req.cad_doc,
             req.cad_revision,
             req.cache,
             req.setup_idx,
-        );
+            req.extra_model_files,
+        )?;
         Ok(self
             .app
             .post_setup_headless(req.setup_idx, Some(req.post_profile), req.program_stem)

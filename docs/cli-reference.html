@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.41.0 · Auto-Generated from clap · 127 Commands · 1113 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.41.0 · Auto-Generated from clap · 130 Commands · 1144 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -702,14 +702,14 @@ layout: null
         </div>
         <div class="cli-filter-row">
           <div class="cli-pills" role="group" aria-label="Filter by category">
-            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">127</span></button>
-            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">73</span></button>
+            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">130</span></button>
+            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">76</span></button>
             <button type="button" class="cli-pill" data-filter="analysis-import" aria-pressed="false">Analysis &amp; Import <span class="pill-count">9</span></button>
             <button type="button" class="cli-pill" data-filter="pipeline" aria-pressed="false">Pipeline <span class="pill-count">5</span></button>
             <button type="button" class="cli-pill" data-filter="libraries-profiles" aria-pressed="false">Libraries &amp; Profiles <span class="pill-count">34</span></button>
             <button type="button" class="cli-pill" data-filter="automation" aria-pressed="false">Automation <span class="pill-count">6</span></button>
           </div>
-          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 127 of 127 commands</div>
+          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 130 of 130 commands</div>
         </div>
       </div>
     </div>
@@ -736,11 +736,13 @@ layout: null
           <li class="toc-d1" data-toc-cmd="cmd-project-set-properties" data-toc-cat="authoring"><a href="#cmd-project-set-properties"><code>set-properties</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-project-swap-machine" data-toc-cat="authoring"><a href="#cmd-project-swap-machine"><code>swap-machine</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-project-add-model" data-toc-cat="authoring"><a href="#cmd-project-add-model"><code>add-model</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-project-list-models" data-toc-cat="authoring"><a href="#cmd-project-list-models"><code>list-models</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-project-remove-model" data-toc-cat="authoring"><a href="#cmd-project-remove-model"><code>remove-model</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-project-save" data-toc-cat="authoring"><a href="#cmd-project-save"><code>save</code></a></li>
           <li class="toc-d0" data-toc-cmd="cmd-setup" data-toc-cat="authoring"><a href="#cmd-setup"><code>setup</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-list" data-toc-cat="authoring"><a href="#cmd-setup-list"><code>list</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-inspect" data-toc-cat="authoring"><a href="#cmd-setup-inspect"><code>inspect</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-setup-list-parts" data-toc-cat="authoring"><a href="#cmd-setup-list-parts"><code>list-parts</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-add" data-toc-cat="authoring"><a href="#cmd-setup-add"><code>add</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-duplicate" data-toc-cat="authoring"><a href="#cmd-setup-duplicate"><code>duplicate</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-remove" data-toc-cat="authoring"><a href="#cmd-setup-remove"><code>remove</code></a></li>
@@ -748,6 +750,7 @@ layout: null
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-stock" data-toc-cat="authoring"><a href="#cmd-setup-set-stock"><code>set-stock</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-wcs" data-toc-cat="authoring"><a href="#cmd-setup-set-wcs"><code>set-wcs</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-model-pose" data-toc-cat="authoring"><a href="#cmd-setup-set-model-pose"><code>set-model-pose</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-setup-set-part-pose" data-toc-cat="authoring"><a href="#cmd-setup-set-part-pose"><code>set-part-pose</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-rotary" data-toc-cat="authoring"><a href="#cmd-setup-set-rotary"><code>set-rotary</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-post" data-toc-cat="authoring"><a href="#cmd-setup-set-post"><code>set-post</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-target-bodies" data-toc-cat="authoring"><a href="#cmd-setup-set-target-bodies"><code>set-target-bodies</code></a></li>
@@ -910,15 +913,15 @@ chipcutter --version</code></pre>
 
       <section class="cli-cat-section" id="cat-authoring" data-category-section="authoring">
         <div class="cli-cat-head">
-          <h2>Authoring <span class="cat-count">73 commands</span></h2>
+          <h2>Authoring <span class="cat-count">76 commands</span></h2>
           <p>Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.</p>
         </div>
-        <article class="cmd-card cmd-depth-0" id="cmd-project" data-cmd-slug="cmd-project" data-category="authoring" data-search="chipcutter project cmd-project authoring project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `remove-model`, `save`) new info set-properties swap-machine add-model remove-model save">
+        <article class="cmd-card cmd-depth-0" id="cmd-project" data-cmd-slug="cmd-project" data-category="authoring" data-search="chipcutter project cmd-project authoring project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`) new info set-properties swap-machine add-model list-models remove-model save">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter project</code>
-                <span class="badge badge-group">7 subcommands</span>
+                <span class="badge badge-group">8 subcommands</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -926,7 +929,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">Project lifecycle, metadata, machine swap, and model authoring (<code>new</code>, <code>info</code>, <code>set-properties</code>, <code>swap-machine</code>, <code>add-model</code>, <code>remove-model</code>, <code>save</code>)</p>
+              <p class="cmd-about">Project lifecycle, metadata, machine swap, and model authoring (<code>new</code>, <code>info</code>, <code>set-properties</code>, <code>swap-machine</code>, <code>add-model</code>, <code>list-models</code>, <code>remove-model</code>, <code>save</code>)</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter project &lt;COMMAND&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter project">Copy</button>
@@ -939,6 +942,7 @@ chipcutter --version</code></pre>
                   <a class="cmd-subchip" href="#cmd-project-set-properties"><code>set-properties</code></a>
                   <a class="cmd-subchip" href="#cmd-project-swap-machine"><code>swap-machine</code></a>
                   <a class="cmd-subchip" href="#cmd-project-add-model"><code>add-model</code></a>
+                  <a class="cmd-subchip" href="#cmd-project-list-models"><code>list-models</code></a>
                   <a class="cmd-subchip" href="#cmd-project-remove-model"><code>remove-model</code></a>
                   <a class="cmd-subchip" href="#cmd-project-save"><code>save</code></a>
                 </div>
@@ -1359,6 +1363,55 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-project-list-models" data-cmd-slug="cmd-project-list-models" data-category="authoring" data-search="chipcutter project list-models cmd-project-list-models authoring list all 3d models (`part` and `fixture`) in a project with transforms and per-body step summaries path to `.chip.toml` project file or `.chipz` bundle --json emit structured json output to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter project list-models</code>
+                <span class="badge badge-muted">2 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-project-list-models" aria-label="Permalink to chipcutter project list-models">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">List all 3D models (<code>part</code> and <code>fixture</code>) in a project with transforms and per-body STEP summaries</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter project list-models [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter project list-models">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file or <code>.chipz</code> bundle</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
         <article class="cmd-card cmd-depth-1" id="cmd-project-remove-model" data-cmd-slug="cmd-project-remove-model" data-category="authoring" data-search="chipcutter project remove-model cmd-project-remove-model authoring remove a 3d model entry by id from a project path to `.chip.toml` project file --id model id to remove --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
@@ -1475,12 +1528,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-setup" data-cmd-slug="cmd-setup" data-category="authoring" data-search="chipcutter setup cmd-setup authoring clamping setup authoring (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-rotary`, `set-post`, `set-target-bodies`) list inspect add duplicate remove reorder set-stock set-wcs set-model-pose set-rotary set-post set-target-bodies">
+        <article class="cmd-card cmd-depth-0" id="cmd-setup" data-cmd-slug="cmd-setup" data-category="authoring" data-search="chipcutter setup cmd-setup authoring clamping setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`) list inspect list-parts add duplicate remove reorder set-stock set-wcs set-model-pose set-part-pose set-rotary set-post set-target-bodies">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter setup</code>
-                <span class="badge badge-group">12 subcommands</span>
+                <span class="badge badge-group">14 subcommands</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -1488,7 +1541,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">Clamping Setup authoring (<code>list</code>, <code>inspect</code>, <code>add</code>, <code>duplicate</code>, <code>remove</code>, <code>reorder</code>, <code>set-stock</code>, <code>set-wcs</code>, <code>set-model-pose</code>, <code>set-rotary</code>, <code>set-post</code>, <code>set-target-bodies</code>)</p>
+              <p class="cmd-about">Clamping Setup authoring (<code>list</code>, <code>inspect</code>, <code>list-parts</code>, <code>add</code>, <code>duplicate</code>, <code>remove</code>, <code>reorder</code>, <code>set-stock</code>, <code>set-wcs</code>, <code>set-model-pose</code>, <code>set-part-pose</code>, <code>set-rotary</code>, <code>set-post</code>, <code>set-target-bodies</code>)</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter setup &lt;COMMAND&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter setup">Copy</button>
@@ -1498,6 +1551,7 @@ chipcutter --version</code></pre>
                 <div class="cmd-subchips">
                   <a class="cmd-subchip" href="#cmd-setup-list"><code>list</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-inspect"><code>inspect</code></a>
+                  <a class="cmd-subchip" href="#cmd-setup-list-parts"><code>list-parts</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-add"><code>add</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-duplicate"><code>duplicate</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-remove"><code>remove</code></a>
@@ -1505,6 +1559,7 @@ chipcutter --version</code></pre>
                   <a class="cmd-subchip" href="#cmd-setup-set-stock"><code>set-stock</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-wcs"><code>set-wcs</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-model-pose"><code>set-model-pose</code></a>
+                  <a class="cmd-subchip" href="#cmd-setup-set-part-pose"><code>set-part-pose</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-rotary"><code>set-rotary</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-post"><code>set-post</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-target-bodies"><code>set-target-bodies</code></a>
@@ -1579,6 +1634,61 @@ chipcutter --version</code></pre>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter setup inspect [OPTIONS] &lt;PROJECT&gt;</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter setup inspect">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file or <code>.chipz</code> bundle</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target Setup (0-based index, ID, or name; defaults to Setup 0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-setup-list-parts" data-cmd-slug="cmd-setup-list-parts" data-category="authoring" data-search="chipcutter setup list-parts cmd-setup-list-parts authoring list all part models / step solid bodies participating in a setup with inclusion flags, transforms, and posed bounds path to `.chip.toml` project file or `.chipz` bundle --setup target setup (0-based index, id, or name; defaults to setup 0) --json emit structured json output to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter setup list-parts</code>
+                <span class="badge badge-muted">3 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-setup-list-parts" aria-label="Permalink to chipcutter setup list-parts">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">List all part models / STEP solid bodies participating in a Setup with inclusion flags, transforms, and posed bounds</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter setup list-parts [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter setup list-parts">Copy</button>
               </div>
               <div class="cmd-subheading">Positional Arguments</div>
               <div class="cli-table-wrap">
@@ -2433,6 +2543,181 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Reset per-Setup model pose to identity before applying any other flags</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional output <code>.chip.toml</code> path (overwrites <code>project</code> in place if omitted)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-setup-set-part-pose" data-cmd-slug="cmd-setup-set-part-pose" data-category="authoring" data-search="chipcutter setup set-part-pose cmd-setup-set-part-pose authoring configure per-part or per-step-body inclusion and rigid se(3) placement inside a setup path to `.chip.toml` project file --part target part selector `&lt;model_id&gt;` or `&lt;model_id&gt;:&lt;body_index&gt;` (e.g. `model_2` or `model_1:1`) --setup target setup (0-based index, id, or name; defaults to setup 0) --include include this part/body in the setup&#39;s stock and machining --exclude exclude this part/body from the setup&#39;s stock and machining --translate set xyz translation `x,y,z` (`mm`) in setup space --rotate set euler xyz rotation `rx,ry,rz` (`deg`) in setup space --rot-x set x euler rotation angle (`deg`) --rot-y set y euler rotation angle (`deg`) --rot-z set z euler rotation angle (`deg`) --rot-axis arbitrary 3d rotation axis `x,y,z` in posed world space (used with `--rot-angle`) --rot-angle rotation angle in degrees around `--rot-axis` --move-x set x translation (`mm`) --move-y set y translation (`mm`) --move-z set z translation (`mm`) --y-up-to-z-up apply `+90° x` (`y-up -&gt; z-up`) world rotation around the part&#39;s posed center --lay-flat-face rotate the part so the specified planar b-rep face id rests flat pointing toward `-z` --center-xy center the part&#39;s posed xy bounds on `(0, 0)` --drop-z0 drop the part&#39;s posed bottom (`min z`) to `z = 0` --align-top-z0 align the part&#39;s posed top (`max z`) to `z = 0` --reset reset this part&#39;s rigid pose to identity before applying other flags --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter setup set-part-pose</code>
+                <span class="badge badge-muted">23 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-setup-set-part-pose" aria-label="Permalink to chipcutter setup set-part-pose">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter setup set-part-pose [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter setup set-part-pose">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--part &lt;PART&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target part selector <code>&lt;model_id&gt;</code> or <code>&lt;model_id&gt;:&lt;body_index&gt;</code> (e.g. <code>model_2</code> or <code>model_1:1</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target Setup (0-based index, ID, or name; defaults to Setup 0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--include</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Include this part/body in the Setup&#39;s stock and machining</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--exclude</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Exclude this part/body from the Setup&#39;s stock and machining</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--translate &lt;TRANSLATE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set XYZ translation <code>X,Y,Z</code> (<code>mm</code>) in Setup space</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rotate &lt;ROTATE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set Euler XYZ rotation <code>RX,RY,RZ</code> (<code>deg</code>) in Setup space</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rot-x &lt;ROT_X&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set X Euler rotation angle (<code>deg</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rot-y &lt;ROT_Y&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set Y Euler rotation angle (<code>deg</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rot-z &lt;ROT_Z&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set Z Euler rotation angle (<code>deg</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rot-axis &lt;ROT_AXIS&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Arbitrary 3D rotation axis <code>x,y,z</code> in posed world space (used with <code>--rot-angle</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rot-angle &lt;ROT_ANGLE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Rotation angle in degrees around <code>--rot-axis</code></td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--move-x &lt;MOVE_X&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set X translation (<code>mm</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--move-y &lt;MOVE_Y&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set Y translation (<code>mm</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--move-z &lt;MOVE_Z&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set Z translation (<code>mm</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--y-up-to-z-up</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Apply <code>+90° X</code> (<code>Y-Up -&gt; Z-Up</code>) world rotation around the part&#39;s posed center</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--lay-flat-face &lt;LAY_FLAT_FACE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Rotate the part so the specified planar B-Rep face ID rests flat pointing toward <code>-Z</code></td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--center-xy</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Center the part&#39;s posed XY bounds on <code>(0, 0)</code></td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--drop-z0</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Drop the part&#39;s posed bottom (<code>min Z</code>) to <code>Z = 0</code></td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--align-top-z0</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Align the part&#39;s posed top (<code>max Z</code>) to <code>Z = 0</code></td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--reset</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Reset this part&#39;s rigid pose to identity before applying other flags</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
@@ -4963,12 +5248,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-op-select" data-cmd-slug="cmd-op-select" data-category="authoring" data-search="chipcutter op select cmd-op-select authoring bind 3d b-rep faces/edges/holes or 2d sketch regions/entities/layers to an operation path to `.chip.toml` project file --op target operation (id, name, or 0-based index) --setup optional setup disambiguator --faces comma-separated 3d planar face ids (e.g. `0,3`) --edges comma-separated 3d edge loop ids (e.g. `12,13`) --holes comma-separated 3d cylindrical hole face ids (e.g. `4,5`) --sketches comma-separated sketch specs (`&lt;sk&gt;`, `&lt;sk&gt;:&lt;sublayer&gt;`, `&lt;sk&gt;/region/&lt;id&gt;`, `&lt;sk&gt;/entity/&lt;id&gt;`, `&lt;sk&gt;/&lt;id&gt;`) --reverse reverse direction on newly added contour/sketch curve selections --side-flip flip offset side on newly added contour/sketch curve selections --clear clear existing selections before adding new ones --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-op-select" data-cmd-slug="cmd-op-select" data-category="authoring" data-search="chipcutter op select cmd-op-select authoring bind 3d b-rep faces/edges/holes or 2d sketch regions/entities/layers to an operation path to `.chip.toml` project file --op target operation (id, name, or 0-based index) --setup optional setup disambiguator --model optional target part model id for 3d cad face/edge/hole selection (defaults to the primary part model) --faces comma-separated 3d planar face ids (e.g. `0,3`) --edges comma-separated 3d edge loop ids (e.g. `12,13`) --holes comma-separated 3d cylindrical hole face ids (e.g. `4,5`) --sketches comma-separated sketch specs (`&lt;sk&gt;`, `&lt;sk&gt;:&lt;sublayer&gt;`, `&lt;sk&gt;/region/&lt;id&gt;`, `&lt;sk&gt;/entity/&lt;id&gt;`, `&lt;sk&gt;/&lt;id&gt;`) --reverse reverse direction on newly added contour/sketch curve selections --side-flip flip offset side on newly added contour/sketch curve selections --clear clear existing selections before adding new ones --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter op select</code>
-                <span class="badge badge-muted">12 args</span>
+                <span class="badge badge-muted">13 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -5011,6 +5296,12 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Optional Setup disambiguator</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--model &lt;MODEL&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional target part model ID for 3D CAD face/edge/hole selection (defaults to the primary part model)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--faces &lt;FACES&gt;</code></td>
@@ -8522,12 +8813,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-transform-model" data-cmd-slug="cmd-transform-model" data-category="analysis-import" data-search="chipcutter transform-model cmd-transform-model analysis &amp; import non-destructively rotate, scale, or translate the primary 3d model (step or stl/obj/3mf) in a `.chip.toml` project path to `.chip.toml` project file --setup optional target setup (0-based index, id, or name). when set, updates that setup&#39;s rigid `setup.model_transform` instead of the project-wide `modelentry.transform` --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --rot-x set x rotation angle (degrees) --rot-y set y rotation angle (degrees) --rot-z set z rotation angle (degrees) --scale set uniform scale factor across x, y, and z --scale-x set x scale factor --scale-y set y scale factor --scale-z set z scale factor --fit-size-x uniformly scale so transformed x span equals `&lt;mm&gt;` --fit-size-y uniformly scale so transformed y span equals `&lt;mm&gt;` --fit-size-z uniformly scale so transformed z span equals `&lt;mm&gt;` --move-x set x translation (`mm`) --move-y set y translation (`mm`) --move-z set z translation (`mm`) --y-up-to-z-up apply `+90° x` (`y-up -&gt; z-up`) world rotation around model center --center-xy center transformed xy bounds on `(0, 0)` --drop-z0 drop bottom (`min z`) to `z = 0` --align-top-z0 align top (`max z`) to `z = 0` --reset reset transform to identity before applying any other flags">
+        <article class="cmd-card cmd-depth-0" id="cmd-transform-model" data-cmd-slug="cmd-transform-model" data-category="analysis-import" data-search="chipcutter transform-model cmd-transform-model analysis &amp; import non-destructively rotate, scale, or translate the primary 3d model (step or stl/obj/3mf) in a `.chip.toml` project path to `.chip.toml` project file --model optional target model id to transform (defaults to the project&#39;s primary part model when omitted) --setup optional target setup (0-based index, id, or name). when set, updates that setup&#39;s rigid `setup.model_transform` instead of the project-wide `modelentry.transform` --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --rot-x set x rotation angle (degrees) --rot-y set y rotation angle (degrees) --rot-z set z rotation angle (degrees) --scale set uniform scale factor across x, y, and z --scale-x set x scale factor --scale-y set y scale factor --scale-z set z scale factor --fit-size-x uniformly scale so transformed x span equals `&lt;mm&gt;` --fit-size-y uniformly scale so transformed y span equals `&lt;mm&gt;` --fit-size-z uniformly scale so transformed z span equals `&lt;mm&gt;` --move-x set x translation (`mm`) --move-y set y translation (`mm`) --move-z set z translation (`mm`) --y-up-to-z-up apply `+90° x` (`y-up -&gt; z-up`) world rotation around model center --center-xy center transformed xy bounds on `(0, 0)` --drop-z0 drop bottom (`min z`) to `z = 0` --align-top-z0 align top (`max z`) to `z = 0` --reset reset transform to identity before applying any other flags">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter transform-model</code>
-                <span class="badge badge-muted">21 args</span>
+                <span class="badge badge-muted">22 args</span>
                 <span class="badge badge-cat">Analysis &amp; Import</span>
               </div>
               <div class="cmd-summary-actions">
@@ -8559,6 +8850,12 @@ chipcutter --version</code></pre>
                 <table class="cli-table">
                   <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--model &lt;MODEL&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional target model ID to transform (defaults to the project&#39;s primary part model when omitted)</td>
+                    </tr>
                     <tr>
                       <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
@@ -11896,12 +12193,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-reload-step" data-cmd-slug="cmd-reload-step" data-category="automation" data-search="chipcutter reload-step cmd-reload-step automation reload an updated step model into a `.chip.toml` project and re-bind selections via `geometricsignature` path to `.chip.toml` project file --step path to revised `.step` / `.stp` model (defaults to re-reading the project&#39;s existing model path if omitted) --output -o optional output `.chip.toml` path (updates `project` in-place if omitted) --allow-needs-repick exit 0 even if one or more deleted/ambiguous features require manual re-pick --json emit structured json reload &amp; re-binding report to stdout">
+        <article class="cmd-card cmd-depth-0" id="cmd-reload-step" data-cmd-slug="cmd-reload-step" data-category="automation" data-search="chipcutter reload-step cmd-reload-step automation reload an updated step model into a `.chip.toml` project and re-bind selections via `geometricsignature` path to `.chip.toml` project file --model optional target model id to reload (defaults to the project&#39;s primary part model when omitted) --step path to revised `.step` / `.stp` model (defaults to re-reading the target model&#39;s existing path if omitted) --output -o optional output `.chip.toml` path (updates `project` in-place if omitted) --allow-needs-repick exit 0 even if one or more deleted/ambiguous features require manual re-pick --json emit structured json reload &amp; re-binding report to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter reload-step</code>
-                <span class="badge badge-muted">5 args</span>
+                <span class="badge badge-muted">6 args</span>
                 <span class="badge badge-cat">Automation</span>
               </div>
               <div class="cmd-summary-actions">
@@ -11934,10 +12231,16 @@ chipcutter --version</code></pre>
                   <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
                     <tr>
+                      <td class="col-flag"><code>--model &lt;MODEL&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional target model ID to reload (defaults to the project&#39;s primary part model when omitted)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--step &lt;STEP&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Path to revised <code>.step</code> / <code>.stp</code> model (defaults to re-reading the project&#39;s existing model path if omitted)</td>
+                      <td class="col-desc">Path to revised <code>.step</code> / <code>.stp</code> model (defaults to re-reading the target model&#39;s existing path if omitted)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>

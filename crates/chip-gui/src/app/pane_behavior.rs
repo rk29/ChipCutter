@@ -27,7 +27,9 @@ use crate::{
         project_tool_inspector::{
             ProjectToolInspectorAction, ProjectToolInspectorCtx, show_project_tool_inspector,
         },
-        setup_inspector::{FixtureSafetySummary, SetupInspectorCtx, show_setup_inspector},
+        setup_inspector::{
+            FixtureSafetySummary, SetupInspectorCtx, SetupMultiPartCtx, show_setup_inspector,
+        },
         simulation::{SimPanelCtx, SimulationUiAction},
         sketch_inspector::{SketchInspectorAction, SketchInspectorCtx, show_sketch_inspector},
     },
@@ -81,6 +83,16 @@ impl PaneBehavior<'_> {
         egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
             let eff_cad = self.app.effective_cad_arc();
             let cad_ref = self.app.assets.model.as_ref().map(|m| m.doc.as_ref());
+            let part_cad_arcs: std::collections::BTreeMap<
+                String,
+                std::sync::Arc<chip_cad::CadDocument>,
+            > = self
+                .app
+                .assets
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                .collect();
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
             let action = show_cam_browser(
                 ui,
@@ -92,6 +104,7 @@ impl PaneBehavior<'_> {
                     history: &mut self.app.history,
                     toolpath_cache: &self.app.toolpath_cache,
                     cad_doc: cad_ref,
+                    part_cads: &part_cad_arcs,
                     cad_revision: cad_rev,
                     active_setup_idx: &mut self.app.selection.active_setup_idx,
                     focus: &mut self.app.selection.inspector_focus,
@@ -102,6 +115,7 @@ impl PaneBehavior<'_> {
                     editing_shared_avoid_id: &mut self.app.selection.editing_shared_avoid_id,
                     selected_sketch_entity_idx: &mut self.app.selection.selected_sketch_entity_idx,
                     selected_fixture_idx: &mut self.app.selection.selected_fixture_idx,
+                    selected_setup_part: &mut self.app.selection.selected_setup_part,
                 },
             );
 
@@ -117,6 +131,7 @@ impl PaneBehavior<'_> {
                         self.app.open_tool_library_for_tool(select_tool_id.as_ref());
                     }
                     BrowserAction::OpenStepDialog => self.app.open_step_dialog(&ctx),
+                    BrowserAction::AddPartModelDialog => self.app.open_add_model_dialog(&ctx),
                     BrowserAction::OpenMeshImportModal { browse_file } => {
                         if browse_file {
                             self.app.modals.mesh_import.open_with_file_picker();
@@ -133,6 +148,12 @@ impl PaneBehavior<'_> {
                     }
                     BrowserAction::ReloadStepModel => self.app.reload_active_step_model(&ctx),
                     BrowserAction::ReplaceStepDialog => self.app.replace_step_dialog(&ctx),
+                    BrowserAction::ReloadModelById(mid) => {
+                        self.app.reload_part_model_by_id_dialog(mid, false, &ctx);
+                    }
+                    BrowserAction::ReplaceModelById(mid) => {
+                        self.app.reload_part_model_by_id_dialog(mid, true, &ctx);
+                    }
                     BrowserAction::RemoveModel(m_idx) => {
                         self.app.remove_project_model(m_idx);
                     }
@@ -184,10 +205,18 @@ impl PaneBehavior<'_> {
         let avail = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(avail, egui::Sense::click_and_drag());
 
-        let camera_navigating = self.app.camera.handle_viewport_input(ui, &response);
-        let skip_hover_pick = camera_navigating
-            && !response.clicked_by(egui::PointerButton::Primary)
-            && !response.clicked_by(egui::PointerButton::Secondary);
+        let gizmo_owned = self
+            .app
+            .handle_part_gizmo_viewport_interaction(ui, &response, avail);
+        let camera_navigating = if gizmo_owned {
+            false
+        } else {
+            self.app.camera.handle_viewport_input(ui, &response)
+        };
+        let skip_hover_pick = gizmo_owned
+            || (camera_navigating
+                && !response.clicked_by(egui::PointerButton::Primary)
+                && !response.clicked_by(egui::PointerButton::Secondary));
         self.app.highlight.preview_tab_marker_wcs = None;
         self.app.highlight.sketch_preview_polys.clear();
         self.app.highlight.sketch_snap_marker = None;
@@ -863,6 +892,16 @@ impl PaneBehavior<'_> {
                         .setups
                         .get(setup_idx)
                         .map(|s| s.stock_transform);
+                    let part_cad_arcs: std::collections::BTreeMap<
+                        String,
+                        std::sync::Arc<chip_cad::CadDocument>,
+                    > = self
+                        .app
+                        .assets
+                        .part_cads
+                        .iter()
+                        .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                        .collect();
                     let setup_res = show_setup_inspector(
                         ui,
                         SetupInspectorCtx {
@@ -889,6 +928,11 @@ impl PaneBehavior<'_> {
                             open_flip_jig_wizard: &mut open_flip_jig_wizard,
                             open_fixture_plate_wizard: &mut open_fixture_plate_wizard,
                             open_soft_jaw_wizard: &mut open_soft_jaw_wizard,
+                            multi_part: Some(SetupMultiPartCtx {
+                                part_cads: &part_cad_arcs,
+                                selected_setup_part: &mut self.app.selection.selected_setup_part,
+                                part_gizmo: &mut self.app.selection.part_gizmo,
+                            }),
                         },
                     );
                     let post_model_pose = self
@@ -905,6 +949,14 @@ impl PaneBehavior<'_> {
                         .map(|s| s.stock_transform);
                     if setup_res.model_transform_changed {
                         self.app.sync_loaded_model_transform();
+                        frame_geo = None;
+                        self.app.workers.cached_frame_geo = None;
+                        self.app.sync_viewport_scene_state();
+                    } else if setup_res.part_placements_changed {
+                        self.app.assets.invalidate_composed_cache();
+                        self.app
+                            .assets
+                            .sync_active_setup_composed_model(&self.app.project, setup_idx);
                         frame_geo = None;
                         self.app.workers.cached_frame_geo = None;
                         self.app.sync_viewport_scene_state();

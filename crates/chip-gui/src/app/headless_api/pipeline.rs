@@ -310,6 +310,11 @@ impl ChipCutterApp {
         timeout: Duration,
     ) -> Result<SetupSimulationResult, String> {
         self.validate_setup_idx(setup_idx)?;
+        self.assets
+            .sync_active_setup_composed_model(&self.project, setup_idx);
+        let part_cads = self.assets.part_cad_docs(&self.project);
+        self.sim_panel
+            .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
         let (cad_doc, cad_rev) = self
             .effective_cad_arc()
             .ok_or_else(|| "Cannot simulate: load a STEP model or 2D Sketch first.".to_string())?;
@@ -508,6 +513,11 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         timeout: Duration,
     ) -> Result<Vec<SetupSimulationResult>, String> {
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
+        let part_cads = self.assets.part_cad_docs(&self.project);
+        self.sim_panel
+            .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
         let (cad_doc, cad_rev) = self
             .effective_cad_arc()
             .ok_or_else(|| "Cannot simulate: load a STEP model or 2D Sketch first.".to_string())?;

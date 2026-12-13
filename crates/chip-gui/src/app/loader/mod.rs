@@ -20,12 +20,18 @@ use crate::{
     panels::{InspectorFocus, OperationTab, SetupTab, ViewportPickMode},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum LoadPurpose {
-    FreshImport { update_model_entry: bool },
+    FreshImport {
+        update_model_entry: bool,
+    },
+    AddPartModel,
     SeedBlankSample(SampleId),
     SeedSample(SampleId),
-    ReloadRebind { update_path: bool },
+    ReloadRebind {
+        update_path: bool,
+        model_id: Option<String>,
+    },
     ReloadMeshUnits,
 }
 
@@ -93,10 +99,12 @@ impl ChipCutterApp {
         self.session.last_reload_banner = None;
         self.session.last_reload_report = None;
         self.workers.last_load_error = None;
-        self.assets.model = None;
+        self.assets.clear_parts();
         self.assets.fixture_models.clear();
         self.assets.fixture_models_revision = self.assets.fixture_models_revision.wrapping_add(1);
         self.selection.selected_fixture_idx = None;
+        self.selection.selected_setup_part = None;
+        self.selection.part_gizmo.active_drag = None;
         self.workers.cached_frame_geo = None;
         self.workers.boundary_preview_cache.clear();
         self.selection.active_setup_idx = 0;
@@ -123,6 +131,81 @@ impl ChipCutterApp {
             .pick_file()
         {
             self.spawn_step_file_load(path, ctx.clone());
+        }
+    }
+
+    pub(crate) fn open_add_model_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter(
+                "3D Part Models (.step, .stp, .stl, .obj, .3mf)",
+                &[
+                    "step", "stp", "STEP", "STP", "stl", "STL", "obj", "OBJ", "3mf", "3MF",
+                ],
+            )
+            .pick_file()
+        {
+            self.spawn_model_file_load_with_options(
+                path,
+                None,
+                LoadPurpose::AddPartModel,
+                ctx.clone(),
+            );
+        }
+    }
+
+    pub(crate) fn reload_part_model_by_id_dialog(
+        &mut self,
+        model_id: String,
+        replace_file: bool,
+        ctx: &egui::Context,
+    ) {
+        if replace_file {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("STEP 3D Models", &["step", "stp", "STEP", "STP"])
+                .pick_file()
+            {
+                self.spawn_model_file_load_with_options(
+                    path,
+                    None,
+                    LoadPurpose::ReloadRebind {
+                        update_path: true,
+                        model_id: Some(model_id),
+                    },
+                    ctx.clone(),
+                );
+            }
+            return;
+        }
+        let Some(entry) = self.project.model_by_id(&model_id).cloned() else {
+            return;
+        };
+        let proj_dir = self
+            .session
+            .project_file_path
+            .as_deref()
+            .and_then(Path::parent)
+            .or(self.session.bundle_extract_dir.as_deref());
+        if is_builtin_asset_uri(&entry.path) {
+            self.spawn_builtin_model_load(
+                entry.path,
+                entry.unit_override,
+                LoadPurpose::ReloadRebind {
+                    update_path: false,
+                    model_id: Some(model_id),
+                },
+                ctx.clone(),
+            );
+        } else {
+            let resolved = resolve_model_path(proj_dir, &entry.path);
+            self.spawn_model_file_load_with_options(
+                resolved,
+                entry.unit_override,
+                LoadPurpose::ReloadRebind {
+                    update_path: false,
+                    model_id: Some(model_id),
+                },
+                ctx.clone(),
+            );
         }
     }
 
@@ -322,7 +405,18 @@ impl ChipCutterApp {
         };
 
         let mut fallback: Vec<(&str, &[u8])> = Vec::new();
-        if let (Some(m), Some(first)) = (&self.assets.model, self.project.primary_part_model()) {
+        for m_entry in self.project.models.iter().filter(|m| m.role.is_part()) {
+            if let Some(loaded) = self.assets.part_cads.get(&m_entry.id)
+                && !loaded.raw_step_bytes.is_empty()
+            {
+                fallback.push((m_entry.id.as_str(), loaded.raw_step_bytes.as_slice()));
+                fallback.push((m_entry.path.as_str(), loaded.raw_step_bytes.as_slice()));
+            }
+        }
+        if fallback.is_empty()
+            && let (Some(m), Some(first)) = (&self.assets.model, self.project.primary_part_model())
+            && !m.raw_step_bytes.is_empty()
+        {
             fallback.push((first.id.as_str(), m.raw_step_bytes.as_slice()));
             fallback.push((first.path.as_str(), m.raw_step_bytes.as_slice()));
         }
@@ -385,7 +479,10 @@ impl ChipCutterApp {
         if let Some(step_path) = disk_path {
             self.spawn_step_file_load_with_purpose(
                 step_path,
-                LoadPurpose::ReloadRebind { update_path: false },
+                LoadPurpose::ReloadRebind {
+                    update_path: false,
+                    model_id: None,
+                },
                 egui_ctx.clone(),
             );
         } else {
@@ -404,7 +501,10 @@ impl ChipCutterApp {
         {
             self.spawn_step_file_load_with_purpose(
                 path,
-                LoadPurpose::ReloadRebind { update_path: true },
+                LoadPurpose::ReloadRebind {
+                    update_path: true,
+                    model_id: None,
+                },
                 ctx.clone(),
             );
         }

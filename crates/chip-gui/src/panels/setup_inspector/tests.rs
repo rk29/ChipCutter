@@ -168,6 +168,7 @@ fn run_setup_frame(
                         open_flip_jig_wizard: &mut open_fj,
                         open_fixture_plate_wizard: &mut false,
                         open_soft_jaw_wizard: &mut open_sj,
+                        multi_part: None,
                     },
                 );
             });
@@ -896,6 +897,7 @@ fn m109_setup_inspector_fixture_plate_editor_and_probed_pin_wcs_callout() {
                             open_flip_jig_wizard: &mut open_fj,
                             open_fixture_plate_wizard: &mut open_fp,
                             open_soft_jaw_wizard: &mut open_sj,
+                            multi_part: None,
                         },
                     );
                 });
@@ -1034,6 +1036,7 @@ fn fixtures_tab_scroll_position_persists_after_releasing_scroll() {
                             open_flip_jig_wizard: &mut open_fj,
                             open_fixture_plate_wizard: &mut open_fp,
                             open_soft_jaw_wizard: &mut open_sj,
+                            multi_part: None,
                         },
                     );
                 });
@@ -1419,6 +1422,7 @@ fn m131_setup_inspector_10_frame_layout_stability_and_zero_exotic_unicode() {
                                             open_flip_jig_wizard: &mut open_fj,
                                             open_fixture_plate_wizard: &mut open_fp,
                                             open_soft_jaw_wizard: &mut open_sj,
+                                            multi_part: None,
                                         },
                                     );
                                 });
@@ -1541,6 +1545,7 @@ fn phase34_wcs_27pt_matrix_zero_overlap_and_unambiguous_labels() {
                             open_flip_jig_wizard: &mut open_fj,
                             open_fixture_plate_wizard: &mut open_fp,
                             open_soft_jaw_wizard: &mut open_sj,
+                            multi_part: None,
                         },
                     );
                 });
@@ -1641,6 +1646,7 @@ fn phase34_wcs_27pt_matrix_zero_overlap_and_unambiguous_labels() {
                         open_flip_jig_wizard: &mut open_fj,
                         open_fixture_plate_wizard: &mut open_fp,
                         open_soft_jaw_wizard: &mut open_sj,
+                        multi_part: None,
                     },
                 );
             });
@@ -1758,6 +1764,7 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
                             open_flip_jig_wizard: &mut open_fj_rot,
                             open_fixture_plate_wizard: &mut open_fp_rot,
                             open_soft_jaw_wizard: &mut open_sj_rot,
+                            multi_part: None,
                         },
                     );
                 });
@@ -1894,6 +1901,7 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
                             open_flip_jig_wizard: &mut open_fj,
                             open_fixture_plate_wizard: &mut open_fp,
                             open_soft_jaw_wizard: &mut open_sj,
+                            multi_part: None,
                         },
                     );
                 });
@@ -2033,6 +2041,7 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
                                             open_flip_jig_wizard: &mut t_fj,
                                             open_fixture_plate_wizard: &mut t_fp,
                                             open_soft_jaw_wizard: &mut t_sj,
+                                            multi_part: None,
                                         },
                                     );
                                 });
@@ -2175,6 +2184,7 @@ fn p42_m1_setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stabilit
                                 open_flip_jig_wizard: &mut open_fj,
                                 open_fixture_plate_wizard: &mut open_fp,
                                 open_soft_jaw_wizard: &mut open_sj,
+                                multi_part: None,
                             },
                         );
                     });

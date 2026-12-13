@@ -332,7 +332,10 @@ impl ChipCutterApp {
                         (
                             "sample_revision_part_v2.step",
                             v2_str,
-                            LoadPurpose::ReloadRebind { update_path: false },
+                            LoadPurpose::ReloadRebind {
+                                update_path: false,
+                                model_id: None,
+                            },
                         )
                     } else {
                         (

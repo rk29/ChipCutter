@@ -28,7 +28,7 @@ use crate::{
             dest_index_to_slot, find_setup_index, find_sketch_index, load_json_arg,
             parse_param_length_deferred, print_json, save_project_to_dest,
         },
-        load_primary_cad_for_project, load_project_or_chipz,
+        load_project_or_chipz, load_setup_cad_doc,
     },
     io::CliExitCode,
 };
@@ -684,12 +684,13 @@ fn sketch_eval_context(
     project_dir: Option<&std::path::Path>,
 ) -> EvalContext {
     let target_setup = proj.sketches[sketch_idx].anchor.setup_id();
-    if let Ok(cad_doc) = load_primary_cad_for_project(proj, project_dir)
-        && let Some(setup) = proj
-            .setups
-            .iter()
-            .find(|s| s.id == target_setup)
-            .or_else(|| proj.setups.first())
+    let setup_idx = proj
+        .setups
+        .iter()
+        .position(|s| s.id == target_setup)
+        .unwrap_or(0);
+    if let Ok(cad_doc) = load_setup_cad_doc(proj, setup_idx, project_dir)
+        && let Some(setup) = proj.setups.get(setup_idx)
         && let Ok(resolved) =
             setup.resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)
     {
@@ -1010,7 +1011,7 @@ pub fn run_sketch_create(
             let fid = args
                 .face
                 .ok_or("--anchor planar-face requires --face <face_id>")?;
-            let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+            let cad_doc = load_setup_cad_doc(&proj, 0, args.project.parent())?;
             let face = cad_doc
                 .face(FaceId(fid))
                 .ok_or_else(|| format!("face #{fid} not found in CAD model"))?;
@@ -1819,7 +1820,7 @@ pub fn run_sketch_rebuild(
     args: SketchRebuildArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, 0, args.project.parent())?;
     let custom_fonts = proj.load_custom_fonts(args.project.parent());
 
     let indices: Vec<usize> = if let Some(ref sf) = args.sketch {
@@ -1892,7 +1893,7 @@ pub fn run_sketch_extract_features(
         .as_deref()
         .or_else(|| Some(proj.sketches[sk_idx].anchor.setup_id()));
     let setup_idx = find_setup_index(&proj, setup_filter)?;
-    let cad_doc = load_primary_cad_for_project(&proj, loaded.dir.as_deref())?;
+    let cad_doc = load_setup_cad_doc(&proj, setup_idx, loaded.dir.as_deref())?;
     let custom_fonts = proj.load_custom_fonts(loaded.dir.as_deref());
     proj.reevaluate_sketches(&cad_doc, Some(&custom_fonts));
 

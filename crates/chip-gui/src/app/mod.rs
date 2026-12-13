@@ -20,7 +20,7 @@ pub use mcp_bridge::{
 };
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     hash::{Hash as _, Hasher as _},
     path::{Path, PathBuf},
     sync::Arc,
@@ -65,15 +65,27 @@ use crate::{
     widgets::ExpressionInput,
 };
 
+#[derive(Clone)]
 pub(crate) struct LoadedModelState {
     pub raw_doc: Arc<CadDocument>,
     pub applied_transform: chip_cad::ModelTransform,
     pub applied_unit_override: Option<chip_cad::MeshUnitKind>,
     pub doc: Arc<CadDocument>,
-    pub picker: CadPicker,
-    pub topo: TopologyGraph,
+    pub picker: Arc<CadPicker>,
+    pub topo: Arc<TopologyGraph>,
     pub raw_step_bytes: Vec<u8>,
     pub source_path: Option<PathBuf>,
+    pub revision: u64,
+}
+
+/// Cached per-Setup composed CAD document, spatial picker, topology graph, and provenance so idle
+/// 60 FPS frames never recompose B-Rep documents or rebuild BVHs (`p42-m3`).
+#[derive(Clone)]
+pub(crate) struct CachedComposedSetup {
+    pub sig: u64,
+    pub doc: Arc<CadDocument>,
+    pub picker: Arc<CadPicker>,
+    pub topo: Arc<TopologyGraph>,
     pub revision: u64,
 }
 
@@ -159,6 +171,10 @@ pub(crate) struct SelectionAndPickState {
     pub sketch_author_start_xy: Option<chip_math::DVec2>,
     pub pick_filter: PickFilter,
     pub measure_state: MeasureToolState,
+    /// Selected part/body inside the active Setup Inspector's **Setup Parts & Placement** section.
+    pub selected_setup_part: Option<chip_cad::PartKey>,
+    /// Interactive 3D Translate / Rotate gizmo state for the selected part in Setup context.
+    pub part_gizmo: crate::viewport::gizmos::PartTransformGizmoState,
 }
 
 impl Default for SelectionAndPickState {
@@ -177,6 +193,8 @@ impl Default for SelectionAndPickState {
             sketch_author_start_xy: None,
             pick_filter: PickFilter::Any,
             measure_state: MeasureToolState::default(),
+            selected_setup_part: None,
+            part_gizmo: crate::viewport::gizmos::PartTransformGizmoState::default(),
         }
     }
 }
@@ -223,9 +241,12 @@ pub(crate) struct BackgroundWorkers {
     pub reach_result: Option<Arc<ReachAnalysisResult>>,
 }
 
-/// Loaded primary CAD model, imported fixture CAD documents, and revision counters.
+/// Loaded per-model CAD documents (`part_cads`), cached per-Setup composed CAD documents,
+/// active Setup model view (`model`), imported fixture CAD documents, and revision counters.
 pub(crate) struct CadAssetsState {
     pub model: Option<LoadedModelState>,
+    pub part_cads: BTreeMap<String, LoadedModelState>,
+    pub composed_setup_cache: HashMap<String, CachedComposedSetup>,
     pub fixture_models: HashMap<String, Arc<CadDocument>>,
     pub fixture_models_revision: u64,
     pub empty_cad: Arc<CadDocument>,
@@ -236,11 +257,192 @@ impl Default for CadAssetsState {
     fn default() -> Self {
         Self {
             model: None,
+            part_cads: BTreeMap::new(),
+            composed_setup_cache: HashMap::new(),
             fixture_models: HashMap::new(),
             fixture_models_revision: 0,
             empty_cad: Arc::new(CadDocument::empty()),
             next_revision: 1,
         }
+    }
+}
+
+impl CadAssetsState {
+    /// Returns the primary `ModelRole::Part` model state (or first loaded part when unnamed).
+    pub(crate) fn primary_part_model(
+        &self,
+        project: &ProjectDocument,
+    ) -> Option<&LoadedModelState> {
+        if let Some(primary) = project.primary_part_model()
+            && let Some(loaded) = self.part_cads.get(&primary.id)
+        {
+            return Some(loaded);
+        }
+        self.part_cads.values().next().or(self.model.as_ref())
+    }
+
+    /// Returns a cloned `BTreeMap<String, CadDocument>` of all loaded part CAD documents for
+    /// multi-part composition, generation, validation, and simulation APIs.
+    pub(crate) fn part_cad_docs(&self, project: &ProjectDocument) -> BTreeMap<String, CadDocument> {
+        if !self.part_cads.is_empty() {
+            return self
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), (*v.doc).clone()))
+                .collect();
+        }
+        let mut map = BTreeMap::new();
+        if let Some(m) = &self.model {
+            let key = project
+                .primary_part_model()
+                .map_or_else(|| "model_1".to_string(), |e| e.id.clone());
+            map.insert(key, (*m.doc).clone());
+        }
+        map
+    }
+
+    /// Inserts or replaces a loaded part model keyed by `model_id` and invalidates composed caches.
+    pub(crate) fn insert_part(&mut self, model_id: impl Into<String>, state: LoadedModelState) {
+        self.part_cads.insert(model_id.into(), state);
+        self.composed_setup_cache.clear();
+    }
+
+    /// Removes a loaded part model by `model_id` and invalidates composed caches.
+    pub(crate) fn remove_part(&mut self, model_id: &str) {
+        self.part_cads.remove(model_id);
+        self.composed_setup_cache.clear();
+    }
+
+    /// Clears all loaded part models and composed Setup caches.
+    pub(crate) fn clear_parts(&mut self) {
+        self.model = None;
+        self.part_cads.clear();
+        self.composed_setup_cache.clear();
+    }
+
+    /// Invalidates all cached composed Setup CAD documents.
+    pub(crate) fn invalidate_composed_cache(&mut self) {
+        self.composed_setup_cache.clear();
+    }
+
+    /// Synchronizes `self.model` with the active Setup's composed (or single-model fast-path)
+    /// [`CadDocument`], returning `true` if `self.model`'s revision changed.
+    ///
+    /// Runs an O(1) signature check on idle 60 FPS frames with zero B-Rep recomposition or clones.
+    pub(crate) fn sync_active_setup_composed_model(
+        &mut self,
+        project: &ProjectDocument,
+        active_setup_idx: usize,
+    ) -> bool {
+        if self.part_cads.is_empty() {
+            return false;
+        }
+        let part_models: Vec<&ModelEntry> =
+            project.models.iter().filter(|m| m.role.is_part()).collect();
+        let setup_opt = project.setups.get(active_setup_idx);
+
+        // Zero-overhead fast path: single part model and no explicit `part_placements`.
+        let use_single_fast_path =
+            part_models.len() <= 1 && setup_opt.is_none_or(|s| s.part_placements.is_empty());
+        if use_single_fast_path {
+            let primary_opt = part_models
+                .first()
+                .and_then(|m| self.part_cads.get(&m.id))
+                .or_else(|| self.part_cads.values().next());
+            if let Some(primary) = primary_opt {
+                let already_synced = self.model.as_ref().is_some_and(|m| {
+                    m.revision == primary.revision && Arc::ptr_eq(&m.doc, &primary.doc)
+                });
+                if !already_synced {
+                    self.model = Some(primary.clone());
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        let Some(setup) = setup_opt else {
+            return false;
+        };
+
+        // Compute deterministic signature for this Setup's composition inputs.
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        setup.id.hash(&mut h);
+        chip_project::hash_serde(&setup.part_placements, &mut h);
+        for m in &part_models {
+            m.id.hash(&mut h);
+            if let Some(loaded) = self.part_cads.get(&m.id) {
+                loaded.revision.hash(&mut h);
+            }
+        }
+        let sig = h.finish();
+
+        if let Some(cached) = self.composed_setup_cache.get(&setup.id)
+            && cached.sig == sig
+        {
+            let already_active = self
+                .model
+                .as_ref()
+                .is_some_and(|m| m.revision == cached.revision && Arc::ptr_eq(&m.doc, &cached.doc));
+            if !already_active {
+                let primary_meta = self.primary_part_model(project);
+                self.model = Some(LoadedModelState {
+                    raw_doc: Arc::clone(&cached.doc),
+                    applied_transform: primary_meta
+                        .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.applied_transform),
+                    applied_unit_override: primary_meta.and_then(|m| m.applied_unit_override),
+                    doc: Arc::clone(&cached.doc),
+                    picker: Arc::clone(&cached.picker),
+                    topo: Arc::clone(&cached.topo),
+                    raw_step_bytes: primary_meta
+                        .map(|m| m.raw_step_bytes.clone())
+                        .unwrap_or_default(),
+                    source_path: primary_meta.and_then(|m| m.source_path.clone()),
+                    revision: cached.revision,
+                });
+                return true;
+            }
+            return false;
+        }
+
+        // Compose Setup CAD document from `part_cads` and cache it.
+        let docs_map = self.part_cad_docs(project);
+        let Ok(composed) =
+            chip_project::compose_setup_cad_document(project, active_setup_idx, &docs_map)
+        else {
+            return false;
+        };
+        let doc_arc = Arc::new(composed.doc);
+        let picker_arc = Arc::new(CadPicker::build(&doc_arc));
+        let topo_arc = Arc::new(TopologyGraph::build(&doc_arc));
+        let rev = self.next_revision;
+        self.next_revision = self.next_revision.saturating_add(1);
+
+        let entry = CachedComposedSetup {
+            sig,
+            doc: Arc::clone(&doc_arc),
+            picker: Arc::clone(&picker_arc),
+            topo: Arc::clone(&topo_arc),
+            revision: rev,
+        };
+        self.composed_setup_cache.insert(setup.id.clone(), entry);
+
+        let primary_meta = self.primary_part_model(project);
+        self.model = Some(LoadedModelState {
+            raw_doc: Arc::clone(&doc_arc),
+            applied_transform: primary_meta
+                .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.applied_transform),
+            applied_unit_override: primary_meta.and_then(|m| m.applied_unit_override),
+            doc: doc_arc,
+            picker: picker_arc,
+            topo: topo_arc,
+            raw_step_bytes: primary_meta
+                .map(|m| m.raw_step_bytes.clone())
+                .unwrap_or_default(),
+            source_path: primary_meta.and_then(|m| m.source_path.clone()),
+            revision: rev,
+        });
+        true
     }
 }
 
@@ -668,9 +870,9 @@ impl ChipCutterApp {
         active_setup_idx: usize,
     ) {
         self.assets.next_revision = cad_revision.saturating_add(1);
-        let picker = CadPicker::build(&cad_doc);
-        let topo = TopologyGraph::build(&cad_doc);
-        self.assets.model = Some(LoadedModelState {
+        let picker = Arc::new(CadPicker::build(&cad_doc));
+        let topo = Arc::new(TopologyGraph::build(&cad_doc));
+        let state = LoadedModelState {
             raw_doc: Arc::clone(&cad_doc),
             applied_transform: chip_cad::ModelTransform::IDENTITY,
             applied_unit_override: None,
@@ -680,7 +882,13 @@ impl ChipCutterApp {
             raw_step_bytes: Vec::new(),
             source_path: None,
             revision: cad_revision,
-        });
+        };
+        let primary_id = project
+            .primary_part_model()
+            .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
+        self.assets.clear_parts();
+        self.assets.insert_part(primary_id, state.clone());
+        self.assets.model = Some(state);
         self.project = project;
         self.toolpath_cache = cache;
         self.selection.active_setup_idx =
@@ -695,6 +903,60 @@ impl ChipCutterApp {
         {
             self.reload_fixture_models_from_disk();
         }
+        self.workers.cached_frame_geo = None;
+        self.reset_and_fit_isometric_workspace_camera();
+    }
+
+    /// Installs a multi-part project and its per-model [`CadDocument`] map (`model_id -> doc`)
+    /// directly into the headless GUI app, synchronizing composed Setup CAD, simulation, and
+    /// background generation worker state.
+    pub fn install_headless_multimodel_scene(
+        &mut self,
+        project: ProjectDocument,
+        part_cads: std::collections::BTreeMap<String, CadDocument>,
+        cad_revision: u64,
+        cache: ToolpathCache,
+        active_setup_idx: usize,
+    ) {
+        self.assets.next_revision = cad_revision;
+        self.assets.clear_parts();
+        let mut first_state: Option<LoadedModelState> = None;
+        for (model_id, doc) in &part_cads {
+            let doc_arc = Arc::new(doc.clone());
+            let picker = Arc::new(CadPicker::build(&doc_arc));
+            let topo = Arc::new(TopologyGraph::build(&doc_arc));
+            let state = LoadedModelState {
+                raw_doc: Arc::clone(&doc_arc),
+                applied_transform: chip_cad::ModelTransform::IDENTITY,
+                applied_unit_override: None,
+                doc: doc_arc,
+                picker,
+                topo,
+                raw_step_bytes: Vec::new(),
+                source_path: None,
+                revision: cad_revision,
+            };
+            if first_state.is_none() {
+                first_state = Some(state.clone());
+            }
+            self.assets.insert_part(model_id.clone(), state);
+        }
+        self.assets.model = first_state;
+        self.project = project;
+        self.toolpath_cache = cache;
+        self.selection.active_setup_idx =
+            active_setup_idx.min(self.project.setups.len().saturating_sub(1));
+        self.selection.inspector_focus = InspectorFocus::Setup {
+            setup_idx: self.selection.active_setup_idx,
+        };
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
+        let docs_map = self.assets.part_cad_docs(&self.project);
+        self.sim_panel
+            .set_part_cads((!docs_map.is_empty()).then_some(docs_map.clone()));
+        self.workers
+            .dispatcher
+            .set_part_cads((!docs_map.is_empty()).then_some(docs_map));
         self.workers.cached_frame_geo = None;
         self.reset_and_fit_isometric_workspace_camera();
     }
@@ -802,7 +1064,10 @@ impl ChipCutterApp {
     pub fn replace_step_model_with_rebind(&mut self, path: PathBuf, egui_ctx: egui::Context) {
         self.spawn_step_file_load_with_purpose(
             path,
-            loader::LoadPurpose::ReloadRebind { update_path: true },
+            loader::LoadPurpose::ReloadRebind {
+                update_path: true,
+                model_id: None,
+            },
             egui_ctx,
         );
     }
@@ -1408,11 +1673,16 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn trigger_active_setup_simulation(&mut self, egui_ctx: &egui::Context) {
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
         let Some((cad_doc, cad_rev)) = self.effective_cad_arc() else {
             self.logs
                 .push("Cannot simulate: load a STEP model or 2D Sketch first.".to_string());
             return;
         };
+        let part_cads = self.assets.part_cad_docs(&self.project);
+        self.sim_panel
+            .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
         let proj_dir = self
             .session
             .project_file_path
@@ -1449,6 +1719,8 @@ impl ChipCutterApp {
         only_setup_idx: Option<usize>,
         only_op_id: Option<&str>,
     ) {
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
         let Some((cad_doc, cad_rev)) = self.effective_cad_arc() else {
             self.logs.push(
                 "Cannot generate toolpaths: load a STEP model or 2D Sketch first.".to_string(),
@@ -1465,6 +1737,10 @@ impl ChipCutterApp {
         self.workers
             .dispatcher
             .set_workholding_context(fix_docs, machine_z);
+        let part_cads = self.assets.part_cad_docs(&self.project);
+        self.workers
+            .dispatcher
+            .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
         let spawned = self.workers.dispatcher.dispatch_operations(
             &mut self.project,
             cad_doc,
@@ -1562,6 +1838,9 @@ impl ChipCutterApp {
             .record_before_edit("Remove Model", None, &self.project);
         self.project.models.remove(model_idx);
         for setup in &mut self.project.setups {
+            setup
+                .part_placements
+                .retain(|p| p.model_id != removed_entry.id);
             if removed_entry.role.is_fixture() {
                 setup.fixtures.retain(|f| {
                     !matches!(
@@ -1575,10 +1854,20 @@ impl ChipCutterApp {
                 op.mark_dirty();
             }
         }
-        if is_primary {
-            self.assets.model = None;
-            self.highlight.hovered = None;
-            self.highlight.selected = None;
+        if removed_entry.role.is_part() {
+            self.assets.remove_part(&removed_entry.id);
+            if self.assets.part_cads.is_empty() {
+                self.assets.model = None;
+            } else {
+                self.assets.sync_active_setup_composed_model(
+                    &self.project,
+                    self.selection.active_setup_idx,
+                );
+            }
+            if is_primary || self.assets.model.is_none() {
+                self.highlight.hovered = None;
+                self.highlight.selected = None;
+            }
         }
         if removed_entry.role.is_fixture() {
             self.reload_fixture_models_from_disk();
@@ -1703,36 +1992,75 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn sync_loaded_model_transform(&mut self) -> bool {
-        let Some(desired_xf) = self.project.primary_part_model().map(|m| m.transform) else {
-            return false;
-        };
-        let needs_rebuild = self
-            .assets
-            .model
-            .as_ref()
-            .is_some_and(|m| m.applied_transform != desired_xf);
-        if !needs_rebuild {
+        let mut any_rebuilt = false;
+        let mut latest_rev = self.assets.model.as_ref().map_or(0, |m| m.revision);
+
+        if !self.assets.part_cads.is_empty() {
+            let desired_list: Vec<(String, chip_cad::ModelTransform)> = self
+                .project
+                .models
+                .iter()
+                .filter(|m| m.role.is_part())
+                .map(|m| (m.id.clone(), m.transform))
+                .collect();
+            for (mid, desired_xf) in desired_list {
+                let needs_rebuild = self
+                    .assets
+                    .part_cads
+                    .get(&mid)
+                    .is_some_and(|m| m.applied_transform != desired_xf);
+                if !needs_rebuild {
+                    continue;
+                }
+                if let Some(loaded) = self.assets.part_cads.get_mut(&mid) {
+                    let new_doc = if desired_xf.is_identity() {
+                        Arc::clone(&loaded.raw_doc)
+                    } else {
+                        Arc::new(loaded.raw_doc.transformed(&desired_xf))
+                    };
+                    loaded.picker = Arc::new(CadPicker::build(&new_doc));
+                    loaded.topo = Arc::new(TopologyGraph::build(&new_doc));
+                    loaded.doc = new_doc;
+                    loaded.applied_transform = desired_xf;
+                    loaded.revision = self.assets.next_revision;
+                    self.assets.next_revision += 1;
+                    latest_rev = loaded.revision;
+                    any_rebuilt = true;
+                }
+            }
+            if any_rebuilt {
+                self.assets.invalidate_composed_cache();
+                self.assets.sync_active_setup_composed_model(
+                    &self.project,
+                    self.selection.active_setup_idx,
+                );
+            }
+        } else if let Some(desired_xf) = self.project.primary_part_model().map(|m| m.transform)
+            && let Some(loaded) = self.assets.model.as_mut()
+            && loaded.applied_transform != desired_xf
+        {
+            let new_doc = if desired_xf.is_identity() {
+                Arc::clone(&loaded.raw_doc)
+            } else {
+                Arc::new(loaded.raw_doc.transformed(&desired_xf))
+            };
+            loaded.picker = Arc::new(CadPicker::build(&new_doc));
+            loaded.topo = Arc::new(TopologyGraph::build(&new_doc));
+            loaded.doc = new_doc;
+            loaded.applied_transform = desired_xf;
+            loaded.revision = self.assets.next_revision;
+            self.assets.next_revision += 1;
+            latest_rev = loaded.revision;
+            any_rebuilt = true;
+        }
+
+        if !any_rebuilt {
             return false;
         }
-        let Some(loaded) = self.assets.model.as_mut() else {
-            return false;
-        };
-        let new_doc = if desired_xf.is_identity() {
-            Arc::clone(&loaded.raw_doc)
-        } else {
-            Arc::new(loaded.raw_doc.transformed(&desired_xf))
-        };
-        loaded.picker = CadPicker::build(&new_doc);
-        loaded.topo = TopologyGraph::build(&new_doc);
-        loaded.doc = new_doc;
-        loaded.applied_transform = desired_xf;
-        loaded.revision = self.assets.next_revision;
-        self.assets.next_revision += 1;
 
-        let new_rev = loaded.revision;
         self.workers
             .dispatcher
-            .cancel_stale_jobs(&self.project, new_rev);
+            .cancel_stale_jobs(&self.project, latest_rev);
         self.sim_panel.cancel_in_flight();
         self.sim_panel.active_result = None;
         self.gcode_panel.invalidate_preview();
@@ -1882,6 +2210,12 @@ impl eframe::App for ChipCutterApp {
         }
         self.sync_loaded_model_unit_override(&ctx);
         self.sync_loaded_model_transform();
+        if self
+            .assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx)
+        {
+            self.workers.cached_frame_geo = None;
+        }
         self.sync_reach_heatmap_worker(&ctx);
         match self.workspace_mode {
             WorkspaceMode::CamProject => self.sim_panel.update_playback_and_shortcuts(&ctx),

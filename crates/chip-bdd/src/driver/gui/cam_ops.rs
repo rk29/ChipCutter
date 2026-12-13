@@ -34,7 +34,14 @@ impl GuiDriver {
         &mut self,
         req: DriverGenerateRequest<'_>,
     ) -> Result<DriverGenerateOutcome, StepError> {
-        self.install_scene_for_driver(req.project, req.cad_doc, req.cad_revision, req.cache, 0);
+        self.install_scene_or_multimodel_for_driver(
+            req.project,
+            req.cad_doc,
+            req.cad_revision,
+            req.cache,
+            0,
+            req.extra_model_files,
+        )?;
         let _permit = GuiWorkerPermit::acquire();
         let out = self
             .app

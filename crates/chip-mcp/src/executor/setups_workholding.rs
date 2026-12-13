@@ -7,9 +7,9 @@ use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixtureZRef,
     GridCoord, InceptionJawMode, ParallelsPreset, ParallelsSpec, ResolvedStockGeometry,
     RotaryAxisKind, RotaryDriveMode, RotaryFixturePreset, SetupBlock123Spec, SetupModelTransform,
-    SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis, VBlockSeatMode,
-    VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode, WcsOriginMode,
-    resolve_setup_fixtures,
+    SetupPartPlacement, SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis,
+    VBlockSeatMode, VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode,
+    WcsOriginMode, resolve_setup_fixtures,
 };
 use chip_math::ParamLength;
 use chip_project::{
@@ -61,12 +61,11 @@ pub(crate) fn tool_setup_inspect(
 ) -> Result<Value, String> {
     let idx = find_setup_index(project, arg_str(args, "setup"))?;
     let setup = &project.setups[idx];
+    let composed_doc = assets
+        .composed_setup_cad(project, idx)
+        .unwrap_or_else(|_| assets.primary_cad().clone());
     let resolved_json = setup
-        .resolve_with_sketches(
-            &assets.primary_cad,
-            &project.sketches,
-            project.display_units,
-        )
+        .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
         .ok()
         .map(|r| {
             let sa = r.stock.aabb_wcs();
@@ -82,6 +81,33 @@ pub(crate) fn tool_setup_inspect(
             })
         });
 
+    let effective_parts = project.effective_setup_part_placements(idx, &assets.part_cads);
+    let parts_json: Vec<Value> = effective_parts
+        .iter()
+        .map(|pl| {
+            let doc_opt = assets.part_cads.get(&pl.model_id);
+            let bounds = doc_opt.and_then(|doc| {
+                let bodies: Vec<BodyId> = pl.body_index.map(BodyId).into_iter().collect();
+                let aabb = pl.transform.posed_aabb_for_doc(doc, &bodies);
+                aabb.is_valid().then(|| {
+                    json!({
+                        "min_mm": [aabb.min.x, aabb.min.y, aabb.min.z],
+                        "max_mm": [aabb.max.x, aabb.max.y, aabb.max.z],
+                        "size_mm": [aabb.size().x, aabb.size().y, aabb.size().z],
+                    })
+                })
+            });
+            json!({
+                "model_id": pl.model_id,
+                "body_index": pl.body_index,
+                "body_name_hint": pl.body_name_hint,
+                "included": pl.included,
+                "transform": pl.transform,
+                "aabb_mm": bounds,
+            })
+        })
+        .collect();
+
     Ok(json!({
         "index": idx,
         "id": setup.id,
@@ -90,6 +116,8 @@ pub(crate) fn tool_setup_inspect(
         "post_profile": setup.post_profile,
         "target_bodies": setup.target_bodies.iter().map(|b| b.0).collect::<Vec<_>>(),
         "model_transform": setup.model_transform,
+        "part_placements": setup.part_placements,
+        "parts": parts_json,
         "stock": setup.stock,
         "stock_transform": setup.stock_transform,
         "wcs": setup.wcs,
@@ -394,6 +422,120 @@ pub(crate) fn tool_setup_set_model_pose(
     }))
 }
 
+pub(crate) fn tool_setup_set_part_pose(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let (model_id, body_index) = if let Some(part_raw) = arg_str(args, "part") {
+        let trimmed = part_raw.trim();
+        if trimmed.is_empty() {
+            return Err("'part' must not be empty".to_string());
+        }
+        if let Some((mid, bstr)) = trimmed.split_once(':') {
+            let bi: u32 = bstr
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid body index '{bstr}' in part '{part_raw}'"))?;
+            (mid.trim().to_string(), Some(bi))
+        } else {
+            (trimmed.to_string(), arg_u32(args, "body_index"))
+        }
+    } else if let Some(mid) = arg_str(args, "model_id") {
+        (mid.trim().to_string(), arg_u32(args, "body_index"))
+    } else {
+        return Err("setup_set_part_pose requires 'part' or 'model_id'".to_string());
+    };
+
+    if !project
+        .models
+        .iter()
+        .any(|m| m.role.is_part() && m.id == model_id)
+    {
+        return Err(format!("part model '{model_id}' not found in project"));
+    }
+    let part_doc = assets
+        .part_cads
+        .get(&model_id)
+        .ok_or_else(|| format!("loaded CAD document missing for part model '{model_id}'"))?;
+    if let Some(bi) = body_index
+        && part_doc.body_display_name(BodyId(bi)).is_none()
+    {
+        return Err(format!(
+            "body index {bi} not found in model '{}' ({} solid bodies)",
+            model_id,
+            part_doc.bodies.len()
+        ));
+    }
+
+    let expand_mid = body_index.map(|_| model_id.as_str());
+    project.seed_setup_part_placements(idx, &assets.part_cads, expand_mid);
+
+    let existing = project.setups[idx]
+        .part_placements
+        .iter()
+        .find(|p| p.matches_key(&model_id, body_index))
+        .cloned()
+        .unwrap_or_else(|| match body_index {
+            Some(bi) => SetupPartPlacement::for_body(
+                model_id.clone(),
+                bi,
+                part_doc
+                    .body_display_name(BodyId(bi))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            ),
+            None => SetupPartPlacement::new(model_id.clone()),
+        });
+
+    let included = arg_bool(args, "included").unwrap_or(existing.included);
+    let mut pose = if arg_bool(args, "reset").unwrap_or(false) {
+        SetupModelTransform::IDENTITY
+    } else {
+        existing.transform
+    };
+    if let Some(rot) = arg_vec3(args, "rotate_deg")?.or(arg_vec3(args, "rot_xyz_deg")?) {
+        pose.rotate_deg = rot;
+    }
+    if let Some(tr) = arg_vec3(args, "translate_mm")? {
+        pose.translate_mm = tr;
+    }
+    pose.validate().map_err(|e| e.to_string())?;
+
+    let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
+    if arg_bool(args, "center_xy").unwrap_or(false) {
+        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        pose = pose.centered_xy_for_aabb(aabb);
+    }
+    if arg_bool(args, "drop_z0").unwrap_or(false) {
+        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
+    } else if arg_bool(args, "align_top_z0").unwrap_or(false) {
+        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        pose = pose.aligned_top_to_z0_for_aabb(aabb);
+    }
+    pose.validate().map_err(|e| e.to_string())?;
+
+    let updated = SetupPartPlacement {
+        model_id: model_id.clone(),
+        body_index,
+        body_name_hint: existing.body_name_hint,
+        included,
+        transform: pose,
+    };
+    project.apply_setup_part_placement(idx, updated.clone());
+
+    let posed_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+    Ok(json!({
+        "setup_id": project.setups[idx].id,
+        "placement": updated,
+        "posed_aabb_min_mm": [posed_aabb.min.x, posed_aabb.min.y, posed_aabb.min.z],
+        "posed_aabb_max_mm": [posed_aabb.max.x, posed_aabb.max.y, posed_aabb.max.z],
+        "part_placements_count": project.setups[idx].part_placements.len(),
+    }))
+}
+
 pub(crate) fn tool_setup_set_rotary(
     project: &mut ProjectDocument,
     args: &Value,
@@ -453,12 +595,11 @@ pub(crate) fn tool_workholding_list(
     let mut out = Vec::new();
     for si in setup_indices {
         let setup = &project.setups[si];
+        let composed_doc = assets
+            .composed_setup_cad(project, si)
+            .unwrap_or_else(|_| assets.primary_cad().clone());
         let resolved_setup = setup
-            .resolve_with_sketches(
-                &assets.primary_cad,
-                &project.sketches,
-                project.display_units,
-            )
+            .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
             .ok();
         let resolved_solids = resolved_setup
             .as_ref()
@@ -1125,12 +1266,11 @@ pub(crate) fn tool_workholding_add(
             ParamLength::from_mm(valid_margin);
     }
 
+    let composed_doc = assets
+        .composed_setup_cad(project, setup_idx)
+        .unwrap_or_else(|_| assets.primary_cad().clone());
     let resolved_setup = project.setups[setup_idx]
-        .resolve_with_sketches(
-            &assets.primary_cad,
-            &project.sketches,
-            project.display_units,
-        )
+        .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
         .ok();
     let resolved_solids = resolved_setup
         .as_ref()
@@ -1199,6 +1339,7 @@ pub(crate) fn tool_workholding_wizard(
     };
     let pin_diam = arg_f64(args, "pin_diameter_mm").unwrap_or(6.0).max(1.0);
 
+    let composed_doc = assets.composed_setup_cad(project, setup_idx)?;
     match wizard {
         "flip_jig" => {
             let pin_count = match arg_u32(args, "pin_count").unwrap_or(2) {
@@ -1212,7 +1353,7 @@ pub(crate) fn tool_workholding_wizard(
                 ..FlipJigConfig::default()
             };
             let plan = build_two_sided_flip_jig(
-                &assets.primary_cad,
+                &composed_doc,
                 &project.setups[setup_idx],
                 &project.sketches,
                 project.display_units,
@@ -1234,7 +1375,7 @@ pub(crate) fn tool_workholding_wizard(
                 ..FixturePlateWorkflowConfig::default()
             };
             let plan = build_fixture_plate_workflow(
-                &assets.primary_cad,
+                &composed_doc,
                 &project.setups[setup_idx],
                 &project.sketches,
                 &project.tools,
@@ -1269,7 +1410,7 @@ pub(crate) fn tool_workholding_wizard(
                 };
             }
             let plan = build_soft_jaw_plan(
-                &assets.primary_cad,
+                &composed_doc,
                 &project.setups[setup_idx],
                 &project.sketches,
                 project.display_units,

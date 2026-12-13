@@ -158,6 +158,8 @@ impl ChipCutterApp {
         self.highlight.chain_arrows.clear();
         self.highlight.z_planes_wcs.clear();
         self.highlight.boundary_preview = None;
+        self.highlight.part_transform_gizmo = None;
+        self.highlight.part_gizmo_preview_box = None;
 
         // 0. Resolve simulation visuals first so `sim_active` precedence is known before frame-geo
         //    caching, indexed auto-rotate, BoundaryPreviewOverlay, and ZPlaneVisual resolution.
@@ -286,6 +288,43 @@ impl ChipCutterApp {
                     selected: is_selected_fixture,
                     plate_grid_overlay,
                 });
+            }
+            // Dimmed translucent visual context for excluded parts in multi-part/multi-body Setups.
+            if let Some(setup) = self.project.setups.get(self.selection.active_setup_idx)
+                && !setup.part_placements.is_empty()
+            {
+                let mut excluded_idx = 0_u64;
+                for pl in &setup.part_placements {
+                    if pl.included {
+                        continue;
+                    }
+                    let Some(part_state) = self.assets.part_cads.get(&pl.model_id) else {
+                        continue;
+                    };
+                    if let Some(dim_mesh) = build_excluded_part_dimmed_mesh(
+                        &part_state.doc,
+                        pl.body_index.map(|b| b as usize),
+                        &pl.transform,
+                        &posed_wcs,
+                    ) {
+                        excluded_idx += 1;
+                        let pk = pl.part_key();
+                        let is_sel = self.selection.selected_setup_part.as_ref() == Some(&pk);
+                        self.highlight.fixture_meshes.push(FixtureVisualMesh {
+                            revision: cached_geo.sig.wrapping_add(excluded_idx * 0x9e37_79b9),
+                            fixture_id: format!(
+                                "excluded_part::{}:{}",
+                                pl.model_id,
+                                pl.body_index.unwrap_or(0)
+                            ),
+                            mesh: std::sync::Arc::new(dim_mesh),
+                            base_rgba: [0.45, 0.48, 0.54, 0.24],
+                            colliding: false,
+                            selected: is_sel,
+                            plate_grid_overlay: None,
+                        });
+                    }
+                }
             }
             if let Some(ref datum) = rs.probed_pin_datum {
                 let plate_top_z_wcs = cached_geo
@@ -680,6 +719,43 @@ impl ChipCutterApp {
             None
         };
 
+        // Sync interactive 3D Part Transform Gizmo visuals when enabled in CamProject mode.
+        if self.selection.part_gizmo.enabled
+            && let Some((sel_key, cur_pose, local_aabb)) = self.active_gizmo_part_context()
+        {
+            let pose = self
+                .selection
+                .part_gizmo
+                .active_drag
+                .as_ref()
+                .filter(|d| d.part_key == sel_key)
+                .map_or(cur_pose, |d| d.current_pose);
+            let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
+                &local_aabb,
+                &pose,
+            );
+            let pivot_world = if posed_aabb.is_valid() {
+                posed_aabb.center()
+            } else {
+                DVec3::from_array(pose.translate_mm)
+            };
+            self.highlight.part_transform_gizmo =
+                Some(crate::viewport::gizmos::PartTransformGizmoVisual {
+                    pivot_world,
+                    mode: self.selection.part_gizmo.mode,
+                    hovered: self.selection.part_gizmo.hovered_handle,
+                    active: self
+                        .selection
+                        .part_gizmo
+                        .active_drag
+                        .as_ref()
+                        .map(|d| d.handle),
+                });
+            if self.selection.part_gizmo.active_drag.is_some() && local_aabb.is_valid() {
+                self.highlight.part_gizmo_preview_box = Some((local_aabb, pose.to_dmat4()));
+            }
+        }
+
         // When the user builds a setup bottom-up (adding the first fixture before loading a 3D CAD
         // model or 2D sketch), frame the new fixture immediately in isometric view so large plates
         // or tall vises appear clearly on screen instead of clipped by the empty default camera.
@@ -744,6 +820,212 @@ impl ChipCutterApp {
         }
         crate::viewport::render_offscreen_rgba_headless(doc_ref, &self.camera, &hl, width, height)
     }
+
+    /// Resolves `(PartKey, current SetupModelTransform, local_aabb)` for the active gizmo target.
+    pub(crate) fn active_gizmo_part_context(
+        &self,
+    ) -> Option<(chip_cad::PartKey, chip_cam::SetupModelTransform, Aabb3)> {
+        let setup_idx = self.selection.active_setup_idx;
+        let setup = self.project.setups.get(setup_idx)?;
+        let sel_key = self.selection.selected_setup_part.clone()?;
+        let part_docs: std::collections::BTreeMap<String, std::sync::Arc<chip_cad::CadDocument>> =
+            self.assets
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                .collect();
+        let part_models: Vec<chip_project::ModelEntry> = self
+            .project
+            .models
+            .iter()
+            .filter(|m| m.role == chip_project::ModelRole::Part)
+            .cloned()
+            .collect();
+        let effective =
+            crate::panels::setup_inspector::part_placements_card::effective_placements_for_setup(
+                setup,
+                &part_models,
+                &part_docs,
+            );
+        let pl = effective.iter().find(|p| p.part_key() == sel_key)?;
+        let local_aabb = crate::panels::setup_inspector::part_placements_card::part_local_aabb(
+            &sel_key, &part_docs,
+        );
+        Some((sel_key, pl.transform, local_aabb))
+    }
+
+    /// Processes pointer hover, press, drag, and release against the 3D Part Transform Gizmo.
+    /// Returns `true` when the gizmo owns the current pointer gesture (blocking orbit/CAD pick).
+    pub(crate) fn handle_part_gizmo_viewport_interaction(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        avail: egui::Rect,
+    ) -> bool {
+        if !self.selection.part_gizmo.enabled
+            || self.workspace_mode != crate::app::WorkspaceMode::CamProject
+            || self.selection.pick_mode != ViewportPickMode::InspectEntity
+        {
+            self.selection.part_gizmo.hovered_handle = None;
+            return false;
+        }
+        let Some((sel_key, cur_pose, local_aabb)) = self.active_gizmo_part_context() else {
+            self.selection.part_gizmo.hovered_handle = None;
+            self.selection.part_gizmo.active_drag = None;
+            return false;
+        };
+
+        let pointer_pos = response
+            .interact_pointer_pos()
+            .or_else(|| response.hover_pos());
+        let Some(cursor_pos) = pointer_pos else {
+            self.selection.part_gizmo.hovered_handle = None;
+            return self.selection.part_gizmo.active_drag.is_some();
+        };
+        let Some(ray) = self.camera.screen_ray(cursor_pos, avail) else {
+            return self.selection.part_gizmo.active_drag.is_some();
+        };
+        let shift_held = ui.input(|i| i.modifiers.shift);
+        let primary_down = ui.input(|i| i.pointer.primary_down());
+        let primary_pressed = ui.input(|i| i.pointer.primary_pressed()) && response.hovered();
+        let primary_released = ui.input(|i| i.pointer.primary_released());
+
+        // Active drag continuation / completion
+        if let Some(mut drag) = self.selection.part_gizmo.active_drag.take() {
+            if primary_down && !primary_released {
+                let snap_linear = (self.selection.part_gizmo.snap_enabled && !shift_held)
+                    .then_some(self.selection.part_gizmo.snap_linear_mm);
+                let snap_angle = (self.selection.part_gizmo.snap_enabled && !shift_held)
+                    .then_some(self.selection.part_gizmo.snap_angle_deg);
+                let next_pose = crate::viewport::gizmos::evaluate_gizmo_drag(
+                    drag.start_pose,
+                    drag.pivot_world,
+                    drag.handle,
+                    &drag.start_ray,
+                    &ray,
+                    snap_linear,
+                    snap_angle,
+                );
+                if next_pose.validate().is_ok() {
+                    drag.current_pose = next_pose;
+                }
+                self.selection.part_gizmo.active_drag = Some(drag);
+                self.sync_viewport_scene_state();
+                return true;
+            }
+            // Drag released -> commit ONE atomic Undo snapshot + rebuild composed Setup CAD
+            let final_pose = drag.current_pose;
+            if final_pose != drag.start_pose
+                && final_pose.validate().is_ok()
+                && drag.setup_idx < self.project.setups.len()
+            {
+                let part_docs_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> =
+                    self.assets
+                        .part_cads
+                        .iter()
+                        .map(|(k, v)| (k.clone(), (*v.doc).clone()))
+                        .collect();
+                self.history.record_before_edit(
+                    "Transform Setup Part (Gizmo)",
+                    None,
+                    &self.project,
+                );
+                self.project.seed_setup_part_placements(
+                    drag.setup_idx,
+                    &part_docs_owned,
+                    drag.part_key
+                        .body_index
+                        .map(|_| drag.part_key.model_id.as_str()),
+                );
+                if let Some(pl) = self.project.setups[drag.setup_idx]
+                    .part_placements
+                    .iter_mut()
+                    .find(|p| p.part_key() == drag.part_key)
+                {
+                    pl.transform = final_pose;
+                }
+                for op in &mut self.project.setups[drag.setup_idx].operations {
+                    op.mark_dirty();
+                }
+                self.assets.invalidate_composed_cache();
+                self.assets
+                    .sync_active_setup_composed_model(&self.project, drag.setup_idx);
+                self.workers.cached_frame_geo = None;
+            }
+            self.sync_viewport_scene_state();
+            return true;
+        }
+
+        // Hover / drag start check
+        let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
+            &local_aabb,
+            &cur_pose,
+        );
+        let pivot_world = if posed_aabb.is_valid() {
+            posed_aabb.center()
+        } else {
+            DVec3::from_array(cur_pose.translate_mm)
+        };
+        let arm_len_mm = crate::viewport::gizmos::gizmo_arm_length_mm(&self.camera, pivot_world);
+        let hit = crate::viewport::gizmos::pick_part_gizmo_handle(
+            &ray,
+            pivot_world,
+            arm_len_mm,
+            self.selection.part_gizmo.mode,
+        );
+        self.selection.part_gizmo.hovered_handle = hit;
+
+        if primary_pressed && let Some(handle) = hit {
+            self.selection.part_gizmo.active_drag = Some(crate::viewport::gizmos::PartGizmoDrag {
+                setup_idx: self.selection.active_setup_idx,
+                part_key: sel_key,
+                handle,
+                pivot_world,
+                start_pose: cur_pose,
+                start_ray: ray,
+                current_pose: cur_pose,
+            });
+            self.sync_viewport_scene_state();
+            return true;
+        }
+        false
+    }
+}
+
+fn build_excluded_part_dimmed_mesh(
+    doc: &chip_cad::CadDocument,
+    body_index: Option<usize>,
+    transform: &chip_cam::SetupModelTransform,
+    posed_wcs: &RigidFrame3,
+) -> Option<chip_cam::TriMesh3D> {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let filter_bid = body_index.and_then(|bi| doc.bodies.get(bi).map(|b| b.id));
+    let allowed_faces: Option<std::collections::HashSet<u32>> = filter_bid.map(|bid| {
+        doc.faces
+            .iter()
+            .filter(|f| f.body_id == bid)
+            .map(|f| f.id.0)
+            .collect()
+    });
+
+    for tri in &doc.render_mesh.pick_triangles {
+        if let Some(ref allowed) = allowed_faces
+            && !allowed.contains(&tri.face_id.0)
+        {
+            continue;
+        }
+        let base = vertices.len() as u32;
+        for p in [tri.v0_mm, tri.v1_mm, tri.v2_mm] {
+            let w = transform.transform_point(p);
+            vertices.push(posed_wcs.world_to_local_point(w));
+        }
+        indices.push([base, base + 1, base + 2]);
+    }
+    if indices.is_empty() {
+        return None;
+    }
+    Some(chip_cam::TriMesh3D::from_indexed(vertices, &indices))
 }
 
 fn is_tri_mesh_closed_manifold(mesh: &chip_cam::TriMesh3D) -> bool {

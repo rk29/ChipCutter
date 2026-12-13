@@ -13,9 +13,11 @@ use chip_post::PostOutputFile;
 use chip_project::{
     AllSetupsSimRequest, BundleError, ProjectDocument, ProjectIoError, ProjectValidationReport,
     SetupPostRequest, SetupSimRequest, ToolpathCache, collect_ready_setup_operations,
-    export_chipz_bundle, generate_project_blocking, post_process_project_setup,
-    resolve_setup_kinematics, simulate_all_setups, simulate_project_setup, unpack_chipz_bundle,
-    validate_project, validate_project_with_machine,
+    export_chipz_bundle, generate_project_blocking, load_project_part_cads,
+    post_process_project_setup, resolve_setup_kinematics, simulate_all_setups,
+    simulate_project_setup, simulate_project_setup_with_parts, unpack_chipz_bundle,
+    validate_project, validate_project_with_machine, validate_project_with_machine_and_parts,
+    validate_project_with_parts,
 };
 use chip_sim::{
     Axis3, HeightfieldStock, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
@@ -43,6 +45,20 @@ impl InProcessDriver {
         _model_bytes: Option<(&str, &[u8])>,
         machine_override: Option<&MachineDefinition>,
     ) -> Result<ProjectValidationReport, StepError> {
+        if crate::driver::project_uses_multimodel_composition(project)
+            && let Some(dir) = project_dir
+            && let Ok(part_cads) = load_project_part_cads(project, Some(dir))
+        {
+            return Ok(match machine_override {
+                Some(m) => validate_project_with_machine_and_parts(
+                    project,
+                    Some(dir),
+                    Some(&part_cads),
+                    Some(m),
+                ),
+                None => validate_project_with_parts(project, Some(dir), Some(&part_cads)),
+            });
+        }
         Ok(match machine_override {
             Some(m) => validate_project_with_machine(project, project_dir, cad_doc, Some(m)),
             None => validate_project(project, project_dir, cad_doc),
@@ -197,8 +213,18 @@ impl InProcessDriver {
             sim_req.evaluate_surface_finish = req.surface_finish;
             sim_req.kinematics = resolve_setup_kinematics(req.project, req.setup_idx, None);
 
-            simulate_project_setup(&sim_req)
-                .map_err(|e| StepError::Execution(format!("simulate_project_setup failed: {e}")))?
+            if crate::driver::project_uses_multimodel_composition(req.project)
+                && let Some(files) = req.extra_model_files
+            {
+                let part_cads = crate::driver::load_part_cads_from_files(req.project, files)?;
+                simulate_project_setup_with_parts(&sim_req, &part_cads).map_err(|e| {
+                    StepError::Execution(format!("simulate_project_setup_with_parts failed: {e}"))
+                })?
+            } else {
+                simulate_project_setup(&sim_req).map_err(|e| {
+                    StepError::Execution(format!("simulate_project_setup failed: {e}"))
+                })?
+            }
         };
 
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);

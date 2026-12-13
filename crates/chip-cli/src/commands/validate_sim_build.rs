@@ -18,10 +18,12 @@ use chip_post::{
 use chip_project::{
     AllSetupsSimRequest, DiagnosticSeverity, ProjectDocument, ProjectMachinabilityReport,
     SetupPostRequest, SetupSimRequest, ToolpathCache, ValidationDiagnostic,
-    analyze_project_machinability, collect_ready_setup_operations, compute_operation_input_hash,
-    generate_project_blocking_in_dir, kinematics_for_post_profile, post_process_project_setup,
-    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups,
-    simulate_project_setup, validate_project, validate_project_with_machine,
+    analyze_project_machinability, collect_ready_setup_operations, compose_setup_cad_document,
+    compute_operation_input_hash, generate_project_blocking_with_parts,
+    kinematics_for_post_profile, post_process_project_setup, resolve_setup_kinematics,
+    setup_requires_volumetric_sim, simulate_all_setups_with_parts,
+    simulate_project_setup_with_parts, validate_project_with_machine_and_parts,
+    validate_project_with_parts,
 };
 use chip_sim::{
     Axis3, HeightfieldStock, SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice,
@@ -37,7 +39,7 @@ use crate::commands::{
     BuildFileSummaryJson, BuildSummaryJson, ProjectSimReportJson, RayProbeResultJson, RaySpanJson,
     SetupSimReportJson, SmoothPreviewReportJson, TabCheckJson, TabVerificationJson,
     generate::{ClExportBundle, matches_setup_filter},
-    load_primary_cad_for_project, load_project_or_chipz, parse_sim_backend, parse_sim_engine,
+    load_project_or_chipz, load_project_part_cads, parse_sim_backend, parse_sim_engine,
     parse_sim_resolution,
 };
 
@@ -68,16 +70,28 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
     let loaded = load_project_or_chipz(&opts.project)?;
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
-    let loaded_cad = load_primary_cad_for_project(&proj_doc, proj_dir).ok();
+    let loaded_parts = load_project_part_cads(&proj_doc, proj_dir).ok();
+    let loaded_cad = loaded_parts.as_ref().and_then(|parts| {
+        if proj_doc.setups.is_empty() {
+            proj_doc
+                .primary_part_model()
+                .and_then(|m| parts.get(&m.id))
+                .cloned()
+        } else {
+            compose_setup_cad_document(&proj_doc, 0, parts)
+                .ok()
+                .map(|c| c.doc)
+        }
+    });
     let explicit_machine = match opts.machine_override.as_deref() {
         Some(mid) => Some(resolve_machine_definition_cli_override(mid, proj_dir)?),
         None => None,
     };
 
-    let report = validate_project_with_machine(
+    let report = validate_project_with_machine_and_parts(
         &proj_doc,
         proj_dir,
-        loaded_cad.as_ref(),
+        loaded_parts.as_ref(),
         explicit_machine.as_ref(),
     );
     let active_machine_label = explicit_machine
@@ -109,10 +123,15 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
 
     let mut gen_failed = false;
     if opts.generate {
-        if let Some(cad_doc) = loaded_cad.as_ref() {
+        if let Some(part_cads) = loaded_parts.as_ref() {
             let mut cache = ToolpathCache::new(64);
-            let batch =
-                generate_project_blocking_in_dir(&mut proj_doc, cad_doc, proj_dir, &mut cache, 1);
+            let batch = generate_project_blocking_with_parts(
+                &mut proj_doc,
+                part_cads,
+                proj_dir,
+                &mut cache,
+                1,
+            );
             if !opts.json {
                 crate::cli_println!("=== Toolpath Generation Summary ===");
                 for (scope, _id, tp) in &batch.generated {
@@ -954,7 +973,12 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
     let loaded = load_project_or_chipz(&args.project)?;
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
-    let cad_doc = load_primary_cad_for_project(&proj_doc, proj_dir)?;
+    let part_cads = load_project_part_cads(&proj_doc, proj_dir)?;
+    let empty_cad = CadDocument::empty();
+    let primary_cad = proj_doc
+        .primary_part_model()
+        .and_then(|m| part_cads.get(&m.id))
+        .unwrap_or(&empty_cad);
 
     let mut cache = ToolpathCache::new(128);
     if let Some(cl_path) = &args.cl_bundle {
@@ -974,7 +998,7 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             }
         }
     } else {
-        let val_report = validate_project(&proj_doc, proj_dir, Some(&cad_doc));
+        let val_report = validate_project_with_parts(&proj_doc, proj_dir, Some(&part_cads));
         if !val_report.is_valid() {
             for d in &val_report.diagnostics {
                 crate::cli_eprintln!(
@@ -991,8 +1015,13 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             return Ok(CliExitCode::FAILURE);
         }
 
-        let batch =
-            generate_project_blocking_in_dir(&mut proj_doc, &cad_doc, proj_dir, &mut cache, 1);
+        let batch = generate_project_blocking_with_parts(
+            &mut proj_doc,
+            &part_cads,
+            proj_dir,
+            &mut cache,
+            1,
+        );
         if !batch.errors.is_empty() {
             for (scope, msg) in &batch.errors {
                 crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
@@ -1021,10 +1050,11 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                 .map(|(idx, _)| idx)
                 .ok_or_else(|| format!("No Setup matched filter '{sf}'"))?;
             let sim = if args.initial_stock_from_part {
+                let composed = compose_setup_cad_document(&proj_doc, s_idx, &part_cads)?;
                 simulate_setup_from_part_solid(
                     &proj_doc,
                     s_idx,
-                    &cad_doc,
+                    &composed.doc,
                     proj_dir,
                     &cache,
                     sim_res_enum,
@@ -1040,18 +1070,19 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
                     backend_choice: sim_backend,
                     verify_config,
                     evaluate_surface_finish: args.surface_finish,
-                    ..SetupSimRequest::new(&proj_doc, s_idx, &cad_doc, 1, &cache)
+                    ..SetupSimRequest::new(&proj_doc, s_idx, primary_cad, 1, &cache)
                 };
-                simulate_project_setup(&req)?
+                simulate_project_setup_with_parts(&req, &part_cads)?
             };
             vec![(s_idx, sim)]
         } else if args.initial_stock_from_part {
             let mut pairs = Vec::with_capacity(proj_doc.setups.len());
             for s_idx in 0..proj_doc.setups.len() {
+                let composed = compose_setup_cad_document(&proj_doc, s_idx, &part_cads)?;
                 let sim = simulate_setup_from_part_solid(
                     &proj_doc,
                     s_idx,
-                    &cad_doc,
+                    &composed.doc,
                     proj_dir,
                     &cache,
                     sim_res_enum,
@@ -1062,14 +1093,18 @@ pub fn run_simulate(args: SimulateArgs) -> Result<CliExitCode, Box<dyn std::erro
             }
             pairs
         } else {
-            let all_sims = simulate_all_setups(&AllSetupsSimRequest {
-                project_dir: proj_dir,
-                resolution: sim_res_enum,
-                engine: sim_engine,
-                backend_choice: sim_backend,
-                evaluate_surface_finish: args.surface_finish,
-                ..AllSetupsSimRequest::new(&proj_doc, &cad_doc, 1, &cache)
-            })?;
+            let all_sims = simulate_all_setups_with_parts(
+                &AllSetupsSimRequest {
+                    project_dir: proj_dir,
+                    resolution: sim_res_enum,
+                    engine: sim_engine,
+                    backend_choice: sim_backend,
+                    verify_config,
+                    evaluate_surface_finish: args.surface_finish,
+                    ..AllSetupsSimRequest::new(&proj_doc, primary_cad, 1, &cache)
+                },
+                &part_cads,
+            )?;
             all_sims.into_iter().enumerate().collect()
         };
 
@@ -1451,9 +1486,14 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
     let loaded = load_project_or_chipz(&args.project)?;
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
-    let cad_doc = load_primary_cad_for_project(&proj_doc, proj_dir)?;
+    let part_cads = load_project_part_cads(&proj_doc, proj_dir)?;
+    let empty_cad = CadDocument::empty();
+    let primary_cad = proj_doc
+        .primary_part_model()
+        .and_then(|m| part_cads.get(&m.id))
+        .unwrap_or(&empty_cad);
 
-    let val_report = validate_project(&proj_doc, proj_dir, Some(&cad_doc));
+    let val_report = validate_project_with_parts(&proj_doc, proj_dir, Some(&part_cads));
     if !val_report.is_valid() {
         for d in &val_report.diagnostics {
             crate::cli_eprintln!("  [VALIDATION] {}: {}", d.scope, d.message);
@@ -1462,7 +1502,8 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
     }
 
     let mut cache = ToolpathCache::new(128);
-    let batch = generate_project_blocking_in_dir(&mut proj_doc, &cad_doc, proj_dir, &mut cache, 1);
+    let batch =
+        generate_project_blocking_with_parts(&mut proj_doc, &part_cads, proj_dir, &mut cache, 1);
     if !batch.errors.is_empty() {
         for (scope, msg) in &batch.errors {
             crate::cli_eprintln!("  [GEN ERROR] {scope}: {msg}");
@@ -1489,13 +1530,16 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
         .iter()
         .any(|s| s.carryover_from_setup_id.is_some())
     {
-        let all = simulate_all_setups(&AllSetupsSimRequest {
-            project_dir: proj_dir,
-            resolution: SimResolution::Standard,
-            engine: SimEngineKind::TriDexel,
-            backend_choice: SimComputeBackendChoice::Cpu,
-            ..AllSetupsSimRequest::new(&proj_doc, &cad_doc, 1, &cache)
-        })?;
+        let all = simulate_all_setups_with_parts(
+            &AllSetupsSimRequest {
+                project_dir: proj_dir,
+                resolution: SimResolution::Standard,
+                engine: SimEngineKind::TriDexel,
+                backend_choice: SimComputeBackendChoice::Cpu,
+                ..AllSetupsSimRequest::new(&proj_doc, primary_cad, 1, &cache)
+            },
+            &part_cads,
+        )?;
         Some(all.into_iter().map(Some).collect())
     } else {
         None
@@ -1551,9 +1595,9 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
                 } else {
                     SimComputeBackendChoice::Cpu
                 },
-                ..SetupSimRequest::new(&proj_doc, s_idx, &cad_doc, 1, &cache)
+                ..SetupSimRequest::new(&proj_doc, s_idx, primary_cad, 1, &cache)
             };
-            simulate_project_setup(&sim_req)?
+            simulate_project_setup_with_parts(&sim_req, &part_cads)?
         };
 
         for d in &sim.diagnostics {
@@ -1588,10 +1632,11 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
         } else {
             proj_stem.to_string()
         };
+        let composed_for_post = compose_setup_cad_document(&proj_doc, s_idx, &part_cads)?;
         let nc_files = post_process_project_setup(&SetupPostRequest {
             project: &proj_doc,
             setup_idx: s_idx,
-            cad_doc: &cad_doc,
+            cad_doc: &composed_for_post.doc,
             cad_revision: 1,
             cache: &cache,
             post_profile: &post_profile,

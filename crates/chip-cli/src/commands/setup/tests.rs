@@ -14,7 +14,7 @@ use super::{
     run_setup_set_model_pose, run_setup_set_stock,
 };
 use crate::commands::transform_model::{TransformModelArgs, run_transform_model};
-use crate::{commands::load_primary_cad_for_project, io::CliExitCode};
+use crate::{commands::load_setup_cad_doc, io::CliExitCode};
 
 fn make_two_setup_temp_project(tag: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!(
@@ -80,7 +80,7 @@ fn cli_setup_set_model_pose_and_transform_model_with_setup_work_independently() 
     assert!(loaded.models[0].transform.is_identity());
 
     // Inspect JSON emits `model_transform`
-    let cad_doc = load_primary_cad_for_project(&loaded, Some(&dir)).unwrap();
+    let cad_doc = load_setup_cad_doc(&loaded, 1, Some(&dir)).unwrap();
     let rs2 = loaded.setups[1]
         .resolve_with_sketches(&cad_doc, &loaded.sketches, loaded.display_units)
         .unwrap();
@@ -96,6 +96,7 @@ fn cli_setup_set_model_pose_and_transform_model_with_setup_work_independently() 
     // 2. `transform-model --setup setup_1` updates Setup 1 without mutating ModelEntry.transform
     let code2 = run_transform_model(TransformModelArgs {
         project: proj_path.clone(),
+        model: None,
         setup: Some("setup_1".to_string()),
         output: None,
         rot_x: Some(0.0),
@@ -127,6 +128,7 @@ fn cli_setup_set_model_pose_and_transform_model_with_setup_work_independently() 
     // 3. Combining non-rigid `--scale` with `--setup` returns a clear validation error
     let err = run_transform_model(TransformModelArgs {
         project: proj_path.clone(),
+        model: None,
         setup: Some("setup_1".to_string()),
         output: None,
         rot_x: None,

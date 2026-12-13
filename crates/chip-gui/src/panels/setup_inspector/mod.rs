@@ -2,21 +2,25 @@ mod fixture_plate_editor;
 mod fixtures_catalog_editors;
 mod fixtures_tab;
 mod heights_tab;
+pub(crate) mod part_placements_card;
 mod rotary_tab;
 mod stock_tab;
 mod wcs_tab;
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::path::Path;
+use std::sync::Arc;
 
 use chip_cad::{
-    BodyId, CadDocument, ModelTransform, euler_xyz_deg_to_rotation_matrix,
+    BodyId, CadDocument, ModelTransform, PartKey, euler_xyz_deg_to_rotation_matrix,
     rotation_matrix_to_xyz_euler_deg,
 };
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixtureBody, ResolvedFixtureSolid, ResolvedSetup, RotaryConfig, Setup,
-    SetupHeights, SetupModelTransform, StockConfig, StockTransform, WcsConfig, WorkOffsetSlot,
+    SetupHeights, SetupModelTransform, SetupPartPlacement, StockConfig, StockTransform, WcsConfig,
+    WorkOffsetSlot,
 };
 use chip_machines::MachineDefinition;
 use chip_math::{DVec3, EvalContext};
@@ -45,7 +49,16 @@ use self::{
 pub struct SetupInspectorResult {
     pub align_camera_requested: bool,
     pub model_transform_changed: bool,
+    pub part_placements_changed: bool,
     pub fit_camera_requested: bool,
+}
+
+/// Optional multi-part / multi-body state passed to [`show_setup_inspector`] for per-part
+/// inclusion, independent placement, Quick Arrange, and 3D transform gizmo controls.
+pub struct SetupMultiPartCtx<'a> {
+    pub part_cads: &'a BTreeMap<String, Arc<CadDocument>>,
+    pub selected_setup_part: &'a mut Option<PartKey>,
+    pub part_gizmo: &'a mut crate::viewport::gizmos::PartTransformGizmoState,
 }
 
 /// Live rapid-avoidance and collision summary shown inside the `[Fixtures]` Setup tab (`M61`).
@@ -81,6 +94,7 @@ pub struct SetupInspectorCtx<'a> {
     pub open_flip_jig_wizard: &'a mut bool,
     pub open_fixture_plate_wizard: &'a mut bool,
     pub open_soft_jaw_wizard: &'a mut bool,
+    pub multi_part: Option<SetupMultiPartCtx<'a>>,
 }
 
 /// Lightweight pre-edit snapshot of only the Setup's header & WCS/Stock/Fixtures/Post/Heights
@@ -89,6 +103,7 @@ struct SetupParamsSnapshot {
     name: String,
     target_bodies: Vec<BodyId>,
     model_transform: SetupModelTransform,
+    part_placements: Vec<SetupPartPlacement>,
     wcs_slot: WorkOffsetSlot,
     post_profile: String,
     wcs: WcsConfig,
@@ -108,6 +123,7 @@ impl SetupParamsSnapshot {
             name: setup.name.clone(),
             target_bodies: setup.target_bodies.clone(),
             model_transform: setup.model_transform,
+            part_placements: setup.part_placements.clone(),
             wcs_slot: setup.wcs_slot,
             post_profile: setup.post_profile.clone(),
             wcs: setup.wcs.clone(),
@@ -126,6 +142,7 @@ impl SetupParamsSnapshot {
         setup.name = self.name;
         setup.target_bodies = self.target_bodies;
         setup.model_transform = self.model_transform;
+        setup.part_placements = self.part_placements;
         setup.wcs_slot = self.wcs_slot;
         setup.post_profile = self.post_profile;
         setup.wcs = self.wcs;
@@ -166,6 +183,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
         open_flip_jig_wizard,
         open_fixture_plate_wizard,
         open_soft_jaw_wizard,
+        mut multi_part,
     } = ctx;
 
     let mut result = SetupInspectorResult::default();
@@ -351,6 +369,16 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                 }
             }
 
+            let part_models: Vec<ModelEntry> = if *tab == SetupTab::Wcs {
+                project
+                    .models
+                    .iter()
+                    .filter(|m| m.role == chip_project::ModelRole::Part)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let fixture_models: Vec<ModelEntry> = if *tab == SetupTab::Fixtures {
                 project.fixture_models().cloned().collect()
             } else {
@@ -380,6 +408,8 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                         setup_idx,
                         project_dir,
                         cad_doc,
+                        part_models: &part_models,
+                        multi_part: multi_part.as_mut(),
                         eval_ctx: &eval_ctx,
                         display_unit,
                         resolved,
@@ -510,6 +540,11 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
         let pose_or_stock_changed = project.setups[setup_idx].model_transform
             != pre_setup.model_transform
             || project.setups[setup_idx].stock_transform != pre_setup.stock_transform;
+        let placements_changed =
+            project.setups[setup_idx].part_placements != pre_setup.part_placements;
+        if placements_changed {
+            result.part_placements_changed = true;
+        }
         let mut pre_doc = project.clone();
         pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
         history.record_before_edit(action, None, &pre_doc);

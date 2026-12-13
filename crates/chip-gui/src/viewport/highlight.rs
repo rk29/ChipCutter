@@ -9,7 +9,9 @@ use chip_cam::{
     ProbedPinDatumSummary, ReachAnalysisResult, ResolvedRotaryConfig, ResolvedStockGeometry,
     TabMarker3D, TriMesh3D,
 };
-use chip_math::{ArcPolyline2D, DMat4, DVec2, DVec3, DisplayUnit, MM_PER_INCH, Ray3, RigidFrame3};
+use chip_math::{
+    Aabb3, ArcPolyline2D, DMat4, DVec2, DVec3, DisplayUnit, MM_PER_INCH, Ray3, RigidFrame3,
+};
 #[cfg(feature = "gpu-compute")]
 use chip_sim::SimStockColorMode;
 use chip_sim::SimStockMesh;
@@ -17,7 +19,7 @@ use chip_sketch::{SketchLayer, SketchPickHit};
 
 #[cfg(feature = "gpu-compute")]
 use super::sim_gpu_render::GpuStockRenderHandle;
-use super::tool_mesh::SimToolMesh;
+use super::{gizmos::PartTransformGizmoVisual, tool_mesh::SimToolMesh};
 use crate::{camera::CadCamera, theme::AppTheme};
 
 /// Pass #6 simulation machined-stock render source consumed by [`crate::viewport::ViewportRenderer`].
@@ -239,6 +241,10 @@ pub struct HighlightState {
     pub show_reach_heatmap: bool,
     /// Cached background-computed Minimum-Radius & Reach analysis result for rendering.
     pub reach_analysis: Option<Arc<ReachAnalysisResult>>,
+    /// Active 3D part translate/rotate gizmo rendered at the selected part's posed centroid.
+    pub part_transform_gizmo: Option<PartTransformGizmoVisual>,
+    /// Live zero-clone bounding-box wireframe preview `(local_aabb, posed_world_mat4)` while dragging a part gizmo.
+    pub part_gizmo_preview_box: Option<(Aabb3, DMat4)>,
 }
 
 impl Default for HighlightState {
@@ -282,6 +288,8 @@ impl Default for HighlightState {
             measure_state: None,
             show_reach_heatmap: false,
             reach_analysis: None,
+            part_transform_gizmo: None,
+            part_gizmo_preview_box: None,
         }
     }
 }
@@ -320,6 +328,8 @@ impl HighlightState {
         self.sim_rotary_deg = 0.0;
         self.measure_state = None;
         self.reach_analysis = None;
+        self.part_transform_gizmo = None;
+        self.part_gizmo_preview_box = None;
     }
 
     /// Returns `true` when simulation visualization is active in the viewport (either via explicit

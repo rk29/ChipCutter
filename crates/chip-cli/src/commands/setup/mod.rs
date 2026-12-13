@@ -12,15 +12,17 @@ mod tests;
 
 pub use args::{
     SetupAddArgs, SetupCommands, SetupDuplicateArgs, SetupInspectArgs, SetupListArgs,
-    SetupRemoveArgs, SetupReorderArgs, SetupSetModelPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs,
-    SetupSetStockArgs, SetupSetTargetBodiesArgs, SetupSetWcsArgs,
+    SetupListPartsArgs, SetupRemoveArgs, SetupReorderArgs, SetupSetModelPoseArgs,
+    SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs, SetupSetStockArgs,
+    SetupSetTargetBodiesArgs, SetupSetWcsArgs,
 };
 pub use crud::{
     run_setup_add, run_setup_duplicate, run_setup_list, run_setup_remove, run_setup_reorder,
 };
-pub use inspect::run_setup_inspect;
+pub use inspect::{run_setup_inspect, run_setup_list_parts};
 pub use pose_rotary::{
-    run_setup_set_model_pose, run_setup_set_post, run_setup_set_rotary, run_setup_set_target_bodies,
+    run_setup_set_model_pose, run_setup_set_part_pose, run_setup_set_post, run_setup_set_rotary,
+    run_setup_set_target_bodies,
 };
 pub use stock_wcs::{run_setup_set_stock, run_setup_set_wcs};
 
@@ -72,6 +74,7 @@ pub fn dispatch_setup(cmd: SetupCommands) -> Result<CliExitCode, Box<dyn std::er
     match cmd {
         SetupCommands::List(args) => run_setup_list(*args),
         SetupCommands::Inspect(args) => run_setup_inspect(*args),
+        SetupCommands::ListParts(args) => run_setup_list_parts(*args),
         SetupCommands::Add(args) => run_setup_add(*args),
         SetupCommands::Duplicate(args) => run_setup_duplicate(*args),
         SetupCommands::Remove(args) => run_setup_remove(*args),
@@ -79,6 +82,7 @@ pub fn dispatch_setup(cmd: SetupCommands) -> Result<CliExitCode, Box<dyn std::er
         SetupCommands::SetStock(args) => run_setup_set_stock(*args),
         SetupCommands::SetWcs(args) => run_setup_set_wcs(*args),
         SetupCommands::SetModelPose(args) => run_setup_set_model_pose(*args),
+        SetupCommands::SetPartPose(args) => run_setup_set_part_pose(*args),
         SetupCommands::SetRotary(args) => run_setup_set_rotary(*args),
         SetupCommands::SetPost(args) => run_setup_set_post(*args),
         SetupCommands::SetTargetBodies(args) => run_setup_set_target_bodies(*args),

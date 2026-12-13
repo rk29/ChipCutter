@@ -95,6 +95,37 @@ pub fn validate_project_with_machine(
     loaded_cad: Option<&CadDocument>,
     machine_override: Option<&MachineDefinition>,
 ) -> ProjectValidationReport {
+    validate_project_inner(project, project_dir, loaded_cad, None, machine_override)
+}
+
+/// Multi-part variant of [`validate_project`] composing each Setup's `CadDocument` from
+/// `part_cads` via [`crate::compose_setup_cad_document`].
+pub fn validate_project_with_parts(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
+) -> ProjectValidationReport {
+    validate_project_inner(project, project_dir, None, part_cads, None)
+}
+
+/// Multi-part variant of [`validate_project_with_machine`] composing each Setup's `CadDocument`
+/// from `part_cads` via [`crate::compose_setup_cad_document`].
+pub fn validate_project_with_machine_and_parts(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
+    machine_override: Option<&MachineDefinition>,
+) -> ProjectValidationReport {
+    validate_project_inner(project, project_dir, None, part_cads, machine_override)
+}
+
+fn validate_project_inner(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+    loaded_cad: Option<&CadDocument>,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
+    machine_override: Option<&MachineDefinition>,
+) -> ProjectValidationReport {
     let mut report = ProjectValidationReport::default();
 
     let resolved_machine: Cow<'_, MachineDefinition> = if let Some(m) = machine_override {
@@ -434,9 +465,23 @@ pub fn validate_project_with_machine(
         std::collections::BTreeMap::new()
     };
 
-    if let Some(cad_doc) = effective_cad {
-        for setup in &project.setups {
+    if effective_cad.is_some() || part_cads.is_some() {
+        for (s_idx, setup) in project.setups.iter().enumerate() {
             let setup_scope = format!("Setup '{}'", setup.name);
+            let setup_cad: Cow<'_, CadDocument> = if let Some(parts) = part_cads {
+                match crate::bundle::compose_setup_cad_document(project, s_idx, parts) {
+                    Ok(composed) => Cow::Owned(composed.doc),
+                    Err(err) => {
+                        report.push_error(setup_scope, err);
+                        continue;
+                    }
+                }
+            } else if let Some(cad_doc) = effective_cad {
+                Cow::Borrowed(cad_doc)
+            } else {
+                Cow::Borrowed(&empty_cad)
+            };
+            let cad_doc = setup_cad.as_ref();
             let resolved_setup = match setup.resolve_with_sketches(
                 cad_doc,
                 &project.sketches,

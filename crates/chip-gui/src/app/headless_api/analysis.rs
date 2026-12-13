@@ -13,6 +13,7 @@ use chip_math::RigidFrame3;
 use chip_project::{
     ProjectMachinabilityReport, ProjectValidationReport, analyze_project_machinability,
     mark_ops_dirty_with_rest, validate_project_with_machine,
+    validate_project_with_machine_and_parts,
 };
 use chip_tools::Tool;
 
@@ -113,8 +114,18 @@ impl ChipCutterApp {
         machine_override: Option<&MachineDefinition>,
     ) -> ProjectValidationReport {
         let dir = project_dir.or_else(|| self.active_project_dir());
-        let cad_doc = self.assets.model.as_ref().map(|m| m.doc.as_ref());
-        validate_project_with_machine(&self.project, dir, cad_doc, machine_override)
+        if !self.assets.part_cads.is_empty() {
+            let parts = self.assets.part_cad_docs(&self.project);
+            validate_project_with_machine_and_parts(
+                &self.project,
+                dir,
+                Some(&parts),
+                machine_override,
+            )
+        } else {
+            let cad_doc = self.assets.model.as_ref().map(|m| m.doc.as_ref());
+            validate_project_with_machine(&self.project, dir, cad_doc, machine_override)
+        }
     }
 
     /// Runs physics-backed Machinability Advisor analysis across the active project.

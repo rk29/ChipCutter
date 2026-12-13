@@ -50,6 +50,9 @@ pub struct SetupsState {
 
     // Expanded Workholding Fixtures
     pub expanded_workholding: ExpandedWorkholdingState,
+
+    // Multi-Model Shared Stock, Inclusion, Gouge Attribution, & Carryover (`p42-m3`)
+    pub multi_model: super::multi_model::MultiModelSetupState,
 }
 
 /// Scenario state for `behavior/setups/expanded_workholding_fixtures.feature`.

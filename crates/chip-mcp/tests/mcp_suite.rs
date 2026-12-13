@@ -228,13 +228,13 @@ fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
     );
     assert_eq!(ping, json!({}));
 
-    // Tools catalog: 48 unique valid schemas
+    // Tools catalog: 49 unique valid schemas
     let tools_res = rpc_ok(
         &mut server,
         json!({"jsonrpc": "2.0", "id": 13, "method": "tools/list"}),
     );
     let tools = tools_res["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 48, "expected all 48 core CAM tools");
+    assert_eq!(tools.len(), 49, "expected all 49 core CAM tools");
     let mut seen_names = BTreeSet::new();
     for t in tools {
         let name = t["name"].as_str().expect("tool name");
@@ -1344,4 +1344,86 @@ M30
     assert!(stl_out_path.exists());
     assert!(report_out_path.exists());
     assert!(exp_res["exported_stock_stl_triangles"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn mcp_multimodel_project_models_cad_inspect_and_setup_set_part_pose() {
+    let dir = ScopedTempDir::new("multimodel_mcp");
+    let step_a = chip_fixtures::sample_multi_feature_bracket_step(false).unwrap();
+    let (step_b, _) = chip_fixtures::sample_revised_part_pair_step().unwrap();
+    let step_a_path = dir.0.join("part_a.step");
+    let step_b_path = dir.0.join("part_b.step");
+    std::fs::write(&step_a_path, step_a.as_bytes()).unwrap();
+    std::fs::write(&step_b_path, step_b.as_bytes()).unwrap();
+
+    // 1. Read-only server rejects setup_set_part_pose cleanly via write gate
+    let mut ro = new_server(false, Some(dir.0.clone()));
+    let (err, denied) = call_tool_json(
+        &mut ro,
+        "setup_set_part_pose",
+        json!({ "part": "model_1", "translate_mm": [10.0, 0.0, 0.0] }),
+    );
+    assert!(
+        err,
+        "expected write gate denial for setup_set_part_pose: {denied}"
+    );
+
+    // 2. Write-enabled session adds two part models, inspects each by model_id, and positions them
+    let mut rw = new_server(true, Some(dir.0.clone()));
+    let (err, add_a) = call_tool_json(
+        &mut rw,
+        "project_models",
+        json!({ "action": "add", "model_id": "part_a", "path": step_a_path.display().to_string() }),
+    );
+    assert!(!err, "add part_a failed: {add_a}");
+    let (err, add_b) = call_tool_json(
+        &mut rw,
+        "project_models",
+        json!({ "action": "add", "model_id": "part_b", "path": step_b_path.display().to_string() }),
+    );
+    assert!(!err, "add part_b failed: {add_b}");
+
+    let (err, list_res) = call_tool_json(&mut rw, "project_models", json!({ "action": "list" }));
+    assert!(!err, "list models failed: {list_res}");
+    assert_eq!(list_res["models"].as_array().unwrap().len(), 2);
+
+    let (err, insp_b) = call_tool_json(&mut rw, "cad_inspect", json!({ "model_id": "part_b" }));
+    assert!(!err, "cad_inspect part_b failed: {insp_b}");
+    assert!(!insp_b["bodies"].as_array().unwrap().is_empty());
+
+    // Position part_b at X=+140 mm and verify shared stock expands across both parts
+    let (err, pose_res) = call_tool_json(
+        &mut rw,
+        "setup_set_part_pose",
+        json!({
+            "part": "part_b",
+            "translate_mm": [140.0, 0.0, 0.0],
+            "included": true
+        }),
+    );
+    assert!(!err, "setup_set_part_pose failed: {pose_res}");
+    assert_eq!(pose_res["part_placements_count"], json!(2));
+
+    let (err, setup_both) = call_tool_json(&mut rw, "setup_inspect", json!({}));
+    assert!(!err, "setup_inspect failed: {setup_both}");
+    let stock_w_both = setup_both["resolved"]["stock_size_mm"][0].as_f64().unwrap();
+    assert!(
+        stock_w_both > 180.0,
+        "expected wide shared stock, got {stock_w_both}"
+    );
+
+    // Exclude part_b and confirm stock shrinks back to part_a alone
+    let (err, excl_res) = call_tool_json(
+        &mut rw,
+        "setup_set_part_pose",
+        json!({ "part": "part_b", "included": false }),
+    );
+    assert!(!err, "exclude part_b failed: {excl_res}");
+    let (err, setup_one) = call_tool_json(&mut rw, "setup_inspect", json!({}));
+    assert!(!err, "setup_inspect after exclude failed: {setup_one}");
+    let stock_w_one = setup_one["resolved"]["stock_size_mm"][0].as_f64().unwrap();
+    assert!(
+        stock_w_one + 50.0 < stock_w_both,
+        "excluding part_b must shrink shared stock: {stock_w_one} vs {stock_w_both}"
+    );
 }

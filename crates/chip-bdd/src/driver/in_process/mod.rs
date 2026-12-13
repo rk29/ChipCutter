@@ -705,4 +705,85 @@ impl BddDriver for InProcessDriver {
     ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
         self.apply_authorized_mcp_edit_and_undo_impl(bearer_token, authorized_op_name)
     }
+
+    fn set_setup_part_pose(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        part_key: &chip_cad::PartKey,
+        included: Option<bool>,
+        transform: Option<chip_cam::SetupModelTransform>,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        let part_cads = crate::driver::load_part_cads_from_files(project, model_files)?;
+        project.seed_setup_part_placements(
+            setup_idx,
+            &part_cads,
+            part_key.body_index.map(|_| part_key.model_id.as_str()),
+        );
+        let existing = project
+            .setups
+            .get(setup_idx)
+            .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?
+            .part_placements
+            .iter()
+            .find(|p| p.matches_key(&part_key.model_id, part_key.body_index))
+            .cloned()
+            .unwrap_or_else(|| match part_key.body_index {
+                Some(bi) => chip_cam::SetupPartPlacement::for_body(
+                    part_key.model_id.clone(),
+                    bi,
+                    part_cads
+                        .get(&part_key.model_id)
+                        .and_then(|d| d.body_display_name(chip_cad::BodyId(bi)))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                ),
+                None => chip_cam::SetupPartPlacement::new(part_key.model_id.clone()),
+            });
+        let updated = chip_cam::SetupPartPlacement {
+            model_id: part_key.model_id.clone(),
+            body_index: part_key.body_index,
+            body_name_hint: existing.body_name_hint,
+            included: included.unwrap_or(existing.included),
+            transform: transform.unwrap_or(existing.transform),
+        };
+        updated
+            .validate()
+            .map_err(|e| StepError::Execution(format!("invalid part placement: {e}")))?;
+        project.apply_setup_part_placement(setup_idx, updated);
+        Ok(())
+    }
+
+    fn reload_project_model(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_id: &str,
+        v2_file_name: &str,
+        v2_bytes: &[u8],
+        _model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<DriverReloadOutcome, StepError> {
+        let model_idx = project
+            .models
+            .iter()
+            .position(|m| m.id == model_id)
+            .ok_or_else(|| StepError::MissingState(format!("model '{model_id}'")))?;
+        let unit_override = project.models[model_idx].unit_override;
+        let doc = chip_cad::load_model_bytes_cad_doc(v2_file_name, v2_bytes, unit_override)
+            .map_err(|e| StepError::Execution(format!("parse v2 model '{v2_file_name}': {e}")))?;
+        let topo = chip_cad::TopologyGraph::build(&doc);
+        let sha = chip_project::compute_sha256_hex(v2_bytes);
+        let report = chip_project::rebind_project_to_reloaded_cad(
+            project,
+            model_idx,
+            &doc,
+            &topo,
+            &sha,
+            Some(v2_file_name.to_string()),
+        );
+        Ok(DriverReloadOutcome {
+            cad_doc: doc,
+            report,
+        })
+    }
 }

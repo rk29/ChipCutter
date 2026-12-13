@@ -42,8 +42,23 @@ impl CliDriver {
                 out.stdout
             )));
         }
-        load_model_entry_cad_doc(&step_path, None)
-            .map_err(|e| StepError::Execution(format!("reload inspected STEP: {e}")))
+        let doc = load_model_entry_cad_doc(&step_path, None)
+            .map_err(|e| StepError::Execution(format!("reload inspected STEP: {e}")))?;
+        // Verify JSON inspection exposes every solid body for multi-body / assembly STEP files.
+        let json_out = run_cli_ok(&["inspect", &step_arg, "--json"], "inspect --json")?;
+        let val: serde_json::Value = serde_json::from_str(&json_out.stdout)
+            .map_err(|e| StepError::Assertion(format!("parse `inspect --json`: {e}")))?;
+        let json_bodies = val["bodies"].as_array().ok_or_else(|| {
+            StepError::Assertion("`inspect --json` missing `bodies` array".into())
+        })?;
+        if json_bodies.len() != doc.bodies.len() {
+            return Err(StepError::Assertion(format!(
+                "`inspect --json` reported {} bodies, expected {}",
+                json_bodies.len(),
+                doc.bodies.len()
+            )));
+        }
+        Ok(doc)
     }
 
     pub(super) fn attempt_import_step_file_impl(

@@ -3,6 +3,7 @@
 
 mod import;
 mod mesh_and_transforms;
+pub mod multi_body_step;
 mod state;
 mod units_measure;
 
@@ -22,5 +23,6 @@ pub use state::CadState;
 pub fn register(reg: &mut StepRegistry) {
     import::register(reg);
     mesh_and_transforms::register(reg);
+    multi_body_step::register(reg);
     units_measure::register(reg);
 }

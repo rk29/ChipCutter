@@ -109,8 +109,12 @@ impl ChipCutterApp {
         let mut reset_isometric_camera = true;
         let mut auto_generate_and_sim = false;
 
+        let mut target_model_id: Option<String> = None;
+        let mut clear_other_parts = false;
+
         match purpose {
             LoadPurpose::SeedBlankSample(sample_id) => {
+                clear_other_parts = true;
                 self.prepare_for_project_replacement(None, None);
                 self.session.project_file_path = None;
                 let mut proj = ProjectDocument::new("Untitled Job");
@@ -139,6 +143,7 @@ impl ChipCutterApp {
                 self.sync_active_machine_tools();
             }
             LoadPurpose::SeedSample(sample_id) => {
+                clear_other_parts = true;
                 let spec = sample_id.spec();
                 self.prepare_for_project_replacement(None, None);
                 self.session.project_file_path = None;
@@ -248,6 +253,7 @@ impl ChipCutterApp {
                 auto_generate_and_sim = spec.auto_generate_and_sim;
             }
             LoadPurpose::FreshImport { update_model_entry } => {
+                clear_other_parts = update_model_entry;
                 self.sim_panel.reset_for_new_project();
                 self.gcode_panel.invalidate_preview();
                 self.overlay_prefs.auto_sim_after_gen = false;
@@ -290,6 +296,45 @@ impl ChipCutterApp {
                     );
                 }
             }
+            LoadPurpose::AddPartModel => {
+                self.history
+                    .record_before_edit("Add Part Model to Project", None, &self.project);
+                let mut n = self.project.models.len() + 1;
+                let new_id = loop {
+                    let cand = format!("model_{n}");
+                    if self.project.model_by_id(&cand).is_none() {
+                        break cand;
+                    }
+                    n += 1;
+                };
+                let stored_path = if let Some(model_path) = &source_path {
+                    portable_model_path(self.session.project_file_path.as_deref(), model_path)
+                } else {
+                    doc.source_name.clone()
+                };
+                let init_xf = initial_transform.unwrap_or(chip_cad::ModelTransform::IDENTITY);
+                self.project.models.push(ModelEntry {
+                    id: new_id.clone(),
+                    path: stored_path,
+                    sha256: sha256_hex.clone(),
+                    role: chip_project::ModelRole::Part,
+                    unit_override,
+                    transform: init_xf,
+                });
+                for setup in &mut self.project.setups {
+                    if !setup.part_placements.is_empty() {
+                        setup
+                            .part_placements
+                            .push(chip_cam::SetupPartPlacement::new(new_id.clone()));
+                    }
+                    for op in &mut setup.operations {
+                        op.mark_dirty();
+                    }
+                }
+                target_model_id = Some(new_id);
+                fit_camera = true;
+                reset_isometric_camera = was_model_empty;
+            }
             LoadPurpose::ReloadMeshUnits => {
                 self.sim_panel.reset_for_new_project();
                 self.gcode_panel.invalidate_preview();
@@ -298,7 +343,10 @@ impl ChipCutterApp {
                 fit_camera = true;
                 reset_isometric_camera = false;
             }
-            LoadPurpose::ReloadRebind { update_path } => {
+            LoadPurpose::ReloadRebind {
+                update_path,
+                model_id,
+            } => {
                 if let Some(seeded) = pre_seeded_project {
                     self.prepare_for_project_replacement(None, None);
                     self.session.project_file_path = None;
@@ -307,12 +355,21 @@ impl ChipCutterApp {
                 }
                 fit_camera = was_model_empty;
                 reset_isometric_camera = was_model_empty;
+                let target_idx = model_id
+                    .as_deref()
+                    .and_then(|id| self.project.models.iter().position(|m| m.id == id))
+                    .or_else(|| self.project.primary_part_model_index())
+                    .unwrap_or(0);
+                target_model_id =
+                    model_id.or_else(|| self.project.models.get(target_idx).map(|m| m.id.clone()));
                 let preserved_xf = self
                     .project
-                    .primary_part_model()
+                    .models
+                    .get(target_idx)
                     .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
                 if preserved_xf.is_identity() {
-                    self.apply_associative_reload_rebind(
+                    self.apply_associative_reload_rebind_for_idx(
+                        target_idx,
                         &doc,
                         &topo,
                         &sha256_hex,
@@ -322,7 +379,8 @@ impl ChipCutterApp {
                 } else {
                     let transformed_for_rebind = doc.transformed(&preserved_xf);
                     let transformed_topo = TopologyGraph::build(&transformed_for_rebind);
-                    self.apply_associative_reload_rebind(
+                    self.apply_associative_reload_rebind_for_idx(
+                        target_idx,
                         &transformed_for_rebind,
                         &transformed_topo,
                         &sha256_hex,
@@ -333,26 +391,34 @@ impl ChipCutterApp {
             }
         }
 
+        let resolved_model_id = target_model_id.unwrap_or_else(|| {
+            self.project
+                .primary_part_model()
+                .map_or_else(|| "model_1".to_string(), |m| m.id.clone())
+        });
         let raw_doc = Arc::new(doc);
         let applied_transform = self
             .project
-            .primary_part_model()
+            .model_by_id(&resolved_model_id)
             .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
         let (final_doc, final_picker, final_topo) = if applied_transform.is_identity() {
-            (Arc::clone(&raw_doc), picker, topo)
+            (Arc::clone(&raw_doc), Arc::new(picker), Arc::new(topo))
         } else {
             let td = Arc::new(raw_doc.transformed(&applied_transform));
-            let tp = CadPicker::build(&td);
-            let tt = TopologyGraph::build(&td);
+            let tp = Arc::new(CadPicker::build(&td));
+            let tt = Arc::new(TopologyGraph::build(&td));
             (td, tp, tt)
         };
 
         self.highlight.hovered = None;
         self.highlight.selected = None;
 
+        if clear_other_parts {
+            self.assets.clear_parts();
+        }
         let rev = self.assets.next_revision;
         self.assets.next_revision += 1;
-        self.assets.model = Some(LoadedModelState {
+        let loaded_state = LoadedModelState {
             raw_doc,
             applied_transform,
             applied_unit_override: unit_override,
@@ -362,7 +428,70 @@ impl ChipCutterApp {
             raw_step_bytes,
             source_path,
             revision: rev,
-        });
+        };
+        self.assets
+            .insert_part(resolved_model_id.clone(), loaded_state);
+
+        // Load any sibling `ModelRole::Part` entries from disk/builtin URIs if opening a multi-model project.
+        let proj_dir = self
+            .session
+            .project_file_path
+            .as_deref()
+            .and_then(Path::parent)
+            .or(self.session.bundle_extract_dir.as_deref())
+            .map(Path::to_path_buf);
+        let sibling_entries: Vec<ModelEntry> = self
+            .project
+            .models
+            .iter()
+            .filter(|m| m.role.is_part() && !self.assets.part_cads.contains_key(&m.id))
+            .cloned()
+            .collect();
+        for sib in sibling_entries {
+            if let Ok(raw_sib_doc) =
+                chip_project::load_raw_model_entry_cad_doc_from_project(proj_dir.as_deref(), &sib)
+            {
+                let sib_raw_arc = Arc::new(raw_sib_doc);
+                let sib_doc = if sib.transform.is_identity() {
+                    Arc::clone(&sib_raw_arc)
+                } else {
+                    Arc::new(sib_raw_arc.transformed(&sib.transform))
+                };
+                let sib_picker = Arc::new(CadPicker::build(&sib_doc));
+                let sib_topo = Arc::new(TopologyGraph::build(&sib_doc));
+                let sib_rev = self.assets.next_revision;
+                self.assets.next_revision += 1;
+                let sib_path = if chip_project::is_builtin_asset_uri(&sib.path) {
+                    None
+                } else {
+                    Some(chip_project::resolve_model_path(
+                        proj_dir.as_deref(),
+                        &sib.path,
+                    ))
+                };
+                let sib_bytes = sib_path
+                    .as_deref()
+                    .and_then(|p| std::fs::read(p).ok())
+                    .unwrap_or_default();
+                self.assets.insert_part(
+                    sib.id.clone(),
+                    LoadedModelState {
+                        raw_doc: sib_raw_arc,
+                        applied_transform: sib.transform,
+                        applied_unit_override: sib.unit_override,
+                        doc: sib_doc,
+                        picker: sib_picker,
+                        topo: sib_topo,
+                        raw_step_bytes: sib_bytes,
+                        source_path: sib_path,
+                        revision: sib_rev,
+                    },
+                );
+            }
+        }
+
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
         self.workers.cached_frame_geo = None;
         self.refresh_dependent_expressions();
 
@@ -378,8 +507,9 @@ impl ChipCutterApp {
         }
     }
 
-    fn apply_associative_reload_rebind(
+    fn apply_associative_reload_rebind_for_idx(
         &mut self,
+        part_idx: usize,
         doc: &CadDocument,
         topo: &TopologyGraph,
         sha256_hex: &str,
@@ -393,7 +523,6 @@ impl ChipCutterApp {
         } else {
             None
         };
-        let part_idx = self.project.primary_part_model_index().unwrap_or(0);
         let report = rebind_project_to_reloaded_cad(
             &mut self.project,
             part_idx,

@@ -25,7 +25,7 @@ use crate::io::CliExitCode;
 
 use super::{
     author_util::{find_setup_index, print_json, save_project_to_dest},
-    load_primary_cad_for_project,
+    load_setup_cad_doc,
     workholding::{next_fixture_id, parse_z_ref, validate_and_save_fixture},
 };
 
@@ -888,7 +888,7 @@ pub fn run_workholding_plate_flip_wizard(
     cfg.setup2_id = Some(next_unique_setup_id_with_base(&proj, "setup_2_plate_flip"));
     cfg.setup2_wcs_slot = next_work_offset_slot(&proj);
 
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, s_idx, args.project.parent())?;
     let plan = build_fixture_plate_workflow(
         &cad_doc,
         &proj.setups[s_idx],

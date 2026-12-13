@@ -157,6 +157,21 @@ impl ChipCutterApp {
             if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::F)) {
                 self.fit_scene_to_viewport();
             }
+            if self.workspace_mode == crate::app::WorkspaceMode::CamProject
+                && self.selection.selected_setup_part.is_some()
+            {
+                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::G)) {
+                    self.selection.part_gizmo.enabled = true;
+                    self.selection.part_gizmo.mode =
+                        crate::viewport::gizmos::PartGizmoMode::Translate;
+                    self.sync_viewport_scene_state();
+                }
+                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::R)) {
+                    self.selection.part_gizmo.enabled = true;
+                    self.selection.part_gizmo.mode = crate::viewport::gizmos::PartGizmoMode::Rotate;
+                    self.sync_viewport_scene_state();
+                }
+            }
             let typed_question = ctx.input(|i| {
                 i.events
                     .iter()

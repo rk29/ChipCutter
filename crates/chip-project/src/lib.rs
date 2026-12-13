@@ -85,7 +85,8 @@ pub use toml_io::ProjectIoError;
 pub use validation::{
     DiagnosticSeverity, ProjectMachinabilityReport, ProjectValidationReport, ValidationDiagnostic,
     analyze_project_machinability, evaluate_operation_machinability, evaluate_setup_machinability,
-    validate_project, validate_project_with_machine, validate_setup_machine_limits,
+    validate_project, validate_project_with_machine, validate_project_with_machine_and_parts,
+    validate_project_with_parts, validate_setup_machine_limits,
 };
 pub use wizards::{
     FixturePlateApplyReport, FixturePlateWorkflowConfig, FixturePlateWorkflowPlan, FlipAxis,

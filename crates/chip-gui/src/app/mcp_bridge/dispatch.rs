@@ -1,6 +1,6 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
-use chip_cad::{CadDocument, CadPicker, TopologyGraph};
+use chip_cad::{CadPicker, TopologyGraph};
 use chip_mcp::{
     CallToolResult, LoadedCadAssets, McpError, McpSessionContext, McpSessionExecutor,
     ResourceContent, tool_requires_write,
@@ -104,6 +104,16 @@ impl ChipCutterApp {
             }
             "gui_open_gcode_backplot" => {
                 self.dispatch_gui_open_gcode_backplot(ctx, &args, reply_tx);
+                return;
+            }
+            "gui_select_model" => {
+                let res = self.exec_gui_select_model(ctx, &args);
+                let _ = reply_tx.send(GuiMcpResponse::Tool(res));
+                return;
+            }
+            "gui_focus_setup_part" => {
+                let res = self.exec_gui_focus_setup_part(ctx, &args);
+                let _ = reply_tx.send(GuiMcpResponse::Tool(res));
                 return;
             }
             // 2. Non-blocking heavy pipeline tools (`generate` & `simulate`)
@@ -311,56 +321,73 @@ impl ChipCutterApp {
     }
 
     pub(super) fn snapshot_mcp_cad_assets(&self) -> LoadedCadAssets {
-        let (primary_cad, cad_revision) = if let Some(m) = &self.assets.model {
-            ((*m.doc).clone(), m.revision)
-        } else {
-            (CadDocument::empty(), 0)
-        };
-        let fixture_cads: BTreeMap<String, CadDocument> = self
+        let mut out = LoadedCadAssets::default();
+        if !self.assets.part_cads.is_empty() {
+            for (id, loaded) in &self.assets.part_cads {
+                out.part_cads.insert(id.clone(), (*loaded.doc).clone());
+            }
+            out.primary_model_id = self.project.primary_part_model().map(|m| m.id.clone());
+            out.cad_revision = self
+                .assets
+                .model
+                .as_ref()
+                .map_or(self.assets.next_revision, |m| m.revision);
+        } else if let Some(m) = &self.assets.model {
+            let pid = self
+                .project
+                .primary_part_model()
+                .map_or_else(|| "model_1".to_string(), |e| e.id.clone());
+            out.primary_model_id = Some(pid.clone());
+            out.part_cads.insert(pid, (*m.doc).clone());
+            out.cad_revision = m.revision;
+        }
+        out.fixture_cads = self
             .assets
             .fixture_models
             .iter()
             .map(|(k, v)| (k.clone(), (**v).clone()))
             .collect();
-        LoadedCadAssets {
-            primary_cad,
-            cad_revision,
-            fixture_cads,
-        }
+        out
     }
 
     fn install_mcp_cad_assets(&mut self, assets: LoadedCadAssets, clear_if_empty: bool) {
-        let has_geom = !assets.primary_cad.bodies.is_empty()
-            || !assets.primary_cad.meshes.is_empty()
-            || !assets.primary_cad.faces.is_empty();
-        if has_geom {
-            let doc_arc = Arc::new(assets.primary_cad);
-            let picker = CadPicker::build(&doc_arc);
-            let topo = TopologyGraph::build(&doc_arc);
-            let rev = self.assets.next_revision;
-            self.assets.next_revision = self.assets.next_revision.saturating_add(1);
-            let applied_transform = self
-                .project
-                .primary_part_model()
-                .map(|m| m.transform)
-                .unwrap_or(chip_cad::ModelTransform::IDENTITY);
-            let applied_unit_override = self
-                .project
-                .primary_part_model()
-                .and_then(|m| m.unit_override);
-            self.assets.model = Some(LoadedModelState {
-                raw_doc: Arc::clone(&doc_arc),
-                applied_transform,
-                applied_unit_override,
-                doc: doc_arc,
-                picker,
-                topo,
-                raw_step_bytes: Vec::new(),
-                source_path: None,
-                revision: rev,
-            });
+        if !assets.part_cads.is_empty() {
+            self.assets.clear_parts();
+            for (id, doc) in assets.part_cads {
+                let has_geom =
+                    !doc.bodies.is_empty() || !doc.meshes.is_empty() || !doc.faces.is_empty();
+                if !has_geom {
+                    continue;
+                }
+                let doc_arc = Arc::new(doc);
+                let picker = Arc::new(CadPicker::build(&doc_arc));
+                let topo = Arc::new(TopologyGraph::build(&doc_arc));
+                let rev = self.assets.next_revision;
+                self.assets.next_revision = self.assets.next_revision.saturating_add(1);
+                let model_meta = self.project.model_by_id(&id);
+                let applied_transform = model_meta
+                    .map(|m| m.transform)
+                    .unwrap_or(chip_cad::ModelTransform::IDENTITY);
+                let applied_unit_override = model_meta.and_then(|m| m.unit_override);
+                self.assets.insert_part(
+                    id,
+                    LoadedModelState {
+                        raw_doc: Arc::clone(&doc_arc),
+                        applied_transform,
+                        applied_unit_override,
+                        doc: doc_arc,
+                        picker,
+                        topo,
+                        raw_step_bytes: Vec::new(),
+                        source_path: None,
+                        revision: rev,
+                    },
+                );
+            }
+            self.assets
+                .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
         } else if clear_if_empty {
-            self.assets.model = None;
+            self.assets.clear_parts();
         }
 
         self.assets.fixture_models.clear();

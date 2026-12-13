@@ -387,6 +387,151 @@ impl ProjectDocument {
         true
     }
 
+    /// Returns the effective per-part/per-body placements for `self.setups[setup_idx]`, expanding
+    /// legacy implicit mode (`part_placements.is_empty()`) without mutating the project.
+    ///
+    /// - When `part_placements` is non-empty, returns those explicit entries plus any newly added
+    ///   `ModelRole::Part` models not yet represented (marked `included: false` so UI/CLI accurately
+    ///   reflects `compose_setup_cad_document` semantics).
+    /// - When `part_placements` is empty, expands every `ModelRole::Part` model (or every STEP solid
+    ///   body when a model has `> 1` solid bodies) inheriting `setup.model_transform` and
+    ///   `setup.target_bodies`.
+    pub fn effective_setup_part_placements(
+        &self,
+        setup_idx: usize,
+        part_cads: &BTreeMap<String, CadDocument>,
+    ) -> Vec<SetupPartPlacement> {
+        let Some(setup) = self.setups.get(setup_idx) else {
+            return Vec::new();
+        };
+        if !setup.part_placements.is_empty() {
+            let mut out = setup.part_placements.clone();
+            for m in self.models.iter().filter(|m| m.role.is_part()) {
+                if !out.iter().any(|p| p.model_id == m.id) {
+                    if let Some(doc) = part_cads.get(&m.id)
+                        && doc.bodies.len() > 1
+                    {
+                        for body in &doc.bodies {
+                            let mut pl = SetupPartPlacement::for_body(
+                                m.id.clone(),
+                                body.id.0,
+                                if body.name.is_empty() {
+                                    None
+                                } else {
+                                    Some(body.name.clone())
+                                },
+                            );
+                            pl.included = false;
+                            out.push(pl);
+                        }
+                    } else {
+                        let mut pl = SetupPartPlacement::new(m.id.clone());
+                        pl.included = false;
+                        out.push(pl);
+                    }
+                }
+            }
+            return out;
+        }
+
+        let mut out = Vec::new();
+        let part_models: Vec<&ModelEntry> =
+            self.models.iter().filter(|m| m.role.is_part()).collect();
+        let is_single_model = part_models.len() == 1;
+        for m in part_models {
+            if let Some(doc) = part_cads.get(&m.id)
+                && doc.bodies.len() > 1
+            {
+                for body in &doc.bodies {
+                    let included = if is_single_model && !setup.target_bodies.is_empty() {
+                        setup.target_bodies.contains(&body.id)
+                    } else {
+                        true
+                    };
+                    out.push(SetupPartPlacement {
+                        model_id: m.id.clone(),
+                        body_index: Some(body.id.0),
+                        body_name_hint: if body.name.is_empty() {
+                            None
+                        } else {
+                            Some(body.name.clone())
+                        },
+                        included,
+                        transform: setup.model_transform,
+                    });
+                }
+            } else {
+                out.push(SetupPartPlacement {
+                    model_id: m.id.clone(),
+                    body_index: None,
+                    body_name_hint: None,
+                    included: true,
+                    transform: setup.model_transform,
+                });
+            }
+        }
+        out
+    }
+
+    /// Ensures `self.setups[setup_idx].part_placements` is explicitly populated so mutating one
+    /// part or STEP body preserves all sibling parts/bodies cleanly.
+    ///
+    /// - If `part_placements` is currently empty, seeds entries for all `ModelRole::Part` models
+    ///   (expanding multi-body STEP models when `expand_model_bodies` matches or when a model has
+    ///   `> 1` bodies), inheriting `setup.model_transform` and resetting `setup.model_transform`
+    ///   to identity so transforms are never double-applied.
+    /// - If `expand_model_bodies` is `Some(mid)` and `part_placements` currently contains a
+    ///   whole-model entry (`body_index: None`) for `mid` whose loaded CAD has `> 1` bodies,
+    ///   replaces that whole-model entry in place with per-body entries preserving its existing
+    ///   `included` flag and `transform`.
+    pub fn seed_setup_part_placements(
+        &mut self,
+        setup_idx: usize,
+        part_cads: &BTreeMap<String, CadDocument>,
+        expand_model_bodies: Option<&str>,
+    ) -> bool {
+        if setup_idx >= self.setups.len() {
+            return false;
+        }
+        if self.setups[setup_idx].part_placements.is_empty() {
+            let seeded = self.effective_setup_part_placements(setup_idx, part_cads);
+            let target = &mut self.setups[setup_idx];
+            target.part_placements = seeded;
+            target.model_transform = SetupModelTransform::IDENTITY;
+        }
+        if let Some(target_mid) = expand_model_bodies
+            && let Some(doc) = part_cads.get(target_mid)
+            && doc.bodies.len() > 1
+        {
+            let target = &mut self.setups[setup_idx];
+            if let Some(pos) = target
+                .part_placements
+                .iter()
+                .position(|p| p.model_id == target_mid && p.body_index.is_none())
+            {
+                let base = target.part_placements.remove(pos);
+                let mut expanded = Vec::with_capacity(doc.bodies.len());
+                for body in &doc.bodies {
+                    expanded.push(SetupPartPlacement {
+                        model_id: target_mid.to_string(),
+                        body_index: Some(body.id.0),
+                        body_name_hint: if body.name.is_empty() {
+                            None
+                        } else {
+                            Some(body.name.clone())
+                        },
+                        included: base.included,
+                        transform: base.transform,
+                    });
+                }
+                for (offset, item) in expanded.into_iter().enumerate() {
+                    target.part_placements.insert(pos + offset, item);
+                }
+            }
+        }
+        true
+    }
+
     /// Updates `self.setups[setup_idx].stock_transform` to `transform` and marks only that Setup's
     /// operations (plus any transitive downstream `carryover_from_setup_id` Setup dependents)
     /// `Dirty`, leaving unrelated Setups untouched.

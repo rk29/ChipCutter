@@ -98,7 +98,10 @@ pub struct ValidateArgs {
 pub struct ReloadStepArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
-    /// Path to revised `.step` / `.stp` model (defaults to re-reading the project's existing model path if omitted).
+    /// Optional target model ID to reload (defaults to the project's primary part model when omitted).
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Path to revised `.step` / `.stp` model (defaults to re-reading the target model's existing path if omitted).
     #[arg(long)]
     pub step: Option<PathBuf>,
     /// Optional output `.chip.toml` path (updates `project` in-place if omitted).
@@ -147,12 +150,12 @@ pub struct BundleUnpackArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum Commands {
-    /// Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `remove-model`, `save`).
+    /// Project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`).
     Project {
         #[command(subcommand)]
         action: Box<ProjectCommands>,
     },
-    /// Clamping Setup authoring (`list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-rotary`, `set-post`, `set-target-bodies`).
+    /// Clamping Setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`).
     Setup {
         #[command(subcommand)]
         action: Box<SetupCommands>,
@@ -382,6 +385,7 @@ pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>>
         Commands::Build(args) => run_build(*args),
         Commands::ReloadStep(args) => run_reload_step(
             args.project,
+            args.model,
             args.step,
             args.output,
             args.allow_needs_repick,

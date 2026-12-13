@@ -413,11 +413,37 @@ pub(crate) fn tool_project_models(
 ) -> Result<Value, String> {
     let action = req_str(args, "action")?;
     match action {
-        "list" => Ok(json!({
-            "models": project.models,
-            "primary_loaded_bodies": assets.primary_cad.bodies.len(),
-            "primary_loaded_faces": assets.primary_cad.faces.len(),
-        })),
+        "list" => {
+            let models_detail: Vec<Value> = project
+                .models
+                .iter()
+                .map(|m| {
+                    let doc_opt = if m.role.is_part() {
+                        assets.part_cads.get(&m.id)
+                    } else {
+                        assets.fixture_cads.get(&m.id)
+                    };
+                    let bodies: Vec<Value> = doc_opt.map(summarize_cad_bodies).unwrap_or_default();
+                    json!({
+                        "id": m.id,
+                        "path": m.path,
+                        "role": m.role,
+                        "sha256": m.sha256,
+                        "unit_override": m.unit_override,
+                        "transform": m.transform,
+                        "solid_bodies": doc_opt.map_or(0, |d| d.bodies.len()),
+                        "mesh_bodies": doc_opt.map_or(0, |d| d.meshes.len()),
+                        "bodies": bodies,
+                    })
+                })
+                .collect();
+            let primary = assets.primary_cad();
+            Ok(json!({
+                "models": models_detail,
+                "primary_loaded_bodies": primary.bodies.len(),
+                "primary_loaded_faces": primary.faces.len(),
+            }))
+        }
         "add" => {
             let path = resolve_input_asset_path(ctx, req_str(args, "path")?);
             let bytes = std::fs::read(&path)
@@ -440,10 +466,9 @@ pub(crate) fn tool_project_models(
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("model_{}", project.models.len() + 1));
             let stored_path = portable_path_for_session(ctx, &path);
-            let mut doc =
-                load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
-                    .map_err(|e| format!("failed to load CAD/mesh '{}': {e}", path.display()))?;
-            let _ = &mut doc;
+            let doc = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, unit_override)
+                .map_err(|e| format!("failed to load CAD/mesh '{}': {e}", path.display()))?;
+            let bodies_summary = summarize_cad_bodies(&doc);
             let mut entry = if role.is_fixture() {
                 ModelEntry::new_fixture(id.clone(), stored_path, sha256)
             } else {
@@ -452,12 +477,12 @@ pub(crate) fn tool_project_models(
             entry.unit_override = unit_override;
             project.models.push(entry.clone());
             if role.is_part() {
-                assets.set_primary(doc);
+                assets.set_part(id.clone(), doc);
                 *cache = ToolpathCache::new(256);
             } else {
                 assets.fixture_cads.insert(id.clone(), doc);
             }
-            Ok(json!({ "added": entry }))
+            Ok(json!({ "added": entry, "bodies": bodies_summary }))
         }
         "remove" => {
             let id = req_str(args, "model_id")?;
@@ -466,7 +491,16 @@ pub(crate) fn tool_project_models(
             if project.models.len() == before {
                 return Err(format!("model '{id}' not found in project"));
             }
+            for setup in &mut project.setups {
+                setup
+                    .part_placements
+                    .retain(|p| !p.model_id.eq_ignore_ascii_case(id));
+                for op in &mut setup.operations {
+                    op.mark_dirty();
+                }
+            }
             assets.fixture_cads.remove(id);
+            assets.remove_part(id);
             assets.reload_for_project(project, ctx.project_dir.as_deref())?;
             *cache = ToolpathCache::new(256);
             Ok(json!({ "removed_model_id": id, "remaining_models": project.models.len() }))
@@ -509,11 +543,22 @@ pub(crate) fn tool_project_models(
             }))
         }
         "reload" => {
-            let part_idx = project
-                .models
-                .iter()
-                .position(|m| m.role.is_part())
-                .ok_or_else(|| "project has no primary part model to reload".to_string())?;
+            let part_idx = if let Some(mid) = arg_str(args, "model_id") {
+                project
+                    .models
+                    .iter()
+                    .position(|m| m.id.eq_ignore_ascii_case(mid))
+                    .ok_or_else(|| format!("model '{mid}' not found in project"))?
+            } else {
+                project
+                    .models
+                    .iter()
+                    .position(|m| m.role.is_part())
+                    .ok_or_else(|| "project has no primary part model to reload".to_string())?
+            };
+            let target_model_id = project.models[part_idx].id.clone();
+            let target_is_part = project.models[part_idx].role.is_part();
+            let existing_xf = project.models[part_idx].transform;
             let (reloaded_display, source_name, bytes, stored) = if let Some(p) =
                 arg_str(args, "path")
             {
@@ -540,12 +585,17 @@ pub(crate) fn tool_project_models(
                 (disp.clone(), disp, raw, st)
             };
             let new_sha = compute_sha256_hex(&bytes);
-            let new_doc = load_model_bytes_cad_doc(
+            let raw_doc = load_model_bytes_cad_doc(
                 &source_name,
                 &bytes,
                 project.models[part_idx].unit_override,
             )
             .map_err(|e| format!("failed to load revised model '{reloaded_display}': {e}"))?;
+            let new_doc = if existing_xf.is_identity() {
+                raw_doc
+            } else {
+                raw_doc.transformed(&existing_xf)
+            };
             let topo = TopologyGraph::build(&new_doc);
             let report = rebind_project_to_reloaded_cad(
                 project,
@@ -555,9 +605,14 @@ pub(crate) fn tool_project_models(
                 &new_sha,
                 Some(stored.clone()),
             );
-            assets.set_primary(new_doc);
+            if target_is_part {
+                assets.set_part(target_model_id.clone(), new_doc);
+            } else {
+                assets.fixture_cads.insert(target_model_id.clone(), new_doc);
+            }
             *cache = ToolpathCache::new(256);
             Ok(json!({
+                "model_id": target_model_id,
                 "reloaded_path": reloaded_display,
                 "stored_path": stored,
                 "rebound_dirty_count": report.rebound_dirty_count,
@@ -623,13 +678,57 @@ pub(crate) fn tool_cad_inspect(
         return Ok(summarize_cad_doc(&path.display().to_string(), &doc));
     }
 
+    if let Some(mid) = arg_str(args, "model_id") {
+        let entry = project
+            .models
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(mid))
+            .ok_or_else(|| format!("model '{mid}' not found in project"))?;
+        let doc = if entry.role.is_part() {
+            assets.part_cads.get(&entry.id).ok_or_else(|| {
+                format!("loaded CAD document missing for part model '{}'", entry.id)
+            })?
+        } else {
+            assets.fixture_cads.get(&entry.id).ok_or_else(|| {
+                format!(
+                    "loaded CAD document missing for fixture model '{}'",
+                    entry.id
+                )
+            })?
+        };
+        return Ok(summarize_cad_doc(&entry.path, doc));
+    }
+
     let source = project
         .models
         .iter()
         .find(|m| m.role.is_part())
         .map(|m| m.path.clone())
         .unwrap_or_else(|| "(in-memory primary CAD)".to_string());
-    Ok(summarize_cad_doc(&source, &assets.primary_cad))
+    Ok(summarize_cad_doc(&source, assets.primary_cad()))
+}
+
+fn summarize_cad_bodies(doc: &CadDocument) -> Vec<Value> {
+    doc.bodies
+        .iter()
+        .enumerate()
+        .map(|(body_index, body)| {
+            let edge_count = doc.edges.iter().filter(|e| e.body_id == body.id).count();
+            let sz = body.aabb_mm.size();
+            json!({
+                "body_index": body_index,
+                "body_id": body.id.0,
+                "name": body.name,
+                "step_entity_id": body.step_entity_id,
+                "occurrence_key": body.occurrence_key,
+                "face_count": body.faces.len(),
+                "edge_count": edge_count,
+                "aabb_min_mm": [body.aabb_mm.min.x, body.aabb_mm.min.y, body.aabb_mm.min.z],
+                "aabb_max_mm": [body.aabb_mm.max.x, body.aabb_mm.max.y, body.aabb_mm.max.z],
+                "aabb_size_mm": [sz.x, sz.y, sz.z],
+            })
+        })
+        .collect()
 }
 
 fn summarize_cad_doc(source: &str, doc: &CadDocument) -> Value {
@@ -660,10 +759,12 @@ fn summarize_cad_doc(source: &str, doc: &CadDocument) -> Value {
         .filter(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
         .count();
     let tri_count: usize = doc.meshes.iter().map(|m| m.triangles.len()).sum();
+    let bodies = summarize_cad_bodies(doc);
 
     json!({
         "source": source,
         "body_count": doc.bodies.len(),
+        "bodies": bodies,
         "face_count": doc.faces.len(),
         "edge_count": doc.edges.len(),
         "planar_face_count": planar_faces,
@@ -698,7 +799,7 @@ pub(crate) fn tool_cad_import_mesh(
     let mut entry = ModelEntry::new("model_1", portable_path_for_session(ctx, &path), sha);
     entry.unit_override = unit_override;
 
-    if arg_bool(args, "replace_project").unwrap_or(true) {
+    let model_id = if arg_bool(args, "replace_project").unwrap_or(true) {
         let name = arg_str(args, "name")
             .map(ToOwned::to_owned)
             .or_else(|| {
@@ -708,15 +809,24 @@ pub(crate) fn tool_cad_import_mesh(
             })
             .unwrap_or_else(|| "Imported Mesh Job".to_string());
         let tools = default_starter_tool_library().tools;
+        let mid = entry.id.clone();
         *project = ProjectDocument::new_from_mesh(name, entry, &tools);
+        *assets = LoadedCadAssets::default();
+        mid
     } else {
         entry.id = format!("model_{}", project.models.len() + 1);
+        let mid = entry.id.clone();
         project.models.push(entry);
-    }
-    assets.set_primary(doc);
+        mid
+    };
+    assets.set_part(model_id.clone(), doc);
     *cache = ToolpathCache::new(256);
+    let imported_doc = assets
+        .part_cads
+        .get(&model_id)
+        .unwrap_or_else(|| assets.primary_cad());
     Ok(json!({
-        "imported": summarize_cad_doc(&path.display().to_string(), &assets.primary_cad),
+        "imported": summarize_cad_doc(&path.display().to_string(), imported_doc),
         "project": project_summary_json(project, ctx),
     }))
 }
@@ -829,23 +939,18 @@ pub(crate) fn tool_measure(
         let d = load_model_bytes_cad_doc(&path.display().to_string(), &bytes, None)
             .map_err(|e| format!("failed to load '{}': {e}", path.display()))?;
         (Some(d), RigidFrame3::IDENTITY)
+    } else if !project.setups.is_empty() {
+        let si = find_setup_index(project, arg_str(args, "setup"))?;
+        let composed = assets.composed_setup_cad(project, si)?;
+        let frame = project.setups[si]
+            .resolve_with_sketches(&composed, &project.sketches, project.display_units)
+            .map(|r| r.frame)
+            .unwrap_or(RigidFrame3::IDENTITY);
+        (Some(composed), frame)
     } else {
-        let frame = if !project.setups.is_empty() {
-            let si = find_setup_index(project, arg_str(args, "setup"))?;
-            project.setups[si]
-                .resolve_with_sketches(
-                    &assets.primary_cad,
-                    &project.sketches,
-                    project.display_units,
-                )
-                .map(|r| r.frame)
-                .unwrap_or(RigidFrame3::IDENTITY)
-        } else {
-            RigidFrame3::IDENTITY
-        };
-        (None, frame)
+        (None, RigidFrame3::IDENTITY)
     };
-    let doc: &CadDocument = doc_owned.as_ref().unwrap_or(&assets.primary_cad);
+    let doc: &CadDocument = doc_owned.as_ref().unwrap_or_else(|| assets.primary_cad());
     let topo = TopologyGraph::build(doc);
 
     match mode {
@@ -995,12 +1100,9 @@ pub(crate) fn tool_reach_analyze(
 ) -> Result<Value, String> {
     let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
     let setup = &project.setups[setup_idx];
+    let composed_doc = assets.composed_setup_cad(project, setup_idx)?;
     let resolved = setup
-        .resolve_with_sketches(
-            &assets.primary_cad,
-            &project.sketches,
-            project.display_units,
-        )
+        .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
         .map_err(|e| format!("failed to resolve setup '{}': {e}", setup.name))?;
 
     let tool = if let Some(tf) = arg_str(args, "tool") {
@@ -1028,13 +1130,8 @@ pub(crate) fn tool_reach_analyze(
             .ok_or_else(|| "project has no tools to analyze".to_string())?
     };
 
-    let result = analyze_machinability_reach(
-        &assets.primary_cad,
-        &project.sketches,
-        setup,
-        &resolved,
-        tool,
-    );
+    let result =
+        analyze_machinability_reach(&composed_doc, &project.sketches, setup, &resolved, tool);
     let face_issues: Vec<Value> = result
         .highlight_faces
         .iter()
@@ -1522,12 +1619,9 @@ pub(crate) fn tool_sketch_manage(
         "extract_features" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
             let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
+            let composed_doc = assets.composed_setup_cad(project, setup_idx)?;
             let resolved = project.setups[setup_idx]
-                .resolve_with_sketches(
-                    &assets.primary_cad,
-                    &project.sketches,
-                    project.display_units,
-                )
+                .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
                 .map_err(|e| format!("failed to resolve setup: {e}"))?;
             let sel = vec![chip_cam::GeometrySelectionItem::SketchLayerAll {
                 sketch_id: project.sketches[si].id.clone(),
@@ -1536,7 +1630,7 @@ pub(crate) fn tool_sketch_manage(
                 side_flip: false,
             }];
             let summary = extract_selection_features_with_sketches(
-                &assets.primary_cad,
+                &composed_doc,
                 &project.sketches,
                 &resolved,
                 &sel,
@@ -1638,7 +1732,10 @@ pub(crate) fn tool_samples_manage(
                 } else {
                     doc.transformed(&xf)
                 };
-                assets.set_primary(final_doc);
+                let primary_id = project
+                    .primary_part_model()
+                    .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
+                assets.set_part(primary_id, final_doc);
             }
             assets.fixture_cads = project.load_fixture_cad_documents(None);
             *cache = ToolpathCache::new(256);

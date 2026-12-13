@@ -26,8 +26,8 @@ use chip_machines::{
 };
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
-    ProjectDocument, TempExtractGuard, ToolpathCache, load_primary_cad_for_project,
-    load_project_or_chipz,
+    ProjectDocument, TempExtractGuard, ToolpathCache, compose_setup_cad_document,
+    load_project_or_chipz, load_project_part_cads,
 };
 use chip_tools::{
     ProjectMaterialSelection, Tool, ToolLibrary, builtin_workpiece_material_by_id,
@@ -45,7 +45,9 @@ use crate::{
 /// In-memory loaded CAD/mesh assets paired with a monotonic revision counter for [`ToolpathCache`].
 #[derive(Debug)]
 pub struct LoadedCadAssets {
-    pub primary_cad: CadDocument,
+    pub part_cads: BTreeMap<String, CadDocument>,
+    pub primary_model_id: Option<String>,
+    empty_fallback: CadDocument,
     pub cad_revision: u64,
     pub fixture_cads: BTreeMap<String, CadDocument>,
 }
@@ -53,7 +55,9 @@ pub struct LoadedCadAssets {
 impl Default for LoadedCadAssets {
     fn default() -> Self {
         Self {
-            primary_cad: CadDocument::empty(),
+            part_cads: BTreeMap::new(),
+            primary_model_id: None,
+            empty_fallback: CadDocument::empty(),
             cad_revision: 0,
             fixture_cads: BTreeMap::new(),
         }
@@ -61,22 +65,75 @@ impl Default for LoadedCadAssets {
 }
 
 impl LoadedCadAssets {
+    /// Returns the primary `ModelRole::Part` CAD document (or an empty document for Pure-2D jobs).
+    #[must_use]
+    pub fn primary_cad(&self) -> &CadDocument {
+        if let Some(ref pid) = self.primary_model_id
+            && let Some(doc) = self.part_cads.get(pid)
+        {
+            return doc;
+        }
+        self.part_cads
+            .values()
+            .next()
+            .unwrap_or(&self.empty_fallback)
+    }
+
     /// Replaces the primary CAD document and advances `cad_revision`.
     pub fn set_primary(&mut self, doc: CadDocument) {
-        self.primary_cad = doc;
+        let key = self
+            .primary_model_id
+            .clone()
+            .unwrap_or_else(|| "model_1".to_string());
+        self.primary_model_id = Some(key.clone());
+        self.part_cads.insert(key, doc);
         self.cad_revision = self.cad_revision.saturating_add(1).max(1);
     }
 
-    /// Reloads primary & fixture CAD assets from disk or `builtin://sample/...` URIs for `project`.
+    /// Inserts or replaces a loaded part CAD document by `model_id` and advances `cad_revision`.
+    pub fn set_part(&mut self, model_id: impl Into<String>, doc: CadDocument) {
+        let key = model_id.into();
+        if self.primary_model_id.is_none() {
+            self.primary_model_id = Some(key.clone());
+        }
+        self.part_cads.insert(key, doc);
+        self.cad_revision = self.cad_revision.saturating_add(1).max(1);
+    }
+
+    /// Removes a loaded part CAD document by `model_id` and advances `cad_revision`.
+    pub fn remove_part(&mut self, model_id: &str) {
+        self.part_cads.remove(model_id);
+        if self.primary_model_id.as_deref() == Some(model_id) {
+            self.primary_model_id = self.part_cads.keys().next().cloned();
+        }
+        self.cad_revision = self.cad_revision.saturating_add(1).max(1);
+    }
+
+    /// Composes the effective Setup-space [`CadDocument`] for `project.setups[setup_idx]`.
+    pub fn composed_setup_cad(
+        &self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+    ) -> Result<CadDocument, String> {
+        if project.setups.is_empty() {
+            return Ok(self.primary_cad().clone());
+        }
+        let idx = setup_idx.min(project.setups.len().saturating_sub(1));
+        compose_setup_cad_document(project, idx, &self.part_cads).map(|c| c.doc)
+    }
+
+    /// Reloads all part & fixture CAD assets from disk or `builtin://sample/...` URIs for `project`.
     pub fn reload_for_project(
         &mut self,
         project: &ProjectDocument,
         project_dir: Option<&Path>,
     ) -> Result<(), String> {
-        let primary = load_primary_cad_for_project(project, project_dir)
-            .map_err(|e| format!("failed to load primary CAD model: {e}"))?;
-        self.set_primary(primary);
+        let parts = load_project_part_cads(project, project_dir)
+            .map_err(|e| format!("failed to load project part CAD models: {e}"))?;
+        self.part_cads = parts;
+        self.primary_model_id = project.primary_part_model().map(|m| m.id.clone());
         self.fixture_cads = project.load_fixture_cad_documents(project_dir);
+        self.cad_revision = self.cad_revision.saturating_add(1).max(1);
         Ok(())
     }
 }
@@ -229,6 +286,9 @@ impl McpSessionExecutor {
             "setup_set_stock" => setups_workholding::tool_setup_set_stock(project, &args),
             "setup_set_wcs" => setups_workholding::tool_setup_set_wcs(project, &args),
             "setup_set_model_pose" => setups_workholding::tool_setup_set_model_pose(project, &args),
+            "setup_set_part_pose" => {
+                setups_workholding::tool_setup_set_part_pose(project, assets, &args)
+            }
             "setup_set_rotary" => setups_workholding::tool_setup_set_rotary(project, &args),
 
             // Workholding & Keep-Outs

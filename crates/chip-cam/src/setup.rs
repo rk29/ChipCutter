@@ -378,6 +378,14 @@ pub struct SetupPartPlacement {
 }
 
 impl SetupPartPlacement {
+    /// Returns the canonical [`chip_cad::PartKey`] identifying this model/body placement.
+    pub fn part_key(&self) -> chip_cad::PartKey {
+        match self.body_index {
+            Some(idx) => chip_cad::PartKey::model_body(self.model_id.clone(), idx),
+            None => chip_cad::PartKey::whole_model(self.model_id.clone()),
+        }
+    }
+
     /// Creates an included whole-model placement at identity pose.
     pub fn new(model_id: impl Into<String>) -> Self {
         Self {

@@ -1,5 +1,6 @@
 mod boundary;
 mod measure_reach;
+pub mod part_transform;
 mod rotary;
 mod sketch;
 mod stock_wcs;
@@ -7,11 +8,16 @@ mod stock_wcs;
 use chip_cad::CadDocument;
 use chip_math::{DMat4, DVec3};
 
+pub use part_transform::{
+    PartGizmoDrag, PartGizmoMode, PartTransformGizmoState, PartTransformGizmoVisual,
+    evaluate_gizmo_drag, gizmo_arm_length_mm, pick_part_gizmo_handle,
+};
 pub(crate) use stock_wcs::emit_stock_visuals;
 
 use self::{
     boundary::emit_boundary_preview_visuals,
     measure_reach::{emit_measure_visuals, emit_reach_heatmap_visuals},
+    part_transform::emit_part_transform_gizmo_visuals,
     rotary::emit_rotary_gizmo_visuals,
     sketch::emit_sketch_layer_visuals,
     stock_wcs::{
@@ -199,6 +205,49 @@ pub(crate) fn build_edge_and_scene_instances(
             highlight.theme.is_light(),
             &mut out,
         );
+    }
+
+    // 9. Interactive 3D Part Transform Gizmo (Translate arrows + XY square, or Rotate rings) + live drag preview box
+    if let Some((aabb_local, pose_mat)) = &highlight.part_gizmo_preview_box
+        && aabb_local.is_valid()
+    {
+        let min = aabb_local.min;
+        let max = aabb_local.max;
+        let corners = [
+            pose_mat.transform_point3(DVec3::new(min.x, min.y, min.z)),
+            pose_mat.transform_point3(DVec3::new(max.x, min.y, min.z)),
+            pose_mat.transform_point3(DVec3::new(max.x, max.y, min.z)),
+            pose_mat.transform_point3(DVec3::new(min.x, max.y, min.z)),
+            pose_mat.transform_point3(DVec3::new(min.x, min.y, max.z)),
+            pose_mat.transform_point3(DVec3::new(max.x, min.y, max.z)),
+            pose_mat.transform_point3(DVec3::new(max.x, max.y, max.z)),
+            pose_mat.transform_point3(DVec3::new(min.x, max.y, max.z)),
+        ];
+        let preview_col = [1.0, 0.85, 0.25, 0.95];
+        for (i, j) in [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ] {
+            out.push(EdgeInstanceGpu {
+                p0_mm: dvec3_f32(corners[i]),
+                p1_mm: dvec3_f32(corners[j]),
+                color: preview_col,
+                width_px: 2.2,
+            });
+        }
+    }
+    if let Some(gizmo) = &highlight.part_transform_gizmo {
+        emit_part_transform_gizmo_visuals(gizmo, camera, overlay_tris, &mut out);
     }
 
     out

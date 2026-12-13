@@ -30,6 +30,10 @@ pub enum TreeNodeKey {
     Project,
     ModelsFolder,
     Model(usize),
+    ModelBody {
+        model_idx: usize,
+        body_idx: usize,
+    },
     SketchesFolder,
     Sketch(usize),
     SketchEntity {
@@ -42,6 +46,13 @@ pub enum TreeNodeKey {
     Tool(usize),
     SetupsFolder,
     Setup(usize),
+    SetupPartsFolder {
+        setup_idx: usize,
+    },
+    SetupPart {
+        setup_idx: usize,
+        part_idx: usize,
+    },
     FixturesFolder {
         setup_idx: usize,
     },

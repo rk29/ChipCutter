@@ -41,6 +41,7 @@ pub(super) fn show_setups_section(
         resolved_active_setup,
         toolpath_cache,
         cad_doc,
+        part_cads,
         cad_revision,
         active_setup_idx,
         focus,
@@ -49,6 +50,7 @@ pub(super) fn show_setups_section(
         pick_mode,
         hidden_operation_ids,
         selected_fixture_idx,
+        selected_setup_part,
         ..
     } = ctx;
     let global_tools = *global_tools;
@@ -56,6 +58,7 @@ pub(super) fn show_setups_section(
     let resolved_active_setup = *resolved_active_setup;
     let toolpath_cache = *toolpath_cache;
     let cad_doc = *cad_doc;
+    let part_cads = *part_cads;
     let cad_revision = *cad_revision;
     let active_setup_idx: &mut usize = active_setup_idx;
     let focus: &mut InspectorFocus = focus;
@@ -64,6 +67,7 @@ pub(super) fn show_setups_section(
     let pick_mode: &mut ViewportPickMode = pick_mode;
     let hidden_operation_ids: &mut std::collections::HashSet<String> = hidden_operation_ids;
     let selected_fixture_idx: &mut Option<usize> = selected_fixture_idx;
+    let selected_setup_part: &mut Option<chip_cad::PartKey> = selected_setup_part;
     let TreeRenderState {
         tree_scope,
         drag_state_id,
@@ -299,6 +303,152 @@ pub(super) fn show_setups_section(
 
             if !s_is_open {
                 continue;
+            }
+
+            // 5.0 Setup -> Parts (K/N) (shown when multiple part models, multi-body STEP, or explicit part_placements exist)
+            let part_docs_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> =
+                part_cads
+                    .iter()
+                    .map(|(k, v)| (k.clone(), (**v).clone()))
+                    .collect();
+            let eff_parts = project.effective_setup_part_placements(s_idx, &part_docs_owned);
+            let show_setup_parts =
+                eff_parts.len() > 1 || !project.setups[s_idx].part_placements.is_empty();
+            if show_setup_parts {
+                let inc_count = eff_parts.iter().filter(|p| p.included).count();
+                let parts_folder_key = TreeNodeKey::SetupPartsFolder { setup_idx: s_idx };
+                let parts_folder_id = node_id_for(tree_scope, &parts_folder_key);
+                let parts_folder_label = format!("Parts ({inc_count}/{})", eff_parts.len());
+                let pf_out = tree_row(
+                    ui,
+                    TreeRowSpec {
+                        node_id: parts_folder_id,
+                        depth: 3,
+                        icon: IconKind::ModelsFolder,
+                        icon_color: tok.text_secondary,
+                        label: &parts_folder_label,
+                        label_color: tok.text_secondary,
+                        bold: false,
+                        strikethrough: false,
+                        italic: false,
+                        has_children: !eff_parts.is_empty(),
+                        default_open: is_active_setup,
+                        selected: false,
+                        keyboard_focused: tree_kbd_active
+                            && kbd_focused_key.as_ref() == Some(&parts_folder_key),
+                        draggable: false,
+                        tooltip: Some(
+                            "Part models and STEP solid bodies participating in this Setup",
+                        ),
+                    },
+                    |_ui, _hovered| {},
+                );
+                visible_nodes.push(VisibleTreeNode {
+                    key: parts_folder_key.clone(),
+                    node_id: parts_folder_id,
+                    parent: Some(s_key.clone()),
+                    has_children: !eff_parts.is_empty(),
+                    is_open: pf_out.is_open,
+                });
+                if pf_out.response.clicked() || pf_out.chevron_toggled {
+                    *active_setup_idx = s_idx;
+                    *focus = InspectorFocus::Setup { setup_idx: s_idx };
+                    *setup_tab = SetupTab::Wcs;
+                    *kbd_focused_key = Some(parts_folder_key.clone());
+                    *any_row_clicked = true;
+                }
+                if pf_out.is_open {
+                    for (p_idx, pl) in eff_parts.iter().enumerate() {
+                        let p_key = TreeNodeKey::SetupPart {
+                            setup_idx: s_idx,
+                            part_idx: p_idx,
+                        };
+                        let p_nid = node_id_for(tree_scope, &p_key);
+                        let pk = chip_cad::PartKey {
+                            model_id: pl.model_id.clone(),
+                            body_index: pl.body_index,
+                        };
+                        let is_p_sel = is_active_setup
+                            && *focus == InspectorFocus::Setup { setup_idx: s_idx }
+                            && *setup_tab == SetupTab::Wcs
+                            && selected_setup_part.as_ref() == Some(&pk);
+                        let p_label = match (&pl.body_name_hint, pl.body_index) {
+                            (Some(hint), Some(bi)) if !hint.trim().is_empty() => {
+                                format!("{} ({}:#{bi})", hint.trim(), pl.model_id)
+                            }
+                            (_, Some(bi)) => format!("{}:body_{bi}", pl.model_id),
+                            _ => pl.model_id.clone(),
+                        };
+                        let p_out = tree_row(
+                            ui,
+                            TreeRowSpec {
+                                node_id: p_nid,
+                                depth: 4,
+                                icon: IconKind::StepModel,
+                                icon_color: if is_p_sel {
+                                    tok.accent
+                                } else if pl.included {
+                                    tok.text_secondary
+                                } else {
+                                    tok.text_muted
+                                },
+                                label: &p_label,
+                                label_color: if pl.included {
+                                    tok.text_primary
+                                } else {
+                                    tok.text_muted
+                                },
+                                bold: false,
+                                strikethrough: !pl.included,
+                                italic: !pl.included,
+                                has_children: false,
+                                default_open: false,
+                                selected: is_p_sel,
+                                keyboard_focused: tree_kbd_active
+                                    && kbd_focused_key.as_ref() == Some(&p_key),
+                                draggable: false,
+                                tooltip: Some(
+                                    "Click to select this part in Setup Inspector Parts & Placement",
+                                ),
+                            },
+                            |ui, _hovered| {
+                                let (badge, bg, border, fg) = if pl.included {
+                                    (
+                                        "Included",
+                                        tok.clean_bg,
+                                        Some(tok.clean_border),
+                                        tok.clean_fg,
+                                    )
+                                } else {
+                                    (
+                                        "Excluded",
+                                        tok.elevated_bg,
+                                        Some(tok.border),
+                                        tok.text_muted,
+                                    )
+                                };
+                                tree_badge_pill(ui, badge, bg, border, fg, None);
+                            },
+                        );
+                        visible_nodes.push(VisibleTreeNode {
+                            key: p_key.clone(),
+                            node_id: p_nid,
+                            parent: Some(parts_folder_key.clone()),
+                            has_children: false,
+                            is_open: false,
+                        });
+                        if p_out.response.clicked() {
+                            *active_setup_idx = s_idx;
+                            *focus = InspectorFocus::Setup { setup_idx: s_idx };
+                            *setup_tab = SetupTab::Wcs;
+                            *selected_setup_part = Some(pk);
+                            *selected_fixture_idx = None;
+                            *pick_mode = ViewportPickMode::InspectEntity;
+                            *kbd_focused_key = Some(p_key);
+                            *any_row_clicked = true;
+                        }
+                    }
+                }
             }
 
             // 5a. Setup -> Fixtures (N)

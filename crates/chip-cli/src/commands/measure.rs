@@ -12,9 +12,7 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::{
-    commands::{
-        generate::matches_setup_filter, load_primary_cad_for_project, load_project_or_chipz,
-    },
+    commands::{generate::matches_setup_filter, load_project_or_chipz, load_setup_cad_doc},
     io::CliExitCode,
 };
 
@@ -224,7 +222,6 @@ fn load_cad_and_frame(
     if is_project_input(target) {
         let loaded = load_project_or_chipz(target)?;
         let proj = loaded.proj;
-        let cad_doc = load_primary_cad_for_project(&proj, loaded.dir.as_deref())?;
         let setup_idx = if let Some(sf) = setup_filter {
             proj.setups
                 .iter()
@@ -235,6 +232,7 @@ fn load_cad_and_frame(
         } else {
             0
         };
+        let cad_doc = load_setup_cad_doc(&proj, setup_idx, loaded.dir.as_deref())?;
         let frame = proj
             .setups
             .get(setup_idx)

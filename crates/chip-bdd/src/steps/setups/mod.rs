@@ -6,6 +6,7 @@ mod expanded_workholding;
 mod fixtures_keepout;
 mod heights;
 mod helpers;
+pub mod multi_model;
 mod rotary;
 mod state;
 mod stock;
@@ -37,6 +38,7 @@ pub fn register(reg: &mut StepRegistry) {
     expanded_workholding::register(reg);
     wizards::register(reg);
     rotary::register(reg);
+    multi_model::register(reg);
 }
 
 pub(crate) fn when_run_stock_simulation_across_all_setups(

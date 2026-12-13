@@ -20,13 +20,15 @@ use std::{
     sync::Arc,
 };
 
-use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
+use chip_cad::{
+    CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform, PartKey,
+};
 use chip_cam::{
     CamError, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
     GeneratedToolpath, GridCoord, InceptionJawMode, OperationKind, ParallelsSpec, PinWcsZDatum,
     ProbedPinDatumSummary, ReachAnalysisResult, ResolvedSetup, RotaryChuckKind,
-    RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec, StockTransform, VBlockSpec,
-    VisePreset,
+    RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec, SetupModelTransform,
+    StockTransform, VBlockSpec, VisePreset,
 };
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
@@ -739,6 +741,49 @@ pub struct DriverMcpSecurityUndoOutcome {
     pub undo_restored_prior_state: bool,
 }
 
+/// Returns `true` when `project` has multiple `ModelRole::Part` models or any Setup with explicit
+/// `part_placements`, requiring multi-part composition (`compose_setup_cad_document`).
+#[must_use]
+pub(crate) fn project_uses_multimodel_composition(project: &ProjectDocument) -> bool {
+    project.models.iter().filter(|m| m.role.is_part()).count() > 1
+        || project.setups.iter().any(|s| !s.part_placements.is_empty())
+}
+
+/// Parses every `ModelRole::Part` model in `project` whose `path` is present in `files` into a
+/// `model_id -> CadDocument` map (applying each `ModelEntry`'s `unit_override` and `transform`).
+pub(crate) fn load_part_cads_from_files(
+    project: &ProjectDocument,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, CadDocument>, StepError> {
+    let mut out = BTreeMap::new();
+    for entry in &project.models {
+        if !entry.role.is_part() {
+            continue;
+        }
+        let bytes = files
+            .get(&entry.path)
+            .or_else(|| {
+                let fname = Path::new(&entry.path).file_name()?.to_str()?;
+                files.get(fname)
+            })
+            .ok_or_else(|| {
+                StepError::MissingState(format!(
+                    "model file '{}' for part '{}' not found in BddWorld.model_files",
+                    entry.path, entry.id
+                ))
+            })?;
+        let mut doc = chip_cad::load_model_bytes_cad_doc(&entry.path, bytes, entry.unit_override)
+            .map_err(|e| {
+            StepError::Execution(format!("load part '{}' ('{}'): {e}", entry.id, entry.path))
+        })?;
+        if !entry.transform.is_identity() {
+            doc = doc.transformed(&entry.transform);
+        }
+        out.insert(entry.id.clone(), doc);
+    }
+    Ok(out)
+}
+
 /// Outcome of validating/opening a project file on disk (legacy migration vs corrupted/future).
 #[derive(Debug)]
 pub enum DriverProjectOpenOutcome {
@@ -1300,4 +1345,30 @@ pub trait BddDriver {
         bearer_token: &str,
         authorized_op_name: &str,
     ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError>;
+
+    /// Updates a specific part model or STEP solid body's inclusion and/or rigid SE(3) placement on
+    /// `project.setups[setup_idx]` (`InProcess`: `seed_setup_part_placements` + `apply_setup_part_placement`,
+    /// `Cli`: `chipcutter setup set-part-pose`, `Gui`: `set_setup_part_pose_headless`).
+    fn set_setup_part_pose(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        part_key: &PartKey,
+        included: Option<bool>,
+        transform: Option<SetupModelTransform>,
+        model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError>;
+
+    /// Reloads a specific part model (`model_id`) in a multi-model project with revised CAD bytes,
+    /// rebinding only operations targeting `model_id` without disturbing untouched sibling models
+    /// (`InProcess`: `rebind_project_to_reloaded_cad`, `Cli`: `chipcutter reload-step --model`,
+    /// `Gui`: `reload_part_model_headless`).
+    fn reload_project_model(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_id: &str,
+        v2_file_name: &str,
+        v2_bytes: &[u8],
+        model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<DriverReloadOutcome, StepError>;
 }

@@ -19,13 +19,21 @@ pub(super) fn show_models_section(
     let CamBrowserCtx {
         project,
         cad_doc,
+        part_cads,
+        active_setup_idx,
         focus,
+        setup_tab,
         pick_mode,
+        selected_setup_part,
         ..
     } = ctx;
     let cad_doc = *cad_doc;
+    let part_cads = *part_cads;
+    let active_setup_idx: &mut usize = active_setup_idx;
     let focus: &mut InspectorFocus = focus;
+    let setup_tab: &mut crate::panels::SetupTab = setup_tab;
     let pick_mode: &mut ViewportPickMode = pick_mode;
+    let selected_setup_part: &mut Option<chip_cad::PartKey> = selected_setup_part;
     let TreeRenderState {
         tree_scope,
         tok,
@@ -82,7 +90,11 @@ pub(super) fn show_models_section(
                 "tree_models_add_menu",
                 "Import STEP, 3D Mesh, or open Sample Gallery",
                 |ui| {
-                    if ui.button("Import STEP...").clicked() {
+                    if ui.button("Add Model to Project...").clicked() {
+                        *emitted_action = Some(BrowserAction::AddPartModelDialog);
+                        ui.close();
+                    }
+                    if ui.button("Import STEP (Replace)...").clicked() {
                         *emitted_action = Some(BrowserAction::OpenStepDialog);
                         ui.close();
                     }
@@ -130,16 +142,22 @@ pub(super) fn show_models_section(
         if !project.models.is_empty() {
             for (m_idx, entry) in project.models.iter().enumerate() {
                 let is_primary = m_idx == primary_model_idx;
+                let model_doc: Option<&chip_cad::CadDocument> = part_cads
+                    .get(&entry.id)
+                    .map(|a| a.as_ref())
+                    .or_else(|| is_primary.then_some(cad_doc).flatten());
+                let body_count = model_doc.map_or(0, |d| d.bodies.len());
+                let has_multi_bodies = entry.role.is_part() && body_count > 1;
                 let key = TreeNodeKey::Model(m_idx);
                 let nid = node_id_for(tree_scope, &key);
                 let is_sel = matches!(
                     *focus,
                     InspectorFocus::Model { model_idx } if model_idx == m_idx
                 ) || (is_primary && matches!(*focus, InspectorFocus::CadEntity));
-                let name = model_display_name(entry, cad_doc, is_primary);
+                let name = model_display_name(entry, model_doc, is_primary);
                 let icon = IconKind::for_model_entry(entry);
                 let has_xf = !entry.transform.is_identity();
-                let tip = if is_primary && let Some(doc) = cad_doc {
+                let tip = if let Some(doc) = model_doc {
                     if let Some(mesh) = doc.meshes.first() {
                         let status = if mesh.diagnostics.is_watertight {
                             "Watertight"
@@ -154,10 +172,10 @@ pub(super) fn show_models_section(
                         )
                     } else {
                         format!(
-                            "{} | {} faces | {} loops | {} edges",
+                            "{} | {} bodies | {} faces | {} edges",
                             entry.path,
+                            doc.bodies.len(),
                             doc.faces.len(),
-                            doc.loops.len(),
                             doc.edges.len()
                         )
                     }
@@ -180,8 +198,8 @@ pub(super) fn show_models_section(
                         bold: false,
                         strikethrough: false,
                         italic: false,
-                        has_children: false,
-                        default_open: false,
+                        has_children: has_multi_bodies,
+                        default_open: has_multi_bodies,
                         selected: is_sel,
                         keyboard_focused: tree_kbd_active && kbd_focused_key.as_ref() == Some(&key),
                         draggable: false,
@@ -197,15 +215,28 @@ pub(super) fn show_models_section(
                                 tok.text_muted,
                                 Some("Imported workholding fixture solid"),
                             );
-                        } else if has_xf {
-                            tree_badge_pill(
-                                ui,
-                                "Xf",
-                                tok.info_bg,
-                                Some(tok.info_border),
-                                tok.info_fg,
-                                Some("Non-identity model transform applied"),
-                            );
+                        } else {
+                            if has_multi_bodies {
+                                let b_lbl = format!("{body_count} bodies");
+                                tree_badge_pill(
+                                    ui,
+                                    &b_lbl,
+                                    tok.elevated_bg,
+                                    Some(tok.border),
+                                    tok.text_secondary,
+                                    Some("Multi-body STEP solid assembly"),
+                                );
+                            }
+                            if has_xf {
+                                tree_badge_pill(
+                                    ui,
+                                    "Xf",
+                                    tok.info_bg,
+                                    Some(tok.info_border),
+                                    tok.info_fg,
+                                    Some("Non-identity model transform applied"),
+                                );
+                            }
                         }
                     },
                 );
@@ -213,27 +244,108 @@ pub(super) fn show_models_section(
                     key: key.clone(),
                     node_id: nid,
                     parent: Some(models_key.clone()),
-                    has_children: false,
-                    is_open: false,
+                    has_children: has_multi_bodies,
+                    is_open: out.is_open,
                 });
                 if out.response.clicked() {
                     *focus = InspectorFocus::Model { model_idx: m_idx };
                     *pick_mode = ViewportPickMode::InspectEntity;
-                    *kbd_focused_key = Some(key);
+                    *kbd_focused_key = Some(key.clone());
                     *any_row_clicked = true;
                 }
                 out.response.context_menu(|ui| {
                     show_model_item_context_menu(
                         ui,
                         m_idx,
-                        is_primary,
-                        cad_doc.is_some(),
+                        Some(entry.id.as_str()),
+                        entry.role.is_part(),
+                        model_doc.is_some(),
                         true,
                         focus,
                         pick_mode,
                         emitted_action,
                     );
                 });
+
+                if has_multi_bodies
+                    && out.is_open
+                    && let Some(doc) = model_doc
+                {
+                    for (body_idx, body) in doc.bodies.iter().enumerate() {
+                        let b_key = TreeNodeKey::ModelBody {
+                            model_idx: m_idx,
+                            body_idx,
+                        };
+                        let b_nid = node_id_for(tree_scope, &b_key);
+                        let part_key = chip_cad::PartKey::model_body(entry.id.clone(), body.id.0);
+                        let b_sel = selected_setup_part.as_ref() == Some(&part_key);
+                        let b_label = if body.name.trim().is_empty() {
+                            format!("Body #{}", body.id.0)
+                        } else {
+                            body.name.trim().to_string()
+                        };
+                        let sz = body.aabb_mm.size();
+                        let b_tip = format!(
+                            "Solid #{} | {} faces | {:.1} x {:.1} x {:.1} mm",
+                            body.id.0,
+                            body.faces.len(),
+                            sz.x,
+                            sz.y,
+                            sz.z
+                        );
+                        let b_out = tree_row(
+                            ui,
+                            TreeRowSpec {
+                                node_id: b_nid,
+                                depth: 3,
+                                icon: IconKind::StepModel,
+                                icon_color: if b_sel { tok.accent } else { tok.text_muted },
+                                label: &b_label,
+                                label_color: tok.text_secondary,
+                                bold: false,
+                                strikethrough: false,
+                                italic: false,
+                                has_children: false,
+                                default_open: false,
+                                selected: b_sel,
+                                keyboard_focused: tree_kbd_active
+                                    && kbd_focused_key.as_ref() == Some(&b_key),
+                                draggable: false,
+                                tooltip: Some(&b_tip),
+                            },
+                            |ui, _hovered| {
+                                let dim_pill = format!("{:.0}x{:.0}x{:.0}", sz.x, sz.y, sz.z);
+                                tree_badge_pill(
+                                    ui,
+                                    &dim_pill,
+                                    tok.elevated_bg,
+                                    Some(tok.border),
+                                    tok.text_muted,
+                                    Some("Body bounding dimensions (mm)"),
+                                );
+                            },
+                        );
+                        visible_nodes.push(VisibleTreeNode {
+                            key: b_key.clone(),
+                            node_id: b_nid,
+                            parent: Some(key.clone()),
+                            has_children: false,
+                            is_open: false,
+                        });
+                        if b_out.response.clicked() {
+                            *selected_setup_part = Some(part_key);
+                            if !project.setups.is_empty() {
+                                let si = (*active_setup_idx).min(project.setups.len() - 1);
+                                *active_setup_idx = si;
+                                *focus = InspectorFocus::Setup { setup_idx: si };
+                                *setup_tab = crate::panels::SetupTab::Wcs;
+                            }
+                            *pick_mode = ViewportPickMode::InspectEntity;
+                            *kbd_focused_key = Some(b_key);
+                            *any_row_clicked = true;
+                        }
+                    }
+                }
             }
         } else if let Some(doc) = cad_doc {
             let key = TreeNodeKey::Model(0);
@@ -289,6 +401,7 @@ pub(super) fn show_models_section(
                 show_model_item_context_menu(
                     ui,
                     0,
+                    None,
                     true,
                     true,
                     false,

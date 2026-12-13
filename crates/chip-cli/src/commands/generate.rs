@@ -7,14 +7,14 @@ use std::{
 
 use chip_cam::{GeneratedToolpath, MotionRole, SegmentMotion3D, TabMarker3D};
 use chip_project::{
-    ProjectDocument, ToolpathCache, compute_operation_input_hash, generate_project_blocking_in_dir,
-    resolve_upstream_rest_op_indices,
+    ProjectDocument, ToolpathCache, compute_operation_input_hash,
+    generate_project_blocking_with_parts, resolve_upstream_rest_op_indices,
 };
 use clap::Args;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    commands::{load_primary_cad_for_project, load_project_or_chipz},
+    commands::{load_project_or_chipz, load_project_part_cads},
     io::CliExitCode,
 };
 
@@ -308,8 +308,8 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
     };
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
-    let cad_doc = match load_primary_cad_for_project(&proj_doc, proj_dir) {
-        Ok(doc) => doc,
+    let part_cads = match load_project_part_cads(&proj_doc, proj_dir) {
+        Ok(docs) => docs,
         Err(err) => {
             return emit_generate_error(
                 &proj_doc.project_name,
@@ -382,7 +382,8 @@ pub fn run_generate(args: GenerateArgs) -> Result<CliExitCode, Box<dyn std::erro
     }
 
     let mut cache = ToolpathCache::new(256);
-    let batch = generate_project_blocking_in_dir(&mut proj_doc, &cad_doc, proj_dir, &mut cache, 1);
+    let batch =
+        generate_project_blocking_with_parts(&mut proj_doc, &part_cads, proj_dir, &mut cache, 1);
 
     // Restore original suppressed flags for reporting
     for (s_idx, setup) in proj_doc.setups.iter_mut().enumerate() {

@@ -411,3 +411,237 @@ fn p42_m5_negative_backplot_verifiers_reject_defective_observations() {
         Err(StepError::Assertion(_))
     ));
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 42 Milestone p42-m3 Rule 4 Negative Assertion Tests (Multi-Model & Multi-Body)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn p42_m3_negative_multibody_and_multimodel_verifiers_reject_defective_states() {
+    use chip_cad::{BodyId, CadDocument, FaceId, PartKey, SolidBody};
+    use chip_cam::{
+        GeometrySelectionItem, Operation, OperationKind, OperationStatus, SetupPartPlacement,
+    };
+    use chip_math::{Aabb3, DVec2, DVec3};
+    use chip_project::{
+        DiagnosticSeverity, ModelEntry, ProjectDocument, ProjectValidationReport,
+        ValidationDiagnostic,
+    };
+    use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
+
+    use crate::{
+        driver::DriverBundleRoundtripOutcome,
+        steps::{
+            cad::multi_body_step::{
+                ExpectedBodySpec, verify_multibody_relative_placements,
+                verify_multibody_selectable_entries, verify_reloaded_model_op_rebound_and_dirty,
+                verify_sibling_body_undisturbed, verify_sibling_model_preserved_on_reload,
+                verify_toolpath_aligned_with_moved_body,
+            },
+            setups::multi_model::{
+                verify_carryover_relative_placement_warning,
+                verify_setup_encloses_only_included_part, verify_shared_stock_encloses_parts,
+                verify_target_part_gouge_identifies_part, verify_unpacked_chipz_multimodel_state,
+            },
+        },
+    };
+
+    // 1. Collapsed multi-body STEP (1 body instead of 2) or shifted body position fails
+    let mut doc = CadDocument::empty();
+    doc.bodies.push(SolidBody {
+        id: BodyId(0),
+        name: "B1".into(),
+        step_entity_id: None,
+        occurrence_key: None,
+        faces: vec![FaceId(0)],
+        edges: Vec::new(),
+        aabb_mm: Aabb3::new(DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0)),
+    });
+    let one_pl = vec![SetupPartPlacement::for_body(
+        "model_1",
+        0,
+        Some("B1".into()),
+    )];
+    assert!(matches!(
+        verify_multibody_selectable_entries(&doc, &one_pl, 2),
+        Err(StepError::Assertion(_))
+    ));
+    let expected_shifted = vec![ExpectedBodySpec {
+        name: "B1".into(),
+        expected_min: DVec3::new(20.0, 0.0, 0.0),
+        expected_max: DVec3::new(30.0, 10.0, 5.0),
+    }];
+    assert!(matches!(
+        verify_multibody_relative_placements(&doc, &expected_shifted, 0.05),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 2. Sibling body disturbed / missing provenance fails
+    assert!(matches!(
+        verify_sibling_body_undisturbed(
+            &doc,
+            &PartKey::model_body("model_1", 1),
+            &Aabb3::new(DVec3::ZERO, DVec3::new(10.0, 10.0, 5.0)),
+            0.05,
+        ),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 3. Toolpath staying at prior body center instead of shifted center fails
+    assert!(
+        verify_toolpath_aligned_with_moved_body(
+            DVec2::new(-10.0, 25.0),
+            DVec2::new(-10.0, 25.0),
+            DVec2::new(10.0, 10.0),
+            1.0
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        verify_toolpath_aligned_with_moved_body(
+            DVec2::new(10.0, 10.0),
+            DVec2::new(-10.0, 25.0),
+            DVec2::new(10.0, 10.0),
+            1.0
+        ),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 4. Reloaded op still Clean or sibling invalidated fails
+    let mut op_a = Operation::new("op_a", "Drill A", OperationKind::DrillBore);
+    op_a.runtime_status = OperationStatus::Clean;
+    assert!(matches!(
+        verify_reloaded_model_op_rebound_and_dirty(&op_a, &doc, DVec2::new(5.0, 5.0), 0.05),
+        Err(StepError::Assertion(_))
+    ));
+
+    let mut proj = ProjectDocument::new("Test");
+    let sib_pl = SetupPartPlacement::new("part_b");
+    proj.setups[0].part_placements = vec![sib_pl.clone()];
+    let mut op_b = Operation::new("op_b", "Drill B", OperationKind::DrillBore);
+    op_b.runtime_status = OperationStatus::Clean;
+    assert!(verify_sibling_model_preserved_on_reload(&proj, "part_b", &sib_pl, &op_b, &[]).is_ok());
+    op_b.runtime_status = OperationStatus::Dirty;
+    assert!(matches!(
+        verify_sibling_model_preserved_on_reload(&proj, "part_b", &sib_pl, &op_b, &[]),
+        Err(StepError::Assertion(_))
+    ));
+    let mut altered_pl = sib_pl.clone();
+    altered_pl.included = false;
+    op_b.runtime_status = OperationStatus::Clean;
+    assert!(matches!(
+        verify_sibling_model_preserved_on_reload(&proj, "part_b", &altered_pl, &op_b, &[]),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 5. Shared stock omitting second part fails; excluded part expanding stock fails
+    let bb_a = Aabb3::new(DVec3::ZERO, DVec3::new(30.0, 20.0, 10.0));
+    let bb_b = Aabb3::new(DVec3::new(80.0, 0.0, 0.0), DVec3::new(110.0, 20.0, 10.0));
+    let stock_only_a = Aabb3::new(DVec3::new(-2.0, -2.0, 0.0), DVec3::new(32.0, 22.0, 11.0));
+    let stock_both = Aabb3::new(DVec3::new(-2.0, -2.0, 0.0), DVec3::new(112.0, 22.0, 11.0));
+    assert!(
+        verify_shared_stock_encloses_parts(&stock_both, &[bb_a, bb_b], 2.0, 1.0, 0.0, 0.05).is_ok()
+    );
+    assert!(matches!(
+        verify_shared_stock_encloses_parts(&stock_only_a, &[bb_a, bb_b], 2.0, 1.0, 0.0, 0.05),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(
+        verify_setup_encloses_only_included_part(
+            "Setup 1",
+            &stock_only_a,
+            (DVec2::new(0.0, 0.0), DVec2::new(30.0, 20.0)),
+            &bb_a,
+            &bb_b,
+            [2.0, 1.0, 0.0],
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        verify_setup_encloses_only_included_part(
+            "Setup 1",
+            &stock_both,
+            (DVec2::new(0.0, 0.0), DVec2::new(110.0, 20.0)),
+            &bb_a,
+            &bb_b,
+            [2.0, 1.0, 0.0],
+        ),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 6. Unpacked .chipz missing model or mutated placement fails
+    let mut orig_p = ProjectDocument::new("Orig");
+    orig_p
+        .models
+        .push(ModelEntry::new("part_a", "part_a.step", "aaa"));
+    orig_p
+        .models
+        .push(ModelEntry::new("part_b", "part_b.step", "bbb"));
+    let mut bad_unpacked = orig_p.clone();
+    bad_unpacked.models.pop();
+    let bad_rt = DriverBundleRoundtripOutcome {
+        model_count: 1,
+        custom_post_count: 0,
+        custom_machine_count: 0,
+        unpacked_project: bad_unpacked,
+        extract_dir: std::env::temp_dir(),
+    };
+    assert!(matches!(
+        verify_unpacked_chipz_multimodel_state(&orig_p, &bad_rt),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 7. TargetModelGouge missing sibling part_name fails
+    let mut gouge = SimDiagnostic {
+        severity: SimSeverity::CriticalError,
+        kind: SimIssueKind::TargetModelGouge,
+        op_idx: 0,
+        op_id: "op_1".into(),
+        op_name: "Contour".into(),
+        tool_number: 1,
+        global_seg_idx: 3,
+        timeline_time_sec: 1.5,
+        location_wcs: DVec3::new(32.0, 10.0, -4.0),
+        max_excess_mm: 2.0,
+        fixture_id: None,
+        fixture_name: None,
+        part_name: Some("PartB".into()),
+        source_line: None,
+        source_gcode: None,
+        message: "gouge into PartB".into(),
+    };
+    assert!(
+        verify_target_part_gouge_identifies_part(std::slice::from_ref(&gouge), "PartB").is_ok()
+    );
+    gouge.part_name = None;
+    assert!(matches!(
+        verify_target_part_gouge_identifies_part(std::slice::from_ref(&gouge), "PartB"),
+        Err(StepError::Assertion(_))
+    ));
+    gouge.part_name = Some("PartA".into());
+    assert!(matches!(
+        verify_target_part_gouge_identifies_part(std::slice::from_ref(&gouge), "PartB"),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 8. Carryover mismatch warning verifier rejects empty or unrelated warning
+    let mut good_rep = ProjectValidationReport::default();
+    good_rep.diagnostics.push(ValidationDiagnostic {
+        severity: DiagnosticSeverity::Warning,
+        scope: "setup_2".into(),
+        message: "Stock carryover from setup_1 to setup_2 has mismatched relative part placements"
+            .into(),
+    });
+    assert!(verify_carryover_relative_placement_warning(&good_rep).is_ok());
+    let mut bad_rep = ProjectValidationReport::default();
+    bad_rep.diagnostics.push(ValidationDiagnostic {
+        severity: DiagnosticSeverity::Warning,
+        scope: "setup_2".into(),
+        message: "Tool flute length is short".into(),
+    });
+    assert!(matches!(
+        verify_carryover_relative_placement_warning(&bad_rep),
+        Err(StepError::Assertion(_))
+    ));
+    let _unused_sel: Option<GeometrySelectionItem> = None;
+}

@@ -1,10 +1,11 @@
 use chip_cad::{
-    CurveKind, EdgeId, PickFilter, PickTarget, SurfaceKind, rotation_matrix_to_xyz_euler_deg,
+    CurveKind, EdgeId, FaceId, LoopId, PartKey, PickFilter, PickTarget, SelectionBinding,
+    SurfaceKind, rotation_matrix_to_xyz_euler_deg,
 };
 use chip_cam::{
-    GeometrySelectionItem, OperationStatus, StockTransform, WcsAxisRef, WcsFeaturePointRef,
-    WcsOrientationMode, WcsOriginMode, cad_binding_to_sketch_face, resolve_sketch_world_frame,
-    resolve_sketch_world_frame_with_doc,
+    GeometrySelectionItem, OperationStatus, SetupModelTransform, StockTransform, WcsAxisRef,
+    WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode, cad_binding_to_sketch_face,
+    resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc,
 };
 use chip_math::{DMat3, DMat4, DQuat, DVec2, DVec3, ParamLength, Ray3};
 use chip_sketch::{
@@ -362,6 +363,80 @@ impl ChipCutterApp {
         }
     }
 
+    /// Resolves the [`PartKey`] corresponding to a picked target on the active Setup's CAD document.
+    pub(crate) fn part_key_for_pick_target(&self, target: &PickTarget) -> Option<PartKey> {
+        let doc = &self.assets.model.as_ref()?.doc;
+        if let Some(prov) = &doc.composed_provenance {
+            match *target {
+                PickTarget::Face(fid) => {
+                    if let Some((pk, _)) = prov.face_to_local.get(&fid) {
+                        return Some(pk.clone());
+                    }
+                    if let Some(pk) = prov.mesh_sentinel_to_part.get(&fid) {
+                        return Some(pk.clone());
+                    }
+                }
+                PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
+                    if let Some((pk, _)) = prov.edge_to_local.get(&eid) {
+                        return Some(pk.clone());
+                    }
+                }
+            }
+            return None;
+        }
+        let primary_id = self.project.primary_part_model()?.id.clone();
+        if doc.bodies.len() > 1 {
+            let bid = match *target {
+                PickTarget::Face(fid) => doc.face(fid).map(|f| f.body_id),
+                PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
+                    doc.edge(eid).map(|e| e.body_id)
+                }
+            }?;
+            let bidx = doc.bodies.iter().position(|b| b.id == bid)?;
+            return Some(PartKey::model_body(primary_id, bidx as u32));
+        }
+        Some(PartKey::whole_model(primary_id))
+    }
+
+    fn bind_picked_face(&self, fid: FaceId) -> Option<SelectionBinding> {
+        let doc = &self.assets.model.as_ref()?.doc;
+        if let Some(prov) = &doc.composed_provenance
+            && let Some((part_key, local_fid)) = prov.face_to_local.get(&fid)
+            && let Some(part_state) = self.assets.part_cads.get(&part_key.model_id)
+        {
+            return part_state
+                .doc
+                .bind_face_for_model(Some(part_key.model_id.as_str()), *local_fid);
+        }
+        doc.bind_face(fid)
+    }
+
+    fn bind_picked_edge(&self, eid: EdgeId) -> Option<SelectionBinding> {
+        let doc = &self.assets.model.as_ref()?.doc;
+        if let Some(prov) = &doc.composed_provenance
+            && let Some((part_key, local_eid)) = prov.edge_to_local.get(&eid)
+            && let Some(part_state) = self.assets.part_cads.get(&part_key.model_id)
+        {
+            return part_state
+                .doc
+                .bind_edge_for_model(Some(part_key.model_id.as_str()), *local_eid);
+        }
+        doc.bind_edge(eid)
+    }
+
+    fn bind_picked_loop(&self, lid: LoopId) -> Option<SelectionBinding> {
+        let doc = &self.assets.model.as_ref()?.doc;
+        if let Some(prov) = &doc.composed_provenance
+            && let Some((part_key, local_lid)) = prov.loop_to_local.get(&lid)
+            && let Some(part_state) = self.assets.part_cads.get(&part_key.model_id)
+        {
+            return part_state
+                .doc
+                .bind_loop_for_model(Some(part_key.model_id.as_str()), *local_lid);
+        }
+        doc.bind_loop(lid)
+    }
+
     pub(crate) fn handle_viewport_pick_click(&mut self, picked: Option<PickTarget>) {
         let Some(target) = picked else {
             if self.selection.pick_mode == ViewportPickMode::InspectEntity {
@@ -373,19 +448,25 @@ impl ChipCutterApp {
         let Some(m) = &self.assets.model else {
             return;
         };
-        let doc = &m.doc;
+        let doc = std::sync::Arc::clone(&m.doc);
+        let topo = std::sync::Arc::clone(&m.topo);
 
         match self.selection.pick_mode {
             ViewportPickMode::InspectEntity => {
+                if let Some(pk) = self.part_key_for_pick_target(&target) {
+                    self.selection.selected_setup_part = Some(pk);
+                }
                 self.highlight.selected = Some(target);
                 self.selection.inspector_focus = InspectorFocus::CadEntity;
             }
             ViewportPickMode::SetupWcsZ { setup_idx } => {
                 if setup_idx < self.project.setups.len() {
                     let axis_opt = match target {
-                        PickTarget::Face(fid) => doc.bind_face(fid).map(WcsAxisRef::FaceAxis),
+                        PickTarget::Face(fid) => {
+                            self.bind_picked_face(fid).map(WcsAxisRef::FaceAxis)
+                        }
                         PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
-                            doc.bind_edge(eid).map(WcsAxisRef::EdgeDirection)
+                            self.bind_picked_edge(eid).map(WcsAxisRef::EdgeDirection)
                         }
                     };
                     if let Some(z_axis_ref) = axis_opt {
@@ -407,9 +488,11 @@ impl ChipCutterApp {
                 if setup_idx < self.project.setups.len() {
                     let axis_opt = match target {
                         PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
-                            doc.bind_edge(eid).map(WcsAxisRef::EdgeDirection)
+                            self.bind_picked_edge(eid).map(WcsAxisRef::EdgeDirection)
                         }
-                        PickTarget::Face(fid) => doc.bind_face(fid).map(WcsAxisRef::FaceAxis),
+                        PickTarget::Face(fid) => {
+                            self.bind_picked_face(fid).map(WcsAxisRef::FaceAxis)
+                        }
                     };
                     if let Some(x_axis_ref) = axis_opt {
                         self.history.record_before_edit(
@@ -429,7 +512,7 @@ impl ChipCutterApp {
             ViewportPickMode::SetupWcsXyPlane { setup_idx } => {
                 if let PickTarget::Face(fid) = target
                     && setup_idx < self.project.setups.len()
-                    && let Some(bind) = doc.bind_face(fid)
+                    && let Some(bind) = self.bind_picked_face(fid)
                 {
                     self.history
                         .record_before_edit("Pick Setup WCS XY Plane", None, &self.project);
@@ -445,7 +528,7 @@ impl ChipCutterApp {
                 if setup_idx < self.project.setups.len() {
                     let edge_opt = match target {
                         PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
-                            doc.bind_edge(eid)
+                            self.bind_picked_edge(eid)
                         }
                         PickTarget::Face(_) => None,
                     };
@@ -480,18 +563,19 @@ impl ChipCutterApp {
                                     }
                                 )
                             {
-                                doc.bind_face(fid)
-                                    .map(|b| WcsFeaturePointRef::HoleAxisCenter {
+                                self.bind_picked_face(fid).map(|b| {
+                                    WcsFeaturePointRef::HoleAxisCenter {
                                         hole_face: b,
                                         top_rim: true,
-                                    })
+                                    }
+                                })
                             } else {
                                 None
                             }
                         }
                         PickTarget::Edge(eid) | PickTarget::Loop { seed_edge: eid, .. } => {
                             doc.edge(eid).and_then(|e| {
-                                let b = doc.bind_edge(eid)?;
+                                let b = self.bind_picked_edge(eid)?;
                                 if matches!(e.curve, CurveKind::CircleArc { .. }) {
                                     Some(WcsFeaturePointRef::CircleCenter(b))
                                 } else {
@@ -514,16 +598,17 @@ impl ChipCutterApp {
             }
             ViewportPickMode::OpPlanarFaces { setup_idx, op_idx } => {
                 if let PickTarget::Face(fid) = target
-                    && let Some(bind) = doc.bind_face(fid)
+                    && let Some(bind) = self.bind_picked_face(fid)
                 {
-                    let fid_idx = fid.0;
+                    let match_idx = bind.last_index;
+                    let match_mid = bind.model_id.clone();
                     self.apply_geometry_pick_toggle(
                         setup_idx,
                         op_idx,
                         "Toggle Planar Face Selection",
                         GeometrySelectionItem::PlanarFace { binding: bind },
                         Some(move |s: &GeometrySelectionItem| {
-                            matches!(s, GeometrySelectionItem::PlanarFace { binding } if binding.last_index == fid_idx)
+                            matches!(s, GeometrySelectionItem::PlanarFace { binding } if binding.last_index == match_idx && binding.model_id == match_mid)
                         }),
                     );
                 }
@@ -535,9 +620,10 @@ impl ChipCutterApp {
                     _ => None,
                 };
                 if let Some(lid) = lid_opt
-                    && let Some(bind) = doc.bind_loop(lid)
+                    && let Some(bind) = self.bind_picked_loop(lid)
                 {
-                    let lid_idx = lid.0;
+                    let match_idx = bind.last_index;
+                    let match_mid = bind.model_id.clone();
                     self.apply_geometry_pick_toggle(
                         setup_idx,
                         op_idx,
@@ -548,7 +634,7 @@ impl ChipCutterApp {
                             side_flip: false,
                         },
                         Some(move |s: &GeometrySelectionItem| {
-                            matches!(s, GeometrySelectionItem::ClosedLoop { binding, .. } if binding.last_index == lid_idx)
+                            matches!(s, GeometrySelectionItem::ClosedLoop { binding, .. } if binding.last_index == match_idx && binding.model_id == match_mid)
                         }),
                     );
                 }
@@ -573,9 +659,12 @@ impl ChipCutterApp {
                             };
                         }
                         Some(se) => {
-                            if let Some(chain_uses) = m.topo.find_open_edge_chain(doc, se, eid)
-                                && let (Some(sb), Some(eb), Some(s_rec)) =
-                                    (doc.bind_edge(se), doc.bind_edge(eid), doc.edge(se))
+                            if let Some(chain_uses) = topo.find_open_edge_chain(&doc, se, eid)
+                                && let (Some(sb), Some(eb), Some(s_rec)) = (
+                                    self.bind_picked_edge(se),
+                                    self.bind_picked_edge(eid),
+                                    doc.edge(se),
+                                )
                             {
                                 let body_id = s_rec.body_id;
                                 self.apply_geometry_pick_toggle(
@@ -609,16 +698,17 @@ impl ChipCutterApp {
             }
             ViewportPickMode::OpCylindricalHoles { setup_idx, op_idx } => {
                 if let PickTarget::Face(fid) = target
-                    && let Some(bind) = doc.bind_face(fid)
+                    && let Some(bind) = self.bind_picked_face(fid)
                 {
-                    let fid_idx = fid.0;
+                    let match_idx = bind.last_index;
+                    let match_mid = bind.model_id.clone();
                     self.apply_geometry_pick_toggle(
                         setup_idx,
                         op_idx,
                         "Toggle Cylindrical Hole",
                         GeometrySelectionItem::CylindricalHole { binding: bind },
                         Some(move |s: &GeometrySelectionItem| {
-                            matches!(s, GeometrySelectionItem::CylindricalHole { binding } if binding.last_index == fid_idx)
+                            matches!(s, GeometrySelectionItem::CylindricalHole { binding } if binding.last_index == match_idx && binding.model_id == match_mid)
                         }),
                     );
                 }
@@ -628,7 +718,7 @@ impl ChipCutterApp {
                 if let PickTarget::Face(fid) = target
                     && let Some(face) = doc.face(fid)
                     && matches!(face.surface, SurfaceKind::Plane { .. })
-                    && let Some(bind) = doc.bind_face(fid)
+                    && let Some(bind) = self.bind_picked_face(fid)
                 {
                     self.history.record_before_edit(
                         "Create Sketch on 3D Face",
@@ -675,7 +765,7 @@ impl ChipCutterApp {
                     && sketch_idx < self.project.sketches.len()
                     && let Some(face) = doc.face(fid)
                     && matches!(face.surface, SurfaceKind::Plane { .. })
-                    && let Some(bind) = doc.bind_face(fid)
+                    && let Some(bind) = self.bind_picked_face(fid)
                 {
                     self.history.record_before_edit(
                         "Attach Sketch to 3D Face",
@@ -709,15 +799,16 @@ impl ChipCutterApp {
                             }
                         )
                     });
-                    if let Some(bind) = doc.bind_face(fid) {
-                        let fid_idx = fid.0;
+                    if let Some(bind) = self.bind_picked_face(fid) {
+                        let match_idx = bind.last_index;
+                        let match_mid = bind.model_id.clone();
                         if is_cyl_hole {
                             self.apply_keepout_region_pick_toggle(
                                 region_idx,
                                 "Toggle Cylindrical Hole",
                                 GeometrySelectionItem::CylindricalHole { binding: bind },
                                 move |s| {
-                                    matches!(s, GeometrySelectionItem::CylindricalHole { binding } if binding.last_index == fid_idx)
+                                    matches!(s, GeometrySelectionItem::CylindricalHole { binding } if binding.last_index == match_idx && binding.model_id == match_mid)
                                 },
                             );
                         } else {
@@ -726,15 +817,16 @@ impl ChipCutterApp {
                                 "Toggle Planar Face",
                                 GeometrySelectionItem::PlanarFace { binding: bind },
                                 move |s| {
-                                    matches!(s, GeometrySelectionItem::PlanarFace { binding } if binding.last_index == fid_idx)
+                                    matches!(s, GeometrySelectionItem::PlanarFace { binding } if binding.last_index == match_idx && binding.model_id == match_mid)
                                 },
                             );
                         }
                     }
                 }
                 PickTarget::Loop { loop_id, .. } => {
-                    if let Some(bind) = doc.bind_loop(loop_id) {
-                        let lid_idx = loop_id.0;
+                    if let Some(bind) = self.bind_picked_loop(loop_id) {
+                        let match_idx = bind.last_index;
+                        let match_mid = bind.model_id.clone();
                         self.apply_keepout_region_pick_toggle(
                             region_idx,
                             "Toggle Closed Loop",
@@ -744,16 +836,17 @@ impl ChipCutterApp {
                                 side_flip: false,
                             },
                             move |s| {
-                                matches!(s, GeometrySelectionItem::ClosedLoop { binding, .. } if binding.last_index == lid_idx)
+                                matches!(s, GeometrySelectionItem::ClosedLoop { binding, .. } if binding.last_index == match_idx && binding.model_id == match_mid)
                             },
                         );
                     }
                 }
                 PickTarget::Edge(eid) => {
                     if let Some(lid) = doc.edge(eid).and_then(|e| e.loops.first().copied())
-                        && let Some(bind) = doc.bind_loop(lid)
+                        && let Some(bind) = self.bind_picked_loop(lid)
                     {
-                        let lid_idx = lid.0;
+                        let match_idx = bind.last_index;
+                        let match_mid = bind.model_id.clone();
                         self.apply_keepout_region_pick_toggle(
                             region_idx,
                             "Toggle Closed Loop",
@@ -763,7 +856,7 @@ impl ChipCutterApp {
                                 side_flip: false,
                             },
                             move |s| {
-                                matches!(s, GeometrySelectionItem::ClosedLoop { binding, .. } if binding.last_index == lid_idx)
+                                matches!(s, GeometrySelectionItem::ClosedLoop { binding, .. } if binding.last_index == match_idx && binding.model_id == match_mid)
                             },
                         );
                     }
@@ -778,7 +871,7 @@ impl ChipCutterApp {
                     PickTarget::Face(_) => None,
                 };
                 if let Some(eid) = eid_opt
-                    && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(doc, eid)
+                    && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(&doc, eid)
                 {
                     self.apply_setup_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
                 } else {
@@ -796,7 +889,7 @@ impl ChipCutterApp {
                     PickTarget::Face(_) => None,
                 };
                 if let Some(eid) = eid_opt
-                    && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(doc, eid)
+                    && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(&doc, eid)
                 {
                     self.apply_stock_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
                 } else {
@@ -837,6 +930,101 @@ impl ChipCutterApp {
         let Some(m) = &self.assets.model else {
             return;
         };
+        let is_composed = m.doc.composed_provenance.is_some();
+        if let Some(sel_key) = self.selection.selected_setup_part.clone()
+            && (is_composed
+                || !self.project.setups[setup_idx].part_placements.is_empty()
+                || self.assets.part_cads.len() > 1
+                || self
+                    .assets
+                    .part_cads
+                    .values()
+                    .any(|p| p.doc.bodies.len() > 1))
+        {
+            let part_docs: std::collections::BTreeMap<
+                String,
+                std::sync::Arc<chip_cad::CadDocument>,
+            > = self
+                .assets
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                .collect();
+            let part_docs_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> = self
+                .assets
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), (*v.doc).clone()))
+                .collect();
+            let effective = self
+                .project
+                .effective_setup_part_placements(setup_idx, &part_docs_owned);
+            let old_pose = effective
+                .iter()
+                .find(|p| p.part_key() == sel_key)
+                .map_or(SetupModelTransform::IDENTITY, |p| p.transform);
+            let normal_posed = if is_composed {
+                normal_cad.normalize_or_zero()
+            } else {
+                old_pose.transform_dir(normal_cad).normalize_or_zero()
+            };
+            if normal_posed.length_squared() <= 1e-12 {
+                return;
+            }
+            let local_aabb = crate::panels::setup_inspector::part_placements_card::part_local_aabb(
+                &sel_key, &part_docs,
+            );
+            let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
+                &local_aabb,
+                &old_pose,
+            );
+            let pivot = if posed_aabb.is_valid() {
+                posed_aabb.center()
+            } else {
+                DVec3::ZERO
+            };
+            let laid = old_pose.laid_flat_normal_to_neg_z(normal_posed, pivot);
+            let laid_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
+                &local_aabb,
+                &laid,
+            );
+            let final_pose = if laid_aabb.is_valid() {
+                laid.dropped_bottom_to_z0_for_aabb(laid_aabb)
+            } else {
+                laid
+            };
+            if final_pose.validate().is_err() {
+                return;
+            }
+            self.history
+                .record_before_edit("Lay Setup Part Flat on Face", None, &self.project);
+            self.project.seed_setup_part_placements(
+                setup_idx,
+                &part_docs_owned,
+                sel_key.body_index.map(|_| sel_key.model_id.as_str()),
+            );
+            if let Some(pl) = self.project.setups[setup_idx]
+                .part_placements
+                .iter_mut()
+                .find(|p| p.part_key() == sel_key)
+            {
+                pl.transform = final_pose;
+            }
+            for op in &mut self.project.setups[setup_idx].operations {
+                op.mark_dirty();
+            }
+            self.assets.invalidate_composed_cache();
+            self.assets
+                .sync_active_setup_composed_model(&self.project, setup_idx);
+            self.selection.pick_mode = ViewportPickMode::InspectEntity;
+            self.workers.cached_frame_geo = None;
+            self.sync_viewport_scene_state();
+            self.logs.push(format!(
+                "Laid part '{}' flat on clicked face in Setup '{}' and dropped bottom to Z = 0.",
+                sel_key.model_id, self.project.setups[setup_idx].name
+            ));
+            return;
+        }
         let setup = &self.project.setups[setup_idx];
         let old_pose = setup.model_transform;
         let normal_posed = old_pose.transform_dir(normal_cad).normalize_or_zero();
@@ -885,6 +1073,95 @@ impl ChipCutterApp {
         let Some(m) = &self.assets.model else {
             return;
         };
+        let is_composed = m.doc.composed_provenance.is_some();
+        if let Some(sel_key) = self.selection.selected_setup_part.clone()
+            && (is_composed
+                || !self.project.setups[setup_idx].part_placements.is_empty()
+                || self.assets.part_cads.len() > 1
+                || self
+                    .assets
+                    .part_cads
+                    .values()
+                    .any(|p| p.doc.bodies.len() > 1))
+        {
+            let part_docs: std::collections::BTreeMap<
+                String,
+                std::sync::Arc<chip_cad::CadDocument>,
+            > = self
+                .assets
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                .collect();
+            let part_docs_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> = self
+                .assets
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), (*v.doc).clone()))
+                .collect();
+            let effective = self
+                .project
+                .effective_setup_part_placements(setup_idx, &part_docs_owned);
+            let old_pose = effective
+                .iter()
+                .find(|p| p.part_key() == sel_key)
+                .map_or(SetupModelTransform::IDENTITY, |p| p.transform);
+            let edge_dir_posed = if is_composed {
+                edge_dir_cad.normalize_or_zero()
+            } else {
+                old_pose.transform_dir(edge_dir_cad).normalize_or_zero()
+            };
+            let local_aabb = crate::panels::setup_inspector::part_placements_card::part_local_aabb(
+                &sel_key, &part_docs,
+            );
+            let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
+                &local_aabb,
+                &old_pose,
+            );
+            let pivot = if posed_aabb.is_valid() {
+                posed_aabb.center()
+            } else {
+                DVec3::ZERO
+            };
+            match old_pose.aligned_edge_to_axis(edge_dir_posed, target_axis.unit_vec(), pivot) {
+                Ok(next_pose) => {
+                    self.history
+                        .record_before_edit("Align Setup Part Edge", None, &self.project);
+                    self.project.seed_setup_part_placements(
+                        setup_idx,
+                        &part_docs_owned,
+                        sel_key.body_index.map(|_| sel_key.model_id.as_str()),
+                    );
+                    if let Some(pl) = self.project.setups[setup_idx]
+                        .part_placements
+                        .iter_mut()
+                        .find(|p| p.part_key() == sel_key)
+                    {
+                        pl.transform = next_pose;
+                    }
+                    for op in &mut self.project.setups[setup_idx].operations {
+                        op.mark_dirty();
+                    }
+                    self.assets.invalidate_composed_cache();
+                    self.assets
+                        .sync_active_setup_composed_model(&self.project, setup_idx);
+                    self.selection.pick_mode = ViewportPickMode::InspectEntity;
+                    self.workers.cached_frame_geo = None;
+                    self.sync_viewport_scene_state();
+                    self.logs.push(format!(
+                        "Aligned part '{}' edge along {} in Setup '{}'.",
+                        sel_key.model_id,
+                        target_axis.label(),
+                        self.project.setups[setup_idx].name
+                    ));
+                }
+                Err(err) => {
+                    self.logs
+                        .push(format!("Could not align Setup part edge: {err}"));
+                }
+            }
+            return;
+        }
         let setup = &self.project.setups[setup_idx];
         let old_pose = setup.model_transform;
         let edge_dir_posed = old_pose.transform_dir(edge_dir_cad).normalize_or_zero();

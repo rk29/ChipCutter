@@ -175,6 +175,8 @@ impl HeadlessBrowserSession {
     ) -> Vec<egui::epaint::ClippedShape> {
         self.time += self.time_step;
         let toolpath_cache = external_cache.unwrap_or(&self.cache);
+        let empty_parts = std::collections::BTreeMap::new();
+        let mut sel_part = None;
         pump_ui_frame(&self.ctx, self.screen_size, self.time, events, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let _ = show_cam_browser(
@@ -187,6 +189,7 @@ impl HeadlessBrowserSession {
                         history: &mut self.history,
                         toolpath_cache,
                         cad_doc: None,
+                        part_cads: &empty_parts,
                         cad_revision: 0,
                         active_setup_idx: &mut self.active_setup_idx,
                         focus: &mut self.focus,
@@ -197,6 +200,7 @@ impl HeadlessBrowserSession {
                         editing_shared_avoid_id: &mut self.editing_avoid,
                         selected_sketch_entity_idx: &mut self.sel_ent,
                         selected_fixture_idx: &mut self.sel_fix,
+                        selected_setup_part: &mut sel_part,
                     },
                 );
             });
@@ -322,6 +326,7 @@ impl HeadlessBrowserSession {
                                 open_flip_jig_wizard: &mut fj,
                                 open_fixture_plate_wizard: &mut false,
                                 open_soft_jaw_wizard: &mut sj,
+                                multi_part: None,
                             },
                         );
                     }

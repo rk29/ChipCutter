@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::{
     commands::{
         generate::{matches_op_filter, matches_setup_filter},
-        load_primary_cad_for_project, load_project_or_chipz,
+        load_project_or_chipz, load_setup_cad_doc,
     },
     io::CliExitCode,
 };
@@ -121,8 +121,6 @@ pub(crate) fn find_tool_by_filter<'a>(tools: &'a [Tool], filter: &str) -> Option
 pub fn run_reach(args: ReachArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let loaded = load_project_or_chipz(&args.project)?;
     let proj_doc = loaded.proj;
-    let cad_doc = load_primary_cad_for_project(&proj_doc, loaded.dir.as_deref())?;
-
     if proj_doc.setups.is_empty() {
         return Err("Project has no Setups to analyze".into());
     }
@@ -137,6 +135,7 @@ pub fn run_reach(args: ReachArgs) -> Result<CliExitCode, Box<dyn std::error::Err
     } else {
         0
     };
+    let cad_doc = load_setup_cad_doc(&proj_doc, setup_idx, loaded.dir.as_deref())?;
     let setup = &proj_doc.setups[setup_idx];
     let resolved_setup =
         setup.resolve_with_sketches(&cad_doc, &proj_doc.sketches, proj_doc.display_units)?;

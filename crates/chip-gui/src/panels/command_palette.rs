@@ -19,6 +19,7 @@ pub enum CommandId {
     OpenProjectProperties,
     ExportChipzBundle,
     ImportStepModel,
+    AddPartModel,
     ImportMesh3D,
     ReloadStepModel,
     ImportVector2D,
@@ -207,6 +208,13 @@ pub const PALETTE_COMMANDS: &[PaletteEntry] = &[
         category: "Import",
         label: "Import 3D STEP Solid (.step / .stp)…",
         keywords: "import step stp cad brep 3d solid model",
+        shortcut: None,
+    },
+    PaletteEntry {
+        id: CommandId::AddPartModel,
+        category: "Import",
+        label: "Add Model to Project (.step / .stl / .obj / .3mf)...",
+        keywords: "add model part multi-model assembly step stl obj 3mf",
         shortcut: None,
     },
     PaletteEntry {

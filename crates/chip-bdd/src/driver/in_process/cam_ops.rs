@@ -7,7 +7,10 @@ use chip_cam::{
     extract_selection_features_with_sketches,
 };
 use chip_math::{ArcPolyline2D, DisplayUnit, ParamLength};
-use chip_project::{ProjectDocument, generate_project_blocking, mark_ops_dirty_with_rest};
+use chip_project::{
+    ProjectDocument, generate_project_blocking, generate_project_blocking_with_parts,
+    mark_ops_dirty_with_rest,
+};
 use chip_sketch::{
     PointPatternSpec, RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer, SketchTextSpec,
 };
@@ -61,8 +64,20 @@ impl InProcessDriver {
             }
         }
 
-        let batch =
-            generate_project_blocking(req.project, req.cad_doc, req.cache, req.cad_revision);
+        let batch = if crate::driver::project_uses_multimodel_composition(req.project)
+            && let Some(files) = req.extra_model_files
+        {
+            let part_cads = crate::driver::load_part_cads_from_files(req.project, files)?;
+            generate_project_blocking_with_parts(
+                req.project,
+                &part_cads,
+                None,
+                req.cache,
+                req.cad_revision,
+            )
+        } else {
+            generate_project_blocking(req.project, req.cad_doc, req.cache, req.cad_revision)
+        };
 
         if has_filter {
             for (s_idx, setup) in req.project.setups.iter_mut().enumerate() {

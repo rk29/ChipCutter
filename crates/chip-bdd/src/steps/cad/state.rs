@@ -142,4 +142,7 @@ pub struct CadState {
     pub angled_expected_deg: f64,
     pub angled_faces: Option<(FaceId, FaceId)>,
     pub angled_result: Option<MeasurementResult>,
+
+    // Multi-body STEP, NAUO assembly, independent body pose & selective reload (`p42-m3`)
+    pub multi_body: super::multi_body_step::MultiBodyStepState,
 }

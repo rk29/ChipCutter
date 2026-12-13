@@ -69,6 +69,7 @@ pub struct CamBrowserCtx<'a> {
     pub history: &'a mut UndoHistory,
     pub toolpath_cache: &'a ToolpathCache,
     pub cad_doc: Option<&'a CadDocument>,
+    pub part_cads: &'a std::collections::BTreeMap<String, std::sync::Arc<CadDocument>>,
     pub cad_revision: u64,
     pub active_setup_idx: &'a mut usize,
     pub focus: &'a mut InspectorFocus,
@@ -79,6 +80,7 @@ pub struct CamBrowserCtx<'a> {
     pub editing_shared_avoid_id: &'a mut Option<String>,
     pub selected_sketch_entity_idx: &'a mut Option<usize>,
     pub selected_fixture_idx: &'a mut Option<usize>,
+    pub selected_setup_part: &'a mut Option<chip_cad::PartKey>,
 }
 
 /// Shared per-frame rendering state threaded through browser section modules.

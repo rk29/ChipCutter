@@ -166,6 +166,8 @@ impl BrowserTestHarness {
                 ..Default::default()
             },
             |ui| {
+                let empty_parts = std::collections::BTreeMap::new();
+                let mut sel_part = None;
                 egui::CentralPanel::default().show(ui, |ui| {
                     action = show_cam_browser(
                         ui,
@@ -177,6 +179,7 @@ impl BrowserTestHarness {
                             history: &mut self.history,
                             toolpath_cache: &self.cache,
                             cad_doc: None,
+                            part_cads: &empty_parts,
                             cad_revision: 0,
                             active_setup_idx: &mut self.active_setup_idx,
                             focus: &mut self.focus,
@@ -187,6 +190,7 @@ impl BrowserTestHarness {
                             editing_shared_avoid_id: &mut self.editing_avoid,
                             selected_sketch_entity_idx: &mut self.sel_ent,
                             selected_fixture_idx: &mut self.sel_fix,
+                            selected_setup_part: &mut sel_part,
                         },
                     );
                 });
@@ -314,6 +318,7 @@ impl BrowserTestHarness {
                                 open_flip_jig_wizard: &mut fj,
                                 open_fixture_plate_wizard: &mut false,
                                 open_soft_jaw_wizard: &mut sj,
+                                multi_part: None,
                             },
                         );
                     }

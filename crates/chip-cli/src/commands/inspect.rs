@@ -46,12 +46,29 @@ struct BoundsMmJson {
 }
 
 #[derive(Debug, Serialize)]
+struct StepBodyInspectJson {
+    body_index: usize,
+    id: u32,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_entity_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    occurrence_key: Option<String>,
+    faces: usize,
+    edges: usize,
+    aabb_min_mm: [f64; 3],
+    aabb_max_mm: [f64; 3],
+    aabb_size_mm: [f64; 3],
+}
+
+#[derive(Debug, Serialize)]
 struct StepInspectJson {
     kind: &'static str,
     source: String,
     detected_unit: String,
     display_unit: String,
     solid_bodies: usize,
+    bodies: Vec<StepBodyInspectJson>,
     bounds_mm: BoundsMmJson,
     face_count: usize,
     planar_faces: usize,
@@ -182,6 +199,28 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
         }
     }
 
+    let bodies_json: Vec<StepBodyInspectJson> = doc
+        .bodies
+        .iter()
+        .enumerate()
+        .map(|(body_index, body)| {
+            let b_edges = doc.edges.iter().filter(|e| e.body_id == body.id).count();
+            let bsz = body.aabb_mm.size();
+            StepBodyInspectJson {
+                body_index,
+                id: body.id.0,
+                name: body.name.clone(),
+                step_entity_id: body.step_entity_id,
+                occurrence_key: body.occurrence_key.clone(),
+                faces: body.faces.len(),
+                edges: b_edges,
+                aabb_min_mm: [body.aabb_mm.min.x, body.aabb_mm.min.y, body.aabb_mm.min.z],
+                aabb_max_mm: [body.aabb_mm.max.x, body.aabb_mm.max.y, body.aabb_mm.max.z],
+                aabb_size_mm: [bsz.x, bsz.y, bsz.z],
+            }
+        })
+        .collect();
+
     if json {
         let payload = StepInspectJson {
             kind: "step",
@@ -189,6 +228,7 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
             detected_unit: doc.detected_unit.label().to_string(),
             display_unit: display_unit.suffix().to_string(),
             solid_bodies: doc.bodies.len(),
+            bodies: bodies_json,
             bounds_mm: BoundsMmJson {
                 min: [doc.aabb_mm.min.x, doc.aabb_mm.min.y, doc.aabb_mm.min.z],
                 max: [doc.aabb_mm.max.x, doc.aabb_mm.max.y, doc.aabb_mm.max.z],
@@ -219,6 +259,23 @@ pub fn run_inspect(args: InspectArgs) -> Result<CliExitCode, Box<dyn std::error:
     crate::cli_println!("Source:         {}", doc.source_name);
     crate::cli_println!("STEP File Unit: {}", doc.detected_unit.label());
     crate::cli_println!("Solid Bodies:   {}", doc.bodies.len());
+    if doc.bodies.len() > 1 {
+        for b in &bodies_json {
+            crate::cli_println!(
+                "  Body [{}] '{}' ({} faces, {} edges): X=[{:.2}..{:.2}] Y=[{:.2}..{:.2}] Z=[{:.2}..{:.2}] mm",
+                b.id,
+                b.name,
+                b.faces,
+                b.edges,
+                b.aabb_min_mm[0],
+                b.aabb_max_mm[0],
+                b.aabb_min_mm[1],
+                b.aabb_max_mm[1],
+                b.aabb_min_mm[2],
+                b.aabb_max_mm[2],
+            );
+        }
+    }
     crate::cli_println!(
         "Bounding Box:   X={}  Y={}  Z={}",
         display_unit.format_length(size.x),

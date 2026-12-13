@@ -57,6 +57,9 @@ pub fn register(reg: &mut StepRegistry) {
 fn when_import_asset(world: &mut BddWorld, asset: ImportAssetKind) -> Result<(), StepError> {
     match asset {
         ImportAssetKind::StepModel => when_import_step_model(world),
+        ImportAssetKind::MultiBodyStep | ImportAssetKind::StepAssembly => {
+            super::multi_body_step::when_import_multi_body_or_assembly_step(world)
+        }
         ImportAssetKind::DxfInchOverride => {
             crate::steps::sketches::when_import_dxf_with_inch_override(world)
         }

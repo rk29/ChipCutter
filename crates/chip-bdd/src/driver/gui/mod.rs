@@ -153,6 +153,33 @@ impl GuiDriver {
         self.app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
     }
 
+    pub(super) fn install_scene_or_multimodel_for_driver(
+        &mut self,
+        project: &ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &ToolpathCache,
+        setup_idx: usize,
+        extra_model_files: Option<&std::collections::BTreeMap<String, Vec<u8>>>,
+    ) -> Result<(), StepError> {
+        if crate::driver::project_uses_multimodel_composition(project)
+            && let Some(files) = extra_model_files
+        {
+            let part_cads = crate::driver::load_part_cads_from_files(project, files)?;
+            self.app.install_headless_multimodel_scene(
+                project.clone(),
+                part_cads,
+                cad_revision,
+                cache.clone(),
+                setup_idx,
+            );
+            self.app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
+            return Ok(());
+        }
+        self.install_scene_for_driver(project, cad_doc, cad_revision, cache, setup_idx);
+        Ok(())
+    }
+
     pub(super) fn load_cad_for_measure(
         &mut self,
         cad_doc: &CadDocument,
@@ -834,5 +861,73 @@ impl BddDriver for GuiDriver {
         authorized_op_name: &str,
     ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
         self.apply_authorized_mcp_edit_and_undo_impl(bearer_token, authorized_op_name)
+    }
+
+    fn set_setup_part_pose(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        part_key: &chip_cad::PartKey,
+        included: Option<bool>,
+        transform: Option<chip_cam::SetupModelTransform>,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        let part_cads = crate::driver::load_part_cads_from_files(project, model_files)?;
+        self.app.install_headless_multimodel_scene(
+            project.clone(),
+            part_cads,
+            1,
+            ToolpathCache::new(16),
+            setup_idx,
+        );
+        self.app
+            .set_setup_part_pose_headless(
+                setup_idx,
+                &part_key.model_id,
+                part_key.body_index,
+                included,
+                transform,
+            )
+            .map_err(|e| StepError::Execution(format!("GUI set_setup_part_pose_headless: {e}")))?;
+        *project = self.app.project().clone();
+        Ok(())
+    }
+
+    fn reload_project_model(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_id: &str,
+        v2_file_name: &str,
+        v2_bytes: &[u8],
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<DriverReloadOutcome, StepError> {
+        let part_cads = crate::driver::load_part_cads_from_files(project, model_files)?;
+        self.app.install_headless_multimodel_scene(
+            project.clone(),
+            part_cads,
+            1,
+            ToolpathCache::new(16),
+            0,
+        );
+        let dir = self.workspaces.alloc_dir("bdd_gui_reload_model")?;
+        let v2_path = TempWorkspacePool::write_file(&dir, v2_file_name, v2_bytes)?;
+        let report = self
+            .app
+            .reload_part_model_headless(model_id, &v2_path)
+            .map_err(|e| StepError::Execution(format!("GUI reload_part_model_headless: {e}")))?;
+        *project = self.app.project().clone();
+        let doc = self
+            .app
+            .part_model_doc_headless(model_id)
+            .cloned()
+            .ok_or_else(|| {
+                StepError::Execution(format!(
+                    "GUI reload_part_model_headless did not populate part_cads['{model_id}']"
+                ))
+            })?;
+        Ok(DriverReloadOutcome {
+            cad_doc: doc,
+            report,
+        })
     }
 }

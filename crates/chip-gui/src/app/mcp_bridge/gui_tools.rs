@@ -72,6 +72,20 @@ impl ChipCutterApp {
             None
         };
 
+        let part_model_ids: Vec<&str> = self
+            .project
+            .models
+            .iter()
+            .filter(|m| m.role.is_part())
+            .map(|m| m.id.as_str())
+            .collect();
+        let selected_setup_part = self.selection.selected_setup_part.as_ref().map(|pk| {
+            json!({
+                "model_id": pk.model_id,
+                "body_index": pk.body_index,
+            })
+        });
+
         json!({
             "workspace_mode": self.workspace_mode.as_slug(),
             "backplot_file": backplot_file,
@@ -79,6 +93,8 @@ impl ChipCutterApp {
             "backplot_passed": backplot_passed,
             "project_path": self.session.project_file_path.as_ref().map(|p| p.display().to_string()),
             "project_name": self.project.project_name,
+            "part_model_ids": part_model_ids,
+            "selected_setup_part": selected_setup_part,
             "is_dirty": self.is_project_dirty(),
             "active_setup_idx": self.selection.active_setup_idx,
             "active_setup_id": active_setup.map(|s| s.id.as_str()),
@@ -866,5 +882,106 @@ impl ChipCutterApp {
             }))));
         }
         ctx.request_repaint();
+    }
+
+    pub(super) fn exec_gui_select_model(
+        &mut self,
+        ctx: &egui::Context,
+        args: &Value,
+    ) -> Result<CallToolResult, McpError> {
+        let model_id = json_str(args, "model_id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(mid) = model_id else {
+            return Ok(CallToolResult::error(
+                "gui_select_model requires 'model_id'",
+            ));
+        };
+        let Some(model_idx) = self
+            .project
+            .models
+            .iter()
+            .position(|m| m.id.eq_ignore_ascii_case(mid))
+        else {
+            return Ok(CallToolResult::error(format!(
+                "model '{mid}' not found in project"
+            )));
+        };
+        let body_index = args
+            .get("body_index")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        self.workspace_mode = WorkspaceMode::CamProject;
+        self.selection.inspector_focus = InspectorFocus::Model { model_idx };
+        if let Some(bi) = body_index {
+            self.selection.selected_setup_part = Some(chip_cad::PartKey::model_body(
+                self.project.models[model_idx].id.clone(),
+                bi,
+            ));
+        } else if self.project.models[model_idx].role.is_part() {
+            self.selection.selected_setup_part = Some(chip_cad::PartKey::whole_model(
+                self.project.models[model_idx].id.clone(),
+            ));
+        }
+        ctx.request_repaint();
+        CallToolResult::json(&json!({
+            "model_idx": model_idx,
+            "model_id": self.project.models[model_idx].id,
+            "body_index": body_index,
+        }))
+    }
+
+    pub(super) fn exec_gui_focus_setup_part(
+        &mut self,
+        ctx: &egui::Context,
+        args: &Value,
+    ) -> Result<CallToolResult, McpError> {
+        let setup_idx = if let Some(s_sel) = json_str_or_usize(args, "setup") {
+            match resolve_setup_idx(&self.project, Some(&s_sel)) {
+                Ok(idx) => idx,
+                Err(e) => return Ok(CallToolResult::error(e)),
+            }
+        } else {
+            self.selection.active_setup_idx
+        };
+        if setup_idx >= self.project.setups.len() {
+            return Ok(CallToolResult::error(format!(
+                "invalid setup index {setup_idx}"
+            )));
+        }
+        let Some(mid) = json_str(args, "model_id")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(CallToolResult::error(
+                "gui_focus_setup_part requires 'model_id'",
+            ));
+        };
+        let body_index = args
+            .get("body_index")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        self.workspace_mode = WorkspaceMode::CamProject;
+        self.selection.active_setup_idx = setup_idx;
+        self.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
+        self.selection.setup_tab = SetupTab::Wcs;
+        self.selection.selected_setup_part = Some(chip_cad::PartKey {
+            model_id: mid.to_string(),
+            body_index,
+        });
+        if let Some(enable_gizmo) = args.get("enable_gizmo").and_then(Value::as_bool) {
+            self.selection.part_gizmo.enabled = enable_gizmo;
+        }
+        self.assets
+            .sync_active_setup_composed_model(&self.project, setup_idx);
+        self.workers.cached_frame_geo = None;
+        ctx.request_repaint();
+        CallToolResult::json(&json!({
+            "setup_idx": setup_idx,
+            "setup_id": self.project.setups[setup_idx].id,
+            "model_id": mid,
+            "body_index": body_index,
+            "gizmo_enabled": self.selection.part_gizmo.enabled,
+        }))
     }
 }

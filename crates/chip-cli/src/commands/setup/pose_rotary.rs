@@ -1,15 +1,19 @@
 //! Setup rotary kinematics, post profile, model pose, and target body authoring.
 
-use chip_cad::BodyId;
+use chip_cad::{BodyId, FaceId, SurfaceKind};
 use chip_cam::{
     RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode, SetupModelTransform,
+    SetupPartPlacement,
 };
 use chip_math::{DVec3, EvalContext};
-use chip_project::ProjectDocument;
+use chip_project::{ProjectDocument, compose_setup_cad_document, load_project_part_cads};
 use serde::Serialize;
 
 use super::{
-    args::{SetupSetModelPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs, SetupSetTargetBodiesArgs},
+    args::{
+        SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs,
+        SetupSetTargetBodiesArgs,
+    },
     inspect::{SetupInspectJson, build_setup_inspect_json},
     mark_setup_and_carryover_dirty, parse_vec3_csv,
 };
@@ -19,7 +23,7 @@ use crate::{
             find_setup_index, parse_param_length_deferred, parse_param_vec2, parse_u32_csv,
             print_json, save_project_to_dest,
         },
-        load_primary_cad_for_project,
+        load_setup_cad_doc,
     },
     io::CliExitCode,
 };
@@ -132,7 +136,7 @@ pub fn run_setup_set_rotary(
     }
 
     mark_setup_and_carryover_dirty(&mut proj, idx);
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
@@ -201,7 +205,7 @@ pub fn run_setup_set_model_pose(
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
 
     if args.rot_axis.is_some() != args.rot_angle.is_some() {
         return Err("--rot-axis and --rot-angle must be specified together".into());
@@ -287,6 +291,233 @@ pub fn run_setup_set_model_pose(
     } else {
         crate::cli_println!(
             "Updated model pose for setup '{}' -> {}",
+            info.id,
+            dest.display()
+        );
+        crate::cli_println!(
+            "  Pose: rot=({:.2}°, {:.2}°, {:.2}°)  move=({:.3}, {:.3}, {:.3}) mm",
+            pose.rotate_deg[0],
+            pose.rotate_deg[1],
+            pose.rotate_deg[2],
+            pose.translate_mm[0],
+            pose.translate_mm[1],
+            pose.translate_mm[2],
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+fn parse_part_selector(raw: &str) -> Result<(String, Option<u32>), Box<dyn std::error::Error>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(
+            "--part must not be empty (expected '<model_id>' or '<model_id>:<body_index>')".into(),
+        );
+    }
+    if let Some((mid, body_str)) = trimmed.split_once(':') {
+        let mid = mid.trim();
+        if mid.is_empty() {
+            return Err(format!("invalid --part '{raw}'; missing model ID before ':'").into());
+        }
+        let body_idx: u32 = body_str.trim().parse().map_err(|_| {
+            format!(
+                "invalid body index '{body_str}' in --part '{raw}'; expected non-negative integer"
+            )
+        })?;
+        Ok((mid.to_string(), Some(body_idx)))
+    } else {
+        Ok((trimmed.to_string(), None))
+    }
+}
+
+#[inline(never)]
+pub fn run_setup_set_part_pose(
+    args: SetupSetPartPoseArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let idx = find_setup_index(&proj, args.setup.as_deref())?;
+    if args.rot_axis.is_some() != args.rot_angle.is_some() {
+        return Err("--rot-axis and --rot-angle must be specified together".into());
+    }
+
+    let (model_id, body_index) = parse_part_selector(&args.part)?;
+    let part_model = proj
+        .models
+        .iter()
+        .find(|m| m.role.is_part() && m.id == model_id)
+        .ok_or_else(|| format!("part model '{model_id}' not found in project"))?
+        .clone();
+
+    let part_cads = load_project_part_cads(&proj, args.project.parent())?;
+    let part_doc = part_cads
+        .get(&part_model.id)
+        .ok_or_else(|| format!("loaded CAD document missing for part model '{model_id}'"))?;
+
+    if let Some(bi) = body_index
+        && part_doc.body_display_name(BodyId(bi)).is_none()
+    {
+        return Err(format!(
+            "body index {bi} not found in model '{}' (has {} solid body/bodies)",
+            model_id,
+            part_doc.bodies.len()
+        )
+        .into());
+    }
+
+    // Seed explicit part_placements cleanly so sibling parts/bodies are preserved.
+    let expand_mid = body_index.map(|_| model_id.as_str());
+    proj.seed_setup_part_placements(idx, &part_cads, expand_mid);
+
+    let existing = proj.setups[idx]
+        .part_placements
+        .iter()
+        .find(|p| p.matches_key(&model_id, body_index))
+        .cloned()
+        .unwrap_or_else(|| match body_index {
+            Some(bi) => SetupPartPlacement::for_body(
+                model_id.clone(),
+                bi,
+                part_doc
+                    .body_display_name(BodyId(bi))
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+            ),
+            None => SetupPartPlacement::new(model_id.clone()),
+        });
+
+    let mut included = existing.included;
+    if args.include {
+        included = true;
+    } else if args.exclude {
+        included = false;
+    }
+
+    let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
+    let mut pose = if args.reset {
+        SetupModelTransform::IDENTITY
+    } else {
+        existing.transform
+    };
+
+    if let Some(face_id) = args.lay_flat_face {
+        let face = part_doc
+            .face(FaceId(face_id))
+            .ok_or_else(|| format!("face ID {face_id} not found in model '{model_id}'"))?;
+        let SurfaceKind::Plane { normal, .. } = face.surface else {
+            return Err(format!("face ID {face_id} in model '{model_id}' is not planar").into());
+        };
+        let posed_normal = pose.transform_dir(normal);
+        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose.laid_flat_normal_to_neg_z(posed_normal, pivot);
+    }
+
+    if args.y_up_to_z_up {
+        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose.rotated_axis_angle_deg(DVec3::X, 90.0, pivot)?;
+    }
+
+    if let (Some(axis_raw), Some(angle_deg)) = (&args.rot_axis, args.rot_angle) {
+        let axis = parse_vec3_csv(axis_raw, "--rot-axis")?;
+        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose.rotated_axis_angle_deg(axis, angle_deg, pivot)?;
+    }
+
+    if let Some(ref rot_csv) = args.rotate {
+        let r = parse_vec3_csv(rot_csv, "--rotate")?;
+        pose.rotate_deg = [r.x, r.y, r.z];
+    }
+    if let Some(rx) = args.rot_x {
+        pose.rotate_deg[0] = rx;
+    }
+    if let Some(ry) = args.rot_y {
+        pose.rotate_deg[1] = ry;
+    }
+    if let Some(rz) = args.rot_z {
+        pose.rotate_deg[2] = rz;
+    }
+
+    if let Some(ref tr_csv) = args.translate {
+        let t = parse_vec3_csv(tr_csv, "--translate")?;
+        pose.translate_mm = [t.x, t.y, t.z];
+    }
+    if let Some(tx) = args.move_x {
+        pose.translate_mm[0] = tx;
+    }
+    if let Some(ty) = args.move_y {
+        pose.translate_mm[1] = ty;
+    }
+    if let Some(tz) = args.move_z {
+        pose.translate_mm[2] = tz;
+    }
+    pose.validate()?;
+
+    if args.center_xy {
+        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        pose = pose.centered_xy_for_aabb(aabb);
+    }
+    if args.drop_z0 {
+        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
+    } else if args.align_top_z0 {
+        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        pose = pose.aligned_top_to_z0_for_aabb(aabb);
+    }
+    pose.validate()?;
+
+    let updated_placement = SetupPartPlacement {
+        model_id: model_id.clone(),
+        body_index,
+        body_name_hint: existing.body_name_hint,
+        included,
+        transform: pose,
+    };
+    proj.apply_setup_part_placement(idx, updated_placement.clone());
+
+    let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
+    let resolved = proj.setups[idx].resolve_with_sketches(
+        &composed.doc,
+        &proj.sketches,
+        proj.display_units,
+    )?;
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let info = build_setup_inspect_json(&proj, idx, &resolved);
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            output_path: String,
+            part: SetupPartPlacement,
+            setup: SetupInspectJson,
+        }
+        print_json(&Resp {
+            output_path: dest.display().to_string(),
+            part: updated_placement,
+            setup: info,
+        })?;
+    } else {
+        let label = match body_index {
+            Some(bi) => format!("{model_id}:{bi}"),
+            None => model_id,
+        };
+        crate::cli_println!(
+            "Updated part placement '{}' (included={}) in setup '{}' -> {}",
+            label,
+            included,
             info.id,
             dest.display()
         );

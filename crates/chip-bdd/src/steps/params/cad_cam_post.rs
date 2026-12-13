@@ -107,6 +107,8 @@ impl StepParam for ProfileKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportAssetKind {
     StepModel,
+    MultiBodyStep,
+    StepAssembly,
     DxfInchOverride,
     TriangleMeshInchOverride,
     SvgWithDpiScale,
@@ -117,6 +119,8 @@ impl StepParam for ImportAssetKind {
     const TYPE_NAME: &'static str = "ImportAssetKind";
     const VARIANTS: &'static [&'static str] = &[
         "step-model",
+        "multi-body-step",
+        "step-assembly",
         "dxf-inch-override",
         "triangle-mesh-inch-override",
         "svg-with-dpi-scale",
@@ -126,6 +130,8 @@ impl StepParam for ImportAssetKind {
     fn parse(token: &str) -> Option<Self> {
         match token {
             "step-model" => Some(Self::StepModel),
+            "multi-body-step" => Some(Self::MultiBodyStep),
+            "step-assembly" => Some(Self::StepAssembly),
             "dxf-inch-override" => Some(Self::DxfInchOverride),
             "triangle-mesh-inch-override" => Some(Self::TriangleMeshInchOverride),
             "svg-with-dpi-scale" => Some(Self::SvgWithDpiScale),

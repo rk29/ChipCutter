@@ -10,6 +10,9 @@ pub enum SetupCommands {
     List(Box<SetupListArgs>),
     /// Inspect resolved WCS origin/axes, raw stock AABB, target part AABB, fixtures, and rotary envelope.
     Inspect(Box<SetupInspectArgs>),
+    /// List all part models / STEP solid bodies participating in a Setup with inclusion flags, transforms, and posed bounds.
+    #[command(name = "list-parts")]
+    ListParts(Box<SetupListPartsArgs>),
     /// Add a new clamping Setup to a project.
     Add(Box<SetupAddArgs>),
     /// Duplicate an existing Setup immediately after it with a unique ID and dirty cloned operations.
@@ -27,6 +30,9 @@ pub enum SetupCommands {
     /// Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose).
     #[command(name = "set-model-pose")]
     SetModelPose(Box<SetupSetModelPoseArgs>),
+    /// Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup.
+    #[command(name = "set-part-pose")]
+    SetPartPose(Box<SetupSetPartPoseArgs>),
     /// Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind).
     #[command(name = "set-rotary")]
     SetRotary(Box<SetupSetRotaryArgs>),
@@ -49,6 +55,18 @@ pub struct SetupListArgs {
 
 #[derive(Debug, Args)]
 pub struct SetupInspectArgs {
+    /// Path to `.chip.toml` project file or `.chipz` bundle.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupListPartsArgs {
     /// Path to `.chip.toml` project file or `.chipz` bundle.
     pub project: PathBuf,
     /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
@@ -358,6 +376,78 @@ pub struct SetupSetModelPoseArgs {
     #[arg(long, conflicts_with = "drop_z0")]
     pub align_top_z0: bool,
     /// Reset per-Setup model pose to identity before applying any other flags.
+    #[arg(long)]
+    pub reset: bool,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupSetPartPoseArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target part selector `<model_id>` or `<model_id>:<body_index>` (e.g. `model_2` or `model_1:1`).
+    #[arg(long)]
+    pub part: String,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Include this part/body in the Setup's stock and machining.
+    #[arg(long, conflicts_with = "exclude")]
+    pub include: bool,
+    /// Exclude this part/body from the Setup's stock and machining.
+    #[arg(long, conflicts_with = "include")]
+    pub exclude: bool,
+    /// Set XYZ translation `X,Y,Z` (`mm`) in Setup space.
+    #[arg(long, allow_hyphen_values = true)]
+    pub translate: Option<String>,
+    /// Set Euler XYZ rotation `RX,RY,RZ` (`deg`) in Setup space.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rotate: Option<String>,
+    /// Set X Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_x: Option<f64>,
+    /// Set Y Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_y: Option<f64>,
+    /// Set Z Euler rotation angle (`deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_z: Option<f64>,
+    /// Arbitrary 3D rotation axis `x,y,z` in posed world space (used with `--rot-angle`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_axis: Option<String>,
+    /// Rotation angle in degrees around `--rot-axis`.
+    #[arg(long, allow_hyphen_values = true)]
+    pub rot_angle: Option<f64>,
+    /// Set X translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_x: Option<f64>,
+    /// Set Y translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_y: Option<f64>,
+    /// Set Z translation (`mm`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub move_z: Option<f64>,
+    /// Apply `+90° X` (`Y-Up -> Z-Up`) world rotation around the part's posed center.
+    #[arg(long)]
+    pub y_up_to_z_up: bool,
+    /// Rotate the part so the specified planar B-Rep face ID rests flat pointing toward `-Z`.
+    #[arg(long)]
+    pub lay_flat_face: Option<u32>,
+    /// Center the part's posed XY bounds on `(0, 0)`.
+    #[arg(long)]
+    pub center_xy: bool,
+    /// Drop the part's posed bottom (`min Z`) to `Z = 0`.
+    #[arg(long, conflicts_with = "align_top_z0")]
+    pub drop_z0: bool,
+    /// Align the part's posed top (`max Z`) to `Z = 0`.
+    #[arg(long, conflicts_with = "drop_z0")]
+    pub align_top_z0: bool,
+    /// Reset this part's rigid pose to identity before applying other flags.
     #[arg(long)]
     pub reset: bool,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).

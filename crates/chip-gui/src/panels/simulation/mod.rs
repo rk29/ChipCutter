@@ -378,6 +378,8 @@ pub struct SimulationPanelState {
     cached_tool_rev: u64,
     cached_tool_mesh: Option<Arc<SimToolMesh>>,
     next_gpu_mesh_rev: u64,
+    /// Optional loaded multi-part CAD map for multi-setup / carryover simulation composition.
+    pub(crate) part_cads: Option<Arc<std::collections::BTreeMap<String, CadDocument>>>,
 }
 
 /// Arguments for spawning a background stock simulation run.
@@ -482,11 +484,18 @@ impl Default for SimulationPanelState {
             cached_tool_rev: 0,
             cached_tool_mesh: None,
             next_gpu_mesh_rev: 1,
+            part_cads: None,
         }
     }
 }
 
 impl SimulationPanelState {
+    pub fn set_part_cads(
+        &mut self,
+        part_cads: Option<std::collections::BTreeMap<String, CadDocument>>,
+    ) {
+        self.part_cads = part_cads.map(Arc::new);
+    }
     pub fn with_engine(engine: SimEngineKind) -> Self {
         Self {
             engine,

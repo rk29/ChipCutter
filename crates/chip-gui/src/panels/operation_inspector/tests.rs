@@ -1201,6 +1201,8 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
             ..Default::default()
         },
         |ui| {
+            let empty_parts = std::collections::BTreeMap::new();
+            let mut sel_part = None;
             egui::CentralPanel::default().show(ui, |ui| {
                 let _ = show_cam_browser(
                     ui,
@@ -1212,6 +1214,7 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
                         history: &mut history,
                         toolpath_cache: &tp_cache,
                         cad_doc: None,
+                        part_cads: &empty_parts,
                         cad_revision: 0,
                         active_setup_idx: &mut active_setup_idx,
                         focus: &mut focus,
@@ -1222,6 +1225,7 @@ fn m86_avoid_keepout_ui_shared_regions_fixtures_pick_target_and_undo() {
                         editing_shared_avoid_id: &mut editing_shared_avoid_id,
                         selected_sketch_entity_idx: &mut selected_sketch_entity_idx,
                         selected_fixture_idx: &mut selected_fixture_idx,
+                        selected_setup_part: &mut sel_part,
                     },
                 );
             });

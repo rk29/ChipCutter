@@ -310,7 +310,11 @@ pub(super) fn show_models_folder_context_menu(
     ui: &mut Ui,
     emitted_action: &mut Option<BrowserAction>,
 ) {
-    if ui.button("Import STEP Model...").clicked() {
+    if ui.button("Add Model to Project...").clicked() {
+        *emitted_action = Some(BrowserAction::AddPartModelDialog);
+        ui.close();
+    }
+    if ui.button("Import STEP Model (Replace)...").clicked() {
         *emitted_action = Some(BrowserAction::OpenStepDialog);
         ui.close();
     }
@@ -332,7 +336,8 @@ pub(super) fn show_models_folder_context_menu(
 pub(super) fn show_model_item_context_menu(
     ui: &mut Ui,
     model_idx: usize,
-    is_primary: bool,
+    model_id: Option<&str>,
+    is_part: bool,
     has_loaded_cad: bool,
     can_remove: bool,
     focus: &mut InspectorFocus,
@@ -346,21 +351,27 @@ pub(super) fn show_model_item_context_menu(
     }
     if ui
         .add_enabled(
-            is_primary && has_loaded_cad,
-            egui::Button::new("Reload from Disk (Ctrl+R)"),
+            is_part && has_loaded_cad,
+            egui::Button::new("Reload from Disk"),
         )
-        .on_disabled_hover_text("Only available for the currently loaded primary 3D model")
+        .on_disabled_hover_text("Only available for loaded 3D part models")
         .clicked()
     {
-        *emitted_action = Some(BrowserAction::ReloadStepModel);
+        *emitted_action = Some(match model_id {
+            Some(id) => BrowserAction::ReloadModelById(id.to_string()),
+            None => BrowserAction::ReloadStepModel,
+        });
         ui.close();
     }
     if ui
-        .add_enabled(is_primary, egui::Button::new("Replace Model..."))
-        .on_disabled_hover_text("Only available for the primary target part model")
+        .add_enabled(is_part, egui::Button::new("Replace Model..."))
+        .on_disabled_hover_text("Only available for 3D part models")
         .clicked()
     {
-        *emitted_action = Some(BrowserAction::ReplaceStepDialog);
+        *emitted_action = Some(match model_id {
+            Some(id) => BrowserAction::ReplaceModelById(id.to_string()),
+            None => BrowserAction::ReplaceStepDialog,
+        });
         ui.close();
     }
     ui.separator();

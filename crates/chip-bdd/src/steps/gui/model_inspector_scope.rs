@@ -344,6 +344,7 @@ fn step_setup_inspector_frame(
                     open_flip_jig_wizard: &mut open_fj,
                     open_fixture_plate_wizard: &mut open_fp,
                     open_soft_jaw_wizard: &mut open_sj,
+                    multi_part: None,
                 },
             );
         });

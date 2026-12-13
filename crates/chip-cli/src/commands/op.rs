@@ -28,7 +28,7 @@ use crate::{
             find_setup_index, load_json_arg, merge_json_value, parse_height_spec,
             parse_param_length_deferred, print_json, save_project_to_dest, split_csv,
         },
-        load_primary_cad_for_project, load_project_or_chipz,
+        load_project_or_chipz, load_project_part_cads,
         reach::find_tool_by_filter,
         tools::{find_tool_in_global_catalog, load_cli_global_tool_catalog},
     },
@@ -271,6 +271,9 @@ pub struct OpSelectArgs {
     /// Optional Setup disambiguator.
     #[arg(long)]
     pub setup: Option<String>,
+    /// Optional target part model ID for 3D CAD face/edge/hole selection (defaults to the primary part model).
+    #[arg(long)]
+    pub model: Option<String>,
     /// Comma-separated 3D planar face IDs (e.g. `0,3`).
     #[arg(long)]
     pub faces: Option<String>,
@@ -1122,12 +1125,34 @@ pub fn run_op_edit(args: OpEditArgs) -> Result<CliExitCode, Box<dyn std::error::
 pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let part_cads = load_project_part_cads(&proj, args.project.parent())?;
+    let (target_model_id, cad_doc): (Option<String>, chip_cad::CadDocument) =
+        if let Some(ref mid) = args.model {
+            let doc = part_cads
+                .get(mid)
+                .ok_or_else(|| format!("part model '{mid}' not found in project"))?
+                .clone();
+            (Some(mid.clone()), doc)
+        } else if let Some(primary) = proj.primary_part_model() {
+            let doc = part_cads
+                .get(&primary.id)
+                .cloned()
+                .unwrap_or_else(chip_cad::CadDocument::empty);
+            let explicit_mid = if proj.models.iter().filter(|m| m.role.is_part()).count() > 1 {
+                Some(primary.id.clone())
+            } else {
+                None
+            };
+            (explicit_mid, doc)
+        } else {
+            (None, chip_cad::CadDocument::empty())
+        };
 
     let new_items = build_geometry_selections(
         &proj,
         &cad_doc,
         &GeometrySelectionQuery {
+            model_id: target_model_id.as_deref(),
             faces: args.faces.as_deref(),
             edges: args.edges.as_deref(),
             holes: args.holes.as_deref(),

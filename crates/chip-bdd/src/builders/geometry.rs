@@ -1119,6 +1119,424 @@ pub fn build_stored_zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
+/// Helper emitting a closed 6-face axis-aligned rectangular `CLOSED_SHELL` in STEP AP214 syntax
+/// with all entity IDs offset by `base` (consumes `base..base+160`) and returns the `CLOSED_SHELL`
+/// entity ID (`base + 100`). Requires directions/vectors `#21..#24` and `#101..#109` to be defined.
+fn emit_step_box_closed_shell(
+    out: &mut String,
+    base: u32,
+    origin: [f64; 3],
+    size: [f64; 3],
+) -> u32 {
+    use std::fmt::Write as _;
+    let [x0, y0, z0] = origin;
+    let [lx, ly, lz] = size;
+    let x1 = x0 + lx;
+    let y1 = y0 + ly;
+    let z1 = z0 + lz;
+
+    let p = base;
+    let v = base + 10;
+    let ln = base + 20;
+    let ec = base + 40;
+    let sh = base + 100;
+    let af = base + 101;
+    let fb = base + 111;
+    let pl = base + 121;
+    let el = base + 131;
+    let oe = base + 141;
+    let ax = base + 171;
+
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x0:.6},{y0:.6},{z0:.6}));",
+        p
+    );
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x1:.6},{y0:.6},{z0:.6}));",
+        p + 1
+    );
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x1:.6},{y1:.6},{z0:.6}));",
+        p + 2
+    );
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x0:.6},{y1:.6},{z0:.6}));",
+        p + 3
+    );
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x0:.6},{y0:.6},{z1:.6}));",
+        p + 4
+    );
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x1:.6},{y0:.6},{z1:.6}));",
+        p + 5
+    );
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x1:.6},{y1:.6},{z1:.6}));",
+        p + 6
+    );
+    let _ = writeln!(
+        out,
+        "#{} = CARTESIAN_POINT('',({x0:.6},{y1:.6},{z1:.6}));",
+        p + 7
+    );
+    for i in 0..8 {
+        let _ = writeln!(out, "#{} = VERTEX_POINT('',#{});", v + i, p + i);
+    }
+
+    // 12 edges
+    let edges: [(u32, u32, u32, u32); 12] = [
+        (0, 1, 0, 104),
+        (1, 2, 1, 105),
+        (2, 3, 2, 107),
+        (3, 0, 3, 108),
+        (4, 5, 4, 104),
+        (5, 6, 5, 105),
+        (6, 7, 6, 107),
+        (7, 4, 7, 108),
+        (0, 4, 0, 106),
+        (1, 5, 1, 106),
+        (2, 6, 2, 106),
+        (3, 7, 3, 106),
+    ];
+    for (i, &(va, vb, pt_i, vec_id)) in edges.iter().enumerate() {
+        let idx = i as u32;
+        let _ = writeln!(out, "#{} = LINE('',#{},#{vec_id});", ln + idx, p + pt_i);
+        let _ = writeln!(
+            out,
+            "#{} = EDGE_CURVE('',#{},#{},#{},.T.);",
+            ec + idx,
+            v + va,
+            v + vb,
+            ln + idx
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "#{sh} = CLOSED_SHELL('',(#{},#{},#{},#{},#{},#{}));",
+        af,
+        af + 1,
+        af + 2,
+        af + 3,
+        af + 4,
+        af + 5
+    );
+
+    // 6 planar faces: (edge_indices_and_same_sense[4], origin_pt_i, normal_dir, ref_dir)
+    type StepBoxFace = ([(u32, bool); 4], u32, u32, u32);
+    let faces: [StepBoxFace; 6] = [
+        ([(0, false), (3, false), (2, false), (1, false)], 0, 101, 22), // Bottom -Z
+        ([(4, true), (5, true), (6, true), (7, true)], 4, 21, 22),      // Top +Z
+        ([(0, true), (9, true), (4, false), (8, false)], 0, 103, 22),   // Front -Y
+        ([(1, true), (10, true), (5, false), (9, false)], 1, 22, 24),   // Right +X
+        ([(2, true), (11, true), (6, false), (10, false)], 2, 24, 102), // Back +Y
+        ([(3, true), (8, true), (7, false), (11, false)], 3, 102, 103), // Left -X
+    ];
+    for (fi, &(oes, pt_i, norm_id, ref_id)) in faces.iter().enumerate() {
+        let f = fi as u32;
+        let oe0 = oe + f * 4;
+        let _ = writeln!(
+            out,
+            "#{} = ADVANCED_FACE('',(#{}),#{},.T.);",
+            af + f,
+            fb + f,
+            pl + f
+        );
+        let _ = writeln!(out, "#{} = FACE_OUTER_BOUND('',#{},.T.);", fb + f, el + f);
+        let _ = writeln!(
+            out,
+            "#{} = EDGE_LOOP('',(#{},#{},#{},#{}));",
+            el + f,
+            oe0,
+            oe0 + 1,
+            oe0 + 2,
+            oe0 + 3
+        );
+        for (oi, &(ei, sense)) in oes.iter().enumerate() {
+            let s = if sense { ".T." } else { ".F." };
+            let _ = writeln!(
+                out,
+                "#{} = ORIENTED_EDGE('',*,*,#{},{s});",
+                oe0 + oi as u32,
+                ec + ei
+            );
+        }
+        let _ = writeln!(out, "#{} = PLANE('',#{});", pl + f, ax + f);
+        let _ = writeln!(
+            out,
+            "#{} = AXIS2_PLACEMENT_3D('',#{},#{norm_id},#{ref_id});",
+            ax + f,
+            p + pt_i
+        );
+    }
+    sh
+}
+
+/// Builds a parametric multi-body ISO 10303-21 STEP file containing distinct `MANIFOLD_SOLID_BREP`
+/// solid blocks at arbitrary generated `(name, origin_mm, size_mm)` offsets.
+pub fn build_parametric_multi_body_step(
+    file_name: &str,
+    boxes: &[(&str, [f64; 3], [f64; 3])],
+) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(boxes.len() * 4096 + 2048);
+    let _ = writeln!(out, "ISO-10303-21;");
+    let _ = writeln!(out, "HEADER;");
+    let _ = writeln!(
+        out,
+        "FILE_DESCRIPTION(('Parametric Multi-Body STEP'),'2;1');"
+    );
+    let _ = writeln!(
+        out,
+        "FILE_NAME('{file_name}','2026-12-13T00:00:00',(''),(''),'ChipCutter','ChipCutter','');"
+    );
+    let _ = writeln!(
+        out,
+        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));"
+    );
+    let _ = writeln!(out, "ENDSEC;");
+    let _ = writeln!(out, "DATA;");
+    let _ = writeln!(
+        out,
+        "#1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);"
+    );
+    let _ = writeln!(
+        out,
+        "#2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');"
+    );
+    let _ = writeln!(out, "#3 = PRODUCT_CONTEXT('',#2,'mechanical');");
+    let _ = writeln!(
+        out,
+        "#4 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');"
+    );
+    let _ = writeln!(
+        out,
+        "#10 = PRODUCT('MultiBodyPart','MultiBodyPart','',(#3));"
+    );
+    let _ = writeln!(out, "#11 = PRODUCT_DEFINITION_FORMATION('','',#10);");
+    let _ = writeln!(out, "#12 = PRODUCT_DEFINITION('design','',#11,#4);");
+    let _ = writeln!(out, "#13 = PRODUCT_DEFINITION_SHAPE('','',#12);");
+    let _ = writeln!(out, "#14 = SHAPE_DEFINITION_REPRESENTATION(#13,#15);");
+    let _ = writeln!(out, "#20 = CARTESIAN_POINT('',(0.,0.,0.));");
+    let _ = writeln!(out, "#21 = DIRECTION('',(0.,0.,1.));");
+    let _ = writeln!(out, "#22 = DIRECTION('',(1.,0.,0.));");
+    let _ = writeln!(out, "#24 = DIRECTION('',(0.,1.,0.));");
+    let _ = writeln!(out, "#25 = AXIS2_PLACEMENT_3D('origin',#20,#21,#22);");
+    let _ = writeln!(out, "#101 = DIRECTION('',(0.,0.,-1.));");
+    let _ = writeln!(out, "#102 = DIRECTION('',(-1.,0.,0.));");
+    let _ = writeln!(out, "#103 = DIRECTION('',(0.,-1.,0.));");
+    let _ = writeln!(out, "#104 = VECTOR('',#22,1.);");
+    let _ = writeln!(out, "#105 = VECTOR('',#24,1.);");
+    let _ = writeln!(out, "#106 = VECTOR('',#21,1.);");
+    let _ = writeln!(out, "#107 = VECTOR('',#102,1.);");
+    let _ = writeln!(out, "#108 = VECTOR('',#103,1.);");
+    let _ = writeln!(out, "#109 = VECTOR('',#101,1.);");
+
+    let mut solid_ids = Vec::with_capacity(boxes.len());
+    for (idx, &(name, origin, size)) in boxes.iter().enumerate() {
+        let base = 1000 + (idx as u32) * 300;
+        let shell_id = emit_step_box_closed_shell(&mut out, base, origin, size);
+        let solid_id = base + 250;
+        let _ = writeln!(
+            out,
+            "#{solid_id} = MANIFOLD_SOLID_BREP('{name}',#{shell_id});"
+        );
+        solid_ids.push(solid_id);
+    }
+
+    let mut items = vec!["#25".to_string()];
+    for sid in &solid_ids {
+        items.push(format!("#{sid}"));
+    }
+    let _ = writeln!(
+        out,
+        "#15 = ADVANCED_BREP_SHAPE_REPRESENTATION('MultiBodyRep',({}),#900);",
+        items.join(",")
+    );
+    let _ = writeln!(
+        out,
+        "#900 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#904)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#901,#902,#903)) REPRESENTATION_CONTEXT('Context #1','3D Context') );"
+    );
+    let _ = writeln!(
+        out,
+        "#901 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );"
+    );
+    let _ = writeln!(
+        out,
+        "#902 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );"
+    );
+    let _ = writeln!(
+        out,
+        "#903 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );"
+    );
+    let _ = writeln!(
+        out,
+        "#904 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#901,'distance_accuracy_value','accuracy');"
+    );
+    let _ = writeln!(out, "ENDSEC;");
+    let _ = writeln!(out, "END-ISO-10303-21;");
+    out
+}
+
+/// Builds a parametric ISO 10303-21 STEP assembly (`NAUO` + `ITEM_DEFINED_TRANSFORMATION`)
+/// instantiating a single shared `CLOSED_SHELL` block of `size_mm = [lx, ly, lz]` at every
+/// `(instance_name, translate_mm, rot_z_deg)` placement.
+pub fn build_parametric_nauo_assembly_step(
+    file_name: &str,
+    size_mm: [f64; 3],
+    instances: &[(&str, [f64; 3], f64)],
+) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(4096 + instances.len() * 512);
+    let _ = writeln!(out, "ISO-10303-21;");
+    let _ = writeln!(out, "HEADER;");
+    let _ = writeln!(
+        out,
+        "FILE_DESCRIPTION(('Parametric NAUO STEP Assembly'),'2;1');"
+    );
+    let _ = writeln!(
+        out,
+        "FILE_NAME('{file_name}','2026-12-13T00:00:00',(''),(''),'ChipCutter','ChipCutter','');"
+    );
+    let _ = writeln!(
+        out,
+        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));"
+    );
+    let _ = writeln!(out, "ENDSEC;");
+    let _ = writeln!(out, "DATA;");
+    let _ = writeln!(
+        out,
+        "#1 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#2);"
+    );
+    let _ = writeln!(
+        out,
+        "#2 = APPLICATION_CONTEXT('core data for automotive mechanical design processes');"
+    );
+    let _ = writeln!(out, "#3 = PRODUCT_CONTEXT('',#2,'mechanical');");
+    let _ = writeln!(
+        out,
+        "#4 = PRODUCT_DEFINITION_CONTEXT('part definition',#2,'design');"
+    );
+
+    let _ = writeln!(out, "#10 = PRODUCT('RootAssy','RootAssy','',(#3));");
+    let _ = writeln!(out, "#11 = PRODUCT_DEFINITION_FORMATION('','',#10);");
+    let _ = writeln!(out, "#12 = PRODUCT_DEFINITION('design','',#11,#4);");
+    let _ = writeln!(out, "#13 = PRODUCT_DEFINITION_SHAPE('','',#12);");
+    let _ = writeln!(out, "#14 = SHAPE_DEFINITION_REPRESENTATION(#13,#15);");
+    let _ = writeln!(out, "#16 = AXIS2_PLACEMENT_3D('root_origin',#20,#21,#22);");
+
+    let _ = writeln!(out, "#20 = CARTESIAN_POINT('',(0.,0.,0.));");
+    let _ = writeln!(out, "#21 = DIRECTION('',(0.,0.,1.));");
+    let _ = writeln!(out, "#22 = DIRECTION('',(1.,0.,0.));");
+    let _ = writeln!(out, "#24 = DIRECTION('',(0.,1.,0.));");
+    let _ = writeln!(out, "#101 = DIRECTION('',(0.,0.,-1.));");
+    let _ = writeln!(out, "#102 = DIRECTION('',(-1.,0.,0.));");
+    let _ = writeln!(out, "#103 = DIRECTION('',(0.,-1.,0.));");
+    let _ = writeln!(out, "#104 = VECTOR('',#22,1.);");
+    let _ = writeln!(out, "#105 = VECTOR('',#24,1.);");
+    let _ = writeln!(out, "#106 = VECTOR('',#21,1.);");
+    let _ = writeln!(out, "#107 = VECTOR('',#102,1.);");
+    let _ = writeln!(out, "#108 = VECTOR('',#103,1.);");
+    let _ = writeln!(out, "#109 = VECTOR('',#101,1.);");
+
+    let shell_id = emit_step_box_closed_shell(&mut out, 1000, [0.0, 0.0, 0.0], size_mm);
+    let _ = writeln!(out, "#30 = PRODUCT('SharedBlock','SharedBlock','',(#3));");
+    let _ = writeln!(out, "#31 = PRODUCT_DEFINITION_FORMATION('','',#30);");
+    let _ = writeln!(out, "#32 = PRODUCT_DEFINITION('design','',#31,#4);");
+    let _ = writeln!(out, "#33 = PRODUCT_DEFINITION_SHAPE('','',#32);");
+    let _ = writeln!(out, "#34 = SHAPE_DEFINITION_REPRESENTATION(#33,#35);");
+    let _ = writeln!(
+        out,
+        "#35 = ADVANCED_BREP_SHAPE_REPRESENTATION('SharedRep',(#36,#37),#900);"
+    );
+    let _ = writeln!(out, "#36 = AXIS2_PLACEMENT_3D('part_origin',#20,#21,#22);");
+    let _ = writeln!(out, "#37 = MANIFOLD_SOLID_BREP('SharedSolid',#{shell_id});");
+
+    let mut root_items = vec!["#16".to_string()];
+    for (idx, &(inst_name, trans, rot_z_deg)) in instances.iter().enumerate() {
+        let base = 2000 + (idx as u32) * 20;
+        let rad = rot_z_deg.to_radians();
+        let (rx, ry) = (rad.cos(), rad.sin());
+        let pt_id = base;
+        let dir_id = base + 1;
+        let ax_id = base + 2;
+        let nauo_id = base + 3;
+        let pds_id = base + 4;
+        let idt_id = base + 5;
+        let rel_id = base + 6;
+        let cdsr_id = base + 7;
+        let _ = writeln!(
+            out,
+            "#{pt_id} = CARTESIAN_POINT('',({:.6},{:.6},{:.6}));",
+            trans[0], trans[1], trans[2]
+        );
+        let _ = writeln!(out, "#{dir_id} = DIRECTION('',({rx:.8},{ry:.8},0.));");
+        let _ = writeln!(
+            out,
+            "#{ax_id} = AXIS2_PLACEMENT_3D('inst_{idx}_target',#{pt_id},#21,#{dir_id});"
+        );
+        let _ = writeln!(
+            out,
+            "#{nauo_id} = NEXT_ASSEMBLY_USAGE_OCCURRENCE('{}','{inst_name}','',#12,#32,$);",
+            idx + 1
+        );
+        let _ = writeln!(
+            out,
+            "#{pds_id} = PRODUCT_DEFINITION_SHAPE('','',#{nauo_id});"
+        );
+        let _ = writeln!(
+            out,
+            "#{idt_id} = ITEM_DEFINED_TRANSFORMATION('','',#36,#{ax_id});"
+        );
+        let _ = writeln!(
+            out,
+            "#{rel_id} = ( REPRESENTATION_RELATIONSHIP('','',#35,#15) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{idt_id}) SHAPE_REPRESENTATION_RELATIONSHIP() );"
+        );
+        let _ = writeln!(
+            out,
+            "#{cdsr_id} = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#{rel_id},#{pds_id});"
+        );
+        root_items.push(format!("#{ax_id}"));
+    }
+
+    let _ = writeln!(
+        out,
+        "#15 = SHAPE_REPRESENTATION('RootAssy',({}),#900);",
+        root_items.join(",")
+    );
+    let _ = writeln!(
+        out,
+        "#900 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#904)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#901,#902,#903)) REPRESENTATION_CONTEXT('Context #1','3D Context') );"
+    );
+    let _ = writeln!(
+        out,
+        "#901 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );"
+    );
+    let _ = writeln!(
+        out,
+        "#902 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );"
+    );
+    let _ = writeln!(
+        out,
+        "#903 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );"
+    );
+    let _ = writeln!(
+        out,
+        "#904 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#901,'distance_accuracy_value','accuracy');"
+    );
+    let _ = writeln!(out, "ENDSEC;");
+    let _ = writeln!(out, "END-ISO-10303-21;");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use chip_cad::{MeshImportOptions, load_mesh_cad_document};

@@ -227,6 +227,8 @@ impl ChipCutterApp {
             return Err(CadError::NoGeometry);
         }
         let is_primary = self.project.primary_part_model_index() == Some(model_idx);
+        let is_part = self.project.models[model_idx].role.is_part();
+        let target_model_id = self.project.models[model_idx].id.clone();
         self.history
             .record_before_edit("Transform 3D Model", None, &self.project);
         self.project.models[model_idx].transform = xf;
@@ -236,9 +238,12 @@ impl ChipCutterApp {
             }
         }
 
-        if is_primary {
+        if is_part {
             let _ = self.sync_loaded_model_transform();
-            if let Some(loaded) = &self.assets.model {
+            if let Some(loaded) = self.assets.part_cads.get(&target_model_id) {
+                return Ok(loaded.doc.as_ref().clone());
+            }
+            if is_primary && let Some(loaded) = &self.assets.model {
                 return Ok(loaded.doc.as_ref().clone());
             }
             let entry = self.project.models[model_idx].clone();
@@ -260,17 +265,22 @@ impl ChipCutterApp {
                 .then(|| resolve_model_path(proj_dir.as_deref(), &entry.path));
             let rev = self.assets.next_revision;
             self.assets.next_revision += 1;
-            self.assets.model = Some(crate::app::LoadedModelState {
-                raw_doc,
-                applied_transform: xf,
-                applied_unit_override: entry.unit_override,
-                doc: Arc::new(doc.clone()),
-                picker,
-                topo,
-                raw_step_bytes,
-                source_path,
-                revision: rev,
-            });
+            self.assets.insert_part(
+                target_model_id,
+                crate::app::LoadedModelState {
+                    raw_doc,
+                    applied_transform: xf,
+                    applied_unit_override: entry.unit_override,
+                    doc: Arc::new(doc.clone()),
+                    picker: Arc::new(picker),
+                    topo: Arc::new(topo),
+                    raw_step_bytes,
+                    source_path,
+                    revision: rev,
+                },
+            );
+            self.assets
+                .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
             self.workers.cached_frame_geo = None;
             self.refresh_dependent_expressions();
             return Ok(doc);
@@ -388,7 +398,16 @@ impl ChipCutterApp {
         }
 
         let mut fallback: Vec<(&str, &[u8])> = Vec::new();
-        if let (Some(m), Some(first)) = (&self.assets.model, self.project.primary_part_model())
+        for m_entry in self.project.models.iter().filter(|m| m.role.is_part()) {
+            if let Some(loaded) = self.assets.part_cads.get(&m_entry.id)
+                && !loaded.raw_step_bytes.is_empty()
+            {
+                fallback.push((m_entry.id.as_str(), loaded.raw_step_bytes.as_slice()));
+                fallback.push((m_entry.path.as_str(), loaded.raw_step_bytes.as_slice()));
+            }
+        }
+        if fallback.is_empty()
+            && let (Some(m), Some(first)) = (&self.assets.model, self.project.primary_part_model())
             && !m.raw_step_bytes.is_empty()
         {
             fallback.push((first.id.as_str(), m.raw_step_bytes.as_slice()));
@@ -454,7 +473,7 @@ impl ChipCutterApp {
         self.sim_panel.cancel_in_flight();
         self.sim_panel.active_result = None;
         self.sim_panel.multi_setup_summary = None;
-        self.assets.model = None;
+        self.assets.clear_parts();
         self.project = project;
         self.session.project_file_path = project_dir.map(|d| d.join("project.chip.toml"));
         self.selection.active_setup_idx =
@@ -474,6 +493,197 @@ impl ChipCutterApp {
         if dir.is_some() {
             self.reload_fixture_models_from_disk();
         }
+    }
+
+    /// Synchronously appends an additional 3D STEP/mesh part model to the active project via the
+    /// exact same desktop `"Add Model to Project..."` (`LoadPurpose::AddPartModel`) pipeline,
+    /// returning `(assigned_model_id, loaded_cad_doc)`.
+    pub fn add_part_model_headless(
+        &mut self,
+        path: &Path,
+        explicit_id: Option<&str>,
+    ) -> Result<(String, CadDocument), CadError> {
+        let t0 = Instant::now();
+        let raw_bytes = std::fs::read(path)?;
+        let source_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("part.step")
+            .to_string();
+        let doc = chip_cad::load_model_bytes_cad_doc(&source_name, &raw_bytes, None)?;
+        let sha256_hex = compute_sha256_hex(&raw_bytes);
+        let picker = CadPicker::build(&doc);
+        let topo = TopologyGraph::build(&doc);
+        self.apply_loaded_cad_payload(
+            LoadedPayload {
+                doc: doc.clone(),
+                picker,
+                topo,
+                raw_step_bytes: raw_bytes,
+                source_path: Some(path.to_path_buf()),
+                unit_override: None,
+                initial_transform: None,
+                sha256_hex,
+                purpose: LoadPurpose::AddPartModel,
+                pre_seeded_project: None,
+            },
+            t0.elapsed().as_millis(),
+        );
+        let mut assigned_id = self
+            .project
+            .models
+            .last()
+            .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
+        if let Some(wanted) = explicit_id
+            && !wanted.trim().is_empty()
+            && assigned_id != wanted
+            && self.project.model_by_id(wanted).is_none()
+        {
+            if let Some(last) = self.project.models.last_mut() {
+                last.id = wanted.to_string();
+            }
+            for setup in &mut self.project.setups {
+                for pl in &mut setup.part_placements {
+                    if pl.model_id == assigned_id {
+                        pl.model_id = wanted.to_string();
+                    }
+                }
+            }
+            if let Some(state) = self.assets.part_cads.remove(&assigned_id) {
+                self.assets.insert_part(wanted.to_string(), state);
+            }
+            assigned_id = wanted.to_string();
+            self.assets
+                .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
+        }
+        Ok((assigned_id, doc))
+    }
+
+    /// Synchronously reloads a specific part model (`model_id`) from `path` via the exact desktop
+    /// associative reload pipeline (`LoadPurpose::ReloadRebind`), preserving untouched sibling models.
+    pub fn reload_part_model_headless(
+        &mut self,
+        model_id: &str,
+        path: &Path,
+    ) -> Result<CadReloadReport, CadError> {
+        let t0 = Instant::now();
+        let raw_bytes = std::fs::read(path)?;
+        let source_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("part.step")
+            .to_string();
+        let unit_override = self
+            .project
+            .model_by_id(model_id)
+            .and_then(|m| m.unit_override);
+        let doc = chip_cad::load_model_bytes_cad_doc(&source_name, &raw_bytes, unit_override)?;
+        let sha256_hex = compute_sha256_hex(&raw_bytes);
+        let picker = CadPicker::build(&doc);
+        let topo = TopologyGraph::build(&doc);
+        self.session.last_reload_report = None;
+        self.apply_loaded_cad_payload(
+            LoadedPayload {
+                doc,
+                picker,
+                topo,
+                raw_step_bytes: raw_bytes,
+                source_path: Some(path.to_path_buf()),
+                unit_override,
+                initial_transform: None,
+                sha256_hex,
+                purpose: LoadPurpose::ReloadRebind {
+                    update_path: true,
+                    model_id: Some(model_id.to_string()),
+                },
+                pre_seeded_project: None,
+            },
+            t0.elapsed().as_millis(),
+        );
+        self.session.last_reload_report.clone().ok_or_else(|| {
+            CadError::StepParse(format!(
+                "STEP reload for '{}' ('{}') produced no CadReloadReport",
+                model_id,
+                path.display()
+            ))
+        })
+    }
+
+    /// Updates a single part model or STEP solid body's inclusion and/or rigid SE(3) placement on
+    /// `self.project.setups[setup_idx]` with atomic Undo, seeding sibling placements cleanly,
+    /// invalidating composed Setup caches, and marking affected operations dirty.
+    pub fn set_setup_part_pose_headless(
+        &mut self,
+        setup_idx: usize,
+        model_id: &str,
+        body_index: Option<u32>,
+        included: Option<bool>,
+        transform: Option<chip_cam::SetupModelTransform>,
+    ) -> Result<chip_cam::SetupPartPlacement, String> {
+        if setup_idx >= self.project.setups.len() {
+            return Err(format!("invalid setup index {setup_idx}"));
+        }
+        if !self
+            .project
+            .models
+            .iter()
+            .any(|m| m.role.is_part() && m.id == model_id)
+        {
+            return Err(format!("part model '{model_id}' not found in project"));
+        }
+        let part_cads = self.assets.part_cad_docs(&self.project);
+        self.history
+            .record_before_edit("Update Setup Part Placement", None, &self.project);
+        self.project.seed_setup_part_placements(
+            setup_idx,
+            &part_cads,
+            body_index.map(|_| model_id),
+        );
+        let existing = self.project.setups[setup_idx]
+            .part_placements
+            .iter()
+            .find(|p| p.matches_key(model_id, body_index))
+            .cloned()
+            .unwrap_or_else(|| match body_index {
+                Some(bi) => chip_cam::SetupPartPlacement::for_body(
+                    model_id.to_string(),
+                    bi,
+                    part_cads
+                        .get(model_id)
+                        .and_then(|d| d.body_display_name(chip_cad::BodyId(bi)))
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                ),
+                None => chip_cam::SetupPartPlacement::new(model_id.to_string()),
+            });
+        let updated = chip_cam::SetupPartPlacement {
+            model_id: model_id.to_string(),
+            body_index,
+            body_name_hint: existing.body_name_hint,
+            included: included.unwrap_or(existing.included),
+            transform: transform.unwrap_or(existing.transform),
+        };
+        updated.validate().map_err(|e| e.to_string())?;
+        self.project
+            .apply_setup_part_placement(setup_idx, updated.clone());
+        self.assets.invalidate_composed_cache();
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
+        self.invalidate_headless_preview_caches();
+        Ok(updated)
+    }
+
+    /// Returns a loaded individual part model's [`CadDocument`] by `model_id`.
+    #[must_use]
+    pub fn part_model_doc_headless(&self, model_id: &str) -> Option<&CadDocument> {
+        self.assets.part_cads.get(model_id).map(|m| m.doc.as_ref())
+    }
+
+    /// Composes and returns the Setup-space [`CadDocument`] for `setup_idx` from loaded `part_cads`.
+    pub fn composed_setup_cad_headless(&mut self, setup_idx: usize) -> Result<CadDocument, String> {
+        let part_cads = self.assets.part_cad_docs(&self.project);
+        chip_project::compose_setup_cad_document(&self.project, setup_idx, &part_cads)
+            .map(|c| c.doc)
     }
 
     /// Updates `model_transform` on `self.project.setups[setup_idx]` with atomic Undo, invalidates

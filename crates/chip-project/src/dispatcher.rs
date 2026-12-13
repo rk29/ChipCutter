@@ -30,8 +30,9 @@ use crate::{
     },
     document::ProjectDocument,
     pipeline::{
-        SetupSimRequest, compute_in_setup_carryover_stock, compute_setup_carryover_stock,
-        resolve_setup_kinematics,
+        SetupSimRequest, compute_in_setup_carryover_stock,
+        compute_in_setup_carryover_stock_with_parts, compute_setup_carryover_stock,
+        compute_setup_carryover_stock_with_parts, resolve_setup_kinematics,
     },
 };
 
@@ -96,6 +97,7 @@ struct QueuedOpTask {
     carryover_stock: Option<Arc<TriDexelStock>>,
     input_hash: OperationInputHash,
     cancel_token: Arc<AtomicBool>,
+    cad_override: Option<Arc<CadDocument>>,
 }
 
 enum UpstreamReadiness {
@@ -297,6 +299,7 @@ pub struct JobDispatcher {
     carryover_errors: HashMap<(usize, u64), String>,
     in_flight_carryover: HashSet<(usize, u64)>,
     active_cad: Option<(Arc<CadDocument>, u64)>,
+    active_part_cads: Option<Arc<BTreeMap<String, CadDocument>>>,
     active_fixture_docs: Arc<BTreeMap<String, Arc<CadDocument>>>,
     active_machine_z_travel_mm: Option<f64>,
     wakeup_cb: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -328,6 +331,7 @@ impl JobDispatcher {
             carryover_errors: HashMap::new(),
             in_flight_carryover: HashSet::new(),
             active_cad: None,
+            active_part_cads: None,
             active_fixture_docs: Arc::new(BTreeMap::new()),
             active_machine_z_travel_mm: None,
             wakeup_cb,
@@ -343,6 +347,23 @@ impl JobDispatcher {
     ) {
         self.active_fixture_docs = Arc::new(fixture_docs);
         self.active_machine_z_travel_mm = machine_z_travel_mm;
+    }
+
+    /// Updates the loaded `ModelRole::Part` CAD documents used to compose each Setup's effective
+    /// multi-part [`CadDocument`] during asynchronous background toolpath generation and carryover.
+    pub fn set_part_cads(&mut self, part_cads: Option<BTreeMap<String, CadDocument>>) {
+        self.active_part_cads = part_cads.map(Arc::new);
+    }
+
+    fn resolved_setup_cad_override(
+        &self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+    ) -> Option<Arc<CadDocument>> {
+        let parts = self.active_part_cads.as_deref()?;
+        crate::bundle::compose_setup_cad_document(project, setup_idx, parts)
+            .ok()
+            .map(|c| Arc::new(c.doc))
     }
 
     pub fn is_busy(&self) -> bool {
@@ -410,6 +431,7 @@ impl JobDispatcher {
         self.carryover_cache.clear();
         self.carryover_errors.clear();
         self.active_cad = None;
+        self.active_part_cads = None;
         self.active_fixture_docs = Arc::new(BTreeMap::new());
         self.active_machine_z_travel_mm = None;
         self.epoch = self.epoch.wrapping_add(1);
@@ -660,6 +682,7 @@ impl JobDispatcher {
                         let machine_max_rpm = resolved_machine.as_ref().map(|m| m.spindle.max_rpm);
                         let max_rotary_rate_deg_min =
                             resolve_setup_kinematics(project, s_idx, None).max_rotary_rate_deg_min;
+                        let cad_override = self.resolved_setup_cad_override(project, s_idx);
                         tasks.push(QueuedOpTask {
                             setup: project.setups[s_idx].clone(),
                             sketches: Arc::clone(&shared_sketches),
@@ -678,6 +701,7 @@ impl JobDispatcher {
                             carryover_stock: effective_carryover,
                             input_hash,
                             cancel_token,
+                            cad_override,
                         });
                         queued_count += 1;
                     }
@@ -717,6 +741,7 @@ impl JobDispatcher {
         let proj_owned = project.clone();
         let cache_owned = cache.clone();
         let cad_owned = Arc::clone(cad_doc);
+        let parts_owned = self.active_part_cads.clone();
 
         rayon::spawn(move || {
             let mut req = SetupSimRequest::new(
@@ -727,7 +752,12 @@ impl JobDispatcher {
                 &cache_owned,
             );
             req.backend_choice = SimComputeBackendChoice::Auto;
-            let res = compute_setup_carryover_stock(&req).and_then(|opt| {
+            let res = if let Some(ref parts) = parts_owned {
+                compute_setup_carryover_stock_with_parts(&req, parts)
+            } else {
+                compute_setup_carryover_stock(&req)
+            }
+            .and_then(|opt| {
                 opt.map(|c| Arc::new(c.stock))
                     .ok_or_else(|| "carryover stock not configured".to_string())
             });
@@ -758,6 +788,7 @@ impl JobDispatcher {
         let proj_owned = project.clone();
         let cache_owned = cache.clone();
         let cad_owned = Arc::clone(cad_doc);
+        let parts_owned = self.active_part_cads.clone();
 
         rayon::spawn(move || {
             let mut req = SetupSimRequest::new(
@@ -768,7 +799,12 @@ impl JobDispatcher {
                 &cache_owned,
             );
             req.backend_choice = SimComputeBackendChoice::Auto;
-            let res = compute_in_setup_carryover_stock(&req, &upstream_indices).map(Arc::new);
+            let res = if let Some(ref parts) = parts_owned {
+                compute_in_setup_carryover_stock_with_parts(&req, parts, &upstream_indices)
+            } else {
+                compute_in_setup_carryover_stock(&req, &upstream_indices)
+            }
+            .map(Arc::new);
             let _ = tx.send((epoch, setup_idx, digest, res));
             if let Some(cb) = &wakeup {
                 cb();
@@ -781,7 +817,10 @@ impl JobDispatcher {
         for task in tasks {
             let tx = self.tx.clone();
             let wakeup = self.wakeup_cb.clone();
-            let cad = Arc::clone(cad_doc);
+            let cad = task
+                .cad_override
+                .clone()
+                .unwrap_or_else(|| Arc::clone(cad_doc));
 
             rayon::spawn(move || {
                 let op_id = task.op.id.clone();
@@ -1074,6 +1113,7 @@ impl JobDispatcher {
                             let max_rotary_rate_deg_min =
                                 resolve_setup_kinematics(project, s_idx, None)
                                     .max_rotary_rate_deg_min;
+                            let cad_override = self.resolved_setup_cad_override(project, s_idx);
                             next_tasks.push(QueuedOpTask {
                                 setup: project.setups[s_idx].clone(),
                                 sketches: Arc::clone(&shared_sketches),
@@ -1092,6 +1132,7 @@ impl JobDispatcher {
                                 carryover_stock: effective_carryover,
                                 input_hash,
                                 cancel_token,
+                                cad_override,
                             });
                         }
                         UpstreamReadiness::FailedUpstream { op_name, message } => {
@@ -1545,6 +1586,7 @@ fn generate_project_blocking_inner(
                                 carryover_stock: effective_carryover,
                                 input_hash: hash,
                                 cancel_token: Arc::new(AtomicBool::new(false)),
+                                cad_override: None,
                             },
                         ));
                     }

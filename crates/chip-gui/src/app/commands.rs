@@ -224,6 +224,7 @@ impl ChipCutterApp {
             }
             CommandId::ExportChipzBundle => self.export_chipz_dialog(),
             CommandId::ImportStepModel => self.open_step_dialog(ctx),
+            CommandId::AddPartModel => self.open_add_model_dialog(ctx),
             CommandId::ImportMesh3D => self.modals.mesh_import.open_with_file_picker(),
             CommandId::ReloadStepModel => self.reload_active_step_model(ctx),
             CommandId::ImportVector2D => self.modals.vector_import.open_with_file_picker(),

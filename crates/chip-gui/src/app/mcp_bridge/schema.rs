@@ -149,7 +149,7 @@ pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
                 "required": ["kind"],
                 "additionalProperties": false
             }),
-            annotations: ui_edit,
+            annotations: ui_edit.clone(),
         },
         ToolDefinition {
             name: "gui_capture_viewport".to_string(),
@@ -247,6 +247,36 @@ pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
                 idempotent_hint: Some(true),
                 open_world_hint: Some(false),
             }),
+        },
+        ToolDefinition {
+            name: "gui_select_model".to_string(),
+            description: "Select a 3D model (and optional multi-body STEP solid body index) in the desktop Project Browser and Model Properties inspector.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "model_id": { "type": "string", "description": "Target ModelEntry ID." },
+                    "body_index": { "type": "integer", "description": "Optional 0-based STEP solid body index to focus." }
+                },
+                "required": ["model_id"],
+                "additionalProperties": false
+            }),
+            annotations: ui_edit.clone(),
+        },
+        ToolDefinition {
+            name: "gui_focus_setup_part".to_string(),
+            description: "Select a Setup and focus a specific part model or STEP solid body inside Setup Inspector's Parts & Placement controls (optionally toggling the 3D transform gizmo).".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "setup": { "type": "string", "description": "Optional Setup ID, name, or 0-based index (defaults to active Setup)." },
+                    "model_id": { "type": "string", "description": "Target part model ID." },
+                    "body_index": { "type": "integer", "description": "Optional 0-based STEP solid body index." },
+                    "enable_gizmo": { "type": "boolean", "description": "Optional flag to enable or disable the 3D part transform gizmo." }
+                },
+                "required": ["model_id"],
+                "additionalProperties": false
+            }),
+            annotations: ui_edit,
         },
     ]
 }

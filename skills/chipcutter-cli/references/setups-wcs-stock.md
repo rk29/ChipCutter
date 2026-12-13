@@ -1,6 +1,6 @@
 # Setups, Stock, WCS, Model Pose, & 4th-Axis Rotary
 
-Covers all 12 `chipcutter setup` subcommands: `list`, `inspect`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-rotary`, `set-post`, and `set-target-bodies`.
+Covers all 14 `chipcutter setup` subcommands: `list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, and `set-target-bodies`.
 
 Setups can be targeted via `--setup <sel>` using a 0-based index (`0`), Setup ID (`setup_1`), or Setup name (`"Setup 1"`). Omitting `--setup` defaults to Setup 0 where optional. Every mutating subcommand accepts `-o, --output <path>` and `--json`.
 
@@ -11,6 +11,7 @@ Setups can be targeted via `--setup <sel>` using a 0-based index (`0`), Setup ID
 ```bash
 chipcutter setup list <project_or_chipz> [--json]
 chipcutter setup inspect <project_or_chipz> [--setup <sel>] [--json]
+chipcutter setup list-parts <project_or_chipz> [--setup <sel>] [--json]
 
 chipcutter setup add <project> \
   [--name <str>] [--id <id>] [--wcs-slot g54..g59|g59.1..g59.3|default] \
@@ -88,6 +89,17 @@ chipcutter setup set-model-pose <project> [--setup <sel>] [OPTIONS]
 | `--reset` | Reset per-Setup model pose to identity before applying other flags. |
 
 Use `setup set-model-pose` for Op-2 flips (e.g. `--rot-x 180`), standing a bracket on its side for side-face drilling, or angling a part in a sine vise without affecting Op-1 selections or WCS.
+
+### `setup set-part-pose`
+Independently includes/excludes or positions a single part model (`<model_id>`) or STEP solid body (`<model_id>:<body_index>`) inside a Setup without disturbing sibling parts or bodies:
+
+```bash
+chipcutter setup set-part-pose <project> --part <model_id[:body_idx]> [--setup <sel>] \
+  [--include | --exclude] [--translate X,Y,Z] [--rotate RX,RY,RZ] \
+  [--move-x/y/z <mm>] [--rot-x/y/z <deg>] [--rot-axis X,Y,Z --rot-angle <deg>] \
+  [--y-up-to-z-up] [--lay-flat-face <face_id>] [--center-xy] \
+  [--drop-z0 | --align-top-z0] [--reset] [-o <out>] [--json]
+```
 
 ---
 

@@ -20,7 +20,7 @@ use crate::{
             find_setup_index, parse_box_anchor, parse_param_length_deferred, parse_param_vec3,
             parse_wcs_slot, print_json, save_project_to_dest,
         },
-        load_primary_cad_for_project,
+        load_setup_cad_doc,
         workholding_plate::{find_fixture_plate_index, parse_pin_z_datum},
     },
     io::CliExitCode,
@@ -342,7 +342,7 @@ pub fn run_setup_set_stock(
     proj.setups[idx].stock_transform = stock_xf;
 
     mark_setup_and_carryover_dirty(&mut proj, idx);
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let resolved =
         proj.setups[idx].resolve_with_sketches(&cad_doc, &proj.sketches, proj.display_units)?;
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
@@ -451,7 +451,7 @@ fn parse_feature_point_ref(
 pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, idx, args.project.parent())?;
     let ctx = EvalContext::new(proj.display_units);
 
     if let Some(ref slot) = args.slot {

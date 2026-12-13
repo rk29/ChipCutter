@@ -1020,6 +1020,8 @@ fn compute_scene_edges_signature(
     if !highlight.sketch_preview_polys.is_empty()
         || highlight.sketch_snap_marker.is_some()
         || highlight.measure_state.is_some()
+        || highlight.part_transform_gizmo.is_some()
+        || highlight.part_gizmo_preview_box.is_some()
     {
         return None;
     }

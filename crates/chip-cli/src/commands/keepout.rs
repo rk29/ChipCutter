@@ -19,7 +19,7 @@ use crate::{
             find_setup_index, parse_param_length_deferred, print_json, save_project_to_dest,
             split_csv,
         },
-        load_primary_cad_for_project, load_project_or_chipz,
+        load_project_or_chipz, load_setup_cad_doc,
     },
     io::CliExitCode,
 };
@@ -311,7 +311,7 @@ pub fn run_keepout_list(args: KeepoutListArgs) -> Result<CliExitCode, Box<dyn st
 pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let ctx = EvalContext::new(proj.display_units);
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, 0, args.project.parent())?;
 
     let (auto_id, name) = next_shared_avoid_id_and_name(&proj, args.name.as_deref());
     let id = if let Some(explicit) = args.id {
@@ -332,6 +332,7 @@ pub fn run_keepout_add(args: KeepoutAddArgs) -> Result<CliExitCode, Box<dyn std:
         &proj,
         &cad_doc,
         &GeometrySelectionQuery {
+            model_id: None,
             faces: args.faces.as_deref(),
             edges: args.edges.as_deref(),
             holes: args.holes.as_deref(),
@@ -422,12 +423,13 @@ pub fn run_keepout_edit(args: KeepoutEditArgs) -> Result<CliExitCode, Box<dyn st
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_avoid_index(&proj, &args.id)?;
     let ctx = EvalContext::new(proj.display_units);
-    let cad_doc = load_primary_cad_for_project(&proj, args.project.parent())?;
+    let cad_doc = load_setup_cad_doc(&proj, 0, args.project.parent())?;
 
     let new_sels = build_geometry_selections(
         &proj,
         &cad_doc,
         &GeometrySelectionQuery {
+            model_id: None,
             faces: args.faces.as_deref(),
             edges: args.edges.as_deref(),
             holes: args.holes.as_deref(),

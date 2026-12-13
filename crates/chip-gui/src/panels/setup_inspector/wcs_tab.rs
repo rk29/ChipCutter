@@ -18,7 +18,13 @@ use crate::{
     },
 };
 
-use super::{render_post_body, render_work_offset_row, show_27pt_xy_matrix};
+use super::{
+    SetupMultiPartCtx,
+    part_placements_card::{
+        PartPlacementsCardCtx, render_part_placements_card, should_show_part_placements_card,
+    },
+    render_post_body, render_work_offset_row, show_27pt_xy_matrix,
+};
 
 /// Deferred legacy project-level rigid pose migration action triggered inside `[WCS & Post]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,11 +33,13 @@ pub(super) enum LegacyPoseAction {
     ClearLegacy,
 }
 
-pub(super) struct WcsTabCtx<'a> {
+pub(super) struct WcsTabCtx<'a, 'b> {
     pub(super) setup: &'a mut Setup,
     pub(super) setup_idx: usize,
     pub(super) project_dir: Option<&'a Path>,
     pub(super) cad_doc: Option<&'a CadDocument>,
+    pub(super) part_models: &'a [chip_project::ModelEntry],
+    pub(super) multi_part: Option<&'a mut SetupMultiPartCtx<'b>>,
     pub(super) eval_ctx: &'a EvalContext,
     pub(super) display_unit: DisplayUnit,
     pub(super) resolved: Option<Result<&'a ResolvedSetup, &'a str>>,
@@ -43,10 +51,38 @@ pub(super) struct WcsTabCtx<'a> {
     pub(super) mutated_label: &'a mut Option<&'static str>,
 }
 
-pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_>) {
+pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_, '_>) {
     let idx = ctx.setup_idx;
+    let show_multi_part = ctx.multi_part.as_ref().is_some_and(|mp| {
+        should_show_part_placements_card(ctx.setup, ctx.part_models, mp.part_cads)
+    });
+    if show_multi_part && let Some(mp) = ctx.multi_part.as_mut() {
+        section_card(
+            ui,
+            ("setup_part_placements_card", idx),
+            "Setup Parts & Placement",
+            true,
+            |ui| {
+                render_part_placements_card(
+                    ui,
+                    &mut PartPlacementsCardCtx {
+                        setup: ctx.setup,
+                        setup_idx: idx,
+                        part_models: ctx.part_models,
+                        part_cads: mp.part_cads,
+                        selected_setup_part: mp.selected_setup_part,
+                        part_gizmo: mp.part_gizmo,
+                        display_unit: ctx.display_unit,
+                        pick_mode: ctx.pick_mode,
+                        mutated_label: ctx.mutated_label,
+                    },
+                );
+            },
+        );
+    }
+
     let body_count = ctx.cad_doc.map_or(0, |d| d.bodies.len());
-    if body_count > 1 || !ctx.setup.target_bodies.is_empty() {
+    if !show_multi_part && (body_count > 1 || !ctx.setup.target_bodies.is_empty()) {
         section_card(
             ui,
             ("setup_target_bodies_card", idx),
@@ -57,7 +93,12 @@ pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_>) {
             },
         );
     }
-    if ctx.cad_doc.is_some() {
+    let has_specific_part_selected = show_multi_part
+        && ctx
+            .multi_part
+            .as_ref()
+            .is_some_and(|mp| mp.selected_setup_part.is_some());
+    if ctx.cad_doc.is_some() && !has_specific_part_selected {
         section_card(
             ui,
             ("setup_model_pose_card", idx),
@@ -104,7 +145,7 @@ pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_>) {
     );
 }
 
-fn render_target_bodies_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
+fn render_target_bodies_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_, '_>) {
     let bodies = ctx.cad_doc.map_or(&[][..], |d| d.bodies.as_slice());
     let mut all_bodies = ctx.setup.target_bodies.is_empty();
     let can_select_explicit = !bodies.is_empty();
@@ -198,7 +239,7 @@ fn render_target_bodies_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
     }
 }
 
-fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
+fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_, '_>) {
     let Some(doc) = ctx.cad_doc else {
         return;
     };
@@ -406,7 +447,7 @@ fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
     }
 }
 
-fn render_wcs_orient_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
+fn render_wcs_orient_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_, '_>) {
     let setup_idx = ctx.setup_idx;
     let tok = ThemeTokens::from_ui(ui);
     let is_model = matches!(
@@ -825,7 +866,7 @@ fn describe_axis_ref(axis_ref: Option<&WcsAxisRef>) -> String {
     }
 }
 
-fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
+fn render_wcs_origin_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_, '_>) {
     let setup_idx = ctx.setup_idx;
     let is_stock_pt = matches!(ctx.setup.wcs.origin, WcsOriginMode::StockBoxPoint { .. });
     let is_model_pt = matches!(ctx.setup.wcs.origin, WcsOriginMode::ModelBoxPoint { .. });

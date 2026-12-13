@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::{
     commands::{
         generate::{matches_op_filter, matches_setup_filter},
-        load_primary_cad_for_project, load_project_or_chipz,
+        load_project_or_chipz, load_setup_cad_doc,
     },
     io::CliExitCode,
 };
@@ -181,7 +181,7 @@ pub fn run_advisor_check(
     let loaded = load_project_or_chipz(&args.project)?;
     let proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
-    let loaded_cad = load_primary_cad_for_project(&proj_doc, proj_dir).ok();
+    let loaded_cad = load_setup_cad_doc(&proj_doc, 0, proj_dir).ok();
 
     let machine = match args.machine.as_deref() {
         Some(mid) => resolve_machine_definition_cli_override(mid, proj_dir)?,
@@ -278,7 +278,7 @@ pub fn run_advisor_fix(args: AdvisorFixArgs) -> Result<CliExitCode, Box<dyn std:
     let loaded = load_project_or_chipz(&args.project)?;
     let mut proj_doc = loaded.proj;
     let proj_dir = loaded.dir.as_deref();
-    let loaded_cad = load_primary_cad_for_project(&proj_doc, proj_dir).ok();
+    let loaded_cad = load_setup_cad_doc(&proj_doc, 0, proj_dir).ok();
 
     let dest_path = match args.output {
         Some(out) => out,

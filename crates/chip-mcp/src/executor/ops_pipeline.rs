@@ -20,11 +20,11 @@ use chip_project::{
     AllSetupsSimRequest, ProjectDocument, SetupPostRequest, SetupSimRequest, ToolpathCache,
     analyze_project_machinability, create_adaptive_2d_operation_in_setup,
     create_default_operation_in_setup, delete_operation_in_setup, duplicate_operation_in_setup,
-    export_chipz_bundle, generate_project_blocking_in_dir, invalidate_changed_rest_dependents,
+    export_chipz_bundle, generate_project_blocking_with_parts, invalidate_changed_rest_dependents,
     mark_ops_dirty_with_rest, move_operation_to_slot, post_process_project_setup,
-    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups,
-    simulate_project_setup, snapshot_rest_upstream_ids, unpack_chipz_bundle,
-    validate_project_with_machine,
+    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
+    simulate_project_setup_with_parts, snapshot_rest_upstream_ids, unpack_chipz_bundle,
+    validate_project_with_machine_and_parts,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 use chip_tools::{AUTO_MATERIAL_PRESET_ID, builtin_workpiece_materials};
@@ -354,7 +354,27 @@ pub(crate) fn tool_op_select(
         })
         .unwrap_or_default();
 
-    let mut new_items = build_cad_selections(&assets.primary_cad, &faces, &holes, &edges)?;
+    let target_doc = if let Some(mid) = arg_str(args, "model_id") {
+        assets
+            .part_cads
+            .get(mid)
+            .ok_or_else(|| format!("part model '{mid}' not found in loaded CAD assets"))?
+    } else {
+        assets.primary_cad()
+    };
+    let mut new_items = build_cad_selections(target_doc, &faces, &holes, &edges)?;
+    if let Some(mid) = arg_str(args, "model_id") {
+        for item in &mut new_items {
+            match item {
+                chip_cam::GeometrySelectionItem::PlanarFace { binding }
+                | chip_cam::GeometrySelectionItem::ClosedLoop { binding, .. }
+                | chip_cam::GeometrySelectionItem::CylindricalHole { binding } => {
+                    binding.model_id = Some(mid.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
     new_items.extend(build_sketch_selections(project, &sketches)?);
 
     let op = &mut project.setups[si].operations[oi];
@@ -418,7 +438,7 @@ pub(crate) fn tool_advisor_check(
     args: &Value,
 ) -> Result<Value, String> {
     let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
-    let report = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+    let report = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
     let strict = arg_bool(args, "strict").unwrap_or(false);
     let passed = !strict || report.critical_count == 0;
     Ok(json!({
@@ -439,11 +459,11 @@ pub(crate) fn tool_advisor_fix(
 ) -> Result<Value, String> {
     let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
     let fix_all = arg_bool(args, "all").unwrap_or(false);
-    let before = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+    let before = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
     let mut applied = Vec::new();
 
     for _pass in 0..4 {
-        let cur = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+        let cur = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
         let mut pass_changes = 0usize;
         for (si, s_rep) in cur.setups.iter().enumerate() {
             for (oi, o_rep) in s_rep.operations.iter().enumerate() {
@@ -476,7 +496,7 @@ pub(crate) fn tool_advisor_fix(
         }
     }
 
-    let after = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+    let after = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
     Ok(json!({
         "applied_count": applied.len(),
         "before_critical_count": before.critical_count,
@@ -495,18 +515,18 @@ pub(crate) fn tool_validate(
     args: &Value,
 ) -> Result<Value, String> {
     let machine = resolve_machine_for_session(project, ctx, arg_str(args, "machine"))?;
-    let report = validate_project_with_machine(
+    let report = validate_project_with_machine_and_parts(
         project,
         ctx.project_dir.as_deref(),
-        Some(&assets.primary_cad),
+        Some(&assets.part_cads),
         Some(&machine),
     );
     let mut passed = report.is_valid();
 
     let gen_summary = if arg_bool(args, "generate").unwrap_or(false) {
-        let gen_rep = generate_project_blocking_in_dir(
+        let gen_rep = generate_project_blocking_with_parts(
             project,
-            &assets.primary_cad,
+            &assets.part_cads,
             ctx.project_dir.as_deref(),
             cache,
             assets.cad_revision,
@@ -525,7 +545,7 @@ pub(crate) fn tool_validate(
 
     let strict_physics = arg_bool(args, "strict_physics").unwrap_or(false);
     let physics = if strict_physics || arg_bool(args, "physics").unwrap_or(false) {
-        let phys = analyze_project_machinability(project, &machine, Some(&assets.primary_cad));
+        let phys = analyze_project_machinability(project, &machine, Some(assets.primary_cad()));
         if strict_physics && phys.critical_count > 0 {
             passed = false;
         }
@@ -553,9 +573,9 @@ pub(crate) fn tool_generate(
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let rep = generate_project_blocking_in_dir(
+    let rep = generate_project_blocking_with_parts(
         project,
-        &assets.primary_cad,
+        &assets.part_cads,
         ctx.project_dir.as_deref(),
         cache,
         assets.cad_revision,
@@ -643,9 +663,9 @@ pub(crate) fn tool_simulate(
     args: &Value,
 ) -> Result<Value, String> {
     // Ensure toolpaths are generated before simulation.
-    let gen_rep = generate_project_blocking_in_dir(
+    let gen_rep = generate_project_blocking_with_parts(
         project,
-        &assets.primary_cad,
+        &assets.part_cads,
         ctx.project_dir.as_deref(),
         cache,
         assets.cad_revision,
@@ -680,14 +700,14 @@ pub(crate) fn tool_simulate(
     let all_setups = arg_bool(args, "all_setups").unwrap_or(false);
     let report = if all_setups {
         let mut req =
-            AllSetupsSimRequest::new(project, &assets.primary_cad, assets.cad_revision, cache);
+            AllSetupsSimRequest::new(project, assets.primary_cad(), assets.cad_revision, cache);
         req.project_dir = ctx.project_dir.as_deref();
         req.resolution = resolution;
         req.engine = engine;
         req.backend_choice = backend;
         req.verify_config = verify_config;
         req.evaluate_surface_finish = surface_finish;
-        let all = simulate_all_setups(&req)?;
+        let all = simulate_all_setups_with_parts(&req, &assets.part_cads)?;
         let mut passed = true;
         let setups_json: Vec<Value> = all
             .iter()
@@ -733,8 +753,13 @@ pub(crate) fn tool_simulate(
         } else {
             engine
         };
-        let mut req =
-            SetupSimRequest::new(project, si, &assets.primary_cad, assets.cad_revision, cache);
+        let mut req = SetupSimRequest::new(
+            project,
+            si,
+            assets.primary_cad(),
+            assets.cad_revision,
+            cache,
+        );
         req.project_dir = ctx.project_dir.as_deref();
         req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
         req.resolution = resolution;
@@ -743,7 +768,7 @@ pub(crate) fn tool_simulate(
         req.verify_config = verify_config;
         req.evaluate_surface_finish = surface_finish;
 
-        let res = simulate_project_setup(&req)?;
+        let res = simulate_project_setup_with_parts(&req, &assets.part_cads)?;
         let counts = res.diagnostic_counts();
 
         let exported_stl = if let Some(stl_path) = arg_str(args, "export_stock_stl") {
@@ -838,10 +863,10 @@ pub(crate) fn tool_build_gcode(
 
     // 1. Validate project
     let machine = resolve_machine_for_session(project, ctx, None)?;
-    let val = validate_project_with_machine(
+    let val = validate_project_with_machine_and_parts(
         project,
         ctx.project_dir.as_deref(),
-        Some(&assets.primary_cad),
+        Some(&assets.part_cads),
         Some(&machine),
     );
     if !val.is_valid() {
@@ -853,9 +878,9 @@ pub(crate) fn tool_build_gcode(
     }
 
     // 2. Generate toolpaths
-    let gen_rep = generate_project_blocking_in_dir(
+    let gen_rep = generate_project_blocking_with_parts(
         project,
-        &assets.primary_cad,
+        &assets.part_cads,
         ctx.project_dir.as_deref(),
         cache,
         assets.cad_revision,
@@ -888,14 +913,19 @@ pub(crate) fn tool_build_gcode(
         } else {
             SimEngineKind::Heightmap
         };
-        let mut sim_req =
-            SetupSimRequest::new(project, si, &assets.primary_cad, assets.cad_revision, cache);
+        let mut sim_req = SetupSimRequest::new(
+            project,
+            si,
+            assets.primary_cad(),
+            assets.cad_revision,
+            cache,
+        );
         sim_req.project_dir = ctx.project_dir.as_deref();
         sim_req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
         sim_req.engine = engine;
         sim_req.backend_choice = SimComputeBackendChoice::Cpu;
 
-        let sim = simulate_project_setup(&sim_req)?;
+        let sim = simulate_project_setup_with_parts(&sim_req, &assets.part_cads)?;
         let counts = sim.diagnostic_counts();
         if counts.has_critical_errors() {
             let criticals: Vec<_> = sim.critical_diagnostics().collect();
@@ -918,10 +948,11 @@ pub(crate) fn tool_build_gcode(
             .map_err(|e| format!("failed to resolve post profile '{post_key}': {e}"))?;
 
         let stem = project.setups[si].id.clone();
+        let composed_for_post = assets.composed_setup_cad(project, si)?;
         let post_req = SetupPostRequest {
             project,
             setup_idx: si,
-            cad_doc: &assets.primary_cad,
+            cad_doc: &composed_for_post,
             cad_revision: assets.cad_revision,
             cache,
             post_profile: &profile,

@@ -870,4 +870,188 @@ impl BddDriver for CliDriver {
     ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
         self.apply_authorized_mcp_edit_and_undo_impl(bearer_token, authorized_op_name)
     }
+
+    fn set_setup_part_pose(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        part_key: &chip_cad::PartKey,
+        included: Option<bool>,
+        transform: Option<chip_cam::SetupModelTransform>,
+        model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        let setup_id = setup_id_at(project, setup_idx)?;
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_set_part_pose",
+            project,
+            None,
+            Some(model_files),
+        )?;
+        let part_arg = match part_key.body_index {
+            Some(bi) => format!("{}:{bi}", part_key.model_id),
+            None => part_key.model_id.clone(),
+        };
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let mut owned_args = vec![
+            "setup".to_string(),
+            "set-part-pose".to_string(),
+            proj_arg.clone(),
+            "--setup".to_string(),
+            setup_id,
+            "--part".to_string(),
+            part_arg,
+            "-o".to_string(),
+            proj_arg,
+            "--json".to_string(),
+        ];
+        match included {
+            Some(true) => owned_args.push("--include".to_string()),
+            Some(false) => owned_args.push("--exclude".to_string()),
+            None => {}
+        }
+        if let Some(xf) = transform {
+            owned_args.push("--translate".to_string());
+            owned_args.push(format!(
+                "{},{},{}",
+                xf.translate_mm[0], xf.translate_mm[1], xf.translate_mm[2]
+            ));
+            owned_args.push("--rotate".to_string());
+            owned_args.push(format!(
+                "{},{},{}",
+                xf.rotate_deg[0], xf.rotate_deg[1], xf.rotate_deg[2]
+            ));
+        }
+        let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
+        let out = run_cli_ok(&arg_refs, "setup set-part-pose")?;
+        let _parsed: serde_json::Value = parse_cli_json(&out, "setup set-part-pose --json")?;
+        *project = reload_project(&proj_path, "setup set-part-pose")?;
+        Ok(())
+    }
+
+    fn reload_project_model(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_id: &str,
+        v2_file_name: &str,
+        v2_bytes: &[u8],
+        model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<DriverReloadOutcome, StepError> {
+        let prior_statuses: BTreeMap<(String, String), chip_cam::OperationStatus> = project
+            .setups
+            .iter()
+            .flat_map(|s| {
+                s.operations
+                    .iter()
+                    .map(move |o| ((s.id.clone(), o.id.clone()), o.runtime_status.clone()))
+            })
+            .collect();
+        let (dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_reload_model",
+            project,
+            None,
+            Some(model_files),
+        )?;
+        let v2_path = TempWorkspacePool::write_file(&dir, v2_file_name, v2_bytes)?;
+        let proj_out = dir.join("reloaded.chip.toml");
+        let proj_arg = proj_path.to_string_lossy();
+        let v2_arg = v2_path.to_string_lossy();
+        let out_arg = proj_out.to_string_lossy();
+        let out = run_cli_ok(
+            &[
+                "reload-step",
+                proj_arg.as_ref(),
+                "--step",
+                v2_arg.as_ref(),
+                "--model",
+                model_id,
+                "-o",
+                out_arg.as_ref(),
+            ],
+            "reload-step --model",
+        )?;
+        let mut reloaded_proj = reload_project(&proj_out, "reload-step --model")?;
+
+        // Reconstruct `CadReloadReport` and transient `OperationStatus` directly from CLI stdout:
+        // only operations reported as `[REBOUND ]` or `[REPICK! ]` were invalidated by `reload-step`.
+        let mut report = chip_project::CadReloadReport {
+            model_id: model_id.to_string(),
+            new_sha256: chip_project::compute_sha256_hex(v2_bytes),
+            ..chip_project::CadReloadReport::default()
+        };
+        let mut rebound_op_ids = std::collections::BTreeSet::new();
+        let mut repick_reasons: BTreeMap<String, String> = BTreeMap::new();
+        for line in out.stdout.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("[REBOUND ]") {
+                let rest = rest.trim();
+                let (setup_name, op_part) = rest.split_once("->").unwrap_or(("", rest));
+                let op_name = op_part.split('(').next().unwrap_or(op_part).trim();
+                if let Some(op) = reloaded_proj
+                    .setups
+                    .iter()
+                    .flat_map(|s| s.operations.iter())
+                    .find(|o| o.name == op_name)
+                {
+                    rebound_op_ids.insert(op.id.clone());
+                    report.rebound_dirty_count += 1;
+                    report.operation_outcomes.push(
+                        chip_project::OperationReloadOutcome::ReboundDirty {
+                            setup_name: setup_name.trim().to_string(),
+                            op_id: op.id.clone(),
+                            op_name: op.name.clone(),
+                            updated_indices: 1,
+                        },
+                    );
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("[REPICK! ]") {
+                let rest = rest.trim();
+                let (setup_name, op_and_reason) = rest.split_once("->").unwrap_or(("", rest));
+                let (op_name, reason) = op_and_reason
+                    .split_once(':')
+                    .unwrap_or((op_and_reason, "needs repick"));
+                let op_name = op_name.trim();
+                if let Some(op) = reloaded_proj
+                    .setups
+                    .iter()
+                    .flat_map(|s| s.operations.iter())
+                    .find(|o| o.name == op_name)
+                {
+                    repick_reasons.insert(op.id.clone(), reason.trim().to_string());
+                    report.needs_repick_count += 1;
+                    report.operation_outcomes.push(
+                        chip_project::OperationReloadOutcome::NeedsRepick {
+                            setup_name: setup_name.trim().to_string(),
+                            op_id: op.id.clone(),
+                            op_name: op.name.clone(),
+                            reason: reason.trim().to_string(),
+                        },
+                    );
+                }
+            }
+        }
+        for setup in &mut reloaded_proj.setups {
+            for op in &mut setup.operations {
+                if let Some(reason) = repick_reasons.get(&op.id) {
+                    op.runtime_status = chip_cam::OperationStatus::NeedsRepick {
+                        message: reason.clone(),
+                    };
+                } else if rebound_op_ids.contains(&op.id) {
+                    op.runtime_status = chip_cam::OperationStatus::Dirty;
+                } else if let Some(prev) = prior_statuses.get(&(setup.id.clone(), op.id.clone())) {
+                    op.runtime_status = prev.clone();
+                }
+            }
+        }
+
+        *project = reloaded_proj;
+        let unit_override = project.model_by_id(model_id).and_then(|m| m.unit_override);
+        let doc = chip_cad::load_model_bytes_cad_doc(v2_file_name, v2_bytes, unit_override)
+            .map_err(|e| {
+                StepError::Execution(format!("load reloaded model '{v2_file_name}': {e}"))
+            })?;
+        Ok(DriverReloadOutcome {
+            cad_doc: doc,
+            report,
+        })
+    }
 }

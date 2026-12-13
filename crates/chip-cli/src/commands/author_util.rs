@@ -448,6 +448,7 @@ pub(crate) fn parse_u32_csv(raw: &str, label: &str) -> Result<Vec<u32>, String> 
 
 /// Grouped geometry-selection filters shared by `op select` and `keepout add/edit`.
 pub(crate) struct GeometrySelectionQuery<'a> {
+    pub model_id: Option<&'a str>,
     pub faces: Option<&'a str>,
     pub edges: Option<&'a str>,
     pub holes: Option<&'a str>,
@@ -467,7 +468,7 @@ pub(crate) fn build_geometry_selections(
     if let Some(raw_faces) = query.faces {
         for fid in parse_u32_csv(raw_faces, "face")? {
             let binding = cad_doc
-                .bind_face(FaceId(fid))
+                .bind_face_for_model(query.model_id, FaceId(fid))
                 .ok_or_else(|| format!("face #{fid} not found in loaded CAD model"))?;
             items.push(GeometrySelectionItem::PlanarFace { binding });
         }
@@ -476,7 +477,7 @@ pub(crate) fn build_geometry_selections(
     if let Some(raw_edges) = query.edges {
         for eid in parse_u32_csv(raw_edges, "edge")? {
             let binding = cad_doc
-                .bind_edge(EdgeId(eid))
+                .bind_edge_for_model(query.model_id, EdgeId(eid))
                 .ok_or_else(|| format!("edge #{eid} not found in loaded CAD model"))?;
             items.push(GeometrySelectionItem::ClosedLoop {
                 binding,
@@ -495,7 +496,7 @@ pub(crate) fn build_geometry_selections(
                 return Err(format!("face #{fid} is not a cylindrical hole surface"));
             }
             let binding = cad_doc
-                .bind_face(FaceId(fid))
+                .bind_face_for_model(query.model_id, FaceId(fid))
                 .ok_or_else(|| format!("failed to bind hole face #{fid}"))?;
             items.push(GeometrySelectionItem::CylindricalHole { binding });
         }
