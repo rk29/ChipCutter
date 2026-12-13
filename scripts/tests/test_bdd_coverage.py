@@ -310,41 +310,70 @@ class TestLlvmSegmentAndBranchExtraction(unittest.TestCase):
         self.assertEqual(all_lines, frozenset({1, 2, 3, 4, 5, 7}))
         self.assertEqual(covered_lines, frozenset({1, 2, 3, 7}))
 
-    def test_line_extraction_rejects_summary_mismatch(self) -> None:
+    def test_line_extraction_handles_llvm23_closure_and_generic_summary_diffs(self) -> None:
+        # Simulates real LLVM 23 behavior on Rust files:
+        # 1) Nested closure on same line inflates summary.lines.count above unique physical lines.
+        # 2) Generic monomorphizations can make segments cover MORE lines than summary.lines.covered.
+        file_entry = _make_file_entry("crates/chip-sim/src/driver.rs", {1: 5, 2: 3, 3: 0})
+        file_entry["summary"]["lines"] = {"count": 4, "covered": 1, "percent": 25.0}
+        all_lines, covered_lines = bc.extract_file_line_coverage(file_entry)
+        self.assertEqual(all_lines, frozenset({1, 2, 3}))
+        self.assertEqual(covered_lines, frozenset({1, 2}))
+
+    def test_line_extraction_rejects_inconsistent_summary(self) -> None:
         file_entry = _make_file_entry("crates/chip-math/src/lib.rs", {1: 5, 2: 0})
-        file_entry["summary"]["lines"]["covered"] = 2  # corrupt summary
-        with self.assertRaisesRegex(ValueError, "does not match llvm-cov summary.lines"):
+        file_entry["summary"]["lines"]["count"] = 1  # fewer than unique physical lines (2)
+        with self.assertRaisesRegex(ValueError, "inconsistent with llvm-cov summary.lines"):
             bc.extract_file_line_coverage(file_entry)
 
-    def test_branch_extraction_handles_kinds_and_duplicate_monomorphizations(self) -> None:
-        # Two monomorphizations at identical (line, col) plus one SkippedRegion (kind=2)
+        file_entry2 = _make_file_entry("crates/chip-math/src/lib.rs", {1: 5, 2: 0})
+        file_entry2["summary"]["lines"] = {"count": 2, "covered": 3, "percent": 150.0}
+        with self.assertRaisesRegex(ValueError, "invalid llvm-cov summary.lines"):
+            bc.extract_file_line_coverage(file_entry2)
+
+    def test_branch_extraction_deduplicates_generic_monomorphizations_and_skips_kind2(
+        self,
+    ) -> None:
+        # Two generic monomorphizations at identical (line, col) must deduplicate to ONE
+        # physical branch site (2 arms) with unioned True/False coverage, plus one
+        # MCDCBranchRegion (kind=6) and one SkippedRegion (kind=2) ignored.
+        # Also simulates an odd summary.branches.count from a half-folded arm ([True: N, Folded]).
         file_entry = {
             "filename": "crates/chip-math/src/vec.rs",
             "segments": [],
             "branches": [
                 [10, 5, 10, 15, 3, 0, 0, 0, 4],  # inst #0: true covered, false missed
-                [10, 5, 10, 15, 0, 2, 0, 0, 4],  # inst #1: true missed, false covered
-                [12, 5, 12, 15, 1, 1, 0, 0, 6],  # MCDCBranchRegion: both covered
+                [10, 5, 10, 15, 0, 2, 0, 0, 4],  # inst #1: true missed, false covered -> union BOTH!
+                [12, 5, 12, 15, 1, 0, 0, 0, 6],  # MCDCBranchRegion: true covered, false missed
                 [14, 5, 14, 15, 9, 9, 0, 0, 2],  # SkippedRegion: MUST be ignored
             ],
             "summary": {
                 "lines": {"count": 0, "covered": 0, "percent": 0.0},
-                "branches": {"count": 6, "covered": 4, "notcovered": 2, "percent": 66.67},
+                "branches": {"count": 3, "covered": 2, "notcovered": 1, "percent": 66.67},
             },
         }
         all_arms, cov_arms = bc.extract_file_branch_coverage(file_entry)
-        self.assertEqual(len(all_arms), 6)
-        self.assertEqual(len(cov_arms), 4)
+        self.assertEqual(len(all_arms), 4)
+        self.assertEqual(len(cov_arms), 3)
 
-    def test_branch_extraction_rejects_summary_mismatch(self) -> None:
+    def test_branch_extraction_rejects_inconsistent_summary(self) -> None:
         file_entry = _make_file_entry(
             "crates/chip-math/src/lib.rs",
             {1: 1},
             [[1, 1, 1, 10, 1, 0, 0, 0, 4]],
         )
-        file_entry["summary"]["branches"]["covered"] = 2  # corrupt summary
-        with self.assertRaisesRegex(ValueError, "does not match llvm-cov summary.branches"):
+        file_entry["summary"]["branches"] = {"count": 0, "covered": 0, "notcovered": 0, "percent": 0.0}
+        with self.assertRaisesRegex(ValueError, "inconsistent with llvm-cov summary.branches"):
             bc.extract_file_branch_coverage(file_entry)
+
+        file_entry2 = _make_file_entry(
+            "crates/chip-math/src/lib.rs",
+            {1: 1},
+            [[1, 1, 1, 10, 1, 0, 0, 0, 4]],
+        )
+        file_entry2["summary"]["branches"]["covered"] = 5  # covered > count
+        with self.assertRaisesRegex(ValueError, "invalid llvm-cov summary.branches"):
+            bc.extract_file_branch_coverage(file_entry2)
 
 
 class TestPathFilteringAndCrateClassification(unittest.TestCase):

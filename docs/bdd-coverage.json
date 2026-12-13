@@ -1,0 +1,1543 @@
+{
+  "schema_version": 1,
+  "description": "Behavior-test-only line and branch code coverage measured via chip-bdd bdd-report across in-process, cli, gui, and deduplicated combined LLVM profiles.",
+  "latest": {
+    "generated_utc": "2026-12-13T09:45:31Z",
+    "git_sha": "9eaebc3",
+    "git_tag": null,
+    "toolchain": "rustc 1.100.1 (LLVM 23.1.5)",
+    "profile": "bdd-coverage",
+    "drivers_executed": [
+      "in-process",
+      "cli",
+      "gui"
+    ],
+    "bdd_scenarios": {
+      "active": 240,
+      "in_process": "240/240",
+      "cli": "208/208",
+      "gui": "239/239",
+      "total_executions": 687
+    },
+    "excluded_binary_wrappers": [
+      "crates/chip-cli/src/main.rs",
+      "crates/chip-gui/src/main.rs",
+      "crates/chip-gui/src/linux_gsettings.rs"
+    ],
+    "scopes": {
+      "core_18": {
+        "crate_count": 18,
+        "lines": {
+          "total": 180181,
+          "in_process": {
+            "covered": 83551,
+            "pct": 46.37
+          },
+          "cli": {
+            "covered": 71630,
+            "pct": 39.75
+          },
+          "gui": {
+            "covered": 86366,
+            "pct": 47.93
+          },
+          "combined": {
+            "covered": 93053,
+            "pct": 51.64
+          },
+          "overlap": {
+            "only_in_process": 60,
+            "only_cli": 6203,
+            "only_gui": 3167,
+            "shared_2": 18752,
+            "shared_in_process_cli": 424,
+            "shared_in_process_gui": 18196,
+            "shared_cli_gui": 132,
+            "shared_all_3": 64871,
+            "total_covered": 93053,
+            "uncovered": 87128
+          }
+        },
+        "branches": {
+          "total": 37982,
+          "in_process": {
+            "covered": 13873,
+            "pct": 36.53
+          },
+          "cli": {
+            "covered": 12542,
+            "pct": 33.02
+          },
+          "gui": {
+            "covered": 14211,
+            "pct": 37.42
+          },
+          "combined": {
+            "covered": 15210,
+            "pct": 40.05
+          },
+          "overlap": {
+            "only_in_process": 6,
+            "only_cli": 948,
+            "only_gui": 368,
+            "shared_2": 2360,
+            "shared_in_process_cli": 45,
+            "shared_in_process_gui": 2294,
+            "shared_cli_gui": 21,
+            "shared_all_3": 11528,
+            "total_covered": 15210,
+            "uncovered": 22772
+          }
+        }
+      },
+      "all_20": {
+        "crate_count": 20,
+        "lines": {
+          "total": 189729,
+          "in_process": {
+            "covered": 85141,
+            "pct": 44.88
+          },
+          "cli": {
+            "covered": 72651,
+            "pct": 38.29
+          },
+          "gui": {
+            "covered": 87959,
+            "pct": 46.36
+          },
+          "combined": {
+            "covered": 94646,
+            "pct": 49.88
+          },
+          "overlap": {
+            "only_in_process": 60,
+            "only_cli": 6203,
+            "only_gui": 3167,
+            "shared_2": 19327,
+            "shared_in_process_cli": 424,
+            "shared_in_process_gui": 18768,
+            "shared_cli_gui": 135,
+            "shared_all_3": 65889,
+            "total_covered": 94646,
+            "uncovered": 95083
+          }
+        },
+        "branches": {
+          "total": 39140,
+          "in_process": {
+            "covered": 13982,
+            "pct": 35.72
+          },
+          "cli": {
+            "covered": 12621,
+            "pct": 32.25
+          },
+          "gui": {
+            "covered": 14320,
+            "pct": 36.59
+          },
+          "combined": {
+            "covered": 15319,
+            "pct": 39.14
+          },
+          "overlap": {
+            "only_in_process": 6,
+            "only_cli": 948,
+            "only_gui": 368,
+            "shared_2": 2390,
+            "shared_in_process_cli": 45,
+            "shared_in_process_gui": 2324,
+            "shared_cli_gui": 21,
+            "shared_all_3": 11607,
+            "total_covered": 15319,
+            "uncovered": 23821
+          }
+        }
+      }
+    },
+    "crates": [
+      {
+        "name": "chip-bvh",
+        "group": "core",
+        "files": 3,
+        "lines": {
+          "total": 1592,
+          "in_process": {
+            "covered": 1285,
+            "pct": 80.72
+          },
+          "cli": {
+            "covered": 1093,
+            "pct": 68.66
+          },
+          "gui": {
+            "covered": 1285,
+            "pct": 80.72
+          },
+          "combined": {
+            "covered": 1288,
+            "pct": 80.9
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 3,
+            "only_gui": 0,
+            "shared_2": 195,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 195,
+            "shared_cli_gui": 0,
+            "shared_all_3": 1090,
+            "total_covered": 1288,
+            "uncovered": 304
+          }
+        },
+        "branches": {
+          "total": 584,
+          "in_process": {
+            "covered": 359,
+            "pct": 61.47
+          },
+          "cli": {
+            "covered": 314,
+            "pct": 53.77
+          },
+          "gui": {
+            "covered": 359,
+            "pct": 61.47
+          },
+          "combined": {
+            "covered": 359,
+            "pct": 61.47
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 45,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 45,
+            "shared_cli_gui": 0,
+            "shared_all_3": 314,
+            "total_covered": 359,
+            "uncovered": 225
+          }
+        }
+      },
+      {
+        "name": "chip-cad",
+        "group": "core",
+        "files": 20,
+        "lines": {
+          "total": 8859,
+          "in_process": {
+            "covered": 3434,
+            "pct": 38.76
+          },
+          "cli": {
+            "covered": 3382,
+            "pct": 38.18
+          },
+          "gui": {
+            "covered": 3430,
+            "pct": 38.72
+          },
+          "combined": {
+            "covered": 3505,
+            "pct": 39.56
+          },
+          "overlap": {
+            "only_in_process": 10,
+            "only_cli": 54,
+            "only_gui": 16,
+            "shared_2": 109,
+            "shared_in_process_cli": 11,
+            "shared_in_process_gui": 97,
+            "shared_cli_gui": 1,
+            "shared_all_3": 3316,
+            "total_covered": 3505,
+            "uncovered": 5354
+          }
+        },
+        "branches": {
+          "total": 2466,
+          "in_process": {
+            "covered": 563,
+            "pct": 22.83
+          },
+          "cli": {
+            "covered": 554,
+            "pct": 22.47
+          },
+          "gui": {
+            "covered": 562,
+            "pct": 22.79
+          },
+          "combined": {
+            "covered": 569,
+            "pct": 23.07
+          },
+          "overlap": {
+            "only_in_process": 1,
+            "only_cli": 6,
+            "only_gui": 0,
+            "shared_2": 14,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 14,
+            "shared_cli_gui": 0,
+            "shared_all_3": 548,
+            "total_covered": 569,
+            "uncovered": 1897
+          }
+        }
+      },
+      {
+        "name": "chip-cam",
+        "group": "core",
+        "files": 77,
+        "lines": {
+          "total": 36848,
+          "in_process": {
+            "covered": 25926,
+            "pct": 70.36
+          },
+          "cli": {
+            "covered": 25979,
+            "pct": 70.5
+          },
+          "gui": {
+            "covered": 25998,
+            "pct": 70.55
+          },
+          "combined": {
+            "covered": 26148,
+            "pct": 70.96
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 150,
+            "only_gui": 65,
+            "shared_2": 111,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 104,
+            "shared_cli_gui": 7,
+            "shared_all_3": 25822,
+            "total_covered": 26148,
+            "uncovered": 10700
+          }
+        },
+        "branches": {
+          "total": 9704,
+          "in_process": {
+            "covered": 5114,
+            "pct": 52.7
+          },
+          "cli": {
+            "covered": 5139,
+            "pct": 52.96
+          },
+          "gui": {
+            "covered": 5122,
+            "pct": 52.78
+          },
+          "combined": {
+            "covered": 5154,
+            "pct": 53.11
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 32,
+            "only_gui": 8,
+            "shared_2": 7,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 7,
+            "shared_cli_gui": 0,
+            "shared_all_3": 5107,
+            "total_covered": 5154,
+            "uncovered": 4550
+          }
+        }
+      },
+      {
+        "name": "chip-cl",
+        "group": "core",
+        "files": 2,
+        "lines": {
+          "total": 728,
+          "in_process": {
+            "covered": 523,
+            "pct": 71.84
+          },
+          "cli": {
+            "covered": 523,
+            "pct": 71.84
+          },
+          "gui": {
+            "covered": 517,
+            "pct": 71.02
+          },
+          "combined": {
+            "covered": 523,
+            "pct": 71.84
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 6,
+            "shared_in_process_cli": 6,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 517,
+            "total_covered": 523,
+            "uncovered": 205
+          }
+        },
+        "branches": {
+          "total": 164,
+          "in_process": {
+            "covered": 80,
+            "pct": 48.78
+          },
+          "cli": {
+            "covered": 80,
+            "pct": 48.78
+          },
+          "gui": {
+            "covered": 80,
+            "pct": 48.78
+          },
+          "combined": {
+            "covered": 80,
+            "pct": 48.78
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 0,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 80,
+            "total_covered": 80,
+            "uncovered": 84
+          }
+        }
+      },
+      {
+        "name": "chip-cli",
+        "group": "core",
+        "files": 40,
+        "lines": {
+          "total": 13855,
+          "in_process": {
+            "covered": 121,
+            "pct": 0.87
+          },
+          "cli": {
+            "covered": 5731,
+            "pct": 41.36
+          },
+          "gui": {
+            "covered": 0,
+            "pct": 0.0
+          },
+          "combined": {
+            "covered": 5731,
+            "pct": 41.36
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 5610,
+            "only_gui": 0,
+            "shared_2": 121,
+            "shared_in_process_cli": 121,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 0,
+            "total_covered": 5731,
+            "uncovered": 8124
+          }
+        },
+        "branches": {
+          "total": 2722,
+          "in_process": {
+            "covered": 14,
+            "pct": 0.51
+          },
+          "cli": {
+            "covered": 832,
+            "pct": 30.57
+          },
+          "gui": {
+            "covered": 0,
+            "pct": 0.0
+          },
+          "combined": {
+            "covered": 832,
+            "pct": 30.57
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 818,
+            "only_gui": 0,
+            "shared_2": 14,
+            "shared_in_process_cli": 14,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 0,
+            "total_covered": 832,
+            "uncovered": 1890
+          }
+        }
+      },
+      {
+        "name": "chip-demos",
+        "group": "samples_fixtures",
+        "files": 11,
+        "lines": {
+          "total": 7191,
+          "in_process": {
+            "covered": 695,
+            "pct": 9.66
+          },
+          "cli": {
+            "covered": 344,
+            "pct": 4.78
+          },
+          "gui": {
+            "covered": 695,
+            "pct": 9.66
+          },
+          "combined": {
+            "covered": 695,
+            "pct": 9.66
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 351,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 351,
+            "shared_cli_gui": 0,
+            "shared_all_3": 344,
+            "total_covered": 695,
+            "uncovered": 6496
+          }
+        },
+        "branches": {
+          "total": 1056,
+          "in_process": {
+            "covered": 59,
+            "pct": 5.59
+          },
+          "cli": {
+            "covered": 42,
+            "pct": 3.98
+          },
+          "gui": {
+            "covered": 59,
+            "pct": 5.59
+          },
+          "combined": {
+            "covered": 59,
+            "pct": 5.59
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 17,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 17,
+            "shared_cli_gui": 0,
+            "shared_all_3": 42,
+            "total_covered": 59,
+            "uncovered": 997
+          }
+        }
+      },
+      {
+        "name": "chip-fixtures",
+        "group": "samples_fixtures",
+        "files": 8,
+        "lines": {
+          "total": 2357,
+          "in_process": {
+            "covered": 895,
+            "pct": 37.97
+          },
+          "cli": {
+            "covered": 677,
+            "pct": 28.72
+          },
+          "gui": {
+            "covered": 898,
+            "pct": 38.1
+          },
+          "combined": {
+            "covered": 898,
+            "pct": 38.1
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 224,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 221,
+            "shared_cli_gui": 3,
+            "shared_all_3": 674,
+            "total_covered": 898,
+            "uncovered": 1459
+          }
+        },
+        "branches": {
+          "total": 102,
+          "in_process": {
+            "covered": 50,
+            "pct": 49.02
+          },
+          "cli": {
+            "covered": 37,
+            "pct": 36.27
+          },
+          "gui": {
+            "covered": 50,
+            "pct": 49.02
+          },
+          "combined": {
+            "covered": 50,
+            "pct": 49.02
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 13,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 13,
+            "shared_cli_gui": 0,
+            "shared_all_3": 37,
+            "total_covered": 50,
+            "uncovered": 52
+          }
+        }
+      },
+      {
+        "name": "chip-gcode",
+        "group": "core",
+        "files": 7,
+        "lines": {
+          "total": 2309,
+          "in_process": {
+            "covered": 1380,
+            "pct": 59.77
+          },
+          "cli": {
+            "covered": 1380,
+            "pct": 59.77
+          },
+          "gui": {
+            "covered": 1380,
+            "pct": 59.77
+          },
+          "combined": {
+            "covered": 1380,
+            "pct": 59.77
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 0,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 1380,
+            "total_covered": 1380,
+            "uncovered": 929
+          }
+        },
+        "branches": {
+          "total": 722,
+          "in_process": {
+            "covered": 355,
+            "pct": 49.17
+          },
+          "cli": {
+            "covered": 355,
+            "pct": 49.17
+          },
+          "gui": {
+            "covered": 355,
+            "pct": 49.17
+          },
+          "combined": {
+            "covered": 355,
+            "pct": 49.17
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 0,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 355,
+            "total_covered": 355,
+            "uncovered": 367
+          }
+        }
+      },
+      {
+        "name": "chip-geom2d",
+        "group": "core",
+        "files": 7,
+        "lines": {
+          "total": 2405,
+          "in_process": {
+            "covered": 2033,
+            "pct": 84.53
+          },
+          "cli": {
+            "covered": 2033,
+            "pct": 84.53
+          },
+          "gui": {
+            "covered": 2033,
+            "pct": 84.53
+          },
+          "combined": {
+            "covered": 2033,
+            "pct": 84.53
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 0,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 2033,
+            "total_covered": 2033,
+            "uncovered": 372
+          }
+        },
+        "branches": {
+          "total": 944,
+          "in_process": {
+            "covered": 584,
+            "pct": 61.86
+          },
+          "cli": {
+            "covered": 584,
+            "pct": 61.86
+          },
+          "gui": {
+            "covered": 584,
+            "pct": 61.86
+          },
+          "combined": {
+            "covered": 584,
+            "pct": 61.86
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 0,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 584,
+            "total_covered": 584,
+            "uncovered": 360
+          }
+        }
+      },
+      {
+        "name": "chip-gui",
+        "group": "core",
+        "files": 131,
+        "lines": {
+          "total": 59714,
+          "in_process": {
+            "covered": 15895,
+            "pct": 26.62
+          },
+          "cli": {
+            "covered": 0,
+            "pct": 0.0
+          },
+          "gui": {
+            "covered": 18607,
+            "pct": 31.16
+          },
+          "combined": {
+            "covered": 18607,
+            "pct": 31.16
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 2712,
+            "shared_2": 15895,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 15895,
+            "shared_cli_gui": 0,
+            "shared_all_3": 0,
+            "total_covered": 18607,
+            "uncovered": 41107
+          }
+        },
+        "branches": {
+          "total": 10694,
+          "in_process": {
+            "covered": 1907,
+            "pct": 17.83
+          },
+          "cli": {
+            "covered": 0,
+            "pct": 0.0
+          },
+          "gui": {
+            "covered": 2186,
+            "pct": 20.44
+          },
+          "combined": {
+            "covered": 2186,
+            "pct": 20.44
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 279,
+            "shared_2": 1907,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 1907,
+            "shared_cli_gui": 0,
+            "shared_all_3": 0,
+            "total_covered": 2186,
+            "uncovered": 8508
+          }
+        }
+      },
+      {
+        "name": "chip-machines",
+        "group": "core",
+        "files": 6,
+        "lines": {
+          "total": 4105,
+          "in_process": {
+            "covered": 3940,
+            "pct": 95.98
+          },
+          "cli": {
+            "covered": 3926,
+            "pct": 95.64
+          },
+          "gui": {
+            "covered": 3929,
+            "pct": 95.71
+          },
+          "combined": {
+            "covered": 3956,
+            "pct": 96.37
+          },
+          "overlap": {
+            "only_in_process": 11,
+            "only_cli": 16,
+            "only_gui": 0,
+            "shared_2": 19,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 19,
+            "shared_cli_gui": 0,
+            "shared_all_3": 3910,
+            "total_covered": 3956,
+            "uncovered": 149
+          }
+        },
+        "branches": {
+          "total": 118,
+          "in_process": {
+            "covered": 57,
+            "pct": 48.31
+          },
+          "cli": {
+            "covered": 59,
+            "pct": 50.0
+          },
+          "gui": {
+            "covered": 57,
+            "pct": 48.31
+          },
+          "combined": {
+            "covered": 59,
+            "pct": 50.0
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 2,
+            "only_gui": 0,
+            "shared_2": 0,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 57,
+            "total_covered": 59,
+            "uncovered": 59
+          }
+        }
+      },
+      {
+        "name": "chip-math",
+        "group": "core",
+        "files": 6,
+        "lines": {
+          "total": 1547,
+          "in_process": {
+            "covered": 1103,
+            "pct": 71.3
+          },
+          "cli": {
+            "covered": 970,
+            "pct": 62.7
+          },
+          "gui": {
+            "covered": 1103,
+            "pct": 71.3
+          },
+          "combined": {
+            "covered": 1103,
+            "pct": 71.3
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 133,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 133,
+            "shared_cli_gui": 0,
+            "shared_all_3": 970,
+            "total_covered": 1103,
+            "uncovered": 444
+          }
+        },
+        "branches": {
+          "total": 460,
+          "in_process": {
+            "covered": 270,
+            "pct": 58.7
+          },
+          "cli": {
+            "covered": 237,
+            "pct": 51.52
+          },
+          "gui": {
+            "covered": 270,
+            "pct": 58.7
+          },
+          "combined": {
+            "covered": 270,
+            "pct": 58.7
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 33,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 33,
+            "shared_cli_gui": 0,
+            "shared_all_3": 237,
+            "total_covered": 270,
+            "uncovered": 190
+          }
+        }
+      },
+      {
+        "name": "chip-mcp",
+        "group": "core",
+        "files": 19,
+        "lines": {
+          "total": 8195,
+          "in_process": {
+            "covered": 2087,
+            "pct": 25.47
+          },
+          "cli": {
+            "covered": 1791,
+            "pct": 21.85
+          },
+          "gui": {
+            "covered": 1949,
+            "pct": 23.78
+          },
+          "combined": {
+            "covered": 2124,
+            "pct": 25.92
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 35,
+            "only_gui": 2,
+            "shared_2": 471,
+            "shared_in_process_cli": 140,
+            "shared_in_process_gui": 331,
+            "shared_cli_gui": 0,
+            "shared_all_3": 1616,
+            "total_covered": 2124,
+            "uncovered": 6071
+          }
+        },
+        "branches": {
+          "total": 1158,
+          "in_process": {
+            "covered": 305,
+            "pct": 26.34
+          },
+          "cli": {
+            "covered": 248,
+            "pct": 21.42
+          },
+          "gui": {
+            "covered": 294,
+            "pct": 25.39
+          },
+          "combined": {
+            "covered": 314,
+            "pct": 27.12
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 7,
+            "only_gui": 2,
+            "shared_2": 77,
+            "shared_in_process_cli": 13,
+            "shared_in_process_gui": 64,
+            "shared_cli_gui": 0,
+            "shared_all_3": 228,
+            "total_covered": 314,
+            "uncovered": 844
+          }
+        }
+      },
+      {
+        "name": "chip-mesh-io",
+        "group": "core",
+        "files": 4,
+        "lines": {
+          "total": 918,
+          "in_process": {
+            "covered": 164,
+            "pct": 17.86
+          },
+          "cli": {
+            "covered": 168,
+            "pct": 18.3
+          },
+          "gui": {
+            "covered": 165,
+            "pct": 17.97
+          },
+          "combined": {
+            "covered": 170,
+            "pct": 18.52
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 5,
+            "only_gui": 0,
+            "shared_2": 3,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 2,
+            "shared_cli_gui": 1,
+            "shared_all_3": 162,
+            "total_covered": 170,
+            "uncovered": 748
+          }
+        },
+        "branches": {
+          "total": 252,
+          "in_process": {
+            "covered": 34,
+            "pct": 13.49
+          },
+          "cli": {
+            "covered": 34,
+            "pct": 13.49
+          },
+          "gui": {
+            "covered": 33,
+            "pct": 13.1
+          },
+          "combined": {
+            "covered": 34,
+            "pct": 13.49
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 0,
+            "shared_2": 1,
+            "shared_in_process_cli": 1,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 33,
+            "total_covered": 34,
+            "uncovered": 218
+          }
+        }
+      },
+      {
+        "name": "chip-post",
+        "group": "core",
+        "files": 6,
+        "lines": {
+          "total": 1894,
+          "in_process": {
+            "covered": 1424,
+            "pct": 75.18
+          },
+          "cli": {
+            "covered": 1433,
+            "pct": 75.66
+          },
+          "gui": {
+            "covered": 1424,
+            "pct": 75.18
+          },
+          "combined": {
+            "covered": 1437,
+            "pct": 75.87
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 13,
+            "only_gui": 0,
+            "shared_2": 4,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 4,
+            "shared_cli_gui": 0,
+            "shared_all_3": 1420,
+            "total_covered": 1437,
+            "uncovered": 457
+          }
+        },
+        "branches": {
+          "total": 382,
+          "in_process": {
+            "covered": 236,
+            "pct": 61.78
+          },
+          "cli": {
+            "covered": 238,
+            "pct": 62.3
+          },
+          "gui": {
+            "covered": 236,
+            "pct": 61.78
+          },
+          "combined": {
+            "covered": 238,
+            "pct": 62.3
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 2,
+            "only_gui": 0,
+            "shared_2": 0,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 0,
+            "shared_cli_gui": 0,
+            "shared_all_3": 236,
+            "total_covered": 238,
+            "uncovered": 144
+          }
+        }
+      },
+      {
+        "name": "chip-project",
+        "group": "core",
+        "files": 19,
+        "lines": {
+          "total": 12193,
+          "in_process": {
+            "covered": 7982,
+            "pct": 65.46
+          },
+          "cli": {
+            "covered": 7374,
+            "pct": 60.48
+          },
+          "gui": {
+            "covered": 8250,
+            "pct": 67.66
+          },
+          "combined": {
+            "covered": 8564,
+            "pct": 70.24
+          },
+          "overlap": {
+            "only_in_process": 23,
+            "only_cli": 190,
+            "only_gui": 270,
+            "shared_2": 1120,
+            "shared_in_process_cli": 101,
+            "shared_in_process_gui": 897,
+            "shared_cli_gui": 122,
+            "shared_all_3": 6961,
+            "total_covered": 8564,
+            "uncovered": 3629
+          }
+        },
+        "branches": {
+          "total": 2562,
+          "in_process": {
+            "covered": 1139,
+            "pct": 44.46
+          },
+          "cli": {
+            "covered": 1093,
+            "pct": 42.66
+          },
+          "gui": {
+            "covered": 1196,
+            "pct": 46.68
+          },
+          "combined": {
+            "covered": 1266,
+            "pct": 49.41
+          },
+          "overlap": {
+            "only_in_process": 3,
+            "only_cli": 55,
+            "only_gui": 51,
+            "shared_2": 152,
+            "shared_in_process_cli": 12,
+            "shared_in_process_gui": 119,
+            "shared_cli_gui": 21,
+            "shared_all_3": 1005,
+            "total_covered": 1266,
+            "uncovered": 1296
+          }
+        }
+      },
+      {
+        "name": "chip-sim",
+        "group": "core",
+        "files": 8,
+        "lines": {
+          "total": 3047,
+          "in_process": {
+            "covered": 2328,
+            "pct": 76.4
+          },
+          "cli": {
+            "covered": 2213,
+            "pct": 72.63
+          },
+          "gui": {
+            "covered": 2407,
+            "pct": 79.0
+          },
+          "combined": {
+            "covered": 2422,
+            "pct": 79.49
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 4,
+            "only_gui": 90,
+            "shared_2": 130,
+            "shared_in_process_cli": 11,
+            "shared_in_process_gui": 119,
+            "shared_cli_gui": 0,
+            "shared_all_3": 2198,
+            "total_covered": 2422,
+            "uncovered": 625
+          }
+        },
+        "branches": {
+          "total": 614,
+          "in_process": {
+            "covered": 389,
+            "pct": 63.36
+          },
+          "cli": {
+            "covered": 364,
+            "pct": 59.28
+          },
+          "gui": {
+            "covered": 413,
+            "pct": 67.26
+          },
+          "combined": {
+            "covered": 415,
+            "pct": 67.59
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 1,
+            "only_gui": 25,
+            "shared_2": 27,
+            "shared_in_process_cli": 1,
+            "shared_in_process_gui": 26,
+            "shared_cli_gui": 0,
+            "shared_all_3": 362,
+            "total_covered": 415,
+            "uncovered": 199
+          }
+        }
+      },
+      {
+        "name": "chip-sketch",
+        "group": "core",
+        "files": 11,
+        "lines": {
+          "total": 3200,
+          "in_process": {
+            "covered": 1395,
+            "pct": 43.59
+          },
+          "cli": {
+            "covered": 1305,
+            "pct": 40.78
+          },
+          "gui": {
+            "covered": 1390,
+            "pct": 43.44
+          },
+          "combined": {
+            "covered": 1453,
+            "pct": 45.41
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 58,
+            "only_gui": 0,
+            "shared_2": 153,
+            "shared_in_process_cli": 5,
+            "shared_in_process_gui": 148,
+            "shared_cli_gui": 0,
+            "shared_all_3": 1242,
+            "total_covered": 1453,
+            "uncovered": 1747
+          }
+        },
+        "branches": {
+          "total": 570,
+          "in_process": {
+            "covered": 214,
+            "pct": 37.54
+          },
+          "cli": {
+            "covered": 193,
+            "pct": 33.86
+          },
+          "gui": {
+            "covered": 213,
+            "pct": 37.37
+          },
+          "combined": {
+            "covered": 223,
+            "pct": 39.12
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 9,
+            "only_gui": 0,
+            "shared_2": 31,
+            "shared_in_process_cli": 1,
+            "shared_in_process_gui": 30,
+            "shared_cli_gui": 0,
+            "shared_all_3": 183,
+            "total_covered": 223,
+            "uncovered": 347
+          }
+        }
+      },
+      {
+        "name": "chip-stock",
+        "group": "core",
+        "files": 27,
+        "lines": {
+          "total": 14290,
+          "in_process": {
+            "covered": 9246,
+            "pct": 64.7
+          },
+          "cli": {
+            "covered": 9126,
+            "pct": 63.86
+          },
+          "gui": {
+            "covered": 9251,
+            "pct": 64.74
+          },
+          "combined": {
+            "covered": 9270,
+            "pct": 64.87
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 19,
+            "only_gui": 4,
+            "shared_2": 141,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 140,
+            "shared_cli_gui": 1,
+            "shared_all_3": 9106,
+            "total_covered": 9270,
+            "uncovered": 5020
+          }
+        },
+        "branches": {
+          "total": 2918,
+          "in_process": {
+            "covered": 1843,
+            "pct": 63.16
+          },
+          "cli": {
+            "covered": 1810,
+            "pct": 62.03
+          },
+          "gui": {
+            "covered": 1844,
+            "pct": 63.19
+          },
+          "combined": {
+            "covered": 1844,
+            "pct": 63.19
+          },
+          "overlap": {
+            "only_in_process": 0,
+            "only_cli": 0,
+            "only_gui": 1,
+            "shared_2": 33,
+            "shared_in_process_cli": 0,
+            "shared_in_process_gui": 33,
+            "shared_cli_gui": 0,
+            "shared_all_3": 1810,
+            "total_covered": 1844,
+            "uncovered": 1074
+          }
+        }
+      },
+      {
+        "name": "chip-tools",
+        "group": "core",
+        "files": 9,
+        "lines": {
+          "total": 4482,
+          "in_process": {
+            "covered": 3285,
+            "pct": 73.29
+          },
+          "cli": {
+            "covered": 3203,
+            "pct": 71.46
+          },
+          "gui": {
+            "covered": 3248,
+            "pct": 72.47
+          },
+          "combined": {
+            "covered": 3339,
+            "pct": 74.5
+          },
+          "overlap": {
+            "only_in_process": 16,
+            "only_cli": 46,
+            "only_gui": 8,
+            "shared_2": 141,
+            "shared_in_process_cli": 29,
+            "shared_in_process_gui": 112,
+            "shared_cli_gui": 0,
+            "shared_all_3": 3128,
+            "total_covered": 3339,
+            "uncovered": 1143
+          }
+        },
+        "branches": {
+          "total": 948,
+          "in_process": {
+            "covered": 410,
+            "pct": 43.25
+          },
+          "cli": {
+            "covered": 408,
+            "pct": 43.04
+          },
+          "gui": {
+            "covered": 407,
+            "pct": 42.93
+          },
+          "combined": {
+            "covered": 428,
+            "pct": 45.15
+          },
+          "overlap": {
+            "only_in_process": 2,
+            "only_cli": 16,
+            "only_gui": 2,
+            "shared_2": 19,
+            "shared_in_process_cli": 3,
+            "shared_in_process_gui": 16,
+            "shared_cli_gui": 0,
+            "shared_all_3": 389,
+            "total_covered": 428,
+            "uncovered": 520
+          }
+        }
+      }
+    ],
+    "verification": {
+      "set_union_exact_lines": true,
+      "set_union_exact_branches": true,
+      "bounds_verified": true,
+      "overlap_partition_verified": true
+    }
+  },
+  "history": [
+    {
+      "label": "9eaebc3",
+      "git_sha": "9eaebc3",
+      "generated_utc": "2026-12-13T09:45:31Z",
+      "core_18": {
+        "lines_pct": 51.64,
+        "lines_covered": 93053,
+        "lines_total": 180181,
+        "branches_pct": 40.05,
+        "branches_covered": 15210,
+        "branches_total": 37982,
+        "in_process_lines_pct": 46.37,
+        "cli_lines_pct": 39.75,
+        "gui_lines_pct": 47.93,
+        "in_process_branches_pct": 36.53,
+        "cli_branches_pct": 33.02,
+        "gui_branches_pct": 37.42
+      },
+      "all_20": {
+        "lines_pct": 49.88,
+        "lines_covered": 94646,
+        "lines_total": 189729,
+        "branches_pct": 39.14,
+        "branches_covered": 15319,
+        "branches_total": 39140,
+        "in_process_lines_pct": 44.88,
+        "cli_lines_pct": 38.29,
+        "gui_lines_pct": 46.36,
+        "in_process_branches_pct": 35.72,
+        "cli_branches_pct": 32.25,
+        "gui_branches_pct": 36.59
+      }
+    }
+  ]
+}

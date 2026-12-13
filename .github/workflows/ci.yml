@@ -147,3 +147,54 @@ jobs:
 
       - name: Run BDD behavior suite (${{ matrix.driver }}) & publish report
         run: cargo run --release -p chip-bdd --bin bdd-report -- --driver ${{ matrix.driver }} --fail-on-unsupported
+
+  bdd-coverage:
+    name: BDD Line & Branch Coverage
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install Linux GTK3 build headers & Lavapipe Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev pkg-config mesa-vulkan-drivers
+
+      - name: Setup Rust toolchain with llvm-tools
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: llvm-tools
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          prefix-key: bdd-coverage
+          cache-on-failure: false
+
+      - name: Run Python coverage & progression unit tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+      - name: Collect & verify 3-backend BDD line & branch coverage
+        run: |
+          python3 scripts/bdd_coverage.py \
+            --target-dir target/bdd-coverage \
+            --json-out bdd-coverage-out/bdd-coverage.json \
+            --markdown-out bdd-coverage-out/summary.md \
+            --github-summary \
+            --html-report-dir bdd-coverage-out/html \
+            --print-summary
+
+      - name: Verify coverage ledger & non-double-counting invariants
+        run: |
+          python3 scripts/bdd_coverage.py --check-invariants --ledger bdd-coverage-out/bdd-coverage.json
+          python3 scripts/update_progression.py --check-coverage-ledger --coverage-ledger bdd-coverage-out/bdd-coverage.json
+          python3 scripts/update_progression.py --check-coverage-ledger
+
+      - name: Upload BDD coverage artifacts (JSON, Markdown, HTML drill-down)
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: bdd-coverage-report
+          path: bdd-coverage-out/
+          retention-days: 14
+          if-no-files-found: error

@@ -106,7 +106,7 @@ _WINDOWS_ABS_PATH_RE = re.compile(r"^[A-Za-z]:[/\\]")
 # Data Types
 # ---------------------------------------------------------------------------
 
-BranchArmKey = tuple[int, int, int, int, int, int, int, bool]
+BranchArmKey = tuple[int, int, int, int, int, int, bool]
 
 
 @dataclass(frozen=True)
@@ -358,13 +358,25 @@ def extract_file_line_coverage(
         expected_count = summary_lines.get("count")
         expected_covered = summary_lines.get("covered")
         if _is_non_bool_int(expected_count) and _is_non_bool_int(expected_covered):
-            if (
-                len(executable_lines) != expected_count
-                or len(covered_lines) != expected_covered
+            if expected_count < 0 or expected_covered < 0 or expected_covered > expected_count:
+                raise ValueError(
+                    f"{filename}: invalid llvm-cov summary.lines "
+                    f"({expected_covered}/{expected_count})"
+                )
+            # Note: `file_entry["segments"]` (matching `llvm-cov show`) deduplicates
+            # physical source lines across nested closures on the same line and unions
+            # covered lines across generic monomorphizations, whereas LLVM 23's
+            # `summary.lines` sums per-InstantiationGroup counts (which can double-count
+            # closure lines and under-report covered lines across monomorphizations).
+            # We therefore verify structural bounds against `summary.lines`:
+            #   1. Unique physical lines can never exceed LLVM's instantiation-group sum.
+            #   2. Zero/non-zero executable line presence must agree.
+            if len(executable_lines) > expected_count or (
+                (len(executable_lines) == 0) != (expected_count == 0)
             ):
                 raise ValueError(
                     f"{filename}: extracted line coverage "
-                    f"({len(covered_lines)}/{len(executable_lines)}) does not match "
+                    f"({len(covered_lines)}/{len(executable_lines)}) is inconsistent with "
                     f"llvm-cov summary.lines ({expected_covered}/{expected_count})"
                 )
 
@@ -377,10 +389,12 @@ def extract_file_branch_coverage(
     """Extract `(all_branch_arms, covered_branch_arms)` from `file_entry["branches"]`.
 
     Each active LLVM branch record (`kind in {4 (BranchRegion), 6 (MCDCBranchRegion)}`)
-    contributes two directed arms: `(site..., True)` covered iff `exec_count > 0`
-    and `(site..., False)` covered iff `false_exec_count > 0`. Folded/skipped
-    branch entries (`kind == 2`) are ignored. Cross-checks exact totals against
-    `file_entry["summary"]["branches"]` when present.
+    is deduplicated by physical source span `(line_start, col_start, line_end, col_end,
+    file_id, expanded_file_id)` so generic monomorphizations in Rust never inflate
+    branch counts or split coverage across instantiations. Each unique source branch
+    site contributes two directed arms: `(site..., True)` covered iff any instantiation
+    has `exec_count > 0`, and `(site..., False)` covered iff any instantiation has
+    `false_exec_count > 0`. Folded/skipped branch entries (`kind == 2`) are ignored.
     """
     filename = str(file_entry.get("filename", "<unknown>"))
     raw_branches = file_entry.get("branches", [])
@@ -389,9 +403,6 @@ def extract_file_branch_coverage(
 
     all_arms: set[BranchArmKey] = set()
     covered_arms: set[BranchArmKey] = set()
-    occurrence_counter: dict[tuple[int, int, int, int, int, int], int] = defaultdict(
-        int
-    )
 
     for idx, rec in enumerate(raw_branches):
         if not isinstance(rec, list) or len(rec) < 9:
@@ -419,11 +430,9 @@ def extract_file_branch_coverage(
             file_id,
             expanded_file_id,
         )
-        occ_idx = occurrence_counter[base_key]
-        occurrence_counter[base_key] += 1
 
-        true_arm: BranchArmKey = (*base_key, occ_idx, True)
-        false_arm: BranchArmKey = (*base_key, occ_idx, False)
+        true_arm: BranchArmKey = (*base_key, True)
+        false_arm: BranchArmKey = (*base_key, False)
         all_arms.add(true_arm)
         all_arms.add(false_arm)
         if exec_count > 0:
@@ -436,13 +445,19 @@ def extract_file_branch_coverage(
         expected_count = summary_branches.get("count")
         expected_covered = summary_branches.get("covered")
         if _is_non_bool_int(expected_count) and _is_non_bool_int(expected_covered):
-            if (
-                len(all_arms) != expected_count
-                or len(covered_arms) != expected_covered
-            ):
+            if expected_count < 0 or expected_covered < 0 or expected_covered > expected_count:
+                raise ValueError(
+                    f"{filename}: invalid llvm-cov summary.branches "
+                    f"({expected_covered}/{expected_count})"
+                )
+            # Note: LLVM 23's `summary.branches` omits half-folded arms (`[True: N, Folded]`,
+            # which `llvm-cov export` JSON does not flag), does not union across generic
+            # monomorphizations, and counts macro expansions separately. We verify structural
+            # zero/non-zero consistency against `summary.branches`.
+            if (len(all_arms) == 0) != (expected_count == 0):
                 raise ValueError(
                     f"{filename}: extracted branch coverage "
-                    f"({len(covered_arms)}/{len(all_arms)}) does not match "
+                    f"({len(covered_arms)}/{len(all_arms)}) is inconsistent with "
                     f"llvm-cov summary.branches ({expected_covered}/{expected_count})"
                 )
 
@@ -1734,6 +1749,12 @@ def build_instrumented_bdd_report(
     else:
         env.pop("RUSTC_BOOTSTRAP", None)
 
+    # Redirect any build-script / proc-macro .profraw files emitted during
+    # instrumented compilation away from the repository working tree.
+    build_profraw_dir = target_dir / ".build-profraw"
+    build_profraw_dir.mkdir(parents=True, exist_ok=True)
+    env["LLVM_PROFILE_FILE"] = str(build_profraw_dir / "build-%p-%m.profraw")
+
     cmd = [
         "cargo",
         *tc_args,
@@ -1747,7 +1768,10 @@ def build_instrumented_bdd_report(
         "bdd-report",
     ]
     print(f"[bdd-coverage] Building instrumented bdd-report into {target_dir}...", file=sys.stderr)
-    subprocess.run(cmd, cwd=repo_root, env=env, check=True)
+    try:
+        subprocess.run(cmd, cwd=repo_root, env=env, check=True)
+    finally:
+        shutil.rmtree(build_profraw_dir, ignore_errors=True)
 
     exe_suffix = ".exe" if os.name == "nt" else ""
     binary = target_dir / PROFILE_NAME / f"bdd-report{exe_suffix}"
@@ -2158,10 +2182,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.from_exports_dir is not None:
         exports, scenarios_meta = load_exports_from_dir(args.from_exports_dir)
+        toolchain_path = args.from_exports_dir / "toolchain.txt"
+        replay_toolchain = (
+            toolchain_path.read_text(encoding="utf-8").strip()
+            if toolchain_path.is_file()
+            else "offline-replay"
+        )
         metadata: dict[str, Any] = {
             "git_sha": git_sha,
             "git_tag": git_tag,
-            "toolchain": "offline-replay",
+            "toolchain": replay_toolchain or "offline-replay",
             "profile": PROFILE_NAME,
             "drivers_executed": list(CANONICAL_DRIVERS),
         }
@@ -2236,13 +2266,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                     repo_root,
                 )
 
+            scenarios_meta = build_bdd_scenarios_metadata(run_stats)
+            write_json_file(work_dir / "exports" / "bdd-scenarios.json", scenarios_meta)
+            (work_dir / "exports" / "toolchain.txt").write_text(
+                f"{toolchain_desc}\n", encoding="utf-8"
+            )
+
             metadata = {
                 "git_sha": git_sha,
                 "git_tag": git_tag,
                 "toolchain": toolchain_desc,
                 "profile": PROFILE_NAME,
                 "drivers_executed": list(CANONICAL_DRIVERS),
-                "bdd_scenarios": build_bdd_scenarios_metadata(run_stats),
+                "bdd_scenarios": scenarios_meta,
             }
             snapshot = aggregate_and_verify_exports(
                 exports, repo_root=repo_root, metadata=metadata
