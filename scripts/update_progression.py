@@ -231,6 +231,14 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+24,930 Rust SLOC (+52 #[test] + +18 BDD -> 1,266 distinct tests: 1,026 #[test] + 240 Active BDD across 83 features, 687/687 3-driver parity, 0 NYS, 0 @ignore), "
         "58 MCP tools (49 core + 9 GUI), template-aware reuse 120/520 (23.08%, 3.18x across 1,655 inv, 69 templates matching 942 inv, 75.8% of all inv reused), avg_fn_cx 4.77, 0 files >2.5k"
     ),
+    "v0.43.0": (
+        "Phase 43 (p43-m1\u2013p43-m4): Behavior-Test-Only Line & Branch Coverage Reporting & Progression Integration \u2014 "
+        "added dedicated [profile.bdd-coverage] & deterministic LLVM source-based coverage engine scripts/bdd_coverage.py measuring bdd-report (cfg(test)=false) across in-process, cli, gui, & deduplicated combined profiles with exact set-union & overlap partition proofs (p43-m1), "
+        "integrated offline --check-coverage-ledger validation in scripts/update_progression.py & zero-dependency Canvas 2D BDD Code Coverage (Line & Branch) dashboard with Core (18)/All (20) toggle, 3-mode charts, & sortable 20-crate table in docs/progression.html (p43-m2), "
+        "captured verified live 3-backend LLVM 23.1.5 coverage ledger docs/bdd-coverage.json (Core 18: 51.64% lines [93,053/180,181] / 40.05% branches [15,210/37,982]; All 20: 49.88% lines / 39.14% branches; 0 double-counting) & wired reproducible bdd-coverage GitHub Actions CI job (p43-m3), "
+        "and synced specs/developer docs/release gate (p43-m4); "
+        "0 new Rust dependencies, 0 .feature changes (240 Active BDD across 83 features, 687/687 3-driver parity, 0 NYS, 0 @ignore), 51/51 Python telemetry unit & negative tests, avg_fn_cx 4.77, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -289,6 +297,10 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "3441050": [169],  # p42-m4
     "0edb4f0": [170],  # p42-m5
     "752e8fc": [171],  # p42-m6
+    "3ae6a18": [173],  # p43-m2
+    "9eaebc3": [172],  # p43-m1
+    "99b7dfb": [174],  # p43-m3
+    "9df75bb": [175],  # p43-m4
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -374,6 +386,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1797145952,
         "label": "Phase 42 \u00b7 v0.42.0 Multi-Model & Backplot",
         "detail": "p42-m1\u2013p42-m6: Global Model Properties cleanup + Setup Inspector legacy pose migration, multi-body STEP NAUO/CadDocument::compose & SetupPartPlacement union stock + 3D part gizmo, signed winding-number Tri-Dexel (+47 WGSL), chip-gcode (#21 crate, 3,739 SLOC) & standalone 6-rule G-code backplot (GUI/CLI/MCP); +24,930 SLOC, 58 MCP tools (49 core + 9 GUI), +18 BDD -> 240 Active across 83 features (687/687, 0 NYS, 0 @ignore), 1,266 tests, reuse 120/520 (23.08%, 3.18x across 1,655 inv), Cx 4.77, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1797188546,
+        "label": "Phase 43 \u00b7 v0.43.0 BDD Coverage",
+        "detail": "p43-m1\u2013p43-m4: Dedicated [profile.bdd-coverage] & LLVM 23.1.5 behavior-test-only line/branch coverage engine (scripts/bdd_coverage.py) with exact set-union deduplication proofs across in-process/cli/gui, verified docs/bdd-coverage.json ledger (Core 18: 51.64% lines / 40.05% branches; All 20: 49.88% / 39.14%; 0 double-counting), interactive Canvas 2D coverage dashboard in docs/progression.html, & bdd-coverage CI job; 51/51 Python tests, 0 new Rust deps, 0 .feature changes (240 Active BDD, 687/687, 0 NYS, 0 @ignore), Cx 4.77, 0 >2.5k",
         "kind": "milestone",
     },
 ]
