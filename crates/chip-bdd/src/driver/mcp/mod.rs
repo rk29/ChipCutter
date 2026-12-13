@@ -1,0 +1,1038 @@
+//! [`McpDriver`] — 4th BDD behavioral driver executing all non-GUI ChipCutter workflows over
+//! real JSON-RPC 2.0 `McpServer<HeadlessMcpBackend>` (`tools/call`, `resources/read`, `prompts/get`)
+//! inside isolated temporary disk workspaces.
+
+mod analysis_guards;
+mod cad_vector;
+mod cam_ops;
+mod json_dto;
+mod mcp_automation;
+mod orientation_workholding;
+mod sim_post_bundle;
+mod workholding;
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use chip_cad::{CadDocument, CadError, FaceId, MeasurementResult, MeshUnitKind, ModelTransform};
+use chip_cam::{
+    CamError, InceptionJawMode, OperationKind, ParallelsSpec, PinWcsZDatum, ReachAnalysisResult,
+    ResolvedSetup, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation, SetupBlock123Spec,
+    StockTransform, VBlockSpec, VisePreset,
+};
+use chip_cli::CliRunOutput;
+use chip_machines::{MachineDefinition, export_machine_to_path};
+use chip_math::{ArcPolyline2D, DVec2};
+use chip_mcp::{
+    HeadlessMcpBackend, HeadlessMcpConfig, JsonRpcRequest, McpDispatchOutcome, McpServer,
+    catalog::resources::URI_PROJECT_MANIFEST,
+};
+use chip_post::{PostError, PostOutputFile, PostProfile};
+use chip_project::{
+    FixturePlateWorkflowConfig, FlipJigConfig, ProjectDocument, ProjectMachinabilityReport,
+    ProjectValidationReport, SoftJawConfig, ToolpathCache,
+};
+use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImportUnits};
+use chip_tools::{FusionImportError, FusionImportReport, Tool};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::{
+    driver::{
+        BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
+        DriverFeedsCalcResult, DriverFixturePlateRequest, DriverFixturePlateSummary,
+        DriverFlipJigOutcome, DriverGenerateOutcome, DriverGenerateRequest,
+        DriverGlobalToolCatalogView, DriverKind, DriverMachineProfileAction,
+        DriverMcpAuthorizedUndoOutcome, DriverMcpSecurityRejectionOutcome, DriverModelPoseSpec,
+        DriverParametricSketchSpec, DriverPlateFlipOutcome, DriverPostProfileAction,
+        DriverPostRequest, DriverProbedPinDatum, DriverProjectOpenOutcome, DriverReloadOutcome,
+        DriverSimResult, DriverSimSetupRequest, DriverSoftJawOutcome, DriverUnsafeBundleError,
+        TempWorkspacePool, not_applicable, unsupported,
+    },
+    registry::StepError,
+};
+
+/// In-process JSON-RPC 2.0 MCP driver invoking `McpServer::handle_request` against
+/// `HeadlessMcpBackend` inside isolated temporary workspaces.
+#[derive(Debug, Default)]
+pub struct McpDriver {
+    workspaces: TempWorkspacePool,
+}
+
+/// Active JSON-RPC 2.0 `McpServer<HeadlessMcpBackend>` session initialized with handshake.
+pub(super) struct McpSession {
+    server: McpServer<HeadlessMcpBackend>,
+    next_id: i64,
+}
+
+impl McpSession {
+    /// Starts a fresh initialized `McpServer<HeadlessMcpBackend>` session.
+    pub(super) fn start(
+        initial_project: Option<PathBuf>,
+        config_dir: Option<PathBuf>,
+        allow_write: bool,
+    ) -> Result<Self, StepError> {
+        let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+            initial_project,
+            config_dir,
+            allow_write,
+        })
+        .map_err(|e| StepError::Execution(format!("init HeadlessMcpBackend: {e}")))?;
+        let mut session = Self {
+            server: McpServer::new(backend),
+            next_id: 1,
+        };
+        let _ = session.rpc_ok(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "clientInfo": { "name": "chip-bdd-mcp-driver", "version": "1.0.0" }
+            }),
+        )?;
+        let notif: JsonRpcRequest = serde_json::from_value(json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .map_err(|e| StepError::Execution(format!("build initialized notification: {e}")))?;
+        let _ = session.server.handle_request(notif);
+        Ok(session)
+    }
+
+    /// Sends a JSON-RPC 2.0 request and returns `result`, failing on protocol errors.
+    pub(super) fn rpc_ok(&mut self, method: &str, params: Value) -> Result<Value, StepError> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let req: JsonRpcRequest = serde_json::from_value(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .map_err(|e| StepError::Execution(format!("build JSON-RPC '{method}': {e}")))?;
+        match self.server.handle_request(req) {
+            McpDispatchOutcome::Response(resp) => {
+                if let Some(err) = resp.error {
+                    return Err(StepError::Execution(format!(
+                        "JSON-RPC '{method}' error ({}): {}",
+                        err.code, err.message
+                    )));
+                }
+                resp.result.ok_or_else(|| {
+                    StepError::Execution(format!("JSON-RPC '{method}' returned empty result"))
+                })
+            }
+            McpDispatchOutcome::NotificationAccepted => Err(StepError::Execution(format!(
+                "JSON-RPC '{method}' unexpectedly treated as notification"
+            ))),
+        }
+    }
+
+    /// Invokes an MCP tool and returns `(is_error, parsed_json_or_string)`.
+    pub(super) fn call_tool(
+        &mut self,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<(bool, Value), StepError> {
+        let res = self.rpc_ok(
+            "tools/call",
+            json!({ "name": tool_name, "arguments": arguments }),
+        )?;
+        let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
+        let text = res
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                StepError::Execution(format!(
+                    "MCP tool '{tool_name}' missing content[0].text in response: {res}"
+                ))
+            })?;
+        let parsed =
+            serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()));
+        Ok((is_err, parsed))
+    }
+
+    /// Invokes an MCP tool and requires `isError == false`.
+    pub(super) fn call_tool_ok(
+        &mut self,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<Value, StepError> {
+        let (is_err, payload) = self.call_tool(tool_name, arguments)?;
+        if is_err {
+            return Err(StepError::Execution(format!(
+                "MCP tool '{tool_name}' failed: {}",
+                error_payload_text(&payload)
+            )));
+        }
+        Ok(payload)
+    }
+
+    /// Invokes an MCP tool, requires `isError == false`, and deserializes payload as `T`.
+    pub(super) fn call_tool_typed<T: DeserializeOwned>(
+        &mut self,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<T, StepError> {
+        let val = self.call_tool_ok(tool_name, arguments)?;
+        serde_json::from_value(val.clone()).map_err(|e| {
+            StepError::Execution(format!(
+                "deserialize MCP tool '{tool_name}' payload: {e}\npayload: {val}"
+            ))
+        })
+    }
+
+    /// Reads an MCP resource URI via `resources/read` and returns its text body.
+    pub(super) fn read_resource_text(&mut self, uri: &str) -> Result<String, StepError> {
+        let res = self.rpc_ok("resources/read", json!({ "uri": uri }))?;
+        res.get("contents")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| {
+                StepError::Execution(format!(
+                    "MCP resource '{uri}' missing contents[0].text: {res}"
+                ))
+            })
+    }
+
+    /// Reads a JSON MCP resource URI and deserializes it as `T`.
+    pub(super) fn read_resource_json<T: DeserializeOwned>(
+        &mut self,
+        uri: &str,
+    ) -> Result<T, StepError> {
+        let text = self.read_resource_text(uri)?;
+        serde_json::from_str(&text)
+            .map_err(|e| StepError::Execution(format!("parse MCP resource '{uri}' JSON: {e}")))
+    }
+
+    /// Reads the live mutated `ProjectDocument` back through `chipcutter://project/manifest`.
+    pub(super) fn read_project_manifest(&mut self) -> Result<ProjectDocument, StepError> {
+        let toml_text = self.read_resource_text(URI_PROJECT_MANIFEST)?;
+        ProjectDocument::from_toml_str(&toml_text).map_err(|e| {
+            StepError::Execution(format!("parse chipcutter://project/manifest TOML: {e}"))
+        })
+    }
+}
+
+pub(super) fn error_payload_text(val: &Value) -> String {
+    match val {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+impl McpDriver {
+    /// Creates a new `McpDriver` with an empty scoped temp workspace pool.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn alloc_workspace(&mut self, prefix: &str) -> Result<PathBuf, StepError> {
+        self.workspaces.alloc_dir(prefix)
+    }
+
+    pub(super) fn alloc_config_dir(&mut self, prefix: &str) -> Result<PathBuf, StepError> {
+        let dir = self.alloc_workspace(prefix)?;
+        let cfg = dir.join("cfg");
+        std::fs::create_dir_all(&cfg)
+            .map_err(|e| StepError::Execution(format!("create MCP config_dir: {e}")))?;
+        Ok(cfg)
+    }
+
+    pub(super) fn write_project_and_models(
+        &mut self,
+        prefix: &str,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
+    ) -> Result<(PathBuf, PathBuf, PathBuf), StepError> {
+        let dir = self.alloc_workspace(prefix)?;
+        let cfg_dir = dir.join("cfg");
+        std::fs::create_dir_all(&cfg_dir)
+            .map_err(|e| StepError::Execution(format!("create MCP cfg_dir: {e}")))?;
+        if let Some(files) = extra_model_files {
+            for (rel_path, bytes) in files {
+                if !chip_project::is_builtin_asset_uri(rel_path) {
+                    TempWorkspacePool::write_file(&dir, rel_path, bytes)?;
+                }
+            }
+        }
+        if let Some((model_name, bytes)) = model_bytes {
+            let model_rel = project
+                .primary_part_model()
+                .map_or(model_name, |m| m.path.as_str());
+            if !chip_project::is_builtin_asset_uri(model_rel) {
+                TempWorkspacePool::write_file(&dir, model_rel, bytes)?;
+            }
+        }
+        let proj_path = dir.join("job.chip.toml");
+        project
+            .save_to_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("save temp MCP project: {e}")))?;
+        Ok((dir, proj_path, cfg_dir))
+    }
+
+    pub(super) fn write_project_and_optional_model(
+        &mut self,
+        prefix: &str,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(PathBuf, PathBuf, PathBuf), StepError> {
+        self.write_project_and_models(prefix, project, model_bytes, None)
+    }
+
+    pub(super) fn open_session_for_project(
+        &mut self,
+        prefix: &str,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
+    ) -> Result<(PathBuf, PathBuf, McpSession), StepError> {
+        let (dir, proj_path, cfg_dir) =
+            self.write_project_and_models(prefix, project, model_bytes, extra_model_files)?;
+        let session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        Ok((dir, proj_path, session))
+    }
+}
+
+pub(super) fn setup_id_at(
+    project: &ProjectDocument,
+    setup_idx: usize,
+) -> Result<String, StepError> {
+    project
+        .setups
+        .get(setup_idx)
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))
+}
+
+pub(super) fn require_model_bytes<'a>(
+    model_bytes: Option<(&'a str, &'a [u8])>,
+    action: &str,
+) -> Result<(&'a str, &'a [u8]), StepError> {
+    model_bytes
+        .ok_or_else(|| unsupported(DriverKind::Mcp, format!("{action} (missing model bytes)")))
+}
+
+pub(super) fn require_project_model_bytes(
+    project: &ProjectDocument,
+    model_bytes: Option<(&str, &[u8])>,
+    extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
+    action: &str,
+) -> Result<(), StepError> {
+    let has_disk_models = project
+        .models
+        .iter()
+        .any(|m| !chip_project::is_builtin_asset_uri(&m.path));
+    let has_any_bytes = model_bytes.is_some()
+        || extra_model_files.is_some_and(|files| {
+            files
+                .keys()
+                .any(|rel| !chip_project::is_builtin_asset_uri(rel))
+        });
+    if has_disk_models && !has_any_bytes {
+        return Err(unsupported(
+            DriverKind::Mcp,
+            format!("{action} (missing model bytes for 3D project)"),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn machine_mcp_arg(
+    dir: &Path,
+    machine: &MachineDefinition,
+    context: &str,
+) -> Result<String, StepError> {
+    if machine.is_builtin {
+        Ok(machine.id.clone())
+    } else {
+        let path = dir.join(format!("{}.machine.toml", machine.id));
+        export_machine_to_path(machine, &path)
+            .map_err(|e| StepError::Execution(format!("export machine ({context}): {e}")))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+}
+
+impl BddDriver for McpDriver {
+    fn kind(&self) -> DriverKind {
+        DriverKind::Mcp
+    }
+
+    fn require_gui(&mut self, action: &str) -> Result<(), StepError> {
+        Err(not_applicable(DriverKind::Mcp, action))
+    }
+
+    fn require_in_process_only(&mut self, action: &str) -> Result<(), StepError> {
+        Err(unsupported(DriverKind::Mcp, action))
+    }
+
+    fn import_step(
+        &mut self,
+        file_name: &str,
+        step_bytes: &[u8],
+    ) -> Result<CadDocument, StepError> {
+        self.import_step_impl(file_name, step_bytes)
+    }
+
+    fn attempt_import_step_file(
+        &mut self,
+        path: &Path,
+    ) -> Result<Result<CadDocument, CadError>, StepError> {
+        self.attempt_import_step_file_impl(path)
+    }
+
+    fn reload_step(
+        &mut self,
+        project: &mut ProjectDocument,
+        v1_file_name: &str,
+        v1_step_bytes: &[u8],
+        v2_file_name: &str,
+        v2_step_bytes: &[u8],
+        expect_needs_repick: bool,
+    ) -> Result<DriverReloadOutcome, StepError> {
+        self.reload_step_impl(
+            project,
+            v1_file_name,
+            v1_step_bytes,
+            v2_file_name,
+            v2_step_bytes,
+            expect_needs_repick,
+        )
+    }
+
+    fn import_mesh(
+        &mut self,
+        file_name: &str,
+        bytes: &[u8],
+        unit_override: Option<MeshUnitKind>,
+    ) -> Result<Result<CadDocument, CadError>, StepError> {
+        self.import_mesh_impl(file_name, bytes, unit_override)
+    }
+
+    fn transform_model(
+        &mut self,
+        model_path: &Path,
+        xf: &ModelTransform,
+    ) -> Result<Result<CadDocument, CadError>, StepError> {
+        self.transform_model_impl(model_path, xf)
+    }
+
+    fn import_dxf(
+        &mut self,
+        dxf_bytes: &[u8],
+        units: VectorImportUnits,
+        join_tol_mm: f64,
+    ) -> Result<Result<DxfImportReport, String>, StepError> {
+        self.import_dxf_impl(dxf_bytes, units, join_tol_mm)
+    }
+
+    fn import_svg(
+        &mut self,
+        svg_bytes: &[u8],
+        dpi: f64,
+    ) -> Result<Result<SvgImportReport, String>, StepError> {
+        self.import_svg_impl(svg_bytes, dpi)
+    }
+
+    fn add_workholding_fixtures(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        part_step_bytes: Option<(&str, &[u8])>,
+        clamp_xy: DVec2,
+        fixture_model_id: &str,
+    ) -> Result<ProjectValidationReport, StepError> {
+        self.add_workholding_fixtures_impl(
+            project,
+            cad_doc,
+            part_step_bytes,
+            clamp_xy,
+            fixture_model_id,
+        )
+    }
+
+    fn run_flip_jig_wizard(
+        &mut self,
+        project: &ProjectDocument,
+        cad_doc: &CadDocument,
+        part_step_bytes: Option<(&str, &[u8])>,
+        config: &FlipJigConfig,
+    ) -> Result<DriverFlipJigOutcome, StepError> {
+        self.run_flip_jig_wizard_impl(project, cad_doc, part_step_bytes, config)
+    }
+
+    fn run_soft_jaw_wizard(
+        &mut self,
+        project: &ProjectDocument,
+        cad_doc: &CadDocument,
+        part_step_bytes: Option<(&str, &[u8])>,
+        config: &SoftJawConfig,
+    ) -> Result<DriverSoftJawOutcome, StepError> {
+        self.run_soft_jaw_wizard_impl(project, cad_doc, part_step_bytes, config)
+    }
+
+    fn validate_project(
+        &mut self,
+        project: &ProjectDocument,
+        project_dir: Option<&Path>,
+        cad_doc: Option<&CadDocument>,
+        model_bytes: Option<(&str, &[u8])>,
+        machine_override: Option<&MachineDefinition>,
+    ) -> Result<ProjectValidationReport, StepError> {
+        self.validate_project_impl(project, project_dir, cad_doc, model_bytes, machine_override)
+    }
+
+    fn analyze_machinability(
+        &mut self,
+        project: &ProjectDocument,
+        machine: &MachineDefinition,
+        cad_doc: Option<&CadDocument>,
+    ) -> Result<ProjectMachinabilityReport, StepError> {
+        self.analyze_machinability_impl(project, machine, cad_doc)
+    }
+
+    fn open_project_file(&mut self, path: &Path) -> Result<DriverProjectOpenOutcome, StepError> {
+        self.open_project_file_impl(path)
+    }
+
+    fn simulate_setup(
+        &mut self,
+        req: DriverSimSetupRequest<'_>,
+    ) -> Result<DriverSimResult, StepError> {
+        self.simulate_setup_impl(req)
+    }
+
+    fn simulate_all_setups(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<Vec<DriverSimResult>, StepError> {
+        self.simulate_all_setups_impl(project, cad_doc, cad_revision, cache, model_bytes)
+    }
+
+    fn post_project_setup(
+        &mut self,
+        req: DriverPostRequest<'_>,
+    ) -> Result<Result<Vec<PostOutputFile>, String>, StepError> {
+        self.post_project_setup_impl(req)
+    }
+
+    fn run_cli_build_on_disk(
+        &mut self,
+        _project_path: &Path,
+        _output_dir: &Path,
+    ) -> Result<CliRunOutput, StepError> {
+        Err(not_applicable(DriverKind::Mcp, "run_cli_build_on_disk"))
+    }
+
+    fn pack_and_unpack_bundle(
+        &mut self,
+        project: &ProjectDocument,
+        src_dir: &Path,
+        archive_path: &Path,
+        extract_dir: &Path,
+    ) -> Result<DriverBundleRoundtripOutcome, StepError> {
+        self.pack_and_unpack_bundle_impl(project, src_dir, archive_path, extract_dir)
+    }
+
+    fn attempt_unpack_bundle(
+        &mut self,
+        archive_path: &Path,
+        extract_dir: &Path,
+    ) -> Result<Result<(), DriverUnsafeBundleError>, StepError> {
+        self.attempt_unpack_bundle_impl(archive_path, extract_dir)
+    }
+
+    fn import_fusion_tools(
+        &mut self,
+        file_ext: &str,
+        raw_bytes: &[u8],
+        lib_name: &str,
+    ) -> Result<Result<FusionImportReport, FusionImportError>, StepError> {
+        self.import_fusion_tools_impl(file_ext, raw_bytes, lib_name)
+    }
+
+    fn generate_project(
+        &mut self,
+        req: DriverGenerateRequest<'_>,
+    ) -> Result<DriverGenerateOutcome, StepError> {
+        self.generate_project_impl(req)
+    }
+
+    fn suppress_operation(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        self.suppress_operation_impl(project, setup_idx, op_id, model_bytes)
+    }
+
+    fn edit_operation_stepdown(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_id: &str,
+        stepdown_mm: f64,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<Vec<String>, StepError> {
+        self.edit_operation_stepdown_impl(project, setup_idx, op_id, stepdown_mm, model_bytes)
+    }
+
+    fn measure_single_bore(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_id: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        self.measure_single_bore_impl(cad_doc, model_bytes, face_id)
+    }
+
+    fn measure_bore_pair(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        self.measure_bore_pair_impl(cad_doc, model_bytes, face_a, face_b)
+    }
+
+    fn measure_face_pair(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, StepError> {
+        self.measure_face_pair_impl(cad_doc, model_bytes, face_a, face_b)
+    }
+
+    fn analyze_tool_reach(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        tool: &Tool,
+    ) -> Result<ReachAnalysisResult, StepError> {
+        self.analyze_tool_reach_impl(project, setup_idx, cad_doc, model_bytes, tool)
+    }
+
+    fn apply_machinability_fixes(
+        &mut self,
+        project: &mut ProjectDocument,
+        machine: &MachineDefinition,
+        cad_doc: Option<&CadDocument>,
+        model_bytes: Option<(&str, &[u8])>,
+        apply_all: bool,
+    ) -> Result<DriverAdvisorFixOutcome, StepError> {
+        self.apply_machinability_fixes_impl(project, machine, cad_doc, model_bytes, apply_all)
+    }
+
+    fn calculate_feeds_and_speeds(
+        &mut self,
+        req: &DriverFeedsCalcRequest,
+    ) -> Result<DriverFeedsCalcResult, StepError> {
+        self.calculate_feeds_and_speeds_impl(req)
+    }
+
+    fn match_material_preset(
+        &mut self,
+        tool: &Tool,
+        material_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        self.match_material_preset_impl(tool, material_id)
+    }
+
+    fn run_post_profile_action(
+        &mut self,
+        config_dir: &Path,
+        action: DriverPostProfileAction<'_>,
+    ) -> Result<Result<(), PostError>, StepError> {
+        self.run_post_profile_action_impl(config_dir, action)
+    }
+
+    fn list_post_profiles(&mut self, config_dir: &Path) -> Result<Vec<PostProfile>, StepError> {
+        self.list_post_profiles_impl(config_dir)
+    }
+
+    fn run_machine_profile_action(
+        &mut self,
+        config_dir: &Path,
+        action: DriverMachineProfileAction<'_>,
+    ) -> Result<Result<(), String>, StepError> {
+        self.run_machine_profile_action_impl(config_dir, action)
+    }
+
+    fn list_machine_profiles(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<Vec<MachineDefinition>, StepError> {
+        self.list_machine_profiles_impl(config_dir)
+    }
+
+    fn resolve_setup(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<ResolvedSetup, StepError> {
+        self.resolve_setup_impl(project, setup_idx, cad_doc, model_bytes)
+    }
+
+    fn author_parametric_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        spec: &DriverParametricSketchSpec,
+    ) -> Result<(), StepError> {
+        self.author_parametric_sketch_impl(project, spec)
+    }
+
+    fn set_sketch_entity_construction(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entity_id: &str,
+        is_construction: bool,
+    ) -> Result<(), StepError> {
+        self.set_sketch_entity_construction_impl(project, sketch_id, entity_id, is_construction)
+    }
+
+    fn extract_sketch_features(
+        &mut self,
+        project: &ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        sketch_id: &str,
+        region_id: &str,
+    ) -> Result<Result<(), CamError>, StepError> {
+        self.extract_sketch_features_impl(
+            project,
+            setup_idx,
+            cad_doc,
+            model_bytes,
+            sketch_id,
+            region_id,
+        )
+    }
+
+    fn add_typography_sketch(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        spec: &SketchTextSpec,
+    ) -> Result<Vec<ArcPolyline2D>, StepError> {
+        self.add_typography_sketch_impl(project, sketch_id, spec)
+    }
+
+    fn link_shared_keepout(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        keepout_id: &str,
+        op_ids: &[String],
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(), StepError> {
+        self.link_shared_keepout_impl(project, setup_idx, keepout_id, op_ids, model_bytes)
+    }
+
+    fn add_fixture_plate_with_hardware(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        req: &DriverFixturePlateRequest,
+    ) -> Result<DriverFixturePlateSummary, StepError> {
+        self.add_fixture_plate_with_hardware_impl(project, setup_idx, cad_doc, model_bytes, req)
+    }
+
+    fn set_probed_pin_wcs(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        anchor_to_pin: Option<(&str, &str, PinWcsZDatum)>,
+        emit_probe_datum_macro: bool,
+    ) -> Result<DriverProbedPinDatum, StepError> {
+        self.set_probed_pin_wcs_impl(
+            project,
+            setup_idx,
+            cad_doc,
+            model_bytes,
+            anchor_to_pin,
+            emit_probe_datum_macro,
+        )
+    }
+
+    fn run_fixture_plate_flip_wizard(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        config: &FixturePlateWorkflowConfig,
+    ) -> Result<DriverPlateFlipOutcome, StepError> {
+        self.run_fixture_plate_flip_wizard_impl(project, setup_idx, cad_doc, model_bytes, config)
+    }
+
+    fn add_rotary_module_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        preset: RotaryFixturePreset,
+        chuck_override: Option<RotaryChuckKind>,
+        jaw_override: Option<RotaryJawOrientation>,
+        include_tailstock: bool,
+    ) -> Result<usize, StepError> {
+        self.add_rotary_module_fixture_impl(
+            project,
+            setup_idx,
+            cad_doc,
+            model_bytes,
+            preset,
+            chuck_override,
+            jaw_override,
+            include_tailstock,
+        )
+    }
+
+    fn add_vise_preset(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        preset: VisePreset,
+        jaw_mode: InceptionJawMode,
+    ) -> Result<usize, StepError> {
+        self.add_vise_preset_impl(project, setup_idx, cad_doc, model_bytes, preset, jaw_mode)
+    }
+
+    fn add_vblock_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &VBlockSpec,
+    ) -> Result<usize, StepError> {
+        self.add_vblock_fixture_impl(project, setup_idx, cad_doc, model_bytes, spec)
+    }
+
+    fn add_parallels_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &ParallelsSpec,
+    ) -> Result<usize, StepError> {
+        self.add_parallels_fixture_impl(project, setup_idx, cad_doc, model_bytes, spec)
+    }
+
+    fn add_block123_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &SetupBlock123Spec,
+    ) -> Result<usize, StepError> {
+        self.add_block123_fixture_impl(project, setup_idx, cad_doc, model_bytes, spec)
+    }
+
+    fn resolve_machine_profile(
+        &mut self,
+        id_or_alias: &str,
+    ) -> Result<MachineDefinition, StepError> {
+        self.resolve_machine_profile_impl(id_or_alias)
+    }
+
+    fn set_setup_model_pose(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        spec: &DriverModelPoseSpec,
+    ) -> Result<(), StepError> {
+        self.set_setup_model_pose_impl(project, setup_idx, cad_doc, model_bytes, spec)
+    }
+
+    fn revert_setup_model_pose(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<bool, StepError> {
+        self.revert_setup_model_pose_impl(project, setup_idx, cad_doc, model_bytes)
+    }
+
+    fn set_setup_stock_transform(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        transform: StockTransform,
+    ) -> Result<(), StepError> {
+        self.set_setup_stock_transform_impl(project, setup_idx, cad_doc, model_bytes, transform)
+    }
+
+    fn save_and_reload_project(
+        &mut self,
+        project: &ProjectDocument,
+    ) -> Result<ProjectDocument, StepError> {
+        self.save_and_reload_project_impl(project)
+    }
+
+    fn create_project_and_add_ops_for_material(
+        &mut self,
+        machine_id: &str,
+        material_id: &str,
+        op_kinds: &[OperationKind],
+    ) -> Result<ProjectDocument, StepError> {
+        self.create_project_and_add_ops_for_material_impl(machine_id, material_id, op_kinds)
+    }
+
+    fn apply_workpiece_material_presets(
+        &mut self,
+        project: &mut ProjectDocument,
+        material_id: &str,
+        apply_matching_presets: bool,
+    ) -> Result<usize, StepError> {
+        self.apply_workpiece_material_presets_impl(project, material_id, apply_matching_presets)
+    }
+
+    fn undo_last_project_edit(
+        &mut self,
+        project: &mut ProjectDocument,
+        fallback_snapshot: &ProjectDocument,
+    ) -> Result<bool, StepError> {
+        self.undo_last_project_edit_impl(project, fallback_snapshot)
+    }
+
+    fn check_machinability_advisor(
+        &mut self,
+        project: &ProjectDocument,
+        machine: &MachineDefinition,
+    ) -> Result<ProjectMachinabilityReport, StepError> {
+        self.check_machinability_advisor_impl(project, machine)
+    }
+
+    fn materialize_derived_preset(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        machine_max_rpm: Option<f64>,
+    ) -> Result<String, StepError> {
+        self.materialize_derived_preset_impl(project, setup_idx, op_idx, machine_max_rpm)
+    }
+
+    fn register_and_list_global_tools(
+        &mut self,
+        config_dir: &Path,
+        custom_tool: &Tool,
+        machine_ids: &[&str],
+    ) -> Result<Vec<DriverGlobalToolCatalogView>, StepError> {
+        self.register_and_list_global_tools_impl(config_dir, custom_tool, machine_ids)
+    }
+
+    fn assign_global_tool_to_new_op(
+        &mut self,
+        project: &mut ProjectDocument,
+        config_dir: &Path,
+        custom_tool: &Tool,
+        switch_machine_id: Option<&str>,
+        op_kind: OperationKind,
+        op_id: &str,
+        tool_id: &str,
+    ) -> Result<Option<String>, StepError> {
+        self.assign_global_tool_to_new_op_impl(
+            project,
+            config_dir,
+            custom_tool,
+            switch_machine_id,
+            op_kind,
+            op_id,
+            tool_id,
+        )
+    }
+
+    fn run_mcp_tool_sequence(
+        &mut self,
+        config_dir: &Path,
+        calls: &[(&str, Value)],
+        validate_project_path: Option<&Path>,
+    ) -> Result<Vec<Value>, StepError> {
+        self.run_mcp_tool_sequence_impl(config_dir, calls, validate_project_path)
+    }
+
+    fn probe_mcp_security_rejections(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
+    ) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
+        self.probe_mcp_security_rejections_impl(bearer_token, authorized_op_name)
+    }
+
+    fn apply_authorized_mcp_edit_and_undo(
+        &mut self,
+        bearer_token: &str,
+        authorized_op_name: &str,
+    ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
+        self.apply_authorized_mcp_edit_and_undo_impl(bearer_token, authorized_op_name)
+    }
+
+    fn set_setup_part_pose(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        part_key: &chip_cad::PartKey,
+        included: Option<bool>,
+        transform: Option<chip_cam::SetupModelTransform>,
+        model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        self.set_setup_part_pose_impl(
+            project,
+            setup_idx,
+            part_key,
+            included,
+            transform,
+            model_files,
+        )
+    }
+
+    fn reload_project_model(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_id: &str,
+        v2_file_name: &str,
+        v2_bytes: &[u8],
+        model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<DriverReloadOutcome, StepError> {
+        self.reload_project_model_impl(project, model_id, v2_file_name, v2_bytes, model_files)
+    }
+}

@@ -18,6 +18,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<InlineRenameOutcome>();
     reg.register_param::<HistoryAction>();
     reg.register_param::<HistoryRestoreAction>();
+    reg.register_param::<McpToolGroup>();
+    reg.register_param::<McpResourceKind>();
+    reg.register_param::<McpPromptKind>();
+    reg.register_param::<McpWritePolicy>();
 }
 
 // ── ViewportPickRole ─────────────────────────────────────────────────────────────────────────────
@@ -376,6 +380,99 @@ impl StepParam for HistoryRestoreAction {
         match token {
             "undo-restores" => Some(Self::UndoRestores),
             "undo-and-redo-restore" => Some(Self::UndoAndRedoRestore),
+            _ => None,
+        }
+    }
+}
+
+// ── McpToolGroup ─────────────────────────────────────────────────────────────────────────────────
+
+/// Grouped MCP automation tool workflow families exercised end-to-end (`p44-m1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpToolGroup {
+    ProjectCadReach,
+    SetupsWorkholdingKeepouts,
+    ToolsOpsAdvisorBackplot,
+    GuiFocusAndBackplot,
+}
+
+impl StepParam for McpToolGroup {
+    const TYPE_NAME: &'static str = "McpToolGroup";
+    const VARIANTS: &'static [&'static str] = &[
+        "project-cad-reach",
+        "setups-workholding-keepouts",
+        "tools-ops-advisor-backplot",
+        "gui-focus-and-backplot",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "project-cad-reach" => Some(Self::ProjectCadReach),
+            "setups-workholding-keepouts" => Some(Self::SetupsWorkholdingKeepouts),
+            "tools-ops-advisor-backplot" => Some(Self::ToolsOpsAdvisorBackplot),
+            "gui-focus-and-backplot" => Some(Self::GuiFocusAndBackplot),
+            _ => None,
+        }
+    }
+}
+
+// ── McpResourceKind ──────────────────────────────────────────────────────────────────────────────
+
+/// MCP resource catalog groups (`project-and-catalog` static vs `setup-and-operation` templates).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpResourceKind {
+    ProjectAndCatalog,
+    SetupAndOperation,
+}
+
+impl StepParam for McpResourceKind {
+    const TYPE_NAME: &'static str = "McpResourceKind";
+    const VARIANTS: &'static [&'static str] = &["project-and-catalog", "setup-and-operation"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "project-and-catalog" => Some(Self::ProjectAndCatalog),
+            "setup-and-operation" => Some(Self::SetupAndOperation),
+            _ => None,
+        }
+    }
+}
+
+// ── McpPromptKind ────────────────────────────────────────────────────────────────────────────────
+
+/// MCP guided machinist prompt template selector (`p44-m1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpPromptKind {
+    GuidedMachiningTemplates,
+}
+
+impl StepParam for McpPromptKind {
+    const TYPE_NAME: &'static str = "McpPromptKind";
+    const VARIANTS: &'static [&'static str] = &["guided-machining-templates"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "guided-machining-templates" => Some(Self::GuidedMachiningTemplates),
+            _ => None,
+        }
+    }
+}
+
+// ── McpWritePolicy ───────────────────────────────────────────────────────────────────────────────
+
+/// MCP server write-gating policy (`read-only` default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpWritePolicy {
+    ReadOnly,
+}
+
+impl StepParam for McpWritePolicy {
+    const TYPE_NAME: &'static str = "McpWritePolicy";
+    const VARIANTS: &'static [&'static str] = &["read-only"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "read-only" => Some(Self::ReadOnly),
             _ => None,
         }
     }

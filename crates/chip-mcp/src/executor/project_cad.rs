@@ -13,7 +13,7 @@ use chip_cam::{
     WcsOriginMode, analyze_machinability_reach, extract_selection_features_with_sketches,
 };
 use chip_demos::{SAMPLE_CATALOG, SampleBuildContext, SampleCatalog};
-use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, ParamLength, RigidFrame3};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, EvalContext, ParamLength, RigidFrame3};
 use chip_project::{
     ModelEntry, ModelRole, ProjectDocument, TempExtractGuard, ToolpathCache,
     builtin_sample_asset_filename, compute_sha256_hex, is_builtin_asset_uri,
@@ -23,17 +23,17 @@ use chip_project::{
 use chip_sketch::{
     DxfImportOptions, HersheyFontKind, PointPatternSpec, PolygonSizingMode, RectAnchorMode,
     SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer, SketchPlaneRef,
-    SketchTextSpec, SlotLengthMode, SvgImportOptions, VectorImportUnits, import_dxf_path,
-    import_svg_path,
+    SketchTextSpec, SlotLengthMode, SvgImportOptions, TextHAlign, TextVAlign, VectorImportUnits,
+    import_dxf_path, import_svg_path,
 };
 use chip_tools::{default_starter_tool_library, starter_undercut_tools};
 use serde_json::{Value, json};
 
 use super::{
-    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_u32, arg_vec3,
-    find_setup_index, find_sketch_index, find_tool_by_filter, load_global_catalog_for_session,
-    parse_display_unit, parse_material_selection, parse_mesh_unit, project_summary_json, req_str,
-    resolve_machine_for_session,
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_param_length, arg_str, arg_u32,
+    arg_vec3, find_setup_index, find_sketch_index, find_tool_by_filter,
+    load_global_catalog_for_session, parse_display_unit, parse_material_selection, parse_mesh_unit,
+    project_summary_json, req_str, resolve_machine_for_session,
 };
 
 /// Returns the parent directory of a project file path, converting an empty parent
@@ -287,13 +287,25 @@ pub(crate) fn tool_project_open(
             d
         }
     });
-    assets.reload_for_project(&loaded.proj, dir.as_deref())?;
+    let cad_load_warning = match assets.reload_for_project(&loaded.proj, dir.as_deref()) {
+        Ok(()) => None,
+        Err(warn) => {
+            *assets = LoadedCadAssets::default();
+            Some(warn)
+        }
+    };
     *project = loaded.proj;
     *cache = ToolpathCache::new(256);
     ctx.project_path = Some(path);
     ctx.project_dir = dir;
     *temp_guard = loaded._guard;
-    Ok(project_summary_json(project, ctx))
+    let mut summary = project_summary_json(project, ctx);
+    if let Some(warn) = cad_load_warning
+        && let Some(obj) = summary.as_object_mut()
+    {
+        obj.insert("cad_load_warning".to_string(), json!(warn));
+    }
+    Ok(summary)
 }
 
 pub(crate) fn tool_project_save(
@@ -531,6 +543,9 @@ pub(crate) fn tool_project_models(
             if let Some(scale) = arg_f64(args, "scale") {
                 xform.scale = [scale, scale, scale];
             }
+            if let Some(scale_xyz) = arg_vec3(args, "scale_xyz")? {
+                xform.scale = scale_xyz;
+            }
             xform
                 .validate()
                 .map_err(|e| format!("invalid model transform: {e}"))?;
@@ -596,15 +611,24 @@ pub(crate) fn tool_project_models(
             } else {
                 raw_doc.transformed(&existing_xf)
             };
+            let allow_needs_repick = arg_bool(args, "allow_needs_repick").unwrap_or(false);
             let topo = TopologyGraph::build(&new_doc);
+            let mut working_project = project.clone();
             let report = rebind_project_to_reloaded_cad(
-                project,
+                &mut working_project,
                 part_idx,
                 &new_doc,
                 &topo,
                 &new_sha,
                 Some(stored.clone()),
             );
+            if report.needs_repick_count > 0 && !allow_needs_repick {
+                return Err(format!(
+                    "reload blocked: {} operation(s) require geometry re-picking (pass allow_needs_repick=true to inspect partial rebinding)",
+                    report.needs_repick_count
+                ));
+            }
+            *project = working_project;
             if target_is_part {
                 assets.set_part(target_model_id.clone(), new_doc);
             } else {
@@ -617,6 +641,7 @@ pub(crate) fn tool_project_models(
                 "stored_path": stored,
                 "rebound_dirty_count": report.rebound_dirty_count,
                 "needs_repick_count": report.needs_repick_count,
+                "operation_outcomes": report.operation_outcomes,
                 "setup_wcs_warnings": report.setup_wcs_warnings,
             }))
         }
@@ -848,35 +873,78 @@ pub(crate) fn tool_cad_import_2d(
     let units_override = match arg_str(args, "units") {
         Some("in") => VectorImportUnits::Inches,
         Some("mm") => VectorImportUnits::Millimeters,
-        _ => VectorImportUnits::default(),
+        Some("cm") => VectorImportUnits::Centimeters,
+        Some("auto_in") => VectorImportUnits::AutoDetect {
+            fallback: chip_math::DisplayUnit::Inch,
+        },
+        Some("auto") | None => VectorImportUnits::AutoDetect {
+            fallback: chip_math::DisplayUnit::Millimeter,
+        },
+        Some(other) => {
+            return Err(format!(
+                "invalid units '{other}'; expected 'mm', 'in', 'cm', 'auto', or 'auto_in'"
+            ));
+        }
     };
+    let join_tol_mm = arg_f64(args, "join_tol_mm");
+    let svg_dpi = arg_f64(args, "svg_dpi");
     let stored_path = portable_path_for_session(ctx, &path);
+
+    let mut available_layers: Option<Vec<String>> = None;
+    let mut detected_dxf_units: Option<String> = None;
+    let mut unit_scale_to_mm: Option<f64> = None;
+    let mut canvas_size_mm: Option<[f64; 2]> = None;
+    let mut scale_description: Option<String> = None;
 
     let mut sketch = match ext.as_str() {
         "dxf" => {
-            let opts = DxfImportOptions {
+            let mut opts = DxfImportOptions {
                 source_path: Some(stored_path),
                 units: units_override,
                 ..DxfImportOptions::default()
             };
-            import_dxf_path(&path, opts)
-                .map_err(|e| format!("failed to import DXF '{}': {e}", path.display()))?
-                .sketch
+            if let Some(jt) = join_tol_mm {
+                if !jt.is_finite() || jt < 0.0 {
+                    return Err("join_tol_mm must be finite and >= 0".to_string());
+                }
+                opts.join_tolerance_mm = jt;
+            }
+            let rep = import_dxf_path(&path, opts)
+                .map_err(|e| format!("failed to import DXF '{}': {e}", path.display()))?;
+            available_layers = Some(rep.available_layers);
+            detected_dxf_units = Some(rep.detected_dxf_units);
+            unit_scale_to_mm = Some(rep.unit_scale_to_mm);
+            rep.sketch
         }
         "svg" => {
             let svg_units = match arg_str(args, "units") {
                 Some("in") => Some(VectorImportUnits::Inches),
                 Some("mm") => Some(VectorImportUnits::Millimeters),
+                Some("cm") => Some(VectorImportUnits::Centimeters),
                 _ => None,
             };
-            let opts = SvgImportOptions {
+            let mut opts = SvgImportOptions {
                 source_path: Some(stored_path),
                 units_override: svg_units,
                 ..SvgImportOptions::default()
             };
-            import_svg_path(&path, opts)
-                .map_err(|e| format!("failed to import SVG '{}': {e}", path.display()))?
-                .sketch
+            if let Some(dpi) = svg_dpi {
+                if !dpi.is_finite() || dpi <= 0.0 {
+                    return Err("svg_dpi must be finite and > 0".to_string());
+                }
+                opts.svg_dpi = dpi;
+            }
+            if let Some(jt) = join_tol_mm {
+                if !jt.is_finite() || jt < 0.0 {
+                    return Err("join_tol_mm must be finite and >= 0".to_string());
+                }
+                opts.join_tolerance_mm = jt;
+            }
+            let rep = import_svg_path(&path, opts)
+                .map_err(|e| format!("failed to import SVG '{}': {e}", path.display()))?;
+            canvas_size_mm = Some([rep.canvas_size_mm.x, rep.canvas_size_mm.y]);
+            scale_description = Some(rep.scale_description);
+            rep.sketch
         }
         _ => {
             return Err(format!(
@@ -914,13 +982,30 @@ pub(crate) fn tool_cad_import_2d(
     };
     sketch.cut_depth_default = ParamLength::from_mm(thickness);
     let source_path = sketch.source_asset.as_ref().map(|a| a.path.clone());
-    let summary = json!({
+    let mut summary = json!({
         "sketch_id": sketch.id,
         "sketch_name": sketch.name,
         "source_path": source_path,
         "entity_count": sketch.entities.len(),
         "region_count": sketch.regions.len(),
     });
+    if let Some(map) = summary.as_object_mut() {
+        if let Some(layers) = available_layers {
+            map.insert("available_layers".to_string(), json!(layers));
+        }
+        if let Some(det) = detected_dxf_units {
+            map.insert("detected_dxf_units".to_string(), json!(det));
+        }
+        if let Some(scale) = unit_scale_to_mm {
+            map.insert("unit_scale_to_mm".to_string(), json!(scale));
+        }
+        if let Some(cs) = canvas_size_mm {
+            map.insert("canvas_size_mm".to_string(), json!(cs));
+        }
+        if let Some(sd) = scale_description {
+            map.insert("scale_description".to_string(), json!(sd));
+        }
+    }
     project.sketches.push(sketch);
     Ok(summary)
 }
@@ -1061,7 +1146,8 @@ pub(crate) fn tool_measure(
             )
             .ok_or_else(|| format!("face #{fid} could not be resolved for measurement"))?;
             let res = measure_single(&target);
-            Ok(json!({ "measurement": format!("{res:?}"), "face_id": fid }))
+            let measurement = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+            Ok(json!({ "measurement": measurement, "face_id": fid }))
         }
         "bores" | "faces" => {
             let fa = arg_u32(args, "face_a")
@@ -1081,10 +1167,11 @@ pub(crate) fn tool_measure(
             let tb = snap_brep_face_to_measure_target(doc, &topo, &wcs_frame, FaceId(fb), cb, 0.0)
                 .ok_or_else(|| format!("face #{fb} could not be resolved"))?;
             let res = measure_pair(&ta, &tb);
+            let measurement = serde_json::to_value(&res).map_err(|e| e.to_string())?;
             Ok(json!({
                 "face_a": fa,
                 "face_b": fb,
-                "measurement": format!("{res:?}"),
+                "measurement": measurement,
             }))
         }
         other => Err(format!(
@@ -1161,16 +1248,34 @@ pub(crate) fn tool_reach_analyze(
         })
         .collect();
 
+    let total_issues = result.tight_corner_count
+        + result.narrow_slot_count
+        + result.flute_exceeded_count
+        + result.stickout_exceeded_count;
     Ok(json!({
         "setup_id": setup.id,
         "tool_id": tool.id.0,
         "tool_name": tool.name,
-        "tool_diameter_mm": tool.geometry.cutting_diameter_mm(),
+        "tool_diameter_mm": result.tool_diameter_mm,
+        "tool_flute_length_mm": result.tool_flute_length_mm,
+        "tool_effective_reach_mm": result.tool_effective_reach_mm,
+        "tool_stickout_length_mm": result.tool_stickout_length_mm,
         "min_internal_radius_mm": result.min_internal_radius_mm,
         "has_sharp_internal_corners": result.has_sharp_internal_corners,
         "max_feature_depth_mm": result.max_feature_depth_mm,
         "amber_count": result.amber_count,
         "crimson_count": result.crimson_count,
+        "tight_corner_count": result.tight_corner_count,
+        "narrow_slot_count": result.narrow_slot_count,
+        "flute_exceeded_count": result.flute_exceeded_count,
+        "stickout_exceeded_count": result.stickout_exceeded_count,
+        "issue_counts": {
+            "tight_corner": result.tight_corner_count,
+            "narrow_slot_blocked": result.narrow_slot_count,
+            "exceeds_flute_length": result.flute_exceeded_count,
+            "exceeds_stickout": result.stickout_exceeded_count,
+            "total": total_issues,
+        },
         "has_critical_issues": result.crimson_count > 0,
         "face_issues": face_issues,
         "edge_issues": edge_issues,
@@ -1211,12 +1316,69 @@ pub(crate) fn tool_sketch_list(project: &ProjectDocument) -> Result<Value, Strin
     Ok(json!({ "sketches": list }))
 }
 
+fn sketch_eval_context_for_setup(
+    project: &ProjectDocument,
+    assets: &LoadedCadAssets,
+    setup_idx: usize,
+) -> EvalContext {
+    let composed = assets
+        .composed_setup_cad(project, setup_idx)
+        .unwrap_or_else(|_| assets.primary_cad().clone());
+    if let Some(setup) = project.setups.get(setup_idx)
+        && let Ok(resolved) =
+            setup.resolve_with_sketches(&composed, &project.sketches, project.display_units)
+    {
+        return resolved.eval_context(project.display_units);
+    }
+    EvalContext::new(project.display_units)
+}
+
+fn sketch_eval_context_for_sketch(
+    project: &ProjectDocument,
+    assets: &LoadedCadAssets,
+    sketch_idx: usize,
+) -> EvalContext {
+    let target_setup = project.sketches[sketch_idx].anchor.setup_id();
+    let setup_idx = project
+        .setups
+        .iter()
+        .position(|s| s.id == target_setup)
+        .unwrap_or(0);
+    sketch_eval_context_for_setup(project, assets, setup_idx)
+}
+
+fn finalize_sketch_mutation(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
+    sketch_idx: usize,
+) -> String {
+    let eval_ctx = sketch_eval_context_for_sketch(project, assets, sketch_idx);
+    let custom_fonts = project.load_custom_fonts(ctx.project_dir.as_deref());
+    let sk_id = project.sketches[sketch_idx].id.clone();
+    project.sketches[sketch_idx].reevaluate(&eval_ctx);
+    project.sketches[sketch_idx].rebuild_regions(Some(&custom_fonts));
+    mark_sketch_dependent_ops_dirty(project, &sk_id);
+    sk_id
+}
+
 pub(crate) fn tool_sketch_manage(
     project: &mut ProjectDocument,
     assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
     let action = req_str(args, "action")?;
+    let eval_ctx = if let Some(sk_sel) = arg_str(args, "sketch")
+        && let Ok(si) = find_sketch_index(project, sk_sel)
+    {
+        sketch_eval_context_for_sketch(project, assets, si)
+    } else if let Ok(setup_idx) = find_setup_index(project, arg_str(args, "setup")) {
+        sketch_eval_context_for_setup(project, assets, setup_idx)
+    } else {
+        EvalContext::new(project.display_units)
+    };
+    let sub_layer_opt = arg_str(args, "sub_layer").map(ToOwned::to_owned);
     match action {
         "inspect" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
@@ -1229,6 +1391,7 @@ pub(crate) fn tool_sketch_manage(
                 "entities": sk.entities.iter().map(|e| json!({
                     "id": e.id,
                     "name": e.name,
+                    "sub_layer": e.sub_layer,
                     "is_construction": e.is_construction,
                 })).collect::<Vec<_>>(),
                 "regions": sk.regions.iter().map(|r| json!({
@@ -1247,14 +1410,14 @@ pub(crate) fn tool_sketch_manage(
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("Sketch {}", project.sketches.len() + 1));
             let mut sk = SketchLayer::new(id.clone(), name.clone(), setup_id.clone());
-            if let Some(depth) = arg_f64(args, "cut_depth_mm") {
-                sk.cut_depth_default = ParamLength::from_mm(depth.max(0.0));
+            if let Some(depth) = arg_param_length(args, "cut_depth_mm", &eval_ctx)? {
+                sk.cut_depth_default = depth;
             }
-            if let Some(z_off) = arg_f64(args, "z_offset_mm") {
+            if let Some(z_off) = arg_param_length(args, "z_offset_mm", &eval_ctx)? {
                 sk.anchor = SketchAnchor::SetupXy {
                     setup_id,
                     plane_ref: SketchPlaneRef::StockTop,
-                    z_offset: ParamLength::from_mm(z_off),
+                    z_offset: z_off,
                 };
             }
             project.sketches.push(sk);
@@ -1262,11 +1425,22 @@ pub(crate) fn tool_sketch_manage(
         }
         "add_rect" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
-            let width = arg_f64(args, "width").unwrap_or(50.0).max(0.1);
-            let height = arg_f64(args, "height").unwrap_or(30.0).max(0.1);
-            let x = arg_f64(args, "x").unwrap_or(0.0);
-            let y = arg_f64(args, "y").unwrap_or(0.0);
-            let cr = arg_f64(args, "corner_radius").unwrap_or(0.0).max(0.0);
+            let width = arg_param_length(args, "width", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(50.0));
+            let height = arg_param_length(args, "height", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(30.0));
+            let x = arg_param_length(args, "x", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let y = arg_param_length(args, "y", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let cr = arg_param_length(args, "corner_radius", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let anchor = match arg_str(args, "anchor").unwrap_or("center") {
+                "front_left" | "front-left" | "bottom_left" | "bottom-left" => {
+                    RectAnchorMode::FrontLeft
+                }
+                _ => RectAnchorMode::Center,
+            };
             let ent_id = arg_str(args, "id")
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("rect_{}", project.sketches[si].entities.len() + 1));
@@ -1278,21 +1452,19 @@ pub(crate) fn tool_sketch_manage(
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: ent_name,
-                sub_layer: None,
+                sub_layer: sub_layer_opt,
                 is_construction: false,
                 entity: SketchEntity::Rectangle {
-                    anchor: RectAnchorMode::Center,
-                    x: ParamLength::from_mm(x),
-                    y: ParamLength::from_mm(y),
-                    width: ParamLength::from_mm(width),
-                    height: ParamLength::from_mm(height),
-                    corner_radius: ParamLength::from_mm(cr),
+                    anchor,
+                    x,
+                    y,
+                    width,
+                    height,
+                    corner_radius: cr,
                     rotation_deg: 0.0,
                 },
             });
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({
                 "sketch_id": sk_id,
                 "entity_id": ent_id,
@@ -1301,9 +1473,12 @@ pub(crate) fn tool_sketch_manage(
         }
         "add_circle" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
-            let x = arg_f64(args, "x").unwrap_or(0.0);
-            let y = arg_f64(args, "y").unwrap_or(0.0);
-            let diameter = arg_f64(args, "diameter").unwrap_or(10.0).max(0.1);
+            let x = arg_param_length(args, "x", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let y = arg_param_length(args, "y", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let diameter = arg_param_length(args, "diameter", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(10.0));
             let ent_id = arg_str(args, "id")
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("circle_{}", project.sketches[si].entities.len() + 1));
@@ -1313,75 +1488,73 @@ pub(crate) fn tool_sketch_manage(
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: ent_name,
-                sub_layer: None,
+                sub_layer: sub_layer_opt,
                 is_construction: false,
-                entity: SketchEntity::new_circle(
-                    ParamLength::from_mm(x),
-                    ParamLength::from_mm(y),
-                    ParamLength::from_mm(diameter),
-                ),
+                entity: SketchEntity::new_circle(x, y, diameter),
             });
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
         }
         "add_slot" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
-            let x = arg_f64(args, "x").unwrap_or(0.0);
-            let y = arg_f64(args, "y").unwrap_or(0.0);
-            let length = arg_f64(args, "length").unwrap_or(24.0).max(0.5);
-            let width = arg_f64(args, "width").unwrap_or(8.0).max(0.2);
+            let x = arg_param_length(args, "x", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let y = arg_param_length(args, "y", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let length = arg_param_length(args, "length", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(24.0));
+            let width = arg_param_length(args, "width", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(8.0));
             let ent_id = arg_str(args, "id")
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("slot_{}", project.sketches[si].entities.len() + 1));
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: arg_str(args, "name").unwrap_or("Slot").to_string(),
-                sub_layer: None,
+                sub_layer: sub_layer_opt,
                 is_construction: false,
                 entity: SketchEntity::Slot {
                     mode: SlotLengthMode::OverallLength,
-                    x: ParamLength::from_mm(x),
-                    y: ParamLength::from_mm(y),
-                    length: ParamLength::from_mm(length),
-                    width: ParamLength::from_mm(width),
+                    x,
+                    y,
+                    length,
+                    width,
                     angle_deg: 0.0,
                 },
             });
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
         }
         "add_polygon" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
-            let x = arg_f64(args, "x").unwrap_or(0.0);
-            let y = arg_f64(args, "y").unwrap_or(0.0);
+            let x = arg_param_length(args, "x", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let y = arg_param_length(args, "y", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
             let sides = arg_u32(args, "sides").unwrap_or(6).max(3);
-            let diameter = arg_f64(args, "diameter").unwrap_or(20.0).max(0.5);
-            let cr = arg_f64(args, "corner_radius").unwrap_or(0.0).max(0.0);
+            let diameter = arg_param_length(args, "diameter", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(20.0));
+            let cr = arg_param_length(args, "corner_radius", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
             let ent_id = arg_str(args, "id")
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("poly_{}", project.sketches[si].entities.len() + 1));
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: arg_str(args, "name").unwrap_or("Polygon").to_string(),
-                sub_layer: None,
+                sub_layer: sub_layer_opt,
                 is_construction: false,
                 entity: SketchEntity::RegularPolygon {
-                    center_x: ParamLength::from_mm(x),
-                    center_y: ParamLength::from_mm(y),
+                    center_x: x,
+                    center_y: y,
                     sides,
                     sizing: PolygonSizingMode::AcrossFlats,
-                    diameter: ParamLength::from_mm(diameter),
-                    corner_radius: ParamLength::from_mm(cr),
+                    diameter,
+                    corner_radius: cr,
                     rotation_deg: 0.0,
                 },
             });
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
         }
         "add_polyline" => {
@@ -1427,7 +1600,7 @@ pub(crate) fn tool_sketch_manage(
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: arg_str(args, "name").unwrap_or("Polyline").to_string(),
-                sub_layer: None,
+                sub_layer: sub_layer_opt,
                 is_construction: false,
                 entity: SketchEntity::Polyline {
                     polyline: ArcPolyline2D { segments, closed },
@@ -1437,55 +1610,87 @@ pub(crate) fn tool_sketch_manage(
                     rotation_deg: 0.0,
                 },
             });
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
         }
         "add_bolt_circle" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
-            let x = arg_f64(args, "x").unwrap_or(0.0);
-            let y = arg_f64(args, "y").unwrap_or(0.0);
-            let bcd = arg_f64(args, "bcd").unwrap_or(40.0).max(1.0);
-            let hole_d = arg_f64(args, "diameter").unwrap_or(5.0).max(0.2);
+            let x = arg_param_length(args, "x", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let y = arg_param_length(args, "y", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(0.0));
+            let bcd = arg_param_length(args, "bcd", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(40.0));
+            let hole_d = match arg_param_length(args, "hole_diameter", &eval_ctx)? {
+                Some(v) => v,
+                None => arg_param_length(args, "diameter", &eval_ctx)?
+                    .unwrap_or_else(|| ParamLength::from_mm(5.0)),
+            };
             let count = arg_u32(args, "count").unwrap_or(4).max(1);
+            let start_angle_deg = arg_f64(args, "start_angle_deg").unwrap_or(0.0);
             let ent_id = arg_str(args, "id")
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("bcd_{}", project.sketches[si].entities.len() + 1));
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: arg_str(args, "name").unwrap_or("Bolt Circle").to_string(),
-                sub_layer: None,
+                sub_layer: sub_layer_opt,
                 is_construction: false,
                 entity: SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
-                    center_x: ParamLength::from_mm(x),
-                    center_y: ParamLength::from_mm(y),
-                    bolt_circle_diameter: ParamLength::from_mm(bcd),
-                    hole_diameter: ParamLength::from_mm(hole_d),
+                    center_x: x,
+                    center_y: y,
+                    bolt_circle_diameter: bcd,
+                    hole_diameter: hole_d,
                     count,
-                    start_angle_deg: 0.0,
+                    start_angle_deg,
                 }),
             });
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
         }
         "add_text" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
             let content = req_str(args, "text")?.to_string();
-            let height = arg_f64(args, "height").unwrap_or(10.0).max(0.5);
-            let font = match arg_str(args, "font").unwrap_or("sans_bold") {
-                "hershey_simplex" => SketchFontSource::Hershey {
-                    font: HersheyFontKind::SimplexSans,
-                },
-                "hershey_duplex" => SketchFontSource::Hershey {
-                    font: HersheyFontKind::DuplexRoman,
-                },
-                "hershey_script" => SketchFontSource::Hershey {
-                    font: HersheyFontKind::Script,
-                },
-                _ => SketchFontSource::BuiltinSansBold,
+            let height = arg_param_length(args, "height", &eval_ctx)?
+                .unwrap_or_else(|| ParamLength::from_mm(10.0));
+            let font_raw = arg_str(args, "font").unwrap_or("sans_bold");
+            let font = if let Some(custom_path) = font_raw.strip_prefix('@') {
+                SketchFontSource::CustomFile {
+                    path: custom_path.to_string(),
+                    sha256: String::new(),
+                    face_index: 0,
+                }
+            } else {
+                match font_raw
+                    .trim()
+                    .to_ascii_lowercase()
+                    .replace('-', "_")
+                    .as_str()
+                {
+                    "hershey_simplex" => SketchFontSource::Hershey {
+                        font: HersheyFontKind::SimplexSans,
+                    },
+                    "hershey_duplex" => SketchFontSource::Hershey {
+                        font: HersheyFontKind::DuplexRoman,
+                    },
+                    "hershey_mono" => SketchFontSource::Hershey {
+                        font: HersheyFontKind::Mono,
+                    },
+                    "hershey_script" => SketchFontSource::Hershey {
+                        font: HersheyFontKind::Script,
+                    },
+                    _ => SketchFontSource::BuiltinSansBold,
+                }
+            };
+            let h_align = match arg_str(args, "h_align").unwrap_or("left") {
+                "center" => TextHAlign::Center,
+                "right" => TextHAlign::Right,
+                _ => TextHAlign::Left,
+            };
+            let v_align = match arg_str(args, "v_align").unwrap_or("baseline") {
+                "middle" => TextVAlign::Middle,
+                "top" => TextVAlign::Top,
+                _ => TextVAlign::Baseline,
             };
             let ent_id = arg_str(args, "id")
                 .map(ToOwned::to_owned)
@@ -1493,25 +1698,25 @@ pub(crate) fn tool_sketch_manage(
             let mut spec = SketchTextSpec {
                 content,
                 font,
-                cap_height: ParamLength::from_mm(height),
+                cap_height: height,
+                h_align,
+                v_align,
                 ..SketchTextSpec::default()
             };
-            if let Some(x) = arg_f64(args, "x") {
-                spec.x = ParamLength::from_mm(x);
+            if let Some(x) = arg_param_length(args, "x", &eval_ctx)? {
+                spec.x = x;
             }
-            if let Some(y) = arg_f64(args, "y") {
-                spec.y = ParamLength::from_mm(y);
+            if let Some(y) = arg_param_length(args, "y", &eval_ctx)? {
+                spec.y = y;
             }
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: arg_str(args, "name").unwrap_or("Text").to_string(),
-                sub_layer: None,
+                sub_layer: sub_layer_opt,
                 is_construction: false,
                 entity: SketchEntity::Text(spec),
             });
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "sketch_id": sk_id, "entity_id": ent_id }))
         }
         "move_entity" => {
@@ -1562,9 +1767,7 @@ pub(crate) fn tool_sketch_manage(
                 }
                 _ => {}
             }
-            let sk_id = project.sketches[si].id.clone();
-            project.sketches[si].rebuild_regions(None);
-            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            let sk_id = finalize_sketch_mutation(project, assets, ctx, si);
             Ok(json!({ "moved": true, "sketch_id": sk_id, "entity": ent_sel }))
         }
         "set_construction" => {
@@ -1629,19 +1832,31 @@ pub(crate) fn tool_sketch_manage(
                 reverse: false,
                 side_flip: false,
             }];
-            let summary = extract_selection_features_with_sketches(
+            match extract_selection_features_with_sketches(
                 &composed_doc,
                 &project.sketches,
                 &resolved,
                 &sel,
-            )
-            .map_err(|e| format!("feature extraction failed: {e}"))?;
-            Ok(json!({
-                "sketch_id": project.sketches[si].id,
-                "feature_count": summary.features.len(),
-                "inferred_top_z_wcs": summary.inferred_top_z_wcs,
-                "inferred_bottom_z_wcs": summary.inferred_bottom_z_wcs,
-            }))
+            ) {
+                Ok(summary) => Ok(json!({
+                    "aligned": true,
+                    "sketch_id": project.sketches[si].id,
+                    "feature_count": summary.features.len(),
+                    "inferred_top_z_wcs": summary.inferred_top_z_wcs,
+                    "inferred_bottom_z_wcs": summary.inferred_bottom_z_wcs,
+                })),
+                Err(chip_cam::CamError::SketchNotAlignedWithSetupZ { sketch_name, cos_z }) => {
+                    Ok(json!({
+                        "aligned": false,
+                        "sketch_id": project.sketches[si].id,
+                        "setup_id": project.setups[setup_idx].id,
+                        "sketch_name": sketch_name,
+                        "cos_z": cos_z,
+                        "error_kind": "sketch_not_aligned_with_setup_z",
+                    }))
+                }
+                Err(e) => Err(format!("feature extraction failed: {e}")),
+            }
         }
         other => Err(format!("unsupported sketch_manage action '{other}'")),
     }

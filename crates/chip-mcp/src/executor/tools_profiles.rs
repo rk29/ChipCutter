@@ -16,15 +16,15 @@ use chip_post::{
 use chip_project::ProjectDocument;
 use chip_tools::{
     CutterGeometry, Tool, ToolId, builtin_workpiece_material_by_id, builtin_workpiece_materials,
-    chipload_from_feed, compute_radial_chip_thinning, derive_preset_for_material,
-    feed_from_chipload, import_fusion_library_path, load_user_global_tool_library_from,
-    match_best_preset_with_quality, rpm_from_surface_speed, save_user_global_tool_library_to,
-    surface_speed_from_rpm,
+    chipload_from_feed, compute_adaptive_thinning_feed, compute_radial_chip_thinning,
+    derive_preset_for_material, feed_from_chipload, import_fusion_library_path,
+    load_user_global_tool_library_from, match_best_preset_with_quality, rpm_from_surface_speed,
+    save_user_global_tool_library_to, surface_speed_from_rpm,
 };
 use serde_json::{Value, json};
 
 use super::{
-    McpSessionContext, arg_f64, arg_str, arg_u32, find_tool_by_filter,
+    McpSessionContext, arg_f64, arg_str, arg_u32, arg_usize, arg_vec3, find_tool_by_filter,
     load_global_catalog_for_session, req_str, resolve_machine_for_session,
 };
 
@@ -38,25 +38,39 @@ pub(crate) fn tool_tools_list(
         "global" => {
             let machine = arg_str(args, "machine").or(project.machine_id.as_deref());
             let catalog = load_global_catalog_for_session(ctx, machine);
+            let preferred_count = catalog
+                .library
+                .tools
+                .iter()
+                .filter(|t| catalog.is_preferred(&t.id))
+                .count();
             let tools: Vec<Value> = catalog
                 .library
                 .tools
                 .iter()
                 .map(|t| {
+                    let is_builtin = catalog.is_builtin(&t.id);
                     json!({
                         "id": t.id.0,
                         "tool_number": t.tool_number,
                         "name": t.name,
+                        "is_flat_endmill": matches!(t.geometry, CutterGeometry::FlatEndmill { .. }),
                         "diameter_mm": t.geometry.cutting_diameter_mm(),
                         "flute_length_mm": t.geometry.flute_length_mm(),
                         "flutes": t.geometry.flutes(),
-                        "is_builtin": catalog.is_builtin(&t.id),
+                        "is_builtin": is_builtin,
+                        "is_user": !is_builtin,
                         "is_preferred": catalog.is_preferred(&t.id),
                         "preset_count": t.presets.len(),
                     })
                 })
                 .collect();
-            Ok(json!({ "scope": "global", "count": tools.len(), "tools": tools }))
+            Ok(json!({
+                "scope": "global",
+                "count": tools.len(),
+                "preferred_count": preferred_count,
+                "tools": tools,
+            }))
         }
         "project" => {
             let tools: Vec<Value> = project
@@ -109,8 +123,9 @@ pub(crate) fn tool_tools_manage(
                 .max(0.5);
             let overall_len =
                 arg_f64(args, "overall_length_mm").unwrap_or((flute_len * 2.5).max(38.0));
-            let stickout =
-                arg_f64(args, "stickout_mm").unwrap_or((flute_len + 6.0).min(overall_len));
+            let stickout = arg_f64(args, "stickout_mm")
+                .or_else(|| arg_f64(args, "stickout_length_mm"))
+                .unwrap_or((flute_len + 6.0).min(overall_len));
             let flutes = arg_u32(args, "flutes").unwrap_or(3).max(1);
             let cutter_type = arg_str(args, "cutter_type").unwrap_or("flat");
 
@@ -176,6 +191,7 @@ pub(crate) fn tool_tools_manage(
                     + 1
             });
             let id_str = arg_str(args, "tool")
+                .or_else(|| arg_str(args, "id"))
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| format!("tool_t{next_num}"));
             let name = arg_str(args, "name")
@@ -309,20 +325,27 @@ pub(crate) fn tool_tools_manage(
         }
         "import_fusion" => {
             let path = PathBuf::from(req_str(args, "fusion_path")?);
-            let report = import_fusion_library_path(&path, None).map_err(|e| {
+            let lib_name = arg_str(args, "name");
+            let report = import_fusion_library_path(&path, lib_name).map_err(|e| {
                 format!(
                     "failed to import Fusion 360 tools '{}': {e}",
                     path.display()
                 )
             })?;
+            let imported_tools = report.library.tools.clone();
+            let imported_preset_count: usize = imported_tools.iter().map(|t| t.presets.len()).sum();
             let mut imported = 0usize;
-            for t in report.library.tools {
-                project.ensure_tool_embedded(&t);
+            for t in &imported_tools {
+                project.ensure_tool_embedded(t);
                 imported += 1;
             }
             Ok(json!({
                 "imported_count": imported,
+                "imported_preset_count": imported_preset_count,
                 "warning_count": report.warnings.len(),
+                "warnings": report.warnings,
+                "imported_tools": imported_tools,
+                "library": report.library,
                 "total_project_tools": project.tools.len(),
             }))
         }
@@ -344,11 +367,13 @@ pub(crate) fn tool_tools_manage(
                 .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
             let preset = derive_preset_for_material(&project.tools[idx], &mat, None);
             let pid = preset.id.clone();
+            let preset_json = serde_json::to_value(&preset).map_err(|e| e.to_string())?;
             project.tools[idx].presets.push(preset);
             Ok(json!({
                 "tool_id": project.tools[idx].id.0,
                 "added_preset_id": pid,
                 "material_id": mat.id,
+                "preset": preset_json,
             }))
         }
         other => Err(format!("unsupported tools_manage action '{other}'")),
@@ -371,19 +396,55 @@ pub(crate) fn tool_tools_calc(args: &Value) -> Result<Value, String> {
     };
     let vc_m_min = surface_speed_from_rpm(rpm, diameter).unwrap_or(0.0);
     let sfm = vc_m_min / 0.3048;
-    let chipload = arg_f64(args, "chipload_mm").unwrap_or(0.03).max(0.001);
-    let base_feed = feed_from_chipload(rpm, flutes, chipload);
+    let (chipload, base_feed) = if let Some(vf) = arg_f64(args, "feed_mm_min") {
+        if !vf.is_finite() || vf <= 0.0 {
+            return Err("feed_mm_min must be finite and > 0".to_string());
+        }
+        let fz = chipload_from_feed(rpm, flutes, vf)
+            .ok_or_else(|| "unable to derive chipload from feed_mm_min".to_string())?;
+        (fz, vf)
+    } else {
+        let fz = arg_f64(args, "chipload_mm").unwrap_or(0.03).max(0.001);
+        let vf = feed_from_chipload(rpm, flutes, fz);
+        (fz, vf)
+    };
+    let max_thinning_mult = arg_f64(args, "max_thinning_mult").unwrap_or(2.5);
+    if !max_thinning_mult.is_finite() || max_thinning_mult < 1.0 {
+        return Err("max_thinning_mult must be finite and >= 1.0".to_string());
+    }
 
-    let thinning = arg_f64(args, "ae_mm").and_then(|ae| {
-        let hint = compute_radial_chip_thinning(diameter, ae, chipload, base_feed)?;
-        let eff_fz = chipload_from_feed(rpm, flutes, hint.compensated_feed_mm_min);
-        Some(json!({
+    let thinning = arg_f64(args, "ae_mm").map(|ae| {
+        let adaptive_feed =
+            compute_adaptive_thinning_feed(diameter, ae, base_feed, max_thinning_mult);
+        let hint = compute_radial_chip_thinning(diameter, ae, chipload, base_feed);
+        let (thinning_active, thickness_ratio, actual_hex_mm, uncapped_hint_feed_mm_min) =
+            match hint {
+                Some(h) => (
+                    true,
+                    h.thickness_ratio,
+                    h.actual_hex_mm,
+                    h.compensated_feed_mm_min,
+                ),
+                None => (false, 1.0, chipload, base_feed),
+            };
+        let applied_multiplier = if base_feed > 1e-9 {
+            adaptive_feed / base_feed
+        } else {
+            1.0
+        };
+        let eff_fz = chipload_from_feed(rpm, flutes, adaptive_feed);
+        json!({
             "ae_mm": ae,
-            "thickness_ratio": hint.thickness_ratio,
-            "actual_hex_mm": hint.actual_hex_mm,
-            "compensated_feed_mm_min": hint.compensated_feed_mm_min,
+            "ae_pct_of_diameter": (ae / diameter) * 100.0,
+            "thinning_active": thinning_active,
+            "thickness_ratio": thickness_ratio,
+            "actual_hex_mm": actual_hex_mm,
+            "max_thinning_mult": max_thinning_mult,
+            "applied_multiplier": applied_multiplier,
+            "compensated_feed_mm_min": adaptive_feed,
+            "uncapped_hint_feed_mm_min": uncapped_hint_feed_mm_min,
             "effective_chipload_mm": eff_fz,
-        }))
+        })
     });
 
     Ok(json!({
@@ -394,6 +455,9 @@ pub(crate) fn tool_tools_calc(args: &Value) -> Result<Value, String> {
         "sfm": sfm,
         "chipload_mm": chipload,
         "feed_mm_min": base_feed,
+        "lead_feed_mm_min": 0.8 * base_feed,
+        "ramp_feed_mm_min": 0.5 * base_feed,
+        "plunge_feed_mm_min": (base_feed / 3.0).max(10.0),
         "chip_thinning": thinning,
     }))
 }
@@ -529,9 +593,27 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
             if let Some(watts) = arg_f64(args, "power_watts") {
                 m.spindle.power_watts = Some(watts);
             }
+            if let Some(travel_xyz) = arg_vec3(args, "travel_mm")? {
+                m.travel_mm.x_mm = travel_xyz[0];
+                m.travel_mm.y_mm = travel_xyz[1];
+                m.travel_mm.z_mm = travel_xyz[2];
+            }
+            if let Some(tx) = arg_f64(args, "travel_x_mm") {
+                m.travel_mm.x_mm = tx;
+            }
+            if let Some(ty) = arg_f64(args, "travel_y_mm") {
+                m.travel_mm.y_mm = ty;
+            }
+            if let Some(tz) = arg_f64(args, "travel_z_mm") {
+                m.travel_mm.z_mm = tz;
+            }
             m.validate().map_err(|e| format!("invalid machine: {e}"))?;
             save_user_machine_in(&m, dir).map_err(|e| format!("save machine failed: {e}"))?;
-            Ok(json!({ "updated_machine_id": m.id, "name": m.name }))
+            Ok(json!({
+                "updated_machine_id": m.id,
+                "name": m.name,
+                "travel_mm": [m.travel_mm.x_mm, m.travel_mm.y_mm, m.travel_mm.z_mm],
+            }))
         }
         "delete" => {
             let id = req_str(args, "id")?;
@@ -647,8 +729,18 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
                     _ => PostUnits::Mm,
                 };
             }
+            if let Some(dec) = arg_usize(args, "coord_decimals") {
+                if dec == 0 || dec > 6 {
+                    return Err(format!("invalid coord_decimals '{dec}'; expected 1..=6"));
+                }
+                p.coord_decimals = dec;
+            }
             save_user_post_profile_in(&p, dir).map_err(|e| format!("save post failed: {e}"))?;
-            Ok(json!({ "updated_post_id": p.id, "name": p.name }))
+            Ok(json!({
+                "updated_post_id": p.id,
+                "name": p.name,
+                "coord_decimals": p.coord_decimals,
+            }))
         }
         "delete" => {
             let id = req_str(args, "id")?;

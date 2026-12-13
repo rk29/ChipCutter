@@ -8,6 +8,7 @@ pub mod backplot;
 pub(crate) mod ops_pipeline;
 pub(crate) mod project_cad;
 pub(crate) mod setups_workholding;
+pub(crate) mod sim_parity;
 pub(crate) mod tools_profiles;
 
 use std::{
@@ -220,8 +221,13 @@ impl McpSessionState {
                 d
             }
         });
-        self.assets
-            .reload_for_project(&loaded.proj, dir.as_deref())?;
+        if self
+            .assets
+            .reload_for_project(&loaded.proj, dir.as_deref())
+            .is_err()
+        {
+            self.assets = LoadedCadAssets::default();
+        }
         self.project = loaded.proj;
         self.toolpath_cache = ToolpathCache::new(256);
         self.context.project_path = Some(path.to_path_buf());
@@ -277,15 +283,17 @@ impl McpSessionExecutor {
             "measure" => project_cad::tool_measure(project, assets, ctx, &args),
             "reach_analyze" => project_cad::tool_reach_analyze(project, assets, &args),
             "sketch_list" => project_cad::tool_sketch_list(project),
-            "sketch_manage" => project_cad::tool_sketch_manage(project, assets, &args),
+            "sketch_manage" => project_cad::tool_sketch_manage(project, assets, ctx, &args),
 
             // Setups, WCS, Stock, & Rotary
             "setup_list" => setups_workholding::tool_setup_list(project),
             "setup_inspect" => setups_workholding::tool_setup_inspect(project, assets, &args),
             "setup_manage" => setups_workholding::tool_setup_manage(project, &args),
             "setup_set_stock" => setups_workholding::tool_setup_set_stock(project, &args),
-            "setup_set_wcs" => setups_workholding::tool_setup_set_wcs(project, &args),
-            "setup_set_model_pose" => setups_workholding::tool_setup_set_model_pose(project, &args),
+            "setup_set_wcs" => setups_workholding::tool_setup_set_wcs(project, assets, &args),
+            "setup_set_model_pose" => {
+                setups_workholding::tool_setup_set_model_pose(project, assets, &args)
+            }
             "setup_set_part_pose" => {
                 setups_workholding::tool_setup_set_part_pose(project, assets, &args)
             }
@@ -298,7 +306,7 @@ impl McpSessionExecutor {
             "workholding_add" => setups_workholding::tool_workholding_add(project, assets, &args),
             "workholding_remove" => setups_workholding::tool_workholding_remove(project, &args),
             "workholding_wizard" => {
-                setups_workholding::tool_workholding_wizard(project, assets, &args)
+                setups_workholding::tool_workholding_wizard(project, assets, ctx, &args)
             }
             "keepout_manage" => setups_workholding::tool_keepout_manage(project, &args),
 
@@ -391,6 +399,35 @@ pub(crate) fn arg_usize(args: &Value, key: &str) -> Option<usize> {
 
 pub(crate) fn arg_bool(args: &Value, key: &str) -> Option<bool> {
     args.get(key).and_then(Value::as_bool)
+}
+
+pub(crate) fn arg_param_length(
+    args: &Value,
+    key: &str,
+    ctx: &EvalContext,
+) -> Result<Option<ParamLength>, String> {
+    let Some(val) = args.get(key) else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(None);
+    }
+    if let Some(num) = val.as_f64() {
+        if !num.is_finite() {
+            return Err(format!("'{key}' must be a finite number"));
+        }
+        return Ok(Some(ParamLength::from_mm(num)));
+    }
+    if let Some(s) = val.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        return parse_param_length(trimmed, ctx).map(Some);
+    }
+    Err(format!(
+        "'{key}' must be a finite number or expression string"
+    ))
 }
 
 pub(crate) fn arg_vec3(args: &Value, key: &str) -> Result<Option<[f64; 3]>, String> {

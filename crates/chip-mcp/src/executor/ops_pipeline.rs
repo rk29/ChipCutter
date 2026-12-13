@@ -14,7 +14,8 @@ use chip_demos::SAMPLE_CATALOG;
 use chip_machines::load_available_machines_in;
 use chip_math::{EvalContext, ParamLength};
 use chip_post::{
-    load_available_post_profiles_in, resolve_post_profile, validate_safe_output_filename,
+    load_available_post_profiles_in, resolve_post_profile_cli_override,
+    validate_safe_output_filename,
 };
 use chip_project::{
     AllSetupsSimRequest, ProjectDocument, SetupPostRequest, SetupSimRequest, ToolpathCache,
@@ -288,6 +289,17 @@ pub(crate) fn tool_op_edit(
 ) -> Result<Value, String> {
     let (si, oi) = find_op_indices(project, req_str(args, "op")?, arg_str(args, "setup"))?;
     apply_op_edits(project, ctx, si, oi, args)?;
+    let mut probe_setup = project.setups[si].clone();
+    for op in &mut probe_setup.operations {
+        op.runtime_status = chip_cam::OperationStatus::Clean;
+    }
+    mark_ops_dirty_with_rest(&mut probe_setup, &[oi]);
+    let invalidated_op_ids: Vec<String> = probe_setup
+        .operations
+        .iter()
+        .filter(|o| o.runtime_status == chip_cam::OperationStatus::Dirty)
+        .map(|o| o.id.clone())
+        .collect();
     mark_ops_dirty_with_rest(&mut project.setups[si], &[oi]);
     let op = &project.setups[si].operations[oi];
     Ok(json!({
@@ -296,6 +308,7 @@ pub(crate) fn tool_op_edit(
         "name": op.name,
         "tool_id": op.tool_id.as_ref().map(|t| t.0.as_str()),
         "preset_id": op.preset_id,
+        "invalidated_op_ids": invalidated_op_ids,
     }))
 }
 
@@ -504,6 +517,8 @@ pub(crate) fn tool_advisor_fix(
         "before_warning_count": before.warning_count,
         "after_warning_count": after.warning_count,
         "applied_fixes": applied,
+        "before_report": before,
+        "after_report": after,
     }))
 }
 
@@ -662,25 +677,48 @@ pub(crate) fn tool_simulate(
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    // Ensure toolpaths are generated before simulation.
-    let gen_rep = generate_project_blocking_with_parts(
-        project,
-        &assets.part_cads,
-        ctx.project_dir.as_deref(),
-        cache,
-        assets.cad_revision,
-    );
-    if !gen_rep.is_ok() {
-        return Err(format!(
-            "toolpath generation failed before simulation: {:?}",
-            gen_rep.errors
-        ));
+    use super::sim_parity::{
+        build_setup_sim_json, evaluate_rotary_u_zones, evaluate_smooth_preview,
+        load_cl_bundle_into_cache, parse_probe_rays_arg, parse_rotary_u_zones_arg, probe_stock_ray,
+        simulate_setup_from_part_solid, verify_setup_tabs, write_stock_mesh_stl,
+    };
+
+    let parsed_rays = parse_probe_rays_arg(args)?;
+    let parsed_rotary_zones = parse_rotary_u_zones_arg(args)?;
+    let initial_stock_from_part = arg_bool(args, "initial_stock_from_part").unwrap_or(false);
+    let smooth_preview_enabled = arg_bool(args, "smooth_preview").unwrap_or(false);
+    let verify_tabs = arg_bool(args, "verify_tabs").unwrap_or(false);
+    let tolerance_mm = arg_f64(args, "tolerance_mm")
+        .unwrap_or(0.05)
+        .abs()
+        .max(1e-4);
+
+    if let Some(cl_path) = arg_str(args, "cl_bundle_path") {
+        load_cl_bundle_into_cache(project, ctx, cl_path, assets.cad_revision, cache)?;
+    } else {
+        // Ensure toolpaths are generated before simulation.
+        let gen_rep = generate_project_blocking_with_parts(
+            project,
+            &assets.part_cads,
+            ctx.project_dir.as_deref(),
+            cache,
+            assets.cad_revision,
+        );
+        if !gen_rep.is_ok() {
+            return Err(format!(
+                "toolpath generation failed before simulation: {:?}",
+                gen_rep.errors
+            ));
+        }
     }
 
-    let engine = match arg_str(args, "engine").unwrap_or("heightmap") {
+    let mut engine = match arg_str(args, "engine").unwrap_or("heightmap") {
         "tri-dexel" | "tri_dexel" => SimEngineKind::TriDexel,
         _ => SimEngineKind::Heightmap,
     };
+    if initial_stock_from_part {
+        engine = SimEngineKind::TriDexel;
+    }
     let backend = match arg_str(args, "backend").unwrap_or("cpu") {
         "auto" => SimComputeBackendChoice::Auto,
         "gpu" => SimComputeBackendChoice::Gpu,
@@ -693,155 +731,220 @@ pub(crate) fn tool_simulate(
     };
     let mut verify_config = SimVerificationConfig::default();
     if let Some(gt) = arg_f64(args, "gouge_tol_mm") {
-        verify_config.gouge_tol_mm = gt.max(1e-4);
+        verify_config.gouge_tol_mm = gt.abs().max(1e-4);
     }
 
     let surface_finish = arg_bool(args, "surface_finish").unwrap_or(false);
     let all_setups = arg_bool(args, "all_setups").unwrap_or(false);
     let report = if all_setups {
-        let mut req =
-            AllSetupsSimRequest::new(project, assets.primary_cad(), assets.cad_revision, cache);
-        req.project_dir = ctx.project_dir.as_deref();
-        req.resolution = resolution;
-        req.engine = engine;
-        req.backend_choice = backend;
-        req.verify_config = verify_config;
-        req.evaluate_surface_finish = surface_finish;
-        let all = simulate_all_setups_with_parts(&req, &assets.part_cads)?;
+        let mut all = if initial_stock_from_part {
+            let mut sims = Vec::with_capacity(project.setups.len());
+            for si in 0..project.setups.len() {
+                let composed = assets.composed_setup_cad(project, si)?;
+                sims.push(simulate_setup_from_part_solid(
+                    project,
+                    si,
+                    &composed,
+                    ctx.project_dir.as_deref(),
+                    cache,
+                    assets.cad_revision,
+                    resolution,
+                    backend,
+                    verify_config,
+                    surface_finish,
+                )?);
+            }
+            sims
+        } else {
+            let mut req =
+                AllSetupsSimRequest::new(project, assets.primary_cad(), assets.cad_revision, cache);
+            req.project_dir = ctx.project_dir.as_deref();
+            req.resolution = resolution;
+            req.engine = engine;
+            req.backend_choice = backend;
+            req.verify_config = verify_config;
+            req.evaluate_surface_finish = surface_finish;
+            simulate_all_setups_with_parts(&req, &assets.part_cads)?
+        };
+
+        let sim_count = all.len();
         let mut passed = true;
-        let setups_json: Vec<Value> = all
-            .iter()
-            .enumerate()
-            .map(|(si, res)| {
-                let counts = res.diagnostic_counts();
-                if !counts.passed() {
+        let mut total_verified_tabs = 0usize;
+        let mut cumulative_error_report = None;
+        let mut setups_json = Vec::with_capacity(sim_count);
+
+        for (si, res) in all.iter_mut().enumerate() {
+            if (tolerance_mm - 0.05).abs() > 1e-6
+                && let Some(recomputed) = res.compute_error_report_at_tolerance(tolerance_mm)
+            {
+                res.error_report = Some(recomputed);
+            }
+            let counts = res.diagnostic_counts();
+            if !counts.passed() {
+                passed = false;
+            }
+            let sp = smooth_preview_enabled.then(|| evaluate_smooth_preview(res, tolerance_mm));
+            let rays: Vec<_> = parsed_rays
+                .iter()
+                .map(|&(o, d)| probe_stock_ray(&res.final_stock, o, d))
+                .collect();
+            let tv = if verify_tabs {
+                let t = verify_setup_tabs(project, si, cache, assets.cad_revision, res);
+                total_verified_tabs += t.total_tabs;
+                if !t.passed {
                     passed = false;
                 }
-                let setup_ref = project.setups.get(si);
-                let mut obj = json!({
-                    "setup_id": setup_ref.map(|s| s.id.as_str()).unwrap_or(""),
-                    "setup_name": setup_ref.map(|s| s.name.as_str()).unwrap_or(""),
-                    "engine": res.engine,
-                    "passed": counts.passed(),
-                    "total_time_sec": res.timeline.total_time_sec,
-                    "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
-                    "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
-                    "critical_error_count": counts.critical_errors,
-                    "warning_count": counts.warnings,
-                    "diagnostic_count": counts.total,
-                    "issue_counts": counts,
-                    "diagnostics": res.diagnostics,
-                });
-                if let Some(sf) = &res.surface_finish_report
-                    && let Some(map) = obj.as_object_mut()
-                {
-                    map.insert("surface_finish_report".to_string(), json!(sf));
-                }
-                obj
-            })
-            .collect();
-        json!({
+                Some(t)
+            } else {
+                None
+            };
+            let rz = if parsed_rotary_zones.is_empty() {
+                None
+            } else {
+                evaluate_rotary_u_zones(res, &parsed_rotary_zones)
+            };
+            let (exported_stl, exported_tris) = if let Some(stl_path) =
+                arg_str(args, "export_stock_stl")
+                && si + 1 == sim_count
+            {
+                let p = PathBuf::from(stl_path);
+                let tris = write_stock_mesh_stl(res, smooth_preview_enabled, &p)?;
+                (Some(p.display().to_string()), Some(tris))
+            } else {
+                (None, None)
+            };
+            if let Some(ref er) = res.error_report {
+                cumulative_error_report = Some(er.clone());
+            }
+            let setup_ref = project.setups.get(si);
+            setups_json.push(build_setup_sim_json(
+                setup_ref.map(|s| s.id.as_str()).unwrap_or(""),
+                setup_ref.map(|s| s.name.as_str()).unwrap_or(""),
+                res,
+                sp.as_ref(),
+                &rays,
+                tv.as_ref(),
+                rz.as_ref(),
+                exported_stl.as_deref(),
+                exported_tris,
+            ));
+        }
+        if verify_tabs && total_verified_tabs == 0 {
+            passed = false;
+        }
+        let mut out = json!({
             "project_name": project.project_name,
             "passed": passed,
             "all_setups": true,
             "setups": setups_json,
-        })
+        });
+        if let Some(cum) = cumulative_error_report
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("cumulative_error_report".to_string(), json!(cum));
+        }
+        out
     } else {
         let si = find_setup_index(project, arg_str(args, "setup"))?;
-        let eff_engine = if setup_requires_volumetric_sim(project, si) {
+        let eff_engine = if setup_requires_volumetric_sim(project, si) || initial_stock_from_part {
             SimEngineKind::TriDexel
         } else {
             engine
         };
-        let mut req = SetupSimRequest::new(
-            project,
-            si,
-            assets.primary_cad(),
-            assets.cad_revision,
-            cache,
-        );
-        req.project_dir = ctx.project_dir.as_deref();
-        req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
-        req.resolution = resolution;
-        req.engine = eff_engine;
-        req.backend_choice = backend;
-        req.verify_config = verify_config;
-        req.evaluate_surface_finish = surface_finish;
-
-        let res = simulate_project_setup_with_parts(&req, &assets.part_cads)?;
-        let counts = res.diagnostic_counts();
-
-        let exported_stl = if let Some(stl_path) = arg_str(args, "export_stock_stl") {
-            let p = PathBuf::from(stl_path);
-            let mesh = res.extract_stock_mesh_with_options(
-                &res.final_stock,
-                chip_sim::SimMeshOptions::new(chip_sim::SimStockColorMode::Metallic, false),
+        let mut res = if initial_stock_from_part {
+            let composed = assets.composed_setup_cad(project, si)?;
+            simulate_setup_from_part_solid(
+                project,
+                si,
+                &composed,
+                ctx.project_dir.as_deref(),
+                cache,
+                assets.cad_revision,
+                resolution,
+                backend,
+                verify_config,
+                surface_finish,
+            )?
+        } else {
+            let mut req = SetupSimRequest::new(
+                project,
+                si,
+                assets.primary_cad(),
+                assets.cad_revision,
+                cache,
             );
-            let mut tris = Vec::with_capacity(mesh.indices.len() / 3);
-            for tri in mesh.indices.as_chunks::<3>().0 {
-                let (Some(v0), Some(v1), Some(v2)) = (
-                    mesh.vertices.get(tri[0] as usize),
-                    mesh.vertices.get(tri[1] as usize),
-                    mesh.vertices.get(tri[2] as usize),
-                ) else {
-                    continue;
-                };
-                tris.push([
-                    chip_math::DVec3::new(
-                        f64::from(v0.pos_mm[0]),
-                        f64::from(v0.pos_mm[1]),
-                        f64::from(v0.pos_mm[2]),
-                    ),
-                    chip_math::DVec3::new(
-                        f64::from(v1.pos_mm[0]),
-                        f64::from(v1.pos_mm[1]),
-                        f64::from(v1.pos_mm[2]),
-                    ),
-                    chip_math::DVec3::new(
-                        f64::from(v2.pos_mm[0]),
-                        f64::from(v2.pos_mm[1]),
-                        f64::from(v2.pos_mm[2]),
-                    ),
-                ]);
-            }
-            let stl_bytes = chip_cad::encode_binary_stl("chipcutter_sim_stock", &tris);
-            std::fs::write(&p, stl_bytes)
-                .map_err(|e| format!("failed to write STL '{}': {e}", p.display()))?;
-            Some(p.display().to_string())
+            req.project_dir = ctx.project_dir.as_deref();
+            req.kinematics = resolve_setup_kinematics(project, si, ctx.project_dir.as_deref());
+            req.resolution = resolution;
+            req.engine = eff_engine;
+            req.backend_choice = backend;
+            req.verify_config = verify_config;
+            req.evaluate_surface_finish = surface_finish;
+            simulate_project_setup_with_parts(&req, &assets.part_cads)?
+        };
+
+        if (tolerance_mm - 0.05).abs() > 1e-6
+            && let Some(recomputed) = res.compute_error_report_at_tolerance(tolerance_mm)
+        {
+            res.error_report = Some(recomputed);
+        }
+
+        let counts = res.diagnostic_counts();
+        let sp = smooth_preview_enabled.then(|| evaluate_smooth_preview(&res, tolerance_mm));
+        let rays: Vec<_> = parsed_rays
+            .iter()
+            .map(|&(o, d)| probe_stock_ray(&res.final_stock, o, d))
+            .collect();
+        let tv = if verify_tabs {
+            Some(verify_setup_tabs(
+                project,
+                si,
+                cache,
+                assets.cad_revision,
+                &res,
+            ))
         } else {
             None
         };
-
-        let mut setup_obj = json!({
-            "setup_id": project.setups[si].id,
-            "setup_name": project.setups[si].name,
-            "engine": res.engine,
-            "passed": counts.passed(),
-            "total_time_sec": res.timeline.total_time_sec,
-            "initial_stock_volume_mm3": res.initial_stock_volume_mm3,
-            "remaining_stock_volume_mm3": res.remaining_stock_volume_mm3,
-            "critical_error_count": counts.critical_errors,
-            "warning_count": counts.warnings,
-            "diagnostic_count": counts.total,
-            "issue_counts": counts,
-            "diagnostics": res.diagnostics,
-            "exported_stock_stl": exported_stl,
-        });
-        if let Some(sf) = &res.surface_finish_report
-            && let Some(map) = setup_obj.as_object_mut()
-        {
-            map.insert("surface_finish_report".to_string(), json!(sf));
-        }
-
+        let rz = if parsed_rotary_zones.is_empty() {
+            None
+        } else {
+            evaluate_rotary_u_zones(&res, &parsed_rotary_zones)
+        };
+        let (exported_stl, exported_tris) =
+            if let Some(stl_path) = arg_str(args, "export_stock_stl") {
+                let p = PathBuf::from(stl_path);
+                let tris = write_stock_mesh_stl(&res, smooth_preview_enabled, &p)?;
+                (Some(p.display().to_string()), Some(tris))
+            } else {
+                (None, None)
+            };
+        let tabs_ok = tv.as_ref().is_none_or(|t| t.passed && t.total_tabs > 0);
+        let passed = counts.passed() && tabs_ok;
+        let setup_obj = build_setup_sim_json(
+            &project.setups[si].id,
+            &project.setups[si].name,
+            &res,
+            sp.as_ref(),
+            &rays,
+            tv.as_ref(),
+            rz.as_ref(),
+            exported_stl.as_deref(),
+            exported_tris,
+        );
         json!({
             "project_name": project.project_name,
-            "passed": counts.passed(),
+            "passed": passed,
             "setups": [setup_obj],
         })
     };
 
     if let Some(rp) = arg_str(args, "report_path") {
         let p = PathBuf::from(rp);
+        if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create dir '{}': {e}", parent.display()))?;
+        }
         let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
         std::fs::write(&p, text)
             .map_err(|e| format!("failed to write simulation report '{}': {e}", p.display()))?;
@@ -944,8 +1047,21 @@ pub(crate) fn tool_build_gcode(
 
         // 4. Post-process verified CL-data to G-code files
         let post_key = post_override.unwrap_or(&project.setups[si].post_profile);
-        let profile = resolve_post_profile(post_key, ctx.project_dir.as_deref())
-            .map_err(|e| format!("failed to resolve post profile '{post_key}': {e}"))?;
+        let profile = {
+            let user_posts = load_available_post_profiles_in(
+                ctx.user_posts_dir().as_deref(),
+                ctx.project_dir.as_deref(),
+            );
+            if let Some(found) = user_posts
+                .into_iter()
+                .find(|p| p.id.eq_ignore_ascii_case(post_key))
+            {
+                found
+            } else {
+                resolve_post_profile_cli_override(post_key, ctx.project_dir.as_deref())
+                    .map_err(|e| format!("failed to resolve post profile '{post_key}': {e}"))?
+            }
+        };
 
         let stem = project.setups[si].id.clone();
         let composed_for_post = assets.composed_setup_cad(project, si)?;
@@ -972,6 +1088,12 @@ pub(crate) fn tool_build_gcode(
                 "path": dest.display().to_string(),
                 "line_count": file.line_count,
                 "byte_count": file.content.len(),
+                "byte_len": file.content.len(),
+                "max_line_chars": file.max_line_chars,
+                "tool_numbers": file.tool_numbers,
+                "operation_names": file.operation_names,
+                "est_time_sec": file.est_time_sec,
+                "warnings": file.warnings,
             }));
         }
     }

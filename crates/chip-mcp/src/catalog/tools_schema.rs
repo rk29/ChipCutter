@@ -23,6 +23,15 @@ fn rw_annotations(destructive: bool) -> Option<ToolAnnotations> {
     })
 }
 
+fn merge_props(mut base: Value, extra: Value) -> Value {
+    if let (Some(b), Value::Object(e)) = (base.as_object_mut(), extra) {
+        for (k, v) in e {
+            b.insert(k, v);
+        }
+    }
+    base
+}
+
 fn tool(
     name: &str,
     description: &str,
@@ -173,7 +182,9 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz] for 'transform'." },
                 "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm for 'transform'." },
                 "scale": { "type": "number", "description": "Uniform scale factor for 'transform' (default 1.0)." },
-                "reset": { "type": "boolean", "description": "Reset transform to identity for 'transform'." }
+                "scale_xyz": { "type": "array", "items": { "type": "number" }, "description": "Non-uniform scale factors [sx, sy, sz] for 'transform'." },
+                "reset": { "type": "boolean", "description": "Reset transform to identity for 'transform'." },
+                "allow_needs_repick": { "type": "boolean", "description": "Allow 'reload' to succeed when one or more operations require geometry re-picking (default false)." }
             }),
             &["action"],
             rw_annotations(false),
@@ -211,7 +222,9 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "setup": { "type": "string", "description": "Target Setup ID/name/index (default active Setup 0)." },
                 "sketch_name": { "type": "string", "description": "Optional name for the imported SketchLayer." },
                 "new_project": { "type": "boolean", "description": "Initialize a fresh Pure-2D sheet project instead of appending to the active project." },
-                "units": { "type": "string", "enum": ["mm", "in"], "description": "Optional import unit override." }
+                "units": { "type": "string", "enum": ["mm", "in", "cm", "auto", "auto_in"], "description": "Optional import unit override ('mm', 'in', 'cm', 'auto', or 'auto_in')." },
+                "join_tol_mm": { "type": "number", "description": "DXF open-chain gap-healing join tolerance in mm." },
+                "svg_dpi": { "type": "number", "description": "SVG pixel-per-inch resolution (e.g. 96.0 or 72.0)." }
             }),
             &["path"],
             rw_annotations(false),
@@ -261,25 +274,31 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "id": { "type": "string", "description": "Optional explicit Sketch or Entity ID." },
                 "name": { "type": "string", "description": "Optional Sketch or Entity display name." },
                 "entity": { "type": "string", "description": "Target Entity ID or name (for move/set_construction/remove_entity)." },
-                "x": { "type": "number", "description": "X coordinate in mm." },
-                "y": { "type": "number", "description": "Y coordinate in mm." },
-                "width": { "type": "number", "description": "Rectangle/slot width in mm." },
-                "height": { "type": "number", "description": "Rectangle/text cap height in mm." },
-                "diameter": { "type": "number", "description": "Circle/polygon/hole diameter in mm." },
-                "corner_radius": { "type": "number", "description": "Corner fillet radius in mm." },
-                "length": { "type": "number", "description": "Slot overall length in mm." },
+                "sub_layer": { "type": "string", "description": "Optional logical sub-layer name for newly added entities." },
+                "anchor": { "type": "string", "enum": ["center", "bottom_left", "top_left"], "description": "Rectangle anchor mode (default 'center')." },
+                "x": { "type": ["number", "string"], "description": "X coordinate in mm or ParamLength expression (e.g. 'stock_x / 2')." },
+                "y": { "type": ["number", "string"], "description": "Y coordinate in mm or ParamLength expression (e.g. 'stock_y / 2')." },
+                "width": { "type": ["number", "string"], "description": "Rectangle/slot width in mm or ParamLength expression." },
+                "height": { "type": ["number", "string"], "description": "Rectangle/text cap height in mm or ParamLength expression." },
+                "diameter": { "type": ["number", "string"], "description": "Circle/polygon/hole diameter in mm or ParamLength expression." },
+                "corner_radius": { "type": ["number", "string"], "description": "Corner fillet radius in mm or ParamLength expression." },
+                "length": { "type": ["number", "string"], "description": "Slot overall length in mm or ParamLength expression." },
                 "sides": { "type": "integer", "description": "Polygon side count (>= 3)." },
                 "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" } }, "description": "Polyline [[x,y], ...] coordinates in mm." },
                 "closed": { "type": "boolean", "description": "Whether polyline is closed." },
-                "bcd": { "type": "number", "description": "Bolt circle diameter in mm." },
+                "bcd": { "type": ["number", "string"], "description": "Bolt circle diameter in mm or ParamLength expression." },
+                "hole_diameter": { "type": ["number", "string"], "description": "Bolt circle hole diameter in mm or ParamLength expression (alias for 'diameter')." },
                 "count": { "type": "integer", "description": "Bolt circle hole count." },
+                "start_angle_deg": { "type": "number", "description": "Bolt circle first hole start angle in degrees." },
                 "text": { "type": "string", "description": "Text string for add_text." },
-                "font": { "type": "string", "enum": ["sans_bold", "hershey_simplex", "hershey_duplex", "hershey_script"], "description": "Font source for add_text." },
+                "font": { "type": "string", "description": "Font source for add_text ('sans_bold'/'outline', 'hershey_simplex', 'hershey_duplex', 'hershey_mono', 'hershey_script', or '@<font_path>')." },
+                "h_align": { "type": "string", "enum": ["left", "center", "right"], "description": "Horizontal text alignment for add_text." },
+                "v_align": { "type": "string", "enum": ["baseline", "middle", "top"], "description": "Vertical text alignment for add_text." },
                 "dx": { "type": "number", "description": "Delta X for move_entity." },
                 "dy": { "type": "number", "description": "Delta Y for move_entity." },
                 "is_construction": { "type": "boolean", "description": "Construction-only flag for set_construction." },
-                "cut_depth_mm": { "type": "number", "description": "Optional sketch cut depth in mm." },
-                "z_offset_mm": { "type": "number", "description": "Optional sketch plane Z offset in mm." }
+                "cut_depth_mm": { "type": ["number", "string"], "description": "Optional sketch cut depth in mm or ParamLength expression." },
+                "z_offset_mm": { "type": ["number", "string"], "description": "Optional sketch plane Z offset in mm or ParamLength expression." }
             }),
             &["action"],
             rw_annotations(false),
@@ -335,19 +354,24 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "diameter_mm": { "type": "number", "description": "Cylinder stock diameter in mm." },
                 "length_mm": { "type": "number", "description": "Cylinder stock length in mm." },
                 "axis": { "type": "string", "enum": ["x", "y", "z"], "description": "Cylinder stock axis (default 'x')." },
-                "stock_rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Optional oriented stock Euler XYZ rotation in degrees." }
+                "stock_rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Optional oriented stock Euler XYZ rotation in degrees." },
+                "stock_translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Optional oriented stock translation [dx, dy, dz] in mm." }
             }),
-            &["mode"],
+            &[],
             rw_annotations(false),
         ),
         tool(
             "setup_set_wcs",
-            "Configure a Setup's Work Coordinate System (WCS) origin, box anchor, work offset slot, Z-flip, XY clock angle, and clearance/retract heights.",
+            "Configure a Setup's Work Coordinate System (WCS) origin, box anchor, fixture-pin datum, work offset slot, Z-flip, XY clock angle, and clearance/retract heights.",
             json!({
                 "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
                 "wcs_slot": { "type": "string", "enum": ["default", "g54", "g55", "g56", "g57", "g58", "g59", "g59.1", "g59.2", "g59.3"], "description": "CNC work offset slot." },
-                "origin_mode": { "type": "string", "enum": ["stock_box_point", "model_box_point", "model_origin", "fixed_point"], "description": "WCS origin reference mode." },
+                "origin_mode": { "type": "string", "enum": ["stock_box_point", "model_box_point", "model_origin", "fixed_point", "fixture_pin"], "description": "WCS origin reference mode." },
                 "anchor": { "type": "string", "description": "27-point box anchor name (e.g. 'top_center', 'top_front_left', 'bottom_center', 'center')." },
+                "fixture_id": { "type": "string", "description": "Modular fixture plate fixture ID (for origin_mode='fixture_pin')." },
+                "pin_id": { "type": "string", "description": "Dowel pin ID on the fixture plate (for origin_mode='fixture_pin')." },
+                "z_datum": { "type": "string", "enum": ["stock_top", "plate_top", "pin_top", "stock_bottom", "top_of_plate", "top_of_part", "bottom_of_part", "top_of_pin"], "description": "Z zero datum plane when origin_mode='fixture_pin'." },
+                "emit_probe_datum_macro": { "type": "boolean", "description": "Emit opt-in G-code probing datum macro comments/blocks for the reference pin." },
                 "offset_mm": { "type": "array", "items": { "type": "number" }, "description": "Additional WCS origin offset [dx, dy, dz] in mm." },
                 "flip_z": { "type": "boolean", "description": "Flip Setup Z axis 180 degrees (e.g. Op-2 bottom side)." },
                 "clock_deg": { "type": "number", "description": "In-plane XY rotation clock angle in degrees." },
@@ -363,6 +387,8 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             json!({
                 "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
                 "rot_xyz_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz]." },
+                "rot_axis": { "type": "array", "items": { "type": "number" }, "description": "Axis vector [ax, ay, az] for axis-angle rotation around CAD AABB center (requires rot_angle_deg)." },
+                "rot_angle_deg": { "type": "number", "description": "Rotation angle in degrees around rot_axis (requires rot_axis)." },
                 "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm." },
                 "reset": { "type": "boolean", "description": "Reset Setup model pose to identity." }
             }),
@@ -416,49 +442,64 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         tool_open(
             "workholding_add",
             "Add parametric 3D workholding hardware to a Setup: machinist vise (generic or Inception Low Profile), V-block, matched machinist parallels, 1-2-3 setup blocks, toe clamp, spoilboard, modular fixture plate, plate pin, plate clamp, 4th-axis rotary module, or imported fixture model.",
-            json!({
-                "kind": {
-                    "type": "string",
-                    "enum": ["vise", "clamp", "spoilboard", "plate", "pin", "plate_clamp", "rotary", "model", "vblock", "parallels", "block_123"],
-                    "description": "Fixture kind to add."
-                },
-                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
-                "name": { "type": "string", "description": "Optional fixture display name." },
-                "margin_mm": { "type": "number", "description": "Non-negative collision clearance margin in mm." },
-                "thickness_mm": { "type": "number", "description": "Spoilboard thickness or parallel bar thickness in mm (must be > 0)." },
-                "allowed_overcut_mm": { "type": "number", "description": "Non-negative allowed spoilboard overcut depth in mm." },
-                "x_mm": { "type": "number", "description": "Clamp, pin, V-block center offset, or 1-2-3 block anchor X position in mm." },
-                "y_mm": { "type": "number", "description": "Clamp, pin, V-block center offset, or 1-2-3 block anchor Y position in mm." },
-                "z_ref": { "type": "string", "enum": ["stock_bottom", "stock_top", "wcs_origin"], "description": "Vertical Z datum reference for V-block (explicit_z), parallels top face, or 1-2-3 setup block." },
-                "z_offset_mm": { "type": "number", "description": "Signed vertical Z offset from z_ref in mm for V-block, parallels, or 1-2-3 setup block." },
-                "plate_preset": { "type": "string", "enum": ["smw_metric", "smw_imperial", "smw_micro"], "description": "Modular fixture plate preset." },
-                "rotary_preset": { "type": "string", "enum": ["carvera_air", "makera_z1", "generic"], "description": "Rotary module fixture preset." },
-                "model_id": { "type": "string", "description": "Project model ID for kind='model'." },
-                "vise_preset": { "type": "string", "enum": ["generic", "inception_low_profile"], "description": "Catalog vise preset for kind='vise'." },
-                "jaw_mode": { "type": "string", "enum": ["serrated", "step_smooth_3mm"], "description": "Reversible jaw face mode for Inception Low Profile vise." },
-                "include_vise_body": { "type": "boolean", "description": "Include watertight vise base body beneath jaws." },
-                "axis": { "type": "string", "enum": ["x", "y"], "description": "V-block groove axis ('x' or 'y')." },
-                "v_angle_deg": { "type": "number", "description": "Included V-groove angle in degrees (30..=150, default 90)." },
-                "block_width_mm": { "type": "number", "description": "V-block transverse width in mm (must be > 0)." },
-                "block_length_mm": { "type": "number", "description": "V-block length along groove in mm (must be > 0)." },
-                "block_height_mm": { "type": "number", "description": "V-block total height in mm (must be > 0)." },
-                "groove_depth_mm": { "type": "number", "description": "V-block groove depth downward from top shoulders in mm (must be > 0)." },
-                "pair_count": { "type": "integer", "enum": [1, 2], "description": "V-block count along groove axis (1 or 2)." },
-                "stock_profile": { "type": "string", "enum": ["round_bar", "square_on_diamond"], "description": "Cross-sectional stock profile seated in V-block." },
-                "seat_mode": { "type": "string", "enum": ["auto_seat_stock", "explicit_z"], "description": "V-block vertical seating mode ('auto_seat_stock' seats stock tangent in V-cradle, 'explicit_z' places shoulders at z_ref + z_offset_mm)." },
-                "include_bridge_clamp": { "type": "boolean", "description": "Include overhead bridge strap clamp on V-block." },
-                "preset": { "type": "string", "enum": ["thin_3mm", "thin_eighth_inch", "heavy_quarter_inch", "heavy_6mm", "custom"], "description": "Machinist parallels preset for kind='parallels' (default 'thin_3mm')." },
-                "clamp_axis": { "type": "string", "enum": ["y", "x"], "description": "Clamping axis across which vise jaws or parallel bars are spaced." },
-                "height_mm": { "type": "number", "description": "Machinist parallels elevation height in mm (must be > 0)." },
-                "length_mm": { "type": "number", "description": "Machinist parallels bar length in mm (must be > 0)." },
-                "spacing_mode": { "type": "string", "enum": ["auto", "explicit"], "description": "Parallels spacing mode ('auto' aligns to stock edges, 'explicit' uses explicit_span_mm)." },
-                "explicit_span_mm": { "type": "number", "description": "Explicit outer-to-outer span across clamp_axis in mm when spacing_mode='explicit' (must be > 0)." },
-                "standard": { "type": "string", "enum": ["imperial_123", "metric_255075"], "description": "1-2-3 setup block dimensional standard." },
-                "orientation": { "type": "string", "enum": ["flat_1_up", "on_edge_2_up", "standing_3_up"], "description": "1-2-3 setup block face-up orientation." },
-                "layout": { "type": "string", "enum": ["single", "riser_pair", "end_stop"], "description": "1-2-3 setup block shop-floor layout (default 'single')." },
-                "yaw_deg": { "type": "number", "description": "Yaw rotation in Setup XY plane in degrees." },
-                "pair_spacing_mm": { "type": "number", "description": "Positive center-to-center spacing in mm between twin V-blocks (omit for auto-span) or twin 1-2-3 riser blocks." }
-            }),
+            merge_props(
+                json!({
+                    "kind": {
+                        "type": "string",
+                        "enum": ["vise", "clamp", "spoilboard", "plate", "pin", "plate_clamp", "rotary", "model", "vblock", "parallels", "block_123"],
+                        "description": "Fixture kind to add."
+                    },
+                    "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                    "name": { "type": "string", "description": "Optional fixture display name." },
+                    "margin_mm": { "type": "number", "description": "Non-negative collision clearance margin in mm." },
+                    "thickness_mm": { "type": "number", "description": "Spoilboard thickness or parallel bar thickness in mm (must be > 0)." },
+                    "allowed_overcut_mm": { "type": "number", "description": "Non-negative allowed spoilboard overcut depth in mm." },
+                    "x_mm": { "type": "number", "description": "Clamp, pin, V-block center offset, or 1-2-3 block anchor X position in mm." },
+                    "y_mm": { "type": "number", "description": "Clamp, pin, V-block center offset, or 1-2-3 block anchor Y position in mm." },
+                    "z_ref": { "type": "string", "enum": ["stock_bottom", "stock_top", "wcs_origin"], "description": "Vertical Z datum reference for V-block (explicit_z), parallels top face, or 1-2-3 setup block." },
+                    "z_offset_mm": { "type": "number", "description": "Signed vertical Z offset from z_ref in mm for V-block, parallels, or 1-2-3 setup block." },
+                    "plate_preset": { "type": "string", "enum": ["smw_metric", "smw_carvera_air", "smw_imperial", "smw_imperial_1in", "smw_micro", "custom"], "description": "Modular fixture plate preset." },
+                    "fixture_id": { "type": "string", "description": "Target modular fixture plate ID (for kind='pin' or 'plate_clamp')." },
+                    "grid": { "type": "array", "items": { "type": "integer" }, "description": "Integer plate grid coordinate [col, row] for kind='pin' or 'plate_clamp'." },
+                    "diameter_mm": { "type": "number", "description": "Dowel pin diameter in mm for kind='pin'." },
+                    "protrusion_mm": { "type": "number", "description": "Dowel pin Z protrusion height above plate top in mm for kind='pin'." },
+                    "is_reference_datum": { "type": "boolean", "description": "Mark dowel pin as fixture plate reference datum pin for kind='pin'." },
+                    "snap_to_nearest_valid": { "type": "boolean", "description": "Snap pin/clamp grid coord to nearest valid compatible hole slot (default false when grid specified)." },
+                    "strap_mm": { "type": "array", "items": { "type": "number" }, "description": "Plate clamp strap dimensions [length, width, height] in mm." },
+                    "nose_overhang_mm": { "type": "number", "description": "Plate clamp nose overhang forward from bolt center in mm." },
+                    "rotary_preset": { "type": "string", "enum": ["carvera_air", "makera_z1", "generic", "custom"], "description": "Rotary module fixture preset." },
+                    "chuck_kind": { "type": "string", "enum": ["three_jaw", "four_jaw", "3_jaw", "4_jaw"], "description": "Optional rotary chuck jaw count override for kind='rotary'." },
+                    "jaw_orientation": { "type": "string", "enum": ["forward", "reverse"], "description": "Optional rotary chuck jaw orientation override for kind='rotary'." },
+                    "include_tailstock": { "type": "boolean", "description": "Optional tailstock inclusion override for kind='rotary'." },
+                    "model_id": { "type": "string", "description": "Project model ID for kind='model'." }
+                }),
+                json!({
+                    "vise_preset": { "type": "string", "enum": ["generic", "inception_low_profile"], "description": "Catalog vise preset for kind='vise'." },
+                    "jaw_mode": { "type": "string", "enum": ["serrated", "step_smooth_3mm"], "description": "Reversible jaw face mode for Inception Low Profile vise." },
+                    "include_vise_body": { "type": "boolean", "description": "Include watertight vise base body beneath jaws." },
+                    "axis": { "type": "string", "enum": ["x", "y"], "description": "V-block groove axis ('x' or 'y')." },
+                    "v_angle_deg": { "type": "number", "description": "Included V-groove angle in degrees (30..=150, default 90)." },
+                    "block_width_mm": { "type": "number", "description": "V-block transverse width in mm (must be > 0)." },
+                    "block_length_mm": { "type": "number", "description": "V-block length along groove in mm (must be > 0)." },
+                    "block_height_mm": { "type": "number", "description": "V-block total height in mm (must be > 0)." },
+                    "groove_depth_mm": { "type": "number", "description": "V-block groove depth downward from top shoulders in mm (must be > 0)." },
+                    "pair_count": { "type": "integer", "enum": [1, 2], "description": "V-block count along groove axis (1 or 2)." },
+                    "stock_profile": { "type": "string", "enum": ["round_bar", "square_on_diamond"], "description": "Cross-sectional stock profile seated in V-block." },
+                    "seat_mode": { "type": "string", "enum": ["auto_seat_stock", "explicit_z"], "description": "V-block vertical seating mode ('auto_seat_stock' seats stock tangent in V-cradle, 'explicit_z' places shoulders at z_ref + z_offset_mm)." },
+                    "include_bridge_clamp": { "type": "boolean", "description": "Include overhead bridge strap clamp on V-block." },
+                    "preset": { "type": "string", "enum": ["thin_3mm", "thin_eighth_inch", "heavy_quarter_inch", "heavy_6mm", "custom"], "description": "Machinist parallels preset for kind='parallels' (default 'thin_3mm')." },
+                    "clamp_axis": { "type": "string", "enum": ["y", "x"], "description": "Clamping axis across which vise jaws or parallel bars are spaced." },
+                    "height_mm": { "type": "number", "description": "Machinist parallels elevation height in mm (must be > 0)." },
+                    "length_mm": { "type": "number", "description": "Machinist parallels bar length in mm (must be > 0)." },
+                    "spacing_mode": { "type": "string", "enum": ["auto", "explicit"], "description": "Parallels spacing mode ('auto' aligns to stock edges, 'explicit' uses explicit_span_mm)." },
+                    "explicit_span_mm": { "type": "number", "description": "Explicit outer-to-outer span across clamp_axis in mm when spacing_mode='explicit' (must be > 0)." },
+                    "standard": { "type": "string", "enum": ["imperial_123", "metric_255075"], "description": "1-2-3 setup block dimensional standard." },
+                    "orientation": { "type": "string", "enum": ["flat_1_up", "on_edge_2_up", "standing_3_up"], "description": "1-2-3 setup block face-up orientation." },
+                    "layout": { "type": "string", "enum": ["single", "riser_pair", "end_stop"], "description": "1-2-3 setup block shop-floor layout (default 'single')." },
+                    "yaw_deg": { "type": "number", "description": "Yaw rotation in Setup XY plane in degrees." },
+                    "pair_spacing_mm": { "type": "number", "description": "Positive center-to-center spacing in mm between twin V-blocks (omit for auto-span) or twin 1-2-3 riser blocks." }
+                }),
+            ),
             &["kind"],
             rw_annotations(false),
         ),
@@ -472,7 +513,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             &["fixture"],
             rw_annotations(true),
         ),
-        tool(
+        tool_open(
             "workholding_wizard",
             "Run ChipCutter's two-sided workholding wizards: dowel flip-jig, modular fixture-plate dowel flip wizard, or contoured soft jaws.",
             json!({
@@ -480,8 +521,33 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "setup": { "type": "string", "description": "Source Setup ID, name, or 0-based index (default Setup 0)." },
                 "flip_axis": { "type": "string", "enum": ["x", "y"], "description": "Two-sided flip axis (default 'x')." },
                 "pin_diameter_mm": { "type": "number", "description": "Registration dowel pin diameter in mm (default 6.0)." },
-                "pin_count": { "type": "integer", "enum": [2, 4], "description": "Dowel pin count for flip_jig (2 or 4)." },
-                "bolt_pattern": { "type": "string", "enum": ["none", "kurt6", "milo4", "carvera", "inception_low_profile"], "description": "Optional mounting bolt counterbore pattern for soft_jaws." }
+                "pin_count": { "type": "integer", "enum": [2, 4], "description": "Dowel pin count for flip_jig or plate_flip_wizard (2 or 4)." },
+                "pin_fit_clearance_mm": { "type": "number", "description": "Diametral clearance for dowel holes in flip_jig." },
+                "poka_yoke_offset_mm": { "type": "number", "description": "Asymmetric poka-yoke pin offset in mm for flip_jig." },
+                "edge_margin_mm": { "type": "number", "description": "Minimum part-to-pin edge margin in mm for flip_jig." },
+                "pin_depth_mm": { "type": "number", "description": "Dowel bore depth in mm for flip_jig." },
+                "include_spoilboard_setup": { "type": "boolean", "description": "Include spoilboard dowel setup in flip_jig." },
+                "plate_preset": { "type": "string", "description": "Modular fixture plate preset for plate_flip_wizard." },
+                "pin_protrusion_mm": { "type": "number", "description": "Dowel pin protrusion height in mm for plate_flip_wizard." },
+                "pin_bore_depth_mm": { "type": "number", "description": "Dowel bore depth in mm for plate_flip_wizard." },
+                "clamp_count": { "type": "integer", "description": "Number of bolt-down clamps (0, 2, or 4) for plate_flip_wizard." },
+                "include_vise_prep_setup": { "type": "boolean", "description": "Include Setup 0 vise dowel-prep in plate_flip_wizard." },
+                "anchor_wcs_to_reference_pin": { "type": "boolean", "description": "Anchor Setup 1 & 2 WCS to reference pin in plate_flip_wizard." },
+                "z_datum": { "type": "string", "description": "Pin WCS Z datum for plate_flip_wizard." },
+                "include_localized_facing": { "type": "boolean", "description": "Generate localized facing window in plate_flip_wizard." },
+                "include_perimeter_tabs": { "type": "boolean", "description": "Generate tabbed perimeter contour in plate_flip_wizard." },
+                "emit_probe_datum_macro": { "type": "boolean", "description": "Emit probe datum macro in plate_flip_wizard." },
+                "clamp_axis": { "type": "string", "enum": ["x", "y"], "description": "Clamping axis for soft_jaws." },
+                "jaw_width_mm": { "type": "number", "description": "Soft jaw width in mm." },
+                "jaw_depth_mm": { "type": "number", "description": "Soft jaw depth in mm." },
+                "jaw_height_mm": { "type": "number", "description": "Soft jaw height in mm." },
+                "jaw_gap_mm": { "type": "number", "description": "Soft jaw spacing gap in mm." },
+                "grip_depth_mm": { "type": "number", "description": "Soft jaw pocket grip depth in mm." },
+                "part_clearance_mm": { "type": "number", "description": "Soft jaw part radial clearance in mm." },
+                "corner_relief_radius_mm": { "type": "number", "description": "Soft jaw dogbone corner relief radius in mm." },
+                "bolt_pattern": { "type": "string", "enum": ["none", "kurt6", "milo4", "carvera", "inception_low_profile"], "description": "Optional mounting bolt counterbore pattern for soft_jaws." },
+                "create_machining_setup": { "type": "boolean", "description": "Create soft-jaw machining setup in project (default true)." },
+                "export_stl_dir": { "type": "string", "description": "Optional workspace-scoped directory to export fixed_jaw.stl and movable_jaw.stl." }
             }),
             &["wizard"],
             rw_annotations(false),
@@ -545,6 +611,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "sfm": { "type": "number", "description": "Surface speed in SFM (alternative to surface_speed_m_min)." },
                 "rpm": { "type": "number", "description": "Explicit spindle RPM (alternative to surface speed)." },
                 "chipload_mm": { "type": "number", "description": "Target chipload per tooth in mm." },
+                "feed_mm_min": { "type": "number", "description": "Explicit linear cutting feedrate in mm/min (alternative to chipload_mm; derives chipload)." },
                 "ae_mm": { "type": "number", "description": "Radial engagement (stepover) in mm for chip-thinning adjustment." },
                 "max_thinning_mult": { "type": "number", "description": "Maximum chip-thinning multiplier cap (default 2.5)." }
             }),
@@ -580,6 +647,10 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "max_rpm": { "type": "number", "description": "Spindle max RPM override (for 'edit')." },
                 "min_rpm": { "type": "number", "description": "Spindle min RPM override (for 'edit')." },
                 "power_watts": { "type": "number", "description": "Spindle rated power in watts (for 'edit')." },
+                "travel_x_mm": { "type": "number", "description": "Machine X-axis travel envelope in mm (for 'edit')." },
+                "travel_y_mm": { "type": "number", "description": "Machine Y-axis travel envelope in mm (for 'edit')." },
+                "travel_z_mm": { "type": "number", "description": "Machine Z-axis travel envelope in mm (for 'edit')." },
+                "travel_mm": { "type": "array", "items": { "type": "number" }, "description": "Machine XYZ travel envelope [x, y, z] in mm (for 'edit')." },
                 "path": { "type": "string", "description": "File path for 'export' or 'import'." }
             }),
             &["action"],
@@ -595,6 +666,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "name": { "type": "string", "description": "Post profile display name." },
                 "extension": { "type": "string", "description": "G-code file extension (e.g. 'nc', 'gcode')." },
                 "units": { "type": "string", "enum": ["mm", "in"], "description": "Output units (G21 vs G20)." },
+                "coord_decimals": { "type": "integer", "description": "Number of decimal places for G-code coordinate output (for 'edit')." },
                 "path": { "type": "string", "description": "File path for 'export' or 'import'." }
             }),
             &["action"],
@@ -777,6 +849,33 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "all_setups": { "type": "boolean", "description": "Simulate all Setups sequentially with volumetric stock carryover." },
                 "surface_finish": { "type": "boolean", "description": "Evaluate per-vertex effective cutting speed, rubbing/dwell/spike zones, and theoretical surface finish roughness." },
                 "verify_tabs": { "type": "boolean", "description": "Verify uncut holding-tab bridges remain intact." },
+                "initial_stock_from_part": { "type": "boolean", "description": "Initialize volumetric Tri-Dexel stock directly from the target 3D part solid." },
+                "smooth_preview": { "type": "boolean", "description": "Extract raw vs. crease-preserving smoothed preview meshes and verify metrology invariance." },
+                "probe_rays": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "origin": { "type": "array", "items": { "type": "number" } },
+                            "dir": { "type": "array", "items": { "type": "number" } }
+                        },
+                        "required": ["origin", "dir"]
+                    },
+                    "description": "Optional WCS rays [{origin: [x,y,z], dir: [dx,dy,dz]}] to probe solid spans in final simulated stock."
+                },
+                "rotary_u_zones": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "u_min_mm": { "type": "number" },
+                            "u_max_mm": { "type": "number" }
+                        },
+                        "required": ["u_min_mm", "u_max_mm"]
+                    },
+                    "description": "Optional axial U-intervals [{u_min_mm, u_max_mm}] for cylindrical rotary surface metrology."
+                },
+                "cl_bundle_path": { "type": "string", "description": "Optional workspace-scoped path to a pre-built JSON CL-data bundle to simulate instead of regenerating toolpaths." },
                 "export_stock_stl": { "type": "string", "description": "Optional path to export final stock mesh as binary STL (requires --allow-write)." },
                 "report_path": { "type": "string", "description": "Optional path to write JSON simulation report (requires --allow-write)." }
             }),

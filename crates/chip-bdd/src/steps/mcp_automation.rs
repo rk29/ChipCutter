@@ -52,6 +52,9 @@ pub struct McpAutomationState {
     pub gui_captured_width: Option<u32>,
     pub gui_captured_height: Option<u32>,
     pub gui_has_nonzero_pixels: Option<bool>,
+
+    // Full MCP surface, resources, prompts, security/stdio, and live GUI controls (`p44-m1`)
+    pub full_surface: crate::steps::mcp_full_surface::McpFullSurfaceState,
 }
 
 /// Registers canonical composable step bindings for MCP automation scenarios.
@@ -137,6 +140,8 @@ pub fn register(reg: &mut StepRegistry) {
         "the captured viewport preview is a valid non-empty image matching the requested dimensions",
         then_captured_viewport_preview_valid,
     );
+
+    crate::steps::mcp_full_surface::register(reg);
 }
 
 // ── Automated CAM Workflow (Read-Only Gate & Write-Enabled) ──────────────────────────────────────

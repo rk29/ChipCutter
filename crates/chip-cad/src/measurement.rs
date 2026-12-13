@@ -5,6 +5,7 @@
 //! (per `AGENTS.md` §2).
 
 use chip_math::{COINCIDENCE_TOL_MM, DVec3, DisplayUnit, RigidFrame3};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     CadDocument, CurveKind, EdgeId, FaceId, PickTarget, SurfaceKind, TopologyGraph,
@@ -16,7 +17,7 @@ const PARALLEL_AXIS_COS_TOL: f64 = 0.9993908270190958; // cos(2 deg)
 const HORIZONTAL_NORMAL_Z_TOL: f64 = 1.0 - 1e-4;
 
 /// Exact `f64` geometric anchor snapped in active **Setup WCS** coordinates.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MeasureSnapTarget {
     BRepVertex {
         pos_wcs: DVec3,
@@ -123,7 +124,7 @@ impl MeasureSnapTarget {
 }
 
 /// Exact `f64` inspection or two-entity measurement result in active Setup WCS.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum MeasurementResult {
     SingleEntity {
         target: MeasureSnapTarget,

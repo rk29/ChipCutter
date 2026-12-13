@@ -4,7 +4,6 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   I want local automation tools, resource catalogs, guided machining prompts, read-only security boundaries, and live desktop viewport controls to work reliably end to end
   So that automated workflows and assistants can inspect, configure, verify, and preview machining jobs safely
 
-  @ignore
   Scenario: Core automation tool workflows manage projects, machines, samples, setups, sketches, workholding, keep-outs, tools, advisor, backplot, and bundles
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -14,7 +13,6 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
     Then every core automation tool workflow succeeds and preserves valid project state
     And project validation reports zero-errors
 
-  @ignore
   Scenario: Automation resource catalog and guided machining prompt templates are discoverable and readable
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -25,7 +23,6 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
     Then every automation resource returns structured project, catalog, setup, and operation data
     And every guided machining prompt template resolves cleanly with actionable parameters
 
-  @ignore
   Scenario: Default read-only automation server rejects mutating calls, enforces workspace boundaries, and serves standard-IO read-only queries
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
@@ -35,7 +32,7 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
     Then the read-only automation server refuses mutating tool calls and out-of-workspace paths without modifying the project
     And standard-IO automation transport returns consistent read-only project inspection results
 
-  @ignore @gui
+  @gui
   Scenario: Live desktop automation focuses browser items, selects models, focuses setup parts, and opens external G-code in backplot mode
     Given a desktop session with an open machining project and the embedded local automation server enabled
     And an external G-code file containing a valid multi-pass cutting program

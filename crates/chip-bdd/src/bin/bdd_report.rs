@@ -1,7 +1,7 @@
 //! CLI runner & multi-driver build-report publisher (`bdd-report`) for ChipCutter's BDD suite.
 //!
 //! Runs every discovered scenario in [`chip_bdd::catalog::ALL_SCENARIOS`] across one or all
-//! UI drivers (`--driver in-process|cli|gui|all`, defaulting to `CHIP_BDD_DRIVER` or `in-process`),
+//! UI drivers (`--driver in-process|cli|gui|mcp|all`, defaulting to `CHIP_BDD_DRIVER` or `in-process`),
 //! prints a crisp multi-driver parity scoreboard table and per-driver failure/ignored details to
 //! stdout, writes a GitHub-Flavored Markdown summary when `GITHUB_STEP_SUMMARY` or
 //! `--markdown <path>` is set, and exits with status `0` iff all supported Active scenarios pass
@@ -38,7 +38,7 @@ fn main() -> ExitCode {
                     }
                 } else {
                     eprintln!(
-                        "error: --driver requires a value (`in-process`, `cli`, `gui`, or `all`)"
+                        "error: --driver requires a value (`in-process`, `cli`, `gui`, `mcp`, or `all`)"
                     );
                     return ExitCode::from(2);
                 }
@@ -65,9 +65,9 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--step-stats [--json]]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--step-stats [--json]]\n\n\
                      Flags:\n  \
-                       --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, or `all`)\n  \
+                       --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
                        --fail-on-unsupported   Exit non-zero if any selected driver reports `Not Yet Supported > 0`\n  \
                                                (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n  \
@@ -77,7 +77,7 @@ fn main() -> ExitCode {
                                                without executing scenario bodies\n  \
                        --json                  Emit deterministic JSON output (requires `--step-stats`)\n\n\
                      Environment variables:\n  \
-                       CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, or `all`)\n  \
+                       CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
                        CHIP_BDD_SEEDS=<usize>  Iterations per scenario (default: 1)\n  \
                        GITHUB_STEP_SUMMARY     Append Markdown report to GitHub Actions summary"

@@ -1,5 +1,5 @@
-//! 3-Driver BDD step bindings (`InProcess`, `CLI`, `GUI`) for
-//! `behavior/simulation/standalone_gcode_backplot.feature` (`p42-m5`).
+//! 4-Driver BDD step bindings (`InProcess`, `CLI`, `GUI`, `MCP`) for
+//! `behavior/simulation/standalone_gcode_backplot.feature` (`p42-m5`, `p44-m1`).
 
 use std::{
     collections::BTreeMap,
@@ -19,9 +19,12 @@ use chip_gui::{
     panels::gcode_preview::show_backplot_gcode_preview_ui,
 };
 use chip_math::DVec3;
+use chip_mcp::{
+    HeadlessMcpBackend, HeadlessMcpConfig, JsonRpcId, JsonRpcRequest, McpDispatchOutcome, McpServer,
+};
 use chip_project::{BackplotRequest, BackplotStockSpec, BackplotToolBinding, run_gcode_backplot};
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution, SimSeverity};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     driver::DriverKind,
@@ -460,6 +463,166 @@ fn execute_backplot_through_driver(
                 StepError::Execution("GUI backplot produced no BackplotReport".to_string())
             })?;
             Ok(observe_backplot_report(&prog.label, rep))
+        }
+        DriverKind::Mcp => {
+            let tmp = ScopedTempDir::new("mcp")?;
+            let nc_name = format!("{}.nc", prog.label.replace(' ', "_"));
+            let nc_path = tmp.0.join(&nc_name);
+            std::fs::write(&nc_path, &prog.gcode_text)
+                .map_err(|e| StepError::Execution(format!("write temp G-code: {e}")))?;
+
+            let mut args = json!({
+                "gcode_path": nc_name,
+                "engine": "tri-dexel",
+                "backend": "cpu",
+                "resolution": "standard",
+            });
+            if let Some(obj) = args.as_object_mut() {
+                if !tool_overrides.is_empty() {
+                    let tools_arr: Vec<Value> = tool_overrides
+                        .iter()
+                        .map(|(&tnum, binding)| match binding {
+                            BackplotToolBinding::Spec {
+                                diameter_mm,
+                                flute_length_mm,
+                                stickout_length_mm,
+                                shank_diameter_mm,
+                                corner_radius_mm,
+                                is_ball,
+                                is_drill,
+                                is_chamfer,
+                                name,
+                            } => {
+                                let kind = if *is_ball {
+                                    "ball"
+                                } else if *is_drill {
+                                    "drill"
+                                } else if *is_chamfer {
+                                    "chamfer"
+                                } else if corner_radius_mm.is_some_and(|r| r > 0.0) {
+                                    "bull"
+                                } else {
+                                    "flat"
+                                };
+                                let mut entry = serde_json::Map::new();
+                                entry.insert("tool_number".to_string(), json!(tnum));
+                                entry.insert("diameter_mm".to_string(), json!(diameter_mm));
+                                entry.insert("type".to_string(), json!(kind));
+                                if let Some(v) = flute_length_mm {
+                                    entry.insert("flute_length_mm".to_string(), json!(v));
+                                }
+                                if let Some(v) = stickout_length_mm {
+                                    entry.insert("stickout_length_mm".to_string(), json!(v));
+                                }
+                                if let Some(v) = shank_diameter_mm {
+                                    entry.insert("shank_diameter_mm".to_string(), json!(v));
+                                }
+                                if let Some(v) = corner_radius_mm {
+                                    entry.insert("corner_radius_mm".to_string(), json!(v));
+                                }
+                                if let Some(n) = name {
+                                    entry.insert("name".to_string(), json!(n));
+                                }
+                                Value::Object(entry)
+                            }
+                            BackplotToolBinding::Tool(t) => {
+                                let kind = match t.geometry {
+                                    chip_tools::CutterGeometry::BallEndmill { .. } => "ball",
+                                    chip_tools::CutterGeometry::TwistDrill { .. } => "drill",
+                                    chip_tools::CutterGeometry::ChamferMill { .. } => "chamfer",
+                                    chip_tools::CutterGeometry::BullNoseEndmill { .. } => "bull",
+                                    _ => "flat",
+                                };
+                                let mut entry = serde_json::Map::new();
+                                entry.insert("tool_number".to_string(), json!(tnum));
+                                entry.insert(
+                                    "diameter_mm".to_string(),
+                                    json!(t.geometry.cutting_diameter_mm()),
+                                );
+                                entry.insert(
+                                    "flute_length_mm".to_string(),
+                                    json!(t.geometry.flute_length_mm()),
+                                );
+                                entry.insert(
+                                    "stickout_length_mm".to_string(),
+                                    json!(t.stickout_length_mm),
+                                );
+                                entry.insert("type".to_string(), json!(kind));
+                                entry.insert("name".to_string(), json!(t.name));
+                                Value::Object(entry)
+                            }
+                        })
+                        .collect();
+                    obj.insert("tools".to_string(), Value::Array(tools_arr));
+                }
+                if let Some(bytes) = target_stl_bytes {
+                    let target_name = "ref_target.stl";
+                    let p = tmp.0.join(target_name);
+                    std::fs::write(&p, bytes)
+                        .map_err(|e| StepError::Execution(format!("write temp STL: {e}")))?;
+                    obj.insert("target_path".to_string(), json!(target_name));
+                }
+            }
+
+            let cfg_dir = tmp.0.join("_cfg");
+            let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+                initial_project: None,
+                config_dir: Some(cfg_dir),
+                allow_write: false,
+            })
+            .map_err(|e| StepError::Execution(format!("init MCP backplot backend: {e}")))?;
+            backend.state_mut().context.project_dir = Some(tmp.0.clone());
+            let mut server = McpServer::new(backend);
+            let req = JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: Some(JsonRpcId::Number(1)),
+                method: "tools/call".to_string(),
+                params: Some(json!({
+                    "name": "verify_gcode",
+                    "arguments": args,
+                })),
+            };
+            let resp = match server.handle_request(req) {
+                McpDispatchOutcome::Response(r) => r,
+                McpDispatchOutcome::NotificationAccepted => {
+                    return Err(StepError::Execution(
+                        "MCP verify_gcode returned no JSON-RPC response".to_string(),
+                    ));
+                }
+            };
+            if let Some(err) = resp.error {
+                return Err(StepError::Execution(format!(
+                    "MCP verify_gcode JSON-RPC error: {} ({})",
+                    err.message, err.code
+                )));
+            }
+            let result = resp.result.ok_or_else(|| {
+                StepError::Execution("MCP verify_gcode missing 'result'".to_string())
+            })?;
+            let is_err = result
+                .get("isError")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let text = result["content"]
+                .as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|c| c.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if is_err {
+                return Err(StepError::Execution(format!(
+                    "MCP verify_gcode tool error: {text}"
+                )));
+            }
+            let payload: Value = serde_json::from_str(text).map_err(|e| {
+                StepError::Execution(format!("MCP verify_gcode returned non-JSON: {e}\n{text}"))
+            })?;
+            let exit_code = if payload["passed"].as_bool().unwrap_or(false) {
+                0
+            } else {
+                1
+            };
+            parse_cli_json_observation(&prog.label, &payload, exit_code)
         }
     }
 }

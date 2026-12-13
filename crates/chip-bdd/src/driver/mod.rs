@@ -1,15 +1,18 @@
-//! Multi-Driver BDD Architecture (`InProcessDriver`, `CliDriver`, `GuiDriver`).
+//! Multi-Driver BDD Architecture (`InProcessDriver`, `CliDriver`, `GuiDriver`, `McpDriver`).
 //!
 //! Decouples Gherkin behavioral scenarios (`behavior/**/*.feature`) from the user-interface
 //! boundary exercising ChipCutter so the exact same `.feature` files run identically across:
-//! - [`DriverKind::InProcess`]: direct Rust domain crate APIs (all 161 scenarios).
+//! - [`DriverKind::InProcess`]: direct Rust domain crate APIs.
 //! - [`DriverKind::Cli`]: real `chipcutter` CLI parser (`clap`), command dispatcher, exit codes,
 //!   stdout/stderr/JSON output, and on-disk project/G-code/STL/bundle artifacts.
 //! - [`DriverKind::Gui`]: headless `egui` / `wgpu` GUI interaction layer (`@gui` scenarios).
+//! - [`DriverKind::Mcp`]: real `chip-mcp` JSON-RPC 2.0 `McpServer<HeadlessMcpBackend>` tool,
+//!   resource, and prompt dispatch over isolated on-disk workspaces.
 
 pub mod cli;
 pub mod gui;
 pub mod in_process;
+pub mod mcp;
 pub(crate) mod mcp_shared;
 
 use std::{
@@ -52,6 +55,7 @@ use crate::registry::StepError;
 pub use cli::CliDriver;
 pub use gui::GuiDriver;
 pub use in_process::InProcessDriver;
+pub use mcp::McpDriver;
 
 /// Supported user-interface drivers for executing `behavior/**/*.feature` scenarios.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,11 +66,13 @@ pub enum DriverKind {
     Cli,
     /// Headless `egui` / `wgpu` GUI driver exercising interactive UI controls and viewport workflows.
     Gui,
+    /// Real `chip-mcp` JSON-RPC 2.0 server (`McpServer<HeadlessMcpBackend>`) over scoped workspaces.
+    Mcp,
 }
 
 impl DriverKind {
     /// Ordered list of all available drivers (used by `--driver all` parity reports).
-    pub const ALL: [Self; 3] = [Self::InProcess, Self::Cli, Self::Gui];
+    pub const ALL: [Self; 4] = [Self::InProcess, Self::Cli, Self::Gui, Self::Mcp];
 
     /// Canonical lowercase CLI/env identifier.
     #[must_use]
@@ -75,6 +81,7 @@ impl DriverKind {
             Self::InProcess => "in-process",
             Self::Cli => "cli",
             Self::Gui => "gui",
+            Self::Mcp => "mcp",
         }
     }
 
@@ -85,6 +92,7 @@ impl DriverKind {
             Self::InProcess => Box::new(InProcessDriver::new()),
             Self::Cli => Box::new(CliDriver::new()),
             Self::Gui => Box::new(GuiDriver::new()),
+            Self::Mcp => Box::new(McpDriver::new()),
         }
     }
 }
@@ -103,8 +111,9 @@ impl FromStr for DriverKind {
             "in-process" | "in_process" | "inprocess" => Ok(Self::InProcess),
             "cli" => Ok(Self::Cli),
             "gui" => Ok(Self::Gui),
+            "mcp" => Ok(Self::Mcp),
             other => Err(format!(
-                "invalid BDD driver `{other}` (expected `in-process`, `cli`, or `gui`)"
+                "invalid BDD driver `{other}` (expected `in-process`, `cli`, `gui`, or `mcp`)"
             )),
         }
     }

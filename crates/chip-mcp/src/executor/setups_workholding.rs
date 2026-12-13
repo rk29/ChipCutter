@@ -5,13 +5,14 @@ use chip_cad::BodyId;
 use chip_cam::{
     Block123Layout, Block123Orientation, Block123Standard, FixedBoxXyAlign, FixedBoxZAlign,
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixtureZRef,
-    GridCoord, InceptionJawMode, ParallelsPreset, ParallelsSpec, ResolvedStockGeometry,
-    RotaryAxisKind, RotaryDriveMode, RotaryFixturePreset, SetupBlock123Spec, SetupModelTransform,
-    SetupPartPlacement, SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis,
-    VBlockSeatMode, VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode,
-    WcsOriginMode, resolve_setup_fixtures,
+    GridCoord, InceptionJawMode, ParallelsPreset, ParallelsSpec, PinWcsZDatum,
+    ResolvedStockGeometry, RotaryAxisKind, RotaryChuckKind, RotaryDriveMode, RotaryFixturePreset,
+    RotaryJawOrientation, SetupBlock123Spec, SetupModelTransform, SetupPartPlacement,
+    SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis, VBlockSeatMode,
+    VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode, WcsOriginMode,
+    resolve_setup_fixtures, validate_fixture_plate_slots,
 };
-use chip_math::ParamLength;
+use chip_math::{DVec3, ParamLength};
 use chip_project::{
     FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectDocument,
     QuickFixturePreset, SoftJawBoltPattern, SoftJawConfig, UndoHistory,
@@ -64,22 +65,81 @@ pub(crate) fn tool_setup_inspect(
     let composed_doc = assets
         .composed_setup_cad(project, idx)
         .unwrap_or_else(|_| assets.primary_cad().clone());
-    let resolved_json = setup
+    let resolved_opt = setup
         .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
-        .ok()
-        .map(|r| {
-            let sa = r.stock.aabb_wcs();
-            let ma = r.model_aabb_wcs;
+        .ok();
+    let wcs_frame_json = resolved_opt.as_ref().map(|r| {
+        let f = r.frame;
+        json!({
+            "origin_mm": [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
+            "origin_world_mm": [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
+            "x_axis": [f.x_axis.x, f.x_axis.y, f.x_axis.z],
+            "y_axis": [f.y_axis.x, f.y_axis.y, f.y_axis.z],
+            "z_axis": [f.z_axis.x, f.z_axis.y, f.z_axis.z],
+        })
+    });
+    let rotary_envelope_json = resolved_opt.as_ref().and_then(|r| {
+        r.rotary.map(|rot| {
             json!({
-                "stock_aabb_min_wcs": [sa.min.x, sa.min.y, sa.min.z],
-                "stock_aabb_max_wcs": [sa.max.x, sa.max.y, sa.max.z],
-                "stock_size_mm": [sa.size().x, sa.size().y, sa.size().z],
-                "model_aabb_min_wcs": [ma.min.x, ma.min.y, ma.min.z],
-                "model_aabb_max_wcs": [ma.max.x, ma.max.y, ma.max.z],
-                "clearance_z_wcs": r.clearance_z_wcs,
-                "retract_z_wcs": r.retract_z_wcs,
+                "mode": rot.mode,
+                "axis": rot.axis,
+                "direction": rot.direction,
+                "axis_letter": rot.axis_letter,
+                "center_wcs": [rot.center_wcs.x, rot.center_wcs.y, rot.center_wcs.z],
+                "stock_u_min_mm": rot.stock_u_min,
+                "stock_u_max_mm": rot.stock_u_max,
+                "stock_outer_radius_mm": rot.stock_outer_radius_mm,
+                "clearance_radius_mm": rot.clearance_radius_mm,
+                "chuck_end_positive": rot.chuck_end_positive,
+                "chuck_u_min_mm": rot.chuck_u_min,
+                "chuck_u_max_mm": rot.chuck_u_max,
+                "chuck_radius_mm": rot.chuck_radius_mm,
+                "tailstock_tip_u_mm": rot.tailstock_tip_u_mm,
+                "unwind_mode": rot.unwind_mode,
             })
-        });
+        })
+    });
+    let stock_cylinder_json = resolved_opt.as_ref().and_then(|r| match r.stock {
+        ResolvedStockGeometry::Cylinder {
+            axis,
+            center_wcs,
+            axis_dir_wcs,
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            ..
+        } => Some(json!({
+            "axis": axis,
+            "center_wcs": [center_wcs.x, center_wcs.y, center_wcs.z],
+            "axis_dir_wcs": [axis_dir_wcs.x, axis_dir_wcs.y, axis_dir_wcs.z],
+            "radius_mm": radius_mm,
+            "length_mm": (max_axial_mm - min_axial_mm).abs(),
+            "min_axial_mm": min_axial_mm,
+            "max_axial_mm": max_axial_mm,
+        })),
+        ResolvedStockGeometry::Box { .. } => None,
+    });
+    let probed_pin_datum_json = resolved_opt
+        .as_ref()
+        .and_then(|r| r.probed_pin_datum.as_ref())
+        .map(|d| json!(d));
+    let resolved_json = resolved_opt.as_ref().map(|r| {
+        let sa = r.stock.aabb_wcs();
+        let ma = r.model_aabb_wcs;
+        json!({
+            "wcs_frame": wcs_frame_json,
+            "stock_aabb_min_wcs": [sa.min.x, sa.min.y, sa.min.z],
+            "stock_aabb_max_wcs": [sa.max.x, sa.max.y, sa.max.z],
+            "stock_size_mm": [sa.size().x, sa.size().y, sa.size().z],
+            "stock_cylinder": stock_cylinder_json,
+            "model_aabb_min_wcs": [ma.min.x, ma.min.y, ma.min.z],
+            "model_aabb_max_wcs": [ma.max.x, ma.max.y, ma.max.z],
+            "clearance_z_wcs": r.clearance_z_wcs,
+            "retract_z_wcs": r.retract_z_wcs,
+            "rotary_envelope": rotary_envelope_json,
+            "probed_pin_datum": probed_pin_datum_json,
+        })
+    });
 
     let effective_parts = project.effective_setup_part_placements(idx, &assets.part_cads);
     let parts_json: Vec<Value> = effective_parts
@@ -121,7 +181,12 @@ pub(crate) fn tool_setup_inspect(
         "stock": setup.stock,
         "stock_transform": setup.stock_transform,
         "wcs": setup.wcs,
+        "wcs_frame": wcs_frame_json,
         "rotary": setup.rotary,
+        "rotary_envelope": rotary_envelope_json,
+        "stock_cylinder": stock_cylinder_json,
+        "probed_pin_datum": probed_pin_datum_json,
+        "emit_probe_datum_macro": setup.emit_probe_datum_macro,
         "heights": setup.heights,
         "carryover_from_setup_id": setup.carryover_from_setup_id,
         "fixture_count": setup.fixtures.len(),
@@ -235,75 +300,80 @@ pub(crate) fn tool_setup_set_stock(
     args: &Value,
 ) -> Result<Value, String> {
     let idx = find_setup_index(project, arg_str(args, "setup"))?;
-    let mode = req_str(args, "mode")?;
-    let stock = match mode {
-        "relative_box" => {
-            let sx = arg_f64(args, "side_x").unwrap_or(2.0).max(0.0);
-            let sy = arg_f64(args, "side_y").unwrap_or(sx).max(0.0);
-            let top_z = arg_f64(args, "top_z").unwrap_or(1.0).max(0.0);
-            let bot_z = arg_f64(args, "bottom_z").unwrap_or(0.0).max(0.0);
-            let sheet_z = arg_f64(args, "sheet_thickness_z").unwrap_or(12.0).max(0.5);
-            let round = arg_f64(args, "round_increment_mm").filter(|&v| v > 0.0);
-            StockConfig::RelativeBox {
-                side_pos_x: ParamLength::from_mm(sx),
-                side_neg_x: ParamLength::from_mm(sx),
-                side_pos_y: ParamLength::from_mm(sy),
-                side_neg_y: ParamLength::from_mm(sy),
-                symmetric_xy: (sx - sy).abs() < 1e-9,
-                top_offset_z: ParamLength::from_mm(top_z),
-                bottom_offset_z: ParamLength::from_mm(bot_z),
-                sheet_thickness_z: ParamLength::from_mm(sheet_z),
-                round_increment_mm: round,
+    if let Some(mode) = arg_str(args, "mode") {
+        let stock = match mode {
+            "relative_box" | "relative-box" => {
+                let sx = arg_f64(args, "side_x").unwrap_or(2.0).max(0.0);
+                let sy = arg_f64(args, "side_y").unwrap_or(sx).max(0.0);
+                let top_z = arg_f64(args, "top_z").unwrap_or(1.0).max(0.0);
+                let bot_z = arg_f64(args, "bottom_z").unwrap_or(0.0).max(0.0);
+                let sheet_z = arg_f64(args, "sheet_thickness_z").unwrap_or(12.0).max(0.5);
+                let round = arg_f64(args, "round_increment_mm").filter(|&v| v > 0.0);
+                StockConfig::RelativeBox {
+                    side_pos_x: ParamLength::from_mm(sx),
+                    side_neg_x: ParamLength::from_mm(sx),
+                    side_pos_y: ParamLength::from_mm(sy),
+                    side_neg_y: ParamLength::from_mm(sy),
+                    symmetric_xy: (sx - sy).abs() < 1e-9,
+                    top_offset_z: ParamLength::from_mm(top_z),
+                    bottom_offset_z: ParamLength::from_mm(bot_z),
+                    sheet_thickness_z: ParamLength::from_mm(sheet_z),
+                    round_increment_mm: round,
+                }
             }
-        }
-        "fixed_box" => {
-            let wx = arg_f64(args, "width_x")
-                .filter(|&v| v > 0.0)
-                .ok_or_else(|| "fixed_box requires positive 'width_x'".to_string())?;
-            let dy = arg_f64(args, "depth_y")
-                .filter(|&v| v > 0.0)
-                .ok_or_else(|| "fixed_box requires positive 'depth_y'".to_string())?;
-            let hz = arg_f64(args, "height_z")
-                .filter(|&v| v > 0.0)
-                .ok_or_else(|| "fixed_box requires positive 'height_z'".to_string())?;
-            StockConfig::FixedBox {
-                width_x: ParamLength::from_mm(wx),
-                depth_y: ParamLength::from_mm(dy),
-                height_z: ParamLength::from_mm(hz),
-                xy_align: FixedBoxXyAlign::CenterXy,
-                z_align: FixedBoxZAlign::CenterZ,
+            "fixed_box" | "fixed-box" => {
+                let wx = arg_f64(args, "width_x")
+                    .filter(|&v| v > 0.0)
+                    .ok_or_else(|| "fixed_box requires positive 'width_x'".to_string())?;
+                let dy = arg_f64(args, "depth_y")
+                    .filter(|&v| v > 0.0)
+                    .ok_or_else(|| "fixed_box requires positive 'depth_y'".to_string())?;
+                let hz = arg_f64(args, "height_z")
+                    .filter(|&v| v > 0.0)
+                    .ok_or_else(|| "fixed_box requires positive 'height_z'".to_string())?;
+                StockConfig::FixedBox {
+                    width_x: ParamLength::from_mm(wx),
+                    depth_y: ParamLength::from_mm(dy),
+                    height_z: ParamLength::from_mm(hz),
+                    xy_align: FixedBoxXyAlign::CenterXy,
+                    z_align: FixedBoxZAlign::CenterZ,
+                }
             }
-        }
-        "cylinder" => {
-            let diam = arg_f64(args, "diameter_mm")
-                .filter(|&v| v > 0.0)
-                .ok_or_else(|| "cylinder requires positive 'diameter_mm'".to_string())?;
-            let len = arg_f64(args, "length_mm")
-                .filter(|&v| v > 0.0)
-                .ok_or_else(|| "cylinder requires positive 'length_mm'".to_string())?;
-            let axis = match arg_str(args, "axis").unwrap_or("x") {
-                "y" | "Y" => StockAxis::Y,
-                "z" | "Z" => StockAxis::Z,
-                _ => StockAxis::X,
-            };
-            StockConfig::FixedCylinder {
-                axis,
-                diameter: ParamLength::from_mm(diam),
-                length: ParamLength::from_mm(len),
-                axial_top_offset: ParamLength::from_mm(0.0),
+            "cylinder" | "fixed_cylinder" | "fixed-cylinder" => {
+                let diam = arg_f64(args, "diameter_mm")
+                    .filter(|&v| v > 0.0)
+                    .ok_or_else(|| "cylinder requires positive 'diameter_mm'".to_string())?;
+                let len = arg_f64(args, "length_mm")
+                    .filter(|&v| v > 0.0)
+                    .ok_or_else(|| "cylinder requires positive 'length_mm'".to_string())?;
+                let axis = match arg_str(args, "axis").unwrap_or("x") {
+                    "y" | "Y" => StockAxis::Y,
+                    "z" | "Z" => StockAxis::Z,
+                    _ => StockAxis::X,
+                };
+                StockConfig::FixedCylinder {
+                    axis,
+                    diameter: ParamLength::from_mm(diam),
+                    length: ParamLength::from_mm(len),
+                    axial_top_offset: ParamLength::from_mm(0.0),
+                }
             }
-        }
-        other => {
-            return Err(format!(
-                "invalid stock mode '{other}'; expected relative_box, fixed_box, or cylinder"
-            ));
-        }
-    };
+            other => {
+                return Err(format!(
+                    "invalid stock mode '{other}'; expected relative_box, fixed_box, or cylinder"
+                ));
+            }
+        };
+        project.setups[idx].stock = stock;
+    }
 
-    project.setups[idx].stock = stock;
-    if let Some(rot) = arg_vec3(args, "stock_rot_xyz_deg")? {
-        let xf =
-            StockTransform::with_euler_deg(rot, project.setups[idx].stock_transform.translate_mm);
+    let rot_opt = arg_vec3(args, "stock_rot_xyz_deg")?;
+    let tr_opt = arg_vec3(args, "stock_translate_mm")?;
+    if rot_opt.is_some() || tr_opt.is_some() {
+        let cur = project.setups[idx].stock_transform;
+        let rot = rot_opt.unwrap_or(cur.rotate_deg);
+        let tr = tr_opt.unwrap_or(cur.translate_mm);
+        let xf = StockTransform::with_euler_deg(rot, tr);
         xf.validate().map_err(|e| e.to_string())?;
         project.setups[idx].stock_transform = xf;
     }
@@ -317,8 +387,23 @@ pub(crate) fn tool_setup_set_stock(
     }))
 }
 
+fn parse_pin_z_datum(raw: &str) -> Result<PinWcsZDatum, String> {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "stock_top" | "stocktop" | "top_of_part" | "part_top" => Ok(PinWcsZDatum::StockTop),
+        "plate_top" | "platetop" | "top_of_plate" => Ok(PinWcsZDatum::PlateTop),
+        "pin_top" | "pintop" | "top_of_pin" => Ok(PinWcsZDatum::PinTop),
+        "stock_bottom" | "stockbottom" | "bottom_of_part" | "part_bottom" => {
+            Ok(PinWcsZDatum::StockBottom)
+        }
+        other => Err(format!(
+            "invalid z_datum '{other}'; expected 'stock_top', 'plate_top', 'pin_top', 'stock_bottom', 'top_of_plate', 'top_of_part', 'bottom_of_part', or 'top_of_pin'"
+        )),
+    }
+}
+
 pub(crate) fn tool_setup_set_wcs(
     project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
     let idx = find_setup_index(project, arg_str(args, "setup"))?;
@@ -329,24 +414,68 @@ pub(crate) fn tool_setup_set_wcs(
     }
 
     if let Some(mode) = arg_str(args, "origin_mode") {
-        let anchor = match arg_str(args, "anchor") {
-            Some(a) => parse_box_anchor(a)?,
-            None => chip_cam::BoxAnchor27::TOP_CENTER,
-        };
-        setup.wcs.origin = match mode {
-            "stock_box_point" => WcsOriginMode::StockBoxPoint { anchor },
+        match mode.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "stock_box_point" => {
+                let anchor = match arg_str(args, "anchor") {
+                    Some(a) => parse_box_anchor(a)?,
+                    None => chip_cam::BoxAnchor27::TOP_CENTER,
+                };
+                setup.wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
+            }
             "model_box_point" | "model_origin" | "fixed_point" => {
-                WcsOriginMode::ModelBoxPoint { anchor }
+                let anchor = match arg_str(args, "anchor") {
+                    Some(a) => parse_box_anchor(a)?,
+                    None => chip_cam::BoxAnchor27::TOP_CENTER,
+                };
+                setup.wcs.origin = WcsOriginMode::ModelBoxPoint { anchor };
+            }
+            "fixture_pin" => {
+                let fixture_id = arg_str(args, "fixture_id")
+                    .or_else(|| arg_str(args, "fixture"))
+                    .ok_or_else(|| "origin_mode='fixture_pin' requires 'fixture_id'".to_string())?
+                    .to_string();
+                let pin_id = arg_str(args, "pin_id")
+                    .or_else(|| arg_str(args, "pin"))
+                    .ok_or_else(|| "origin_mode='fixture_pin' requires 'pin_id'".to_string())?
+                    .to_string();
+                let z_datum = match arg_str(args, "z_datum") {
+                    Some(z) => parse_pin_z_datum(z)?,
+                    None => PinWcsZDatum::StockTop,
+                };
+                let has_pin = setup.fixtures.iter().any(|f| {
+                    f.id.eq_ignore_ascii_case(&fixture_id)
+                        && match &f.kind {
+                            FixtureKind::FixturePlate { pins, .. } => {
+                                pins.iter().any(|p| p.id.eq_ignore_ascii_case(&pin_id))
+                            }
+                            _ => false,
+                        }
+                });
+                if !has_pin {
+                    return Err(format!(
+                        "fixture plate '{fixture_id}' with pin '{pin_id}' not found in setup '{}'",
+                        setup.id
+                    ));
+                }
+                setup.wcs.origin = WcsOriginMode::FixtureDatumPin {
+                    fixture_id,
+                    pin_id,
+                    z_datum,
+                };
             }
             other => {
                 return Err(format!(
-                    "invalid origin_mode '{other}'; expected stock_box_point, model_box_point, model_origin, or fixed_point"
+                    "invalid origin_mode '{other}'; expected stock_box_point, model_box_point, model_origin, fixed_point, or fixture_pin"
                 ));
             }
-        };
+        }
     } else if let Some(a) = arg_str(args, "anchor") {
         let anchor = parse_box_anchor(a)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
+    }
+
+    if let Some(emit_macro) = arg_bool(args, "emit_probe_datum_macro") {
+        setup.emit_probe_datum_macro = emit_macro;
     }
 
     if let Some(off) = arg_vec3(args, "offset_mm")? {
@@ -390,24 +519,59 @@ pub(crate) fn tool_setup_set_wcs(
         op.mark_dirty();
     }
 
+    let composed_doc = assets
+        .composed_setup_cad(project, idx)
+        .unwrap_or_else(|_| assets.primary_cad().clone());
+    let probed_pin_datum = project.setups[idx]
+        .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
+        .ok()
+        .and_then(|r| r.probed_pin_datum);
+    let setup = &project.setups[idx];
+
     Ok(json!({
         "setup_id": setup.id,
         "wcs_slot": setup.wcs_slot.label(),
         "wcs": setup.wcs,
+        "emit_probe_datum_macro": setup.emit_probe_datum_macro,
+        "probed_pin_datum": probed_pin_datum,
         "heights": setup.heights,
     }))
 }
 
 pub(crate) fn tool_setup_set_model_pose(
     project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
     args: &Value,
 ) -> Result<Value, String> {
     let idx = find_setup_index(project, arg_str(args, "setup"))?;
+    let rot_axis = arg_vec3(args, "rot_axis")?;
+    let rot_angle = arg_f64(args, "rot_angle_deg");
+    if rot_axis.is_some() != rot_angle.is_some() {
+        return Err("'rot_axis' and 'rot_angle_deg' must be specified together".to_string());
+    }
+
     let mut pose = if arg_bool(args, "reset").unwrap_or(false) {
         SetupModelTransform::IDENTITY
     } else {
         project.setups[idx].model_transform
     };
+
+    if let (Some(ax), Some(angle_deg)) = (rot_axis, rot_angle) {
+        let composed_doc = assets
+            .composed_setup_cad(project, idx)
+            .unwrap_or_else(|_| assets.primary_cad().clone());
+        let target_bodies = project.setups[idx].target_bodies.clone();
+        let cur_aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose
+            .rotated_axis_angle_deg(DVec3::new(ax[0], ax[1], ax[2]), angle_deg, pivot)
+            .map_err(|e| e.to_string())?;
+    }
+
     if let Some(rot) = arg_vec3(args, "rot_xyz_deg")? {
         pose.rotate_deg = rot;
     }
@@ -1156,65 +1320,207 @@ pub(crate) fn tool_workholding_add(
             fi
         }
         "plate" => {
-            let preset = match arg_str(args, "plate_preset").unwrap_or("smw_metric") {
-                "smw_imperial" => FixturePlatePreset::SmwImperialHalfInch,
-                "smw_micro" => FixturePlatePreset::SmwMicro10mm,
-                _ => FixturePlatePreset::SmwMetric20mm,
-            };
+            let preset = parse_plate_preset(arg_str(args, "plate_preset").unwrap_or("smw_metric"))?;
             add_fixture_plate_in_setup(project, setup_idx, preset)
                 .ok_or_else(|| "failed to add fixture plate".to_string())?
         }
         "pin" => {
-            let plate_idx = project.setups[setup_idx]
-                .fixtures
-                .iter()
-                .position(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }))
-                .ok_or_else(|| {
-                    "no modular fixture plate found in setup; add kind='plate' first".to_string()
-                })?;
-            let gx = arg_f64(args, "x_mm").unwrap_or(0.0) as i32;
-            let gy = arg_f64(args, "y_mm").unwrap_or(0.0) as i32;
+            let plate_idx = find_fixture_plate_index(project, setup_idx, args)?;
+            let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
+            let default_dia = match &project.setups[setup_idx].fixtures[plate_idx].kind {
+                FixtureKind::FixturePlate { dowel_hole_dia, .. } => dowel_hole_dia.value_mm,
+                _ => 6.0,
+            };
+            let diameter = arg_f64(args, "diameter_mm").unwrap_or(default_dia);
+            let protrusion = arg_f64(args, "protrusion_mm").unwrap_or(6.0);
+            let is_ref = arg_bool(args, "is_reference_datum")
+                .or_else(|| arg_bool(args, "reference_datum"))
+                .unwrap_or(false);
+            let snap = arg_bool(args, "snap_to_nearest_valid")
+                .or_else(|| arg_bool(args, "snap"))
+                .unwrap_or(!has_explicit_grid);
             let pin = FixturePlatePin::new(
                 "",
                 arg_str(args, "name").unwrap_or("Dowel Pin"),
                 GridCoord { col: gx, row: gy },
-                6.0,
-                16.0,
-                false,
+                diameter,
+                protrusion,
+                is_ref,
             );
-            add_plate_dowel_pin(project, setup_idx, plate_idx, pin, true)
-                .ok_or_else(|| "failed to add dowel pin to fixture plate".to_string())?;
+            let pin_idx =
+                add_plate_dowel_pin(project, setup_idx, plate_idx, pin, snap).ok_or_else(|| {
+                    format!(
+                        "failed to add dowel pin at grid ({gx},{gy}) on fixture plate (incompatible or occupied hole slot)"
+                    )
+                })?;
+            if let FixtureKind::FixturePlate {
+                hole_pattern,
+                grid_pitch,
+                plate_width_x,
+                plate_depth_y,
+                threaded_hole_dia,
+                dowel_hole_dia,
+                pins,
+                clamps,
+                ..
+            } = &mut project.setups[setup_idx].fixtures[plate_idx].kind
+            {
+                let slot_issues = validate_fixture_plate_slots(
+                    grid_pitch.value_mm,
+                    *hole_pattern,
+                    plate_width_x.value_mm,
+                    plate_depth_y.value_mm,
+                    threaded_hole_dia.value_mm,
+                    dowel_hole_dia.value_mm,
+                    pins,
+                    clamps,
+                );
+                if let Some(err_issue) = slot_issues.iter().find(|i| i.is_error()) {
+                    let msg = err_issue.message.clone();
+                    if pin_idx < pins.len() {
+                        pins.remove(pin_idx);
+                    }
+                    return Err(format!("invalid plate pin placement: {msg}"));
+                }
+            }
             plate_idx
         }
         "plate_clamp" => {
-            let plate_idx = project.setups[setup_idx]
-                .fixtures
-                .iter()
-                .position(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }))
-                .ok_or_else(|| {
-                    "no modular fixture plate found in setup; add kind='plate' first".to_string()
-                })?;
-            let gx = arg_f64(args, "x_mm").unwrap_or(0.0) as i32;
-            let gy = arg_f64(args, "y_mm").unwrap_or(0.0) as i32;
-            let clamp = FixturePlateClamp::default_at(
+            let plate_idx = find_fixture_plate_index(project, setup_idx, args)?;
+            let (gx, gy, has_explicit_grid) = parse_plate_grid_arg(args)?;
+            let yaw_deg = arg_f64(args, "yaw_deg").unwrap_or(0.0);
+            let snap = arg_bool(args, "snap_to_nearest_valid")
+                .or_else(|| arg_bool(args, "snap"))
+                .unwrap_or(!has_explicit_grid);
+            let mut clamp = FixturePlateClamp::default_at(
                 "",
                 arg_str(args, "name").unwrap_or("Plate Clamp"),
                 GridCoord { col: gx, row: gy },
-                0.0,
-                6.0,
+                yaw_deg,
+                arg_f64(args, "strap_height_mm").unwrap_or(6.0),
             );
-            add_plate_clamp(project, setup_idx, plate_idx, clamp, true)
-                .ok_or_else(|| "failed to add clamp to fixture plate".to_string())?;
+            if let Some(strap) = arg_vec3(args, "strap_mm")? {
+                clamp.strap_length =
+                    ParamLength::from_mm(require_positive_mm("strap_mm[0]", strap[0])?);
+                clamp.strap_width =
+                    ParamLength::from_mm(require_positive_mm("strap_mm[1]", strap[1])?);
+                clamp.strap_height =
+                    ParamLength::from_mm(require_positive_mm("strap_mm[2]", strap[2])?);
+            }
+            if let Some(l) = arg_f64(args, "strap_length_mm") {
+                clamp.strap_length =
+                    ParamLength::from_mm(require_positive_mm("strap_length_mm", l)?);
+            }
+            if let Some(w) = arg_f64(args, "strap_width_mm") {
+                clamp.strap_width = ParamLength::from_mm(require_positive_mm("strap_width_mm", w)?);
+            }
+            if let Some(h) = arg_f64(args, "strap_height_mm") {
+                clamp.strap_height =
+                    ParamLength::from_mm(require_positive_mm("strap_height_mm", h)?);
+            }
+            if let Some(nose) = arg_f64(args, "nose_overhang_mm") {
+                clamp.nose_overhang =
+                    ParamLength::from_mm(require_non_negative_mm("nose_overhang_mm", nose)?);
+            }
+            if let Some(zr) = arg_str(args, "z_ref") {
+                clamp.z_reference = parse_fixture_z_ref(zr)?;
+            }
+            if let Some(zo) = arg_f64(args, "z_offset_mm") {
+                clamp.z_offset = ParamLength::from_mm(require_finite("z_offset_mm", zo)?);
+            }
+            let clamp_idx =
+                add_plate_clamp(project, setup_idx, plate_idx, clamp, snap).ok_or_else(|| {
+                    format!(
+                        "failed to add clamp at grid ({gx},{gy}) on fixture plate (incompatible or occupied hole slot)"
+                    )
+                })?;
+            if let FixtureKind::FixturePlate {
+                hole_pattern,
+                grid_pitch,
+                plate_width_x,
+                plate_depth_y,
+                threaded_hole_dia,
+                dowel_hole_dia,
+                pins,
+                clamps,
+                ..
+            } = &mut project.setups[setup_idx].fixtures[plate_idx].kind
+            {
+                let slot_issues = validate_fixture_plate_slots(
+                    grid_pitch.value_mm,
+                    *hole_pattern,
+                    plate_width_x.value_mm,
+                    plate_depth_y.value_mm,
+                    threaded_hole_dia.value_mm,
+                    dowel_hole_dia.value_mm,
+                    pins,
+                    clamps,
+                );
+                if let Some(err_issue) = slot_issues.iter().find(|i| i.is_error()) {
+                    let msg = err_issue.message.clone();
+                    if clamp_idx < clamps.len() {
+                        clamps.remove(clamp_idx);
+                    }
+                    return Err(format!("invalid plate clamp placement: {msg}"));
+                }
+            }
             plate_idx
         }
         "rotary" => {
-            let preset = match arg_str(args, "rotary_preset").unwrap_or("carvera_air") {
-                "makera_z1" => RotaryFixturePreset::MakeraZ14thAxis,
-                "generic" => RotaryFixturePreset::Custom,
+            let preset = match arg_str(args, "rotary_preset")
+                .unwrap_or("carvera_air")
+                .trim()
+                .to_ascii_lowercase()
+                .replace('-', "_")
+                .as_str()
+            {
+                "makera_z1" | "makera_z1_4th_axis" => RotaryFixturePreset::MakeraZ14thAxis,
+                "generic" | "custom" => RotaryFixturePreset::Custom,
                 _ => RotaryFixturePreset::CarveraAir4thAxis,
             };
-            add_rotary_module_fixture_in_setup(project, setup_idx, preset)
-                .ok_or_else(|| "failed to add rotary module fixture".to_string())?
+            let fi = add_rotary_module_fixture_in_setup(project, setup_idx, preset)
+                .ok_or_else(|| "failed to add rotary module fixture".to_string())?;
+            if let FixtureKind::RotaryModule(ref mut spec) =
+                project.setups[setup_idx].fixtures[fi].kind
+            {
+                if let Some(chuck_raw) =
+                    arg_str(args, "chuck_kind").or_else(|| arg_str(args, "chuck"))
+                {
+                    spec.chuck_kind = match chuck_raw
+                        .trim()
+                        .to_ascii_lowercase()
+                        .replace('-', "_")
+                        .as_str()
+                    {
+                        "3_jaw" | "three_jaw" | "3jaw" => RotaryChuckKind::ThreeJaw,
+                        "4_jaw" | "four_jaw" | "4jaw" => RotaryChuckKind::FourJaw,
+                        other => {
+                            return Err(format!(
+                                "invalid chuck_kind '{other}'; expected 'three_jaw' or 'four_jaw'"
+                            ));
+                        }
+                    };
+                }
+                if let Some(jaw_raw) =
+                    arg_str(args, "jaw_orientation").or_else(|| arg_str(args, "jaws"))
+                {
+                    spec.jaw_orientation = match jaw_raw.trim().to_ascii_lowercase().as_str() {
+                        "forward" => RotaryJawOrientation::Forward,
+                        "reverse" => RotaryJawOrientation::Reverse,
+                        other => {
+                            return Err(format!(
+                                "invalid jaw_orientation '{other}'; expected 'forward' or 'reverse'"
+                            ));
+                        }
+                    };
+                }
+                if let Some(tail) =
+                    arg_bool(args, "include_tailstock").or_else(|| arg_bool(args, "tailstock"))
+                {
+                    spec.include_tailstock = tail;
+                }
+            }
+            fi
         }
         "model" => {
             let model_id = req_str(args, "model_id")?;
@@ -1301,7 +1607,134 @@ pub(crate) fn tool_workholding_add(
     {
         obj.insert("telemetry".to_string(), telemetry);
     }
+    if let FixtureKind::FixturePlate {
+        preset,
+        hole_pattern,
+        grid_pitch,
+        plate_width_x,
+        plate_depth_y,
+        threaded_hole_dia,
+        dowel_hole_dia,
+        pins,
+        clamps,
+        ..
+    } = &f.kind
+        && let Some(obj) = resp.as_object_mut()
+    {
+        let slot_issues = validate_fixture_plate_slots(
+            grid_pitch.value_mm,
+            *hole_pattern,
+            plate_width_x.value_mm,
+            plate_depth_y.value_mm,
+            threaded_hole_dia.value_mm,
+            dowel_hole_dia.value_mm,
+            pins,
+            clamps,
+        );
+        obj.insert("plate_preset".to_string(), json!(preset));
+        obj.insert("grid_pitch_mm".to_string(), json!(grid_pitch.value_mm));
+        obj.insert("pin_count".to_string(), json!(pins.len()));
+        obj.insert("clamp_count".to_string(), json!(clamps.len()));
+        obj.insert("slot_issues".to_string(), json!(slot_issues));
+        if kind == "pin"
+            && let Some(last_pin) = pins.last()
+        {
+            obj.insert("pin_id".to_string(), json!(last_pin.id));
+            obj.insert(
+                "grid".to_string(),
+                json!([last_pin.grid.col, last_pin.grid.row]),
+            );
+        }
+        if kind == "plate_clamp"
+            && let Some(last_clamp) = clamps.last()
+        {
+            obj.insert("clamp_id".to_string(), json!(last_clamp.id));
+            obj.insert(
+                "bolt_grid".to_string(),
+                json!([last_clamp.bolt_grid.col, last_clamp.bolt_grid.row]),
+            );
+        }
+    }
     Ok(resp)
+}
+
+fn parse_plate_preset(raw: &str) -> Result<FixturePlatePreset, String> {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "smw_metric" | "smw_20mm" | "smw_metric_20mm" | "20mm" | "metric_20mm" => {
+            Ok(FixturePlatePreset::SmwMetric20mm)
+        }
+        "smw_carvera_air" | "smw_carvera_air_20mm" | "carvera_air" | "carvera_air_20mm" => {
+            Ok(FixturePlatePreset::SmwCarveraAir20mm)
+        }
+        "smw_imperial" | "smw_half_inch" | "smw_imperial_half_inch" | "half_inch" => {
+            Ok(FixturePlatePreset::SmwImperialHalfInch)
+        }
+        "smw_imperial_1in" | "smw_1in" | "smw_one_inch" | "smw_imperial_one_inch" | "1in" => {
+            Ok(FixturePlatePreset::SmwImperialOneInch)
+        }
+        "smw_micro" | "smw_10mm" | "smw_micro_10mm" | "10mm" => {
+            Ok(FixturePlatePreset::SmwMicro10mm)
+        }
+        "custom" => Ok(FixturePlatePreset::Custom),
+        other => Err(format!(
+            "invalid plate_preset '{other}'; expected smw_metric, smw_carvera_air, smw_imperial, smw_imperial_1in, smw_micro, or custom"
+        )),
+    }
+}
+
+fn find_fixture_plate_index(
+    project: &ProjectDocument,
+    setup_idx: usize,
+    args: &Value,
+) -> Result<usize, String> {
+    if let Some(fid) = arg_str(args, "fixture_id").or_else(|| arg_str(args, "fixture")) {
+        project.setups[setup_idx]
+            .fixtures
+            .iter()
+            .position(|f| {
+                matches!(f.kind, FixtureKind::FixturePlate { .. })
+                    && (f.id.eq_ignore_ascii_case(fid) || f.name.eq_ignore_ascii_case(fid))
+            })
+            .ok_or_else(|| format!("fixture plate '{fid}' not found in setup"))
+    } else {
+        project.setups[setup_idx]
+            .fixtures
+            .iter()
+            .position(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }))
+            .ok_or_else(|| {
+                "no modular fixture plate found in setup; add kind='plate' first".to_string()
+            })
+    }
+}
+
+fn parse_plate_grid_arg(args: &Value) -> Result<(i32, i32, bool), String> {
+    if let Some(arr) = args.get("grid").and_then(Value::as_array) {
+        if arr.len() != 2 {
+            return Err("'grid' must be a 2-element integer array [col, row]".to_string());
+        }
+        let col = arr[0]
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(|| "'grid[0]' must be an integer".to_string())?;
+        let row = arr[1]
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .ok_or_else(|| "'grid[1]' must be an integer".to_string())?;
+        return Ok((col, row, true));
+    }
+    if let (Some(c), Some(r)) = (
+        args.get("col")
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok()),
+        args.get("row")
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok()),
+    ) {
+        return Ok((c, r, true));
+    }
+    let gx = arg_f64(args, "x_mm").unwrap_or(0.0) as i32;
+    let gy = arg_f64(args, "y_mm").unwrap_or(0.0) as i32;
+    Ok((gx, gy, false))
 }
 
 pub(crate) fn tool_workholding_remove(
@@ -1329,6 +1762,7 @@ pub(crate) fn tool_workholding_remove(
 pub(crate) fn tool_workholding_wizard(
     project: &mut ProjectDocument,
     assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
     let wizard = req_str(args, "wizard")?;
@@ -1337,21 +1771,38 @@ pub(crate) fn tool_workholding_wizard(
         "y" | "Y" => FlipAxis::YAxis,
         _ => FlipAxis::XAxis,
     };
-    let pin_diam = arg_f64(args, "pin_diameter_mm").unwrap_or(6.0).max(1.0);
 
     let composed_doc = assets.composed_setup_cad(project, setup_idx)?;
     match wizard {
         "flip_jig" => {
-            let pin_count = match arg_u32(args, "pin_count").unwrap_or(2) {
-                4 => FlipJigPinCount::FourSymmetric,
-                _ => FlipJigPinCount::TwoOnAxis,
-            };
-            let cfg = FlipJigConfig {
+            let mut cfg = FlipJigConfig {
                 flip_axis,
-                pin_diameter_mm: pin_diam,
-                pin_count,
                 ..FlipJigConfig::default()
             };
+            if let Some(d) = arg_f64(args, "pin_diameter_mm") {
+                cfg.pin_diameter_mm = d.max(1.0);
+            }
+            if let Some(pc) = arg_u32(args, "pin_count") {
+                cfg.pin_count = match pc {
+                    4 => FlipJigPinCount::FourSymmetric,
+                    _ => FlipJigPinCount::TwoOnAxis,
+                };
+            }
+            if let Some(c) = arg_f64(args, "pin_fit_clearance_mm") {
+                cfg.pin_fit_clearance_mm = c;
+            }
+            if let Some(py) = arg_f64(args, "poka_yoke_offset_mm") {
+                cfg.poka_yoke_offset_mm = py;
+            }
+            if let Some(em) = arg_f64(args, "edge_margin_mm") {
+                cfg.edge_margin_mm = em;
+            }
+            if let Some(pd) = arg_f64(args, "pin_depth_mm") {
+                cfg.stock_pin_depth_mm = pd;
+            }
+            if let Some(sb) = arg_bool(args, "include_spoilboard_setup") {
+                cfg.include_spoilboard_setup = sb;
+            }
             let plan = build_two_sided_flip_jig(
                 &composed_doc,
                 &project.setups[setup_idx],
@@ -1360,20 +1811,92 @@ pub(crate) fn tool_workholding_wizard(
                 &cfg,
             )
             .map_err(|e| format!("flip_jig wizard failed: {e}"))?;
-            let pin_count = plan.pin_centers_setup1_wcs.len();
+            let pin_centers_s1: Vec<[f64; 2]> = plan
+                .pin_centers_setup1_wcs
+                .iter()
+                .map(|p| [p.x, p.y])
+                .collect();
+            let pin_centers_s2: Vec<[f64; 2]> = plan
+                .pin_centers_setup2_wcs
+                .iter()
+                .map(|p| [p.x, p.y])
+                .collect();
+            let flip_centerline_mm = plan.flip_centerline_mm;
+            let hole_diameter_mm = plan.hole_diameter_mm;
+            let max_symmetry_error_mm = plan.max_symmetry_error_mm;
+            let min_part_clearance_mm = plan.min_part_clearance_mm;
+            let pin_sketch_entity_count = plan.pin_sketch.entities.len();
+            let created_setup_id = plan.setup2_flip.id.clone();
             apply_flip_jig_plan(project, setup_idx, plan);
             Ok(json!({
                 "wizard": "flip_jig",
-                "pin_count": pin_count,
+                "flip_axis": match cfg.flip_axis { FlipAxis::XAxis => "x", FlipAxis::YAxis => "y" },
+                "flip_centerline_mm": flip_centerline_mm,
+                "hole_diameter_mm": hole_diameter_mm,
+                "pin_count": pin_centers_s1.len(),
+                "pin_centers_setup1_wcs": pin_centers_s1,
+                "pin_centers_setup2_wcs": pin_centers_s2,
+                "max_symmetry_error_mm": max_symmetry_error_mm,
+                "min_part_clearance_mm": min_part_clearance_mm,
+                "pin_sketch_entity_count": pin_sketch_entity_count,
+                "created_setup_id": created_setup_id,
                 "setup_count": project.setups.len(),
+                "warnings": Vec::<String>::new(),
             }))
         }
         "plate_flip_wizard" => {
-            let cfg = FixturePlateWorkflowConfig {
-                flip_axis,
-                pin_diameter_mm: pin_diam,
-                ..FixturePlateWorkflowConfig::default()
+            let preset = match arg_str(args, "plate_preset").or_else(|| arg_str(args, "preset")) {
+                Some(raw) => parse_plate_preset(raw)?,
+                None => FixturePlatePreset::SmwMetric20mm,
             };
+            let mut cfg = FixturePlateWorkflowConfig::for_preset(preset);
+            cfg.flip_axis = flip_axis;
+            if let Some(pc) = arg_u32(args, "pin_count") {
+                cfg.pin_count = match pc {
+                    4 => FlipJigPinCount::FourSymmetric,
+                    _ => FlipJigPinCount::TwoOnAxis,
+                };
+            }
+            if let Some(d) = arg_f64(args, "pin_diameter_mm") {
+                cfg.pin_diameter_mm = d.max(1.0);
+            }
+            if let Some(p) = arg_f64(args, "pin_protrusion_mm") {
+                cfg.pin_protrusion_mm = p;
+            }
+            if let Some(bd) = arg_f64(args, "pin_bore_depth_mm") {
+                cfg.pin_bore_depth_mm = bd;
+            }
+            if let Some(cc) = arg_u32(args, "clamp_count") {
+                cfg.clamp_count = u8::try_from(cc).unwrap_or(2);
+            }
+            if let Some(vp) = arg_bool(args, "include_vise_prep_setup")
+                .or_else(|| arg_bool(args, "include_vise_prep"))
+            {
+                cfg.include_vise_prep_setup = vp;
+            }
+            if let Some(anc) = arg_bool(args, "anchor_wcs_to_reference_pin")
+                .or_else(|| arg_bool(args, "probed_pin_wcs"))
+            {
+                cfg.anchor_wcs_to_reference_pin = anc;
+            }
+            if let Some(zd) = arg_str(args, "z_datum") {
+                cfg.z_datum = parse_pin_z_datum(zd)?;
+            }
+            if let Some(lf) = arg_bool(args, "include_localized_facing")
+                .or_else(|| arg_bool(args, "localized_facing"))
+            {
+                cfg.include_localized_facing = lf;
+            }
+            if let Some(pt) = arg_bool(args, "include_perimeter_tabs")
+                .or_else(|| arg_bool(args, "perimeter_tabs"))
+            {
+                cfg.include_perimeter_tabs = pt;
+            }
+            if let Some(em) = arg_bool(args, "emit_probe_datum_macro")
+                .or_else(|| arg_bool(args, "emit_probe_macro"))
+            {
+                cfg.emit_probe_datum_macro = em;
+            }
             let plan = build_fixture_plate_workflow(
                 &composed_doc,
                 &project.setups[setup_idx],
@@ -1383,16 +1906,89 @@ pub(crate) fn tool_workholding_wizard(
                 &cfg,
             )
             .map_err(|e| format!("plate_flip_wizard failed: {e}"))?;
+            let grid_pitch_mm = plan.grid_pitch_mm;
+            let pin_spacing_mm = plan.pin_spacing_mm;
+            let max_flip_alignment_error_mm = plan.max_flip_alignment_error_mm;
+            let pin_grid_coords: Vec<[i32; 2]> = plan
+                .pin_grid_coords
+                .iter()
+                .map(|g| [g.col, g.row])
+                .collect();
+            let setup2_pin_grid_coords: Vec<[i32; 2]> = plan
+                .setup2_pin_grid_coords
+                .iter()
+                .map(|g| [g.col, g.row])
+                .collect();
+            let clamp_grid_coords: Vec<[i32; 2]> = plan
+                .clamp_grid_coords
+                .iter()
+                .map(|g| [g.col, g.row])
+                .collect();
             let report = apply_fixture_plate_workflow_plan(project, setup_idx, plan)
                 .map_err(|e| format!("plate_flip_wizard apply failed: {e}"))?;
+            let created_setup_id = project.setups.get(report.setup2_idx).map(|s| s.id.clone());
             Ok(json!({
                 "wizard": "plate_flip_wizard",
-                "report": format!("{report:?}"),
+                "preset": cfg.plate_preset,
+                "grid_pitch_mm": grid_pitch_mm,
+                "pin_spacing_mm": pin_spacing_mm,
+                "max_flip_alignment_error_mm": max_flip_alignment_error_mm,
+                "pin_grid_coords": pin_grid_coords,
+                "setup2_pin_grid_coords": setup2_pin_grid_coords,
+                "clamp_grid_coords": clamp_grid_coords,
+                "vise_prep_setup_idx": report.vise_prep_setup_idx,
+                "setup1_idx": report.setup1_idx,
+                "setup2_idx": report.setup2_idx,
+                "probed_pin_wcs": cfg.anchor_wcs_to_reference_pin,
+                "emit_probe_macro": cfg.emit_probe_datum_macro,
+                "pin_sketch_id": report.pin_sketch_id,
+                "setup1_plate_fixture_id": report.setup1_plate_fixture_id,
+                "created_setup_id": created_setup_id,
+                "warnings": report.warnings,
                 "setup_count": project.setups.len(),
             }))
         }
         "soft_jaws" => {
             let mut cfg = SoftJawConfig::default();
+            if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
+                cfg.clamp_axis = match ax.trim().to_ascii_lowercase().as_str() {
+                    "x" => ViseClampAxis::X,
+                    "y" => ViseClampAxis::Y,
+                    other => {
+                        return Err(format!("invalid clamp_axis '{other}'; expected 'x' or 'y'"));
+                    }
+                };
+            }
+            if let Some(v) = arg_f64(args, "jaw_width_mm") {
+                cfg.jaw_width_mm = v;
+            }
+            if let Some(v) = arg_f64(args, "jaw_depth_mm") {
+                cfg.jaw_depth_mm = v;
+            }
+            if let Some(v) = arg_f64(args, "jaw_height_mm") {
+                cfg.jaw_height_mm = v;
+            }
+            if let Some(v) = arg_f64(args, "jaw_gap_mm") {
+                cfg.jaw_gap_mm = v;
+            }
+            if let Some(v) = arg_f64(args, "grip_depth_mm") {
+                cfg.grip_depth_mm = v;
+            }
+            if let Some(v) = arg_f64(args, "part_clearance_mm") {
+                cfg.part_clearance_mm = v;
+            }
+            if let Some(v) = arg_f64(args, "corner_relief_radius_mm") {
+                cfg.corner_relief_radius_mm = v;
+            }
+            if let Some(create_setup) =
+                arg_bool(args, "create_machining_setup").or_else(|| arg_bool(args, "add_setup"))
+            {
+                cfg.output_mode = if create_setup {
+                    chip_project::SoftJawOutputMode::Both
+                } else {
+                    chip_project::SoftJawOutputMode::PrintableStl
+                };
+            }
             if let Some(bp) = arg_str(args, "bolt_pattern") {
                 cfg.mounting_bolt_pattern = match bp.to_ascii_lowercase().as_str() {
                     "none" | "blank" => SoftJawBoltPattern::None,
@@ -1417,9 +2013,62 @@ pub(crate) fn tool_workholding_wizard(
                 &cfg,
             )
             .map_err(|e| format!("soft_jaws wizard failed: {e}"))?;
+
+            let mut exported_fixed: Option<String> = None;
+            let mut exported_movable: Option<String> = None;
+            if let Some(dir_raw) = arg_str(args, "export_stl_dir") {
+                let stl_dir = super::backplot::resolve_workspace_scoped_output_path(
+                    ctx,
+                    dir_raw,
+                    "export_stl_dir",
+                )?;
+                std::fs::create_dir_all(&stl_dir).map_err(|e| {
+                    format!(
+                        "failed to create export_stl_dir '{}': {e}",
+                        stl_dir.display()
+                    )
+                })?;
+                if let Some(ref bytes) = plan.fixed_jaw_stl {
+                    let p = stl_dir.join("fixed_jaw.stl");
+                    std::fs::write(&p, bytes)
+                        .map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
+                    exported_fixed = Some(p.display().to_string());
+                }
+                if let Some(ref bytes) = plan.movable_jaw_stl {
+                    let p = stl_dir.join("movable_jaw.stl");
+                    std::fs::write(&p, bytes)
+                        .map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
+                    exported_movable = Some(p.display().to_string());
+                }
+            }
+
+            let jaw_width_mm = plan.jaw_width_mm;
+            let jaw_depth_mm = plan.jaw_depth_mm;
+            let jaw_height_mm = plan.jaw_height_mm;
+            let grip_depth_mm = plan.grip_depth_mm;
+            let part_clearance_mm = plan.part_clearance_mm;
+            let corner_relief_count = plan.corner_relief_count;
+            let has_both_pockets = !plan.fixed_pocket_2d.regions.is_empty()
+                && !plan.movable_pocket_2d.regions.is_empty();
+            let fixed_jaw_triangle_count = plan.fixed_jaw_triangle_count;
+            let movable_jaw_triangle_count = plan.movable_jaw_triangle_count;
+            let created_setup_id = plan.machining_setup.as_ref().map(|s| s.id.clone());
             apply_soft_jaw_plan(project, plan);
             Ok(json!({
                 "wizard": "soft_jaws",
+                "jaw_width_mm": jaw_width_mm,
+                "jaw_depth_mm": jaw_depth_mm,
+                "jaw_height_mm": jaw_height_mm,
+                "grip_depth_mm": grip_depth_mm,
+                "part_clearance_mm": part_clearance_mm,
+                "corner_relief_count": corner_relief_count,
+                "has_both_pockets": has_both_pockets,
+                "fixed_jaw_triangle_count": fixed_jaw_triangle_count,
+                "movable_jaw_triangle_count": movable_jaw_triangle_count,
+                "exported_fixed_jaw_stl": exported_fixed,
+                "exported_movable_jaw_stl": exported_movable,
+                "created_setup_id": created_setup_id,
+                "warnings": Vec::<String>::new(),
                 "setup_count": project.setups.len(),
             }))
         }

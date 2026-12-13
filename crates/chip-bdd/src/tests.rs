@@ -979,7 +979,7 @@ fn ignored_scenario_with_unbound_step_reports_ignored_without_failing_suite() {
         multi.has_ignored(),
         "MultiDriverReport::has_ignored() must report true when @ignore scenarios exist"
     );
-    assert_eq!(multi.total_ignored(), 3);
+    assert_eq!(multi.total_ignored(), 4);
 
     for rep in &multi.reports {
         assert!(rep.is_ok());
@@ -1008,23 +1008,36 @@ fn driver_kind_and_selection_parse_and_display_roundtrip() {
     );
     assert_eq!("cli".parse::<DriverKind>(), Ok(DriverKind::Cli));
     assert_eq!("GUI".parse::<DriverKind>(), Ok(DriverKind::Gui));
+    assert_eq!("mcp".parse::<DriverKind>(), Ok(DriverKind::Mcp));
+    assert_eq!("MCP".parse::<DriverKind>(), Ok(DriverKind::Mcp));
     assert!("web".parse::<DriverKind>().is_err());
 
     assert_eq!(DriverKind::InProcess.as_str(), "in-process");
     assert_eq!(DriverKind::Cli.as_str(), "cli");
     assert_eq!(DriverKind::Gui.as_str(), "gui");
+    assert_eq!(DriverKind::Mcp.as_str(), "mcp");
     assert_eq!(format!("{}", DriverKind::Cli), "cli");
+    assert_eq!(format!("{}", DriverKind::Mcp), "mcp");
 
     assert_eq!("all".parse::<DriverSelection>(), Ok(DriverSelection::All));
     assert_eq!(
         "cli".parse::<DriverSelection>(),
         Ok(DriverSelection::Single(DriverKind::Cli))
     );
+    assert_eq!(
+        "mcp".parse::<DriverSelection>(),
+        Ok(DriverSelection::Single(DriverKind::Mcp))
+    );
     assert!("invalid".parse::<DriverSelection>().is_err());
 
     assert_eq!(
         DriverSelection::All.drivers(),
-        vec![DriverKind::InProcess, DriverKind::Cli, DriverKind::Gui]
+        vec![
+            DriverKind::InProcess,
+            DriverKind::Cli,
+            DriverKind::Gui,
+            DriverKind::Mcp,
+        ]
     );
     assert_eq!(
         DriverSelection::Single(DriverKind::Gui).drivers(),
@@ -1101,7 +1114,7 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
         multi.is_ok(),
         "unsupported scenarios must never fail the build"
     );
-    assert_eq!(multi.reports.len(), 3);
+    assert_eq!(multi.reports.len(), 4);
 
     // in-process: all 3 applicable, supported & passed
     let ip = &multi.reports[0];
@@ -1132,6 +1145,16 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
     assert_eq!(gui.unsupported_by_driver, 1);
     assert_eq!(gui.not_applicable_to_driver, 1);
 
+    // mcp: 1 passed (`cli exercised`), 1 not applicable (`gui only`), 1 unsupported (`passive unwired` fake-pass guard!)
+    let mcp = &multi.reports[3];
+    assert_eq!(mcp.driver, DriverKind::Mcp);
+    assert_eq!(mcp.applicable_count(), 2);
+    assert_eq!(mcp.supported_count(), 1);
+    assert_eq!(mcp.active_passed, 1);
+    assert_eq!(mcp.active_failed, 0);
+    assert_eq!(mcp.unsupported_by_driver, 1);
+    assert_eq!(mcp.not_applicable_to_driver, 1);
+
     let term = multi.format_terminal();
     assert!(term.contains("Multi-Driver Behavior Report — PASS"));
     assert!(term.contains("Applicable"));
@@ -1140,6 +1163,7 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
     assert!(term.contains("in-process"));
     assert!(term.contains("cli"));
     assert!(term.contains("gui"));
+    assert!(term.contains("mcp"));
 
     let md = multi.format_markdown();
     assert!(md.contains(
@@ -1148,6 +1172,7 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
     assert!(md.contains("| `in-process` | 3 | 3 | 3 | 3 | 0 | 0 | 0 | 0 | 0 |"));
     assert!(md.contains("| `cli` | 3 | 2 | 1 | 1 | 0 | 0 | 0 | 1 | 1 |"));
     assert!(md.contains("| `gui` | 3 | 2 | 1 | 1 | 0 | 0 | 0 | 1 | 1 |"));
+    assert!(md.contains("| `mcp` | 3 | 2 | 1 | 1 | 0 | 0 | 0 | 1 | 1 |"));
 }
 
 #[test]
@@ -1759,8 +1784,8 @@ fn multi_driver_report_has_unsupported_distinguishes_unsupported_from_not_applic
     assert_eq!(clean_report.reports[2].not_applicable_to_driver, 1);
     assert!(!clean_report.reports[2].has_unsupported());
 
-    // 2. Adding a single unwired scenario triggers `unsupported_by_driver > 0` on `cli` and `gui`,
-    //    so `has_unsupported()` MUST return `true` and `total_unsupported()` MUST equal 2!
+    // 2. Adding a single unwired scenario triggers `unsupported_by_driver > 0` on `cli`, `gui`,
+    //    and `mcp`, so `has_unsupported()` MUST return `true` and `total_unsupported()` MUST equal 3!
     let backlog_suite = [
         mk("pg_1", "CLI Only Action", STEP_CLI),
         mk("pg_2", "GUI Only Action", STEP_GUI),
@@ -1778,10 +1803,11 @@ fn multi_driver_report_has_unsupported_distinguishes_unsupported_from_not_applic
         backlog_report.has_unsupported(),
         "unsupported_by_driver > 0 MUST trigger has_unsupported()"
     );
-    assert_eq!(backlog_report.total_unsupported(), 2);
+    assert_eq!(backlog_report.total_unsupported(), 3);
     assert!(!backlog_report.reports[0].has_unsupported());
     assert!(backlog_report.reports[1].has_unsupported());
     assert!(backlog_report.reports[2].has_unsupported());
+    assert!(backlog_report.reports[3].has_unsupported());
 }
 
 #[test]

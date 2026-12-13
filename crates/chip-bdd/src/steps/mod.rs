@@ -14,6 +14,7 @@ pub mod gui;
 pub mod keepout_reach;
 pub mod materials;
 pub mod mcp_automation;
+pub mod mcp_full_surface;
 pub mod orientation_workholding;
 pub mod params;
 pub mod post;

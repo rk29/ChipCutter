@@ -15,8 +15,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chip_gui::app::{ChipCutterApp, URI_GUI_STATE};
+use chip_gui::{
+    app::{ChipCutterApp, URI_GUI_STATE, WorkspaceMode},
+    panels::InspectorFocus,
+};
 use chip_mcp::{HeadlessMcpBackend, HeadlessMcpConfig, HttpServerConfig, McpServer};
+use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
 use serde_json::{Value, json};
 
 use crate::{
@@ -561,5 +565,163 @@ impl GuiMcpLiveSession {
             captured_height,
             has_nonzero_pixels,
         ))
+    }
+
+    /// Exercises `gui_focus_item`, `gui_select_model`, `gui_focus_setup_part`, and
+    /// `gui_open_gcode_backplot` against the live embedded GUI MCP server.
+    pub(crate) fn run_focus_and_backplot_workflow(
+        &mut self,
+        gcode_text: &str,
+    ) -> Result<
+        (
+            crate::steps::mcp_full_surface::McpGuiFocusCapture,
+            crate::steps::mcp_full_surface::McpGuiBackplotCapture,
+        ),
+        StepError,
+    > {
+        let tmp_dir = create_private_temp_extract_dir("bdd_gui_mcp_focus_bp")
+            .map_err(|e| StepError::Execution(format!("create GUI MCP temp dir: {e}")))?;
+        let _guard = TempExtractGuard::new(tmp_dir.clone());
+
+        // Ensure the open project has a real 3D STEP part model so `gui_select_model` and
+        // `gui_focus_setup_part` operate on genuine B-Rep geometry.
+        let model_id = if let Some(m) = self.app.project().models.iter().find(|m| m.role.is_part())
+        {
+            m.id.clone()
+        } else {
+            let step_text = chip_fixtures::sample_machined_plate_step()
+                .map_err(|e| StepError::Execution(format!("generate GUI focus STEP: {e}")))?;
+            let step_path = tmp_dir.join("gui_focus_block.step");
+            std::fs::write(&step_path, step_text.as_bytes())
+                .map_err(|e| StepError::Execution(format!("write GUI focus STEP: {e}")))?;
+            let add_res = self.call_rpc(
+                "tools/call",
+                json!({
+                    "name": "project_models",
+                    "arguments": {
+                        "action": "add",
+                        "model_id": "gui_focus_part",
+                        "path": step_path.display().to_string(),
+                        "role": "part",
+                    }
+                }),
+            )?;
+            if add_res["isError"] == Value::Bool(true) {
+                return Err(StepError::Execution(format!(
+                    "GUI MCP project_models(add) failed: {add_res}"
+                )));
+            }
+            "gui_focus_part".to_string()
+        };
+        let setup_id = self
+            .app
+            .project()
+            .setups
+            .first()
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::Execution("GUI session project has no setups".to_string()))?;
+
+        // 1. Focus an operation item in Project Browser & Inspector.
+        let focus_res = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_focus_item",
+                "arguments": {
+                    "kind": "operation",
+                    "index": 0,
+                    "tab": "passes",
+                }
+            }),
+        )?;
+        let focus_item_ok = focus_res["isError"] != Value::Bool(true)
+            && matches!(self.app.inspector_focus(), InspectorFocus::Operation { .. });
+
+        // 2. Select the 3D model via `gui_select_model`.
+        let sel_res = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_select_model",
+                "arguments": {
+                    "model_id": model_id,
+                }
+            }),
+        )?;
+        let sel_text = sel_res["content"][0]["text"].as_str().unwrap_or("");
+        let sel_json: Value = serde_json::from_str(sel_text).unwrap_or(Value::Null);
+        let select_model_ok = sel_res["isError"] != Value::Bool(true)
+            && sel_json["model_id"].as_str() == Some(model_id.as_str())
+            && matches!(self.app.inspector_focus(), InspectorFocus::Model { .. });
+
+        // 3. Focus the setup part with gizmo enabled via `gui_focus_setup_part`.
+        let part_res = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_focus_setup_part",
+                "arguments": {
+                    "setup": setup_id,
+                    "model_id": model_id,
+                    "enable_gizmo": true,
+                }
+            }),
+        )?;
+        let part_text = part_res["content"][0]["text"].as_str().unwrap_or("");
+        let part_json: Value = serde_json::from_str(part_text).unwrap_or(Value::Null);
+        let focus_setup_part_ok = part_res["isError"] != Value::Bool(true)
+            && part_json["model_id"].as_str() == Some(model_id.as_str())
+            && part_json["setup_id"].as_str() == Some(setup_id.as_str())
+            && part_json["gizmo_enabled"].as_bool() == Some(true)
+            && matches!(self.app.inspector_focus(), InspectorFocus::Setup { .. });
+
+        let focus_capture = crate::steps::mcp_full_surface::McpGuiFocusCapture {
+            focus_item_ok,
+            select_model_ok,
+            focus_setup_part_ok,
+            target_model_id: model_id,
+            reported_model_id: part_json["model_id"].as_str().unwrap_or("").to_string(),
+            gizmo_enabled: part_json["gizmo_enabled"].as_bool().unwrap_or(false),
+        };
+
+        // 4. Open external G-code file in standalone backplot mode without mutating the CAM project.
+        let project_name_before = self.app.project().project_name.clone();
+        let dirty_before = self.app.is_project_dirty();
+        let nc_path = tmp_dir.join("external_multipass.nc");
+        std::fs::write(&nc_path, gcode_text)
+            .map_err(|e| StepError::Execution(format!("write GUI backplot G-code: {e}")))?;
+
+        let bp_res = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_open_gcode_backplot",
+                "arguments": {
+                    "gcode_path": nc_path.display().to_string(),
+                    "engine": "tri-dexel",
+                    "backend": "cpu",
+                    "wait_for_completion": true,
+                }
+            }),
+        )?;
+        let bp_text = bp_res["content"][0]["text"].as_str().unwrap_or("");
+        let bp_json: Value = serde_json::from_str(bp_text).unwrap_or(Value::Null);
+        let in_backplot_mode = self.app.workspace_mode() == WorkspaceMode::GCodeBackplot;
+        let report_passed = bp_res["isError"] != Value::Bool(true)
+            && bp_json["passed"].as_bool() == Some(true)
+            && self
+                .app
+                .backplot()
+                .last_report
+                .as_ref()
+                .is_some_and(|r| r.passed);
+        let removed_volume_mm3 = bp_json["removed_volume_mm3"].as_f64().unwrap_or(0.0);
+        let project_unmutated = self.app.project().project_name == project_name_before
+            && self.app.is_project_dirty() == dirty_before;
+
+        let bp_capture = crate::steps::mcp_full_surface::McpGuiBackplotCapture {
+            in_backplot_mode,
+            report_passed,
+            removed_volume_mm3,
+            project_unmutated,
+        };
+
+        Ok((focus_capture, bp_capture))
     }
 }

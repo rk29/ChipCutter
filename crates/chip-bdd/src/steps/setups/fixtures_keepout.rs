@@ -77,9 +77,9 @@ fn when_add_workholding_fixtures_and_fixture_model(world: &mut BddWorld) -> Resu
         .map_err(|e| StepError::Execution(format!("resolve setup with fixtures: {e}")))?;
     world.mark_driver_exercised();
 
-    // Under CLI driver, materialize both part and fixture-role STEP files in a workspace dir so
-    // the subsequent canonical `And I validate the project` step finds all referenced model files.
-    if world.driver_kind == DriverKind::Cli
+    // Under CLI and MCP drivers, materialize both part and fixture-role STEP files in a workspace
+    // dir so the subsequent canonical `And I validate the project` step finds all referenced model files.
+    if matches!(world.driver_kind, DriverKind::Cli | DriverKind::Mcp)
         && let Some((model_name, bytes)) = model_ref
     {
         let dir = create_private_temp_extract_dir("bdd_cli_workholding_val")
