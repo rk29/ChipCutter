@@ -282,4 +282,6 @@ pub struct GuiState {
     pub mcp_agent_status: super::McpAgentStatusCapture,
     pub model_inspector_scope: super::ModelInspectorScopeCapture,
     pub pocket_inspector: super::PocketInspectorParityCapture,
+    pub inspectors_modals: super::GuiInspectorsModalsCapture,
+    pub workspace_gizmos: super::GuiWorkspaceGizmosCapture,
 }

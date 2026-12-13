@@ -44,8 +44,7 @@ pub struct PostProfileInspectorModalState {
     pub clone_state: InlineCloneState,
     pub status_banner: Option<(bool, String)>,
     pub search_query: String,
-    #[cfg(test)]
-    pub(crate) custom_save_dir: Option<PathBuf>,
+    pub custom_save_dir: Option<PathBuf>,
 }
 
 impl PostProfileInspectorModalState {
@@ -67,7 +66,6 @@ impl PostProfileInspectorModalState {
     }
 
     fn persist_profile(&self, profile: &PostProfile) -> Result<PathBuf, PostError> {
-        #[cfg(test)]
         if let Some(dir) = &self.custom_save_dir {
             return chip_post::save_user_post_profile_in(profile, dir);
         }
@@ -75,7 +73,6 @@ impl PostProfileInspectorModalState {
     }
 
     fn delete_profile(&self, id: &str) -> Result<(), PostError> {
-        #[cfg(test)]
         if let Some(dir) = &self.custom_save_dir {
             return chip_post::delete_user_post_profile_in(id, dir);
         }
@@ -87,7 +84,6 @@ impl PostProfileInspectorModalState {
         src: &Path,
         existing_ids: &[String],
     ) -> Result<PostProfile, PostError> {
-        #[cfg(test)]
         if let Some(dir) = &self.custom_save_dir {
             return chip_post::import_post_profile_from_path_in(src, dir, existing_ids);
         }

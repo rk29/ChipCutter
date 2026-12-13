@@ -12,6 +12,7 @@ mod profiles_tools;
 mod setup_sketch;
 #[cfg(test)]
 mod tests;
+mod ui_drive;
 mod workholding;
 
 use std::time::{Duration, Instant};

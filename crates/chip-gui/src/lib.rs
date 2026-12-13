@@ -10,5 +10,7 @@ pub mod theme;
 pub(crate) mod viewport;
 pub(crate) mod widgets;
 
+pub use layout::WorkspacePane;
 pub use viewport::ViewportRenderer;
+pub use viewport::gizmos::{PartGizmoMode, PartTransformGizmoState, gizmo_arm_length_mm};
 pub use widgets::ExpressionInput;

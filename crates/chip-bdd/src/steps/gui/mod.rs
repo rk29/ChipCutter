@@ -4,17 +4,20 @@
 
 mod browser_and_undo;
 mod browser_controls;
+pub mod inspectors_modals;
 mod mcp_agent_status;
 mod model_inspector_scope;
 mod pocket_inspector;
 mod session_and_viewport;
 mod state;
 mod viewport_and_hover;
+pub mod workspace_gizmos;
 mod workspace_polish;
 
 use crate::registry::StepRegistry;
 
 pub(crate) use browser_and_undo::then_verify_undo_redo_state_restoration;
+pub use inspectors_modals::GuiInspectorsModalsCapture;
 pub use mcp_agent_status::McpAgentStatusCapture;
 #[cfg(test)]
 pub use mcp_agent_status::{
@@ -41,6 +44,7 @@ pub use viewport_and_hover::{
     verify_delete_control_no_overlap, verify_viewport_responsiveness,
     verify_visibility_icon_stationary,
 };
+pub use workspace_gizmos::GuiWorkspaceGizmosCapture;
 pub use workspace_polish::WorkspacePolishCapture;
 
 /// Registers all GUI interaction, Project Browser, session, and viewport BDD steps on `reg`.
@@ -53,4 +57,6 @@ pub fn register(reg: &mut StepRegistry) {
     mcp_agent_status::register(reg);
     model_inspector_scope::register(reg);
     pocket_inspector::register(reg);
+    inspectors_modals::register(reg);
+    workspace_gizmos::register(reg);
 }

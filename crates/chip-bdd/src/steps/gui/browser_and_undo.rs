@@ -718,6 +718,9 @@ fn when_invoke_history_action(
 }
 
 fn when_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = super::inspectors_modals::try_invoke_p44_m6_undo(world) {
+        return res;
+    }
     if world.gui_state.rename_capture.is_some() || world.gui_state.menu_capture.is_some() {
         return super::browser_controls::when_invoke_undo_in_browser(world);
     }

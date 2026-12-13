@@ -51,15 +51,18 @@ pub fn new_headless_app_with_theme(theme: AppTheme) -> (egui::Context, ChipCutte
     (ctx, app)
 }
 
-/// Runs a single headless `egui` frame with explicit viewport size, timestamp, and input events,
-/// discarding texture deltas and returning the emitted [`egui::epaint::ClippedShape`] list.
-pub fn pump_ui_frame(
+/// Runs a single headless `egui` frame with explicit viewport size, timestamp, modifiers, and
+/// input events, discarding texture deltas and returning the emitted [`egui::epaint::ClippedShape`]
+/// list.
+pub fn pump_ui_frame_with_modifiers(
     ctx: &egui::Context,
     screen_size: egui::Vec2,
     time: f64,
-    events: Vec<egui::Event>,
+    modifiers: egui::Modifiers,
+    mut events: Vec<egui::Event>,
     ui_fn: impl FnMut(&mut egui::Ui),
 ) -> Vec<egui::epaint::ClippedShape> {
+    events.insert(0, egui::Event::ModifiersChanged(modifiers));
     let mut out = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen_size)),
@@ -71,6 +74,18 @@ pub fn pump_ui_frame(
     );
     out.textures_delta.clear();
     out.shapes
+}
+
+/// Runs a single headless `egui` frame with explicit viewport size, timestamp, and input events,
+/// discarding texture deltas and returning the emitted [`egui::epaint::ClippedShape`] list.
+pub fn pump_ui_frame(
+    ctx: &egui::Context,
+    screen_size: egui::Vec2,
+    time: f64,
+    events: Vec<egui::Event>,
+    ui_fn: impl FnMut(&mut egui::Ui),
+) -> Vec<egui::epaint::ClippedShape> {
+    pump_ui_frame_with_modifiers(ctx, screen_size, time, egui::Modifiers::NONE, events, ui_fn)
 }
 
 // ── 1. Headless Project Browser & Inspector Session ──────────────────────────────────────────────
@@ -546,6 +561,188 @@ pub fn key_press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
         repeat: false,
         modifiers,
     }
+}
+
+// ── 2b. 10-Frame Modal Layout Stability & Zero Exotic Unicode Glyph Guardrails ───────────────────
+
+/// Forbidden exotic Unicode glyphs from `AGENTS.md` §4 that render as tofu boxes in bundled
+/// `egui` fonts.
+pub const FORBIDDEN_EGUI_GLYPHS: &[(char, &str)] = &[
+    ('☑', "U+2611 BALLOT BOX WITH CHECK"),
+    ('☐', "U+2610 BALLOT BOX"),
+    ('▾', "U+25BE BLACK DOWN-POINTING SMALL TRIANGLE"),
+    ('▸', "U+25B8 BLACK RIGHT-POINTING SMALL TRIANGLE"),
+    ('↳', "U+21B3 DOWNWARDS ARROW WITH TIP RIGHTWARDS"),
+    ('✓', "U+2713 CHECK MARK"),
+];
+
+/// Maximum permitted outer-rect width or height drift (`px`) after a modal settles (`AGENTS.md` §4).
+pub const MAX_MODAL_RECT_DRIFT_PX: f32 = 1.0;
+
+/// Recorded multi-frame stability & glyph audit outcome for a headless `egui` modal.
+#[derive(Debug, Clone)]
+pub struct ModalStabilityReport {
+    pub window_id: String,
+    pub frame_count: usize,
+    pub settled_rect: Rect,
+    pub max_width_drift_px: f32,
+    pub max_height_drift_px: f32,
+    pub exotic_glyph_violations: Vec<String>,
+    pub rendered_texts: Vec<String>,
+}
+
+/// Scans `texts` for any forbidden tofu-prone Unicode glyph from [`FORBIDDEN_EGUI_GLYPHS`].
+#[must_use]
+pub fn find_exotic_glyph_violations(texts: &[String]) -> Vec<String> {
+    let mut violations = Vec::new();
+    for txt in texts {
+        for &(glyph, name) in FORBIDDEN_EGUI_GLYPHS {
+            if txt.contains(glyph) {
+                violations.push(format!("`{glyph}` ({name}) in rendered text {txt:?}"));
+            }
+        }
+    }
+    violations
+}
+
+/// Asserts that no drawn text shape in `shapes` contains a forbidden exotic Unicode glyph.
+pub fn assert_no_exotic_glyphs(
+    shapes: &[egui::epaint::ClippedShape],
+    context_label: &str,
+) -> Result<Vec<String>, StepError> {
+    let mut texts = Vec::new();
+    for cs in shapes {
+        collect_texts(&cs.shape, &mut texts);
+    }
+    let violations = find_exotic_glyph_violations(&texts);
+    if !violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "exotic Unicode glyph violation(s) in '{context_label}': {}",
+            violations.join("; ")
+        )));
+    }
+    Ok(texts)
+}
+
+/// Pure Rule 4 verifier for [`ModalStabilityReport`]: enforces `>= 8` pumped frames, finite
+/// non-empty settled outer rect, `<= 1.0 px` width/height drift, and zero exotic Unicode glyphs.
+pub fn verify_modal_stability_report(
+    label: &str,
+    report: &ModalStabilityReport,
+) -> Result<(), StepError> {
+    if report.frame_count < 8 {
+        return Err(StepError::Assertion(format!(
+            "modal '{label}' stability audit ran only {} frames (expected >= 8)",
+            report.frame_count
+        )));
+    }
+    if !report.settled_rect.is_positive()
+        || !report.settled_rect.width().is_finite()
+        || !report.settled_rect.height().is_finite()
+    {
+        return Err(StepError::Assertion(format!(
+            "modal '{label}' ({}) produced invalid outer rect {:?}",
+            report.window_id, report.settled_rect
+        )));
+    }
+    if report.max_width_drift_px > MAX_MODAL_RECT_DRIFT_PX
+        || report.max_height_drift_px > MAX_MODAL_RECT_DRIFT_PX
+    {
+        return Err(StepError::Assertion(format!(
+            "modal '{label}' ({}) outer rect drifted beyond {:.1} px over {} frames: max_dw={:.2} px, max_dh={:.2} px (settled {:.1}x{:.1})",
+            report.window_id,
+            MAX_MODAL_RECT_DRIFT_PX,
+            report.frame_count,
+            report.max_width_drift_px,
+            report.max_height_drift_px,
+            report.settled_rect.width(),
+            report.settled_rect.height()
+        )));
+    }
+    if !report.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "modal '{label}' ({}) rendered forbidden exotic Unicode glyph(s): {}",
+            report.window_id,
+            report.exotic_glyph_violations.join("; ")
+        )));
+    }
+    Ok(())
+}
+
+/// Pumps an open `egui` modal (`window_id`) for `frames` consecutive headless frames (`10` by
+/// convention), verifying zero exotic Unicode glyphs on every frame and `<= 1.0 px` outer-rect
+/// width/height drift after layout settles (frames `2..frames`).
+pub fn assert_modal_stability_and_ascii_glyphs(
+    ctx: &egui::Context,
+    label: &str,
+    window_id: &str,
+    screen_size: egui::Vec2,
+    frame_time: &mut f64,
+    frames: usize,
+    mut render_fn: impl FnMut(&mut egui::Ui),
+) -> Result<ModalStabilityReport, StepError> {
+    let win_id = egui::Id::unique(window_id);
+    let mut rects = Vec::with_capacity(frames);
+    let mut all_violations = Vec::new();
+    let mut last_texts = Vec::new();
+
+    for frame_idx in 0..frames {
+        *frame_time += 0.016;
+        let shapes = pump_ui_frame(ctx, screen_size, *frame_time, Vec::new(), &mut render_fn);
+        let mut frame_texts = Vec::new();
+        for cs in &shapes {
+            collect_texts(&cs.shape, &mut frame_texts);
+        }
+        all_violations.extend(find_exotic_glyph_violations(&frame_texts));
+        last_texts = frame_texts;
+
+        let rect = ctx.memory(|m| m.area_rect(win_id)).ok_or_else(|| {
+            StepError::Assertion(format!(
+                "modal '{label}' (window_id='{window_id}') did not produce an area_rect on frame {frame_idx}"
+            ))
+        })?;
+        rects.push(rect);
+    }
+
+    let settle_idx = 2.min(rects.len().saturating_sub(1));
+    let settled = rects[settle_idx];
+    let mut max_dw = 0.0_f32;
+    let mut max_dh = 0.0_f32;
+    for r in rects.iter().skip(settle_idx + 1) {
+        max_dw = max_dw.max((r.width() - settled.width()).abs());
+        max_dh = max_dh.max((r.height() - settled.height()).abs());
+    }
+
+    let report = ModalStabilityReport {
+        window_id: window_id.to_string(),
+        frame_count: frames,
+        settled_rect: settled,
+        max_width_drift_px: max_dw,
+        max_height_drift_px: max_dh,
+        exotic_glyph_violations: all_violations,
+        rendered_texts: last_texts,
+    };
+    verify_modal_stability_report(label, &report)?;
+    Ok(report)
+}
+
+/// Pumps a non-modal panel or workspace pane for `frames` consecutive headless frames, asserting
+/// zero exotic Unicode glyphs on every frame and returning all drawn texts from the final frame.
+pub fn pump_panel_and_assert_ascii_glyphs(
+    ctx: &egui::Context,
+    label: &str,
+    screen_size: egui::Vec2,
+    frame_time: &mut f64,
+    frames: usize,
+    mut render_fn: impl FnMut(&mut egui::Ui),
+) -> Result<Vec<String>, StepError> {
+    let mut last_texts = Vec::new();
+    for frame_idx in 0..frames.max(1) {
+        *frame_time += 0.016;
+        let shapes = pump_ui_frame(ctx, screen_size, *frame_time, Vec::new(), &mut render_fn);
+        last_texts = assert_no_exotic_glyphs(&shapes, &format!("{label} frame {frame_idx}"))?;
+    }
+    Ok(last_texts)
 }
 
 // ── 3. Project Browser Test Project Builder ──────────────────────────────────────────────────────

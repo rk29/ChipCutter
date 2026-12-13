@@ -4,7 +4,7 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Dialog,
   I want simulation playback, G-code preview, diagnostics filtering, Backplot Inspector overrides, Command Palette and keyboard shortcuts, Welcome sample launching, 3D part transform gizmos, Keep-Out Inspector edits, and viewport overlays to behave smoothly and reversibly
   So that I can inspect simulations, navigate the workspace quickly, and position parts and holding tabs interactively without surprises
 
-  @ignore @gui
+  @gui
   Scenario: Simulation Timeline playback and metrology, CAM G-Code Preview, and Diagnostics Log filtering and clearing operate smoothly in workspace panes
     Given an open desktop workspace
     And a workspace project with generated toolpaths, simulation results, posted G-code, and diagnostic messages
@@ -13,14 +13,14 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Dialog,
     And I inspect the diagnostics-log tab for the active workspace
     Then simulation timeline playback and scrubbing report consistent metrology, G-code preview displays the posted program, and the Diagnostics Log filters and clears cleanly
 
-  @ignore @gui
+  @gui
   Scenario: Backplot Inspector overrides tool and stock settings, re-verifies external G-code, and exits Backplot Mode without mutating the open project
     Given an open desktop workspace
     And standalone backplot mode has loaded an external G-code file with verification diagnostics
     When I inspect the backplot-inspector tab for the active backplot
     Then overriding tool and stock settings re-verifies the external G-code cleanly and exiting Backplot Mode restores the open project unmodified
 
-  @ignore @gui
+  @gui
   Scenario: Command Palette, global keyboard shortcuts, menus, toolbar, Shortcuts Cheatsheet, About dialog, and Escape cancellation cascade respond reliably
     Given an open desktop workspace
     When I open the command-palette dialog in the desktop interface
@@ -29,13 +29,13 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Dialog,
     And I trigger the command-palette-and-escape-cascade workspace shortcut
     Then Command Palette actions, keyboard shortcuts, top menus, toolbar actions, help dialogs, and the Escape cancellation cascade execute cleanly
 
-  @ignore @gui
+  @gui
   Scenario: Welcome dialog opens a built-in sample project into the workspace, tracks recent projects, and fits the 3D viewport camera
     Given an open desktop workspace
     When I open the welcome-modal dialog in the desktop interface
     Then launching a built-in sample from the Welcome dialog loads the project cleanly, records it in recent projects, and fits the 3D viewport camera
 
-  @ignore @gui
+  @gui
   Scenario: Dragging a placed part with the 3D translate and rotate transform gizmo supports snap, snap-bypass, single atomic Undo, and Keep-Out Inspector clearance edits
     Given an open desktop workspace
     And a workspace project containing a placed part and a reusable keep-out region
@@ -44,7 +44,7 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Dialog,
     And I inspect the keepout-inspector tab for the active keep-out-region
     Then dragging the 3D part transform gizmo honors snapping and snap-bypass, reverts in a single atomic Undo, and updates keep-out clearances cleanly
 
-  @ignore @gui
+  @gui
   Scenario: Viewport overlays support picking stock corners on the 27-point origin overlay, orienting via ViewCube, inspecting the reach legend, and placing manual holding tabs interactively
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup

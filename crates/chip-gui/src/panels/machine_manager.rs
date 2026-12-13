@@ -47,8 +47,7 @@ pub struct MachineManagerModalState {
     pub new_shank_draft_mm: f64,
     pub status_banner: Option<(bool, String)>,
     pub search_query: String,
-    #[cfg(test)]
-    pub(crate) custom_save_dir: Option<std::path::PathBuf>,
+    pub custom_save_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for MachineManagerModalState {
@@ -62,7 +61,6 @@ impl Default for MachineManagerModalState {
             new_shank_draft_mm: 6.0,
             status_banner: None,
             search_query: String::new(),
-            #[cfg(test)]
             custom_save_dir: None,
         }
     }
@@ -77,11 +75,17 @@ impl MachineManagerModalState {
         &self,
         machine: &MachineDefinition,
     ) -> Result<std::path::PathBuf, chip_machines::MachineStorageError> {
-        #[cfg(test)]
         if let Some(dir) = &self.custom_save_dir {
             return chip_machines::save_user_machine_in(machine, dir);
         }
         save_user_machine(machine)
+    }
+
+    fn delete_machine(&self, id: &str) -> Result<(), chip_machines::MachineStorageError> {
+        if let Some(dir) = &self.custom_save_dir {
+            return chip_machines::delete_user_machine_in(id, dir);
+        }
+        delete_user_machine(id)
     }
 
     pub fn open_selecting(&mut self, machines: &[MachineDefinition], machine_id: &str) {
@@ -248,7 +252,7 @@ impl MachineManagerModalState {
                         })
                         .inner;
                     if del_clicked {
-                        match delete_user_machine(&selected_id) {
+                        match self.delete_machine(&selected_id) {
                             Ok(()) => {
                                 let msg = format!(
                                     "Deleted custom machine '{selected_name}' ({selected_id})."
