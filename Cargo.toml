@@ -36,6 +36,15 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
+[profile.bdd-coverage]
+inherits = "release"
+opt-level = 1
+lto = false
+strip = "none"
+debug = true
+debug-assertions = false
+codegen-units = 16
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 
