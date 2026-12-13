@@ -88,6 +88,12 @@ pub struct SimDiagnostic {
     /// Human-readable workholding fixture name when `kind == SimIssueKind::FixtureCollision`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixture_name: Option<String>,
+    /// 1-based G-code source line number when simulating standalone G-code (`chip-gcode`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_line: Option<usize>,
+    /// Trimmed offending G-code block text when simulating standalone G-code (`chip-gcode`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_gcode: Option<String>,
 }
 
 impl SimDiagnostic {
@@ -109,6 +115,8 @@ impl SimDiagnostic {
             message: "Target rotary part has off-axis geometry leaving the rotary centerline open; polar cylindrical heightmap simulation cannot model under-axis voids or inner clearance gaps. Switch to Tri-Dexel (3D Volumetric) simulation for accurate volumetric stock and metrology.".to_string(),
             fixture_id: None,
             fixture_name: None,
+            source_line: None,
+            source_gcode: None,
         }
     }
 }
@@ -270,6 +278,8 @@ mod tests {
             message: format!("{kind:?}"),
             fixture_id: fixture_id.map(str::to_string),
             fixture_name: fixture_id.map(str::to_string),
+            source_line: None,
+            source_gcode: None,
         }
     }
 

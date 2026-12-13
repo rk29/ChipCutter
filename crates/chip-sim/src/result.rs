@@ -638,6 +638,8 @@ mod tests {
             message: format!("{kind:?}"),
             fixture_id: fixture_id.map(str::to_string),
             fixture_name: fixture_id.map(str::to_string),
+            source_line: None,
+            source_gcode: None,
         }
     }
 

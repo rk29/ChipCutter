@@ -15,6 +15,7 @@ members = [
     "crates/chip-cam",
     "crates/chip-sim",
     "crates/chip-post",
+    "crates/chip-gcode",
     "crates/chip-project",
     "crates/chip-demos",
     "crates/chip-mcp",
@@ -57,6 +58,7 @@ chip-stock = { version = "0.41.0", path = "crates/chip-stock" }
 chip-cam = { version = "0.41.0", path = "crates/chip-cam" }
 chip-sim = { version = "0.41.0", path = "crates/chip-sim" }
 chip-post = { version = "0.41.0", path = "crates/chip-post" }
+chip-gcode = { version = "0.41.0", path = "crates/chip-gcode" }
 chip-project = { version = "0.41.0", path = "crates/chip-project" }
 chip-demos = { version = "0.41.0", path = "crates/chip-demos" }
 chip-mcp = { version = "0.41.0", path = "crates/chip-mcp" }

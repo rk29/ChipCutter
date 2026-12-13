@@ -23,6 +23,7 @@ chip-machines.workspace = true
 chip-cam.workspace = true
 chip-sim.workspace = true
 chip-post.workspace = true
+chip-gcode.workspace = true
 serde.workspace = true
 toml.workspace = true
 zip.workspace = true

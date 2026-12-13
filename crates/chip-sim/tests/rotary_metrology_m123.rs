@@ -102,6 +102,7 @@ fn polar_heightmap_warns_on_off_axis_crankshaft_and_passes_without_blocking() {
         fallback_spindle_rpm: 12_000.0,
         intentional_edge_break_mm: 0.0,
         toolpath: &tp,
+        source_provenance: None,
     }];
 
     // 1. Polar Heightmap MUST emit a non-critical warning recommending Tri-Dexel.
@@ -220,6 +221,7 @@ fn rotary_part_with_8mm_holding_stub_excludes_stub_from_surface_metrics_cpu_and_
         fallback_spindle_rpm: 12_000.0,
         intentional_edge_break_mm: 0.0,
         toolpath: &tp,
+        source_provenance: None,
     }];
 
     // --- 1. Polar Cylindrical (CPU + GPU) ---
@@ -395,6 +397,7 @@ fn full_length_centered_rotary_shaft_without_stub_keeps_stub_fields_none_and_zer
         fallback_spindle_rpm: 12_000.0,
         intentional_edge_break_mm: 0.0,
         toolpath: &tp,
+        source_provenance: None,
     }];
 
     for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {

@@ -821,6 +821,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chip-gcode"
+version = "0.41.0"
+dependencies = [
+ "chip-cl",
+ "chip-math",
+ "chip-post",
+ "chip-tools",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "chip-geom2d"
 version = "0.41.0"
 dependencies = [
@@ -947,6 +960,7 @@ dependencies = [
  "chip-cam",
  "chip-demos",
  "chip-fixtures",
+ "chip-gcode",
  "chip-geom2d",
  "chip-machines",
  "chip-math",

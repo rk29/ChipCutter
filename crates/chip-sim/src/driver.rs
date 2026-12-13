@@ -32,8 +32,8 @@ use crate::{
     timeline::{MachineKinematicsConfig, SimOperationInput, SimulationTimeline},
     verifier::{SimDiagnostic, SimIssueKind, SimVerificationConfig},
     verify_common::{
-        RuleViolationHit, ViolationBatchCoalescer, evaluate_vertical_plunge_violation,
-        push_segment_sweep_chords,
+        ResolvedSpanMetadata, RuleViolationHit, ViolationBatchCoalescer,
+        evaluate_vertical_plunge_violation, push_segment_sweep_chords,
     },
 };
 
@@ -400,15 +400,20 @@ fn flush_gpu_sweep_batch<B: SimStockBackend>(
             let s = &timeline.motion_spans[hit_idx];
             let op = &operations[s.op_idx];
             let prof = &operation_profiles[s.op_idx].profile;
-            (
-                s.global_seg_idx,
-                s.op_idx,
-                op.op_id,
-                op.op_name,
-                op.tool.tool_number,
-                s.t_start_sec,
-                prof,
-            )
+            let source_gcode = s
+                .source_line
+                .and_then(|ln| op.source_provenance.and_then(|p| p.gcode_for_line(ln)));
+            ResolvedSpanMetadata {
+                span_idx: s.global_seg_idx,
+                op_idx: s.op_idx,
+                op_id: op.op_id,
+                op_name: op.op_name,
+                tool_number: op.tool.tool_number,
+                time_sec: s.t_start_sec,
+                profile: prof,
+                source_line: s.source_line,
+                source_gcode,
+            }
         });
     }
     span_chords.clear();
@@ -502,12 +507,16 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
         }
 
         // Rule 5: Vertical Plunge check (shared across 3-axis Heightfield & Tri-Dexel; 0.0 on Cylindrical)
+        let span_source_gcode = span
+            .source_line
+            .and_then(|ln| op_in.source_provenance.and_then(|p| p.gcode_for_line(ln)));
         if is_vertical_plunge
             && let Some(hit) = evaluate_vertical_plunge_violation(
                 span,
                 op_in.op_id,
                 op_in.op_name,
                 op_in.tool.tool_number,
+                span_source_gcode.map(str::to_string),
                 &tool_spec.profile,
                 &op_verify,
                 |x, y, z_start, z_end, thread_check_r| {
@@ -576,13 +585,17 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
             let sweep_out = backend.sweep_batch(&span_chords, &operation_profiles, true);
             coalescer.push_span_violations(
                 &sweep_out.violations,
-                span.global_seg_idx,
-                span.op_idx,
-                op_in.op_id,
-                op_in.op_name,
-                op_in.tool.tool_number,
-                span.t_start_sec,
-                &tool_spec.profile,
+                ResolvedSpanMetadata {
+                    span_idx: span.global_seg_idx,
+                    op_idx: span.op_idx,
+                    op_id: op_in.op_id,
+                    op_name: op_in.op_name,
+                    tool_number: op_in.tool.tool_number,
+                    time_sec: span.t_start_sec,
+                    profile: &tool_spec.profile,
+                    source_line: span.source_line,
+                    source_gcode: span_source_gcode,
+                },
             );
         }
 
@@ -669,6 +682,12 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
                 hit.hit_point_wcs.y,
                 hit.hit_point_wcs.z,
             );
+            let fix_source_gcode = span.source_line.and_then(|ln| {
+                op_in
+                    .source_provenance
+                    .and_then(|p| p.gcode_for_line(ln))
+                    .map(str::to_string)
+            });
             coalescer.push(RuleViolationHit {
                 severity: SimIssueKind::FixtureCollision.default_severity(),
                 kind: SimIssueKind::FixtureCollision,
@@ -683,6 +702,8 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
                 detail,
                 fixture_id: Some(hit.fixture_id),
                 fixture_name: Some(hit.fixture_name),
+                source_line: span.source_line,
+                source_gcode: fix_source_gcode,
             });
         }
     }

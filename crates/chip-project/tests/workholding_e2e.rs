@@ -1003,6 +1003,7 @@ fn catalog_fixtures_rule6_collision_and_rapid_avoidance_e2e() {
                 fallback_spindle_rpm: 15_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: tp,
+                source_provenance: None,
             }],
             resolution: SimResolution::Standard,
             kinematics: MachineKinematicsConfig::default(),

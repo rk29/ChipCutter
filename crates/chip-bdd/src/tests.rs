@@ -333,6 +333,7 @@ fn negative_holding_tab_assertions_reject_missing_ramps_and_missing_bridges() {
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         engine: SimEngineKind::Heightmap,
@@ -425,6 +426,7 @@ fn negative_3d_gouge_assertion_rejects_over_gouged_stock() {
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         engine: SimEngineKind::Heightmap,
@@ -2032,6 +2034,8 @@ fn step_registry_unused_bindings_and_canonical_p38_m4_negative_assertions() {
         message: "tool hit toe clamp".to_string(),
         fixture_id: Some("fix_1".to_string()),
         fixture_name: Some("Toe Clamp".to_string()),
+        source_line: None,
+        source_gcode: None,
     });
     assert!(matches!(
         verify_zero_critical_diagnostics_in_results(&sims, "test"),

@@ -194,6 +194,22 @@ pub(crate) struct RuleViolationHit {
     pub(crate) detail: String,
     pub(crate) fixture_id: Option<String>,
     pub(crate) fixture_name: Option<String>,
+    pub(crate) source_line: Option<usize>,
+    pub(crate) source_gcode: Option<String>,
+}
+
+/// Borrowed span metadata resolved by the driver when converting a GPU/CPU batch violation hit.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResolvedSpanMetadata<'a> {
+    pub(crate) span_idx: usize,
+    pub(crate) op_idx: usize,
+    pub(crate) op_id: &'a str,
+    pub(crate) op_name: &'a str,
+    pub(crate) tool_number: u32,
+    pub(crate) time_sec: f64,
+    pub(crate) profile: &'a RadialCutterProfile,
+    pub(crate) source_line: Option<usize>,
+    pub(crate) source_gcode: Option<&'a str>,
 }
 
 /// Bounded streaming diagnostic coalescer shared across Heightfield, Tri-Dexel, and Cylindrical
@@ -255,6 +271,13 @@ impl ViolationBatchCoalescer {
                     if hit.fixture_name.is_some() {
                         diag.fixture_name = hit.fixture_name;
                     }
+                    if hit.source_line.is_some() {
+                        diag.source_line = hit.source_line;
+                        diag.source_gcode = hit.source_gcode;
+                    }
+                } else if diag.source_line.is_none() && hit.source_line.is_some() {
+                    diag.source_line = hit.source_line;
+                    diag.source_gcode = hit.source_gcode;
                 }
                 return;
             }
@@ -275,6 +298,8 @@ impl ViolationBatchCoalescer {
             message: hit.detail,
             fixture_id: hit.fixture_id,
             fixture_name: hit.fixture_name,
+            source_line: hit.source_line,
+            source_gcode: hit.source_gcode,
         });
     }
 
@@ -284,31 +309,20 @@ impl ViolationBatchCoalescer {
     pub(crate) fn push_batch_violations<'a>(
         &mut self,
         violations: &SpanRuleViolations,
-        mut resolve_span: impl FnMut(
-            u32,
-        ) -> (
-            usize,
-            usize,
-            &'a str,
-            &'a str,
-            u32,
-            f64,
-            &'a RadialCutterProfile,
-        ),
+        mut resolve_span: impl FnMut(u32) -> ResolvedSpanMetadata<'a>,
     ) {
         let mut hits: Vec<RuleViolationHit> = Vec::with_capacity(5);
         if let Some((depth, loc)) = violations.rapid {
-            let (span_idx, op_idx, op_id, op_name, tool_number, time_sec, _) =
-                resolve_span(violations.chord_indices[0]);
+            let meta = resolve_span(violations.chord_indices[0]);
             hits.push(RuleViolationHit {
                 severity: SimIssueKind::RapidIntoStock.default_severity(),
                 kind: SimIssueKind::RapidIntoStock,
-                span_idx,
-                op_idx,
-                op_id: op_id.to_string(),
-                op_name: op_name.to_string(),
-                tool_number,
-                time_sec,
+                span_idx: meta.span_idx,
+                op_idx: meta.op_idx,
+                op_id: meta.op_id.to_string(),
+                op_name: meta.op_name.to_string(),
+                tool_number: meta.tool_number,
+                time_sec: meta.time_sec,
                 location_wcs: loc,
                 excess_mm: depth,
                 detail: format!(
@@ -317,62 +331,67 @@ impl ViolationBatchCoalescer {
                 ),
                 fixture_id: None,
                 fixture_name: None,
+                source_line: meta.source_line,
+                source_gcode: meta.source_gcode.map(str::to_string),
             });
         }
         if let Some((depth, loc)) = violations.gouge {
-            let (span_idx, op_idx, op_id, op_name, tool_number, time_sec, _) =
-                resolve_span(violations.chord_indices[1]);
+            let meta = resolve_span(violations.chord_indices[1]);
             hits.push(RuleViolationHit {
                 severity: SimIssueKind::TargetModelGouge.default_severity(),
                 kind: SimIssueKind::TargetModelGouge,
-                span_idx,
-                op_idx,
-                op_id: op_id.to_string(),
-                op_name: op_name.to_string(),
-                tool_number,
-                time_sec,
+                span_idx: meta.span_idx,
+                op_idx: meta.op_idx,
+                op_id: meta.op_id.to_string(),
+                op_name: meta.op_name.to_string(),
+                tool_number: meta.tool_number,
+                time_sec: meta.time_sec,
                 location_wcs: loc,
                 excess_mm: depth,
                 detail: format!(
-                    "Tool T{tool_number} gouged target model by {depth:.3} mm at WCS ({:.2}, {:.2}, {:.2}).",
-                    loc.x, loc.y, loc.z
+                    "Tool T{} gouged target model by {depth:.3} mm at WCS ({:.2}, {:.2}, {:.2}).",
+                    meta.tool_number, loc.x, loc.y, loc.z
                 ),
                 fixture_id: None,
                 fixture_name: None,
+                source_line: meta.source_line,
+                source_gcode: meta.source_gcode.map(str::to_string),
             });
         }
         if let Some((depth, loc)) = violations.neck {
-            let (span_idx, op_idx, op_id, op_name, tool_number, time_sec, prof) =
-                resolve_span(violations.chord_indices[3]);
-            let detail = if prof.is_thread_mill {
+            let meta = resolve_span(violations.chord_indices[3]);
+            let detail = if meta.profile.is_thread_mill {
                 format!(
-                    "Thread mill T{tool_number} relieved neck collided {depth:.2} mm with uncut stock (missing/undersized pilot hole or insufficient neck clearance)."
+                    "Thread mill T{} relieved neck collided {depth:.2} mm with uncut stock (missing/undersized pilot hole or insufficient neck clearance).",
+                    meta.tool_number
                 )
             } else {
                 format!(
-                    "Relieved-neck cutter T{tool_number} neck collided {depth:.2} mm with uncut stock (insufficient pre-slot/overhang clearance or plunge into solid roof)."
+                    "Relieved-neck cutter T{} neck collided {depth:.2} mm with uncut stock (insufficient pre-slot/overhang clearance or plunge into solid roof).",
+                    meta.tool_number
                 )
             };
             hits.push(RuleViolationHit {
                 severity: SimSeverity::CriticalError,
                 kind: SimIssueKind::FluteLengthExceeded,
-                span_idx,
-                op_idx,
-                op_id: op_id.to_string(),
-                op_name: op_name.to_string(),
-                tool_number,
-                time_sec,
+                span_idx: meta.span_idx,
+                op_idx: meta.op_idx,
+                op_id: meta.op_id.to_string(),
+                op_name: meta.op_name.to_string(),
+                tool_number: meta.tool_number,
+                time_sec: meta.time_sec,
                 location_wcs: loc,
                 excess_mm: depth,
                 detail,
                 fixture_id: None,
                 fixture_name: None,
+                source_line: meta.source_line,
+                source_gcode: meta.source_gcode.map(str::to_string),
             });
         }
         if let Some((depth, loc)) = violations.flute {
-            let (span_idx, op_idx, op_id, op_name, tool_number, time_sec, prof) =
-                resolve_span(violations.chord_indices[2]);
-            let reach_label = if prof.has_relieved_neck {
+            let meta = resolve_span(violations.chord_indices[2]);
+            let reach_label = if meta.profile.has_relieved_neck {
                 "usable neck length"
             } else {
                 "flute length"
@@ -380,42 +399,46 @@ impl ViolationBatchCoalescer {
             hits.push(RuleViolationHit {
                 severity: SimIssueKind::FluteLengthExceeded.default_severity(),
                 kind: SimIssueKind::FluteLengthExceeded,
-                span_idx,
-                op_idx,
-                op_id: op_id.to_string(),
-                op_name: op_name.to_string(),
-                tool_number,
-                time_sec,
+                span_idx: meta.span_idx,
+                op_idx: meta.op_idx,
+                op_id: meta.op_id.to_string(),
+                op_name: meta.op_name.to_string(),
+                tool_number: meta.tool_number,
+                time_sec: meta.time_sec,
                 location_wcs: loc,
                 excess_mm: depth,
                 detail: format!(
-                    "Engagement depth exceeded T{tool_number} {reach_label} ({:.2} mm) by {depth:.2} mm (shank rub).",
-                    prof.effective_reach_mm()
+                    "Engagement depth exceeded T{} {reach_label} ({:.2} mm) by {depth:.2} mm (shank rub).",
+                    meta.tool_number,
+                    meta.profile.effective_reach_mm()
                 ),
                 fixture_id: None,
                 fixture_name: None,
+                source_line: meta.source_line,
+                source_gcode: meta.source_gcode.map(str::to_string),
             });
         }
         if let Some((depth, loc)) = violations.holder {
-            let (span_idx, op_idx, op_id, op_name, tool_number, time_sec, prof) =
-                resolve_span(violations.chord_indices[4]);
+            let meta = resolve_span(violations.chord_indices[4]);
             hits.push(RuleViolationHit {
                 severity: SimIssueKind::HolderCollision.default_severity(),
                 kind: SimIssueKind::HolderCollision,
-                span_idx,
-                op_idx,
-                op_id: op_id.to_string(),
-                op_name: op_name.to_string(),
-                tool_number,
-                time_sec,
+                span_idx: meta.span_idx,
+                op_idx: meta.op_idx,
+                op_id: meta.op_id.to_string(),
+                op_name: meta.op_name.to_string(),
+                tool_number: meta.tool_number,
+                time_sec: meta.time_sec,
                 location_wcs: loc,
                 excess_mm: depth,
                 detail: format!(
-                    "Collet/holder of T{tool_number} collided {depth:.2} mm into stock (stickout {:.2} mm insufficient).",
-                    prof.stickout_length_mm
+                    "Collet/holder of T{} collided {depth:.2} mm into stock (stickout {:.2} mm insufficient).",
+                    meta.tool_number, meta.profile.stickout_length_mm
                 ),
                 fixture_id: None,
                 fixture_name: None,
+                source_line: meta.source_line,
+                source_gcode: meta.source_gcode.map(str::to_string),
             });
         }
         hits.sort_by_key(|h| h.span_idx);
@@ -425,29 +448,12 @@ impl ViolationBatchCoalescer {
     }
 
     /// Translates a [`SpanRuleViolations`] summary for `span` into bounded coalesced diagnostics.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_span_violations(
         &mut self,
         violations: &SpanRuleViolations,
-        span_idx: usize,
-        op_idx: usize,
-        op_id: &str,
-        op_name: &str,
-        tool_number: u32,
-        time_sec: f64,
-        prof: &RadialCutterProfile,
+        meta: ResolvedSpanMetadata<'_>,
     ) {
-        self.push_batch_violations(violations, |_| {
-            (
-                span_idx,
-                op_idx,
-                op_id,
-                op_name,
-                tool_number,
-                time_sec,
-                prof,
-            )
-        });
+        self.push_batch_violations(violations, |_| meta);
     }
 
     pub(crate) fn into_diagnostics(self) -> Vec<SimDiagnostic> {
@@ -457,11 +463,13 @@ impl ViolationBatchCoalescer {
 
 /// Evaluates Rule 5 (vertical plunge into uncut material: missing pilot hole on a thread mill,
 /// non-center-cutting cutter plunge, or excessive axial plunge depth) shared across backends.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn evaluate_vertical_plunge_violation(
     span: &MotionSpan,
     op_id: &str,
     op_name: &str,
     tool_number: u32,
+    source_gcode: Option<String>,
     prof: &RadialCutterProfile,
     cfg: &SimVerificationConfig,
     sample_plunge_depth_mm: impl FnOnce(f64, f64, f64, f64, Option<f64>) -> f64,
@@ -539,6 +547,8 @@ pub(crate) fn evaluate_vertical_plunge_violation(
         detail,
         fixture_id: None,
         fixture_name: None,
+        source_line: span.source_line,
+        source_gcode,
     })
 }
 
@@ -568,6 +578,8 @@ mod tests {
                 detail: format!("rub {depth:.2}"),
                 fixture_id: None,
                 fixture_name: None,
+                source_line: None,
+                source_gcode: None,
             });
         }
         coal.push(RuleViolationHit {
@@ -584,6 +596,8 @@ mod tests {
             detail: "neck collision".to_string(),
             fixture_id: None,
             fixture_name: None,
+            source_line: None,
+            source_gcode: None,
         });
 
         for k in 1..=4 {
@@ -601,6 +615,8 @@ mod tests {
                 detail: format!("pass {k}"),
                 fixture_id: None,
                 fixture_name: None,
+                source_line: None,
+                source_gcode: None,
             });
         }
 

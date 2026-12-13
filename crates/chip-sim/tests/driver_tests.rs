@@ -66,6 +66,7 @@ fn tridexel_slot_cut_undercut_split_and_watertight_meshing_are_accurate() {
             fallback_spindle_rpm: 12_000.0,
             toolpath: &tp,
             intentional_edge_break_mm: 0.0,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -104,6 +105,7 @@ fn tridexel_slot_cut_undercut_split_and_watertight_meshing_are_accurate() {
             fallback_spindle_rpm: 12_000.0,
             toolpath: &tp,
             intentional_edge_break_mm: 0.0,
+            source_provenance: None,
         }],
         resolution: SimResolution::Fine,
         kinematics: MachineKinematicsConfig::default(),
@@ -178,6 +180,7 @@ fn tridexel_fault_injection_catches_rapid_crash_and_vertical_wall_target_gouge()
             fallback_spindle_rpm: 12_000.0,
             toolpath: &tp,
             intentional_edge_break_mm: 0.0,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -271,6 +274,7 @@ fn cylindrical_stock_turning_volume_and_chucked_square_bar_are_exact() {
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -379,6 +383,7 @@ fn fault_injection_catches_rotary_rapid_crash_and_target_gouge() {
             fallback_spindle_rpm: 10_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -464,6 +469,7 @@ fn off_centerline_simultaneous_4axis_fault_injection_catches_flank_gouge_and_hol
             fallback_spindle_rpm: 10_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -636,6 +642,7 @@ fn unified_playback_cursor_matches_full_reconstruction_across_all_three_stock_en
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp3,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -661,6 +668,7 @@ fn unified_playback_cursor_matches_full_reconstruction_across_all_three_stock_en
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp3,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -686,6 +694,7 @@ fn unified_playback_cursor_matches_full_reconstruction_across_all_three_stock_en
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp4,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -816,6 +825,7 @@ fn gpu_vs_cpu_heightfield_end_to_end_parity_all_rules_and_cutters() {
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp0,
+            source_provenance: None,
         },
         SimOperationInput {
             op_id: "op_vbit",
@@ -824,6 +834,7 @@ fn gpu_vs_cpu_heightfield_end_to_end_parity_all_rules_and_cutters() {
             fallback_spindle_rpm: 14_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp1,
+            source_provenance: None,
         },
         SimOperationInput {
             op_id: "op_face_plunge",
@@ -832,6 +843,7 @@ fn gpu_vs_cpu_heightfield_end_to_end_parity_all_rules_and_cutters() {
             fallback_spindle_rpm: 8_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp2,
+            source_provenance: None,
         },
     ];
 
@@ -1026,6 +1038,7 @@ fn gpu_vs_cpu_cylindrical_end_to_end_parity_rotary_shaft_wrapped_and_4axis_sim()
             fallback_spindle_rpm: 10_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp_turn,
+            source_provenance: None,
         },
         SimOperationInput {
             op_id: "op_wrapped",
@@ -1034,6 +1047,7 @@ fn gpu_vs_cpu_cylindrical_end_to_end_parity_rotary_shaft_wrapped_and_4axis_sim()
             fallback_spindle_rpm: 14_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp_wrap,
+            source_provenance: None,
         },
     ];
     let in_shaft = SetupSimulationInput {
@@ -1176,6 +1190,7 @@ fn gpu_vs_cpu_cylindrical_end_to_end_parity_rotary_shaft_wrapped_and_4axis_sim()
             fallback_spindle_rpm: 10_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp_4ax,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -1519,6 +1534,7 @@ fn gpu_vs_cpu_tridexel_end_to_end_parity_prismatic_sculpted_and_threadmill() {
                 fallback_spindle_rpm: 12_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp0,
+                source_provenance: None,
             },
             SimOperationInput {
                 op_id: "op_face_r5",
@@ -1527,6 +1543,7 @@ fn gpu_vs_cpu_tridexel_end_to_end_parity_prismatic_sculpted_and_threadmill() {
                 fallback_spindle_rpm: 8_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp1,
+                source_provenance: None,
             },
         ];
         let input = SetupSimulationInput {
@@ -1649,6 +1666,7 @@ fn gpu_vs_cpu_tridexel_end_to_end_parity_prismatic_sculpted_and_threadmill() {
             fallback_spindle_rpm: 16_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp_dome,
+            source_provenance: None,
         }];
         let input = SetupSimulationInput {
             doc: &doc,
@@ -1790,6 +1808,7 @@ fn gpu_vs_cpu_tridexel_end_to_end_parity_prismatic_sculpted_and_threadmill() {
                 fallback_spindle_rpm: 12_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp_pilot,
+                source_provenance: None,
             },
             SimOperationInput {
                 op_id: "op_thread",
@@ -1798,6 +1817,7 @@ fn gpu_vs_cpu_tridexel_end_to_end_parity_prismatic_sculpted_and_threadmill() {
                 fallback_spindle_rpm: 8_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp_thread,
+                source_provenance: None,
             },
         ];
         let input = SetupSimulationInput {
@@ -2122,6 +2142,7 @@ fn indexed_step_cylindrical_target_metrics_non_zero_rms_and_cpu_gpu_parity() {
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: tp,
+            source_provenance: None,
         })
         .collect();
 
@@ -2333,6 +2354,7 @@ fn rotary_tridexel_indexed_below_equator_removes_all_cut_material_and_matches_cp
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -2491,6 +2513,7 @@ fn simulation_reports_monotonic_percent_complete_and_honors_cancellation() {
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),
@@ -2608,6 +2631,7 @@ fn batched_gpu_sweep_matches_cpu_volume_and_exact_violation_segment_on_long_path
             fallback_spindle_rpm: 12_000.0,
             intentional_edge_break_mm: 0.0,
             toolpath: &tp,
+            source_provenance: None,
         }],
         resolution: SimResolution::Standard,
         kinematics: MachineKinematicsConfig::default(),

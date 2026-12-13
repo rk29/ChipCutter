@@ -1147,6 +1147,7 @@ mod tests {
                 fallback_spindle_rpm: 12_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp,
+                source_provenance: None,
             }],
             resolution: SimResolution::Standard,
             kinematics: MachineKinematicsConfig::default(),

@@ -1042,6 +1042,8 @@ mod tests {
             message: "synthetic clamp collision".to_string(),
             fixture_id: Some("f1".to_string()),
             fixture_name: Some("Clamp".to_string()),
+            source_line: None,
+            source_gcode: None,
         });
         assert!(matches!(
             verify_sim_has_no_diagnostic(&sim, SimIssueKind::FixtureCollision),

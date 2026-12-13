@@ -41,7 +41,7 @@ pub use surface_finish::{
 };
 pub use timeline::{
     MachineKinematicsConfig, OperationTimelineSummary, ScrubSnapshot, SimOperationInput,
-    SimulationTimeline, format_cycle_time_hms,
+    SimSourceProvenance, SimulationTimeline, format_cycle_time_hms,
 };
 pub use verifier::{
     SimDiagnostic, SimDiagnosticCounts, SimIssueKind, SimSeverity, SimVerificationConfig,

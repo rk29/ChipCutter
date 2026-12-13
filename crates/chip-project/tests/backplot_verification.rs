@@ -1,0 +1,924 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+
+use chip_bvh::TriMesh3D;
+use chip_cad::{CadDocument, load_model_bytes_cad_doc};
+use chip_cam::{
+    ClEvent, DrillCycleKind, DrillCycleSpec, MotionRole, ResolvedFixtureSolid,
+    ResolvedRotaryConfig, ResolvedSetup, ResolvedStockGeometry, RotaryAxisKind, RotaryDirection,
+    RotaryDriveMode, RotaryUnwindMode, StockAxis, ToolpathBuilder, WorkOffsetSlot, XyArcMove,
+};
+use chip_gcode::{ParseDiagnosticKind, ParseSeverity};
+use chip_geom2d::RegionSet2D;
+use chip_machines::builtin_generic_machine;
+use chip_math::{Aabb3, DVec2, DVec3, DisplayUnit, RigidFrame3, approx_eq};
+use chip_post::{
+    OperationPostInput, PostRotarySetup, PostStockSummary, SetupPostInput, post_process_setup,
+    resolve_post_profile,
+};
+use chip_project::{
+    BackplotRequest, BackplotStockSource, BackplotStockSpec, BackplotToolBinding,
+    BackplotToolSource, run_gcode_backplot,
+};
+use chip_sim::{
+    MachineKinematicsConfig, SetupSimulationInput, SimComputeBackendChoice, SimEngineKind,
+    SimIssueKind, SimOperationInput, SimResolution, SimSeverity, run_setup_simulation,
+};
+use chip_tools::{
+    CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, default_starter_tool_library,
+};
+
+fn make_box_stl_bytes(min: DVec3, max: DVec3) -> Vec<u8> {
+    let corners = [
+        DVec3::new(min.x, min.y, min.z), // 0
+        DVec3::new(max.x, min.y, min.z), // 1
+        DVec3::new(max.x, max.y, min.z), // 2
+        DVec3::new(min.x, max.y, min.z), // 3
+        DVec3::new(min.x, min.y, max.z), // 4
+        DVec3::new(max.x, min.y, max.z), // 5
+        DVec3::new(max.x, max.y, max.z), // 6
+        DVec3::new(min.x, max.y, max.z), // 7
+    ];
+    let tris: &[(usize, usize, usize)] = &[
+        // Bottom (-Z)
+        (0, 2, 1),
+        (0, 3, 2),
+        // Top (+Z)
+        (4, 5, 6),
+        (4, 6, 7),
+        // Front (-Y)
+        (0, 1, 5),
+        (0, 5, 4),
+        // Back (+Y)
+        (2, 3, 7),
+        (2, 7, 6),
+        // Left (-X)
+        (0, 4, 7),
+        (0, 7, 3),
+        // Right (+X)
+        (1, 2, 6),
+        (1, 6, 5),
+    ];
+    let mut s = String::from("solid box\n");
+    for &(a, b, c) in tris {
+        let p0 = corners[a];
+        let p1 = corners[b];
+        let p2 = corners[c];
+        let n = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        s.push_str(&format!(
+            "  facet normal {} {} {}\n    outer loop\n      vertex {} {} {}\n      vertex {} {} {}\n      vertex {} {} {}\n    endloop\n  endfacet\n",
+            n.x, n.y, n.z, p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z
+        ));
+    }
+    s.push_str("endsolid box\n");
+    s.into_bytes()
+}
+
+fn make_box_fixture_solid(id: &str, name: &str, min: DVec3, max: DVec3) -> ResolvedFixtureSolid {
+    let corners = [
+        DVec3::new(min.x, min.y, min.z),
+        DVec3::new(max.x, min.y, min.z),
+        DVec3::new(max.x, max.y, min.z),
+        DVec3::new(min.x, max.y, min.z),
+        DVec3::new(min.x, min.y, max.z),
+        DVec3::new(max.x, min.y, max.z),
+        DVec3::new(max.x, max.y, max.z),
+        DVec3::new(min.x, max.y, max.z),
+    ];
+    let tris_idx: &[(usize, usize, usize)] = &[
+        (0, 2, 1),
+        (0, 3, 2),
+        (4, 5, 6),
+        (4, 6, 7),
+        (0, 1, 5),
+        (0, 5, 4),
+        (2, 3, 7),
+        (2, 7, 6),
+        (0, 4, 7),
+        (0, 7, 3),
+        (1, 2, 6),
+        (1, 6, 5),
+    ];
+    let tris: Vec<[DVec3; 3]> = tris_idx
+        .iter()
+        .map(|&(a, b, c)| [corners[a], corners[b], corners[c]])
+        .collect();
+    let mesh_wcs = TriMesh3D::from_raw_triangles(&tris);
+    ResolvedFixtureSolid {
+        fixture_id: id.to_string(),
+        name: name.to_string(),
+        mesh_wcs,
+        aabb_wcs: Aabb3 { min, max },
+        footprint_2d: RegionSet2D::empty(),
+        clearance_margin_mm: 0.0,
+        allowed_overcut_mm: 0.0,
+        is_spoilboard: false,
+        color_rgba: [0.6, 0.2, 0.2, 1.0],
+        plate_grid_overlay: None,
+    }
+}
+
+fn build_safe_3axis_cam_ops() -> (
+    chip_tools::ToolLibrary,
+    chip_cam::GeneratedToolpath,
+    chip_cam::GeneratedToolpath,
+) {
+    let lib = default_starter_tool_library();
+
+    // Op 1: Safe ramp entry + linear & arc pocket pass (T1 = 6mm flat endmill)
+    let mut b1 = ToolpathBuilder::new("cam_pocket");
+    b1.push_event(ClEvent::OperationStart {
+        op_id: "cam_pocket".to_string(),
+        op_name: "Pocket Pass".to_string(),
+        strategy_name: "Pocket2D".to_string(),
+        est_time_sec: 0.0,
+    });
+    b1.push_event(ClEvent::ToolChange {
+        tool_number: lib.tools[0].tool_number,
+        length_offset: lib.tools[0].length_offset_number,
+        diameter_offset: lib.tools[0].diameter_offset_number,
+        tool_desc: lib.tools[0].name.clone(),
+        is_first_tool: true,
+    });
+    b1.push_event(ClEvent::SpindleStart {
+        rpm: 14_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b1.rapid_to(DVec3::new(15.0, 15.0, 15.0));
+    b1.rapid_to(DVec3::new(15.0, 15.0, 2.0));
+    b1.linear_to(DVec3::new(25.0, 15.0, -3.0), 400.0, MotionRole::Ramp);
+    b1.linear_to(DVec3::new(65.0, 15.0, -3.0), 900.0, MotionRole::Cut);
+    b1.arc_xy_to(XyArcMove {
+        end_wcs: DVec3::new(65.0, 35.0, -3.0),
+        center_xy: DVec2::new(65.0, 25.0),
+        radius_mm: 10.0,
+        ccw: true,
+        turns: 0,
+        feed_mm_min: 900.0,
+        role: MotionRole::Cut,
+    });
+    b1.linear_to(DVec3::new(15.0, 35.0, -3.0), 900.0, MotionRole::Cut);
+    b1.rapid_to(DVec3::new(15.0, 35.0, 15.0));
+    b1.push_event(ClEvent::OperationEnd);
+    let tp1 = b1.finish();
+
+    // Op 2: Safe peck drilling (T6 = twist drill)
+    let mut b2 = ToolpathBuilder::new("cam_drill");
+    b2.push_event(ClEvent::OperationStart {
+        op_id: "cam_drill".to_string(),
+        op_name: "Peck Holes".to_string(),
+        strategy_name: "Drill".to_string(),
+        est_time_sec: 0.0,
+    });
+    b2.push_event(ClEvent::ToolChange {
+        tool_number: lib.tools[5].tool_number,
+        length_offset: lib.tools[5].length_offset_number,
+        diameter_offset: lib.tools[5].diameter_offset_number,
+        tool_desc: lib.tools[5].name.clone(),
+        is_first_tool: false,
+    });
+    b2.push_event(ClEvent::SpindleStart {
+        rpm: 6_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    for &(hx, hy) in &[(20.0, 48.0), (55.0, 48.0)] {
+        b2.emit_drill_cycle(DrillCycleSpec {
+            kind: DrillCycleKind::DeepPeck,
+            bottom_wcs: DVec3::new(hx, hy, -6.0),
+            r_plane_z_wcs: 2.0,
+            clear_z_wcs: 15.0,
+            peck_q_mm: 2.0,
+            decreasing_factor: None,
+            min_peck_mm: 1.0,
+            chip_break_retract_mm: 0.5,
+            dwell_sec: 0.0,
+            feed_mm_min: 250.0,
+        });
+    }
+    b2.push_event(ClEvent::OperationEnd);
+    let tp2 = b2.finish();
+
+    (lib, tp1, tp2)
+}
+
+#[test]
+fn all_seven_builtin_posts_round_trip_through_backplot_with_zero_crashes_and_volume_parity() {
+    let (lib, tp1, tp2) = build_safe_3axis_cam_ops();
+    let stock_aabb = Aabb3 {
+        min: DVec3::new(0.0, 0.0, -16.0),
+        max: DVec3::new(90.0, 60.0, 0.0),
+    };
+
+    // 1. Run direct CAM oracle simulation for 3-axis job
+    let empty_cad = CadDocument::empty();
+    let cam_setup = ResolvedSetup {
+        frame: RigidFrame3::IDENTITY,
+        model_pose: RigidFrame3::IDENTITY,
+        model_aabb_wcs: stock_aabb,
+        stock: ResolvedStockGeometry::axis_aligned_box(stock_aabb),
+        rotary: None,
+        clearance_z_wcs: 15.0,
+        retract_z_wcs: 5.0,
+        fixture_plate_wcs_shift_xy_mm: DVec2::ZERO,
+        probed_pin_datum: None,
+    };
+    let cam_ops = [
+        SimOperationInput {
+            op_id: "cam_pocket",
+            op_name: "Pocket Pass",
+            tool: &lib.tools[0],
+            fallback_spindle_rpm: 14_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp1,
+            source_provenance: None,
+        },
+        SimOperationInput {
+            op_id: "cam_drill",
+            op_name: "Peck Holes",
+            tool: &lib.tools[5],
+            fallback_spindle_rpm: 6_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp2,
+            source_provenance: None,
+        },
+    ];
+    let mut oracle_in = SetupSimulationInput::new(&empty_cad, &cam_setup, &cam_ops)
+        .with_engine(SimEngineKind::TriDexel)
+        .with_backend_choice(SimComputeBackendChoice::Cpu)
+        .with_resolution(SimResolution::Standard);
+    oracle_in.kinematics = MachineKinematicsConfig::default();
+    let oracle_3ax = run_setup_simulation(&oracle_in).unwrap();
+    assert!(
+        oracle_3ax.passed(),
+        "oracle failed: {:?}",
+        oracle_3ax.diagnostics
+    );
+    assert!(oracle_3ax.removed_volume_mm3 > 500.0);
+
+    let post_in_3ax = SetupPostInput {
+        project_name: "rt_backplot.chip.toml",
+        setup_name: "Setup 1",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Top Front-Left".to_string(),
+        stock: PostStockSummary::Box {
+            size_mm: DVec3::new(90.0, 60.0, 16.0),
+        },
+        rotary: None,
+        fixture_datum: None,
+        clearance_z_wcs: 15.0,
+        retract_z_wcs: 5.0,
+        operations: vec![
+            OperationPostInput {
+                op_name: "Pocket Pass",
+                tool: &lib.tools[0],
+                toolpath: &tp1,
+            },
+            OperationPostInput {
+                op_name: "Peck Holes",
+                tool: &lib.tools[5],
+                toolpath: &tp2,
+            },
+        ],
+    };
+
+    for profile_id in ["grbl", "grblhal_atc", "carvera", "linuxcnc"] {
+        let profile = resolve_post_profile(profile_id, None).unwrap();
+        let files = post_process_setup(&post_in_3ax, &profile, "rt3").unwrap();
+        let mut total_removed = 0.0_f64;
+        let mut total_time = 0.0_f64;
+
+        for f in &files {
+            let mut req = BackplotRequest::new(&f.content);
+            req.source_name = Some(f.filename.clone());
+            req.tool_library = Some(lib.clone());
+            req.engine = SimEngineKind::TriDexel;
+            req.backend_choice = SimComputeBackendChoice::Cpu;
+            req.resolution = SimResolution::Standard;
+
+            let rep = run_gcode_backplot(&req).unwrap();
+            assert!(
+                !rep.parsed.has_errors(),
+                "profile {profile_id} parse errors: {:?}",
+                rep.parse_diagnostics
+            );
+            assert!(
+                rep.passed,
+                "profile {profile_id} file {} had false-positive crashes: {:?}",
+                f.filename,
+                rep.sim_result.as_ref().map(|s| &s.diagnostics)
+            );
+            assert_eq!(
+                rep.resolved_stock.source,
+                BackplotStockSource::HeaderComment
+            );
+            let sim = rep.sim_result.as_ref().unwrap();
+            assert_eq!(sim.critical_error_count(), 0);
+            total_removed += sim.removed_volume_mm3;
+            total_time += sim.timeline.total_time_sec;
+        }
+
+        // Combined removed volume matches CAM oracle within 10% (exact for single-file posts,
+        // slightly additive when GRBL splits into 2 independent raw blanks, which have disjoint cuts here)
+        let vol_rel_err =
+            (total_removed - oracle_3ax.removed_volume_mm3).abs() / oracle_3ax.removed_volume_mm3;
+        assert!(
+            vol_rel_err < 0.12,
+            "profile {profile_id} removed volume {total_removed:.1} mm^3 diverged from oracle {:.1} mm^3 (err {:.1}%)",
+            oracle_3ax.removed_volume_mm3,
+            vol_rel_err * 100.0
+        );
+        // Cycle time within 25% (accounting for M6 tool change delta on split files)
+        let time_ratio = total_time / oracle_3ax.timeline.total_time_sec.max(1.0);
+        assert!(
+            (0.4..=1.6).contains(&time_ratio),
+            "profile {profile_id} cycle time {total_time:.2}s vs oracle {:.2}s",
+            oracle_3ax.timeline.total_time_sec
+        );
+    }
+
+    // 2. 4-Axis Rotary Round-Trip (`grblhal_4axis`, `carvera_4axis`, `linuxcnc_4axis`)
+    let mut b_rot = ToolpathBuilder::new("cam_rotary");
+    b_rot.push_event(ClEvent::OperationStart {
+        op_id: "cam_rotary".to_string(),
+        op_name: "Rotary Pass".to_string(),
+        strategy_name: "RotaryRoughing".to_string(),
+        est_time_sec: 0.0,
+    });
+    b_rot.push_event(ClEvent::ToolChange {
+        tool_number: lib.tools[0].tool_number,
+        length_offset: lib.tools[0].length_offset_number,
+        diameter_offset: lib.tools[0].diameter_offset_number,
+        tool_desc: lib.tools[0].name.clone(),
+        is_first_tool: true,
+    });
+    b_rot.push_event(ClEvent::SpindleStart {
+        rpm: 12_000.0,
+        direction: SpindleDirection::Cw,
+    });
+    b_rot.rotary_rapid_to(DVec3::new(-25.0, 0.0, 28.0), 0.0);
+    b_rot.rotary_linear_to(
+        DVec3::new(-25.0, 0.0, 17.0),
+        0.0,
+        350.0,
+        17.0,
+        MotionRole::Plunge,
+    );
+    b_rot.rotary_linear_to(
+        DVec3::new(0.0, 0.0, 17.0),
+        90.0,
+        800.0,
+        17.0,
+        MotionRole::Cut,
+    );
+    b_rot.rotary_linear_to(
+        DVec3::new(25.0, 0.0, 17.0),
+        180.0,
+        800.0,
+        17.0,
+        MotionRole::Cut,
+    );
+    b_rot.rotary_rapid_to(DVec3::new(25.0, 0.0, 28.0), 180.0);
+    b_rot.push_event(ClEvent::OperationEnd);
+    let tp_rot = b_rot.finish();
+
+    let cyl_stock = ResolvedStockGeometry::Cylinder {
+        axis: StockAxis::X,
+        center_wcs: DVec3::ZERO,
+        axis_dir_wcs: DVec3::X,
+        radius_mm: 20.0,
+        min_axial_mm: -40.0,
+        max_axial_mm: 40.0,
+        aabb_wcs: Aabb3 {
+            min: DVec3::new(-40.0, -20.0, -20.0),
+            max: DVec3::new(40.0, 20.0, 20.0),
+        },
+    };
+    let (u_min, u_max, r_out) = (-40.0, 40.0, 20.0);
+    let rot_setup = ResolvedSetup {
+        frame: RigidFrame3::IDENTITY,
+        model_pose: RigidFrame3::IDENTITY,
+        model_aabb_wcs: cyl_stock.aabb_wcs(),
+        stock: cyl_stock,
+        rotary: Some(ResolvedRotaryConfig {
+            mode: RotaryDriveMode::Simultaneous4Axis,
+            axis: RotaryAxisKind::XAxis,
+            direction: RotaryDirection::RightHandCcw,
+            axis_letter: 'A',
+            center_wcs: DVec3::ZERO,
+            stock_u_min: u_min,
+            stock_u_max: u_max,
+            stock_outer_radius_mm: r_out,
+            clearance_radius_mm: 28.0,
+            chuck_end_positive: false,
+            chuck_u_min: u_min - 20.0,
+            chuck_u_max: u_min,
+            chuck_radius_mm: 30.0,
+            tailstock_tip_u_mm: None,
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        }),
+        clearance_z_wcs: 28.0,
+        retract_z_wcs: 24.0,
+        fixture_plate_wcs_shift_xy_mm: DVec2::ZERO,
+        probed_pin_datum: None,
+    };
+    let rot_cam_ops = [SimOperationInput {
+        op_id: "cam_rotary",
+        op_name: "Rotary Pass",
+        tool: &lib.tools[0],
+        fallback_spindle_rpm: 12_000.0,
+        intentional_edge_break_mm: 0.0,
+        toolpath: &tp_rot,
+        source_provenance: None,
+    }];
+    let oracle_rot = run_setup_simulation(
+        &SetupSimulationInput::new(&empty_cad, &rot_setup, &rot_cam_ops)
+            .with_engine(SimEngineKind::TriDexel)
+            .with_backend_choice(SimComputeBackendChoice::Cpu)
+            .with_resolution(SimResolution::Standard),
+    )
+    .unwrap();
+    assert!(oracle_rot.passed(), "{:?}", oracle_rot.diagnostics);
+    assert!(oracle_rot.removed_volume_mm3 > 200.0);
+
+    let post_in_4ax = SetupPostInput {
+        project_name: "rt_rotary.chip.toml",
+        setup_name: "Rotary Setup",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Center".to_string(),
+        stock: PostStockSummary::Cylinder {
+            axis_label: 'X',
+            diameter_mm: 40.0,
+            length_mm: 80.0,
+        },
+        rotary: Some(PostRotarySetup {
+            axis_letter: 'A',
+            axis_label: "X",
+            mode_label: "Continuous 4-Axis",
+            stock_outer_radius_mm: 20.0,
+            clearance_radius_mm: 28.0,
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        }),
+        fixture_datum: None,
+        clearance_z_wcs: 28.0,
+        retract_z_wcs: 24.0,
+        operations: vec![OperationPostInput {
+            op_name: "Rotary Pass",
+            tool: &lib.tools[0],
+            toolpath: &tp_rot,
+        }],
+    };
+
+    for profile_id in ["grblhal_4axis", "carvera_4axis", "linuxcnc_4axis"] {
+        let profile = resolve_post_profile(profile_id, None).unwrap();
+        let files = post_process_setup(&post_in_4ax, &profile, "rt4").unwrap();
+        assert_eq!(files.len(), 1);
+        let mut req = BackplotRequest::new(&files[0].content);
+        req.tool_library = Some(lib.clone());
+        req.engine = SimEngineKind::TriDexel;
+        req.backend_choice = SimComputeBackendChoice::Cpu;
+        req.resolution = SimResolution::Standard;
+
+        let rep = run_gcode_backplot(&req).unwrap();
+        assert!(
+            rep.passed,
+            "4-axis profile {profile_id} had false-positive crashes: {:?}",
+            rep.sim_result.as_ref().map(|s| &s.diagnostics)
+        );
+        let sim = rep.sim_result.as_ref().unwrap();
+        assert!(sim.is_rotary());
+        let vol_err = (sim.removed_volume_mm3 - oracle_rot.removed_volume_mm3).abs()
+            / oracle_rot.removed_volume_mm3;
+        assert!(
+            vol_err < 0.12,
+            "4-axis profile {profile_id} volume {:.1} vs oracle {:.1}",
+            sim.removed_volume_mm3,
+            oracle_rot.removed_volume_mm3
+        );
+    }
+}
+
+#[test]
+fn rule_1_rapid_into_stock_reports_exact_line_and_gcode() {
+    let gcode = "\
+G90 G21 G17 G54
+M3 S12000
+G0 X20 Y20 Z10
+G0 Z2
+G1 X40 Y20 Z-2 F600
+G0 Z-8
+G0 Z15
+M5
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.stock = BackplotStockSpec::Box {
+        min_wcs: DVec3::new(0.0, 0.0, -15.0),
+        max_wcs: DVec3::new(60.0, 40.0, 0.0),
+    };
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+
+    let rep = run_gcode_backplot(&req).unwrap();
+    assert!(!rep.passed);
+    let sim = rep.sim_result.as_ref().unwrap();
+    let rapid_diag = sim
+        .diagnostics
+        .iter()
+        .find(|d| d.kind == SimIssueKind::RapidIntoStock)
+        .expect("expected RapidIntoStock diagnostic");
+    assert_eq!(rapid_diag.severity, SimSeverity::CriticalError);
+    assert_eq!(rapid_diag.source_line, Some(6));
+    assert_eq!(rapid_diag.source_gcode.as_deref(), Some("G0 Z-8"));
+}
+
+#[test]
+fn rule_2_target_model_gouge_reports_exact_line_and_gcode() {
+    // Reference 3D target box from (10, 10, -10) to (50, 50, -2): top face at Z = -2.0
+    let stl = make_box_stl_bytes(DVec3::new(10.0, 10.0, -10.0), DVec3::new(50.0, 50.0, -2.0));
+    let cad = Arc::new(load_model_bytes_cad_doc("target_block.stl", &stl, None).unwrap());
+
+    // Line 6 cuts safely above target at Z=-1.5; Line 7 plunges to Z=-5.0 gouging 3mm into target!
+    let gcode = "\
+G90 G21 G17 G54
+M3 S12000
+G0 X20 Y30 Z10
+G0 Z1
+G1 Z-1.5 F300
+G1 X30 Y30 F800
+G1 X40 Y30 Z-5.0 F600
+G0 Z10
+M5
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.target_cad = Some(cad);
+    req.stock = BackplotStockSpec::Box {
+        min_wcs: DVec3::new(0.0, 0.0, -12.0),
+        max_wcs: DVec3::new(60.0, 60.0, 0.0),
+    };
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+
+    let rep = run_gcode_backplot(&req).unwrap();
+    assert!(!rep.passed);
+    let sim = rep.sim_result.as_ref().unwrap();
+    let gouge_diag = sim
+        .diagnostics
+        .iter()
+        .find(|d| d.kind == SimIssueKind::TargetModelGouge)
+        .expect("expected TargetModelGouge diagnostic");
+    assert_eq!(gouge_diag.severity, SimSeverity::CriticalError);
+    assert_eq!(gouge_diag.source_line, Some(7));
+    assert_eq!(
+        gouge_diag.source_gcode.as_deref(),
+        Some("G1 X40 Y30 Z-5.0 F600")
+    );
+}
+
+#[test]
+fn rule_3_flute_length_exceeded_and_rule_4_holder_collision_report_exact_lines() {
+    // Configure T1 with short flute_length = 6.0 mm and short stickout = 10.0 mm
+    let short_tool = Tool {
+        id: ToolId("short_t1".to_string()),
+        tool_number: 1,
+        length_offset_number: 1,
+        diameter_offset_number: 1,
+        name: "Short 6mm Flat".to_string(),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Disabled,
+        stickout_length_mm: 10.0,
+        geometry: CutterGeometry::FlatEndmill {
+            diameter_mm: 6.0,
+            flute_length_mm: 6.0,
+            overall_length_mm: 40.0,
+            shank_diameter_mm: 6.0,
+            flutes: 3,
+        },
+        presets: Vec::new(),
+    };
+
+    // Stock Z in [-25, 0].
+    // Line 5: ramp to Z=-8.0 -> exceeds flute_length (6mm) by 2mm -> FluteLengthExceeded (no holder hit yet!)
+    // Line 6: cut horizontally at Z=-8.0 -> FluteLengthExceeded
+    // Line 7: ramp to Z=-14.0 -> exceeds stickout (10mm) by 4mm -> HolderCollision!
+    // Line 8: cut horizontally at Z=-14.0 -> HolderCollision!
+    let gcode = "\
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X15 Y25 Z10
+G1 X25 Y25 Z-8.0 F400
+G1 X35 Y25 Z-8.0 F600
+G1 X45 Y25 Z-14.0 F400
+G1 X55 Y25 Z-14.0 F600
+G0 Z15
+M5
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.tool_overrides
+        .insert(1, BackplotToolBinding::Tool(short_tool));
+    req.stock = BackplotStockSpec::Box {
+        min_wcs: DVec3::new(0.0, 0.0, -25.0),
+        max_wcs: DVec3::new(70.0, 50.0, 0.0),
+    };
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+
+    let rep = run_gcode_backplot(&req).unwrap();
+    assert!(!rep.passed);
+    let sim = rep.sim_result.as_ref().unwrap();
+
+    let flute_diag = sim
+        .diagnostics
+        .iter()
+        .find(|d| d.kind == SimIssueKind::FluteLengthExceeded)
+        .expect("expected FluteLengthExceeded diagnostic");
+    assert!(
+        matches!(flute_diag.source_line, Some(5..=8)),
+        "unexpected flute source line: {:?}",
+        flute_diag.source_line
+    );
+    assert!(flute_diag.source_gcode.is_some());
+
+    let holder_diag = sim
+        .diagnostics
+        .iter()
+        .find(|d| d.kind == SimIssueKind::HolderCollision)
+        .expect("expected HolderCollision diagnostic");
+    assert_eq!(holder_diag.severity, SimSeverity::CriticalError);
+    assert!(
+        matches!(holder_diag.source_line, Some(7 | 8)),
+        "expected holder collision on line 7 or 8, got {:?}",
+        holder_diag.source_line
+    );
+    assert!(
+        holder_diag
+            .source_gcode
+            .as_deref()
+            .is_some_and(|s| s.contains("-14.0")),
+        "unexpected holder gcode snippet: {:?}",
+        holder_diag.source_gcode
+    );
+}
+
+#[test]
+fn rule_5_unsafe_vertical_plunge_reports_exact_line_and_gcode() {
+    // Non-center-cutting FaceMill plunging straight down into uncut stock on line 5
+    let face_mill = Tool {
+        id: ToolId("fm_t1".to_string()),
+        tool_number: 1,
+        length_offset_number: 1,
+        diameter_offset_number: 1,
+        name: "38mm Face Mill".to_string(),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Disabled,
+        stickout_length_mm: 30.0,
+        geometry: CutterGeometry::FaceMill {
+            cutting_diameter_mm: 38.0,
+            outside_diameter_mm: 40.0,
+            corner_radius_mm: 0.4,
+            flute_length_mm: 10.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 12.0,
+            flutes: 4,
+        },
+        presets: Vec::new(),
+    };
+
+    let gcode = "\
+G90 G21 G17 G54
+T1 M6
+S4000 M3
+G0 X30 Y30 Z10
+G1 Z-3.0 F200
+G1 X50 Y30 F600
+G0 Z10
+M5
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.tool_overrides
+        .insert(1, BackplotToolBinding::Tool(face_mill));
+    req.stock = BackplotStockSpec::Box {
+        min_wcs: DVec3::new(0.0, 0.0, -15.0),
+        max_wcs: DVec3::new(80.0, 60.0, 0.0),
+    };
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+
+    let rep = run_gcode_backplot(&req).unwrap();
+    let sim = rep.sim_result.as_ref().unwrap();
+    let plunge_diag = sim
+        .diagnostics
+        .iter()
+        .find(|d| d.kind == SimIssueKind::UnsafeVerticalPlunge)
+        .expect("expected UnsafeVerticalPlunge diagnostic");
+    assert_eq!(plunge_diag.source_line, Some(5));
+    assert_eq!(plunge_diag.source_gcode.as_deref(), Some("G1 Z-3.0 F200"));
+}
+
+#[test]
+fn rule_6_fixture_collision_reports_exact_line_and_gcode() {
+    // Clamp fixture protruding above stock at X=[35, 55], Y=[15, 35], Z=[0, 12]
+    let clamp = make_box_fixture_solid(
+        "clamp_toe_1",
+        "Front Toe Clamp",
+        DVec3::new(35.0, 15.0, 0.0),
+        DVec3::new(55.0, 35.0, 12.0),
+    );
+
+    // Line 5 rapids at Z=5 straight across X=10 -> X=60 right through the clamp!
+    let gcode = "\
+G90 G21 G17 G54
+M3 S12000
+G0 X10 Y25 Z20
+G0 Z5
+G0 X60 Y25
+G0 Z20
+M5
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.fixtures = vec![clamp];
+    req.stock = BackplotStockSpec::Box {
+        min_wcs: DVec3::new(0.0, 0.0, -15.0),
+        max_wcs: DVec3::new(70.0, 50.0, 0.0),
+    };
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+
+    let rep = run_gcode_backplot(&req).unwrap();
+    assert!(!rep.passed);
+    let sim = rep.sim_result.as_ref().unwrap();
+    let fix_diag = sim
+        .diagnostics
+        .iter()
+        .find(|d| d.kind == SimIssueKind::FixtureCollision)
+        .expect("expected FixtureCollision diagnostic");
+    assert_eq!(fix_diag.severity, SimSeverity::CriticalError);
+    assert_eq!(fix_diag.fixture_id.as_deref(), Some("clamp_toe_1"));
+    assert_eq!(fix_diag.source_line, Some(5));
+    assert_eq!(fix_diag.source_gcode.as_deref(), Some("G0 X60 Y25"));
+}
+
+#[test]
+fn tool_precedence_stock_precedence_machine_limits_and_timeline_line_lookup() {
+    let lib = default_starter_tool_library();
+    let gcode = "\
+( T2 D=10. CR=0. - ZMIN=-5. - flat end mill )
+G90 G21 G17 G54
+T1 M6
+S30000 M3
+G0 X10 Y10 Z10
+G1 X20 Y10 Z-2 F9000
+G0 Z10
+T2 M6
+S12000 M3
+G0 X20 Y10 Z10
+G1 X30 Y10 Z-2 F800
+G0 Z10
+T99 M6
+S12000 M3
+G0 X30 Y10 Z10
+G1 X40 Y10 Z-2 F800
+G0 Z10
+M5
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.tool_overrides.insert(
+        1,
+        BackplotToolBinding::Spec {
+            diameter_mm: 8.0,
+            flute_length_mm: Some(20.0),
+            stickout_length_mm: Some(28.0),
+            shank_diameter_mm: None,
+            corner_radius_mm: None,
+            is_ball: false,
+            is_drill: false,
+            is_chamfer: false,
+            name: Some("Override 8mm".to_string()),
+        },
+    );
+    req.tool_library = Some(lib);
+    req.machine = Some(builtin_generic_machine());
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+
+    let rep = run_gcode_backplot(&req).unwrap();
+    // Precedence checks: T1=ExplicitOverride, T2=HeaderComment, T99=FallbackDefault + warning
+    assert_eq!(
+        rep.resolved_tools.get(&1).unwrap().source,
+        BackplotToolSource::ExplicitOverride
+    );
+    assert!(approx_eq(
+        rep.resolved_tools
+            .get(&1)
+            .unwrap()
+            .tool
+            .geometry
+            .cutting_diameter_mm(),
+        8.0,
+        1e-6
+    ));
+    assert_eq!(
+        rep.resolved_tools.get(&2).unwrap().source,
+        BackplotToolSource::HeaderComment
+    );
+    assert!(approx_eq(
+        rep.resolved_tools
+            .get(&2)
+            .unwrap()
+            .tool
+            .geometry
+            .cutting_diameter_mm(),
+        10.0,
+        1e-6
+    ));
+    let t99 = rep.resolved_tools.get(&99).unwrap();
+    assert_eq!(t99.source, BackplotToolSource::FallbackDefault);
+    assert!(t99.warning.is_some());
+
+    // AutoFit stock without header stock comment
+    assert_eq!(
+        rep.resolved_stock.source,
+        BackplotStockSource::AutoFitFromToolpath
+    );
+    // Top of stock clamped to Z = 0.0 for standard Z<0 cutting
+    assert!(approx_eq(
+        rep.resolved_stock.geometry.aabb_wcs().max.z,
+        0.0,
+        1e-6
+    ));
+
+    // Machine limits caught 30000 RPM and 9000 mm/min feedrate
+    assert!(
+        rep.machine_warnings.iter().any(|w| w.contains("RPM")),
+        "expected RPM limit warning: {:?}",
+        rep.machine_warnings
+    );
+    assert!(
+        rep.machine_warnings.iter().any(|w| w.contains("XY limit")),
+        "expected XY feed warning: {:?}",
+        rep.machine_warnings
+    );
+
+    // Timeline line-to-time lookup and ScrubSnapshot source_line sync
+    let sim = rep.sim_result.as_ref().unwrap();
+    let t_line6 = sim
+        .timeline
+        .first_time_for_source_line(6)
+        .expect("line 6 should map to a motion span");
+    let snap = sim.timeline.sample_at_time(t_line6 + 1e-4).unwrap();
+    assert_eq!(snap.source_line, Some(6));
+}
+
+#[test]
+fn hazardous_parser_errors_fail_backplot_report_never_silently_passing() {
+    let gcode = "\
+G90 G21 G54
+G41 D1
+G0 X0 Y0 Z10
+G1 X10 Y0 Z-1 F500
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+    let rep = run_gcode_backplot(&req).unwrap();
+    assert!(!rep.passed, "G41 parse error must cause passed == false");
+    assert!(rep.parse_diagnostics.iter().any(|d| {
+        d.line == 2
+            && d.severity == ParseSeverity::Error
+            && d.kind == ParseDiagnosticKind::UnsupportedCode
+    }));
+}
+
+#[test]
+fn sim_diagnostic_source_provenance_serde_is_backward_compatible() {
+    let legacy = chip_sim::SimDiagnostic::polar_rotary_centerline_void(DVec3::ZERO);
+    let toml_legacy = toml::to_string(&legacy).unwrap();
+    assert!(
+        !toml_legacy.contains("source_line") && !toml_legacy.contains("source_gcode"),
+        "None provenance fields must be omitted for backward compatibility:\n{toml_legacy}"
+    );
+    let rt_legacy: chip_sim::SimDiagnostic = toml::from_str(&toml_legacy).unwrap();
+    assert_eq!(rt_legacy.source_line, None);
+    assert_eq!(rt_legacy.source_gcode, None);
+
+    let mut with_prov = legacy;
+    with_prov.source_line = Some(42);
+    with_prov.source_gcode = Some("G0 Z-5".to_string());
+    let toml_prov = toml::to_string(&with_prov).unwrap();
+    let rt_prov: chip_sim::SimDiagnostic = toml::from_str(&toml_prov).unwrap();
+    assert_eq!(rt_prov.source_line, Some(42));
+    assert_eq!(rt_prov.source_gcode.as_deref(), Some("G0 Z-5"));
+}

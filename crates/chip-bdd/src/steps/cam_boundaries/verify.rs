@@ -312,6 +312,8 @@ mod tests {
             message: "injected holder crash".to_string(),
             fixture_id: None,
             fixture_name: None,
+            source_line: None,
+            source_gcode: None,
         });
         let forbidden_err =
             verify_sim_has_none_of_kinds(&sim, &[SimIssueKind::HolderCollision], "holder_guard");

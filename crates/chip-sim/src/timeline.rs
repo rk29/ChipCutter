@@ -13,6 +13,36 @@ use serde::{Deserialize, Serialize};
 /// junction deviation, tool-change duration, and 4th-axis rotary slew have a single source of truth.
 pub type MachineKinematicsConfig = MachineKinematicsSpec;
 
+/// Optional G-code source-line provenance attached to a [`SimOperationInput`] for
+/// standalone backplot simulation (`chip-gcode`).
+#[derive(Debug, Clone, Copy)]
+pub struct SimSourceProvenance<'a> {
+    /// 1-based G-code source line number for each segment in `toolpath.segments_wcs`.
+    pub segment_source_lines: &'a [usize],
+    /// Full 0-indexed raw G-code lines (`raw_source_lines[line_number - 1]`).
+    pub raw_source_lines: &'a [String],
+}
+
+impl<'a> SimSourceProvenance<'a> {
+    /// Returns the 1-based source line number for `local_seg_idx`, if mapped.
+    #[inline]
+    pub fn line_for_segment(&self, local_seg_idx: usize) -> Option<usize> {
+        self.segment_source_lines
+            .get(local_seg_idx)
+            .copied()
+            .filter(|&line| line > 0)
+    }
+
+    /// Returns the trimmed raw G-code text for a 1-based `line_number`, if present.
+    #[inline]
+    pub fn gcode_for_line(&self, line_number: usize) -> Option<&'a str> {
+        line_number
+            .checked_sub(1)
+            .and_then(|idx| self.raw_source_lines.get(idx))
+            .map(|s| s.trim())
+    }
+}
+
 /// Borrowed operation descriptor passed to [`SimulationTimeline::from_operations`] and `run_setup_simulation`.
 #[derive(Debug, Clone, Copy)]
 pub struct SimOperationInput<'a> {
@@ -23,9 +53,18 @@ pub struct SimOperationInput<'a> {
     /// Intentional axial edge-break or engraving depth (`mm`) on unmodeled sharp CAD edges (`0.0` for all B-Rep surfaces).
     pub intentional_edge_break_mm: f64,
     pub toolpath: &'a GeneratedToolpath,
+    /// Optional G-code source-line provenance for standalone backplot (`None` for CAM project runs).
+    pub source_provenance: Option<SimSourceProvenance<'a>>,
 }
 
 impl<'a> SimOperationInput<'a> {
+    /// Attaches G-code source-line provenance to this operation input.
+    #[inline]
+    pub const fn with_source_provenance(mut self, provenance: SimSourceProvenance<'a>) -> Self {
+        self.source_provenance = Some(provenance);
+        self
+    }
+
     /// Builds a [`SimOperationInput`] from a CAM [`Operation`], [`Tool`], and [`GeneratedToolpath`].
     pub fn from_operation(
         op: &'a Operation,
@@ -90,6 +129,7 @@ impl<'a> SimOperationInput<'a> {
             fallback_spindle_rpm: cutting.spindle_rpm,
             intentional_edge_break_mm,
             toolpath,
+            source_provenance: None,
         }
     }
 }
@@ -131,6 +171,9 @@ pub struct MotionSpan {
     pub dist_end_mm: f64,
     pub commanded_feed_mm_min: f64,
     pub spindle_rpm: f64,
+    /// Optional 1-based G-code source line number for standalone backplot playback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_line: Option<usize>,
 }
 
 /// Live metadata while scrubbing or playing through an `M6` tool-change window between operations.
@@ -170,6 +213,9 @@ pub struct ScrubSnapshot {
     pub spindle_rpm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_change: Option<ToolChangeSnapshot>,
+    /// Optional 1-based G-code source line number for standalone backplot playback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_line: Option<usize>,
 }
 
 /// Unified Setup-wide timeline with trapezoidal corner-limited cycle time and `O(log N)` scrub queries.
@@ -404,6 +450,10 @@ impl SimulationTimeline {
                     let d0 = cur_dist_mm;
                     let d1 = d0 + eff_dist;
 
+                    let source_line = op
+                        .source_provenance
+                        .and_then(|prov| prov.line_for_segment(local_idx));
+
                     timeline.motion_spans.push(MotionSpan {
                         global_seg_idx,
                         op_idx,
@@ -415,6 +465,7 @@ impl SimulationTimeline {
                         dist_end_mm: d1,
                         commanded_feed_mm_min,
                         spindle_rpm,
+                        source_line,
                     });
 
                     cur_time_sec = t1;
@@ -608,6 +659,22 @@ impl SimulationTimeline {
         self.total_time_sec
     }
 
+    /// Returns the first [`MotionSpan`] originating from 1-based G-code `source_line`, if any.
+    #[must_use]
+    pub fn first_span_for_source_line(&self, source_line: usize) -> Option<&MotionSpan> {
+        self.motion_spans
+            .iter()
+            .find(|span| span.source_line == Some(source_line))
+    }
+
+    /// Returns the timeline start timestamp (`sec`) of the first motion span originating from
+    /// 1-based G-code `source_line` (for interactive click-line-to-scrub synchronization).
+    #[must_use]
+    pub fn first_time_for_source_line(&self, source_line: usize) -> Option<f64> {
+        self.first_span_for_source_line(source_line)
+            .map(|span| span.t_start_sec)
+    }
+
     fn snapshot_for_span(
         &self,
         span: &MotionSpan,
@@ -656,6 +723,7 @@ impl SimulationTimeline {
             commanded_feed_mm_min: span.commanded_feed_mm_min,
             spindle_rpm: span.spindle_rpm,
             tool_change: None,
+            source_line: span.source_line,
         }
     }
 }
@@ -862,6 +930,7 @@ mod tests {
                 fallback_spindle_rpm: 12_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp_const,
+                source_provenance: None,
             }],
             MachineKinematicsConfig::default(),
         );
@@ -903,6 +972,7 @@ mod tests {
                 fallback_spindle_rpm: 12_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp_opt,
+                source_provenance: None,
             }],
             MachineKinematicsConfig::default(),
         );
@@ -961,6 +1031,7 @@ mod tests {
                     fallback_spindle_rpm: 12_000.0,
                     intentional_edge_break_mm: 0.0,
                     toolpath: &tp1,
+                    source_provenance: None,
                 },
                 SimOperationInput {
                     op_id: "op_finish",
@@ -969,6 +1040,7 @@ mod tests {
                     fallback_spindle_rpm: 12_000.0,
                     intentional_edge_break_mm: 0.0,
                     toolpath: &tp2,
+                    source_provenance: None,
                 },
             ],
             kin,
@@ -1023,6 +1095,7 @@ mod tests {
                     fallback_spindle_rpm: 12_000.0,
                     intentional_edge_break_mm: 0.0,
                     toolpath: &tp3,
+                    source_provenance: None,
                 },
                 SimOperationInput {
                     op_id: "op_finish_350",
@@ -1031,6 +1104,7 @@ mod tests {
                     fallback_spindle_rpm: 12_000.0,
                     intentional_edge_break_mm: 0.0,
                     toolpath: &tp4,
+                    source_provenance: None,
                 },
             ],
             kin,

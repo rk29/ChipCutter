@@ -372,6 +372,7 @@ fn fault_injection_vertical_retract_through_undercut_roof_triggers_crash_and_gou
         fallback_spindle_rpm: 8_000.0,
         intentional_edge_break_mm: 0.0,
         toolpath: &bad_tp,
+        source_provenance: None,
     });
 
     for (label, backend) in [

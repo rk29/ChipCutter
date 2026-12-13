@@ -1,6 +1,7 @@
 //! Project document state, deterministic `.chip.toml` serialization, CAD SHA-256 verification,
 //! project invariant validation, and instant Undo/Redo history (`chip-project`).
 
+pub mod backplot;
 pub(crate) mod bundle;
 pub(crate) mod cache;
 pub(crate) mod dispatcher;
@@ -13,6 +14,11 @@ pub(crate) mod toml_io;
 pub(crate) mod validation;
 pub(crate) mod wizards;
 
+pub use backplot::{
+    BackplotReport, BackplotRequest, BackplotResolvedStock, BackplotStockSource, BackplotStockSpec,
+    BackplotToolBinding, BackplotToolResolution, BackplotToolSource, resolve_backplot_stock,
+    resolve_backplot_tools, run_gcode_backplot, validate_backplot_machine_limits,
+};
 pub use bundle::{
     BundleError, ChipzExportSummary, ChipzPackOptions, MAX_CHIPZ_ENTRIES, TempExtractGuard,
     create_private_temp_extract_dir, export_chipz_bundle, external_or_suspicious_assets_referenced,

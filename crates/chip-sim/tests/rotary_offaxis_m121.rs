@@ -475,6 +475,7 @@ fn m121_eccentric_crankshaft_under_axis_finishing_and_tri_dexel_accuracy() {
                 fallback_spindle_rpm: 12_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp_rough,
+                source_provenance: None,
             },
             SimOperationInput {
                 op_id: "op_m121_finish",
@@ -483,6 +484,7 @@ fn m121_eccentric_crankshaft_under_axis_finishing_and_tri_dexel_accuracy() {
                 fallback_spindle_rpm: 15_000.0,
                 intentional_edge_break_mm: 0.0,
                 toolpath: &tp_finish,
+                source_provenance: None,
             },
         ],
         resolution: SimResolution::Standard,
