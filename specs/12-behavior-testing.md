@@ -259,6 +259,40 @@ Without leaking any environment tags into `.feature` files:
 
 ---
 
+## Behavior-Test-Only Line & Branch Code Coverage (Phase 43)
+
+To quantify how much of ChipCutter's production codebase is exercised strictly by end-to-end Gherkin behavior scenarios—separately per driver backend (`in-process`, `cli`, `gui`) and as an exact deduplicated union—ChipCutter ships a deterministic, script-driven LLVM coverage pipeline with zero new Rust crate dependencies and zero LLM post-processing.
+
+### Architecture & Isolation Guarantees
+- **Single-Binary `cfg(test) = false` Isolation:** `scripts/bdd_coverage.py` compiles and runs only `crates/chip-bdd/src/bin/bdd_report.rs`, which links all `20` non-BDD workspace library crates directly with `cfg(test) = false`. All three drivers (`InProcessDriver`, `CliDriver` via `chip_cli::run_from_args`, and `GuiDriver` via `ChipCutterApp::new_headless` with `WGPU_BACKEND=vulkan`) execute 100% in-process with zero child subprocess spawns, ensuring that zero `#[cfg(test)]` unit tests, zero `crates/*/tests/` integration tests, zero `examples/`, zero `benches/`, and zero `behavior_scenarios.rs` meta-audits pollute coverage counters.
+- **Dedicated Cargo Profile (`[profile.bdd-coverage]`):** Root `Cargo.toml` defines `[profile.bdd-coverage]` (`inherits = "release"`, `opt-level = 1`, `lto = false`, `strip = "none"`, `debug = true`, `debug-assertions = false`, `codegen-units = 16`) so LLVM coverage maps (`covmap`) and DWARF metadata survive cleanly without `debug_assert!` branch noise. Instrumented artifacts build inside an isolated `CARGO_TARGET_DIR` (default `target/bdd-coverage`, overridable via `--target-dir`) so normal developer/agent target caches are never invalidated.
+- **Sysroot-Matched LLVM Instrumentation:** Requires `rustup component add llvm-tools` so `scripts/bdd_coverage.py` resolves version-matched `llvm-profdata` and `llvm-cov` directly from `$(rustc --print sysroot)/lib/rustlib/<host>/bin/` (never mixing system `apt` LLVM versions). Compiles with `-C instrument-coverage -Z coverage-options=branch` (`stable` + `RUSTC_BOOTSTRAP=1` by default for CI/`Cargo.lock` parity, or `--toolchain nightly` natively).
+- **Zero-Double-Counting Sparse Merge & Mathematical Proofs:** `bdd-report` runs sequentially for `--driver in-process`, `--driver cli`, and `WGPU_BACKEND=vulkan ... --driver gui` (each enforcing `--fail-on-unsupported --fail-on-ignored`) into isolated `.profraw` directories. `llvm-profdata merge -sparse` merges per-driver profiles and then combines them into `combined.profdata` **before** `llvm-cov export` evaluates `count > 0` per executable line and branch arm, so code hit by 1, 2, or 3 drivers is counted **exactly once**. `scripts/bdd_coverage.py` filters exported JSON strictly to workspace `crates/` (excluding `crates/chip-bdd/`, `tests/`, `examples/`, `benches/`, `build.rs`, Cargo registry sources, and Rust stdlib) and mechanically asserts:
+  1. Exact per-file and aggregate set-union equality: `covered(combined) == covered(in-process) ∪ covered(cli) ∪ covered(gui)` for **both** lines and branches.
+  2. Aggregate and per-crate bounds: `max(in_process, cli, gui) <= combined <= in_process + cli + gui`.
+  3. Exact unique-vs.-shared overlap partition: `only_in_process + only_cli + only_gui + shared_2 + shared_all_3 == total_covered` and `total_covered + uncovered == total_count` for **both** lines and branches.
+- **Scope Classification (`Core Production 18` vs. `All Libraries 20`):**
+  - **`core_18` *(primary headline metric)*:** `chip-bvh`, `chip-cad`, `chip-cam`, `chip-cl`, `chip-cli` (lib), `chip-gcode`, `chip-geom2d`, `chip-gui` (lib), `chip-machines`, `chip-math`, `chip-mcp`, `chip-mesh-io`, `chip-post`, `chip-project`, `chip-sim`, `chip-sketch`, `chip-stock`, `chip-tools`.
+  - **`all_20`:** `core_18` plus the two built-in sample/fixture crates (`chip-demos`, `chip-fixtures`).
+  - Thin binary-only launcher wrappers not linked by `bdd-report` (`crates/chip-cli/src/main.rs`, `crates/chip-gui/src/main.rs`, `crates/chip-gui/src/linux_gsettings.rs`) are explicitly recorded under `excluded_binary_wrappers`.
+
+### Ledger Schema, Progression Dashboard, & CI Integration
+- **Monotonic Coverage Ledger (`docs/bdd-coverage.json`, `schema_version = 1`):** Persists the verified `latest` snapshot (toolchain, profile, scenario counts, `excluded_binary_wrappers`, `scopes.core_18`, `scopes.all_20`, per-crate breakdown across all `20` libraries, and `verification` invariant flags) alongside monotonic release/commit `history` entries.
+- **Offline Verification & Progression Dashboard:** `python3 scripts/bdd_coverage.py --check-invariants --ledger docs/bdd-coverage.json` and `python3 scripts/update_progression.py --check-coverage-ledger` validate schema version, crate classification, and all non-double-counting set-union/bounds/overlap invariants offline with zero working-tree mutations. `scripts/update_progression.py --update-html` embeds `DATA.bdd_code_coverage` into [`docs/progression.html`](../docs/progression.html), rendering a zero-dependency **BDD Code Coverage (Line & Branch)** dashboard card with KPI strips, `Core (18)` / `All (20)` scope toggle, 3-mode Canvas 2D charts (**Backend vs. Deduplicated Combined**, **Unique vs. Shared Coverage Overlap**, and **Release History Trend**), sortable 20-crate breakdown table, and methodology footer.
+- **Reproducible CI Job (`.github/workflows/ci.yml`):** The `bdd-coverage` job runs on `push` to `main` and `workflow_dispatch` with `dtolnay/rust-toolchain` (`components: llvm-tools`) and `mesa-vulkan-drivers`, executes the Python test suite (`51` tests across `scripts/tests/`), collects live 3-backend line and branch coverage, publishes the Markdown summary to `$GITHUB_STEP_SUMMARY`, validates `--check-invariants` and `--check-coverage-ledger`, and uploads JSON, Markdown, and HTML drill-down artifacts.
+
+### Verified Phase 43 Baseline (`docs/bdd-coverage.json`, `rustc 1.100.1` / `LLVM 23.1.5`)
+Measured across all `240` Active scenarios (`687/687` 3-driver executions: `240` `in-process`, `208` `cli`, `239` `gui`; `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`):
+
+| Scope | Metric | `in-process` | `cli` | `gui` | Deduplicated `combined` | Unique (`in-proc` / `cli` / `gui`) | Shared (`2` / `All 3`) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Core Production (`18` crates)** | **Lines** (`180,181`) | `83,551` (`46.37%`) | `71,630` (`39.75%`) | `86,366` (`47.93%`) | **`93,053` (`51.64%`)** | `60` / `6,203` / `3,167` | `18,752` / `64,871` |
+| **Core Production (`18` crates)** | **Branches** (`37,982`) | `13,873` (`36.53%`) | `12,542` (`33.02%`) | `14,211` (`37.42%`) | **`15,210` (`40.05%`)** | `6` / `948` / `368` | `2,360` / `11,528` |
+| **All Libraries (`20` crates)** | **Lines** (`189,729`) | `85,141` (`44.88%`) | `72,651` (`38.29%`) | `87,959` (`46.36%`) | **`94,646` (`49.88%`)** | `60` / `6,203` / `3,167` | `19,327` / `65,889` |
+| **All Libraries (`20` crates)** | **Branches** (`39,140`) | `13,982` (`35.72%`) | `12,621` (`32.25%`) | `14,320` (`36.59%`) | **`15,319` (`39.14%`)** | `6` / `948` / `368` | `2,390` / `11,607` |
+
+---
+
 ## Governance & Lifecycle (Rules 3, 5 & 6)
 
 - **Adding behaviors:** During phase planning, add new `.feature` files (or new `Scenario:` entries) tagged `@ignore` alongside `plans/pXXX-<short-name>/`, [`specs/10-roadmap.md`](10-roadmap.md), and [`BACKLOG.md`](../BACKLOG.md) (per [`PLANNING.md`](../PLANNING.md)), ensuring each `As a <Persona>` header matches `behavior/personas/*.md`. As each milestone implements the behavior across applicable drivers, bind its canonical steps in `crates/chip-bdd/src/steps/` and remove `@ignore`.
@@ -268,5 +302,5 @@ Without leaking any environment tags into `.feature` files:
   - Zero orphaned step bindings (`unused_bindings`), zero globally unused closed-set `StepParam` enum variants (`unused_enum_variants`), and zero ambiguous adjacent contextual operation pairs (`no_ambiguous_adjacent_contextual_ops`).
   - Every `Feature:` references a defined persona in `behavior/personas/`.
   - No forbidden runner/CI-mechanics tags leak into `.feature` files, and no scenario carries both `@ignore` and `@disabled`.
-  - `python3 scripts/update_progression.py --check-step-stats-parity` confirms exact Rust↔Python template reuse agreement at `HEAD`.
+  - `python3 scripts/update_progression.py --check-step-stats-parity --check-coverage-ledger` and `python3 scripts/bdd_coverage.py --check-invariants --ledger docs/bdd-coverage.json` confirm exact Rust↔Python template reuse agreement and offline coverage ledger non-double-counting invariants at `HEAD`.
   - Phase completion and release gates run `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` to enforce zero `Not Yet Supported` and zero remaining `@ignore` scenarios.

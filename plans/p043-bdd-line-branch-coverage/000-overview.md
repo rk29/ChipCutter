@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 43 — Behavior-Test-Only Line & Branch Coverage Reporting & Progression Integration (Planned — p43-m1–p43-m4)
+# Phase 43 — Behavior-Test-Only Line & Branch Coverage Reporting & Progression Integration (Completed — p43-m1–p43-m4)
 
 Delivers deterministic, script-driven **line and branch code coverage** measured **exclusively from ChipCutter's behavior test suite** (`chip-bdd` via `bdd-report`), broken down per test backend (`in-process`, `cli`, `gui`) alongside a **deduplicated combined result** that mathematically never double-counts code exercised by multiple backends. Persists verified coverage snapshots and release history in a privacy-safe monotonic JSON ledger (`docs/bdd-coverage.json`), integrates interactive Canvas 2D coverage charts, overlap proofs, and a sortable 20-crate breakdown directly into `docs/progression.html`, and adds a reproducible `bdd-coverage` CI job—all with **zero LLM interpretation of coverage results**, **zero new Rust crate dependencies**, and **zero modifications to existing `.feature` files**.
 
@@ -45,18 +45,19 @@ Delivers deterministic, script-driven **line and branch code coverage** measured
 
 ---
 
-## Quantitative Baseline & Target Outcomes
+## Quantitative Baseline & Verified Outcomes
 
-| Metric | Verified Post-Phase 42 Baseline (`v0.42.0`) | Target Phase 43 Outcome (`p43-m4`) |
+| Metric | Verified Post-Phase 42 Baseline (`v0.42.0`) | Verified Phase 43 Outcome (`p43-m4`) |
 |---|---|---|
 | Workspace crates | `21` (`20` non-BDD libs + `chip-bdd`) | **`21`** (`0` new crates, `0` new Rust dependencies) |
 | Feature files / Active BDD scenarios | `83` files / `240` Active (`0` `@ignore`, `0` `@disabled`) | **`83` files / `240` Active** (`0` `.feature` files modified under Rule 5) |
 | 3-driver parity (`InProcess` / `CLI` / `GUI`) | `687/687` (`240` / `208` / `239`, `0` NYS) | **`687/687`** (`100%` passing, `0` NYS, `0` `@ignore`) |
-| Behavior-test-only line & branch coverage ledger | None | **Committed `docs/bdd-coverage.json` (`schema_version = 1`)** covering `in-process`, `cli`, `gui`, and deduplicated `combined` across `core_18` & `all_20` + all `20` crates |
-| Set-union non-double-counting proof | None | **100% verified** (`covered(combined) == ∪ covered(drivers)` per file & aggregate for lines and branches, enforced in both `bdd_coverage.py` and `--check-coverage-ledger`) |
+| Behavior-test-only line & branch coverage (`Core 18`) | None | **`51.64%` lines** (`93,053 / 180,181`) / **`40.05%` branches** (`15,210 / 37,982`) — `in-process` `46.37%`/`36.53%`, `cli` `39.75%`/`33.02%`, `gui` `47.93%`/`37.42%` |
+| Behavior-test-only line & branch coverage (`All 20`) | None | **`49.88%` lines** (`94,646 / 189,729`) / **`39.14%` branches** (`15,319 / 39,140`) — `in-process` `44.88%`/`35.72%`, `cli` `38.29%`/`32.25%`, `gui` `46.36%`/`36.59%` |
+| Committed ledger & set-union proof (`docs/bdd-coverage.json`) | None | **`schema_version = 1` committed & 100% verified** (`set_union_exact_lines`, `set_union_exact_branches`, `bounds_verified`, `overlap_partition_verified` all `true`; `0` double-counting) |
 | Progression dashboard (`docs/progression.html`) | Behavioral scenario coverage only | **Live BDD Code Coverage (Line & Branch)** panel: KPI strip, `Core (18)` / `All (20)` scope toggle, 3-view Canvas 2D chart, & sortable 20-crate breakdown |
-| Python test suite (`scripts/tests/`) | `12` tests (`test_progression_templates.py`) | **`25+` deterministic unit & negative tests** (`test_bdd_coverage.py` + `test_progression_templates.py`, including double-count rejection) |
-| CI coverage automation (`.github/workflows/ci.yml`) | None | **Reproducible `bdd-coverage` job** (`push` on `main` + `workflow_dispatch`, `llvm-tools` + `mesa-vulkan-drivers`, JSON/HTML artifact upload) |
+| Python test suite (`scripts/tests/`) | `12` tests (`test_progression_templates.py`) | **`51` deterministic unit & negative tests** (`test_bdd_coverage.py`, `test_progression_coverage.py`, `test_progression_templates.py`, including double-count rejection) |
+| CI coverage automation (`.github/workflows/ci.yml`) | None | **Reproducible `bdd-coverage` job** (`push` on `main` + `workflow_dispatch`, `llvm-tools` + `mesa-vulkan-drivers`, `$GITHUB_STEP_SUMMARY`, JSON/Markdown/HTML artifact upload) |
 
 ---
 
@@ -82,9 +83,9 @@ Delivers deterministic, script-driven **line and branch code coverage** measured
 
 ## Phase Exit Criteria
 
-- [ ] `[profile.bdd-coverage]` in `Cargo.toml` and `scripts/bdd_coverage.py` build `bdd-report` once in an isolated target directory and collect behavior-test-only line and branch coverage for `in-process`, `cli`, `gui`, and deduplicated `combined` using sysroot-matched `llvm-profdata` and `llvm-cov`.
-- [ ] Exact set-union deduplication (`covered(combined) == covered(in-process) ∪ covered(cli) ∪ covered(gui)`) and overlap partitions (`only_in_process + only_cli + only_gui + shared_2 + shared_all_3 == total_covered`) are mechanically verified for **both** lines and branches across all `20` library crates, backed by positive and negative Python unit tests (`scripts/tests/test_bdd_coverage.py`).
-- [ ] `docs/bdd-coverage.json` (`schema_version = 1`) commits ChipCutter's live verified 3-backend baseline (`core_18` + `all_20` + 20-crate breakdown + monotonic `history`), and `scripts/update_progression.py --check-coverage-ledger` validates schema and deduplication math offline with zero working-tree mutations.
-- [ ] `docs/progression.html` renders the interactive zero-dependency **BDD Code Coverage (Line & Branch)** dashboard (KPI cards, `Core (18)` / `All (20)` toggle, 3-view Canvas 2D chart, sortable 20-crate table, and methodology footer) from `DATA.bdd_code_coverage`.
-- [ ] `.github/workflows/ci.yml` includes the reproducible `bdd-coverage` job (`push` on `main` + `workflow_dispatch`) with `llvm-tools` and `mesa-vulkan-drivers` publishing coverage summaries and artifacts.
-- [ ] Zero `.feature` files are modified (`83` files, `240` Active scenarios, `687/687` 3-driver parity, `0` `@ignore`, `0` `@disabled`, `0` NYS), zero new Rust crate dependencies are added, all specs/docs are synchronized with valid relative links, and the full `AGENTS.md` §4 release gate passes cleanly.
+- [x] `[profile.bdd-coverage]` in `Cargo.toml` and `scripts/bdd_coverage.py` build `bdd-report` once in an isolated target directory and collect behavior-test-only line and branch coverage for `in-process`, `cli`, `gui`, and deduplicated `combined` using sysroot-matched `llvm-profdata` and `llvm-cov`.
+- [x] Exact set-union deduplication (`covered(combined) == covered(in-process) ∪ covered(cli) ∪ covered(gui)`) and overlap partitions (`only_in_process + only_cli + only_gui + shared_2 + shared_all_3 == total_covered`) are mechanically verified for **both** lines and branches across all `20` library crates, backed by positive and negative Python unit tests (`scripts/tests/test_bdd_coverage.py`).
+- [x] `docs/bdd-coverage.json` (`schema_version = 1`) commits ChipCutter's live verified 3-backend baseline (`core_18` + `all_20` + 20-crate breakdown + monotonic `history`), and `scripts/update_progression.py --check-coverage-ledger` validates schema and deduplication math offline with zero working-tree mutations.
+- [x] `docs/progression.html` renders the interactive zero-dependency **BDD Code Coverage (Line & Branch)** dashboard (KPI cards, `Core (18)` / `All (20)` toggle, 3-view Canvas 2D chart, sortable 20-crate table, and methodology footer) from `DATA.bdd_code_coverage`.
+- [x] `.github/workflows/ci.yml` includes the reproducible `bdd-coverage` job (`push` on `main` + `workflow_dispatch`) with `llvm-tools` and `mesa-vulkan-drivers` publishing coverage summaries and artifacts.
+- [x] Zero `.feature` files are modified (`83` files, `240` Active scenarios, `687/687` 3-driver parity, `0` `@ignore`, `0` `@disabled`, `0` NYS), zero new Rust crate dependencies are added, all specs/docs are synchronized with valid relative links, and the full `AGENTS.md` §4 release gate passes cleanly.

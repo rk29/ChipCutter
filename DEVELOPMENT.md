@@ -158,6 +158,31 @@ WAYLAND_DISPLAY= WINIT_UNIX_BACKEND=x11 WGPU_BACKEND=vulkan xvfb-run -a cargo ru
 WAYLAND_DISPLAY= WINIT_UNIX_BACKEND=x11 WGPU_BACKEND=vulkan xvfb-run -a cargo run -p chip-gui -- --demo-vcarve --theme light --self-test-screenshot /tmp/vcarve_light.png
 ```
 
+### Behavior-Test-Only Line & Branch Coverage
+ChipCutter measures line and branch code coverage **strictly from its Gherkin behavior test suite** (`chip-bdd` via `bdd-report` with `cfg(test) = false`) across `in-process`, `cli`, and `gui` (`WGPU_BACKEND=vulkan`) using LLVM source-based instrumentation and `llvm-profdata merge -sparse` so combined coverage never double-counts code hit by multiple backends.
+
+- **Prerequisite:** Install the sysroot-matched `llvm-tools` component so `scripts/bdd_coverage.py` invokes the exact LLVM version bundled with `rustc` (never mix system `apt` LLVM binaries):
+  ```bash
+  rustup component add llvm-tools
+  ```
+- **Isolated Profile & Target Cache:** Builds use the dedicated `[profile.bdd-coverage]` profile in `Cargo.toml` (`opt-level = 1`, `lto = false`, `strip = "none"`, `debug = true`, `debug-assertions = false`) inside an isolated target directory (`target/bdd-coverage` by default, overridable via `--target-dir` or `$BDD_COVERAGE_TARGET_DIR`) so standard developer target caches remain untouched.
+
+```bash
+# Collect 3-backend line & branch coverage, mathematically verify zero double-counting,
+# print a concise summary, and update docs/bdd-coverage.json:
+python3 scripts/bdd_coverage.py --update-ledger --print-summary
+
+# Generate an optional HTML line/branch drill-down report for local inspection:
+python3 scripts/bdd_coverage.py --html-dir /tmp/chipcutter-bdd-cov-html --print-summary
+
+# Use nightly natively (without RUSTC_BOOTSTRAP=1) if desired:
+python3 scripts/bdd_coverage.py --toolchain nightly --print-summary
+
+# Verify committed ledger schema & non-double-counting invariants offline (no LLVM required):
+python3 scripts/bdd_coverage.py --check-invariants --ledger docs/bdd-coverage.json
+python3 scripts/update_progression.py --check-coverage-ledger
+```
+
 ---
 
 ## 4. Workspace Layout (21 Crates)
