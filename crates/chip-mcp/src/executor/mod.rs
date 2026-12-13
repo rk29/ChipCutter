@@ -4,6 +4,7 @@
 //! (embedded desktop GUI) execute all core CAM tools and resources through this module so
 //! schemas, validation, JSON outputs, and diagnostics stay 100% identical.
 
+pub mod backplot;
 pub(crate) mod ops_pipeline;
 pub(crate) mod project_cad;
 pub(crate) mod setups_workholding;
@@ -173,7 +174,7 @@ impl McpSessionState {
     }
 }
 
-/// Stateless dispatcher executing all 47 core CAM tools and 9 resource endpoints against
+/// Stateless dispatcher executing all 48 core CAM tools and 9 resource endpoints against
 /// `(&mut ProjectDocument, &mut LoadedCadAssets, &mut ToolpathCache, &mut McpSessionContext)`.
 pub struct McpSessionExecutor;
 
@@ -264,6 +265,7 @@ impl McpSessionExecutor {
             "validate" => ops_pipeline::tool_validate(project, assets, cache, ctx, &args),
             "generate" => ops_pipeline::tool_generate(project, assets, cache, ctx, &args),
             "simulate" => ops_pipeline::tool_simulate(project, assets, cache, ctx, &args),
+            "verify_gcode" => backplot::tool_verify_gcode(project, ctx, &args),
             "build_gcode" => ops_pipeline::tool_build_gcode(project, assets, cache, ctx, &args),
             "bundle_manage" => ops_pipeline::tool_bundle_manage(project, ctx, &args),
             "samples_manage" => {

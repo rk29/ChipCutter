@@ -520,6 +520,32 @@ impl SimulationPanelState {
         s
     }
 
+    /// Clears the active simulation result, playback clock, and cached display meshes.
+    pub fn clear_result(&mut self) {
+        self.is_playing = false;
+        self.current_time_sec = 0.0;
+        self.active_result = None;
+        self.last_error = None;
+        self.clear_stock_display_cache();
+    }
+
+    /// Installs an externally produced [`SetupSimulationResult`] (e.g., from standalone G-code
+    /// backplot) and resets playback to the final machined stock state for immediate inspection.
+    pub fn install_external_simulation_result(&mut self, res: Arc<SetupSimulationResult>) {
+        self.is_playing = false;
+        self.active_run_id = self.active_run_id.saturating_add(1).max(1);
+        self.active_setup_idx = 0;
+        self.engine = res.engine;
+        self.resolution = res.resolution;
+        self.current_time_sec = res.timeline.total_time_sec;
+        self.show_simulation = true;
+        self.show_machined_stock = true;
+        self.show_cutter_assembly = true;
+        self.active_result = Some(res);
+        self.last_error = None;
+        self.clear_stock_display_cache();
+    }
+
     #[cfg(feature = "gpu-compute")]
     pub fn set_gpu_context(&mut self, gpu_ctx: Option<Arc<GpuSimContext>>) {
         // Keep `eframe`'s presentation `wgpu::Device` strictly main-thread-only: never hand it to

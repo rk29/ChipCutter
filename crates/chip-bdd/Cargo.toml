@@ -28,6 +28,7 @@ chip-stock = { workspace = true, features = ["gpu-compute"] }
 chip-cam.workspace = true
 chip-sim = { workspace = true, features = ["gpu-compute"] }
 chip-post.workspace = true
+chip-gcode.workspace = true
 chip-project = { workspace = true, features = ["gpu-compute"] }
 chip-demos.workspace = true
 chip-mcp.workspace = true

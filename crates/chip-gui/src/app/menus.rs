@@ -87,6 +87,16 @@ impl ChipCutterApp {
                 ui.close();
                 self.open_project_dialog(ctx);
             }
+            if ui
+                .button("Open G-Code for Backplot & Verification…")
+                .on_hover_text(
+                    "Open an external .nc/.ngc/.tap/.gcode/.cnc file in isolated Backplot Mode without modifying the active project",
+                )
+                .clicked()
+            {
+                ui.close();
+                self.open_gcode_backplot_dialog(ctx);
+            }
             ui.menu_button("Open Recent", |ui| {
                 if self.session.prefs.recent_files.is_empty() {
                     ui.weak("No recent projects.");
@@ -539,6 +549,16 @@ impl ChipCutterApp {
                 focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
                 self.trigger_active_setup_simulation(ctx);
                 ui.close();
+            }
+            if ui
+                .button("Verify External G-Code…")
+                .on_hover_text(
+                    "Open an external G-code file in isolated Backplot & Tri-Dexel Verification Mode",
+                )
+                .clicked()
+            {
+                ui.close();
+                self.open_gcode_backplot_dialog(ctx);
             }
             let play_lbl = if self.sim_panel.is_playing {
                 "Pause Scrubbing (Space)"

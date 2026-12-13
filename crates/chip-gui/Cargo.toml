@@ -27,6 +27,7 @@ chip-cam.workspace = true
 chip-stock.workspace = true
 chip-sim.workspace = true
 chip-post.workspace = true
+chip-gcode.workspace = true
 chip-project.workspace = true
 chip-demos.workspace = true
 chip-mcp.workspace = true

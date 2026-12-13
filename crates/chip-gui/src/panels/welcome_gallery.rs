@@ -486,6 +486,7 @@ pub const SAMPLE_CATALOG: &[SampleCardSpec] = &[
 #[derive(Debug, Clone)]
 pub enum WelcomeGalleryAction {
     OpenProjectDialog,
+    OpenGCodeBackplot,
     ImportStepDialog,
     ImportMeshDialog,
     ImportVectorDialog,
@@ -597,6 +598,14 @@ pub fn show_welcome_modal(
                             "Explore {} ready-to-machine 3D STEP, Undercut, Mesh, 4th-Axis, Thread Mill, Pure-2D, and V-Inlay demos",
                             SAMPLE_CATALOG.len()
                         );
+                        if welcome_action_row(
+                            ui,
+                            IconKind::Play,
+                            "Backplot / Verify G-Code…",
+                            "Open an external .nc/.ngc/.tap/.gcode file in isolated Tri-Dexel crash & gouge backplot mode",
+                        ) {
+                            action = Some(WelcomeGalleryAction::OpenGCodeBackplot);
+                        }
                         if welcome_action_row(
                             ui,
                             IconKind::Sparkles,

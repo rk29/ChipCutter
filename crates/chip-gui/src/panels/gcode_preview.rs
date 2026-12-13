@@ -905,6 +905,185 @@ fn gcode_line_color(line: &str, tok: &crate::theme::ThemeTokens) -> egui::Color3
     }
 }
 
+/// Actions emitted by standalone Backplot `[G-Code Preview]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotGCodeUiAction {
+    /// User clicked a 1-based G-code line to scrub the 3D cutter & Tri-Dexel stock to that move.
+    SelectLine(usize),
+}
+
+/// Renders `[G-Code Preview]` in isolated `WorkspaceMode::GCodeBackplot`:
+/// - Virtualized scrolling (`ScrollArea::show_rows`) over external G-code lines
+/// - Live active-line highlight synced to `ScrubSnapshot.source_line`
+/// - Per-line ASCII gutter severity badges (`[!]`, `[WARN]`) for parse & simulation diagnostics
+/// - Click-line-to-scrub jumping the 3D cutter & Tri-Dexel stock directly to that block
+pub fn show_backplot_gcode_preview_ui(
+    ui: &mut egui::Ui,
+    backplot: &mut crate::app::backplot::BackplotSessionState,
+) -> Option<BackplotGCodeUiAction> {
+    let tok = ThemeTokens::from_ui(ui);
+    let mut action: Option<BackplotGCodeUiAction> = None;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(format!("Backplot G-Code: {}", backplot.source_label));
+        ui.weak(format!("({} lines)", backplot.raw_lines.len()));
+        if let Some(ln) = backplot.active_line {
+            ui.monospace(format!("Active: Line {ln}"));
+        }
+        ui.weak("Click any motion line to scrub 3D cutter & stock");
+    });
+    ui.separator();
+
+    if backplot.raw_lines.is_empty() {
+        ui.weak("No G-code lines loaded.");
+        return None;
+    }
+
+    // Build per-line worst severity + hover message map from parse & simulation diagnostics
+    let mut line_severity: std::collections::HashMap<usize, (bool, String)> =
+        std::collections::HashMap::new();
+    if let Some(rep) = &backplot.last_report {
+        for d in &rep.parse_diagnostics {
+            let is_err = matches!(d.severity, chip_gcode::ParseSeverity::Error);
+            let entry = line_severity
+                .entry(d.line)
+                .or_insert_with(|| (is_err, String::new()));
+            entry.0 |= is_err;
+            if !entry.1.is_empty() {
+                entry.1.push('\n');
+            }
+            entry.1.push_str(&format!(
+                "[{}] {}",
+                d.severity.label().to_ascii_uppercase(),
+                d.message
+            ));
+        }
+        if let Some(sim) = &rep.sim_result {
+            for d in &sim.diagnostics {
+                if let Some(ln) = d.source_line {
+                    let is_err = matches!(d.severity, chip_sim::SimSeverity::CriticalError);
+                    let entry = line_severity
+                        .entry(ln)
+                        .or_insert_with(|| (is_err, String::new()));
+                    entry.0 |= is_err;
+                    if !entry.1.is_empty() {
+                        entry.1.push('\n');
+                    }
+                    entry.1.push_str(&format!(
+                        "{} {}: {}",
+                        d.severity.badge(),
+                        d.kind.label(),
+                        d.message
+                    ));
+                }
+            }
+        }
+    }
+
+    let row_h = ui.text_style_height(&egui::TextStyle::Monospace).max(16.0) + 2.0;
+    let total_rows = backplot.raw_lines.len();
+    let scroll_target = backplot.scroll_to_line_request.take();
+
+    code_frame(ui, |ui| {
+        let mut scroll = egui::ScrollArea::both()
+            .id_salt("backplot_gcode_preview_scroll")
+            .auto_shrink([false, false]);
+        if let Some(target_line) = scroll_target {
+            let row_idx = target_line
+                .saturating_sub(1)
+                .min(total_rows.saturating_sub(1));
+            let offset_y = (row_idx.saturating_sub(3) as f32) * row_h;
+            scroll = scroll.vertical_scroll_offset(offset_y);
+        }
+
+        scroll.show_rows(ui, row_h, total_rows, |ui, range| {
+            for idx in range {
+                let line_num = idx + 1;
+                let line_text = &backplot.raw_lines[idx];
+                let is_active = backplot.active_line == Some(line_num);
+                let diag_info = line_severity.get(&line_num);
+
+                let desired = egui::vec2(ui.available_width().max(240.0), row_h);
+                let (row_rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+                if ui.is_rect_visible(row_rect) {
+                    if is_active {
+                        ui.painter().rect_filled(
+                            row_rect,
+                            egui::CornerRadius::same(2),
+                            tok.accent_soft,
+                        );
+                    } else if let Some((is_err, _)) = diag_info {
+                        let bg = if *is_err { tok.error_bg } else { tok.warn_bg };
+                        ui.painter()
+                            .rect_filled(row_rect, egui::CornerRadius::same(2), bg);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(
+                            row_rect,
+                            egui::CornerRadius::same(2),
+                            tok.elevated_bg,
+                        );
+                    }
+
+                    let font = egui::FontId::monospace(12.0);
+                    let gutter_x = row_rect.left() + 4.0;
+                    let text_y = row_rect.center().y;
+
+                    // Gutter severity badge (strictly ASCII, zero exotic Unicode)
+                    let (badge, badge_color) = match diag_info {
+                        Some((true, _)) => ("[!]  ", tok.error_fg),
+                        Some((false, _)) => ("[WRN]", tok.warn_fg),
+                        None if is_active => ("-->  ", tok.accent),
+                        None => ("     ", tok.text_muted),
+                    };
+                    ui.painter().text(
+                        egui::pos2(gutter_x, text_y),
+                        egui::Align2::LEFT_CENTER,
+                        badge,
+                        font.clone(),
+                        badge_color,
+                    );
+
+                    // 1-based line number
+                    let ln_label = format!("{line_num:>5} ");
+                    ui.painter().text(
+                        egui::pos2(gutter_x + 42.0, text_y),
+                        egui::Align2::LEFT_CENTER,
+                        ln_label,
+                        font.clone(),
+                        if is_active {
+                            tok.text_primary
+                        } else {
+                            tok.text_muted
+                        },
+                    );
+
+                    // G-code block text
+                    let code_color = gcode_line_color(line_text, &tok);
+                    ui.painter().text(
+                        egui::pos2(gutter_x + 90.0, text_y),
+                        egui::Align2::LEFT_CENTER,
+                        line_text,
+                        font,
+                        code_color,
+                    );
+                }
+
+                let resp = if let Some((_, hover)) = diag_info {
+                    resp.on_hover_text(hover)
+                } else {
+                    resp.on_hover_text(format!("Click to scrub 3D cutter to Line {line_num}"))
+                };
+
+                if resp.clicked() {
+                    action = Some(BackplotGCodeUiAction::SelectLine(line_num));
+                }
+            }
+        });
+    });
+
+    action
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

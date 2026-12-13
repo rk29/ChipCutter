@@ -1,4 +1,4 @@
-//! Complete JSON Schema Draft 2020-12 definitions for all 47 core CAM tools
+//! Complete JSON Schema Draft 2020-12 definitions for all 48 core CAM tools
 //! (`specs/13-mcp-automation.md` §6).
 
 use serde_json::{Value, json};
@@ -88,7 +88,7 @@ fn tool_open(
     }
 }
 
-/// Returns all 47 core CAM tool definitions shared between standalone headless and GUI MCP modes.
+/// Returns all 48 core CAM tool definitions shared between standalone headless and GUI MCP modes.
 #[must_use]
 pub fn core_tool_definitions() -> Vec<ToolDefinition> {
     vec![
@@ -759,6 +759,34 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "verify_tabs": { "type": "boolean", "description": "Verify uncut holding-tab bridges remain intact." },
                 "export_stock_stl": { "type": "string", "description": "Optional path to export final stock mesh as binary STL (requires --allow-write)." },
                 "report_path": { "type": "string", "description": "Optional path to write JSON simulation report (requires --allow-write)." }
+            }),
+            &[],
+            ro_annotations(),
+        ),
+        tool(
+            "verify_gcode",
+            "Parse standalone external G-code (from workspace-scoped gcode_path or inline gcode_text) and execute 6-rule volumetric Tri-Dexel/Heightmap crash & gouge verification with exact 1-based line provenance. Read-only unless report_path or export_stock_stl is supplied.",
+            json!({
+                "gcode_path": { "type": "string", "description": "Workspace-scoped path to external G-code file (.nc/.ngc/.tap/.gcode/.cnc); mutually exclusive with gcode_text." },
+                "gcode_text": { "type": "string", "description": "Inline G-code program text; mutually exclusive with gcode_path." },
+                "tools": {
+                    "description": "Optional per-T# cutter geometry overrides (array of {tool_number, diameter_mm, type, flute_length_mm, stickout_length_mm, shank_diameter_mm, corner_radius_mm, name} or map keyed by T#)."
+                },
+                "stock": {
+                    "description": "Optional raw stock spec: 'auto' or {mode: 'auto'|'box'|'box_centered'|'cylinder', ...}."
+                },
+                "target_path": { "type": "string", "description": "Optional workspace-scoped reference 3D CAD/mesh model (.step/.stp/.stl/.obj/.3mf) for Rule 2 target gouge checks." },
+                "machine": { "type": "string", "description": "Optional machine definition ID or .machine.toml path for travel/RPM/feed limit checks." },
+                "engine": { "type": "string", "enum": ["tri-dexel", "tri_dexel", "heightmap"], "description": "Volumetric simulation engine (default 'tri-dexel')." },
+                "resolution": { "type": "string", "enum": ["standard", "fine", "ultra"], "description": "Grid resolution tier (default 'standard')." },
+                "backend": { "type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Compute backend (default 'auto')." },
+                "gouge_tol_mm": { "type": "number", "description": "Target-part gouge verification tolerance in mm (default 0.05)." },
+                "rapid_crash_tol_mm": { "type": "number", "description": "Rapid-into-stock crash tolerance in mm (default 0.05)." },
+                "arc_ijk": { "type": "string", "enum": ["incremental", "absolute"], "description": "Default IJK arc center mode when neither G91.1 nor G90.1 is specified (default 'incremental')." },
+                "units_fallback": { "type": "string", "enum": ["mm", "in"], "description": "Fallback units when G20/G21 is omitted (default 'mm')." },
+                "strict": { "type": "boolean", "description": "When true, mark passed=false if any parse, fallback-tool, machine, or simulation warning is present." },
+                "report_path": { "type": "string", "description": "Optional workspace-scoped path to write deterministic JSON report (requires --allow-write)." },
+                "export_stock_stl": { "type": "string", "description": "Optional workspace-scoped path to export final simulated stock mesh as binary STL (requires --allow-write)." }
             }),
             &[],
             ro_annotations(),

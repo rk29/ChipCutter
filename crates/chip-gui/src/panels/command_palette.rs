@@ -62,6 +62,7 @@ pub enum CommandId {
     GenerateActiveSetup,
     GenerateAllSetups,
     RunSimulation,
+    OpenGCodeBackplot,
     ToggleCuttingSpeedHeatmap,
     ToggleFinishEstimateHeatmap,
     OpenGCodePreview,
@@ -116,6 +117,13 @@ pub const PALETTE_COMMANDS: &[PaletteEntry] = &[
         label: "Generate Dirty Toolpaths in Active Setup",
         keywords: "generate build compute toolpath cam",
         shortcut: Some("Ctrl+G"),
+    },
+    PaletteEntry {
+        id: CommandId::OpenGCodeBackplot,
+        category: "Simulate",
+        label: "Open G-Code for Backplot & Verification",
+        keywords: "backplot verify gcode nc ngc tap external crash simulate",
+        shortcut: None,
     },
     PaletteEntry {
         id: CommandId::GenerateAllSetups,

@@ -123,6 +123,38 @@ chipcutter simulate <project_or_chipz> [OPTIONS]
 
 ---
 
+## 6b. Standalone External G-Code Backplot & Verification (`chipcutter verify-gcode`)
+
+Parses standalone external G-code (`.nc`, `.ngc`, `.tap`, `.gcode`, `.cnc`) without requiring a `.chip.toml` project and executes 6-rule volumetric stock verification (`tri-dexel` default) with exact 1-based G-code line provenance.
+
+```bash
+chipcutter verify-gcode <file> [OPTIONS]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--tool <T#=SPEC>` | — | Repeatable per-tool geometry override (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=ball:3`, `T1=6.35`). |
+| `--tool-library <path>` | — | Optional `.tools.toml` or Fusion 360 `.json`/`.tools` library for `T#` resolution. |
+| `--stock-box <X,Y,Z>` | — | Explicit XY-centered box stock in mm (mutually exclusive with other `--stock-*` flags). |
+| `--stock-bounds <MINX,MINY,MINZ,MAXX,MAXY,MAXZ>` | — | Explicit WCS box bounds in mm. |
+| `--stock-cyl <DIA,LEN>` | — | Explicit cylindrical bar stock `DIA,LEN[,AXIS]` in mm. |
+| `--stock-auto` | `true` | Auto-fit stock from header comments or cutting-move bounds. |
+| `--target <model>` | — | Optional reference 3D target CAD/mesh model (`.step`/`.stp`/`.stl`/`.obj`/`.3mf`) for Rule 2 target gouge checks. |
+| `--machine <id\|path>` | — | Optional machine definition ID or `.machine.toml` path for envelope, spindle RPM, and feed checks. |
+| `--engine <kind>` | `tri-dexel` | Volumetric simulation engine (`tri-dexel` or `heightmap`). |
+| `--backend <kind>` | `auto` | Compute backend (`auto`, `gpu`, or `cpu`). |
+| `--resolution <tier>` | `standard` | Simulation resolution (`standard`, `fine`, or `ultra`). |
+| `--gouge-tol <mm>` | `0.05` | Target-part gouge tolerance in mm. |
+| `--rapid-tol <mm>` | `0.05` | Rapid-into-stock crash tolerance in mm. |
+| `--arc-ijk <mode>` | `incremental` | Default IJK arc center mode (`incremental` or `absolute`). |
+| `--units-fallback <unit>` | `mm` | Fallback units when `G20`/`G21` is omitted (`mm` or `in`). |
+| `--export-stock-stl <path.stl>` | — | Export final simulated stock mesh as binary `.stl`. |
+| `--strict` | `false` | Exit non-zero on any parse, fallback-tool, machine, or simulation warning. |
+| `--json` | `false` | Emit deterministic JSON backplot report to stdout. |
+| `--report <path.json>` | — | Write deterministic JSON backplot report to disk. |
+
+---
+
 ## 7. Verified G-Code Build (`chipcutter build`)
 
 Validates the project, generates all toolpaths in parallel, runs mandatory pre-post physical simulation (automatically upgrading to `TriDexel` when carryover, undercuts, or relieved-neck cutters are present), and emits verified G-code files plus `<output_dir>/build_summary.json`.
@@ -140,7 +172,7 @@ chipcutter build <project_or_chipz> \
 
 ## 8. Standalone Headless MCP Server (`chipcutter mcp`)
 
-Starts ChipCutter's pure-Rust Model Context Protocol (`2025-03-26` / `2024-11-05`) JSON-RPC 2.0 server over `stdio` or Streamable HTTP (`127.0.0.1:7842/mcp` by default), exposing 47 CAM tools, 7 static resources, 2 resource templates, and 4 guided machinist prompts.
+Starts ChipCutter's pure-Rust Model Context Protocol (`2025-03-26` / `2024-11-05`) JSON-RPC 2.0 server over `stdio` or Streamable HTTP (`127.0.0.1:7842/mcp` by default), exposing 48 CAM tools, 7 static resources, 2 resource templates, and 4 guided machinist prompts.
 
 ```bash
 # Default read-only stdio MCP server (all diagnostics stay on stderr)

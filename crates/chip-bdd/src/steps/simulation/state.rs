@@ -4,7 +4,9 @@
 use chip_gui::panels::simulation::{SimStockDisplayMode, ViewportStockHeatmapLegend};
 use chip_math::DisplayUnit;
 
-use crate::driver::DriverSimResult;
+use crate::{
+    driver::DriverSimResult, steps::simulation::standalone_backplot::StandaloneBackplotBddState,
+};
 
 /// Captured viewport state for one stock-heatmap mode switch in `surface_speed_and_finish_heatmap.feature`.
 #[derive(Debug, Clone)]
@@ -45,4 +47,5 @@ pub struct SimulationState {
     pub surface_finish_rerun_sim: Option<DriverSimResult>,
     pub viewport_heatmap_unit: Option<DisplayUnit>,
     pub viewport_heatmap_observations: Vec<ViewportHeatmapObservation>,
+    pub backplot: StandaloneBackplotBddState,
 }

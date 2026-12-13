@@ -8,9 +8,15 @@ use crate::{
     layout::{WorkspacePane, focus_workspace_pane},
     panels::{
         InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
+        backplot_inspector::{BackplotInspectorAction, show_backplot_inspector},
         browser::{BrowserAction, CamBrowserCtx, show_cam_browser},
-        diagnostics::{DiagnosticsPanelAction, show_diagnostics_panel},
-        gcode_preview::{GCodePanelCtx, GCodeUiAction},
+        diagnostics::{
+            BackplotDiagnosticsAction, DiagnosticsPanelAction, show_backplot_diagnostics_panel,
+            show_diagnostics_panel,
+        },
+        gcode_preview::{
+            BackplotGCodeUiAction, GCodePanelCtx, GCodeUiAction, show_backplot_gcode_preview_ui,
+        },
         keepout_inspector::{KeepOutInspectorAction, KeepOutInspectorCtx, show_keepout_inspector},
         model_inspector::{ModelInspectorCtx, show_model_inspector},
         operation_inspector::{
@@ -732,6 +738,47 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_inspector(&mut self, ui: &mut egui::Ui) {
+        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+            let ctx = ui.ctx().clone();
+            let mut bp_action: Option<BackplotInspectorAction> = None;
+            egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
+                bp_action = show_backplot_inspector(
+                    ui,
+                    &mut self.app.backplot,
+                    &self.app.global_tools,
+                    &self.app.machines,
+                );
+            });
+            if let Some(act) = bp_action {
+                match act {
+                    BackplotInspectorAction::ReVerify => {
+                        self.app.trigger_backplot_reverify(&ctx);
+                    }
+                    BackplotInspectorAction::CancelVerify => {
+                        self.app.backplot.cancel_in_flight();
+                    }
+                    BackplotInspectorAction::LoadTargetCad(path) => {
+                        match self.app.load_backplot_target_cad_file(&path) {
+                            Ok(()) => self.app.trigger_backplot_reverify(&ctx),
+                            Err(err) => {
+                                self.app.backplot.last_error = Some(err.clone());
+                                self.app
+                                    .logs
+                                    .push(format!("Backplot target CAD error: {err}"));
+                            }
+                        }
+                    }
+                    BackplotInspectorAction::ClearTargetCad => {
+                        self.app.clear_backplot_target_cad();
+                        self.app.trigger_backplot_reverify(&ctx);
+                    }
+                    BackplotInspectorAction::ReturnToProject => {
+                        self.app.exit_gcode_backplot_mode();
+                    }
+                }
+            }
+            return;
+        }
         let _ = self.app.ensure_frame_geo_cached();
         // Temporarily take `cached_frame_geo` out of `self.app` so we can borrow its pre-computed
         // `ResolvedSetup` & `ExtractedSelectionSummary` alongside `&mut self.app.project` with zero clones!
@@ -1399,6 +1446,84 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_simulation(&mut self, ui: &mut egui::Ui) {
+        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+            egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
+                let bp = &mut self.app.backplot;
+                let total_sec = bp
+                    .sim_panel
+                    .active_result
+                    .as_ref()
+                    .map_or(0.0, |r| r.timeline.total_time_sec);
+                ui.horizontal_wrapped(|ui| {
+                    let play_lbl = if bp.sim_panel.is_playing {
+                        "Pause"
+                    } else {
+                        "Play"
+                    };
+                    if ui
+                        .add_enabled(
+                            bp.sim_panel.active_result.is_some(),
+                            egui::Button::new(play_lbl),
+                        )
+                        .clicked()
+                    {
+                        bp.sim_panel.is_playing = !bp.sim_panel.is_playing;
+                        if bp.sim_panel.is_playing
+                            && bp.sim_panel.current_time_sec >= total_sec - 1e-4
+                        {
+                            bp.sim_panel.current_time_sec = 0.0;
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            bp.sim_panel.active_result.is_some(),
+                            egui::Button::new("Start"),
+                        )
+                        .clicked()
+                    {
+                        bp.sim_panel.jump_to_time(0.0);
+                        bp.sync_active_line_from_scrubber();
+                    }
+                    if ui
+                        .add_enabled(
+                            bp.sim_panel.active_result.is_some(),
+                            egui::Button::new("Final"),
+                        )
+                        .clicked()
+                    {
+                        bp.sim_panel.jump_to_time(total_sec);
+                        bp.sync_active_line_from_scrubber();
+                    }
+                    ui.checkbox(&mut bp.sim_panel.show_machined_stock, "Stock");
+                    ui.checkbox(&mut bp.sim_panel.show_cutter_assembly, "Cutter");
+                    if let Some(ln) = bp.active_line {
+                        ui.monospace(format!("Line {ln}"));
+                    }
+                    ui.monospace(format!(
+                        "{:.1}s / {:.1}s",
+                        bp.sim_panel.current_time_sec, total_sec
+                    ));
+                });
+                if total_sec > 1e-6 {
+                    let resp = ui.add(
+                        egui::Slider::new(&mut bp.sim_panel.current_time_sec, 0.0..=total_sec)
+                            .show_value(false),
+                    );
+                    if resp.changed() {
+                        bp.sim_panel.is_playing = false;
+                        bp.sync_active_line_from_scrubber();
+                    }
+                } else if bp.worker_in_flight {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Simulating external G-code...");
+                    });
+                } else {
+                    ui.weak("No simulated motion spans in this G-code program.");
+                }
+            });
+            return;
+        }
         let mut pending_action: Option<SimulationUiAction> = None;
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
             let eff_cad = self.app.effective_cad_arc();
@@ -1446,6 +1571,16 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_gcode_preview(&mut self, ui: &mut egui::Ui) {
+        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+            let mut bp_act: Option<BackplotGCodeUiAction> = None;
+            egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
+                bp_act = show_backplot_gcode_preview_ui(ui, &mut self.app.backplot);
+            });
+            if let Some(BackplotGCodeUiAction::SelectLine(ln)) = bp_act {
+                self.app.jump_to_backplot_line(ln);
+            }
+            return;
+        }
         let ctx = ui.ctx().clone();
         let mut pending_action: Option<GCodeUiAction> = None;
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
@@ -1485,6 +1620,24 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_diagnostics(&mut self, ui: &mut egui::Ui) {
+        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+            let mut bp_act: Option<BackplotDiagnosticsAction> = None;
+            egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
+                bp_act = show_backplot_diagnostics_panel(ui, &self.app.backplot, &self.app.logs);
+            });
+            if let Some(act) = bp_act {
+                match act {
+                    BackplotDiagnosticsAction::JumpToSimDiagnostic(diag) => {
+                        self.app.jump_to_backplot_diagnostic(&diag);
+                    }
+                    BackplotDiagnosticsAction::JumpToGCodeLine(ln) => {
+                        self.app.jump_to_backplot_line(ln);
+                        focus_workspace_pane(&mut self.app.tree, WorkspacePane::GCodePreview);
+                    }
+                }
+            }
+            return;
+        }
         let mut diag_action: Option<DiagnosticsPanelAction> = None;
         let active_machine = self.app.active_machine().cloned();
         let loaded_cad = self.app.assets.model.as_ref().map(|m| m.doc.as_ref());

@@ -1,14 +1,21 @@
+use std::path::PathBuf;
+
 use chip_math::DVec3;
-use chip_mcp::{CallToolResult, McpError};
+use chip_mcp::{CallToolResult, McpError, parse_backplot_stock_json, parse_backplot_tools_json};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
+use crossbeam_channel::Sender;
 use serde_json::{Value, json};
 
-use super::helpers::{
-    format_inspector_focus, format_op_tab, format_setup_tab, json_bool_any, json_str,
-    json_str_or_usize, parse_op_tab_str, parse_opt_vec3, parse_setup_tab_str,
-    resolve_op_idx_in_setup, resolve_setup_idx, resolve_sketch_idx,
+use super::{
+    GuiMcpResponse,
+    helpers::{
+        format_inspector_focus, format_op_tab, format_setup_tab, json_bool_any, json_str,
+        json_str_or_usize, parse_op_tab_str, parse_opt_vec3, parse_setup_tab_str,
+        resolve_op_idx_in_setup, resolve_setup_idx, resolve_sketch_idx,
+    },
 };
 use crate::{
-    app::ChipCutterApp,
+    app::{ChipCutterApp, WorkspaceMode, backplot::PendingBackplotMcpReply},
     camera::OrbitMode,
     capture::CaptureView,
     panels::{InspectorFocus, SetupTab, simulation::SimStockDisplayMode},
@@ -42,7 +49,34 @@ impl ChipCutterApp {
             .map_or(0, |r| r.diagnostics.len());
         let active_stock_mode = self.sim_panel.effective_stock_display_mode();
 
+        let backplot_file = if self.workspace_mode == WorkspaceMode::GCodeBackplot {
+            self.backplot
+                .file_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .or_else(|| {
+                    (!self.backplot.source_label.is_empty())
+                        .then(|| self.backplot.source_label.clone())
+                })
+        } else {
+            None
+        };
+        let active_gcode_line = if self.workspace_mode == WorkspaceMode::GCodeBackplot {
+            self.backplot.active_line
+        } else {
+            None
+        };
+        let backplot_passed = if self.workspace_mode == WorkspaceMode::GCodeBackplot {
+            self.backplot.passed()
+        } else {
+            None
+        };
+
         json!({
+            "workspace_mode": self.workspace_mode.as_slug(),
+            "backplot_file": backplot_file,
+            "active_gcode_line": active_gcode_line,
+            "backplot_passed": backplot_passed,
             "project_path": self.session.project_file_path.as_ref().map(|p| p.display().to_string()),
             "project_name": self.project.project_name,
             "is_dirty": self.is_project_dirty(),
@@ -697,5 +731,140 @@ impl ChipCutterApp {
             "redo_len": self.history.redo_len(),
             "is_dirty": self.is_project_dirty(),
         }))
+    }
+
+    pub(super) fn dispatch_gui_open_gcode_backplot(
+        &mut self,
+        ctx: &egui::Context,
+        args: &Value,
+        reply_tx: Sender<GuiMcpResponse>,
+    ) {
+        let gcode_path_arg = json_str(args, "gcode_path")
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let gcode_text_arg = args.get("gcode_text").and_then(Value::as_str);
+
+        let (source_label, file_path, gcode_text) = match (gcode_path_arg, gcode_text_arg) {
+            (Some(_), Some(_)) => {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
+                    "'gcode_path' and 'gcode_text' are mutually exclusive; provide exactly one",
+                ))));
+                return;
+            }
+            (None, None) => {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
+                    "gui_open_gcode_backplot requires either 'gcode_path' or 'gcode_text'",
+                ))));
+                return;
+            }
+            (Some(raw_path), None) => {
+                let p = PathBuf::from(raw_path);
+                let text = match std::fs::read_to_string(&p) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
+                            format!("failed to read '{}': {e}", p.display()),
+                        ))));
+                        return;
+                    }
+                };
+                let label = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| p.display().to_string());
+                (label, Some(p), text)
+            }
+            (None, Some(text)) => ("<inline>".to_string(), None, text.to_string()),
+        };
+
+        let tool_overrides = match parse_backplot_tools_json(args.get("tools")) {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                return;
+            }
+        };
+        let stock_spec = match parse_backplot_stock_json(args.get("stock")) {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                return;
+            }
+        };
+        let engine = match json_str(args, "engine") {
+            Some(raw) => match SimEngineKind::from_str_loose(raw) {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+            },
+            None => SimEngineKind::TriDexel,
+        };
+        let resolution = match json_str(args, "resolution") {
+            Some(raw) => match SimResolution::from_str_loose(raw) {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+            },
+            None => SimResolution::Standard,
+        };
+        let backend_choice = match json_str(args, "backend") {
+            Some(raw) => match SimComputeBackendChoice::from_str_loose(raw) {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+            },
+            None => SimComputeBackendChoice::Auto,
+        };
+        let strict = args.get("strict").and_then(Value::as_bool).unwrap_or(false);
+        let wait_for_completion = args
+            .get("wait_for_completion")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+
+        if let Some(target_raw) = json_str(args, "target_path")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Err(e) = self.load_backplot_target_cad_file(&PathBuf::from(target_raw)) {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                return;
+            }
+        } else {
+            self.clear_backplot_target_cad();
+        }
+
+        self.backplot.tool_overrides = tool_overrides;
+        self.backplot.stock_spec = stock_spec;
+        self.backplot.engine = engine;
+        self.backplot.resolution = resolution;
+        self.backplot.backend_choice = backend_choice;
+        self.open_gcode_backplot_text(source_label.clone(), file_path.clone(), gcode_text, ctx);
+
+        if wait_for_completion {
+            self.backplot
+                .pending_mcp_replies
+                .push(PendingBackplotMcpReply {
+                    generation: self.backplot.job_generation,
+                    strict,
+                    engine,
+                    resolution,
+                    reply_tx,
+                });
+        } else {
+            let _ = reply_tx.send(GuiMcpResponse::Tool(CallToolResult::json(&json!({
+                "workspace_mode": self.workspace_mode.as_slug(),
+                "backplot_file": file_path.as_ref().map(|p| p.display().to_string()).unwrap_or(source_label),
+                "in_flight": self.backplot.worker_in_flight,
+                "generation": self.backplot.job_generation,
+            }))));
+        }
+        ctx.request_repaint();
     }
 }

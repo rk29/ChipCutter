@@ -8,9 +8,9 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Metric | Count |
 |---|---|
 | Binary | `chipcutter` (`v0.41.0`) |
-| Top-Level Commands | 25 |
-| Total Commands & Subcommands | 126 (114 executable leaves) |
-| Documented Arguments & Flags | 1093 |
+| Top-Level Commands | 26 |
+| Total Commands & Subcommands | 127 (115 executable leaves) |
+| Documented Arguments & Flags | 1113 |
 
 ## Quick Reference
 
@@ -128,13 +128,14 @@ CAD/mesh/vector inspection, exact f64 B-Rep metrology, cutter reach & min-radius
 - [`chipcutter transform-model`](#cmd-transform-model) — Non-destructively rotate, scale, or translate the primary 3D model (STEP or STL/OBJ/3MF) in a `.chip.toml` project
 - [`chipcutter import-2d`](#cmd-import-2d) — Import a 2D `.dxf` or `.svg` vector file into a new Pure-2D `.chip.toml` job (or append to `--project`)
 
-### Pipeline (4 top-level · 4 total)
+### Pipeline (5 top-level · 5 total)
 
 Parallel DAG toolpath generation, CL-data export, project & strict-physics validation, Heightmap/Tri-Dexel/Cylindrical 6-rule simulation, and verified G-code posting.
 
 - [`chipcutter generate`](#cmd-generate) — Generate toolpaths in parallel and optionally emit structured CL-data JSON (`--emit-cl`)
 - [`chipcutter validate`](#cmd-validate) — Validate a `.chip.toml` project's STEP hashes, tools, Setups, WCS, selections, Z heights, and machine limits
 - [`chipcutter simulate`](#cmd-simulate) — Run headless CAM stock removal (Heightmap or Tri-Dexel) & 5-rule crash/gouge + error-volume verification
+- [`chipcutter verify-gcode`](#cmd-verify-gcode) — Parse and verify standalone external G-code (`.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc`) via Tri-Dexel volumetric stock simulation and 6-rule crash/gouge detection
 - [`chipcutter build`](#cmd-build) — Generate toolpaths in parallel, verify zero critical crashes/gouges, and post-process G-code (`07-post-processor.md`)
 
 ### Libraries & Profiles (4 top-level · 34 total)
@@ -2691,6 +2692,45 @@ chipcutter simulate [OPTIONS] <PROJECT>
 | `--rotary-u-zone <ROTARY_U_ZONES>` | repeatable | — | Optional cylindrical rotary U-interval `u_min,u_max` for zone surface-quality metrology (repeatable) |
 | `--json` | flag | — | Emit structured JSON simulation, backend, timing, and error-volume report to stdout |
 | `--report <REPORT>` | value | — | Optional path to write structured JSON simulation & error-volume report |
+
+<a id="cmd-verify-gcode"></a>
+#### `chipcutter verify-gcode`
+
+Parse and verify standalone external G-code (`.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc`) via Tri-Dexel volumetric stock simulation and 6-rule crash/gouge detection
+
+```bash
+chipcutter verify-gcode [OPTIONS] <FILE>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<FILE>` | required | — | Path to external G-code file (`.nc`, `.ngc`, `.tap`, `.gcode`, `.cnc`) |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--tool <T#=SPEC>` | repeatable | — | Explicit per-tool geometry override `T#=SPEC` (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=ball:3`, `T1=6.35`; repeatable) |
+| `--tool-library <TOOL_LIBRARY>` | value | — | Optional `.tools.toml` or Fusion 360 `.json`/`.tools` library used to resolve `T#` numbers |
+| `--stock-box <X,Y,Z>` | value | — | Explicit XY-centered rectangular box stock `X,Y,Z[,Z_TOP]` in mm (mutually exclusive with other `--stock-*` flags) |
+| `--stock-bounds <MINX,MINY,MINZ,MAXX,MAXY,MAXZ>` | value | — | Explicit WCS axis-aligned stock bounds `MINX,MINY,MINZ,MAXX,MAXY,MAXZ` in mm |
+| `--stock-cyl <DIA,LEN>` | value | — | Explicit cylindrical bar stock `DIA,LEN[,AXIS]` in mm (`AXIS`: `x`, `y`, or `z`, default `x`) |
+| `--stock-auto` | flag | — | Explicitly request auto-sized stock from header comments or cutting-move bounds (default) |
+| `--target <TARGET>` | value | — | Optional reference 3D target CAD/mesh model (`.step`/`.stp`/`.stl`/`.obj`/`.3mf`) for Rule 2 target gouge verification |
+| `--machine <MACHINE>` | value | — | Optional target machine definition ID or `.machine.toml` path for envelope, spindle RPM, and feed limit checks |
+| `--engine <ENGINE>` | value | Default: `tri-dexel`<br>Values: `tri-dexel`, `heightmap` | Volumetric simulation engine (`tri-dexel` true 3D volumetric default, or `heightmap` fast 2.5D) |
+| `--backend <BACKEND>` | value | Default: `auto`<br>Values: `auto`, `gpu`, `cpu` | Simulation compute backend (`auto` GPU with CPU fallback, `gpu`, or `cpu`) |
+| `--resolution <RESOLUTION>` | value | Default: `standard`<br>Values: `standard`, `fine`, `ultra` | Simulation voxel/dexel resolution (`standard`, `fine`, `ultra`) |
+| `--gouge-tol <MM>` | value | — | Target-part gouge verification tolerance in millimeters (default `0.05` mm) |
+| `--rapid-tol <MM>` | value | — | Rapid-into-stock crash tolerance in millimeters (default `0.05` mm) |
+| `--arc-ijk <ARC_IJK>` | value | Default: `incremental`<br>Values: `incremental`, `absolute` | Default IJK arc-center interpretation when neither `G91.1` nor `G90.1` is active (`incremental` or `absolute`) |
+| `--units-fallback <UNITS_FALLBACK>` | value | Default: `mm`<br>Values: `mm`, `in` | Fallback units when neither `G20` nor `G21` appears before motion (`mm` or `in`) |
+| `--export-stock-stl <EXPORT_STOCK_STL>` | value | — | Export the final simulated stock mesh as a binary `.stl` file |
+| `--strict` | flag | — | Exit non-zero on any warning (parse warnings, fallback tool warnings, machine warnings, or simulation warnings) |
+| `--json` | flag | — | Emit structured JSON backplot & verification report to stdout |
+| `--report <REPORT>` | value | — | Optional path to write the structured JSON verification report to disk |
 
 <a id="cmd-build"></a>
 #### `chipcutter build`

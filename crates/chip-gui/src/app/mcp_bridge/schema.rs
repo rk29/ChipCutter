@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::URI_GUI_STATE;
 
-/// Returns the 6 live desktop GUI extension tool definitions exposed exclusively by [`super::GuiMcpBackend`].
+/// Returns the 7 live desktop GUI extension tool definitions exposed exclusively by [`super::GuiMcpBackend`].
 #[must_use]
 pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
     let ro = Some(ToolAnnotations {
@@ -190,6 +190,63 @@ pub fn gui_tool_definitions() -> Vec<ToolDefinition> {
                 "additionalProperties": false
             }),
             annotations: doc_edit,
+        },
+        ToolDefinition {
+            name: "gui_open_gcode_backplot".to_string(),
+            description: "Switch the live desktop GUI into isolated G-Code Backplot Mode for an external G-code file (`gcode_path`) or inline program (`gcode_text`), running non-blocking Tri-Dexel verification without mutating the active CAM project.".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "gcode_path": {
+                        "type": "string",
+                        "description": "Path to external G-code file (.nc/.ngc/.tap/.gcode/.cnc); mutually exclusive with gcode_text."
+                    },
+                    "gcode_text": {
+                        "type": "string",
+                        "description": "Inline G-code program text; mutually exclusive with gcode_path."
+                    },
+                    "tools": {
+                        "description": "Optional per-T# cutter geometry overrides (array of specs or map keyed by T#)."
+                    },
+                    "stock": {
+                        "description": "Optional raw stock spec: 'auto' or {mode: 'auto'|'box'|'box_centered'|'cylinder', ...}."
+                    },
+                    "target_path": {
+                        "type": "string",
+                        "description": "Optional path to reference 3D target CAD/mesh model for Rule 2 target gouge checks."
+                    },
+                    "engine": {
+                        "type": "string",
+                        "enum": ["tri-dexel", "tri_dexel", "heightmap"],
+                        "description": "Volumetric simulation engine (default 'tri-dexel')."
+                    },
+                    "resolution": {
+                        "type": "string",
+                        "enum": ["standard", "fine", "ultra"],
+                        "description": "Simulation resolution tier (default 'standard')."
+                    },
+                    "backend": {
+                        "type": "string",
+                        "enum": ["auto", "cpu", "gpu"],
+                        "description": "Compute backend (default 'auto')."
+                    },
+                    "strict": {
+                        "type": "boolean",
+                        "description": "When true, treat any warning as failure in the returned summary."
+                    },
+                    "wait_for_completion": {
+                        "type": "boolean",
+                        "description": "Wait for background backplot verification to finish before replying (default true)."
+                    }
+                },
+                "additionalProperties": false
+            }),
+            annotations: Some(ToolAnnotations {
+                read_only_hint: Some(false),
+                destructive_hint: Some(false),
+                idempotent_hint: Some(true),
+                open_world_hint: Some(false),
+            }),
         },
     ]
 }

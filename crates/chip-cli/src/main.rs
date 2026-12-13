@@ -143,6 +143,19 @@ mod tests {
                         "--strict-physics",
                         "--json",
                     ],
+                    vec![
+                        "chipcutter",
+                        "verify-gcode",
+                        "part.nc",
+                        "--tool",
+                        "T1=flat:6:flute=18:stickout=28",
+                        "--stock-bounds",
+                        "-50,-30,-20,50,30,0",
+                        "--engine",
+                        "tri-dexel",
+                        "--strict",
+                        "--json",
+                    ],
                     // M101 subcommands & extensions
                     vec![
                         "chipcutter",

@@ -41,6 +41,7 @@ use crate::{
         validate_sim_build::{
             BuildArgs, SimulateArgs, ValidateOptions, run_build, run_simulate, run_validate,
         },
+        verify_gcode::{VerifyGcodeArgs, run_verify_gcode},
         workholding::{
             AddClampArgs, AddFixtureModelArgs, AddRotaryArgs, AddSpoilboardArgs, AddViseArgs,
             FlipJigArgs, RemoveFixtureArgs, SoftJawsArgs, run_workholding_add_clamp,
@@ -199,6 +200,9 @@ pub enum Commands {
     Validate(Box<ValidateArgs>),
     /// Run headless CAM stock removal (Heightmap or Tri-Dexel) & 5-rule crash/gouge + error-volume verification.
     Simulate(Box<SimulateArgs>),
+    /// Parse and verify standalone external G-code (`.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc`) via Tri-Dexel volumetric stock simulation and 6-rule crash/gouge detection.
+    #[command(name = "verify-gcode")]
+    VerifyGcode(Box<VerifyGcodeArgs>),
     /// Generate toolpaths in parallel, verify zero critical crashes/gouges, and post-process G-code (`07-post-processor.md`).
     Build(Box<BuildArgs>),
     /// Reload an updated STEP model into a `.chip.toml` project and re-bind selections via `GeometricSignature`.
@@ -374,6 +378,7 @@ pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>>
             json: args.json,
         }),
         Commands::Simulate(args) => run_simulate(*args),
+        Commands::VerifyGcode(args) => run_verify_gcode(*args),
         Commands::Build(args) => run_build(*args),
         Commands::ReloadStep(args) => run_reload_step(
             args.project,

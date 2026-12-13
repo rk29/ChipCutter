@@ -33,7 +33,7 @@ pub fn tool_requires_write(tool_name: &str, args: &Value) -> bool {
             .get("emit_cl_path")
             .and_then(Value::as_str)
             .is_some_and(|s| !s.trim().is_empty()),
-        "simulate" => {
+        "simulate" | "verify_gcode" => {
             args.get("export_stock_stl")
                 .and_then(Value::as_str)
                 .is_some_and(|s| !s.trim().is_empty())

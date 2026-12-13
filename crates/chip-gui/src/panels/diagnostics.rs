@@ -523,6 +523,188 @@ pub fn show_diagnostics_panel(
     panel_action
 }
 
+/// Action emitted by standalone Backplot `[Diagnostics]` back to `ChipCutterApp`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BackplotDiagnosticsAction {
+    /// Jump 3D camera, simulation scrubber, and `[G-Code Preview]` to a simulation diagnostic.
+    JumpToSimDiagnostic(Box<SimDiagnostic>),
+    /// Jump `[G-Code Preview]` (and scrubber if motion exists) to a 1-based parse diagnostic line.
+    JumpToGCodeLine(usize),
+}
+
+/// Renders the bottom **Diagnostics & Log** pane in isolated `WorkspaceMode::GCodeBackplot`,
+/// surfacing parse errors/warnings, fallback-tool & machine warnings, and 6-rule simulation
+/// diagnostics with `Line N` badges + truncated G-code snippets.
+pub fn show_backplot_diagnostics_panel(
+    ui: &mut egui::Ui,
+    backplot: &crate::app::backplot::BackplotSessionState,
+    logs: &[String],
+) -> Option<BackplotDiagnosticsAction> {
+    let tok = ThemeTokens::from_ui(ui);
+    let mut action: Option<BackplotDiagnosticsAction> = None;
+
+    ui.columns(2, |cols| {
+        cols[0].horizontal_wrapped(|ui| {
+            ui.strong("Backplot Parse & Crash Verification Diagnostics");
+            if let Some(passed) = backplot.passed() {
+                if passed {
+                    badge_pill(ui, "PASS", BadgeTone::Clean);
+                } else {
+                    badge_pill(ui, "FAIL", BadgeTone::Error);
+                }
+            }
+        });
+        cols[0].separator();
+
+        egui::ScrollArea::vertical()
+            .id_salt("backplot_diag_left_scroll")
+            .show(&mut cols[0], |ui| {
+                let Some(rep) = &backplot.last_report else {
+                    if backplot.worker_in_flight {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Running Tri-Dexel backplot verification...");
+                        });
+                    } else if let Some(err) = &backplot.last_error {
+                        ui.colored_label(tok.error_fg, format!("[!] {err}"));
+                    } else {
+                        ui.weak("No backplot report available.");
+                    }
+                    return;
+                };
+
+                let mut any_shown = false;
+
+                // 1. Parse Errors & Warnings
+                if !rep.parse_diagnostics.is_empty() {
+                    any_shown = true;
+                    ui.strong(format!(
+                        "G-Code Parser Diagnostics ({})",
+                        rep.parse_diagnostics.len()
+                    ));
+                    for d in &rep.parse_diagnostics {
+                        let (tone, badge) = match d.severity {
+                            chip_gcode::ParseSeverity::Error => (BadgeTone::Error, "[!]"),
+                            chip_gcode::ParseSeverity::Warning => (BadgeTone::Warn, "[WARN]"),
+                            chip_gcode::ParseSeverity::Info => (BadgeTone::Info, "[INFO]"),
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            badge_pill(ui, badge, tone);
+                            badge_pill(ui, &format!("Line {}", d.line), BadgeTone::Neutral);
+                            ui.label(&d.message);
+                            if !d.raw_line.is_empty() {
+                                ui.monospace(truncate_ellipsis(&d.raw_line, 36));
+                            }
+                            if ui.small_button("Go to Line").clicked() {
+                                action = Some(BackplotDiagnosticsAction::JumpToGCodeLine(d.line));
+                            }
+                        });
+                    }
+                    ui.separator();
+                }
+
+                // 2. Simulation 6-Rule Crash / Gouge / Reach Diagnostics
+                if let Some(sim) = &rep.sim_result {
+                    if !sim.diagnostics.is_empty() {
+                        any_shown = true;
+                        ui.strong(format!(
+                            "Volumetric Verification Diagnostics ({})",
+                            sim.diagnostics.len()
+                        ));
+                        for diag in &sim.diagnostics {
+                            let tone = match diag.severity {
+                                SimSeverity::CriticalError => BadgeTone::Error,
+                                SimSeverity::Warning => BadgeTone::Warn,
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                badge_pill(ui, diag.severity.badge(), tone);
+                                if let Some(ln) = diag.source_line {
+                                    badge_pill(ui, &format!("Line {ln}"), BadgeTone::Info);
+                                }
+                                ui.strong(diag.kind.label());
+                                ui.label(&diag.message);
+                                if let Some(snippet) = &diag.source_gcode {
+                                    ui.monospace(truncate_ellipsis(snippet, 34));
+                                }
+                                if ui.small_button("Jump to Move").clicked() {
+                                    action = Some(BackplotDiagnosticsAction::JumpToSimDiagnostic(
+                                        Box::new(diag.clone()),
+                                    ));
+                                }
+                            });
+                        }
+                        ui.separator();
+                    }
+                } else if let Some(sim_err) = &rep.sim_error {
+                    any_shown = true;
+                    ui.colored_label(tok.error_fg, format!("[!] Simulation error: {sim_err}"));
+                }
+
+                // 3. Tool Fallback & Machine Limit Warnings
+                let fallback_warns: Vec<&str> = rep
+                    .resolved_tools
+                    .values()
+                    .filter_map(|r| r.warning.as_deref())
+                    .collect();
+                if !fallback_warns.is_empty() || !rep.machine_warnings.is_empty() {
+                    any_shown = true;
+                    ui.strong("Tool & Machine Advisories");
+                    for w in fallback_warns {
+                        ui.horizontal_wrapped(|ui| {
+                            badge_pill(ui, "[WARN]", BadgeTone::Warn);
+                            ui.label(w);
+                        });
+                    }
+                    for w in &rep.machine_warnings {
+                        ui.horizontal_wrapped(|ui| {
+                            badge_pill(ui, "[WARN]", BadgeTone::Warn);
+                            ui.label(w);
+                        });
+                    }
+                }
+
+                if !any_shown {
+                    ui.colored_label(
+                        tok.clean_fg,
+                        "[OK] Zero parse errors, zero critical crashes, and zero warnings.",
+                    );
+                }
+            });
+
+        // Right column: Activity Log
+        let log_text = format_activity_log(logs);
+        cols[1].horizontal(|ui| {
+            ui.strong("Activity Log");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                copy_with_feedback_button(
+                    ui,
+                    "bp_diag_copy_log",
+                    "Copy Log",
+                    "Copy all Activity Log entries",
+                    || log_text.clone(),
+                );
+            });
+        });
+        cols[1].separator();
+        code_frame(&mut cols[1], |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("backplot_diag_log_scroll")
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    let mut read_only = log_text.as_str();
+                    ui.add(
+                        egui::TextEdit::multiline(&mut read_only)
+                            .font(egui::TextStyle::Monospace)
+                            .frame(egui::Frame::NONE)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+        });
+    });
+
+    action
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

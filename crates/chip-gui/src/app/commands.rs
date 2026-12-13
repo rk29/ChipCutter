@@ -307,6 +307,9 @@ impl ChipCutterApp {
                 focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
                 self.trigger_active_setup_simulation(ctx);
             }
+            CommandId::OpenGCodeBackplot => {
+                self.open_gcode_backplot_dialog(ctx);
+            }
             CommandId::ToggleCuttingSpeedHeatmap => {
                 if self.sim_panel.effective_stock_display_mode()
                     == SimStockDisplayMode::CuttingSpeedHeatmap

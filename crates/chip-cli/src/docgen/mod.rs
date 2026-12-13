@@ -282,7 +282,7 @@ pub fn categorize_top_level_command(name: &str) -> CategoryId {
         "project" | "setup" | "sketch" | "op" | "keepout" | "workholding" => CategoryId::Authoring,
         "inspect" | "measure" | "reach" | "advisor" | "import-mesh" | "transform-model"
         | "import-2d" => CategoryId::AnalysisImport,
-        "generate" | "validate" | "simulate" | "build" => CategoryId::Pipeline,
+        "generate" | "validate" | "simulate" | "verify-gcode" | "build" => CategoryId::Pipeline,
         "tools" | "machines" | "posts" | "list-posts" => CategoryId::LibrariesProfiles,
         "reload-step" | "bundle" | "generate-sample-step" | "mcp" => CategoryId::Automation,
         _ => CategoryId::Automation,

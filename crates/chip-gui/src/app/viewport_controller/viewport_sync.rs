@@ -141,6 +141,10 @@ impl ChipCutterApp {
     }
 
     pub fn sync_viewport_scene_state(&mut self) {
+        if self.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+            self.sync_backplot_viewport_scene_state();
+            return;
+        }
         let prev_fixture_count = self.highlight.fixture_meshes.len();
         let show_stock_for_setup = self.should_display_setup_stock();
         self.highlight.theme = self.theme;

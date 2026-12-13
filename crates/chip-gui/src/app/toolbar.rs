@@ -425,6 +425,59 @@ impl ChipCutterApp {
                 });
         }
 
+        if self.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+            let (bg, border, fg, status_text) = if self.backplot.worker_in_flight {
+                (tok.card_bg, tok.accent, tok.text_primary, "VERIFYING...")
+            } else if self.backplot.passed() == Some(true) {
+                (tok.clean_bg, tok.clean_border, tok.clean_fg, "PASS")
+            } else if self.backplot.passed() == Some(false) {
+                (tok.error_bg, tok.error_border, tok.error_fg, "FAIL")
+            } else {
+                (tok.card_bg, tok.border, tok.text_primary, "READY")
+            };
+            let warn_count = self.backplot.warning_count();
+            let source_label = self.backplot.source_label.clone();
+            egui::Panel::top("chip_backplot_mode_banner")
+                .frame(
+                    egui::Frame::NONE
+                        .fill(bg)
+                        .stroke(egui::Stroke::new(1.0, border))
+                        .inner_margin(egui::Margin::symmetric(10, 4)),
+                )
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(fg, format!("Backplot Mode: {source_label}"));
+                        crate::widgets::badge_pill(
+                            ui,
+                            status_text,
+                            if self.backplot.passed() == Some(true) {
+                                crate::widgets::BadgeTone::Clean
+                            } else if self.backplot.passed() == Some(false) {
+                                crate::widgets::BadgeTone::Error
+                            } else {
+                                crate::widgets::BadgeTone::Info
+                            },
+                        );
+                        if warn_count > 0 {
+                            crate::widgets::badge_pill(
+                                ui,
+                                &format!("{warn_count} WARN"),
+                                crate::widgets::BadgeTone::Warn,
+                            );
+                        }
+                        if ui
+                            .small_button("Return to Project")
+                            .on_hover_text(
+                                "Exit standalone G-Code Backplot Mode and return to your CAM project untouched",
+                            )
+                            .clicked()
+                        {
+                            self.exit_gcode_backplot_mode();
+                        }
+                    });
+                });
+        }
+
         if let Some((msg, has_warn)) = self.session.last_reload_banner.clone() {
             let (bg, border, fg, badge) = if has_warn {
                 (

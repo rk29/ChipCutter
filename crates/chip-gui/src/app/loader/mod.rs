@@ -576,6 +576,7 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn poll_background_jobs(&mut self, egui_ctx: &egui::Context) {
+        self.poll_backplot_worker(egui_ctx);
         while let Ok(msg) = self.workers.job_rx.try_recv() {
             let msg_gen = match &msg {
                 LoadJobResult::Loaded { generation, .. }

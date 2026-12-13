@@ -6,7 +6,7 @@
 //! - Mandatory bearer token guard for non-loopback binds (`0.0.0.0`)
 //! - Constant-time bearer auth (`401`), DNS-rebinding `Host` (`403`), cross-origin `Origin` (`403`)
 //! - Configurable port & `AddrInUse` diagnostics
-//! - Full MCP tool/resource/prompt catalog (`47 + 6 = 53` tools, `7 + 1 = 8` static resources, `2` templates, `4` prompts)
+//! - Full MCP tool/resource/prompt catalog (`48 + 7 = 55` tools, `7 + 1 = 8` static resources, `2` templates, `4` prompts)
 //! - Atomic Undo/Redo on live document mutations (`op_add`, `setup_set_wcs`, `gui_undo_redo`)
 //! - Live camera (`gui_set_camera`), visibility (`gui_set_visibility`), and focus (`gui_focus_item`)
 //! - Non-blocking `generate` via `JobDispatcher`
@@ -455,7 +455,7 @@ fn embedded_gui_mcp_live_roundtrip_tools_undo_camera_visibility_and_focus() {
         body["result"].clone()
     };
 
-    // 1. Initialize & verify catalog counts (47 core + 6 GUI = 53 tools; 7 + 1 = 8 resources; 2 templates; 4 prompts)
+    // 1. Initialize & verify catalog counts (48 core + 7 GUI = 55 tools; 7 + 1 = 8 resources; 2 templates; 4 prompts)
     let init = call(
         &mut app,
         1,
@@ -467,7 +467,7 @@ fn embedded_gui_mcp_live_roundtrip_tools_undo_camera_visibility_and_focus() {
 
     let tools_list = call(&mut app, 2, "tools/list", json!({}));
     let tools = tools_list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 53, "expected 47 core + 6 GUI = 53 tools");
+    assert_eq!(tools.len(), 55, "expected 48 core + 7 GUI = 55 tools");
     for expected_gui_tool in [
         "gui_get_session_state",
         "gui_set_camera",
@@ -475,6 +475,7 @@ fn embedded_gui_mcp_live_roundtrip_tools_undo_camera_visibility_and_focus() {
         "gui_focus_item",
         "gui_capture_viewport",
         "gui_undo_redo",
+        "gui_open_gcode_backplot",
     ] {
         assert!(
             tools.iter().any(|t| t["name"] == expected_gui_tool),

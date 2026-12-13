@@ -20,7 +20,10 @@ pub use catalog::{
     core_prompt_definitions, core_resource_templates, core_static_resources, core_tool_definitions,
     render_core_prompt, tool_requires_write,
 };
-pub use executor::{LoadedCadAssets, McpSessionContext, McpSessionExecutor, McpSessionState};
+pub use executor::{
+    LoadedCadAssets, McpSessionContext, McpSessionExecutor, McpSessionState,
+    backplot::{backplot_report_to_json, parse_backplot_stock_json, parse_backplot_tools_json},
+};
 pub use headless::{HeadlessMcpBackend, HeadlessMcpConfig};
 pub use protocol::{
     CallToolResult, ContentBlock, FALLBACK_CLIENT_NAME, ImplementationInfo, InitializeParams,

@@ -228,13 +228,13 @@ fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
     );
     assert_eq!(ping, json!({}));
 
-    // Tools catalog: 47 unique valid schemas
+    // Tools catalog: 48 unique valid schemas
     let tools_res = rpc_ok(
         &mut server,
         json!({"jsonrpc": "2.0", "id": 13, "method": "tools/list"}),
     );
     let tools = tools_res["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 47, "expected all 47 core CAM tools");
+    assert_eq!(tools.len(), 48, "expected all 48 core CAM tools");
     let mut seen_names = BTreeSet::new();
     for t in tools {
         let name = t["name"].as_str().expect("tool name");
@@ -1185,4 +1185,163 @@ fn workholding_add_mcp_cli_parity_params_and_nonpositive_rejection() {
         list_res["setups"][0]["fixtures"].as_array().unwrap().len(),
         3
     );
+}
+
+#[test]
+fn verify_gcode_mcp_pass_crash_inline_workspace_scope_and_write_gate() {
+    let dir = ScopedTempDir::new("verify_gcode_mcp");
+    let proj_path = dir.0.join("workspace.chip.toml");
+    let gcode_clean_path = dir.0.join("clean.nc");
+    let gcode_crash_path = dir.0.join("crash.nc");
+    let stl_out_path = dir.0.join("final_stock.stl");
+    let report_out_path = dir.0.join("report.json");
+
+    let clean_gcode = "\
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X0 Y0 Z15
+G0 X0 Y0 Z2
+G1 Z-2 F300
+G1 X30 Y0 F800
+G1 X30 Y20
+G1 X0 Y20
+G1 X0 Y0
+G0 Z15
+M5
+M30
+";
+    let crash_gcode = "\
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X0 Y0 Z15
+G1 Z-2 F300
+G1 X20 Y0 F800
+G0 X30 Y10 Z-4
+G0 Z15
+M5
+M30
+";
+    std::fs::write(&gcode_clean_path, clean_gcode).unwrap();
+    std::fs::write(&gcode_crash_path, crash_gcode).unwrap();
+
+    // Create a minimal project so ctx.project_dir is anchored at `dir.0`
+    let mut ro_server = new_server(false, Some(dir.0.clone()));
+    // Anchor workspace via an empty project file on disk
+    let empty_proj = chip_project::ProjectDocument::new("Backplot Workspace");
+    std::fs::write(&proj_path, empty_proj.to_toml_string().unwrap()).unwrap();
+    let (err, _) = call_tool_json(
+        &mut ro_server,
+        "project_open",
+        json!({ "path": proj_path.display().to_string() }),
+    );
+    assert!(!err);
+
+    // 1. Read-only verify_gcode with inline gcode_text & explicit tool override succeeds
+    let (err, ok_res) = call_tool_json(
+        &mut ro_server,
+        "verify_gcode",
+        json!({
+            "gcode_text": clean_gcode,
+            "tools": [{ "tool_number": 1, "type": "flat", "diameter_mm": 6.0, "flute_length_mm": 18.0, "stickout_length_mm": 28.0 }],
+            "engine": "tri-dexel",
+            "backend": "cpu"
+        }),
+    );
+    assert!(!err, "verify_gcode clean failed: {ok_res}");
+    assert_eq!(ok_res["passed"], json!(true));
+    assert_eq!(ok_res["critical_error_count"], json!(0));
+    assert!(ok_res["removed_volume_mm3"].as_f64().unwrap() > 10.0);
+
+    // 2. Read-only verify_gcode detects rapid crash with exact 1-based source_line & source_gcode
+    let (err, crash_res) = call_tool_json(
+        &mut ro_server,
+        "verify_gcode",
+        json!({
+            "gcode_path": "crash.nc",
+            "tools": [{ "tool_number": 1, "diameter_mm": 6.0 }],
+            "engine": "tri-dexel",
+            "backend": "cpu"
+        }),
+    );
+    assert!(!err, "verify_gcode crash call errored: {crash_res}");
+    assert_eq!(crash_res["passed"], json!(false));
+    let diags = crash_res["diagnostics"].as_array().unwrap();
+    let rapid_diag = diags
+        .iter()
+        .find(|d| d["kind"] == json!("rapid_into_stock"))
+        .expect("expected rapid_into_stock diagnostic");
+    assert_eq!(rapid_diag["source_line"], json!(7));
+    assert!(
+        rapid_diag["source_gcode"]
+            .as_str()
+            .unwrap_or("")
+            .contains("G0 X30 Y10 Z-4")
+    );
+
+    // 3. Reject mutually exclusive / missing inputs
+    let (err, _) = call_tool_json(&mut ro_server, "verify_gcode", json!({}));
+    assert!(
+        err,
+        "expected rejection when neither gcode_path nor gcode_text given"
+    );
+    let (err, _) = call_tool_json(
+        &mut ro_server,
+        "verify_gcode",
+        json!({ "gcode_path": "clean.nc", "gcode_text": clean_gcode }),
+    );
+    assert!(
+        err,
+        "expected rejection when both gcode_path and gcode_text given"
+    );
+
+    // 4. Workspace path confinement rejects `..` traversal and paths outside workspace root
+    let (err, _) = call_tool_json(
+        &mut ro_server,
+        "verify_gcode",
+        json!({ "gcode_path": "../outside.nc" }),
+    );
+    assert!(err, "expected traversal rejection");
+
+    // 5. Conditional write-gate blocks export_stock_stl / report_path in read-only mode
+    let (err, denied_stl) = call_tool_json(
+        &mut ro_server,
+        "verify_gcode",
+        json!({
+            "gcode_text": clean_gcode,
+            "export_stock_stl": "final_stock.stl"
+        }),
+    );
+    assert!(
+        err,
+        "expected read-only denial for export_stock_stl: {denied_stl}"
+    );
+    assert!(!stl_out_path.exists());
+
+    // 6. Write-enabled session exports STL and JSON report inside workspace root
+    let mut rw_server = new_server(true, Some(dir.0.clone()));
+    let (err, _) = call_tool_json(
+        &mut rw_server,
+        "project_open",
+        json!({ "path": proj_path.display().to_string() }),
+    );
+    assert!(!err);
+    let (err, exp_res) = call_tool_json(
+        &mut rw_server,
+        "verify_gcode",
+        json!({
+            "gcode_path": "clean.nc",
+            "tools": { "T1": { "diameter_mm": 6.0 } },
+            "engine": "tri-dexel",
+            "backend": "cpu",
+            "export_stock_stl": "final_stock.stl",
+            "report_path": "report.json"
+        }),
+    );
+    assert!(!err, "verify_gcode write-enabled export failed: {exp_res}");
+    assert_eq!(exp_res["passed"], json!(true));
+    assert!(stl_out_path.exists());
+    assert!(report_out_path.exists());
+    assert!(exp_res["exported_stock_stl_triangles"].as_u64().unwrap() > 0);
 }

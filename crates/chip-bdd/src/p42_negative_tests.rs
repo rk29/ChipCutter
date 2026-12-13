@@ -224,3 +224,190 @@ fn p42_m1_negative_legacy_pose_migration_rejects_wrong_setup1_altered_setup2_or_
         Err(StepError::Assertion(_))
     ));
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Phase 42 Milestone p42-m5 Rule 4 Negative Assertion Tests (Standalone Backplot)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn p42_m5_negative_backplot_verifiers_reject_defective_observations() {
+    use chip_gcode::{ParseDiagnosticKind, ParseSeverity, UnitsFallback};
+    use chip_math::DVec3;
+    use chip_sim::{SimIssueKind, SimSeverity};
+
+    use crate::steps::simulation::standalone_backplot::{
+        BackplotGuiSyncObservation, BackplotParseDiagObs, BackplotRunObservation,
+        BackplotSimDiagObs, PendingBackplotProgram, verify_backplot_critical_kind_present,
+        verify_backplot_diagnostic_exact_line, verify_backplot_diverse_program_accuracy,
+        verify_backplot_flute_holder_plunge_present, verify_backplot_gui_cutter_sync,
+        verify_backplot_gui_line_highlight, verify_backplot_material_removed,
+        verify_backplot_unsupported_and_malformed_diagnostics,
+        verify_backplot_zero_critical_crashes,
+    };
+
+    let clean_obs = BackplotRunObservation {
+        label: "clean".into(),
+        passed: true,
+        initial_units: UnitsFallback::Millimeters,
+        detected_rotary_axis: None,
+        total_segments: 12,
+        removed_volume_mm3: 450.0,
+        critical_error_count: 0,
+        warning_count: 0,
+        parse_diagnostics: Vec::new(),
+        sim_diagnostics: Vec::new(),
+    };
+    assert!(verify_backplot_material_removed(&clean_obs).is_ok());
+    assert!(verify_backplot_zero_critical_crashes(&clean_obs).is_ok());
+
+    // 1. Material removed rejects zero segments and zero volume
+    let mut no_vol = clean_obs.clone();
+    no_vol.removed_volume_mm3 = 0.0;
+    assert!(matches!(
+        verify_backplot_material_removed(&no_vol),
+        Err(StepError::Assertion(_))
+    ));
+    let mut no_segs = clean_obs.clone();
+    no_segs.total_segments = 0;
+    assert!(matches!(
+        verify_backplot_material_removed(&no_segs),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 2. Zero critical crashes rejects passed=false or critical_error_count > 0
+    let mut crashed = clean_obs.clone();
+    crashed.passed = false;
+    crashed.critical_error_count = 1;
+    assert!(matches!(
+        verify_backplot_zero_critical_crashes(&crashed),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 3. Rapid crash / target gouge verifiers reject missing diagnostic, passed=true, or wrong source_line
+    let mut rapid_obs = crashed.clone();
+    rapid_obs.sim_diagnostics.push(BackplotSimDiagObs {
+        severity: SimSeverity::CriticalError,
+        kind: SimIssueKind::RapidIntoStock,
+        source_line: Some(8),
+        source_gcode: Some("G0 X30 Y10 Z-4".into()),
+        location_wcs: DVec3::new(30.0, 10.0, -4.0),
+        message: "rapid crash".into(),
+    });
+    assert!(
+        verify_backplot_critical_kind_present(&rapid_obs, SimIssueKind::RapidIntoStock).is_ok()
+    );
+    assert!(
+        verify_backplot_diagnostic_exact_line(&rapid_obs, SimIssueKind::RapidIntoStock, &[8])
+            .is_ok()
+    );
+    assert!(matches!(
+        verify_backplot_diagnostic_exact_line(&rapid_obs, SimIssueKind::RapidIntoStock, &[99]),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_backplot_critical_kind_present(&clean_obs, SimIssueKind::TargetModelGouge),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 4. Flute/holder/plunge verifier rejects when any of the 3 hazards is omitted
+    assert!(matches!(
+        verify_backplot_flute_holder_plunge_present(&rapid_obs),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 5. Diverse program accuracy rejects unit mismatch or missing rotary detection
+    let bad_batch = vec![
+        (
+            PendingBackplotProgram {
+                label: "inch".into(),
+                gcode_text: String::new(),
+                expected_units: Some(UnitsFallback::Inches),
+                expected_rotary_axis: None,
+            },
+            clean_obs.clone(), // reports Millimeters instead of Inches!
+        ),
+        (
+            PendingBackplotProgram {
+                label: "a".into(),
+                gcode_text: String::new(),
+                expected_units: None,
+                expected_rotary_axis: None,
+            },
+            clean_obs.clone(),
+        ),
+        (
+            PendingBackplotProgram {
+                label: "b".into(),
+                gcode_text: String::new(),
+                expected_units: None,
+                expected_rotary_axis: None,
+            },
+            clean_obs.clone(),
+        ),
+        (
+            PendingBackplotProgram {
+                label: "c".into(),
+                gcode_text: String::new(),
+                expected_units: None,
+                expected_rotary_axis: Some('A'),
+            },
+            clean_obs.clone(),
+        ),
+    ];
+    assert!(matches!(
+        verify_backplot_diverse_program_accuracy(&bad_batch),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 6. Unsupported / malformed arc verifier rejects silently ignored lines
+    let mut parse_obs = crashed.clone();
+    parse_obs.parse_diagnostics.push(BackplotParseDiagObs {
+        line: 2,
+        severity: ParseSeverity::Error,
+        kind: ParseDiagnosticKind::UnsupportedCode,
+        message: "G41 unsupported".into(),
+        raw_line: "G41 D1".into(),
+    });
+    assert!(matches!(
+        verify_backplot_unsupported_and_malformed_diagnostics(&parse_obs, &[2, 3], &[8]),
+        Err(StepError::Assertion(_))
+    ));
+
+    // 7. GUI cutter sync & active-line highlight verifiers reject mutated project, stale tip, or mismatched highlight
+    let good_gui = BackplotGuiSyncObservation {
+        expected_diag_line: 8,
+        expected_picked_line: 7,
+        diag_active_line: Some(8),
+        picked_active_line: Some(7),
+        diag_cutter_tip_wcs: Some(DVec3::new(32.0, 12.0, -4.0)),
+        picked_cutter_tip_wcs: Some(DVec3::new(20.0, 0.0, -2.0)),
+        expected_diag_tip_wcs: DVec3::new(32.0, 12.0, -4.0),
+        expected_picked_tip_wcs: DVec3::new(20.0, 0.0, -2.0),
+        preview_highlighted_diag_line: true,
+        preview_highlighted_picked_line: true,
+        project_unmutated: true,
+    };
+    assert!(verify_backplot_gui_cutter_sync(&good_gui).is_ok());
+    assert!(verify_backplot_gui_line_highlight(&good_gui).is_ok());
+
+    let mut mutated_proj = good_gui.clone();
+    mutated_proj.project_unmutated = false;
+    assert!(matches!(
+        verify_backplot_gui_cutter_sync(&mutated_proj),
+        Err(StepError::Assertion(_))
+    ));
+
+    let mut stale_tip = good_gui.clone();
+    stale_tip.picked_cutter_tip_wcs = stale_tip.diag_cutter_tip_wcs;
+    assert!(matches!(
+        verify_backplot_gui_cutter_sync(&stale_tip),
+        Err(StepError::Assertion(_))
+    ));
+
+    let mut wrong_line = good_gui.clone();
+    wrong_line.picked_active_line = Some(99);
+    assert!(matches!(
+        verify_backplot_gui_line_highlight(&wrong_line),
+        Err(StepError::Assertion(_))
+    ));
+}

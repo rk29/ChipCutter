@@ -19,6 +19,7 @@ pub mod sketch;
 pub mod tools;
 pub mod transform_model;
 pub mod validate_sim_build;
+pub mod verify_gcode;
 pub mod workholding;
 pub mod workholding_fixtures;
 pub mod workholding_plate;

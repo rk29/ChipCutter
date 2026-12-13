@@ -25,7 +25,8 @@ impl ChipCutterApp {
     /// Drains pending background MCP jobs (`generate`, `simulate`) and services any inbound
     /// [`GuiMcpEnvelope`] requests strictly on the UI thread.
     pub fn poll_mcp_requests(&mut self, ctx: &egui::Context) {
-        // 1. Progress any in-flight non-blocking MCP jobs first.
+        // 1. Progress any in-flight non-blocking MCP jobs and backplot workers first.
+        self.poll_backplot_worker(ctx);
         self.poll_pending_mcp_jobs(ctx);
 
         // 2. Drain inbound envelopes from the HTTP worker thread without holding a borrow on `self.mcp.handle`.
@@ -69,7 +70,7 @@ impl ChipCutterApp {
         args: Value,
         reply_tx: Sender<GuiMcpResponse>,
     ) {
-        // 1. Live Desktop GUI Extension Tools (6 tools)
+        // 1. Live Desktop GUI Extension Tools (7 tools)
         match name {
             "gui_get_session_state" => {
                 let payload = self.build_gui_session_state_json();
@@ -99,6 +100,10 @@ impl ChipCutterApp {
             "gui_undo_redo" => {
                 let res = self.exec_gui_undo_redo(ctx, &args);
                 let _ = reply_tx.send(GuiMcpResponse::Tool(res));
+                return;
+            }
+            "gui_open_gcode_backplot" => {
+                self.dispatch_gui_open_gcode_backplot(ctx, &args, reply_tx);
                 return;
             }
             // 2. Non-blocking heavy pipeline tools (`generate` & `simulate`)

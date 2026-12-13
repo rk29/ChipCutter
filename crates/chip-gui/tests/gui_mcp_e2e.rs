@@ -285,7 +285,7 @@ fn gui_mcp_e2e_live_authoring_controls_undo_redo_and_viewport_png_capture() {
         body["result"].clone()
     };
 
-    // 1. Handshake (2025-03-26 & 2024-11-05) & exact catalog counts (53 tools, 8 resources, 2 templates, 4 prompts)
+    // 1. Handshake (2025-03-26 & 2024-11-05) & exact catalog counts (55 tools, 8 resources, 2 templates, 4 prompts)
     let init_new = call(
         &mut app,
         1,
@@ -306,7 +306,7 @@ fn gui_mcp_e2e_live_authoring_controls_undo_redo_and_viewport_png_capture() {
             .as_array()
             .unwrap()
             .len(),
-        53
+        55
     );
     assert_eq!(
         call(&mut app, 4, "resources/list", json!({}))["resources"]
@@ -1010,6 +1010,107 @@ fn gui_mcp_e2e_status_bar_revives_expired_attaches_unknown_and_stateless_agents(
     assert_eq!(sl_snap.connected_agent_count, 1);
     assert!(sl_snap.mcp_state.is_connected());
     assert_eq!(sl_snap.mcp_pill_label, format!("MCP: MCP Agent ({port})"));
+
+    app.stop_embedded_mcp_server();
+}
+
+#[test]
+fn gui_mcp_open_gcode_backplot_and_gui_state_fields_without_mutating_project() {
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let initial_project_name = app.project().project_name.clone();
+    let initial_dirty = app.is_project_dirty();
+
+    let cfg = HttpServerConfig::loopback(0);
+    let addr = app.start_embedded_mcp_server(&ctx, cfg).unwrap();
+    let host = format!("127.0.0.1:{}", addr.port());
+
+    let call = |app: &mut ChipCutterApp, id: u64, method: &str, params: Value| -> Value {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        })
+        .to_string();
+        let host_c = host.clone();
+        let (st, _, raw) = run_with_ui_pump(app, &ctx, move || {
+            send_http(
+                addr,
+                "POST",
+                "/mcp",
+                &host_c,
+                &[("Content-Type", "application/json")],
+                &req,
+            )
+        });
+        assert_eq!(st, 200, "HTTP error: {raw}");
+        let body: Value = serde_json::from_str(&raw).unwrap();
+        assert!(body["error"].is_null(), "RPC error: {body}");
+        body["result"].clone()
+    };
+
+    let crash_gcode = "\
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X0 Y0 Z15
+G1 Z-2 F300
+G1 X20 Y0 F800
+G0 X30 Y10 Z-4
+G0 Z15
+M5
+M30
+";
+
+    let res = call(
+        &mut app,
+        10,
+        "tools/call",
+        json!({
+            "name": "gui_open_gcode_backplot",
+            "arguments": {
+                "gcode_text": crash_gcode,
+                "tools": [{ "tool_number": 1, "diameter_mm": 6.0 }],
+                "engine": "tri-dexel",
+                "backend": "cpu",
+                "wait_for_completion": true
+            }
+        }),
+    );
+    assert_ne!(
+        res["isError"],
+        Value::Bool(true),
+        "backplot tool errored: {res}"
+    );
+    let bp_payload: Value =
+        serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(bp_payload["passed"], Value::Bool(false));
+    assert!(
+        bp_payload["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["kind"] == json!("rapid_into_stock") && d["source_line"] == json!(7))
+    );
+
+    // Check `chipcutter://gui/state` exposes backplot state fields cleanly
+    let state_res = call(
+        &mut app,
+        11,
+        "resources/read",
+        json!({ "uri": chip_gui::app::URI_GUI_STATE }),
+    );
+    let state: Value =
+        serde_json::from_str(state_res["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(state["workspace_mode"], json!("gcode_backplot"));
+    assert_eq!(state["backplot_file"], json!("<inline>"));
+    assert_eq!(state["backplot_passed"], json!(false));
+    assert!(state["active_gcode_line"].is_u64());
+
+    // Confirm active CAM project was completely untouched
+    assert_eq!(app.project().project_name, initial_project_name);
+    assert_eq!(app.is_project_dirty(), initial_dirty);
 
     app.stop_embedded_mcp_server();
 }

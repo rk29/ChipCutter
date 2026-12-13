@@ -603,6 +603,7 @@ impl ChipCutterApp {
         {
             match w_act {
                 WelcomeGalleryAction::OpenProjectDialog => self.open_project_dialog(ctx),
+                WelcomeGalleryAction::OpenGCodeBackplot => self.open_gcode_backplot_dialog(ctx),
                 WelcomeGalleryAction::ImportStepDialog => self.open_step_dialog(ctx),
                 WelcomeGalleryAction::ImportMeshDialog => {
                     self.modals.mesh_import.open_with_file_picker();

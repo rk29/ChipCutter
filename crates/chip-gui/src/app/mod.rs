@@ -1,3 +1,4 @@
+pub mod backplot;
 pub mod commands;
 pub mod headless_api;
 pub mod loader;
@@ -11,6 +12,7 @@ pub mod status_bar;
 pub mod toolbar;
 pub mod viewport_controller;
 
+pub use backplot::{BackplotSessionState, WorkspaceMode, is_gcode_backplot_path};
 pub use mcp_bridge::{
     GuiMcpActivityEntry, GuiMcpBackend, GuiMcpStatus, GuiMcpTelemetry, McpLaunchOverride,
     URI_GUI_STATE, format_mcp_client_config_json, gui_state_resource_definition,
@@ -288,6 +290,8 @@ pub struct ChipCutterApp {
     pub(crate) workbench: WorkbenchEvalInputs,
 
     pub(crate) logs: Vec<String>,
+    pub(crate) workspace_mode: WorkspaceMode,
+    pub(crate) backplot: BackplotSessionState,
     pub(crate) self_test: Option<SelfTestConfig>,
     pub(crate) mcp: mcp_bridge::GuiMcpRuntime,
 }
@@ -413,7 +417,7 @@ impl ChipCutterApp {
             sim_panel: SimulationPanelState::with_prefs_and_gpu(
                 prefs.sim_engine,
                 prefs.sim_backend,
-                shared_gpu_ctx,
+                shared_gpu_ctx.clone(),
             ),
             #[cfg(not(feature = "gpu-compute"))]
             sim_panel: SimulationPanelState::with_prefs(prefs.sim_engine, prefs.sim_backend),
@@ -452,6 +456,11 @@ impl ChipCutterApp {
             assets: CadAssetsState::default(),
             workbench: WorkbenchEvalInputs::default(),
             logs: vec![format!("ChipCutter v{APP_VERSION} initialized.")],
+            workspace_mode: WorkspaceMode::CamProject,
+            backplot: BackplotSessionState::new(
+                #[cfg(feature = "gpu-compute")]
+                shared_gpu_ctx,
+            ),
             self_test,
             mcp: mcp_bridge::GuiMcpRuntime::default(),
         };
@@ -515,6 +524,12 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn open_any_path(&mut self, path: &Path, egui_ctx: egui::Context) {
+        if is_gcode_backplot_path(path) {
+            if let Err(err) = self.open_gcode_backplot_file(path, &egui_ctx) {
+                self.logs.push(format!("Backplot open error: {err}"));
+            }
+            return;
+        }
         if is_chipz_path(path) {
             self.load_chipz_from_disk(path, egui_ctx);
         } else if path
@@ -633,6 +648,11 @@ impl ChipCutterApp {
             assets: CadAssetsState::default(),
             workbench: WorkbenchEvalInputs::default(),
             logs: Vec::new(),
+            workspace_mode: WorkspaceMode::CamProject,
+            backplot: BackplotSessionState::new(
+                #[cfg(feature = "gpu-compute")]
+                None,
+            ),
             self_test: None,
             mcp: mcp_bridge::GuiMcpRuntime::default(),
         }
@@ -1413,6 +1433,10 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn jump_to_sim_diagnostic(&mut self, diag: &SimDiagnostic) {
+        if self.workspace_mode == WorkspaceMode::GCodeBackplot {
+            self.jump_to_backplot_diagnostic(diag);
+            return;
+        }
         self.sim_panel.jump_to_time(diag.timeline_time_sec);
         focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
         if let Some(Ok(rs)) = self.active_resolved_setup() {
@@ -1775,7 +1799,7 @@ impl ChipCutterApp {
         self.reload_active_mesh_unit_override(egui_ctx)
     }
 
-    pub(crate) fn is_project_dirty(&self) -> bool {
+    pub fn is_project_dirty(&self) -> bool {
         self.session.clean_undo_len != Some(self.history.undo_len())
     }
 
@@ -1846,10 +1870,26 @@ impl eframe::App for ChipCutterApp {
         let ctx = ui.ctx().clone();
         self.poll_background_jobs(&ctx);
         self.poll_mcp_requests(&ctx);
+        let dropped_paths: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        for path in dropped_paths {
+            self.open_any_path(&path, ctx.clone());
+        }
         self.sync_loaded_model_unit_override(&ctx);
         self.sync_loaded_model_transform();
         self.sync_reach_heatmap_worker(&ctx);
-        self.sim_panel.update_playback_and_shortcuts(&ctx);
+        match self.workspace_mode {
+            WorkspaceMode::CamProject => self.sim_panel.update_playback_and_shortcuts(&ctx),
+            WorkspaceMode::GCodeBackplot => {
+                self.backplot.sim_panel.update_playback_and_shortcuts(&ctx);
+                self.backplot.sync_active_line_from_scrubber();
+            }
+        }
         self.sync_viewport_scene_state();
         self.draw_top_bars(ui);
         self.draw_bottom_status_bar(ui);
