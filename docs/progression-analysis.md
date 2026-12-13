@@ -1,44 +1,44 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `5b2fb72` · `v0.41.0`)
+# ChipCutter Project Progression Analysis (`6441f7e` → `6d84e03` · `v0.42.0`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All **513** first-parent mainline commits (`6441f7e` → `5b2fb72`, covering **Phase 41 (`p41-m1–p41-m5`, `v0.41.0`)**: Pocket & 3D Clearing Behavioral Completeness, Analytical `FromPreviousTool` 3D Rest, `Waterline3D` `even_stepdowns`, `Pocket2D` finish-wall tangent leads/seam-overlap & `linking_tab_visibility` inspector parity, and `chip-geom2d` courtyard-hole boolean fix through tagged **`v0.41.0`** (`5b2fb72`) — 9 commits since `v0.40.1` `621e2af`, 14 commits since `v0.40.0` `8b392a6`), **5,628** unique blobs (`4,303` `.rs`, `50` `.wgsl`, `323` `.feature`, `952` `.md`)  
-> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 09, 2026 07:55 UTC** (**22.3 days**)  
-> **Delivery milestones:** **165 / 165** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5`), **53** tagged releases (`v0.7.0`–`v0.41.0`: `35` minor, `18` patch), **33** gallery cards (**33** embedded `320×198` JPEG thumbnails, `607.5 KB`; **34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`), **53** MCP tools (`47` core headless + `6` live GUI)
+> **Scope analyzed:** All **522** first-parent mainline commits (`6441f7e` → `6d84e03`, covering **Phase 42 (`p42-m1–p42-m6`, `v0.42.0`)**: Multi-Model & Multi-Body STEP Part Placement, Standalone G-Code Backplot & 6-Rule Verification (`chip-gcode`, crate `#21`), and Setup-Scoped Model Inspector Cleanup through tagged **`v0.42.0`** (`6d84e03`) — 9 commits since `v0.41.0` `5b2fb72`, 18 commits since `v0.40.1` `621e2af`), **5,901** unique blobs (`4,537` `.rs`, `51` `.wgsl`, `331` `.feature`, `982` `.md`)  
+> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 13, 2026 07:12 UTC** (**26.3 days**)  
+> **Delivery milestones:** **171 / 171** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6`), **54** tagged releases (`v0.7.0`–`v0.42.0`: `36` minor, `18` patch), **33** gallery cards (**33** embedded `320×198` JPEG thumbnails, `607.5 KB`; **34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`), **58** MCP tools (`49` core headless + `9` live GUI)
 
 ---
 
-## 1. Snapshot Summary at `v0.41.0` (`5b2fb72`)
+## 1. Snapshot Summary at `v0.42.0` (`6d84e03`)
 
-| Metric | `5b2fb72` (`v0.41.0`) | `Δ` vs `v0.40.1` (`621e2af`) | `Δ` vs `v0.40.0` (`8b392a6`) | Notes |
+| Metric | `6d84e03` (`v0.42.0`) | `Δ` vs `v0.41.0` (`5b2fb72`) | `Δ` vs `v0.40.1` (`621e2af`) | Notes |
 |---|---:|---:|---:|---|
-| **Total Rust SLOC** | **`400,553`** | `+8,411` (`+2.1%`) | `+9,468` (`+2.4%`) | Crossed **400k Rust SLOC** (`445,547` physical `.rs` lines: `321,493` shipped 19 crates + `79,060` `chip-bdd`); Phase 41 added `+2,154` shipped SLOC (`chip-cam`, `chip-gui`, `chip-geom2d`) & `+6,257` `chip-bdd` SLOC |
-| **Shipped-Crate Rust SLOC** | `321,493` | `+2,154` (`+0.7%`) | `+3,211` (`+1.0%`) | `19` shipped crates; `16 / 19` crates untouched in Phase 41 (`chip-cam` `+1,836`, `chip-gui` `+274`, `chip-geom2d` `+44` — of which `+1,523` is new unit/integration tests and only `+631` is net shipped production SLOC) |
-| **BDD Harness (`chip-bdd`) SLOC** | `79,060` | `+6,257` (`+8.6%`) | `+6,257` (`+8.6%`) | Added modular `steps/cam_2d/pocket_strategies.rs`, `steps/cam_rotary/open_pocket_stubs.rs`, `steps/cam_3d/{adaptive_roughing,waterline_steps}.rs`, `steps/gui/pocket_inspector.rs`, `steps/contextual/passes_pocket2d.rs`, & `p41_negative_tests.rs` |
-| **WGSL Shader SLOC** | `6,958` | `±0` (`0.0%`) | `±0` (`0.0%`) | Across `7` `.wgsl` compute & render shaders — **WebGPU `8/8` storage-buffer ceiling & Windows DX12/FXC hardening preserved untouched** |
-| **Gherkin `.feature` Specs** | `2,180` SLOC | **`+226`** (`+11.6%`) | **`+226`** (`+11.6%`) | **`79`** `.feature` files (`+5`) · **`222`** active scenarios (`+20`), **`0` `@ignore`**, `0` `@disabled` (`7.03` avg steps/scenario) |
-| **Docs & Specs Lines** | `27,308` | `+460` (`+1.7%`) | `+465` (`+1.7%`) | Non-empty Markdown lines across `docs/`, `skills/`, `specs/`, `plans/`, `behavior/`, `BACKLOG.md`, `PLANNING.md`, & root docs |
-| **Source Files** | `671` | **`+8`** (`+1.2%`) | **`+8`** (`+1.2%`) | `664` `.rs` + `7` `.wgsl` (plus `79` `.feature` = `750` code/spec files) |
-| **Workspace Crates** | `20` | `±0` | `±0` | `4` (M1) → `10` (M7) → `13` (M50) → `18` (`v0.27.x`) → `19` (`chip-bdd`) → **`20`** (`chip-mcp`); **`0` `cargo deny` warnings** (default + `flatpak-portal`) |
-| **Design Surface** | `10` traits · `1,630` types · `8,813` fns | `±0` · `+13` · `+177` | `±0` · `+13` · `+187` | Focused 3D rest/waterline/pocket helpers, `linking_tab_visibility` struct, & BDD verification helpers; average function length **`45.5` SLOC/fn** |
-| **Automated Tests** | `974` `#[test]` + `222` BDD scenarios | **`+32`** / **`+20`** | **`+35`** / **`+20`** | **`1,196`** distinct tests (`831` shipped `#[test]` + `143` `chip-bdd` meta-tests + `222` BDD scenarios; `+12` Python progression parity unit tests in `scripts/tests/`); `docs_samples_parity` **`8/8`** |
-| **3-Driver BDD Parity** | **`636 / 636`** (`0` NYS · `0` `@ignore`) | **`+59` runs** | **`+59` runs** | `222/222` in-process · `193/193` CLI (`29` `@gui`/desktop N/A) · `221/221` GUI (`1` CLI-only N/A); enforced in `--release` CI/release gate with `--fail-on-unsupported --fail-on-ignored` |
-| **BDD Step Reuse (Template-Aware)** | **`117 / 453` (`25.83%`)** · `1,561` steps · **`3.45×`** | `+1` reused (`-1.5 pp` · **`+0.20×`**) | `+1` reused (`-1.5 pp` · **`+0.20×`**) | **`69`** parameterized templates (**`81`** global `kebab-case` `StepParam` enums / **`433`** variants) match **`934`** invocations (`59.8%`); **`1,225 / 1,561` (`78.5%`, `+0.9 pp`)** of all invocations reuse canonical steps while single-use `Given`s grew only **`34 → 35` (`+1`)** across `20` new scenarios (Rust↔Python parity verified)! |
-| **BDD Behavioral Coverage** | **`79` features · `222` scen · `0.95`/kLOC** | **`+5`** · **`+20`** · **`+0.08`/kLOC** | **`+5`** · **`+20`** · **`+0.08`/kLOC** | `2.81` scen/feature · `7.03` steps/scen across `9` functional areas (`cam` `46.8%`, `setups` `15.8%`, `gui` `12.2%`, `cad` `6.3%`, `simulation` `5.4%`, `post` `4.5%`, `sketches` `4.1%`, `project` `3.6%`, `automation` `1.4%`) |
-| **Verification SLOC** | `168,980` (`41.6%` of Rust) | **`+8,006`** (`+1.0 pp`) | **`+8,712`** (`+1.1 pp`) | `87,740` unit/integration test SLOC (`21.9%`, `+1,523`) + `79,060` `chip-bdd` (`+6,257`) + `2,180` `.feature` (`+226`) — **`0.72:1`** verification-to-production ratio (`233,753` prod SLOC) |
-| **Cyclomatic Complexity** | `41,672` total · **`4.73`** avg/fn | `+962` · **`+0.02`** | `+1,076` · **`+0.02`** | Held firmly below the `< 4.75` ceiling (**`4.73`**) |
-| **Max Prod File LOC (shipped)** | **`2,405`** (`pocket2d.rs`) | `+35` | `+35` | **`-45.3%` below historical peak (`4,399`)**; **`0` shipped files exceed `2,500` LOC** (`pocket2d.rs` `2,405` LOC / `-95` margin, `envelope.rs` `2,370` LOC / `-130` margin) |
-| **P95 / Avg Prod File LOC** | **`1,682`** / **`669.4`** | **`±0`** / `+3.8` | `+6` / `+5.5` | P95 held completely flat at `1,682` LOC; `pocket2d.rs` (`2,405` LOC) is the top Phase 42 modularization candidate alongside `envelope.rs` (`2,370` LOC) |
-| **Max `chip-bdd` File LOC** | **`2,044`** (`chip-bdd/src/tests.rs`) | **`±0`** | **`±0`** | **`0` `chip-bdd` files exceed `2,500` LOC** across `159` harness `.rs` files (`456` LOC headroom) |
+| **Total Rust SLOC** | **`425,483`** | `+24,930` (`+6.2%`) | `+33,341` (`+8.5%`) | `473,083` physical `.rs` lines (`340,953` shipped 20 crates + `84,530` `chip-bdd`); Phase 42 added `+19,460` shipped SLOC (incl. new Layer 4 `chip-gcode` crate `+3,739`) & `+5,470` `chip-bdd` SLOC |
+| **Shipped-Crate Rust SLOC** | `340,953` | `+19,460` (`+6.1%`) | `+21,614` (`+6.8%`) | `20` shipped crates; `10 / 20` crates expanded in Phase 42 (`chip-gui` `+5,723`, new `chip-gcode` `+3,739`, `chip-project` `+3,250`, `chip-cad` `+2,395`, `chip-cli` `+1,776`, `chip-mcp` `+1,311`, `chip-sim` `+611`, `chip-cam` `+378`, `chip-stock` `+277` — of which `+4,357` is new unit/integration tests and `+15,103` is shipped production SLOC) |
+| **BDD Harness (`chip-bdd`) SLOC** | `84,530` | `+5,470` (`+6.9%`) | `+11,727` (`+16.1%`) | Added modular `steps/gui/model_inspector_scope.rs`, `steps/cad/multi_body_step.rs`, `steps/setups/multi_model.rs`, `steps/simulation/standalone_backplot.rs`, & `p42_negative_tests.rs` across all 3 drivers |
+| **WGSL Shader SLOC** | `7,005` | `+47` (`+0.7%`) | `+47` (`+0.7%`) | Across `7` `.wgsl` compute & render shaders — extended `bvh_distance.wgsl` with signed nonzero winding-number multi-body target distance while keeping the **WebGPU `8/8` storage-buffer ceiling & Windows DX12/FXC hardening intact** |
+| **Gherkin `.feature` Specs** | `2,312` SLOC | **`+132`** (`+6.1%`) | **`+358`** (`+18.3%`) | **`83`** `.feature` files (`+4`) · **`240`** active scenarios (`+18`), **`0` `@ignore`**, `0` `@disabled` (`6.90` avg steps/scenario) |
+| **Docs & Specs Lines** | `28,378` | `+1,070` (`+3.9%`) | `+1,530` (`+5.7%`) | Non-empty Markdown lines across `docs/`, `skills/`, `specs/`, `plans/`, `behavior/`, `BACKLOG.md`, `PLANNING.md`, & root docs |
+| **Source Files** | `704` | **`+33`** (`+4.9%`) | **`+41`** (`+6.2%`) | `697` `.rs` + `7` `.wgsl` (plus `83` `.feature` = `787` code/spec files) |
+| **Workspace Crates** | `21` | **`+1`** | **`+1`** | `4` (M1) → `10` (M7) → `13` (M50) → `18` (`v0.27.x`) → `19` (`chip-bdd`) → `20` (`chip-mcp`) → **`21`** (`chip-gcode`, zero new external dependencies); **`0` `cargo deny` errors** (default + `flatpak-portal`) |
+| **Design Surface** | `10` traits · `1,734` types · `9,300` fns | `±0` · `+104` · `+487` | `±0` · `+117` · `+664` | Multi-model `SetupPartPlacement`, STEP assembly `CadDocument::compose`, `chip-gcode` RS274NGC lexer/parser/modal/cycles/backplot engine, & 3D part gizmo; average function length **`45.8` SLOC/fn** |
+| **Automated Tests** | `1,026` `#[test]` + `240` BDD scenarios | **`+52`** / **`+18`** | **`+84`** / **`+38`** | Crossed **1,000 `#[test]` functions** — **`1,266`** distinct tests (`877` shipped `#[test]` + `149` `chip-bdd` meta-tests + `240` BDD scenarios; `+12` Python progression parity unit tests in `scripts/tests/`); `docs_samples_parity` **`8/8`** |
+| **3-Driver BDD Parity** | **`687 / 687`** (`0` NYS · `0` `@ignore`) | **`+51` runs** | **`+110` runs** | `240/240` in-process · `208/208` CLI (`32` `@gui`/desktop N/A) · `239/239` GUI (`1` CLI-only N/A); enforced in `--release` CI/release gate with `--fail-on-unsupported --fail-on-ignored` |
+| **BDD Step Reuse (Template-Aware)** | **`120 / 520` (`23.08%`)** · `1,655` steps · **`3.18×`** | `+3` reused (`-2.7 pp` · `-0.27×`) | `+4` reused (`-4.2 pp` · `-0.07×`) | **`69`** parameterized templates (**`81`** global `kebab-case` `StepParam` enums / **`435`** variants, `0` unused bindings/variants) match **`942`** invocations (`56.9%`); **`1,255 / 1,655` (`75.8%`)** of all invocations reuse canonical steps (Rust↔Python parity verified); `+64` new domain-specific multi-model/backplot single-use steps across `4` brand-new subsystems drove the dilution |
+| **BDD Behavioral Coverage** | **`83` features · `240` scen · `0.96`/kLOC** | **`+4`** · **`+18`** · **`+0.01`/kLOC** | **`+9`** · **`+38`** · **`+0.09`/kLOC** | `2.89` scen/feature · `6.90` steps/scen across `9` functional areas (`cam` `43.3%`, `setups` `16.7%`, `gui` `12.1%`, `simulation` `7.9%`, `cad` `7.5%`, `post` `4.2%`, `sketches` `3.8%`, `project` `3.3%`, `automation` `1.2%`) |
+| **Verification SLOC** | `178,939` (`41.5%` of Rust) | **`+9,959`** (`-0.1 pp`) | **`+17,965`** (`+0.9 pp`) | `92,097` unit/integration test SLOC (`21.6%`, `+4,357`) + `84,530` `chip-bdd` (`+5,470`) + `2,312` `.feature` (`+132`) — **`0.72:1`** verification-to-production ratio (`248,856` prod SLOC) |
+| **Cyclomatic Complexity** | `44,355` total · **`4.77`** avg/fn | `+2,683` · **`+0.04`** | `+3,645` · **`+0.06`** | Nudged `+0.02` above the `4.75` watch threshold (**`4.77`**) due to RS274NGC G-code modal/cycle parsing and multi-body STEP assembly dispatch — flagged for Phase 43 hygiene |
+| **Max Prod File LOC (shipped)** | **`2,424`** (`app/mod.rs`) | `+19` | `+54` | **`-44.9%` below historical peak (`4,399`)**; **`0` shipped files exceed `2,500` LOC** (`app/mod.rs` `2,424` LOC / `-76` margin, `pocket2d.rs` `2,405` LOC / `-95` margin, `envelope.rs` `2,370` LOC / `-130` margin) |
+| **P95 / Avg Prod File LOC** | **`1,754`** / **`682.9`** | `+72` / `+13.5` | `+72` / `+17.3` | Zero files `> 2,500` LOC after `p42-m6` split `driver_tests.rs` & `operation_inspector/tests.rs`; `app/mod.rs` (`2,424` LOC) joins `pocket2d.rs` (`2,405`) & `envelope.rs` (`2,370`) on the pre-touch split watchlist |
+| **Max `chip-bdd` File LOC** | **`2,049`** (`chip-bdd/src/tests.rs`) | `+5` | `+5` | **`0` `chip-bdd` files exceed `2,500` LOC** across `164` harness `.rs` files (`451` LOC headroom) |
 | **Largest File Overall** | **`2,936`** (`project_integration.rs`) | **`±0`** | **`±0`** | Traditional integration test file (`crates/chip-project/tests/project_integration.rs`, `25` tests) |
-| **LLM Token Usage** | **`5.71B`** @HEAD · **`5.71B`** ledger · **`96.0%`** hit | `+93.7M` (`+508.6K` out) | `+147.8M` (`+852.0K` out) | `25,293` calls through `5b2fb72` (`37.26M` out, `5.45B` cache read, `227.7M` in); full aggregate ledger ([`token-usage.json`](./token-usage.json)) reaches **`5.71B`** total / **`37.26M`** out (`25,295` calls, **`93.0` out tok/SLOC**) across `23` active UTC days |
+| **LLM Token Usage** | **`5.93B`** @HEAD · **`5.93B`** ledger · **`96.0%`** hit | `+215.8M` (`+1.17M` out) | `+311.2M` (`+1.69M` out) | `26,264` calls through `6d84e03` (`38.44M` out, `5.66B` cache read, `233.8M` in); full aggregate ledger ([`token-usage.json`](./token-usage.json)) reaches **`5.93B`** total / **`38.46M`** out (`26,295` calls, **`90.4` out tok/SLOC**, **`-2.6` vs `v0.41.0`**) across `24` active UTC days |
 
-> **Methodology note:** Extracted deterministically across all `513` first-parent commits (`6441f7e → 5b2fb72`) via [`scripts/update_progression.py`](../scripts/update_progression.py) using the same stateful Rust/WGSL comment+string lexer, brace-matched inline `#[cfg(test)] mod` scanner, template-aware BDD step canonicalization matching `chip-bdd`'s `StepRegistry` (`--check-step-stats-parity` passes 100% against `bdd-report --step-stats --json`), and per-area BDD behavioral coverage extraction (`behavior/<area>/*.feature`). `Δ vs v0.40.1` (`621e2af`) isolates the `9` commits of **Phase 41 (`v0.41.0`)** (`940d8c9..5b2fb72`: `v0.40.1` progression sync, Phase 41 plan + 20 incoming `@ignore` scenarios `72c5d09`, kernel/UI parity implementation `p41-m1` `657901d`, Pocket2D/rotary BDD `p41-m2` `51c6ab6`, Adaptive3D BDD + `chip-geom2d` courtyard-hole boolean fix `p41-m3` `19b6ac3`, Waterline3D + pocket inspector parity BDD `p41-m4` `ecca1ea`, Phase 41 spec sync `p41-m5` `bde0854`, backlog additions `abf925e`, and version bump `5b2fb72`). Combined Rust verification SLOC (`87,740` unit/integration + `79,060` `chip-bdd` = **`166,800`**, **`41.6%`** of all Rust SLOC) — or **`168,980` SLOC** including Gherkin `.feature` files — guards `233,753` SLOC of shipped non-test Rust code (a **`0.72:1`** verification-to-production ratio).
+> **Methodology note:** Extracted deterministically across all `522` first-parent commits (`6441f7e → 6d84e03`) via [`scripts/update_progression.py`](../scripts/update_progression.py) using the same stateful Rust/WGSL comment+string lexer, brace-matched inline `#[cfg(test)] mod` scanner, template-aware BDD step canonicalization matching `chip-bdd`'s `StepRegistry` (`--check-step-stats-parity` passes 100% against `bdd-report --step-stats --json`), and per-area BDD behavioral coverage extraction (`behavior/<area>/*.feature`). `Δ vs v0.41.0` (`5b2fb72`) isolates the `9` commits of **Phase 42 (`v0.42.0`)** (`ef38687..6d84e03`: `v0.41.0` progression sync `ef38687`, Phase 42 planning baseline + 18 incoming `@ignore` scenarios `b585592`, Model Properties global scope + legacy pose migration relocation `p42-m1` `1623b2c`, standalone `chip-gcode` parser & Tri-Dexel 6-rule backplot engine `p42-m4` `3441050`, standalone backplot GUI/CLI/MCP/BDD `p42-m5` `0edb4f0`, multi-model & multi-body STEP core/persistence/sim `p42-m2` `d9ae503`, multi-model GUI/CLI/MCP/BDD + 3D part gizmo `p42-m3` `bb27162a`, Phase 42 spec sync & test-file splits `p42-m6` `752e8fc`, and version bump `6d84e03`). Combined Rust verification SLOC (`92,097` unit/integration + `84,530` `chip-bdd` = **`176,627`**, **`41.5%`** of all Rust SLOC) — or **`178,939` SLOC** including Gherkin `.feature` files — guards `248,856` SLOC of shipped non-test Rust code (preserving the **`0.72:1`** verification-to-production ratio).
 
 ---
 
 ## 2. Progression Over Time
 
-### Daily Velocity & Quality Trajectory (Nov 17 – Dec 9, 2026)
+### Daily Velocity & Quality Trajectory (Nov 17 – Dec 13, 2026)
 
 | Date (UTC) | Commits | Δ Rust SLOC | Total SLOC | Δ Milestones | `#[test]` Fns | BDD Scenarios | Unit Test % | Total Verif % | Avg Cx/Fn | Max Prod File | P95 Prod File |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -64,101 +64,103 @@
 | 2026-12-06 | 56 | +34,719 | 372,070 | +10 (`145`) | 866 | 190 | 22.1% | 38.5% | 4.83 | 2,219 | 1,673 |
 | 2026-12-07 | 17 | +10,057 | 382,127 | +5 (`150`) | 899 | 198 | 22.3% | 39.1% | 4.74 | 2,370 | 1,676 |
 | 2026-12-08 | 17 | +8,958 | 391,085 | +10 (`160`) | 939 | 202 | 21.9% | 40.5% | 4.71 | 2,370 | 1,676 |
-| **2026-12-09** | **15** | **+9,468** | **400,553** | **+5 (`165`)** | **974** | **222** | **21.9%** | **41.6%** | **4.73** | **2,405** | **1,682** |
+| 2026-12-09 | 16 | +9,468 | 400,553 | +5 (`165`) | 974 | 222 | 21.9% | 41.6% | 4.73 | 2,405 | 1,682 |
+| **2026-12-13** | **8** | **+24,930** | **425,483** | **+6 (`171`)** | **1,026** | **240** | **21.6%** | **41.5%** | **4.77** | **2,424** | **1,754** |
 
-### 20-Crate Architecture Breakdown at `v0.41.0` (`5b2fb72`)
+### 21-Crate Architecture Breakdown at `v0.42.0` (`6d84e03`)
 
-| Crate | `5b2fb72` SLOC | Share | `Δ` vs `621e2af` (`v0.40.1`) | Primary Change in `v0.41.0` (`940d8c9 → 5b2fb72`) |
+| Crate | `6d84e03` SLOC | Share | `Δ` vs `5b2fb72` (`v0.41.0`) | Primary Change in `v0.42.0` (`ef38687 → 6d84e03`) |
 |---|---:|---:|---:|---|
-| **`chip-gui`** | **99,028** | **24.7%** | **`+274`** | `p41-m1` (`657901d`) wired `linking_tab_visibility` & cleaned up `Pocket2D` / `Adaptive3D` / `Waterline3D` inspector parity across `linking_tab.rs`, `passes_tab/mod.rs`, & `passes_tab/surface_3d.rs` |
-| **`chip-bdd`** | **79,060** | **19.7%** | **`+6,257`** | `p41-m2–p41-m4` added 20 Active scenarios (`636/636` 3-driver parity, `0` NYS, `0` `@ignore`) across modular `steps/cam_2d/pocket_strategies.rs`, `steps/cam_rotary/open_pocket_stubs.rs`, `steps/cam_3d/{adaptive_roughing,waterline_steps}.rs`, `steps/gui/pocket_inspector.rs`, `steps/contextual/passes_pocket2d.rs`, & `p41_negative_tests.rs` |
-| **`chip-cam`** | **63,760** | **15.9%** | **`+1,836`** | `p41-m1` (`657901d`) implemented `Adaptive3D` analytical `FromPreviousTool` Minkowski rest subtraction (`adaptive3d.rs`), wired `Waterline3D` `even_stepdowns` (`waterline3d.rs`), added `Pocket2D` finish-wall tangent leads & seam-overlap (`pocket2d.rs`), & locked invariants in `tests/p41_parity.rs` (`+672` LOC) |
-| `chip-cli` | 28,329 | 7.1% | `±0` | Stable (all 21 golden G-code headers & CLI reference synced to `0.41.0`) |
-| `chip-project` | 24,726 | 6.2% | `±0` | Stable |
-| `chip-stock` | 23,396 | 5.8% | `±0` | Stable |
-| `chip-cad` | 13,202 | 3.3% | `±0` | Stable |
-| `chip-mcp` | 12,048 | 3.0% | `±0` | Stable |
-| `chip-sim` | 11,122 | 2.8% | `±0` | Stable (validated all 20 new Phase 41 2.5D/3D/rotary scenarios crash-free) |
-| `chip-demos` | 8,884 | 2.2% | `±0` | Stable |
-| `chip-tools` | 8,778 | 2.2% | `±0` | Stable |
-| `chip-machines` | 5,060 | 1.3% | `±0` | Stable |
-| `chip-sketch` | 4,772 | 1.2% | `±0` | Stable |
-| `chip-post` | 3,900 | 1.0% | `±0` | Stable |
-| **`chip-geom2d`** | **3,347** | **0.8%** | **`+44`** | `p41-m3` (`19b6ac3`) fixed courtyard-hole preservation in `region::union_simple_ccw_loops` exposed by 3D Adaptive `FromPrecedingOperations` swept coverage around a boss (`+34` test SLOC) |
-| `chip-fixtures` | 3,155 | 0.8% | `±0` | Stable |
+| **`chip-gui`** | **104,751** | **24.6%** | **`+5,723`** | Scoped `model_inspector.rs` globally & moved legacy pose banner to `setup_inspector/wcs_tab.rs` (`p42-m1`); added `WorkspaceMode::GCodeBackplot`, `app/backplot.rs`, & `panels/backplot_inspector.rs` (`p42-m5`); added `part_placements_card.rs` & interactive 3D Translate/Rotate gizmo `viewport/gizmos/part_transform.rs` (`p42-m3`); split `operation_inspector/tests.rs` (`p42-m6`) |
+| **`chip-bdd`** | **84,530** | **19.9%** | **`+5,470`** | Added `18` Active scenarios (`687/687` 3-driver parity, `0` NYS, `0` `@ignore`) across `steps/gui/model_inspector_scope.rs`, `steps/cad/multi_body_step.rs`, `steps/setups/multi_model.rs`, `steps/simulation/standalone_backplot.rs`, `builders/geometry.rs`, & `p42_negative_tests.rs` (`+6` meta-tests → `149`) |
+| **`chip-cam`** | **64,138** | **15.1%** | **`+378`** | Multi-model `SetupPartPlacement` union stock, per-part `selection/brep.rs`, reach analysis updates, & `tests/multimodel_setup_tests.rs` (`+281` LOC) |
+| **`chip-cli`** | **30,105** | **7.1%** | **`+1,776`** | Added `verify-gcode` subcommand (`commands/verify_gcode.rs`, `tests/verify_gcode_cli.rs`), multi-model `project`/`setup`/`inspect` part placement commands, & regenerated 130-node CLI docs (`26` top-level commands) |
+| **`chip-project`** | **27,976** | **6.6%** | **`+3,250`** | Added standalone G-code backplot orchestration (`src/backplot.rs`, `tests/backplot_verification.rs`) and multi-model project persistence, validation, carryover divergence checks, & `tests/multimodel_project_tests.rs` |
+| **`chip-stock`** | **23,673** | **5.6%** | **`+277`** | Signed nonzero winding-number multi-body target distance in CPU `tridexel/grid.rs` & GPU `bvh.rs` / `bvh_distance.wgsl` (`+47` WGSL SLOC) + `tests/multibody_union_tests.rs` |
+| **`chip-cad`** | **15,597** | **3.7%** | **`+2,395`** | AP203/AP214/AP242 STEP `NAUO`/`ITEM_DEFINED_TRANSFORMATION` assembly parser (`step_assembly.rs`), multi-model `CadDocument::compose` (`compose.rs`), & `tests/multimodel_assembly_tests.rs` |
+| **`chip-mcp`** | **13,359** | **3.1%** | **`+1,311`** | Added `backplot_gcode` + live GUI backplot & multi-model part-placement tools (`executor/backplot.rs`, `project_cad.rs`, `setups_workholding.rs`), expanding MCP catalog from `53` → **`58` tools** (`49` core + `9` live GUI) |
+| **`chip-sim`** | **11,733** | **2.8%** | **`+611`** | Added per-part `SimDiagnostic.part_name` & `source_line`/`source_gcode` backplot attribution, `tests/multibody_gouge_tests.rs`, & split `tests/driver_tests.rs` into `driver_tridexel_gpu_tests.rs` (`p42-m6`) |
+| `chip-demos` | 8,884 | 2.1% | `±0` | Stable |
+| `chip-tools` | 8,778 | 2.1% | `±0` | Stable |
+| `chip-machines` | 5,060 | 1.2% | `±0` | Stable |
+| `chip-sketch` | 4,772 | 1.1% | `±0` | Stable |
+| `chip-post` | 3,900 | 0.9% | `±0` | Stable (validated via `chip-gcode` round-trip post verification tests) |
+| **`chip-gcode`** *(NEW `#21`)* | **3,739** | **0.9%** | **`+3,739`** | **New UI-agnostic Layer 4 crate** (`p42-m4` `3441050`, `0` new external deps): RS274NGC/GRBL/grblHAL/Carvera/LinuxCNC/Fanuc/Haas lexer, modal parser, planar/helical `G2`/`G3` arcs, `G81`/`G82`/`G83`/`G73` canned cycles, 4-axis rotary `G93`/`G94`, `T# M6` sectioning, ChipCutter & Fusion 360 header extractors, & round-trip post tests |
+| `chip-geom2d` | 3,347 | 0.8% | `±0` | Stable |
+| `chip-fixtures` | 3,155 | 0.7% | `±0` | Stable |
 | `chip-bvh` | 2,790 | 0.7% | `±0` | Stable |
 | `chip-math` | 2,506 | 0.6% | `±0` | Stable |
-| `chip-cl` | 1,476 | 0.4% | `±0` | Stable |
+| `chip-cl` | 1,476 | 0.3% | `±0` | Stable |
 | `chip-mesh-io` | 1,214 | 0.3% | `±0` | Stable |
 
-### `v0.40.1` → `v0.41.0` Commit-by-Commit Audit (`940d8c9..5b2fb72`, 9 Commits)
+### `v0.41.0` → `v0.42.0` Commit-by-Commit Audit (`ef38687..6d84e03`, 9 Commits)
 
 | Commit | Track / MS | Δ Rust SLOC (Phys) | Δ `.rs` Files | Δ `#[test]` (Test SLOC) | Δ BDD (`@ignore`) | BDD Reuse (`Unique` · `Ratio`) | Avg Cx/Fn | Max Prod / Max BDD | Key Engineering Changes |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| `940d8c9` | Prog Docs | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`0`) | `27.3%` (`425` · `3.25×`) | `4.71` | `2,370` / `2,044` | Updated progression dashboard, aggregate token ledger, & analysis for `v0.40.1` |
-| `72c5d09` | Ph 41 Plan | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`20`) | `24.0%` (`492` · `3.17×`) | `4.71` | `2,370` / `2,044` | Scheduled Phase 41 (`plans/p041-pocket-3d-clearing-bdd/`, `specs/10-roadmap.md`) & authored `20` incoming `@ignore` scenarios across `5` new `.feature` files |
-| `657901d` | **`p41-m1`** | `+2,110` (`+2,259`) | `+1` | `+10` (`+1,489`) | `±0` (`20`) | `24.0%` (`492` · `3.17×`) | `4.72` | `2,405` / `2,044` | Implemented `Adaptive3D` analytical `FromPreviousTool` Minkowski rest subtraction, wired `Waterline3D` `even_stepdowns`, added `Pocket2D` finish-wall tangent leads/seam-overlap & `linking_tab_visibility` inspector cleanup, & added `chip-cam/tests/p41_parity.rs` |
-| `51c6ab6` | **`p41-m2`** | `+2,951` (`+3,235`) | `+4` | `+10` (`+0`) | **`+9`** (`11`) | `25.3%` (`470` · `3.32×`) | `4.73` | `2,405` / `2,044` | Implemented and untagged `8` `Pocket2D` strategy + `1` rotary open-pocket holding-stub BDD scenarios across InProcess/CLI/GUI + Rule 4 negative tests in `p41_negative_tests.rs` |
-| `19b6ac3` | **`p41-m3`** | `+1,361` (`+1,518`) | `+1` | `+6` (`+34`) | **`+5`** (`6`) | `25.3%` (`463` · `3.37×`) | `4.73` | `2,405` / `2,044` | Implemented and untagged `5` `Adaptive3D` strategy & analytical rest BDD scenarios (`stepped-sloped-dome`, `closed-cavity-mold`) & fixed `chip_geom2d::region::union_simple_ccw_loops` courtyard-hole boolean bug |
-| `ecca1ea` | **`p41-m4`** | `+1,989` (`+2,245`) | `+2` | `+6` (`+0`) | **`+6`** (`0`) | **`25.8%` (`453` · `3.45×`)** | `4.73` | `2,405` / `2,044` | Implemented and untagged `5` `Waterline3D` + `1` `@gui` pocket inspector parity BDD scenarios, burning `@ignore` down to `0` (`222` Active, `636/636` 3-driver parity) |
-| `bde0854` | **`p41-m5`** | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`0`) | `25.8%` (`453` · `3.45×`) | `4.73` | `2,405` / `2,044` | Synced Phase 41 overview, `specs/05-operations.md`, `specs/08-ui-viewport.md`, `specs/10-roadmap.md`, & `specs/12-behavior-testing.md` |
-| `abf925e` | Backlog | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`0`) | `25.8%` (`453` · `3.45×`) | `4.73` | `2,405` / `2,044` | Added `BACKLOG.md` §3.3 (Multi-Model Projects & Multi-Body STEP Part Placement) and §8.1 (Remove setup-scoped Orientation & Placement panel from Model Properties inspector) |
-| `5b2fb72` | **`v0.41.0`** | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`0`) | **`25.8%` (`453` · `3.45×`)** | **`4.73`** | **`2,405`** / **`2,044`** | Bumped workspace/CLI docs/21 golden G-code headers/metainfo to `0.41.0` and tagged **`v0.41.0`** (`53`rd release; full `fmt`, dual `clippy`, dual `deny`, workspace tests, `636/636` 3-driver `--release` BDD, & parity green) |
+| `ef38687` | Prog Docs | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`0`) | `25.8%` (`453` · `3.45×`) | `4.73` | `2,405` / `2,044` | Updated progression dashboard, aggregate token ledger, & analysis for `v0.41.0` |
+| `b585592` | Ph 42 Plan | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`18`) | `23.0%` (`522` · `3.17×`) | `4.73` | `2,405` / `2,044` | Scheduled Phase 42 (`plans/p042-multimodel-backplot-and-inspector/`, `specs/10-roadmap.md`, `BACKLOG.md`) & authored `18` incoming `@ignore` scenarios across `4` new `.feature` files |
+| `1623b2c` | **`p42-m1`** | `+986` (`+1,122`) | `+2` | `+5` (`+321`) | **`+2`** (`16`) | `23.0%` (`522` · `3.17×`) | `4.72` | `2,405` / `2,044` | Scoped `Model Properties` globally, relocated legacy rigid pose migration to `Setup Inspector` WCS tab with atomic Undo, retired dead `PickModelLayFlatFace`, & untagged `2` GUI inspector BDD scenarios |
+| `3441050` | **`p42-m4`** | `+6,036` (`+6,690`) | `+11` | `+20` (`+1,635`) | `±0` (`16`) | `23.0%` (`522` · `3.17×`) | `4.74` | `2,405` / `2,048` | Added Layer 4 `chip-gcode` crate (`#21`, `3,739` SLOC, `0` new external deps) & Tri-Dexel 6-rule standalone G-code backplot engine (`chip-project/src/backplot.rs`) with `source_line`/`source_gcode` diagnostics |
+| `0edb4f0` | **`p42-m5`** | `+5,747` (`+6,331`) | `+7` | `+9` (`+657`) | **`+7`** (`9`) | `23.0%` (`522` · `3.17×`) | `4.75` | `2,405` / `2,048` | Wired standalone G-code backplot across CLI (`verify-gcode`), MCP (`backplot_gcode`), GUI (`WorkspaceMode::GCodeBackplot`, `backplot_inspector.rs`), & untagged `7` backplot BDD scenarios |
+| `d9ae503` | **`p42-m2`** | `+4,437` (`+5,025`) | `+7` | `+13` (`+1,296`) | `±0` (`9`) | `23.0%` (`522` · `3.17×`) | `4.75` | `2,405` / `2,049` | Added STEP `NAUO`/`ITEM_DEFINED_TRANSFORMATION` assembly parsing (`step_assembly.rs`), `CadDocument::compose`, `SetupPartPlacement` union stock, signed nonzero winding-number Tri-Dexel (`+47` WGSL), & per-part `SimDiagnostic.part_name` |
+| `bb27162a` | **`p42-m3`** | `+7,702` (`+8,340`) | `+4` | `+5` (`+428`) | **`+9`** (`0`) | **`23.1%` (`520` · `3.18×`)** | `4.77` | `2,424` / `2,049` | Delivered `part_placements_card.rs`, interactive 3D Translate/Rotate part gizmo (`part_transform.rs`), full CLI/MCP multi-model parity (`58` MCP tools), & untagged final `9` multi-body/multi-model BDD scenarios (`0` `@ignore`) |
+| `752e8fc` | **`p42-m6`** | `+22` (`+28`) | `+2` | `±0` (`+20`) | `±0` (`0`) | `23.1%` (`520` · `3.18×`) | `4.77` | `2,424` / `2,049` | Synced `10` subsystem specs, `README.md`, `ARCHITECTURE.md`, `DEVELOPMENT.md`, & split `driver_tests.rs` (`2,684 → 1,285 + 1,418`) and `operation_inspector/tests.rs` (`2,652 → 2,205 + 456`) |
+| `6d84e03` | **`v0.42.0`** | `±0` (`±0`) | `±0` | `±0` (`+0`) | `±0` (`0`) | **`23.1%` (`520` · `3.18×`)** | **`4.77`** | **`2,424`** / **`2,049`** | Bumped workspace (all `21` crates)/CLI docs/`21` golden G-code headers/metainfo to `0.42.0` and tagged **`v0.42.0`** (`54`th release; full `fmt`, dual `clippy`, dual `deny`, `chip-cli` golden/parity/verify-gcode tests, & `687/687` 3-driver BDD green) |
 
-#### Top 10 Shipped Production `.rs` Files at `v0.41.0` (`0` Above `2,500` Ceiling!)
+#### Top 10 Shipped Production `.rs` Files at `v0.42.0` (`0` Above `2,500` Ceiling!)
 
 | Rank | File | Physical LOC | SLOC | Fns | Inline Test SLOC | Status vs `2,500` Ceiling |
 |---:|---|---:|---:|---:|---:|---|
-| 1 | `crates/chip-cam/src/strategies/pocket2d.rs` | **2,405** | 2,218 | 28 | `258` | **Below ceiling (`-95` margin)** — grew `+405` LOC in `p41-m1` (finish-wall tangent leads & seam-overlap); **top Phase 42 modularization candidate** |
-| 2 | `crates/chip-tools/src/envelope.rs` | **2,370** | 2,162 | 50 | `651` | **Below ceiling (`-130` margin)** — unchanged across `v0.39.0`–`v0.41.0` (`30.1%` inline `mod tests` — top test-extraction candidate) |
-| 3 | `crates/chip-stock/src/gpu/tridexel.rs` | **2,260** | 2,077 | 37 | `102` | Below ceiling (`-240` margin) — unchanged across `v0.39.0`–`v0.41.0` |
-| 4 | `crates/chip-machines/src/builtin_machines/carvera.rs` | **2,219** | 2,143 | 11 | `0` | Below ceiling (`-281` margin) — machine catalog & harmonized tools |
-| 5 | `crates/chip-gui/src/panels/machine_manager.rs` | **2,193** | 2,062 | 20 | `590` | Below ceiling (`-307` margin; `28.6%` inline `mod tests`) |
-| 6 | `crates/chip-gui/src/viewport/sim_gpu_render/render_handle.rs` | **2,136** | 1,917 | 38 | `1,216` | Below ceiling (`-364` margin; `63.4%` inline `mod tests`) |
-| 7 | `crates/chip-gui/src/panels/setup_inspector/stock_tab.rs` | **2,130** | 2,048 | 19 | `1,002` | Below ceiling (`-370` margin; `48.9%` inline `mod tests`) |
-| 8 | `crates/chip-gui/src/app/mod.rs` | **2,050** | 1,849 | 88 | `155` | Below ceiling (`-450` margin) |
-| 9 | `crates/chip-cli/src/commands/sketch.rs` | **2,050** | 1,794 | 24 | `0` | Below ceiling (`-450` margin; pure-prod CLI sketch commands) |
-| 10 | `crates/chip-gui/src/panels/settings.rs` | **2,049** | 1,942 | 17 | `656` | Below ceiling (`-451` margin; `33.8%` inline `mod tests`) |
+| 1 | `crates/chip-gui/src/app/mod.rs` | **2,424** | 2,183 | 96 | `155` | **Below ceiling (`-76` margin)** — grew `+374` LOC in Phase 42 (`WorkspaceMode::GCodeBackplot` + multi-model/gizmo wiring); **#1 Phase 43 modularization target** |
+| 2 | `crates/chip-cam/src/strategies/pocket2d.rs` | **2,405** | 2,218 | 28 | `258` | **Below ceiling (`-95` margin)** — unchanged in `v0.42.0`; top CAM split candidate before next pocket touch |
+| 3 | `crates/chip-tools/src/envelope.rs` | **2,370** | 2,162 | 50 | `651` | **Below ceiling (`-130` margin)** — unchanged across `v0.39.0`–`v0.42.0` (`30.1%` inline `mod tests`) |
+| 4 | `crates/chip-stock/src/gpu/tridexel.rs` | **2,260** | 2,077 | 37 | `102` | Below ceiling (`-240` margin) — unchanged across `v0.39.0`–`v0.42.0` |
+| 5 | `crates/chip-machines/src/builtin_machines/carvera.rs` | **2,219** | 2,143 | 11 | `0` | Below ceiling (`-281` margin) — machine catalog & harmonized tools |
+| 6 | `crates/chip-project/src/validation.rs` | **2,199** | 2,034 | 24 | `566` | Below ceiling (`-301` margin) — entered top 10 with multi-model carryover & placement validation (`27.8%` inline `mod tests`) |
+| 7 | `crates/chip-gui/src/panels/machine_manager.rs` | **2,193** | 2,062 | 20 | `590` | Below ceiling (`-307` margin; `28.6%` inline `mod tests`) |
+| 8 | `crates/chip-gui/src/viewport/sim_gpu_render/render_handle.rs` | **2,136** | 1,917 | 38 | `1,216` | Below ceiling (`-364` margin; `63.4%` inline `mod tests`) |
+| 9 | `crates/chip-gui/src/panels/setup_inspector/stock_tab.rs` | **2,133** | 2,051 | 19 | `1,005` | Below ceiling (`-367` margin; `49.0%` inline `mod tests`) |
+| 10 | `crates/chip-cli/src/commands/sketch.rs` | **2,051** | 1,795 | 24 | `0` | Below ceiling (`-449` margin; pure-prod CLI sketch commands) |
 
 #### Top 6 Traditional Integration / Unit Test Files & Top 6 `chip-bdd` Harness Files (`0` `chip-bdd` Above `2,500`!)
 
 | Category | Rank | File | Physical LOC | SLOC | Notes |
 |---|---:|---|---:|---:|---|
-| **Rust Tests** | 1 | `crates/chip-project/tests/project_integration.rs` | **2,936** | 2,663 | `25` tests — largest file overall (unchanged in `v0.41.0`) |
+| **Rust Tests** | 1 | `crates/chip-project/tests/project_integration.rs` | **2,936** | 2,663 | `25` tests — largest file overall (unchanged in `v0.42.0`) |
 | **Rust Tests** | 2 | `crates/chip-stock/tests/gpu_parity.rs` | **2,881** | 2,610 | `17` tests — CPU/GPU heightmap & Tri-Dexel parity |
-| **Rust Tests** | 3 | `crates/chip-sim/tests/driver_tests.rs` | **2,660** | 2,477 | `15` tests — simulation driver & metrology invariants |
-| **Rust Tests** | 4 | `crates/chip-cam/tests/strategies_invariants.rs` | **2,660** | 2,468 | `18` tests — 2.5D/3-axis/4th-axis & U-channel open-pocket invariants |
-| **Rust Tests** | 5 | `crates/chip-gui/src/panels/operation_inspector/tests.rs` | **2,648** | 2,461 | `10` tests — inspector UI state coverage |
-| **Rust Tests** | 6 | `crates/chip-sim/tests/sim_integration.rs` | **2,436** | 2,191 | `18` tests — end-to-end simulation integration & rotary metrology |
-| **`chip-bdd`** | 1 | `crates/chip-bdd/src/tests.rs` | **2,044** | 1,831 | **Largest `chip-bdd` file (`-456` below `2,500` ceiling!)** — unchanged in `v0.41.0` |
+| **Rust Tests** | 3 | `crates/chip-cam/tests/strategies_invariants.rs` | **2,660** | 2,468 | `18` tests — 2.5D/3-axis/4th-axis & open-pocket invariants (`driver_tests.rs` & `operation_inspector/tests.rs` split below `2,500` in `p42-m6`!) |
+| **Rust Tests** | 4 | `crates/chip-sim/tests/sim_integration.rs` | **2,455** | 2,210 | `18` tests — end-to-end simulation integration & rotary metrology |
+| **Rust Tests** | 5 | `crates/chip-gui/src/viewport/pipeline_tests.rs` | **2,386** | 2,156 | `18` tests — viewport rendering & gizmo pipeline tests |
+| **Rust Tests** | 6 | `crates/chip-gui/src/panels/setup_inspector/tests.rs` | **2,366** | 2,224 | `12` tests — Setup Inspector WCS/stock/part-placements UI & legacy pose tests |
+| **`chip-bdd`** | 1 | `crates/chip-bdd/src/tests.rs` | **2,049** | 1,836 | **Largest `chip-bdd` file (`-451` below `2,500` ceiling!)** (`+5` LOC in `v0.42.0`) |
 | **`chip-bdd`** | 2 | `crates/chip-bdd/src/steps/gui/browser_and_undo.rs` | **1,940** | 1,722 | GUI workspace, undo/redo, & multi-agent status bar steps |
-| **`chip-bdd`** | 3 | `crates/chip-bdd/src/builders/model_archetypes.rs` | **1,906** | 1,756 | Procedural B-Rep & 3D mold/dome archetypes (`+527` LOC in Phase 41; `-594` below ceiling) |
+| **`chip-bdd`** | 3 | `crates/chip-bdd/src/builders/model_archetypes.rs` | **1,906** | 1,756 | Procedural B-Rep & 3D mold/dome archetypes (`-594` below ceiling) |
 | **`chip-bdd`** | 4 | `crates/chip-bdd/src/steps/sketches.rs` | **1,866** | 1,689 | Sketch, vector import, & text step bindings |
-| **`chip-bdd`** | 5 | `crates/chip-bdd/src/steps/contextual/passes_rotary.rs` | **1,764** | 1,627 | Contextual operation-pass & rotary modifier step builders (`+110` LOC; `-736` below ceiling) |
-| **`chip-bdd`** | 6 | `crates/chip-bdd/src/builders/world_context.rs` | **1,498** | 1,395 | Contextual `BddWorld` setup/op cursor builder (`-1,002` below ceiling) |
+| **`chip-bdd`** | 5 | `crates/chip-bdd/src/steps/contextual/passes_rotary.rs` | **1,764** | 1,627 | Contextual operation-pass & rotary modifier step builders (`-736` below ceiling) |
+| **`chip-bdd`** | 6 | `crates/chip-bdd/src/builders/geometry.rs` | **1,629** | 1,437 | Multi-body STEP assembly & procedural geometry fixtures (`+418` LOC in Phase 42; `-871` below ceiling) |
 
 ---
 
-### BDD Behavioral Coverage & Functional-Area Breakdown (`v0.41.0` `5b2fb72`)
+### BDD Behavioral Coverage & Functional-Area Breakdown (`v0.42.0` `6d84e03`)
 
-Tracked deterministically in [`scripts/update_progression.py`](../scripts/update_progression.py) and [`docs/progression.html`](./progression.html): `79` `.feature` files (`+5`), `222` active scenarios (`+20`, `0` `@ignore`, `0` `@disabled`), `2.81` scenarios/feature, `7.03` steps/scenario, and **`0.95` active scenarios / kLOC** (`+0.08`/kLOC) across `233,753` shipped production SLOC:
+Tracked deterministically in [`scripts/update_progression.py`](../scripts/update_progression.py) and [`docs/progression.html`](./progression.html): `83` `.feature` files (`+4`), `240` active scenarios (`+18`, `0` `@ignore`, `0` `@disabled`), `2.89` scenarios/feature, `6.90` steps/scenario, and **`0.96` active scenarios / kLOC** (`+0.01`/kLOC even while adding `+15.1k` shipped production SLOC!) across `248,856` shipped production SLOC:
 
 | Functional Area | `.feature` Files | Active Scenarios | Share | Step Invocations | Avg Steps / Scenario |
 |---|---:|---:|---:|---:|---:|
-| **`cam`** | `28` (`+4`) | **`104`** (`+19`) | **`46.8%`** | `849` | `8.16` |
-| **`setups`** | `13` | **`35`** | **`15.8%`** | `257` | `7.34` |
-| **`gui`** | `13` (`+1`) | **`27`** (`+1`) | **`12.2%`** | `169` | `6.26` |
-| **`cad`** | `8` | `14` | `6.3%` | `46` | `3.29` |
-| **`simulation`** | `4` | `12` | `5.4%` | `85` | `7.08` |
-| **`post`** | `5` | `10` | `4.5%` | `64` | `6.40` |
-| **`sketches`** | `4` | `9` | `4.1%` | `36` | `4.00` |
-| **`project`** | `3` | `8` | `3.6%` | `35` | `4.38` |
-| **`automation`** | `1` | `3` | `1.4%` | `20` | `6.67` |
-| **Total** | **`79`** | **`222`** (`0` `@ignore` · `0` `@disabled`) | **`100.0%`** | **`1,561`** | **`7.03`** |
+| **`cam`** | `28` | **`104`** | **`43.3%`** | `849` | `8.16` |
+| **`setups`** | `14` (`+1`) | **`40`** (`+5`) | **`16.7%`** | `287` | `7.17` |
+| **`gui`** | `14` (`+1`) | **`29`** (`+2`) | **`12.1%`** | `180` | `6.21` |
+| **`simulation`** | `5` (`+1`) | **`19`** (`+7`) | **`7.9%`** | `120` | `6.32` |
+| **`cad`** | `9` (`+1`) | **`18`** (`+4`) | **`7.5%`** | `64` | `3.56` |
+| **`post`** | `5` | `10` | `4.2%` | `64` | `6.40` |
+| **`sketches`** | `4` | `9` | `3.8%` | `36` | `4.00` |
+| **`project`** | `3` | `8` | `3.3%` | `35` | `4.38` |
+| **`automation`** | `1` | `3` | `1.2%` | `20` | `6.67` |
+| **Total** | **`83`** | **`240`** (`0` `@ignore` · `0` `@disabled`) | **`100.0%`** | **`1,655`** | **`6.90`** |
 
 ---
 
-### BDD Step Reuse Breakdown (Phase 28 Launch → `v0.41.0` `5b2fb72`)
+### BDD Step Reuse Breakdown (Phase 28 Launch → `v0.42.0` `6d84e03`)
 
 Tracked deterministically across every commit in [`scripts/update_progression.py`](../scripts/update_progression.py) and [`docs/progression.html`](./progression.html) by resolving `And`/`But` keywords, prepending `Feature`/`Rule` `Background:` blocks, and canonicalizing invocations against the `StepParam` typed template definitions in `crates/chip-bdd` (verified byte-for-byte against `bdd-report --step-stats --json` via `--check-step-stats-parity`):
 
@@ -178,42 +180,43 @@ Tracked deterministically across every commit in [`scripts/update_progression.py
 | `419c78d` / `7333b2c` (`v0.38.0`, Phase 38) | `1,008` | `646` | `81` | `12.54%` | `1.56×` | Exact-step convergence pass (`-132` unique steps, `443 / 1,008` = `43.9%` reused inv; `avg_fn_cx → 4.74`) |
 | `1c63162` / `5d543de` (`v0.39.0`, Phase 39) | `1,031` | `531` | `110` | `20.72%` | `1.94×` | Parameterized BDD templates (`59` templates / `58` `StepParam` enums matching `334` inv; `610 / 1,031` = `59.2%` reused inv; `avg_fn_cx → 4.69`) |
 | `302fb1c` / `8b392a6` (`v0.40.0`, Phase 40) | `1,381` | `425` | `116` | `27.29%` | `3.25×` | Composable contextual BDD leap: single-use `Given`s slashed `146 → 34`, `68` templates (`67` enums / `371` variants) match `805` inv (`58.3%`), `1,072 / 1,381` (`77.6%`) inv reused |
-| **`ecca1ea` / `5b2fb72` (`v0.41.0`, Phase 41)** | **`1,561`** | **`453`** | **`117`** | **`25.83%`** | **`3.45×`** | **Contextual BDD stress-test across `+20` complex Pocket2D / Adaptive3D / Waterline3D / Inspector scenarios (`+180` invocations): reuse ratio hit an all-time high of `3.45×` (`+0.20×`), `1,225 / 1,561` (`78.5%`, `+0.9 pp`) of all invocations reuse canonical steps, `69` templates (`81` `StepParam` enums / `433` variants) match `934` inv (`59.8%`), and single-use `Given`s grew only `34 → 35` (`+1`) while `+27` new domain-specific `Then` verification assertions drove the `+28` unique delta (exact baseline `152/816` = `18.63%`, `1.91×`)!** |
+| `ecca1ea` / `5b2fb72` (`v0.41.0`, Phase 41) | `1,561` | `453` | `117` | `25.83%` | `3.45×` | Contextual BDD stress-test across `+20` Pocket2D / Adaptive3D / Waterline3D / Inspector scenarios (`+180` inv): `1,225 / 1,561` (`78.5%`) inv reused, `69` templates matching `934` inv (`59.8%`), single-use `Given`s `34 → 35` |
+| **`bb27162a` / `6d84e03` (`v0.42.0`, Phase 42)** | **`1,655`** | **`520`** | **`120`** | **`23.08%`** | **`3.18×`** | **Four brand-new subsystems (`model_inspector_setup_scope`, `multi_body_step_parts`, `multi_model_shared_stock`, `standalone_gcode_backplot`: `+18` scenarios, `+94` invocations): `120` reused canonical steps still cover `1,255 / 1,655` (`75.8%`) of all invocations (`69` templates / `81` `StepParam` enums / `435` variants match `942` inv = `56.9%`, `0` unused bindings/variants), while `+64` new domain-specific steps (single-use `Given` `35 → 58`, `When` `82`, `Then` `260`) are prime Phase 43 parameterization targets (exact baseline `156/885` = `17.63%`, `1.87×`)!** |
 
-#### Top 10 Reused Canonical BDD Steps at `v0.41.0` (`5b2fb72` · `117` Reused Steps = `1,225 / 1,561` = `78.5%` of Invocations)
+#### Top 10 Reused Canonical BDD Steps at `v0.42.0` (`6d84e03` · `120` Reused Steps = `1,255 / 1,655` = `75.8%` of Invocations)
 
 | Rank | Type | Kind | Canonical Step / Parameterized Template | Uses | Share |
 |---:|:---:|---|---|---:|---:|
-| 1 | **`[T]`** | `Given` | `a {op:CamOpKind} operation with a {cutter:CutterClass} cutter` | **147×** | `9.4%` |
-| 2 | **`[T]`** | `Given` | `a {kind:SetupKind} setup with {stock:StockPreset} stock` | **138×** | `8.8%` |
-| 3 | **`[T]`** | `Given` | `the operation uses {modifier:OpPassModifier}` | **119×** | `7.6%` |
-| 4 | `[L]` | `When` | `I generate toolpaths for the setup` | **107×** | `6.9%` |
-| 5 | **`[T]`** | `Given` | `a {model:ModelArchetype} 3D model` | **93×** | `6.0%` |
-| 6 | **`[T]`** | `When` | `I run {mode:StockSimMode} stock simulation` | **79×** | `5.1%` |
-| 7 | **`[T]`** | `Then` | `{engine:SimScope} stock simulation reports zero {outcome:SimCleanOutcome}` | **50×** | `3.2%` |
-| 8 | **`[T]`** | `Given` | `a {op:CamOpKind} operation` | **27×** | `1.7%` |
-| 9 | **`[T]`** | `Then` | `project validation reports {outcome:ValidationOutcome}` | **23×** | `1.5%` |
-| 10 | `[L]` | `When` | `I validate the project` | **20×** | `1.3%` |
+| 1 | **`[T]`** | `Given` | `a {op:CamOpKind} operation with a {cutter:CutterClass} cutter` | **147×** | `8.9%` |
+| 2 | **`[T]`** | `Given` | `a {kind:SetupKind} setup with {stock:StockPreset} stock` | **138×** | `8.3%` |
+| 3 | **`[T]`** | `Given` | `the operation uses {modifier:OpPassModifier}` | **119×** | `7.2%` |
+| 4 | `[L]` | `When` | `I generate toolpaths for the setup` | **110×** | `6.6%` |
+| 5 | **`[T]`** | `Given` | `a {model:ModelArchetype} 3D model` | **93×** | `5.6%` |
+| 6 | **`[T]`** | `When` | `I run {mode:StockSimMode} stock simulation` | **81×** | `4.9%` |
+| 7 | **`[T]`** | `Then` | `{engine:SimScope} stock simulation reports zero {outcome:SimCleanOutcome}` | **51×** | `3.1%` |
+| 8 | **`[T]`** | `Given` | `a {op:CamOpKind} operation` | **27×** | `1.6%` |
+| 9 | **`[T]`** | `Then` | `project validation reports {outcome:ValidationOutcome}` | **25×** | `1.5%` |
+| 10 | `[L]` | `When` | `I validate the project` | **22×** | `1.3%` |
 
-*(Legend: `[T]` = typed parameterized template; `[L]` = literal canonical step. Eight of the top 10 most-reused steps are typed parameterized templates — and the top five contextual `Given` templates alone account for `524` composed invocations across `cam`, `setups`, `simulation`, and `post`, absorbing nearly all `+20` Phase 41 scenario setups without creating new monolithic `Given` steps!)*
+*(Legend: `[T]` = typed parameterized template; `[L]` = literal canonical step. Eight of the top 10 most-reused steps are typed parameterized templates — and even across four new non-CAM-strategy feature areas in Phase 42, existing canonical steps such as `I generate toolpaths for the setup` (`107 → 110×`), `I run {mode:StockSimMode} stock simulation` (`79 → 81×`), `project validation reports {outcome:ValidationOutcome}` (`23 → 25×`), and `I validate the project` (`20 → 22×`) absorbed shared verification steps seamlessly.)*
 
 ---
 
-### LLM Token Usage Breakdown (`2026-11-17` → `2026-12-09` · Aggregate Numeric Ledger)
+### LLM Token Usage Breakdown (`2026-11-17` → `2026-12-13` · Aggregate Numeric Ledger)
 
 Tracked deterministically in the privacy-safe aggregate ledger [`docs/token-usage.json`](./token-usage.json) (strictly numeric UTC-hourly and per-model counters; zero host paths, conversation IDs, titles, or prompts), protected by the 3-way workspace attribution guard, and aligned onto commits and tagged release windows via proportional intra-hour UTC interpolation in [`scripts/update_progression.py`](../scripts/update_progression.py):
 
-- **Cumulative Totals (Full Ledger through `2026-12-09T07`, `23` active UTC days):** **`5.71B`** total tokens (`5,714,895,894`) across **`25,295`** model calls — split into **`5.45B`** prompt cache-read tokens (**`96.0%`** prompt cache hit ratio), **`227.7M`** uncached input tokens, and **`37.26M`** output tokens. (Commit-aligned cumulative at `v0.41.0` `5b2fb72` `07:55 UTC`: `5.71B` total / `37.26M` output / `25,293` calls.)
-- **Code Generation Efficiency:** **`93.0` output tokens / Rust SLOC** (`-0.7` vs `v0.40.1`; `~14.3K` total tokens / Rust SLOC; `~662` non-cached input + output tokens / Rust SLOC thanks to `96.0%` cache reuse), reflecting shipped production code (`321,493` SLOC), the `169.0k`-SLOC test/BDD verification suite, plus specs, plans, and tutorials.
-- **Peak Daily & Recent Spend:** Peak day remains **`2026-12-06`** (`957.2M` total, `7.16M` output, `4,807` calls, `96.5%` cache hit). **`v0.41.0`**'s 9-commit Phase 41 window (`940d8c9..5b2fb72`, delivering analytical `Adaptive3D` Minkowski rest, `Waterline3D` `even_stepdowns`, `Pocket2D` finish-wall tangent leads/seam-overlap & inspector parity, `chip-geom2d` courtyard-hole boolean fix, `+20` 3-driver BDD scenarios, & full release verification) consumed **`93.7M`** total / **`508.6K`** output (`401` calls, **`95.7%`** cache hit — just `60.5` output tokens per net new Rust SLOC!).
+- **Cumulative Totals (Full Ledger through `2026-12-13T07`, `24` active UTC days):** **`5.93B`** total tokens (`5,934,735,480`) across **`26,295`** model calls — split into **`5.66B`** prompt cache-read tokens (**`96.0%`** prompt cache hit ratio), **`234.0M`** uncached input tokens, and **`38.46M`** output tokens. (Commit-aligned cumulative at `v0.42.0` `6d84e03` `07:12 UTC`: `5.93B` total / `38.44M` output / `26,264` calls.)
+- **Code Generation Efficiency:** **`90.4` output tokens / Rust SLOC** (**`-2.6` vs `v0.41.0`**; `~13.9K` total tokens / Rust SLOC; `~640` non-cached input + output tokens / Rust SLOC thanks to `96.0%` cache reuse), reflecting shipped production code (`340,953` SLOC across `20` crates), the `178.9k`-SLOC test/BDD verification suite, plus specs, plans, and tutorials.
+- **Peak Daily & Recent Spend:** Peak day remains **`2026-12-06`** (`957.2M` total, `7.16M` output, `4,807` calls, `96.5%` cache hit). **`v0.42.0`**'s 9-commit Phase 42 window (`ef38687..6d84e03`, delivering Model Properties global scope cleanup, multi-body STEP NAUO parsing + `CadDocument::compose` + `SetupPartPlacement` union stock + 3D part gizmo, Layer 4 `chip-gcode` crate `#21`, standalone Tri-Dexel 6-rule G-code backplot across GUI/CLI/MCP, `+18` 3-driver BDD scenarios, `+52` `#[test]` functions, & full release verification) consumed **`215.8M`** total / **`1.17M`** output (`958` calls, **`97.2%`** cache hit — a record-low **`47.0` output tokens per net new Rust SLOC**!).
 
 #### Cumulative Per-Model Breakdown
 
 | Model | Calls | Uncached Input | Cache Read | Output | Total Tokens | Share |
 |---|---:|---:|---:|---:|---:|---:|
-| `gemini-4-neon-high` | `23,449` | `202.4M` | `5.03B` | `34.25M` | **`5.26B`** | **`92.08%`** |
-| `gemini-4-carbon-medium` | `1,523` | `17.1M` | `362.8M` | `2.28M` | **`382.2M`** | `6.69%` |
-| `unspecified` *(Day-1 legacy & compaction checkpoints)* | `297` | `8.15M` | `61.0M` | `721.6K` | **`69.8M`** | `1.22%` |
+| `gemini-4-neon-high` | `24,447` | `208.7M` | `5.24B` | `35.43M` | **`5.48B`** | **`92.36%`** |
+| `gemini-4-carbon-medium` | `1,523` | `17.1M` | `362.8M` | `2.28M` | **`382.2M`** | `6.44%` |
+| `unspecified` *(Day-1 legacy & compaction checkpoints)* | `299` | `8.16M` | `62.0M` | `736.1K` | **`70.9M`** | `1.19%` |
 | `claude-sonnet-5-5-low` | `10` | `51.7K` | `163.6K` | `7.9K` | **`223.1K`** | `<0.01%` |
 | `gemini-4-hydrogen-medium` | `7` | `27.5K` | `66.6K` | `1.5K` | **`95.7K`** | `<0.01%` |
 | `gemini-4-hydrogen-tiered-high` | `9` | `26.7K` | `19.4K` | `7.7K` | **`53.7K`** | `<0.01%` |
@@ -227,60 +230,60 @@ Tracked deterministically in the privacy-safe aggregate ledger [`docs/token-usag
 | **`v0.37.0`** | Sawtooth #4 + Waves 1–5 + `M141–M145` + BDD split Batch 1 (`28` commits) | `1,998` | `2.84M` | **`431.2M`** | `96.9%` | `+14,267` |
 | **`v0.36.0`** | `M136–M140` CLI Reference, Agent Skill, & `chip-mcp` (`53` tools) | `1,647` | `2.58M` | **`307.5M`** | `96.1%` | `+20,312` |
 | **`v0.28.0`** | `M101–M105` full 3-driver BDD migration (`161` scenarios) | `1,214` | `1.96M` | **`282.7M`** | `96.5%` | `+27,192` |
+| **`v0.42.0`** | `p42-m1–p42-m6` Multi-model/multi-body STEP, `chip-gcode` (`#21`), standalone 6-rule backplot (GUI/CLI/MCP), inspector cleanup, & `+18` BDD scenarios (`9` commits) | **`958`** | **`1.17M`** | **`215.8M`** | **`97.2%`** | **`+24,930`** |
 | **`v0.37.1`** | Full legacy BDD split (32 files), workholding polish, token UI, Flatpak (`10` commits) | `978` | `1.37M` | **`197.7M`** | `96.8%` | `+1,749` |
 | **`v0.38.0`** | Planning reorg + `p38-m1–p38-m5` finish heatmap, MCP sessions/revival, BDD convergence, DX12/FXC GPU fix (`11` commits) | `864` | `1.17M` | **`180.7M`** | `95.3%` | `+8,345` |
 | **`v0.40.0`** | `p40-m1–p40-m5` composable contextual BDD builders, global `kebab-case` enums, & `chip-math` precision fix (`9` commits) | `556` | `927.7K` | **`142.0M`** | `96.3%` | `+2,984` |
 | **`v0.39.0`** | Carvera built-in G28/M2 posts + `p39-m1–p39-m5` parameterized BDD templates & coverage telemetry (`10` commits) | `601` | `828.2K` | **`109.8M`** | `95.3%` | `+5,974` |
-| **`v0.41.0`** | `p41-m1–p41-m5` Analytical `Adaptive3D` rest, `Waterline3D` `even_stepdowns`, `Pocket2D` finish-wall leads, `chip-geom2d` fix, & `+20` BDD scenarios (`9` commits) | `401` | `508.6K` | **`93.7M`** | **`95.7%`** | **`+8,411`** |
-| **`v0.40.1`** | Open-pocket U/L-channel B-Rep edge detection, free-air stock clearance, & 4th-axis rotary holding-stub guard (`5` commits) | `356` | `343.4K` | **`54.1M`** | `94.1%` | `+1,057` |
+| **`v0.41.0`** | `p41-m1–p41-m5` Analytical `Adaptive3D` rest, `Waterline3D` `even_stepdowns`, `Pocket2D` finish-wall leads, `chip-geom2d` fix, & `+20` BDD scenarios (`9` commits) | `414` | `519.7K` | **`95.4M`** | `95.7%` | `+8,411` |
 
 ---
 
-## 3. Key Engineering Conclusions (`621e2af` → `5b2fb72` · `v0.41.0` Phase 41)
+## 3. Key Engineering Conclusions (`5b2fb72` → `6d84e03` · `v0.42.0` Phase 42)
 
-### 1. Kernel & Inspector Parity (`p41-m1` `657901d`): Analytical 3D Rest, Even Waterline Stepdowns, & Pocket2D Finish-Wall Leads
-- **`Adaptive3D` Analytical `FromPreviousTool` Minkowski Rest (`crates/chip-cam/src/strategies/adaptive3d.rs`):** Implemented exact per-Z-slice Minkowski coverage subtraction from a larger prior tool diameter so 3D Adaptive rest roughing targets strictly uncut corners and valleys instead of re-cutting cleared air.
-- **`Waterline3D` `even_stepdowns` & `Pocket2D` Finish-Wall Geometry (`waterline3d.rs`, `pocket2d.rs`):** Wired `even_stepdowns` uniform Z-level distribution in `Waterline3D`, added tangent lead-in/lead-out transitions and configurable `finish_wall_seam_overlap_mm` on `Pocket2D` finish walls, and locked all three behaviors with `crates/chip-cam/tests/p41_parity.rs` (`+672` LOC, `+10` `#[test]` functions).
-- **Inspector Control Parity (`crates/chip-gui/src/panels/operation_inspector/`):** Extracted explicit `linking_tab_visibility` rules and aligned `Pocket2D`, `Adaptive3D`, and `Waterline3D` passes/linking tabs so irrelevant parameters stay hidden while active controls match kernel semantics identically across GUI and CLI.
+### 1. Setup-Scoped Model Inspector Cleanup (`p42-m1` `1623b2c`): Clear Project vs. Setup Ownership Boundary
+- Removed the redundant setup-scoped `Quick Orientation & Placement (Active Setup)` section from `crates/chip-gui/src/panels/model_inspector.rs`, keeping `Model Properties` strictly project-global (`Model Info`, `Role`, `Import Units`, `Scale & Target Dimensions`) with a concise footer button routing directly to Setup Inspector WCS.
+- Relocated the conditional legacy project-level rigid pose migration banner (`Migrate Pose to Active Setup` / `Clear Legacy Pose`) into `crates/chip-gui/src/panels/setup_inspector/wcs_tab.rs` with atomic Undo and targeted Setup dirty invalidation, retired dead `ViewportPickMode::PickModelLayFlatFace`, and locked both behaviors with 10-frame headless `egui` layout-stability tests (`<= 1.0 px`) and `2` `@gui` BDD scenarios.
 
-### 2. Real Geometry Bug Caught Directly by Phase 41 BDD (`p41-m3` `19b6ac3`): `chip-geom2d` Courtyard-Hole Boolean Fix
-- Implementing the 3D Adaptive `FromPrecedingOperations` rest scenario on a bossed cavity exposed a subtle 2D boolean bug in `crates/chip-geom2d/src/region.rs` (`union_simple_ccw_loops`), where uniting overlapping swept regions enclosing an interior island could drop the enclosed courtyard hole.
-- Fixed `union_simple_ccw_loops` (`+44` SLOC including `+34` dedicated test SLOC) to preserve interior courtyard holes faithfully, validating the core engineering thesis of behavioral BDD testing across real 3D/2.5D CAM workflows.
+### 2. Multi-Model & Multi-Body STEP Assemblies End-to-End (`p42-m2` `d9ae503` + `p42-m3` `bb27162a`): Shared Stock, Signed Winding-Number Tri-Dexel, & 3D Gizmo
+- **Exact STEP Assembly Hierarchy (`crates/chip-cad/src/step_assembly.rs`, `compose.rs`):** Parsed AP203/AP214/AP242 `NEXT_ASSEMBLY_USAGE_OCCURRENCE` and `ITEM_DEFINED_TRANSFORMATION` graphs and implemented `CadDocument::compose`, turning multi-body STEP assemblies and multi-file projects into independently selectable, transformable `SetupPartPlacement` instances machined from shared union stock (with carryover divergence validation).
+- **Signed Nonzero Winding-Number Multi-Body Targets (`crates/chip-stock`, `chip-sim`):** Extended CPU `tridexel/grid.rs` and GPU `bvh_distance.wgsl` (`+47` WGSL SLOC, preserving the `8/8` WebGPU storage-buffer ceiling) with signed nonzero winding-number multi-body target distance and mixed-winding fallback, attributing gouge/collision events directly to `SimDiagnostic.part_name`.
+- **Cross-Surface Parity:** Shipped `part_placements_card.rs`, an interactive 3D Translate/Rotate part gizmo (`viewport/gizmos/part_transform.rs`), full CLI (`project`/`setup`/`inspect`) & MCP part-placement parity, and `9` new multi-driver BDD scenarios across `multi_body_step_parts.feature` and `multi_model_shared_stock.feature`.
 
-### 3. Contextual BDD Architecture Stress-Test (`p41-m2–p41-m4`): `+20` Complex Scenarios, Only `+1` Single-Use `Given`!
-- Delivered **`+20` new Active BDD scenarios** across `5` new `.feature` files (`behavior/cam/pocket_2d_strategies.feature`, `rotary_open_pocket_holding_stubs.feature`, `adaptive_3d_roughing.feature`, `waterline_3d_machining.feature`, and `behavior/gui/pocket_inspector_parity.feature`), expanding total coverage to **`222` Active scenarios across `79` features (`636 / 636` 3-driver runs, `0` `@ignore`, `0` NYS)** and lifting coverage density from **`0.87 → 0.95` active scenarios / kLOC**.
-- Every new scenario composed cleanly on Phase 40's `WorldCursor`, `ModelFeatures`, and `ContextSimPlan` with strictly lowercase ASCII `kebab-case` `StepParam` variants (`81` enums / `433` variants, `0` unused bindings, `0` unused variants): **single-use `Given`s grew only `34 → 35` (`+1`) across `+180` new step invocations**, while overall **reuse ratio climbed `3.25× → 3.45×`** and **reused invocation share rose `77.6% → 78.5%` (`1,225 / 1,561`)** with `69` templates matching `934` invocations (`59.8%`).
-- Every new assertion module was paired with Rule 4 negative assertion unit tests in `crates/chip-bdd/src/p41_negative_tests.rs` (`+22` new `chip-bdd` meta-tests → `143` total), guaranteeing assertions fail cleanly on broken toolpaths.
+### 3. Standalone G-Code Backplot & 6-Rule Verification (`p42-m4` `3441050` + `p42-m5` `0edb4f0`): New Layer 4 Crate `chip-gcode` (`#21`)
+- **Zero-New-Dependency RS274NGC Parser (`crates/chip-gcode`, `3,739` SLOC):** Introduced UI-agnostic Layer 4 crate `#21` depending strictly on `chip-cl`, `chip-math`, `chip-tools`, `serde`, and `thiserror`, supporting RS274NGC / GRBL / grblHAL / Carvera / LinuxCNC / Fanuc / Haas dialects, boundary `G20→mm` conversion, planar/helical `G2`/`G3` arcs, `G81`/`G82`/`G83`/`G73` canned cycles, 4-axis rotary + `G93`/`G94`, `T# M6` sectioning, safe `G53`/`G28`/`G30` handling, and ChipCutter/Fusion 360 header extractors.
+- **Standalone 6-Rule Tri-Dexel Verification Across All Surfaces:** Wired `chip-project/src/backplot.rs` to feed parsed `ClEvent` streams directly into ChipCutter's Tri-Dexel 6-rule crash/gouge engine with exact `source_line` and `source_gcode` diagnostics — exposed uniformly in GUI (`WorkspaceMode::GCodeBackplot`, `backplot_inspector.rs`), CLI (`chipcutter verify-gcode`, `26` top-level commands), MCP (`backplot_gcode`, `58` total tools), and `7` 3-driver BDD scenarios (`standalone_gcode_backplot.feature`).
 
-### 4. Codebase Crosses 400k Rust SLOC With Zero Ceiling Breaches (`0` Files `> 2,500` LOC)
-- ChipCutter crossed **`400,553` Rust SLOC** (`1,196` distinct automated tests, `41.6%` verification share / `0.72:1` verif-to-prod ratio) while holding **`avg_fn_cx` at `4.73` (`< 4.75`)**, P95 production file size completely flat at **`1,682` LOC**, `0` shipped production files `> 2,500` LOC, and `0` `chip-bdd` files `> 2,500` LOC (`max_bdd` flat at `2,044` LOC across `159` files).
-- Notably, adding finish-wall tangent leads/seam-overlap pushed `crates/chip-cam/src/strategies/pocket2d.rs` to **`2,405` LOC (`-95` headroom)**, overtaking `envelope.rs` (`2,370` LOC) as the #1 shipped production file to split before its next feature touch.
+### 4. Milestone Scale vs. Discipline: `425.5k` SLOC, `1,266` Tests, `0` Files `> 2,500` LOC — With Two Watch-Items for Phase 43
+- Phase 42 was ChipCutter's largest feature expansion since Phase 28 (`+24,930` Rust SLOC, `+1` crate, `+52` `#[test]` crossing `1,026`, `+18` BDD scenarios reaching `240` Active / `687/687` 3-driver parity / `0.96` scen/kLOC, record-efficient `47.0` out tok/SLOC) while keeping **`0` shipped files `> 2,500` LOC** and **`0` `chip-bdd` files `> 2,500` LOC** (with `p42-m6` proactively splitting `driver_tests.rs` and `operation_inspector/tests.rs` below `2,500` LOC).
+- Two hygiene metrics warrant attention early in Phase 43: **`avg_fn_cx` edged up `4.73 → 4.77`** (crossing the `4.75` watch ceiling by `+0.02`), and **`crates/chip-gui/src/app/mod.rs` reached `2,424` LOC (`-76` headroom)** while `bdd_step_reuse_pct` diluted `25.83% → 23.08%` from `+64` new domain-specific multi-model/backplot steps.
 
 ---
 
-## 4. Prior (`v0.40.0` / `v0.40.1`) Recommendations — Status Scorecard
+## 4. Prior (`v0.41.0`) Recommendations — Status Scorecard
 
-| # | `v0.40.0` / `v0.40.1` Recommendation | Status | Exact Before → After Evidence (`621e2af → 5b2fb72`) |
+| # | `v0.41.0` Recommendation | Status | Exact Before → After Evidence (`5b2fb72 → 6d84e03`) |
 |---:|---|---|---|
-| **1** | **Schedule 4-Axis Simultaneous Speed Control (`G93`) & Reachability Audit (`BACKLOG.md` §7.1–§7.2)** | **Queued for Phase 42** | Deferred cleanly while Phase 41 closed high-priority `Pocket2D` / `Adaptive3D` / `Waterline3D` behavioral & analytical-rest completeness (directly following `v0.40.1`'s open-pocket fixes). Remains ready in [`BACKLOG.md`](../BACKLOG.md) §7.1–§7.2. |
-| **2** | **Advance High-Leverage CAD Prep, Verification, Guided Setup, & Multi-Model Tracks (`BACKLOG.md` §1–§4)** | **Expanded & Queued** | Preserved cleanly and enriched in [`BACKLOG.md`](../BACKLOG.md) (`abf925e`) with **§3.3 Multi-Model Projects & Multi-Body STEP Part Placement** and **§8.1 Model Properties Inspector UX Cleanup**. |
-| **3** | **Extract Inline Tests From `crates/chip-tools/src/envelope.rs` Before Next Tool-Geometry Touch** | **Deferred cleanly (Watchlist +1)** | `envelope.rs` stayed flat at **`2,370` LOC** (`-130` margin, untouched in Phase 41), while `crates/chip-cam/src/strategies/pocket2d.rs` rose to **`2,405` LOC** (`-95` margin, `258` inline test SLOC); **`0` shipped files `> 2,500`** held, with both queued for pre-feature splits. |
-| **4** | **Enforce Contextual BDD & `kebab-case` Discipline Across All New Scenarios** | **Completed & Proven (`p41-m2–p41-m4`)** | Authored **`+20` new scenarios** (`+180` invocations, `636/636` 3-driver parity, `0` `@ignore`, `0` NYS) purely on `WorldCursor`/`ModelFeatures`/`ContextSimPlan` and `81` lowercase `kebab-case` `StepParam` enums (`433` variants) — holding single-use `Given`s at **`35` (`+1`)** and lifting reuse ratio **`3.25× → 3.45×`** (`78.5%` inv reused)! |
-| **5** | **Preserve `avg_fn_cx < 4.75`, Release Progression Discipline, & CI Parity Gates** | **Passed (`940d8c9..5b2fb72`)** | Held **`avg_fn_cx` at `4.73`** (`< 4.75`), passed `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` (`636/636`), `--check-step-stats-parity`, `0` unused bindings/variants, `0` `cargo deny` warnings (default + `flatpak-portal`), and executed the mandatory pre-push progression refresh. |
+| **1** | **Schedule Multi-Model Projects & Multi-Body STEP Part Placement (§3.3) + Model Properties Cleanup (§8.1) or 4-Axis Simultaneous Speed Control (§7.1–§7.2)** | **Delivered (§3.3 + §8.1 in Phase 42!)** | Shipped complete multi-model/multi-body STEP part placement (`p42-m2`, `p42-m3`) and Model Properties global-scope cleanup (`p42-m1`) across Core, GPU Tri-Dexel, GUI, CLI, MCP, and 3-driver BDD; §7.1–§7.2 4-Axis Simultaneous Speed Control & Reachability Audit remains top candidate in [`BACKLOG.md`](../BACKLOG.md). |
+| **2** | **Modularize `pocket2d.rs` (`2,405` LOC) & Extract Inline Tests From `envelope.rs` (`2,370` LOC) Before Next Touches** | **Deferred cleanly (Watchlist +1: `app/mod.rs`)** | Neither `pocket2d.rs` (`2,405` LOC) nor `envelope.rs` (`2,370` LOC) was touched in Phase 42; `p42-m6` split `driver_tests.rs` & `operation_inspector/tests.rs` below `2,500`, keeping **`0` shipped files `> 2,500`**, while `app/mod.rs` rose to **`2,424` LOC (`-76` margin)** and takes the #1 split slot. |
+| **3** | **Advance High-Leverage Verification Track (`Standalone G-Code Backplot`, formerly §4.2)** | **Delivered (`p42-m4`–`p42-m5`)!** | Introduced Layer 4 `chip-gcode` crate (`#21`, `3,739` SLOC, `0` new deps) and standalone 6-rule Tri-Dexel G-code backplot across GUI (`WorkspaceMode::GCodeBackplot`), CLI (`verify-gcode`), MCP (`backplot_gcode`), and `7` 3-driver BDD scenarios (`687/687` parity). |
+| **4** | **Keep Contextual BDD Reuse Climbing While Deepening GUI Journeys (`BACKLOG.md` §5.1)** | **Expanded coverage (`+18` scen), reuse diluted `-2.7 pp`** | Delivered `18` new scenarios (`240` Active across `83` features, `687/687` parity, `0` `@ignore`, `0` NYS, `0` unused bindings/variants, `0.96` scen/kLOC), keeping `75.8%` (`1,255/1,655`) of invocations reused; `+64` new domain-specific steps in `4` brand-new areas diluted reuse `25.83% → 23.08%`, making a focused parameterization pass high-leverage in Phase 43. |
+| **5** | **Preserve `avg_fn_cx < 4.75`, Release Progression Discipline, & CI Parity Gates** | **Watch-Item (`4.77`, `+0.02`); all gates passed** | Passed `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` (`687/687`), `--check-step-stats-parity`, `0` unused bindings/variants, dual `cargo deny` & `clippy`, and mandatory pre-push progression refresh; **`avg_fn_cx` reached `4.77`**, triggering a targeted complexity-reduction watch item for Phase 43. |
 
 ---
 
-## 5. Next Recommendations & Watch-Items Going Into Phase 42 (`5b2fb72` · `v0.41.0` Released)
+## 5. Next Recommendations & Watch-Items Going Into Phase 43 (`6d84e03` · `v0.42.0` Released)
 
-1. **Schedule Multi-Model Projects & Multi-Body STEP Part Placement ([`BACKLOG.md`](../BACKLOG.md) §3.3) or 4-Axis Simultaneous Speed Control (`G93`) & Reachability Audit (§7.1–§7.2):**
-   - With `Pocket2D`, `Adaptive3D`, and `Waterline3D` now backed by `222` Active 3-driver BDD scenarios (`636/636`, `0.95` scen/kLOC), the two highest-impact next feature phases in [`BACKLOG.md`](../BACKLOG.md) are:
-     - **§3.3 Multi-Model Projects & Multi-Body STEP Part Placement** (loading multiple CAD/mesh files or decomposing multi-body STEP assemblies into independently selectable/transformable parts machined from shared stock with full GUI/CLI/MCP parity and unified multi-body gouge/collision checks — pairable with **§8.1** removing the redundant setup-scoped Orientation & Placement panel from the Model Properties inspector), and
-     - **§7.1–§7.2 4-Axis Simultaneous Speed Control (`G93`) & Reachability Audit** (constant-engagement inverse-time feed modulation, eccentric orbital helical finishing, `rotary_2linear` sub-axis vs. empty-air distinction, and `z_part` flank contact smoothing).
-2. **Modularize `crates/chip-cam/src/strategies/pocket2d.rs` (`2,405` LOC) & Extract Inline Tests From `crates/chip-tools/src/envelope.rs` (`2,370` LOC) Before Their Next Touches:**
-   - `pocket2d.rs` now sits just **`95` LOC** below the `2,500`-LOC ceiling (`2,405` LOC, `258` inline test SLOC), and `envelope.rs` remains at **`2,370` LOC** (`651` inline test SLOC). Split `pocket2d.rs` into focused submodules (`open_pocket.rs`, `finish_wall.rs`, `tests.rs`) and extract `envelope.rs` inline tests ahead of the next 2.5D pocket or tool-geometry change so shipped production files stay well under `2,500` LOC.
-3. **Advance High-Leverage CAD Prep, Verification, Guided Setup, & Large-STEP Tracks ([`BACKLOG.md`](../BACKLOG.md) §1, §2, §4):**
-   - Prioritize *Standalone G-Code Backplot & Crash Verification Mode* (§4.2), *Live CAD Auto-Reload & Diff Preview* (§4.1), *Broader Tool Library Interop & Printable Setup Sheets* (§4.3), and *Simulation Video Export* (§4.4) atop `SimDiagnosticCounts`, alongside *Adaptive/Progressive STEP Tessellation & Local Binary Cache* (§1.1–§1.2) or *Guided Operation Setup & Reusable Recipes* (§2.1–§2.3).
-4. **Keep Contextual BDD Reuse Climbing While Deepening GUI Journeys ([`BACKLOG.md`](../BACKLOG.md) §5.1):**
-   - Phase 41 proved `WorldCursor`/`ModelFeatures`/`ContextSimPlan` can absorb 20 complex CAM/inspector scenarios with only `+1` single-use `Given` (`34 → 35`). Continue authoring Phase 42+ scenarios on contextual builders (`0` unused bindings/variants, `0` non-`kebab-case` variants, Rule 4 negative assertion tests), consider parameterizing recurring Phase 41 `Then` assertions when a second strategy reuses them, and expand interactive multi-step GUI user-journey & visual/layout regression coverage.
-5. **Preserve `avg_fn_cx < 4.75`, Release Progression Discipline, & CI Parity Gates:**
-   - With `avg_fn_cx` now at **`4.73`** (`0.02` below the `< 4.75` watch ceiling), keep new Phase 42 functions concise and modular, maintain `bdd-report --driver all --fail-on-unsupported --fail-on-ignored`, `python3 scripts/update_progression.py --check-step-stats-parity`, and `0` `cargo deny` warnings green on every milestone, enforce the `AGENTS.md` §1/§4 pre-push progression refresh on every release, and continue trimming legacy allowlist entries in [`crates/chip-gui/tests/ui_hygiene_guards.rs`](../crates/chip-gui/tests/ui_hygiene_guards.rs).
+1. **Schedule 4-Axis Simultaneous Speed Control (`G93`) & Reachability Audit ([`BACKLOG.md`](../BACKLOG.md) §7.1–§7.2) or High-Leverage CAD/Guided-Setup Tracks (§1.1–§1.2 / §2.1–§2.3 / §4.1–§4.3):**
+   - With Multi-Model/Multi-Body STEP Placement, Standalone G-Code Backplot (`chip-gcode`), and Model Inspector Cleanup now shipped (`240` Active BDD scenarios, `687/687` 3-driver parity, `58` MCP tools), the highest-leverage next phases in [`BACKLOG.md`](../BACKLOG.md) are:
+     - **§7.1–§7.2 4-Axis Simultaneous Speed Control (`G93`) & Reachability Audit** (constant-engagement inverse-time feed modulation, eccentric orbital helical finishing, `rotary_2linear` sub-axis vs. empty-air distinction, and `z_part` flank contact smoothing),
+     - **§1.1–§1.2 Adaptive/Progressive STEP Tessellation & Local Binary Cache** (accelerating large multi-body STEP assemblies built on Phase 42's `step_assembly.rs` / `CadDocument::compose`), or
+     - **§2.1–§2.2 Guided Operation Setup & Reusable Machining Recipes** / **§4.1–§4.3 Live CAD Auto-Reload, Tool Library Interop, & Simulation Video Export**.
+2. **Pre-Touch Modularization of `crates/chip-gui/src/app/mod.rs` (`2,424` LOC), `pocket2d.rs` (`2,405` LOC), & `envelope.rs` (`2,370` LOC):**
+   - `app/mod.rs` (`2,424` LOC, `96` fns, `-76` margin) now sits closest to the `2,500`-LOC shipped ceiling, followed by `pocket2d.rs` (`2,405` LOC, `-95` margin) and `envelope.rs` (`2,370` LOC, `-130` margin). Extract `app/mod.rs` workspace-mode/backplot/multi-model handlers into sibling `app/` submodules before the next GUI feature touch so shipped production files maintain comfortable headroom below `2,500` LOC.
+3. **Pull `avg_fn_cx` Back Below `< 4.75` (`4.77` → `<= 4.73`):**
+   - Phase 42's RS274NGC G-code modal/cycle parsing and multi-body STEP/gizmo dispatch nudged `avg_fn_cx` from `4.73` to `4.77`. Factor long match arms and dispatch helpers in `chip-gcode/src/parser.rs`, `chip-gui/src/app/mod.rs`, and `chip-gui/src/panels/setup_inspector/part_placements_card.rs` as a lightweight hygiene sweep to restore `< 4.75`.
+4. **Parameterize Recurring Phase 42 Multi-Model & Backplot BDD Steps to Lift Step Reuse Back Above `25%`:**
+   - Phase 42 introduced `+64` single-use steps across `multi_body_step_parts.feature`, `multi_model_shared_stock.feature`, `standalone_gcode_backplot.feature`, and `model_inspector_setup_scope.feature` (single-use `Given`s `35 → 58`, reuse `25.83% → 23.08%`). As Phase 43+ adds new backplot/multi-model/rotary scenarios, consolidate repeated G-code program fixtures, diagnostic line/part assertions, and part-placement transforms onto typed `StepParam` templates while keeping `0` unused bindings/variants and Rule 4 negative tests green.
+5. **Preserve Release Progression Discipline, Zero-`@ignore` BDD Gate, & CI Hygiene:**
+   - Keep `bdd-report --driver all --fail-on-unsupported --fail-on-ignored`, `python3 scripts/update_progression.py --check-step-stats-parity`, `python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v`, and dual `cargo deny` / `clippy` green on every milestone, enforce the `AGENTS.md` §1/§4 pre-push progression refresh on every release, and continue trimming legacy allowlist entries in [`crates/chip-gui/tests/ui_hygiene_guards.rs`](../crates/chip-gui/tests/ui_hygiene_guards.rs).

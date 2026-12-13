@@ -179,6 +179,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+8,411 Rust SLOC (+32 #[test] + +20 BDD -> 1,196 distinct tests: 974 #[test] + 222 Active BDD across 79 features, 636/636 3-driver parity, 0 NYS, 0 @ignore), "
         "template-aware reuse 117/453 (25.83%, 3.45x ratio across 1,561 inv, 69 templates matching 934 inv, 78.5% of all inv reused, single-use Givens 34 -> 35), avg_fn_cx 4.73, 0 files >2.5k"
     ),
+    "v0.42.0": (
+        "Phase 42 (p42-m1\u2013p42-m6): Multi-Model & Multi-Body STEP Part Placement, Standalone G-Code Backplot, & Model Inspector Cleanup \u2014 "
+        "scoped Model Properties globally & relocated legacy rigid pose migration to Setup Inspector WCS tab (p42-m1), "
+        "added multi-body STEP NAUO/ITEM_DEFINED_TRANSFORMATION parsing, CadDocument::compose, SetupPartPlacement union stock, signed nonzero winding-number Tri-Dexel target grids (+47 WGSL), & per-part SimDiagnostic attribution (p42-m2), "
+        "delivered interactive 3D Translate/Rotate part gizmo & full GUI/CLI/MCP/BDD multi-model parity (p42-m3), "
+        "introduced UI-agnostic Layer 4 chip-gcode (#21 crate, 3,739 SLOC, 0 new third-party deps) & Tri-Dexel 6-rule G-code backplot engine (p42-m4), "
+        "wired WorkspaceMode::GCodeBackplot, CLI verify-gcode, MCP backplot_gcode, & 7 backplot BDD scenarios (p42-m5), "
+        "and synced specs/docs + split driver_tests.rs & operation_inspector/tests.rs (p42-m6); "
+        "+24,930 Rust SLOC (+52 #[test] + +18 BDD -> 1,266 distinct tests: 1,026 #[test] + 240 Active BDD across 83 features, 687/687 3-driver parity, 0 NYS, 0 @ignore), "
+        "58 MCP tools (49 core + 9 GUI), template-aware reuse 120/520 (23.08%, 3.18x across 1,655 inv, 69 templates matching 942 inv, 75.8% of all inv reused), avg_fn_cx 4.77, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -231,6 +242,12 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "19b6ac3": [163],  # p41-m3
     "ecca1ea": [164],  # p41-m4
     "bde0854": [165],  # p41-m5
+    "1623b2c": [166],  # p42-m1
+    "d9ae503": [167],  # p42-m2
+    "bb27162a": [168],  # p42-m3
+    "3441050": [169],  # p42-m4
+    "0edb4f0": [170],  # p42-m5
+    "752e8fc": [171],  # p42-m6
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -310,6 +327,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1796802933,
         "label": "Phase 41 \u00b7 v0.41.0 Pocket & 3D Clearing",
         "detail": "p41-m1\u2013p41-m5: Adaptive3D analytical FromPreviousTool Minkowski rest, Waterline3D even_stepdowns, Pocket2D finish-wall tangent leads/seam-overlap & linking_tab_visibility parity, chip-geom2d courtyard-hole boolean fix; +20 BDD scenarios -> 222 Active across 79 features (636/636 3-driver parity, 0 NYS, 0 @ignore), 1,196 distinct tests (974 #[test] + 222 BDD), reuse 117/453 (25.83%, 3.45x across 1,561 inv, 69 templates / 934 matched), Cx 4.73, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1797145952,
+        "label": "Phase 42 \u00b7 v0.42.0 Multi-Model & Backplot",
+        "detail": "p42-m1\u2013p42-m6: Global Model Properties cleanup + Setup Inspector legacy pose migration, multi-body STEP NAUO/CadDocument::compose & SetupPartPlacement union stock + 3D part gizmo, signed winding-number Tri-Dexel (+47 WGSL), chip-gcode (#21 crate, 3,739 SLOC) & standalone 6-rule G-code backplot (GUI/CLI/MCP); +24,930 SLOC, 58 MCP tools (49 core + 9 GUI), +18 BDD -> 240 Active across 83 features (687/687, 0 NYS, 0 @ignore), 1,266 tests, reuse 120/520 (23.08%, 3.18x across 1,655 inv), Cx 4.77, 0 >2.5k",
         "kind": "milestone",
     },
 ]
@@ -1534,6 +1557,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p40-m{m - 155}"
     if 161 <= m <= 165:
         return f"p41-m{m - 160}"
+    if 166 <= m <= 171:
+        return f"p42-m{m - 165}"
     return f"M{m}"
 
 
