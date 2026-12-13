@@ -38,7 +38,11 @@ pub(super) fn extract_planar_face(
     let top_candidates = &mut *acc.top_candidates;
     let bottom_candidates = &mut *acc.bottom_candidates;
     let features = &mut *acc.features;
-    let fid = FaceId(binding.last_index);
+    let fid = doc
+        .resolve_face_binding(binding)
+        .ok_or(CamError::MissingSelectedEntity {
+            index: binding.last_index,
+        })?;
     let face = doc.face(fid).ok_or(CamError::MissingSelectedEntity {
         index: binding.last_index,
     })?;
@@ -216,7 +220,11 @@ pub(super) fn extract_closed_loop(
     let features = &mut *acc.features;
     let reverse = &reverse;
     let side_flip = &side_flip;
-    let lid = LoopId(binding.last_index);
+    let lid = doc
+        .resolve_loop_binding(binding)
+        .ok_or(CamError::MissingSelectedEntity {
+            index: binding.last_index,
+        })?;
     let lp = doc.brep_loop(lid).ok_or(CamError::MissingSelectedEntity {
         index: binding.last_index,
     })?;
@@ -305,15 +313,20 @@ pub(super) fn extract_open_chain(
             index: start_edge.last_index,
         });
     }
-    let mut source_edge_ids = Vec::with_capacity(resolved_edges.len());
-    for u in resolved_edges {
+    let mapped_edges = doc
+        .resolve_open_chain_edges(start_edge, resolved_edges)
+        .ok_or(CamError::MissingSelectedEntity {
+            index: start_edge.last_index,
+        })?;
+    let mut source_edge_ids = Vec::with_capacity(mapped_edges.len());
+    for u in &mapped_edges {
         source_edge_ids.push(u.edge_id);
         if !highlight_edges.contains(&u.edge_id) {
             highlight_edges.push(u.edge_id);
         }
     }
     let (mut poly, min_z, max_z) =
-        project_oriented_edges_to_wcs_xy(doc, &setup.frame, resolved_edges, false)?;
+        project_oriented_edges_to_wcs_xy(doc, &setup.frame, &mapped_edges, false)?;
     if *reverse {
         poly = poly.reverse();
     }
@@ -360,7 +373,11 @@ pub(super) fn collect_cylindrical_hole(
     let doc = acc.doc;
     let setup = acc.setup;
     let raw_hole_faces = &mut *acc.raw_hole_faces;
-    let fid = FaceId(binding.last_index);
+    let fid = doc
+        .resolve_face_binding(binding)
+        .ok_or(CamError::MissingSelectedEntity {
+            index: binding.last_index,
+        })?;
     let face = doc.face(fid).ok_or(CamError::MissingSelectedEntity {
         index: binding.last_index,
     })?;

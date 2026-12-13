@@ -177,10 +177,17 @@ pub fn pack_chipz_bundle_with_options(
             .unwrap_or_else(|| format!("{}.step", sanitize_bundle_filename(&model.id)));
 
         let mut unique_fname = base_fname.clone();
-        let mut suffix = 2usize;
-        while used_model_names.contains(&unique_fname) {
-            unique_fname = format!("{suffix}_{base_fname}");
-            suffix += 1;
+        if used_model_names.contains(&unique_fname) {
+            let prefixed = format!("{}_{base_fname}", sanitize_bundle_filename(&model.id));
+            if !used_model_names.contains(&prefixed) {
+                unique_fname = prefixed;
+            } else {
+                let mut suffix = 2usize;
+                while used_model_names.contains(&unique_fname) {
+                    unique_fname = format!("{suffix}_{base_fname}");
+                    suffix += 1;
+                }
+            }
         }
         used_model_names.push(unique_fname.clone());
 
@@ -889,4 +896,161 @@ pub fn load_primary_cad_for_project(
         return Ok(chip_cad::CadDocument::empty());
     };
     load_model_entry_cad_doc_from_project(proj_dir, first)
+}
+
+/// Loads and transforms every `ModelRole::Part` CAD/mesh entry in `project` (supporting disk
+/// paths, relative paths, unpacked `.chipz` assets, and `builtin://` URIs, applying each entry's
+/// project-global `unit_override` and `ModelTransform`), keyed deterministically by `ModelEntry.id`.
+pub fn load_project_part_cads(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+) -> Result<BTreeMap<String, chip_cad::CadDocument>, String> {
+    let mut out = BTreeMap::new();
+    for entry in &project.models {
+        if !entry.role.is_part() {
+            continue;
+        }
+        let doc = load_model_entry_cad_doc_from_project(project_dir, entry)?;
+        out.insert(entry.id.clone(), doc);
+    }
+    Ok(out)
+}
+
+/// Composes the effective Setup-space [`chip_cad::ComposedCadDocument`] for `project.setups[setup_idx]`
+/// from the loaded project part models (`part_cads`).
+///
+/// - When `setup.part_placements` is non-empty, includes only entries with `included == true`,
+///   extracting optional per-body STEP subsets (`body_index`) and applying each entry's rigid
+///   `SetupModelTransform` directly into Setup-posed space.
+/// - When `setup.part_placements` is empty and the project has a single `ModelRole::Part` entry,
+///   preserves the exact zero-overhead single-model fast path (bit-identical with legacy
+///   `setup.model_transform` + `setup.target_bodies`).
+/// - When `setup.part_placements` is empty and the project has multiple `ModelRole::Part` entries,
+///   composes all part models at identity relative pose so `setup.model_transform` applies
+///   uniformly across all parts.
+pub fn compose_setup_cad_document(
+    project: &ProjectDocument,
+    setup_idx: usize,
+    part_cads: &BTreeMap<String, chip_cad::CadDocument>,
+) -> Result<chip_cad::ComposedCadDocument, String> {
+    let setup = project
+        .setups
+        .get(setup_idx)
+        .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
+    let primary_model_id = project.primary_part_model().map(|m| m.id.clone());
+
+    if !setup.part_placements.is_empty() {
+        let mut inputs: Vec<chip_cad::ComposedPartInput<'_>> =
+            Vec::with_capacity(setup.part_placements.len());
+        for placement in &setup.part_placements {
+            if !placement.included {
+                continue;
+            }
+            placement.validate().map_err(|e| e.to_string())?;
+            let doc = part_cads.get(&placement.model_id).ok_or_else(|| {
+                format!(
+                    "Setup '{}' part placement references missing part model '{}'",
+                    setup.name, placement.model_id
+                )
+            })?;
+            let model_entry = project.models.iter().find(|m| m.id == placement.model_id);
+            let display_name = resolve_placement_display_name(
+                placement.body_name_hint.as_deref(),
+                placement.body_index,
+                doc,
+                model_entry.map(|m| m.path.as_str()),
+                &placement.model_id,
+            );
+            inputs.push(chip_cad::ComposedPartInput {
+                key: chip_cad::PartKey {
+                    model_id: placement.model_id.clone(),
+                    body_index: placement.body_index,
+                },
+                display_name,
+                doc,
+                body_filter: placement.body_index.map(chip_cad::BodyId),
+                transform: placement.transform.to_rigid_frame(),
+            });
+        }
+        let mut composed = chip_cad::CadDocument::compose(&inputs);
+        composed.set_primary_model_id(primary_model_id);
+        return Ok(composed);
+    }
+
+    let part_models: Vec<&crate::document::ModelEntry> =
+        project.models.iter().filter(|m| m.role.is_part()).collect();
+    match part_models.as_slice() {
+        [] => Ok(chip_cad::ComposedCadDocument::empty()),
+        [single] => {
+            let doc = part_cads.get(&single.id).ok_or_else(|| {
+                format!(
+                    "Project part model '{}' is missing from loaded part CAD map",
+                    single.id
+                )
+            })?;
+            Ok(chip_cad::ComposedCadDocument::from_single_model(
+                single.id.clone(),
+                doc.clone(),
+            ))
+        }
+        many => {
+            let mut inputs: Vec<chip_cad::ComposedPartInput<'_>> = Vec::with_capacity(many.len());
+            for entry in many {
+                let doc = part_cads.get(&entry.id).ok_or_else(|| {
+                    format!(
+                        "Project part model '{}' is missing from loaded part CAD map",
+                        entry.id
+                    )
+                })?;
+                let display_name = resolve_placement_display_name(
+                    None,
+                    None,
+                    doc,
+                    Some(entry.path.as_str()),
+                    &entry.id,
+                );
+                inputs.push(chip_cad::ComposedPartInput {
+                    key: chip_cad::PartKey::whole_model(entry.id.clone()),
+                    display_name,
+                    doc,
+                    body_filter: None,
+                    transform: chip_math::RigidFrame3::IDENTITY,
+                });
+            }
+            let mut composed = chip_cad::CadDocument::compose(&inputs);
+            composed.set_primary_model_id(primary_model_id);
+            Ok(composed)
+        }
+    }
+}
+
+fn resolve_placement_display_name(
+    hint: Option<&str>,
+    body_index: Option<u32>,
+    doc: &chip_cad::CadDocument,
+    model_path: Option<&str>,
+    model_id: &str,
+) -> String {
+    if let Some(h) = hint.map(str::trim).filter(|s| !s.is_empty()) {
+        return h.to_string();
+    }
+    if let Some(bi) = body_index
+        && let Some(name) = doc.body_display_name(chip_cad::BodyId(bi))
+        && !name.is_empty()
+    {
+        return name.to_string();
+    }
+    if doc.bodies.len() == 1 && doc.meshes.is_empty() && !doc.bodies[0].name.is_empty() {
+        return doc.bodies[0].name.clone();
+    }
+    if doc.meshes.len() == 1 && doc.bodies.is_empty() && !doc.meshes[0].name.is_empty() {
+        return doc.meshes[0].name.clone();
+    }
+    if let Some(path) = model_path
+        && let Some(stem) = Path::new(path).file_stem().and_then(|s| s.to_str())
+        && !stem.is_empty()
+    {
+        return stem.to_string();
+    }
+    model_id.to_string()
 }

@@ -1,6 +1,6 @@
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
-use chip_cad::CadDocument;
+use chip_cad::{CadDocument, PartKey};
 use chip_cam::{
     Block123Layout, CamError, CamValidationIssue, CamValidationSeverity, FixtureKind,
     MachinabilitySeverity, OperationMachinabilityContext, OperationMachinabilityReport,
@@ -321,7 +321,44 @@ pub fn validate_project_with_machine(
                             ),
                         );
                     }
-                    Some(_) => {}
+                    Some(src_idx) => {
+                        if let Some(warning) = detect_carryover_inter_part_divergence(
+                            project,
+                            &project.setups[src_idx],
+                            setup,
+                        ) {
+                            report.push_warning(&setup_scope, warning);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Validate explicit per-part placements when configured
+        if !setup.part_placements.is_empty() {
+            let setup_scope = format!("Setup '{}'", setup.name);
+            for placement in &setup.part_placements {
+                if !project
+                    .models
+                    .iter()
+                    .any(|m| m.role.is_part() && m.id == placement.model_id)
+                {
+                    report.push_error(
+                        &setup_scope,
+                        format!(
+                            "Part placement references unknown or non-part model_id '{}'.",
+                            placement.model_id
+                        ),
+                    );
+                }
+                if let Err(err) = placement.validate() {
+                    report.push_error(
+                        &setup_scope,
+                        format!(
+                            "Part placement for '{}' has invalid transform: {err}",
+                            placement.model_id
+                        ),
+                    );
                 }
             }
         }
@@ -1210,6 +1247,111 @@ pub fn analyze_project_machinability(
         info_count,
         setups,
     }
+}
+
+/// Builds effective per-part rigid poses in Setup space for `setup`.
+fn effective_setup_part_poses(
+    project: &ProjectDocument,
+    setup: &Setup,
+) -> BTreeMap<PartKey, chip_math::RigidFrame3> {
+    let mut poses = BTreeMap::new();
+    if !setup.part_placements.is_empty() {
+        for p in &setup.part_placements {
+            if p.included {
+                poses.insert(
+                    PartKey {
+                        model_id: p.model_id.clone(),
+                        body_index: p.body_index,
+                    },
+                    p.transform.to_rigid_frame(),
+                );
+            }
+        }
+    } else {
+        let uniform_pose = setup.model_transform.to_rigid_frame();
+        for m in &project.models {
+            if m.role.is_part() {
+                poses.insert(PartKey::whole_model(m.id.clone()), uniform_pose);
+            }
+        }
+    }
+    poses
+}
+
+/// Computes the relative rigid transform `inv(a) * b` (frame `b` expressed in frame `a`).
+fn relative_rigid_frame(
+    a: &chip_math::RigidFrame3,
+    b: &chip_math::RigidFrame3,
+) -> chip_math::RigidFrame3 {
+    chip_math::RigidFrame3 {
+        origin_mm: a.world_to_local_point(b.origin_mm),
+        x_axis: a.world_to_local_dir(b.x_axis).normalize_or_zero(),
+        y_axis: a.world_to_local_dir(b.y_axis).normalize_or_zero(),
+        z_axis: a.world_to_local_dir(b.z_axis).normalize_or_zero(),
+    }
+}
+
+/// Angular difference in degrees between two rigid frames' orthonormal rotation bases.
+fn rigid_frame_rotation_diff_deg(a: &chip_math::RigidFrame3, b: &chip_math::RigidFrame3) -> f64 {
+    let trace = a.x_axis.dot(b.x_axis) + a.y_axis.dot(b.y_axis) + a.z_axis.dot(b.z_axis);
+    let cos_theta = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0);
+    cos_theta.acos().to_degrees()
+}
+
+/// Detects when two or more common parts moved independently relative to one another between
+/// carryover source `src` and destination `dst` Setups (`> 0.05 mm` translation or `> 0.1°`
+/// rotation change in pairwise relative transforms). Rigidly moving/flipping all parts together
+/// yields `None` (zero warning).
+fn detect_carryover_inter_part_divergence(
+    project: &ProjectDocument,
+    src: &Setup,
+    dst: &Setup,
+) -> Option<String> {
+    const TRANS_TOL_MM: f64 = 0.05;
+    const ROT_TOL_DEG: f64 = 0.1;
+
+    let src_poses = effective_setup_part_poses(project, src);
+    let dst_poses = effective_setup_part_poses(project, dst);
+    let common: Vec<PartKey> = src_poses
+        .keys()
+        .filter(|k| dst_poses.contains_key(*k))
+        .cloned()
+        .collect();
+    if common.len() < 2 {
+        return None;
+    }
+
+    for i in 0..common.len() {
+        for j in (i + 1)..common.len() {
+            let ki = &common[i];
+            let kj = &common[j];
+            let (Some(ts_i), Some(ts_j), Some(td_i), Some(td_j)) = (
+                src_poses.get(ki),
+                src_poses.get(kj),
+                dst_poses.get(ki),
+                dst_poses.get(kj),
+            ) else {
+                continue;
+            };
+            let rel_src = relative_rigid_frame(ts_i, ts_j);
+            let rel_dst = relative_rigid_frame(td_i, td_j);
+            let trans_err_mm = (rel_dst.origin_mm - rel_src.origin_mm).length();
+            let rot_err_deg = rigid_frame_rotation_diff_deg(&rel_src, &rel_dst);
+            if trans_err_mm > TRANS_TOL_MM || rot_err_deg > ROT_TOL_DEG {
+                let label_of = |k: &PartKey| match k.body_index {
+                    Some(bi) => format!("{}[body {}]", k.model_id, bi + 1),
+                    None => k.model_id.clone(),
+                };
+                return Some(format!(
+                    "Volumetric stock carryover from Setup '{}' may not align: parts '{}' and '{}' moved independently relative to one another ({trans_err_mm:.2} mm / {rot_err_deg:.2} deg relative shift between Setups).",
+                    src.name,
+                    label_of(ki),
+                    label_of(kj),
+                ));
+            }
+        }
+    }
+    None
 }
 
 /// Fast in-memory machine travel envelope, rotary capacity, spindle RPM, and XY/Z feedrate limit

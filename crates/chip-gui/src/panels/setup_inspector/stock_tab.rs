@@ -1094,6 +1094,8 @@ mod tests {
         doc.bodies.push(SolidBody {
             id: BodyId(0),
             name: "Part".to_string(),
+            step_entity_id: None,
+            occurrence_key: None,
             faces: Vec::new(),
             edges: Vec::new(),
             aabb_mm: aabb,

@@ -2034,6 +2034,7 @@ fn step_registry_unused_bindings_and_canonical_p38_m4_negative_assertions() {
         message: "tool hit toe clamp".to_string(),
         fixture_id: Some("fix_1".to_string()),
         fixture_name: Some("Toe Clamp".to_string()),
+        part_name: None,
         source_line: None,
         source_gcode: None,
     });

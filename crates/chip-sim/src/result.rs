@@ -171,6 +171,14 @@ impl SetupSimulationResult {
             .filter_map(|d| d.fixture_id.as_deref())
     }
 
+    /// Iterates over offending target part/body names reported by `TargetModelGouge` diagnostics.
+    pub fn gouged_part_names(&self) -> impl Iterator<Item = &str> {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.kind == SimIssueKind::TargetModelGouge)
+            .filter_map(|d| d.part_name.as_deref())
+    }
+
     /// Recomputes [`StockErrorReport`] for an arbitrary `tolerance_mm` band (`in_tolerance_surface_pct`)
     /// without re-running the toolpath sweep.
     pub fn compute_error_report_at_tolerance(&self, tolerance_mm: f64) -> Option<StockErrorReport> {
@@ -638,6 +646,7 @@ mod tests {
             message: format!("{kind:?}"),
             fixture_id: fixture_id.map(str::to_string),
             fixture_name: fixture_id.map(str::to_string),
+            part_name: None,
             source_line: None,
             source_gcode: None,
         }

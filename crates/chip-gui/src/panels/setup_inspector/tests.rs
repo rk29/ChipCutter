@@ -72,6 +72,7 @@ fn click_at(pt: egui::Pos2) -> Vec<egui::Event> {
 
 fn dummy_binding(kind: EntitySignatureKind, idx: u32) -> SelectionBinding {
     SelectionBinding {
+        model_id: None,
         body_id: BodyId(0),
         last_index: idx,
         signature: GeometricSignature {
@@ -89,6 +90,8 @@ fn two_body_cad_doc() -> CadDocument {
     doc.bodies.push(SolidBody {
         id: BodyId(0),
         name: "Base Plate".to_string(),
+        step_entity_id: None,
+        occurrence_key: None,
         faces: Vec::new(),
         edges: Vec::new(),
         aabb_mm: Aabb3::new(DVec3::ZERO, DVec3::new(50.0, 50.0, 10.0)),
@@ -96,6 +99,8 @@ fn two_body_cad_doc() -> CadDocument {
     doc.bodies.push(SolidBody {
         id: BodyId(1),
         name: "Clamp Bracket".to_string(),
+        step_entity_id: None,
+        occurrence_key: None,
         faces: Vec::new(),
         edges: Vec::new(),
         aabb_mm: Aabb3::new(DVec3::new(60.0, 0.0, 0.0), DVec3::new(90.0, 40.0, 12.0)),

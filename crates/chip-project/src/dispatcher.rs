@@ -1265,6 +1265,42 @@ pub fn generate_project_blocking_in_dir(
     cache: &mut ToolpathCache,
     cad_revision: u64,
 ) -> BatchGenerationReport {
+    generate_project_blocking_inner(project, cad_doc, None, project_dir, cache, cad_revision)
+}
+
+/// Generates all non-suppressed operations across a multi-model / multi-body `project` in
+/// topological DAG waves, composing each Setup's `CadDocument` from `part_cads` via
+/// [`crate::bundle::compose_setup_cad_document`].
+pub fn generate_project_blocking_with_parts(
+    project: &mut ProjectDocument,
+    part_cads: &BTreeMap<String, CadDocument>,
+    project_dir: Option<&Path>,
+    cache: &mut ToolpathCache,
+    cad_revision: u64,
+) -> BatchGenerationReport {
+    let empty_fallback = CadDocument::empty();
+    let primary_doc = project
+        .primary_part_model()
+        .and_then(|m| part_cads.get(&m.id))
+        .unwrap_or(&empty_fallback);
+    generate_project_blocking_inner(
+        project,
+        primary_doc,
+        Some(part_cads),
+        project_dir,
+        cache,
+        cad_revision,
+    )
+}
+
+fn generate_project_blocking_inner(
+    project: &mut ProjectDocument,
+    cad_doc: &CadDocument,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
+    project_dir: Option<&Path>,
+    cache: &mut ToolpathCache,
+    cad_revision: u64,
+) -> BatchGenerationReport {
     project.reevaluate_sketches(cad_doc, None);
     let mut report = BatchGenerationReport::default();
     let total_ops: usize = project
@@ -1276,6 +1312,17 @@ pub fn generate_project_blocking_in_dir(
         cache.reconcile_project_statuses(project, cad_revision, &HashSet::new());
         return report;
     }
+
+    let setup_composed_docs: Vec<Result<Option<CadDocument>, String>> = (0..project.setups.len())
+        .map(|s_idx| {
+            if let Some(parts) = part_cads {
+                crate::bundle::compose_setup_cad_document(project, s_idx, parts)
+                    .map(|c| Some(c.doc))
+            } else {
+                Ok(None)
+            }
+        })
+        .collect();
 
     let needs_imported_fixtures = project.setups.iter().any(|s| {
         let setup_uses_fixtures = s.auto_avoid_fixtures_on_rapids
@@ -1367,7 +1414,14 @@ pub fn generate_project_blocking_in_dir(
                         sim_req.project_dir = project_dir;
                         sim_req.kinematics = resolve_setup_kinematics(project, s_idx, project_dir);
                         sim_req.backend_choice = SimComputeBackendChoice::Auto;
-                        match compute_setup_carryover_stock(&sim_req) {
+                        let co_res = if let Some(parts) = part_cads {
+                            crate::pipeline::compute_setup_carryover_stock_with_parts(
+                                &sim_req, parts,
+                            )
+                        } else {
+                            compute_setup_carryover_stock(&sim_req)
+                        };
+                        match co_res {
                             Ok(Some(res)) => {
                                 let arc_td = Arc::new(res.stock);
                                 carryover_cache.insert((s_idx, digest), Arc::clone(&arc_td));
@@ -1396,64 +1450,69 @@ pub fn generate_project_blocking_in_dir(
 
                 match check_upstream_readiness(project, cache, s_idx, o_idx, cad_revision) {
                     UpstreamReadiness::Ready(upstream_rest) => {
-                        let effective_carryover =
-                            if op_needs_in_setup_rotary_carryover(&project.setups[s_idx], o_idx) {
-                                let in_digest = compute_in_setup_carryover_digest(
+                        let effective_carryover = if op_needs_in_setup_rotary_carryover(
+                            &project.setups[s_idx],
+                            o_idx,
+                        ) {
+                            let in_digest = compute_in_setup_carryover_digest(
+                                project,
+                                s_idx,
+                                o_idx,
+                                cad_revision,
+                            );
+                            if let Some(td) = carryover_cache.get(&(s_idx, in_digest)) {
+                                Some(Arc::clone(td))
+                            } else if let Some(err) =
+                                carryover_errors.get(&(s_idx, in_digest)).cloned()
+                            {
+                                processed.insert((s_idx, o_idx));
+                                cache.record_error(op.id.clone(), hash, err.clone());
+                                report.errors.push((scope, err));
+                                blocked_this_pass = true;
+                                continue;
+                            } else {
+                                let upstream_indices =
+                                    resolve_upstream_rest_op_indices(&project.setups[s_idx], o_idx);
+                                let mut sim_req = SetupSimRequest::new(
                                     project,
                                     s_idx,
-                                    o_idx,
+                                    cad_doc,
                                     cad_revision,
+                                    cache,
                                 );
-                                if let Some(td) = carryover_cache.get(&(s_idx, in_digest)) {
-                                    Some(Arc::clone(td))
-                                } else if let Some(err) =
-                                    carryover_errors.get(&(s_idx, in_digest)).cloned()
-                                {
-                                    processed.insert((s_idx, o_idx));
-                                    cache.record_error(op.id.clone(), hash, err.clone());
-                                    report.errors.push((scope, err));
-                                    blocked_this_pass = true;
-                                    continue;
-                                } else {
-                                    let upstream_indices = resolve_upstream_rest_op_indices(
-                                        &project.setups[s_idx],
-                                        o_idx,
-                                    );
-                                    let mut sim_req = SetupSimRequest::new(
-                                        project,
-                                        s_idx,
-                                        cad_doc,
-                                        cad_revision,
-                                        cache,
-                                    );
-                                    sim_req.project_dir = project_dir;
-                                    sim_req.kinematics =
-                                        resolve_setup_kinematics(project, s_idx, project_dir);
-                                    sim_req.backend_choice = SimComputeBackendChoice::Auto;
-                                    match compute_in_setup_carryover_stock(
+                                sim_req.project_dir = project_dir;
+                                sim_req.kinematics =
+                                    resolve_setup_kinematics(project, s_idx, project_dir);
+                                sim_req.backend_choice = SimComputeBackendChoice::Auto;
+                                let in_co_res = if let Some(parts) = part_cads {
+                                    crate::pipeline::compute_in_setup_carryover_stock_with_parts(
                                         &sim_req,
+                                        parts,
                                         &upstream_indices,
-                                    ) {
-                                        Ok(td) => {
-                                            let arc_td = Arc::new(td);
-                                            carryover_cache
-                                                .insert((s_idx, in_digest), Arc::clone(&arc_td));
-                                            Some(arc_td)
-                                        }
-                                        Err(err) => {
-                                            carryover_errors
-                                                .insert((s_idx, in_digest), err.clone());
-                                            processed.insert((s_idx, o_idx));
-                                            cache.record_error(op.id.clone(), hash, err.clone());
-                                            report.errors.push((scope, err));
-                                            blocked_this_pass = true;
-                                            continue;
-                                        }
+                                    )
+                                } else {
+                                    compute_in_setup_carryover_stock(&sim_req, &upstream_indices)
+                                };
+                                match in_co_res {
+                                    Ok(td) => {
+                                        let arc_td = Arc::new(td);
+                                        carryover_cache
+                                            .insert((s_idx, in_digest), Arc::clone(&arc_td));
+                                        Some(arc_td)
+                                    }
+                                    Err(err) => {
+                                        carryover_errors.insert((s_idx, in_digest), err.clone());
+                                        processed.insert((s_idx, o_idx));
+                                        cache.record_error(op.id.clone(), hash, err.clone());
+                                        report.errors.push((scope, err));
+                                        blocked_this_pass = true;
+                                        continue;
                                     }
                                 }
-                            } else {
-                                carryover_stock
-                            };
+                            }
+                        } else {
+                            carryover_stock
+                        };
 
                         let tool = op
                             .tool_id
@@ -1515,7 +1574,14 @@ pub fn generate_project_blocking_in_dir(
             .map(|(coord, scope, task)| {
                 let op_id = task.op.id.clone();
                 let hash = task.input_hash;
-                let res = execute_single_task(cad_doc, &task);
+                let res = match &setup_composed_docs[coord.0] {
+                    Ok(Some(composed_doc)) => execute_single_task(composed_doc, &task),
+                    Ok(None) => execute_single_task(cad_doc, &task),
+                    Err(err) => Err(CamError::InvalidFixture {
+                        fixture_name: task.setup.name.clone(),
+                        reason: err.clone(),
+                    }),
+                };
                 WaveTaskOutcome {
                     coord,
                     scope,

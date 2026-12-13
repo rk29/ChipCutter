@@ -194,6 +194,7 @@ pub(crate) struct RuleViolationHit {
     pub(crate) detail: String,
     pub(crate) fixture_id: Option<String>,
     pub(crate) fixture_name: Option<String>,
+    pub(crate) part_name: Option<String>,
     pub(crate) source_line: Option<usize>,
     pub(crate) source_gcode: Option<String>,
 }
@@ -247,7 +248,10 @@ impl ViolationBatchCoalescer {
             .diagnostics
             .iter()
             .filter(|d| {
-                d.op_idx == hit.op_idx && d.kind == hit.kind && d.fixture_id == hit.fixture_id
+                d.op_idx == hit.op_idx
+                    && d.kind == hit.kind
+                    && d.fixture_id == hit.fixture_id
+                    && d.part_name == hit.part_name
             })
             .count();
 
@@ -255,6 +259,7 @@ impl ViolationBatchCoalescer {
             if diag.op_idx == hit.op_idx
                 && diag.kind == hit.kind
                 && diag.fixture_id == hit.fixture_id
+                && diag.part_name == hit.part_name
                 && (hit.span_idx <= self.last_seg_by_diag[di].saturating_add(self.merge_gap_spans)
                     || existing_count >= self.max_per_op_kind)
             {
@@ -270,6 +275,9 @@ impl ViolationBatchCoalescer {
                     diag.message = hit.detail;
                     if hit.fixture_name.is_some() {
                         diag.fixture_name = hit.fixture_name;
+                    }
+                    if hit.part_name.is_some() {
+                        diag.part_name = hit.part_name;
                     }
                     if hit.source_line.is_some() {
                         diag.source_line = hit.source_line;
@@ -298,6 +306,7 @@ impl ViolationBatchCoalescer {
             message: hit.detail,
             fixture_id: hit.fixture_id,
             fixture_name: hit.fixture_name,
+            part_name: hit.part_name,
             source_line: hit.source_line,
             source_gcode: hit.source_gcode,
         });
@@ -305,11 +314,13 @@ impl ViolationBatchCoalescer {
 
     /// Translates a [`SpanRuleViolations`] summary for a single span or multi-span GPU batch into
     /// bounded coalesced diagnostics in exact chronological `span_idx` order, resolving each rule's
-    /// offending chord index via `resolve_span`.
+    /// offending chord index via `resolve_span` and attributing target gouges to their owning part
+    /// name via `resolve_gouge_part`.
     pub(crate) fn push_batch_violations<'a>(
         &mut self,
         violations: &SpanRuleViolations,
         mut resolve_span: impl FnMut(u32) -> ResolvedSpanMetadata<'a>,
+        mut resolve_gouge_part: impl FnMut(DVec3, usize) -> Option<String>,
     ) {
         let mut hits: Vec<RuleViolationHit> = Vec::with_capacity(5);
         if let Some((depth, loc)) = violations.rapid {
@@ -331,12 +342,25 @@ impl ViolationBatchCoalescer {
                 ),
                 fixture_id: None,
                 fixture_name: None,
+                part_name: None,
                 source_line: meta.source_line,
                 source_gcode: meta.source_gcode.map(str::to_string),
             });
         }
         if let Some((depth, loc)) = violations.gouge {
             let meta = resolve_span(violations.chord_indices[1]);
+            let part_name = resolve_gouge_part(loc, meta.span_idx);
+            let detail = if let Some(ref pname) = part_name {
+                format!(
+                    "Tool T{} gouged target part '{pname}' by {depth:.3} mm at WCS ({:.2}, {:.2}, {:.2}).",
+                    meta.tool_number, loc.x, loc.y, loc.z
+                )
+            } else {
+                format!(
+                    "Tool T{} gouged target model by {depth:.3} mm at WCS ({:.2}, {:.2}, {:.2}).",
+                    meta.tool_number, loc.x, loc.y, loc.z
+                )
+            };
             hits.push(RuleViolationHit {
                 severity: SimIssueKind::TargetModelGouge.default_severity(),
                 kind: SimIssueKind::TargetModelGouge,
@@ -348,12 +372,10 @@ impl ViolationBatchCoalescer {
                 time_sec: meta.time_sec,
                 location_wcs: loc,
                 excess_mm: depth,
-                detail: format!(
-                    "Tool T{} gouged target model by {depth:.3} mm at WCS ({:.2}, {:.2}, {:.2}).",
-                    meta.tool_number, loc.x, loc.y, loc.z
-                ),
+                detail,
                 fixture_id: None,
                 fixture_name: None,
+                part_name,
                 source_line: meta.source_line,
                 source_gcode: meta.source_gcode.map(str::to_string),
             });
@@ -385,6 +407,7 @@ impl ViolationBatchCoalescer {
                 detail,
                 fixture_id: None,
                 fixture_name: None,
+                part_name: None,
                 source_line: meta.source_line,
                 source_gcode: meta.source_gcode.map(str::to_string),
             });
@@ -414,6 +437,7 @@ impl ViolationBatchCoalescer {
                 ),
                 fixture_id: None,
                 fixture_name: None,
+                part_name: None,
                 source_line: meta.source_line,
                 source_gcode: meta.source_gcode.map(str::to_string),
             });
@@ -437,6 +461,7 @@ impl ViolationBatchCoalescer {
                 ),
                 fixture_id: None,
                 fixture_name: None,
+                part_name: None,
                 source_line: meta.source_line,
                 source_gcode: meta.source_gcode.map(str::to_string),
             });
@@ -452,8 +477,9 @@ impl ViolationBatchCoalescer {
         &mut self,
         violations: &SpanRuleViolations,
         meta: ResolvedSpanMetadata<'_>,
+        resolve_gouge_part: impl FnMut(DVec3, usize) -> Option<String>,
     ) {
-        self.push_batch_violations(violations, |_| meta);
+        self.push_batch_violations(violations, |_| meta, resolve_gouge_part);
     }
 
     pub(crate) fn into_diagnostics(self) -> Vec<SimDiagnostic> {
@@ -547,6 +573,7 @@ pub(crate) fn evaluate_vertical_plunge_violation(
         detail,
         fixture_id: None,
         fixture_name: None,
+        part_name: None,
         source_line: span.source_line,
         source_gcode,
     })
@@ -578,6 +605,7 @@ mod tests {
                 detail: format!("rub {depth:.2}"),
                 fixture_id: None,
                 fixture_name: None,
+                part_name: None,
                 source_line: None,
                 source_gcode: None,
             });
@@ -596,6 +624,7 @@ mod tests {
             detail: "neck collision".to_string(),
             fixture_id: None,
             fixture_name: None,
+            part_name: None,
             source_line: None,
             source_gcode: None,
         });
@@ -615,6 +644,7 @@ mod tests {
                 detail: format!("pass {k}"),
                 fixture_id: None,
                 fixture_name: None,
+                part_name: None,
                 source_line: None,
                 source_gcode: None,
             });

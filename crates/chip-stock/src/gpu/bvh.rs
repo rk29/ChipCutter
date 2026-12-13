@@ -178,6 +178,20 @@ impl GpuSimContext {
         slots_readback_buf: &wgpu::Buffer,
         counts_readback_buf: &wgpu::Buffer,
     ) {
+        let tris_f64: Vec<[DVec3; 3]> = target_mesh
+            .gpu_triangles()
+            .iter()
+            .map(|t| {
+                [
+                    DVec3::new(f64::from(t.v0[0]), f64::from(t.v0[1]), f64::from(t.v0[2])),
+                    DVec3::new(f64::from(t.v1[0]), f64::from(t.v1[1]), f64::from(t.v1[2])),
+                    DVec3::new(f64::from(t.v2[0]), f64::from(t.v2[1]), f64::from(t.v2[2])),
+                ]
+            })
+            .collect();
+        let use_signed_winding = u32::from(crate::tridexel::grid::is_mesh_consistently_oriented(
+            &tris_f64,
+        ));
         let bvh = GpuMeshBvh::upload(self, target_mesh);
         let device = self.device();
         let queue = self.queue();
@@ -222,7 +236,7 @@ impl GpuSimContext {
                 v2: [0.0; 4],
                 v3: [0.0; 4],
                 v4: [0.0; 4],
-                counts: [bvh.node_count, bvh.tri_count, 0, 0],
+                counts: [bvh.node_count, bvh.tri_count, use_signed_winding, 0],
             };
             let u_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("chip_bvh_td_u"),

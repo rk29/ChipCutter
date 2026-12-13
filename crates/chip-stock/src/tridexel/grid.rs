@@ -1125,15 +1125,22 @@ impl TriDexelStock {
         if tris_wcs_all.is_empty() && horiz_z_faces.is_empty() {
             return target;
         }
+        let use_signed_winding = is_mesh_consistently_oriented(tris_wcs_all);
         for axis in Axis3::ALL {
             match axis {
                 Axis3::Z => rasterize_triangles_onto_plane(
                     target.plane_mut(Axis3::Z),
                     tris_wcs_z,
                     horiz_z_faces,
+                    use_signed_winding,
                 ),
                 Axis3::X | Axis3::Y => {
-                    rasterize_triangles_onto_plane(target.plane_mut(axis), tris_wcs_all, &[]);
+                    rasterize_triangles_onto_plane(
+                        target.plane_mut(axis),
+                        tris_wcs_all,
+                        &[],
+                        use_signed_winding,
+                    );
                 }
             }
         }
@@ -1272,6 +1279,7 @@ fn rasterize_triangles_onto_plane(
     plane: &mut DexelPlane,
     tris_wcs: &[[DVec3; 3]],
     horiz_z_faces: &[AnalyticHorizFace],
+    use_signed_winding: bool,
 ) {
     let axis = plane.axis;
     let u_ax = axis.u_axis();
@@ -1401,21 +1409,11 @@ fn rasterize_triangles_onto_plane(
                 }
                 cell_hits.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-                clean_w.clear();
-                for &(w, _) in cell_hits.iter() {
-                    if clean_w.last().is_none_or(|&prev| (w - prev).abs() > 1e-8) {
-                        clean_w.push(w);
-                    }
-                }
-
                 ray_spans.clear();
-                let pairs = clean_w.len() / 2;
-                for p in 0..pairs {
-                    let a = clean_w[2 * p];
-                    let b = clean_w[2 * p + 1];
-                    if b - a > MIN_DEXEL_SPAN_MM {
-                        ray_spans.push(DexelSpan::new(a, b, UNCUT_OP_IDX, UNCUT_OP_IDX));
-                    }
+                if use_signed_winding {
+                    accumulate_signed_dexel_spans(cell_hits, &mut clean_w, &mut ray_spans);
+                } else {
+                    accumulate_even_odd_dexel_spans(cell_hits, &mut clean_w, &mut ray_spans);
                 }
 
                 let base = iu * INLINE_DEXEL_SLOTS;
@@ -1448,5 +1446,160 @@ fn rasterize_triangles_onto_plane(
 
     for (ray_idx, vec) in overflow_entries {
         plane.overflow.insert(ray_idx, vec);
+    }
+}
+
+/// Returns `true` when `tris` has no shared manifold edges traversed exclusively in the same
+/// direction by multiple incident triangles (which proves mixed inward/outward face winding on
+/// a single shell, such as an STL with inverted caps or flipped skin strips).
+///
+/// Consistently oriented closed solids — including multiple disjoint, face-touching, overlapping,
+/// or hollow cavity shells — pair every shared edge with opposing directions (`fwd == rev`), so
+/// signed nonzero winding-number accumulation computes their exact boolean union.
+pub(crate) fn is_mesh_consistently_oriented(tris: &[[DVec3; 3]]) -> bool {
+    let quant = |p: DVec3| -> [i64; 3] {
+        [
+            (p.x * 1e4).round() as i64,
+            (p.y * 1e4).round() as i64,
+            (p.z * 1e4).round() as i64,
+        ]
+    };
+    let mut edge_counts: std::collections::HashMap<([i64; 3], [i64; 3]), (u32, u32)> =
+        std::collections::HashMap::with_capacity(tris.len().saturating_mul(2));
+    for &[a, b, c] in tris {
+        let qa = quant(a);
+        let qb = quant(b);
+        let qc = quant(c);
+        for (u, v) in [(qa, qb), (qb, qc), (qc, qa)] {
+            if u == v {
+                continue;
+            }
+            let (key, is_fwd) = if u < v {
+                ((u, v), true)
+            } else {
+                ((v, u), false)
+            };
+            let entry = edge_counts.entry(key).or_insert((0, 0));
+            if is_fwd {
+                entry.0 = entry.0.saturating_add(1);
+            } else {
+                entry.1 = entry.1.saturating_add(1);
+            }
+        }
+    }
+    !edge_counts
+        .values()
+        .any(|&(fwd, rev)| (fwd >= 2 && rev == 0) || (rev >= 2 && fwd == 0))
+}
+
+/// Converts a sorted list of `(w_coord_mm, dir_sign)` ray-surface crossings into merged,
+/// non-overlapping solid [`DexelSpan`]s via signed nonzero winding-number accumulation.
+///
+/// Unlike even-odd parity (which punches hollow internal voids whenever two bodies overlap or
+/// touch along a coplanar face), signed winding-number accumulation computes the exact boolean
+/// union of arbitrary overlapping, touching, or disjoint closed solids while preserving internal
+/// cavities and falling back cleanly on non-manifold/inconsistent-normal inputs.
+fn accumulate_signed_dexel_spans(
+    sorted_hits: &[(f64, i8)],
+    scratch_w: &mut Vec<f64>,
+    out_spans: &mut Vec<DexelSpan>,
+) {
+    const CLUSTER_TOL_MM: f64 = 1e-8;
+    const EDGE_DEDUP_TOL_MM: f64 = 1e-9;
+
+    let total_winding: i32 = sorted_hits.iter().map(|&(_, s)| i32::from(s)).sum();
+    if total_winding == 0 {
+        emit_nonzero_winding_spans(sorted_hits, CLUSTER_TOL_MM, out_spans);
+        return;
+    }
+
+    // If a ray grazed a shared triangle edge on a single face, two consecutive hits at the same
+    // coordinate carry identical `dir_sign` and unbalance `total_winding`. Deduplicate same-sign
+    // coincidences and re-check balance before falling back to even-odd parity.
+    let mut dedup_hits: Vec<(f64, i8)> = Vec::with_capacity(sorted_hits.len());
+    let mut dedup_winding = 0_i32;
+    for &(w, s) in sorted_hits {
+        if let Some(&(prev_w, prev_s)) = dedup_hits.last()
+            && prev_s == s
+            && (w - prev_w).abs() <= EDGE_DEDUP_TOL_MM
+        {
+            continue;
+        }
+        dedup_hits.push((w, s));
+        dedup_winding += i32::from(s);
+    }
+    if dedup_winding == 0 {
+        emit_nonzero_winding_spans(&dedup_hits, CLUSTER_TOL_MM, out_spans);
+        return;
+    }
+
+    accumulate_even_odd_dexel_spans(sorted_hits, scratch_w, out_spans);
+}
+
+fn accumulate_even_odd_dexel_spans(
+    sorted_hits: &[(f64, i8)],
+    scratch_w: &mut Vec<f64>,
+    out_spans: &mut Vec<DexelSpan>,
+) {
+    const CLUSTER_TOL_MM: f64 = 1e-8;
+    scratch_w.clear();
+    for &(w, _) in sorted_hits {
+        if scratch_w
+            .last()
+            .is_none_or(|&prev| (w - prev).abs() > CLUSTER_TOL_MM)
+        {
+            scratch_w.push(w);
+        }
+    }
+    let pairs = scratch_w.len() / 2;
+    for p in 0..pairs {
+        let a = scratch_w[2 * p];
+        let b = scratch_w[2 * p + 1];
+        if b - a > MIN_DEXEL_SPAN_MM {
+            out_spans.push(DexelSpan::new(a, b, UNCUT_OP_IDX, UNCUT_OP_IDX));
+        }
+    }
+}
+
+fn emit_nonzero_winding_spans(
+    sorted_hits: &[(f64, i8)],
+    cluster_tol_mm: f64,
+    out_spans: &mut Vec<DexelSpan>,
+) {
+    let mut depth: i32 = 0;
+    let mut span_start: Option<f64> = None;
+    let mut i = 0usize;
+    let n = sorted_hits.len();
+
+    while i < n {
+        let cluster_w = sorted_hits[i].0;
+        let mut delta = i32::from(sorted_hits[i].1);
+        i += 1;
+        while i < n && (sorted_hits[i].0 - cluster_w).abs() <= cluster_tol_mm {
+            delta += i32::from(sorted_hits[i].1);
+            i += 1;
+        }
+        if delta == 0 {
+            continue;
+        }
+        let was_inside = depth != 0;
+        depth += delta;
+        let now_inside = depth != 0;
+
+        if !was_inside && now_inside {
+            span_start = Some(cluster_w);
+        } else if was_inside
+            && !now_inside
+            && let Some(a) = span_start.take()
+            && cluster_w - a > MIN_DEXEL_SPAN_MM
+        {
+            if let Some(prev) = out_spans.last_mut()
+                && a - prev.max_mm <= MIN_DEXEL_SPAN_MM
+            {
+                prev.max_mm = prev.max_mm.max(cluster_w);
+            } else {
+                out_spans.push(DexelSpan::new(a, cluster_w, UNCUT_OP_IDX, UNCUT_OP_IDX));
+            }
+        }
     }
 }

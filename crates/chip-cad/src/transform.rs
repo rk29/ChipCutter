@@ -8,8 +8,8 @@ use crate::{
     mesh::{MeshTriangle, TriangleMeshBody, build_render_mesh_for_triangle_mesh},
     model::{
         BRepEdge, BRepFace, BRepLoop, CadDocument, CurveKind, EdgeId, EdgePolyline,
-        EntitySignatureKind, FaceId, FaceTriangle, GeometricSignature, MESH_FACE_SENTINEL,
-        RenderMesh, RenderVertex, SolidBody, SurfaceKind,
+        EntitySignatureKind, FaceId, FaceTriangle, GeometricSignature, RenderMesh, RenderVertex,
+        SolidBody, SurfaceKind, mesh_face_sentinel_for_slot,
     },
 };
 
@@ -574,9 +574,20 @@ impl CadDocument {
         // 1. Transform triangle meshes (exact for both uniform and non-uniform scaling)
         let meshes: Vec<TriangleMeshBody> = self.meshes.iter().map(|m| m.transformed(xf)).collect();
 
-        // 2. Transform RenderMesh (or rebuild cleanly from transformed mesh for mesh-only docs)
-        let render_mesh = if self.bodies.is_empty() && meshes.len() == 1 {
-            build_render_mesh_for_triangle_mesh(&meshes[0], 35.0, MESH_FACE_SENTINEL)
+        // 2. Transform RenderMesh (or rebuild cleanly from transformed meshes for mesh-only docs)
+        let render_mesh = if self.bodies.is_empty() && !meshes.is_empty() {
+            let mut combined = RenderMesh::default();
+            for (slot, m) in meshes.iter().enumerate() {
+                let sentinel = mesh_face_sentinel_for_slot(slot as u32);
+                let rm = build_render_mesh_for_triangle_mesh(m, 35.0, sentinel);
+                let base_v = combined.vertices.len() as u32;
+                combined.vertices.extend(rm.vertices);
+                combined
+                    .indices
+                    .extend(rm.indices.into_iter().map(|i| i + base_v));
+                combined.pick_triangles.extend(rm.pick_triangles);
+            }
+            combined
         } else {
             let vertices: Vec<RenderVertex> = self
                 .render_mesh
@@ -966,6 +977,8 @@ impl CadDocument {
                 SolidBody {
                     id: b.id,
                     name: b.name.clone(),
+                    step_entity_id: b.step_entity_id,
+                    occurrence_key: b.occurrence_key.clone(),
                     faces: b.faces.clone(),
                     edges: b.edges.clone(),
                     aabb_mm: b_aabb,
@@ -987,6 +1000,7 @@ impl CadDocument {
             aabb_mm: doc_aabb,
             render_mesh,
             load_diagnostics: self.load_diagnostics.clone(),
+            composed_provenance: self.composed_provenance.clone(),
         }
     }
 }

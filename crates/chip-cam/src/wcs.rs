@@ -1,6 +1,4 @@
-use chip_cad::{
-    CadDocument, CurveKind, EdgeId, FaceId, SelectionBinding, SurfaceKind, analyze_cylindrical_hole,
-};
+use chip_cad::{CadDocument, CurveKind, SelectionBinding, SurfaceKind, analyze_cylindrical_hole};
 use chip_math::{Aabb3, DVec3, EvalContext, FrameError, ParamLength, RigidFrame3};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -280,11 +278,14 @@ impl WcsAxisRef {
     pub fn resolve_world_dir(&self, doc: &CadDocument) -> Result<DVec3, CamError> {
         match self {
             Self::FaceAxis(b) => {
-                let face = doc
-                    .face(FaceId(b.last_index))
+                let fid = doc
+                    .resolve_face_binding(b)
                     .ok_or(CamError::InvalidWcsAxisRef {
                         index: b.last_index,
                     })?;
+                let face = doc.face(fid).ok_or(CamError::InvalidWcsAxisRef {
+                    index: b.last_index,
+                })?;
                 match face.surface {
                     SurfaceKind::Plane { normal, .. } => Ok(normal),
                     SurfaceKind::Cylinder { axis_dir, .. }
@@ -296,11 +297,14 @@ impl WcsAxisRef {
                 }
             }
             Self::EdgeDirection(b) => {
-                let edge = doc
-                    .edge(EdgeId(b.last_index))
+                let eid = doc
+                    .resolve_edge_binding(b)
                     .ok_or(CamError::InvalidWcsAxisRef {
                         index: b.last_index,
                     })?;
+                let edge = doc.edge(eid).ok_or(CamError::InvalidWcsAxisRef {
+                    index: b.last_index,
+                })?;
                 match edge.curve {
                     CurveKind::Line { start_mm, end_mm } => Ok(end_mm - start_mm),
                     CurveKind::CircleArc { normal, .. } => Ok(normal),
@@ -456,11 +460,14 @@ impl WcsOrientationMode {
                 clock_90,
                 extra_z_rot_deg,
             } => {
-                let face =
-                    doc.face(FaceId(face_ref.last_index))
+                let fid =
+                    doc.resolve_face_binding(face_ref)
                         .ok_or(CamError::InvalidWcsAxisRef {
                             index: face_ref.last_index,
                         })?;
+                let face = doc.face(fid).ok_or(CamError::InvalidWcsAxisRef {
+                    index: face_ref.last_index,
+                })?;
                 let SurfaceKind::Plane { normal, .. } = face.surface else {
                     return Err(CamError::InvalidWcsAxisRef {
                         index: face_ref.last_index,
@@ -468,11 +475,14 @@ impl WcsOrientationMode {
                 };
                 let x_hint = match x_edge_ref {
                     Some(eb) => {
-                        let edge =
-                            doc.edge(EdgeId(eb.last_index))
+                        let eid =
+                            doc.resolve_edge_binding(eb)
                                 .ok_or(CamError::InvalidWcsAxisRef {
                                     index: eb.last_index,
                                 })?;
+                        let edge = doc.edge(eid).ok_or(CamError::InvalidWcsAxisRef {
+                            index: eb.last_index,
+                        })?;
                         match edge.curve {
                             CurveKind::Line { start_mm, end_mm } => {
                                 Some(map_dir(end_mm - start_mm))
@@ -524,11 +534,14 @@ impl WcsFeaturePointRef {
     ) -> Result<DVec3, CamError> {
         match self {
             Self::EdgeStart(b) | Self::EdgeMidpoint(b) | Self::EdgeEnd(b) => {
-                let edge = doc
-                    .edge(EdgeId(b.last_index))
+                let eid = doc
+                    .resolve_edge_binding(b)
                     .ok_or(CamError::InvalidWcsOriginRef {
                         index: b.last_index,
                     })?;
+                let edge = doc.edge(eid).ok_or(CamError::InvalidWcsOriginRef {
+                    index: b.last_index,
+                })?;
                 match edge.curve {
                     CurveKind::Line { start_mm, end_mm } => Ok(match self {
                         Self::EdgeStart(_) => start_mm,
@@ -553,11 +566,14 @@ impl WcsFeaturePointRef {
                 }
             }
             Self::CircleCenter(b) => {
-                let edge = doc
-                    .edge(EdgeId(b.last_index))
+                let eid = doc
+                    .resolve_edge_binding(b)
                     .ok_or(CamError::InvalidWcsOriginRef {
                         index: b.last_index,
                     })?;
+                let edge = doc.edge(eid).ok_or(CamError::InvalidWcsOriginRef {
+                    index: b.last_index,
+                })?;
                 if let CurveKind::CircleArc { center_mm, .. } = edge.curve {
                     Ok(center_mm)
                 } else {
@@ -567,7 +583,11 @@ impl WcsFeaturePointRef {
                 }
             }
             Self::HoleAxisCenter { hole_face, top_rim } => {
-                let fid = FaceId(hole_face.last_index);
+                let fid =
+                    doc.resolve_face_binding(hole_face)
+                        .ok_or(CamError::InvalidWcsOriginRef {
+                            index: hole_face.last_index,
+                        })?;
                 let face = doc.face(fid).ok_or(CamError::InvalidWcsOriginRef {
                     index: hole_face.last_index,
                 })?;

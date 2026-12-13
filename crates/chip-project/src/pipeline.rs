@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
@@ -22,7 +23,7 @@ use chip_sim::{
 };
 use chip_tools::Tool;
 
-use crate::{cache::ToolpathCache, document::ProjectDocument};
+use crate::{bundle::compose_setup_cad_document, cache::ToolpathCache, document::ProjectDocument};
 
 /// Enabled operation in a Setup paired with its resolved [`Tool`] and cached [`GeneratedToolpath`].
 #[derive(Debug, Clone)]
@@ -225,7 +226,17 @@ pub fn compute_setup_carryover_stock(
     req: &SetupSimRequest<'_>,
 ) -> Result<Option<CarryoverStockResult>, String> {
     let mut chain_cache: HashMap<usize, (TriDexelStock, RigidFrame3, f64, String)> = HashMap::new();
-    compute_setup_carryover_stock_with_cache(req, &mut chain_cache, None, None)
+    compute_setup_carryover_stock_with_cache(req, None, &mut chain_cache, None, None)
+}
+
+/// Multi-part variant of [`compute_setup_carryover_stock`] composing each Setup's `CadDocument`
+/// from `part_cads` via [`compose_setup_cad_document`].
+pub fn compute_setup_carryover_stock_with_parts(
+    req: &SetupSimRequest<'_>,
+    part_cads: &BTreeMap<String, CadDocument>,
+) -> Result<Option<CarryoverStockResult>, String> {
+    let mut chain_cache: HashMap<usize, (TriDexelStock, RigidFrame3, f64, String)> = HashMap::new();
+    compute_setup_carryover_stock_with_cache(req, Some(part_cads), &mut chain_cache, None, None)
 }
 
 fn compute_carryover_progress_ranges(
@@ -286,8 +297,23 @@ fn scope_for_setup<'a>(
     })
 }
 
+fn effective_cad_for_setup<'a>(
+    project: &ProjectDocument,
+    setup_idx: usize,
+    fallback_cad: &'a CadDocument,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
+) -> Result<Cow<'a, CadDocument>, String> {
+    if let Some(parts) = part_cads {
+        let composed = compose_setup_cad_document(project, setup_idx, parts)?;
+        Ok(Cow::Owned(composed.doc))
+    } else {
+        Ok(Cow::Borrowed(fallback_cad))
+    }
+}
+
 fn compute_setup_carryover_stock_with_cache(
     req: &SetupSimRequest<'_>,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
     chain_cache: &mut HashMap<usize, (TriDexelStock, RigidFrame3, f64, String)>,
     progress: Option<SimProgressScope<'_>>,
     progress_ranges: Option<&HashMap<usize, (f64, f64)>>,
@@ -313,9 +339,10 @@ fn compute_setup_carryover_stock_with_cache(
         ));
     }
 
+    let dst_cad = effective_cad_for_setup(req.project, req.setup_idx, req.cad_doc, part_cads)?;
     let dst_resolved = setup
         .resolve_with_sketches(
-            req.cad_doc,
+            dst_cad.as_ref(),
             &req.project.sketches,
             req.project.display_units,
         )
@@ -338,10 +365,11 @@ fn compute_setup_carryover_stock_with_cache(
             ));
         }
 
+        let src_cad = effective_cad_for_setup(req.project, src_idx, req.cad_doc, part_cads)?;
         let src_req = SetupSimRequest {
             project: req.project,
             setup_idx: src_idx,
-            cad_doc: req.cad_doc,
+            cad_doc: src_cad.as_ref(),
             cad_revision: req.cad_revision,
             cache: req.cache,
             project_dir: req.project_dir,
@@ -356,13 +384,14 @@ fn compute_setup_carryover_stock_with_cache(
         };
         let src_carryover = compute_setup_carryover_stock_with_cache(
             &src_req,
+            part_cads,
             chain_cache,
             progress,
             progress_ranges,
         )?;
         let src_resolved = src_setup
             .resolve_with_sketches(
-                req.cad_doc,
+                src_cad.as_ref(),
                 &req.project.sketches,
                 req.project.display_units,
             )
@@ -414,19 +443,41 @@ pub fn compute_in_setup_carryover_stock(
     req: &SetupSimRequest<'_>,
     upstream_op_indices: &[usize],
 ) -> Result<TriDexelStock, String> {
+    compute_in_setup_carryover_stock_inner(req, None, upstream_op_indices)
+}
+
+/// Multi-part variant of [`compute_in_setup_carryover_stock`] composing Setup CAD from `part_cads`.
+pub fn compute_in_setup_carryover_stock_with_parts(
+    req: &SetupSimRequest<'_>,
+    part_cads: &BTreeMap<String, CadDocument>,
+    upstream_op_indices: &[usize],
+) -> Result<TriDexelStock, String> {
+    compute_in_setup_carryover_stock_inner(req, Some(part_cads), upstream_op_indices)
+}
+
+fn compute_in_setup_carryover_stock_inner(
+    req: &SetupSimRequest<'_>,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
+    upstream_op_indices: &[usize],
+) -> Result<TriDexelStock, String> {
     let setup = req
         .project
         .setups
         .get(req.setup_idx)
         .ok_or_else(|| format!("invalid setup index {}", req.setup_idx))?;
+    let eff_cad = effective_cad_for_setup(req.project, req.setup_idx, req.cad_doc, part_cads)?;
     let resolved = setup
         .resolve_with_sketches(
-            req.cad_doc,
+            eff_cad.as_ref(),
             &req.project.sketches,
             req.project.display_units,
         )
         .map_err(|e| e.to_string())?;
-    let base_carryover = compute_setup_carryover_stock(req)?;
+    let base_carryover = if let Some(parts) = part_cads {
+        compute_setup_carryover_stock_with_parts(req, parts)?
+    } else {
+        compute_setup_carryover_stock(req)?
+    };
 
     let mut ready_upstream = Vec::with_capacity(upstream_op_indices.len());
     for &op_idx in upstream_op_indices {
@@ -473,6 +524,7 @@ pub fn compute_in_setup_carryover_stock(
     }
 
     let td_req = SetupSimRequest {
+        cad_doc: eff_cad.as_ref(),
         engine: SimEngineKind::TriDexel,
         verify_config: SimVerificationConfig::default(),
         evaluate_surface_finish: false,
@@ -537,7 +589,7 @@ fn simulate_single_setup_inner(
     };
 
     let mut input = SetupSimulationInput::new(req.cad_doc, resolved, &sim_inputs);
-    input.target_bodies = &setup.target_bodies;
+    input.target_bodies = setup.effective_target_bodies();
     input.fixtures = &resolved_fixtures;
     input.resolution = req.resolution;
     input.engine = if setup.stock_transform.has_xy_tilt() && resolved.rotary.is_none() {
@@ -564,14 +616,31 @@ fn simulate_single_setup_inner(
 /// reporter configured on [`SetupSimRequest`], automatically carrying over remaining volumetric
 /// stock when `setup.carryover_from_setup_id` is set (`M62`, `M89`).
 pub fn simulate_project_setup(req: &SetupSimRequest<'_>) -> Result<SetupSimulationResult, String> {
+    simulate_project_setup_inner(req, None)
+}
+
+/// Multi-part variant of [`simulate_project_setup`] composing each Setup's `CadDocument` from
+/// `part_cads` via [`compose_setup_cad_document`].
+pub fn simulate_project_setup_with_parts(
+    req: &SetupSimRequest<'_>,
+    part_cads: &BTreeMap<String, CadDocument>,
+) -> Result<SetupSimulationResult, String> {
+    simulate_project_setup_inner(req, Some(part_cads))
+}
+
+fn simulate_project_setup_inner(
+    req: &SetupSimRequest<'_>,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
+) -> Result<SetupSimulationResult, String> {
     let setup = req
         .project
         .setups
         .get(req.setup_idx)
         .ok_or_else(|| format!("invalid setup index {}", req.setup_idx))?;
+    let eff_cad = effective_cad_for_setup(req.project, req.setup_idx, req.cad_doc, part_cads)?;
     let resolved = setup
         .resolve_with_sketches(
-            req.cad_doc,
+            eff_cad.as_ref(),
             &req.project.sketches,
             req.project.display_units,
         )
@@ -584,11 +653,13 @@ pub fn simulate_project_setup(req: &SetupSimRequest<'_>) -> Result<SetupSimulati
         .map(|_| compute_carryover_progress_ranges(req, &chain_cache));
     let carryover = compute_setup_carryover_stock_with_cache(
         req,
+        part_cads,
         &mut chain_cache,
         req.progress,
         progress_ranges.as_ref(),
     )?;
     let dst_req = SetupSimRequest {
+        cad_doc: eff_cad.as_ref(),
         progress: scope_for_setup(req.progress, progress_ranges.as_ref(), req.setup_idx),
         ..*req
     };
@@ -600,6 +671,22 @@ pub fn simulate_project_setup(req: &SetupSimRequest<'_>) -> Result<SetupSimulati
 /// simulated redundantly (`M62`, `M89`).
 pub fn simulate_all_setups(
     req: &AllSetupsSimRequest<'_>,
+) -> Result<Vec<SetupSimulationResult>, String> {
+    simulate_all_setups_inner(req, None)
+}
+
+/// Multi-part variant of [`simulate_all_setups`] composing each Setup's `CadDocument` from
+/// `part_cads` via [`compose_setup_cad_document`].
+pub fn simulate_all_setups_with_parts(
+    req: &AllSetupsSimRequest<'_>,
+    part_cads: &BTreeMap<String, CadDocument>,
+) -> Result<Vec<SetupSimulationResult>, String> {
+    simulate_all_setups_inner(req, Some(part_cads))
+}
+
+fn simulate_all_setups_inner(
+    req: &AllSetupsSimRequest<'_>,
+    part_cads: Option<&BTreeMap<String, CadDocument>>,
 ) -> Result<Vec<SetupSimulationResult>, String> {
     let n_setups = req.project.setups.len();
     let mut results = Vec::with_capacity(n_setups);
@@ -617,10 +704,11 @@ pub fn simulate_all_setups(
             let end = (s_idx + 1) as f64 / n_setups.max(1) as f64;
             p.sub_scope(start, end)
         });
+        let eff_cad = effective_cad_for_setup(req.project, s_idx, req.cad_doc, part_cads)?;
         let setup_req = SetupSimRequest {
             project: req.project,
             setup_idx: s_idx,
-            cad_doc: req.cad_doc,
+            cad_doc: eff_cad.as_ref(),
             cad_revision: req.cad_revision,
             cache: req.cache,
             project_dir: req.project_dir,
@@ -635,14 +723,19 @@ pub fn simulate_all_setups(
         };
         let resolved = setup
             .resolve_with_sketches(
-                req.cad_doc,
+                eff_cad.as_ref(),
                 &req.project.sketches,
                 req.project.display_units,
             )
             .map_err(|e| e.to_string())?;
         let ready = collect_ready_setup_operations(req.project, s_idx, req.cache, req.cad_revision);
-        let carryover =
-            compute_setup_carryover_stock_with_cache(&setup_req, &mut chain_cache, None, None)?;
+        let carryover = compute_setup_carryover_stock_with_cache(
+            &setup_req,
+            part_cads,
+            &mut chain_cache,
+            None,
+            None,
+        )?;
         let sim = simulate_single_setup_inner(&setup_req, &resolved, &ready, carryover.as_ref())?;
 
         if let Some(td) = sim.as_tridexel() {

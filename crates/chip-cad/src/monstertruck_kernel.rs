@@ -1,6 +1,6 @@
-use std::time::Instant;
+use std::{collections::HashMap, time::Instant};
 
-use chip_math::{ANALYTIC_CLASSIFY_TOL_MM, Aabb3, COINCIDENCE_TOL_MM, DVec3};
+use chip_math::{ANALYTIC_CLASSIFY_TOL_MM, Aabb3, COINCIDENCE_TOL_MM, DVec3, RigidFrame3};
 use monstertruck_io::step::load::{
     ShellHolder, Table,
     step_geometry::{
@@ -12,12 +12,17 @@ use monstertruck_meshing::prelude::*;
 use rayon::prelude::*;
 
 use crate::{
+    compose::{
+        transform_aabb_rigid, transform_curve_rigid, transform_signature_rigid,
+        transform_surface_rigid,
+    },
     kernel::{CadError, CadKernel},
     model::{
         BRepEdge, BRepFace, BRepLoop, BodyId, CadDocument, CurveKind, EdgeId, EdgePolyline,
         EntitySignatureKind, FaceId, FaceTriangle, GeometricSignature, LoopId, OrientedEdgeUse,
         RenderMesh, RenderVertex, SolidBody, StepLoadDiagnostics, StepUnitKind, SurfaceKind,
     },
+    step_assembly::{ShellOccurrence, resolve_step_shell_occurrences},
     step_periodic::{
         sanitize_step_axis2_placements, tessellate_step_shell, trim_bounded_step_edges,
     },
@@ -84,9 +89,13 @@ pub(crate) fn effective_step_chord_tol_mm(requested_tol_mm: f64, step_face_count
 }
 
 /// Local-indexed extraction output for a single STEP shell prior to deterministic global merging.
+#[derive(Clone)]
 struct ExtractedShell {
     body_idx: usize,
     step_shell_id: u64,
+    step_entity_id: u64,
+    display_name: Option<String>,
+    occurrence_key: Option<String>,
     edges: Vec<BRepEdge>,
     faces: Vec<BRepFace>,
     loops: Vec<BRepLoop>,
@@ -132,10 +141,10 @@ impl CadKernel for MonstertruckKernel {
             return Err(CadError::NoGeometry);
         }
 
-        // Sort STEP shell entity IDs so BodyId / FaceId / LoopId / EdgeId assignment is 100% deterministic.
-        let mut sorted_shells: Vec<_> = table.shell.iter().collect();
-        sorted_shells.sort_by_key(|(entity_id, _)| **entity_id);
-        let step_shell_count = sorted_shells.len();
+        // Resolve STEP assembly (`NAUO` + `ITEM_DEFINED_TRANSFORMATION`) or deterministic sorted
+        // shell occurrences so BodyId / FaceId / LoopId / EdgeId assignment is 100% deterministic.
+        let occurrences = resolve_step_shell_occurrences(&table, unit_scale);
+        let step_shell_count = occurrences.len();
         let step_face_count = table.face_surface.len();
         let step_edge_count = table.edge_curve.len();
         let entity_refusals = table.entity_report.total();
@@ -144,7 +153,7 @@ impl CadKernel for MonstertruckKernel {
         let use_fast_planar_for_all = step_face_count > ADAPTIVE_TOL_FACE_THRESHOLD;
 
         let mut shells_ms = 0.0_f64;
-        let mut merge_ms = 0.0_f64;
+        let merge_ms: f64;
 
         let (
             bodies,
@@ -155,12 +164,15 @@ impl CadKernel for MonstertruckKernel {
             doc_aabb,
             topology_loss_count,
             dropped_tessellation_faces,
-        ) = if let &[(&step_shell_id, step_shell)] = sorted_shells.as_slice() {
+        ) = if let [single_occ] = occurrences.as_slice()
+            && single_occ.rigid_transform_mm == RigidFrame3::IDENTITY
+            && let Some(step_shell) = table.shell.get(&single_occ.step_shell_id)
+        {
             // Single-shell zero-copy fast path: move extracted arenas directly into CadDocument.
             let t_shells = Instant::now();
             let shell = extract_single_shell(
                 0,
-                step_shell_id,
+                single_occ.step_shell_id,
                 step_shell,
                 &table,
                 unit_scale,
@@ -177,11 +189,13 @@ impl CadKernel for MonstertruckKernel {
             let doc_aabb = Aabb3::EMPTY.union(&shell.body_aabb);
             let body = SolidBody {
                 id: BodyId(shell.body_idx as u32),
-                name: format!(
-                    "Solid Body {} (#{})",
-                    shell.body_idx + 1,
-                    shell.step_shell_id
+                name: format_solid_body_name(
+                    single_occ.display_name.as_deref(),
+                    shell.body_idx,
+                    shell.step_shell_id,
                 ),
+                step_entity_id: Some(single_occ.step_entity_id),
+                occurrence_key: Some(single_occ.occurrence_key.clone()),
                 faces: body_face_ids,
                 edges: body_edge_ids,
                 aabb_mm: shell.body_aabb,
@@ -204,23 +218,40 @@ impl CadKernel for MonstertruckKernel {
                 shell.dropped_tessellation_faces,
             )
         } else {
-            let shell_face_counts: Vec<usize> = sorted_shells
+            // Collect unique shell IDs to tessellate each shared CLOSED_SHELL exactly ONCE.
+            let mut unique_shell_ids: Vec<u64> = Vec::new();
+            let mut use_counts: HashMap<u64, usize> = HashMap::new();
+            for occ in &occurrences {
+                if table.shell.contains_key(&occ.step_shell_id) {
+                    let c = use_counts.entry(occ.step_shell_id).or_insert(0);
+                    if *c == 0 {
+                        unique_shell_ids.push(occ.step_shell_id);
+                    }
+                    *c += 1;
+                }
+            }
+
+            let unique_shells: Vec<(u64, &ShellHolder)> = unique_shell_ids
+                .iter()
+                .filter_map(|&sid| table.shell.get(&sid).map(|sh| (sid, sh)))
+                .collect();
+            let shell_face_counts: Vec<usize> = unique_shells
                 .iter()
                 .map(|(_, step_shell)| step_shell.cfs_faces.len())
                 .collect();
             let batches =
                 partition_shell_batches(&shell_face_counts, MAX_BATCH_SHELLS, MAX_BATCH_FACES);
-            let mut acc = ShellMergeAccumulator::with_shell_capacity(step_shell_count);
+
+            let mut extracted_by_shell: HashMap<u64, ExtractedShell> =
+                HashMap::with_capacity(unique_shells.len());
             for range in batches {
-                let base_body_idx = range.start;
-                let chunk = &sorted_shells[range];
+                let chunk = &unique_shells[range];
                 let t_chunk = Instant::now();
                 let batch_extracted = chunk
                     .par_iter()
-                    .enumerate()
-                    .map(|(local_idx, &(&step_shell_id, step_shell))| {
+                    .map(|&(step_shell_id, step_shell)| {
                         extract_single_shell(
-                            base_body_idx + local_idx,
+                            0,
                             step_shell_id,
                             step_shell,
                             &table,
@@ -232,12 +263,31 @@ impl CadKernel for MonstertruckKernel {
                     .collect::<Result<Vec<ExtractedShell>, CadError>>()?;
                 shells_ms += t_chunk.elapsed().as_secs_f64() * 1000.0;
 
-                let t_chunk_merge = Instant::now();
-                for extracted in batch_extracted {
-                    acc.append_shell(extracted);
+                for ex in batch_extracted {
+                    extracted_by_shell.insert(ex.step_shell_id, ex);
                 }
-                merge_ms += t_chunk_merge.elapsed().as_secs_f64() * 1000.0;
             }
+
+            let t_merge = Instant::now();
+            let mut acc = ShellMergeAccumulator::with_shell_capacity(occurrences.len());
+            for (body_idx, occ) in occurrences.into_iter().enumerate() {
+                let remaining = use_counts.get_mut(&occ.step_shell_id).map(|c| {
+                    *c = c.saturating_sub(1);
+                    *c
+                });
+                let shell_opt = if remaining == Some(0) {
+                    extracted_by_shell.remove(&occ.step_shell_id)
+                } else {
+                    extracted_by_shell.get(&occ.step_shell_id).cloned()
+                };
+                let Some(mut shell) = shell_opt else {
+                    continue;
+                };
+                materialize_shell_occurrence(&mut shell, body_idx, &occ);
+                acc.append_shell(shell);
+            }
+            merge_ms = t_merge.elapsed().as_secs_f64() * 1000.0;
+
             (
                 acc.bodies,
                 acc.faces,
@@ -251,7 +301,6 @@ impl CadKernel for MonstertruckKernel {
         };
 
         // Free the parsed STEP table immediately before returning (and before CadPicker / TopologyGraph build).
-        drop(sorted_shells);
         drop(table);
 
         if render_mesh.indices.is_empty() {
@@ -300,6 +349,7 @@ impl CadKernel for MonstertruckKernel {
             aabb_mm: doc_aabb,
             render_mesh,
             load_diagnostics: Some(load_diagnostics),
+            composed_provenance: None,
         })
     }
 }
@@ -594,6 +644,9 @@ fn extract_single_shell(
     Ok(ExtractedShell {
         body_idx,
         step_shell_id,
+        step_entity_id: step_shell_id,
+        display_name: None,
+        occurrence_key: None,
         edges,
         faces,
         loops,
@@ -605,6 +658,109 @@ fn extract_single_shell(
         topology_loss_count,
         dropped_tessellation_faces,
     })
+}
+
+/// Assigns occurrence metadata (`body_idx`, `step_entity_id`, `display_name`, `occurrence_key`)
+/// and applies `occ.rigid_transform_mm` in exact `f64` millimeters when non-identity.
+fn materialize_shell_occurrence(
+    shell: &mut ExtractedShell,
+    body_idx: usize,
+    occ: &ShellOccurrence,
+) {
+    let body_id = BodyId(body_idx as u32);
+    shell.body_idx = body_idx;
+    shell.step_entity_id = occ.step_entity_id;
+    shell.display_name = occ.display_name.clone();
+    shell.occurrence_key = Some(occ.occurrence_key.clone());
+
+    for f in &mut shell.faces {
+        f.body_id = body_id;
+    }
+    for e in &mut shell.edges {
+        e.body_id = body_id;
+    }
+
+    let xf = occ.rigid_transform_mm;
+    if xf == RigidFrame3::IDENTITY {
+        return;
+    }
+
+    for v in &mut shell.render_vertices {
+        let p = xf.local_to_world_point(DVec3::new(
+            f64::from(v.position_mm[0]),
+            f64::from(v.position_mm[1]),
+            f64::from(v.position_mm[2]),
+        ));
+        let n = xf
+            .local_to_world_dir(DVec3::new(
+                f64::from(v.normal[0]),
+                f64::from(v.normal[1]),
+                f64::from(v.normal[2]),
+            ))
+            .normalize_or_zero();
+        v.position_mm = [p.x as f32, p.y as f32, p.z as f32];
+        v.normal = [n.x as f32, n.y as f32, n.z as f32];
+    }
+
+    let mut face_aabbs: HashMap<FaceId, Aabb3> = HashMap::new();
+    for t in &mut shell.pick_triangles {
+        t.v0_mm = xf.local_to_world_point(t.v0_mm);
+        t.v1_mm = xf.local_to_world_point(t.v1_mm);
+        t.v2_mm = xf.local_to_world_point(t.v2_mm);
+        let entry = face_aabbs.entry(t.face_id).or_insert(Aabb3::EMPTY);
+        entry.extend_point(t.v0_mm);
+        entry.extend_point(t.v1_mm);
+        entry.extend_point(t.v2_mm);
+    }
+
+    let mut edge_aabbs: HashMap<EdgeId, Aabb3> = HashMap::new();
+    for ep in &mut shell.edge_polylines {
+        let entry = edge_aabbs.entry(ep.edge_id).or_insert(Aabb3::EMPTY);
+        for p in &mut ep.points_mm {
+            *p = xf.local_to_world_point(*p);
+            entry.extend_point(*p);
+        }
+    }
+
+    for e in &mut shell.edges {
+        e.curve = transform_curve_rigid(e.curve, &xf);
+        e.aabb_mm = edge_aabbs
+            .get(&e.id)
+            .copied()
+            .filter(|b| b.is_valid())
+            .unwrap_or_else(|| transform_aabb_rigid(e.aabb_mm, &xf));
+        e.signature = transform_signature_rigid(&e.signature, &xf, e.aabb_mm);
+    }
+
+    for lp in &mut shell.loops {
+        let mut lp_aabb = Aabb3::EMPTY;
+        for u in &lp.edges {
+            if let Some(e) = shell.edges.get(u.edge_id.0 as usize) {
+                lp_aabb = lp_aabb.union(&e.aabb_mm);
+            }
+        }
+        if !lp_aabb.is_valid() {
+            lp_aabb = transform_aabb_rigid(lp.signature.aabb_mm, &xf);
+        }
+        lp.signature = transform_signature_rigid(&lp.signature, &xf, lp_aabb);
+    }
+
+    let mut body_aabb = Aabb3::EMPTY;
+    for f in &mut shell.faces {
+        f.surface = transform_surface_rigid(f.surface, &xf);
+        f.aabb_mm = face_aabbs
+            .get(&f.id)
+            .copied()
+            .filter(|b| b.is_valid())
+            .unwrap_or_else(|| transform_aabb_rigid(f.aabb_mm, &xf));
+        f.signature = transform_signature_rigid(&f.signature, &xf, f.aabb_mm);
+        body_aabb = body_aabb.union(&f.aabb_mm);
+    }
+    shell.body_aabb = if body_aabb.is_valid() {
+        body_aabb
+    } else {
+        transform_aabb_rigid(shell.body_aabb, &xf)
+    };
 }
 
 /// Incremental deterministic accumulator that appends locally-indexed [`ExtractedShell`]s
@@ -713,15 +869,29 @@ impl ShellMergeAccumulator {
         self.dropped_tessellation_faces += shell.dropped_tessellation_faces;
         self.bodies.push(SolidBody {
             id: BodyId(shell.body_idx as u32),
-            name: format!(
-                "Solid Body {} (#{})",
-                shell.body_idx + 1,
-                shell.step_shell_id
+            name: format_solid_body_name(
+                shell.display_name.as_deref(),
+                shell.body_idx,
+                shell.step_shell_id,
             ),
+            step_entity_id: Some(shell.step_entity_id),
+            occurrence_key: shell.occurrence_key,
             faces: body_face_ids,
             edges: body_edge_ids,
             aabb_mm: shell.body_aabb,
         });
+    }
+}
+
+fn format_solid_body_name(
+    display_name: Option<&str>,
+    body_idx: usize,
+    step_shell_id: u64,
+) -> String {
+    match display_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(label) if label.contains('#') => label.to_string(),
+        Some(label) => format!("{label} (#{step_shell_id})"),
+        None => format!("Solid Body {} (#{})", body_idx + 1, step_shell_id),
     }
 }
 

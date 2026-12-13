@@ -1,12 +1,52 @@
+use std::sync::Arc;
+
 use chip_bvh::TriMesh3D;
 use chip_math::{Aabb3, DVec3, RigidFrame3};
 use serde::{Deserialize, Serialize};
 
-use crate::mesh::{TriangleMeshBody, build_render_mesh_for_triangle_mesh};
+use crate::{
+    compose::ComposedCadProvenance,
+    mesh::{TriangleMeshBody, build_render_mesh_for_triangle_mesh},
+};
 
 /// Sentinel [`FaceId`] attached to [`RenderVertex::face_id`] for imported triangle meshes
-/// (distinct from `u32::MAX` "no hovered face" and valid B-Rep face indices).
+/// (slot `0`, distinct from `u32::MAX` "no hovered face" and valid B-Rep face indices).
 pub const MESH_FACE_SENTINEL: FaceId = FaceId(u32::MAX - 1);
+
+/// Maximum number of distinct per-mesh pick sentinel slots reserved below `u32::MAX`.
+pub const MESH_FACE_SENTINEL_MAX_SLOTS: u32 = 65_536;
+
+/// Allocates a deterministic high-range pick sentinel [`FaceId`] for triangle mesh slot `slot`.
+///
+/// Slot `0` returns [`MESH_FACE_SENTINEL`] (`u32::MAX - 1`) for 100% single-mesh backward
+/// compatibility; subsequent slots descend (`u32::MAX - 2`, `u32::MAX - 3`, ...) so multiple
+/// composed triangle meshes never collide on a single pick ID.
+#[inline]
+pub const fn mesh_face_sentinel_for_slot(slot: u32) -> FaceId {
+    let clamped = if slot < MESH_FACE_SENTINEL_MAX_SLOTS {
+        slot
+    } else {
+        MESH_FACE_SENTINEL_MAX_SLOTS - 1
+    };
+    FaceId(MESH_FACE_SENTINEL.0 - clamped)
+}
+
+/// Returns `true` when `id` lies inside the reserved triangle-mesh pick sentinel range.
+#[inline]
+pub const fn is_mesh_face_sentinel(id: FaceId) -> bool {
+    id.0 <= MESH_FACE_SENTINEL.0 && id.0 > MESH_FACE_SENTINEL.0 - MESH_FACE_SENTINEL_MAX_SLOTS
+}
+
+/// Recovers the 0-based triangle mesh slot index from a mesh pick sentinel [`FaceId`], or `None`
+/// for regular B-Rep faces and `u32::MAX`.
+#[inline]
+pub const fn mesh_slot_from_sentinel(id: FaceId) -> Option<u32> {
+    if is_mesh_face_sentinel(id) {
+        Some(MESH_FACE_SENTINEL.0 - id.0)
+    } else {
+        None
+    }
+}
 
 /// Identifier of a solid or shell body within a [`CadDocument`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -165,12 +205,26 @@ pub struct GeometricSignature {
     pub aabb_mm: Aabb3,
 }
 
-/// Persistent CAD entity reference combining last-known topology index and [`GeometricSignature`].
+/// Persistent CAD entity reference combining optional owning `model_id`, last-known topology
+/// index, and [`GeometricSignature`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SelectionBinding {
+    /// Owning `ModelEntry.id` in multi-model projects (`None` resolves against the primary part
+    /// model for 100% backward compatibility with `schema_version = 1 / 2 / 3` projects).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
     pub body_id: BodyId,
     pub last_index: u32,
     pub signature: GeometricSignature,
+}
+
+impl SelectionBinding {
+    /// Attaches an explicit `model_id` to this binding (chainable builder helper).
+    #[must_use]
+    pub fn with_model_id(mut self, model_id: impl Into<String>) -> Self {
+        self.model_id = Some(model_id.into());
+        self
+    }
 }
 
 /// Directed use of an [`EdgeId`] inside a [`BRepLoop`].
@@ -221,6 +275,13 @@ pub struct BRepEdge {
 pub struct SolidBody {
     pub id: BodyId,
     pub name: String,
+    /// Optional ISO 10303-21 STEP entity ID (`MANIFOLD_SOLID_BREP` or `CLOSED_SHELL` `#id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_entity_id: Option<u64>,
+    /// Optional deterministic STEP assembly occurrence key (`NAUO` path + shell ID) distinguishing
+    /// multiple instances of a shared `CLOSED_SHELL`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_key: Option<String>,
     pub faces: Vec<FaceId>,
     pub edges: Vec<EdgeId>,
     pub aabb_mm: Aabb3,
@@ -283,6 +344,10 @@ pub struct CadDocument {
     pub aabb_mm: Aabb3,
     pub render_mesh: RenderMesh,
     pub load_diagnostics: Option<StepLoadDiagnostics>,
+    /// Optional provenance map attached by [`CadDocument::compose`] enabling part-local
+    /// [`SelectionBinding`] resolution and multi-part diagnostic attribution without changing
+    /// downstream CAM/Sim signatures.
+    pub composed_provenance: Option<Arc<ComposedCadProvenance>>,
 }
 
 impl From<crate::mesh::MeshUnitKind> for StepUnitKind {
@@ -318,6 +383,7 @@ impl CadDocument {
                 edge_polylines: Vec::new(),
             },
             load_diagnostics: None,
+            composed_provenance: None,
         }
     }
 
@@ -338,6 +404,7 @@ impl CadDocument {
             aabb_mm,
             render_mesh,
             load_diagnostics: None,
+            composed_provenance: None,
         }
     }
 
@@ -366,20 +433,44 @@ impl CadDocument {
     pub fn bind_face(&self, id: FaceId) -> Option<SelectionBinding> {
         let f = self.face(id)?;
         Some(SelectionBinding {
+            model_id: None,
             body_id: f.body_id,
             last_index: id.0,
             signature: f.signature.clone(),
         })
     }
 
+    /// Creates a persistent [`SelectionBinding`] for a [`FaceId`] tagged with `model_id`.
+    pub fn bind_face_for_model(
+        &self,
+        model_id: Option<&str>,
+        id: FaceId,
+    ) -> Option<SelectionBinding> {
+        let mut b = self.bind_face(id)?;
+        b.model_id = model_id.map(str::to_string);
+        Some(b)
+    }
+
     /// Creates a persistent [`SelectionBinding`] for an [`EdgeId`].
     pub fn bind_edge(&self, id: EdgeId) -> Option<SelectionBinding> {
         let e = self.edge(id)?;
         Some(SelectionBinding {
+            model_id: None,
             body_id: e.body_id,
             last_index: id.0,
             signature: e.signature.clone(),
         })
+    }
+
+    /// Creates a persistent [`SelectionBinding`] for an [`EdgeId`] tagged with `model_id`.
+    pub fn bind_edge_for_model(
+        &self,
+        model_id: Option<&str>,
+        id: EdgeId,
+    ) -> Option<SelectionBinding> {
+        let mut b = self.bind_edge(id)?;
+        b.model_id = model_id.map(str::to_string);
+        Some(b)
     }
 
     /// Creates a persistent [`SelectionBinding`] for a [`LoopId`].
@@ -387,10 +478,114 @@ impl CadDocument {
         let lp = self.brep_loop(id)?;
         let face = self.face(lp.face_id)?;
         Some(SelectionBinding {
+            model_id: None,
             body_id: face.body_id,
             last_index: id.0,
             signature: lp.signature.clone(),
         })
+    }
+
+    /// Creates a persistent [`SelectionBinding`] for a [`LoopId`] tagged with `model_id`.
+    pub fn bind_loop_for_model(
+        &self,
+        model_id: Option<&str>,
+        id: LoopId,
+    ) -> Option<SelectionBinding> {
+        let mut b = self.bind_loop(id)?;
+        b.model_id = model_id.map(str::to_string);
+        Some(b)
+    }
+
+    /// Resolves a part-local [`SelectionBinding`] to its live [`FaceId`] inside `self`, consulting
+    /// [`Self::composed_provenance`] when present (multi-model / per-part Setup documents) and
+    /// falling back to direct O(1) index lookup for single-model documents.
+    pub fn resolve_face_binding(&self, binding: &SelectionBinding) -> Option<FaceId> {
+        if let Some(prov) = &self.composed_provenance {
+            let mapped = prov.resolve_composed_face(
+                binding.model_id.as_deref(),
+                binding.body_id,
+                FaceId(binding.last_index),
+            )?;
+            return self.face(mapped).map(|_| mapped);
+        }
+        let fid = FaceId(binding.last_index);
+        self.face(fid).map(|_| fid)
+    }
+
+    /// Resolves a part-local [`SelectionBinding`] to its live [`LoopId`] inside `self`.
+    pub fn resolve_loop_binding(&self, binding: &SelectionBinding) -> Option<LoopId> {
+        if let Some(prov) = &self.composed_provenance {
+            let mapped = prov.resolve_composed_loop(
+                binding.model_id.as_deref(),
+                binding.body_id,
+                LoopId(binding.last_index),
+            )?;
+            return self.brep_loop(mapped).map(|_| mapped);
+        }
+        let lid = LoopId(binding.last_index);
+        self.brep_loop(lid).map(|_| lid)
+    }
+
+    /// Resolves a part-local [`SelectionBinding`] to its live [`EdgeId`] inside `self`.
+    pub fn resolve_edge_binding(&self, binding: &SelectionBinding) -> Option<EdgeId> {
+        if let Some(prov) = &self.composed_provenance {
+            let mapped = prov.resolve_composed_edge(
+                binding.model_id.as_deref(),
+                binding.body_id,
+                EdgeId(binding.last_index),
+            )?;
+            return self.edge(mapped).map(|_| mapped);
+        }
+        let eid = EdgeId(binding.last_index);
+        self.edge(eid).map(|_| eid)
+    }
+
+    /// Resolves an open edge chain's `resolved_edges` from part-local IDs (scoped by `start_edge`)
+    /// into live [`OrientedEdgeUse`]s in `self`.
+    pub fn resolve_open_chain_edges(
+        &self,
+        start_edge: &SelectionBinding,
+        resolved_edges: &[OrientedEdgeUse],
+    ) -> Option<Vec<OrientedEdgeUse>> {
+        if let Some(prov) = &self.composed_provenance {
+            let mut out = Vec::with_capacity(resolved_edges.len());
+            for u in resolved_edges {
+                let mapped = prov.resolve_composed_edge(
+                    start_edge.model_id.as_deref(),
+                    start_edge.body_id,
+                    u.edge_id,
+                )?;
+                self.edge(mapped)?;
+                out.push(OrientedEdgeUse {
+                    edge_id: mapped,
+                    forward: u.forward,
+                });
+            }
+            return Some(out);
+        }
+        Some(resolved_edges.to_vec())
+    }
+
+    /// Returns the human-readable display name for `body_id` (consulting composed provenance first,
+    /// then `SolidBody.name` and `TriangleMeshBody.name`).
+    pub fn body_display_name(&self, body_id: BodyId) -> Option<&str> {
+        if let Some(prov) = &self.composed_provenance
+            && let Some(name) = prov.part_display_name_for_body(body_id)
+            && !name.is_empty()
+        {
+            return Some(name);
+        }
+        if let Some(b) = self.bodies.iter().find(|b| b.id == body_id)
+            && !b.name.is_empty()
+        {
+            return Some(b.name.as_str());
+        }
+        if let Some(m) = self.meshes.iter().find(|m| m.id == body_id)
+            && !m.name.is_empty()
+        {
+            return Some(m.name.as_str());
+        }
+        None
     }
 
     /// Expands an [`EdgeId`] to all edges belonging to its primary boundary loop.
@@ -418,11 +613,12 @@ impl CadDocument {
         let mut vertices: Vec<DVec3> = Vec::new();
         let mut indexed_faces: Vec<([u32; 3], u32)> = Vec::new();
 
-        // 1. Imported triangle meshes (`STL` / `OBJ` / `3MF`)
-        for mesh in &self.meshes {
+        // 1. Imported triangle meshes (`STL` / `OBJ` / `3MF`) with distinct per-mesh pick sentinels
+        for (mesh_slot, mesh) in self.meshes.iter().enumerate() {
             if !include_body(mesh.id) {
                 continue;
             }
+            let sentinel_id = mesh_face_sentinel_for_slot(mesh_slot as u32).0;
             let Ok(base) = u32::try_from(vertices.len()) else {
                 break;
             };
@@ -438,7 +634,7 @@ impl CadDocument {
                         base + tri.indices[1],
                         base + tri.indices[2],
                     ],
-                    MESH_FACE_SENTINEL.0,
+                    sentinel_id,
                 ));
             }
         }

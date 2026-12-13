@@ -6,6 +6,7 @@
 //! open-chain pathfinding, assistive hole/coplanar queries, per-entity tessellations, and
 //! spatial ray-picking.
 
+pub(crate) mod compose;
 pub(crate) mod kernel;
 pub(crate) mod loader;
 pub(crate) mod measurement;
@@ -14,10 +15,12 @@ pub(crate) mod model;
 pub(crate) mod monstertruck_kernel;
 pub(crate) mod picking;
 pub(crate) mod rematch;
+mod step_assembly;
 mod step_periodic;
 pub mod topology;
 pub(crate) mod transform;
 
+pub use compose::{ComposedCadDocument, ComposedCadProvenance, ComposedPartInput, PartKey};
 pub use kernel::{CadError, CadKernel};
 pub use loader::{
     is_mesh_path, load_model_bytes_cad_doc, load_model_entry_cad_doc,
@@ -35,8 +38,9 @@ pub use mesh::{
 };
 pub use model::{
     BRepEdge, BRepFace, BodyId, CadDocument, CurveKind, EdgeId, EntitySignatureKind, FaceId,
-    GeometricSignature, LoopId, MESH_FACE_SENTINEL, OrientedEdgeUse, SelectionBinding, SolidBody,
-    StepLoadDiagnostics, StepUnitKind, SurfaceKind,
+    GeometricSignature, LoopId, MESH_FACE_SENTINEL, MESH_FACE_SENTINEL_MAX_SLOTS, OrientedEdgeUse,
+    SelectionBinding, SolidBody, StepLoadDiagnostics, StepUnitKind, SurfaceKind,
+    is_mesh_face_sentinel, mesh_face_sentinel_for_slot, mesh_slot_from_sentinel,
 };
 pub use monstertruck_kernel::MonstertruckKernel;
 pub use picking::{CadPicker, PickFilter, PickTarget};

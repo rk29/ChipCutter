@@ -21,8 +21,9 @@ pub use backplot::{
 };
 pub use bundle::{
     BundleError, ChipzExportSummary, ChipzPackOptions, MAX_CHIPZ_ENTRIES, TempExtractGuard,
-    create_private_temp_extract_dir, export_chipz_bundle, external_or_suspicious_assets_referenced,
-    is_chipz_path, load_primary_cad_for_project, load_project_or_chipz, pack_chipz_bundle_bytes,
+    compose_setup_cad_document, create_private_temp_extract_dir, export_chipz_bundle,
+    external_or_suspicious_assets_referenced, is_chipz_path, load_primary_cad_for_project,
+    load_project_or_chipz, load_project_part_cads, pack_chipz_bundle_bytes,
     pack_chipz_bundle_with_options, unpack_chipz_bundle, unpack_chipz_bytes,
 };
 pub use cache::{
@@ -39,6 +40,7 @@ pub use chip_fixtures::{
 pub use dispatcher::{
     BatchGenerationReport, GenerationProgressSnapshot, JobDispatcher, format_exec_duration,
     generate_project_blocking, generate_project_blocking_in_dir,
+    generate_project_blocking_with_parts,
 };
 pub use document::{
     MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ModelRole, ProjectDocument,
@@ -73,9 +75,10 @@ pub use mutations::{
 pub use pipeline::{
     AllSetupsSimRequest, BatchExportSummary, BatchSetupExportItem, ReadySetupOperation,
     SetupPostRequest, SetupSimRequest, build_post_fixture_datum, collect_ready_setup_operations,
+    compute_in_setup_carryover_stock_with_parts, compute_setup_carryover_stock_with_parts,
     export_all_setups_to_dir, kinematics_for_post_profile, post_process_project_setup,
     resolve_kinematics_for_key, resolve_setup_kinematics, simulate_all_setups,
-    simulate_project_setup,
+    simulate_all_setups_with_parts, simulate_project_setup, simulate_project_setup_with_parts,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
 pub use toml_io::ProjectIoError;

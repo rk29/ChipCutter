@@ -1,7 +1,7 @@
 // Direct `chip-bvh` GPU BVH Target Rasterizer & Closest-Point Distance Evaluator
 // Consumes `FlatBvhNode` (32B) and `GpuTriangle` (48B) directly with zero CPU conversion.
 // Provides 4 compute entry points (each <= 5 storage buffers):
-// - `rasterize_tridexel_plane`: axis-generic even-odd parity voxelization for Tri-Dexel target
+// - `rasterize_tridexel_plane`: axis-generic signed winding-number union voxelization for Tri-Dexel target
 // - `rasterize_cylindrical_target`: inward radial raycast for 4th-axis Cylindrical `r_target`
 // - `rasterize_heightfield_target`: top-down `-Z` raycast for 2.5D Heightfield `z_target`
 // - `closest_point_distance`: nearest-child-first BVH closest-point-on-triangle distance query
@@ -59,6 +59,7 @@ struct RayTriHit {
     hit: bool,
     t: f32,
     nz: f32,
+    dir_sign: i32,
 }
 
 struct ClosestTriResult {
@@ -150,7 +151,7 @@ fn ray_tri_intersect(
     tri: GpuTriangle,
     max_t: f32,
 ) -> RayTriHit {
-    let miss = RayTriHit(false, 0.0, 0.0);
+    let miss = RayTriHit(false, 0.0, 0.0, 0);
     let e1 = tri.v1 - tri.v0;
     let e2 = tri.v2 - tri.v0;
     let pvec = cross(dir, e2);
@@ -174,7 +175,9 @@ fn ray_tri_intersect(
         let n = cross(e1, e2);
         let n_len = length(n);
         let nz = select(0.0, n.z / n_len, n_len > 1e-10);
-        return RayTriHit(true, t, nz);
+        // `det = dot(e1, cross(dir, e2)) = -dot(dir, n)`, so `det > 0` means entering solid (`+1`).
+        let dir_sign = select(-1, 1, det > 0.0);
+        return RayTriHit(true, t, nz, dir_sign);
     }
     return miss;
 }
@@ -290,7 +293,7 @@ fn axis_dir(axis_id: u32) -> vec3<f32> {
     return vec3<f32>(0.0, 0.0, 1.0);
 }
 
-// === Entry Point 1: GPU Tri-Dexel Target Voxelization (`raycast_all_hits` even-odd parity) ===
+// === Entry Point 1: GPU Tri-Dexel Target Voxelization (signed winding-number boolean union) ===
 @compute @workgroup_size(16, 16, 1)
 fn rasterize_tridexel_plane(@builtin(global_invocation_id) gid: vec3<u32>) {
     let iu = gid.x;
@@ -335,6 +338,7 @@ fn rasterize_tridexel_plane(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ray_dir = axis_dir(axis_id);
 
     var hits: array<f32, 32>;
+    var signs: array<i32, 32>;
     var n_hits: u32 = 0u;
     var hit_cap_exceeded = false;
 
@@ -355,6 +359,7 @@ fn rasterize_tridexel_plane(@builtin(global_invocation_id) gid: vec3<u32>) {
                         let w_val = ray_start_w + h.t;
                         if (n_hits < MAX_HITS) {
                             hits[n_hits] = w_val;
+                            signs[n_hits] = h.dir_sign;
                             n_hits = n_hits + 1u;
                         } else {
                             hit_cap_exceeded = true;
@@ -386,37 +391,81 @@ fn rasterize_tridexel_plane(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // Insertion sort hits ascending
+    // Insertion sort (hits, signs) ascending by w
     for (var i: u32 = 1u; i < n_hits; i = i + 1u) {
-        let key = hits[i];
+        let key_w = hits[i];
+        let key_s = signs[i];
         var j: u32 = i;
-        while (j > 0u && hits[j - 1u] > key) {
+        while (j > 0u && hits[j - 1u] > key_w) {
             hits[j] = hits[j - 1u];
+            signs[j] = signs[j - 1u];
             j = j - 1u;
         }
-        hits[j] = key;
+        hits[j] = key_w;
+        signs[j] = key_s;
     }
 
-    // Deduplicate hits within 1e-4 mm
-    var clean_n: u32 = 0u;
+    // Signed nonzero winding-number union (handles overlapping/touching multi-body targets cleanly).
+    var total_winding: i32 = 0;
     for (var i: u32 = 0u; i < n_hits; i = i + 1u) {
-        let w = hits[i];
-        if (clean_n == 0u || abs(w - hits[clean_n - 1u]) > 1e-4) {
-            hits[clean_n] = w;
-            clean_n = clean_n + 1u;
-        }
+        total_winding = total_winding + signs[i];
     }
 
-    let pairs = clean_n / 2u;
     var span_count: u32 = 0u;
-    for (var p: u32 = 0u; p < pairs; p = p + 1u) {
-        let a = hits[2u * p] - origin_w;
-        let b = hits[2u * p + 1u] - origin_w;
-        if (b - a > 1e-5) {
-            if (span_count < INLINE_K) {
-                td_slots[slot_base + span_count] = FlatDexelSpan(a, b, UNCUT_OP_PACKED, 0u);
+    if (u.counts.z != 0u && total_winding == 0) {
+        var depth: i32 = 0;
+        var has_start = false;
+        var span_start: f32 = 0.0;
+        var i: u32 = 0u;
+        while (i < n_hits) {
+            let cluster_w = hits[i];
+            var delta = signs[i];
+            i = i + 1u;
+            while (i < n_hits && abs(hits[i] - cluster_w) <= 1e-4) {
+                delta = delta + signs[i];
+                i = i + 1u;
             }
-            span_count = span_count + 1u;
+            if (delta == 0) {
+                continue;
+            }
+            let was_inside = depth != 0;
+            depth = depth + delta;
+            let now_inside = depth != 0;
+            if (!was_inside && now_inside) {
+                span_start = cluster_w;
+                has_start = true;
+            } else if (was_inside && !now_inside && has_start) {
+                let a = span_start - origin_w;
+                let b = cluster_w - origin_w;
+                has_start = false;
+                if (b - a > 1e-5) {
+                    if (span_count < INLINE_K) {
+                        td_slots[slot_base + span_count] = FlatDexelSpan(a, b, UNCUT_OP_PACKED, 0u);
+                    }
+                    span_count = span_count + 1u;
+                }
+            }
+        }
+    } else {
+        // Fallback for non-manifold/inconsistent-winding open meshes: deduplicated even-odd parity.
+        var clean_n: u32 = 0u;
+        for (var i: u32 = 0u; i < n_hits; i = i + 1u) {
+            let w = hits[i];
+            if (clean_n == 0u || abs(w - hits[clean_n - 1u]) > 1e-4) {
+                hits[clean_n] = w;
+                clean_n = clean_n + 1u;
+            }
+        }
+        let pairs = clean_n / 2u;
+        for (var p: u32 = 0u; p < pairs; p = p + 1u) {
+            let a = hits[2u * p] - origin_w;
+            let b = hits[2u * p + 1u] - origin_w;
+            if (b - a > 1e-5) {
+                if (span_count < INLINE_K) {
+                    td_slots[slot_base + span_count] = FlatDexelSpan(a, b, UNCUT_OP_PACKED, 0u);
+                }
+                span_count = span_count + 1u;
+            }
         }
     }
 

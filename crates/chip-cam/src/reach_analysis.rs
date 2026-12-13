@@ -131,6 +131,20 @@ pub fn compute_reach_cache_key(
     cad_revision.hash(&mut h);
     setup.id.hash(&mut h);
     setup.target_bodies.hash(&mut h);
+    setup.part_placements.len().hash(&mut h);
+    for p in &setup.part_placements {
+        p.model_id.hash(&mut h);
+        p.body_index.hash(&mut h);
+        p.included.hash(&mut h);
+        for v in p
+            .transform
+            .rotate_deg
+            .iter()
+            .chain(p.transform.translate_mm.iter())
+        {
+            v.to_bits().hash(&mut h);
+        }
+    }
 
     for v in [
         resolved_setup.frame.origin_mm,
@@ -219,7 +233,8 @@ pub fn analyze_machinability_reach(
         ..ReachAnalysisResult::default()
     };
 
-    let include_body = |bid| setup.target_bodies.is_empty() || setup.target_bodies.contains(&bid);
+    let effective_bodies = setup.effective_target_bodies();
+    let include_body = |bid| effective_bodies.is_empty() || effective_bodies.contains(&bid);
 
     // Pre-index B-Rep face triangles & edge polylines once in O(T + E)
     let mut tris_by_face: Vec<Vec<([DVec3; 3], DVec3)>> = vec![Vec::new(); cad_doc.faces.len()];

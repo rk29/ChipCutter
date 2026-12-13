@@ -6,8 +6,8 @@ use std::{
 
 use chip_cad::{CadDocument, MeshUnitKind, ModelTransform, load_model_bytes_cad_doc};
 use chip_cam::{
-    BoxAnchor27, Setup, SetupModelTransform, SharedAvoidRegion, StockConfig, StockTransform,
-    StrategyParams, WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, Setup, SetupModelTransform, SetupPartPlacement, SharedAvoidRegion, StockConfig,
+    StockTransform, StrategyParams, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_fixtures::{
     builtin_sample_asset_filename, is_builtin_asset_uri, resolve_builtin_sample_asset_bytes,
@@ -318,18 +318,12 @@ impl ProjectDocument {
         true
     }
 
-    /// Updates `self.setups[setup_idx].model_transform` to `transform` and marks only that Setup's
-    /// operations (plus any transitive downstream `carryover_from_setup_id` Setup dependents)
-    /// `Dirty`, leaving unrelated Setups untouched.
-    pub fn apply_setup_model_transform(
-        &mut self,
-        setup_idx: usize,
-        transform: SetupModelTransform,
-    ) -> bool {
+    /// Marks all operations in `self.setups[setup_idx]` and any transitive downstream
+    /// `carryover_from_setup_id` Setup dependents `Dirty`, leaving unrelated Setups untouched.
+    fn mark_setup_and_carryover_dependents_dirty(&mut self, setup_idx: usize) {
         let Some(target) = self.setups.get_mut(setup_idx) else {
-            return false;
+            return;
         };
-        target.model_transform = transform;
         for op in &mut target.operations {
             op.mark_dirty();
         }
@@ -350,6 +344,46 @@ impl ProjectDocument {
                 }
             }
         }
+    }
+
+    /// Updates `self.setups[setup_idx].model_transform` to `transform` and marks only that Setup's
+    /// operations (plus any transitive downstream `carryover_from_setup_id` Setup dependents)
+    /// `Dirty`, leaving unrelated Setups untouched.
+    pub fn apply_setup_model_transform(
+        &mut self,
+        setup_idx: usize,
+        transform: SetupModelTransform,
+    ) -> bool {
+        let Some(target) = self.setups.get_mut(setup_idx) else {
+            return false;
+        };
+        target.model_transform = transform;
+        self.mark_setup_and_carryover_dependents_dirty(setup_idx);
+        true
+    }
+
+    /// Upserts `placement` into `self.setups[setup_idx].part_placements` (matching by
+    /// `(model_id, body_index)`) and marks only that Setup's operations (plus any transitive
+    /// downstream `carryover_from_setup_id` Setup dependents) `Dirty`, leaving unrelated Setups
+    /// untouched.
+    pub fn apply_setup_part_placement(
+        &mut self,
+        setup_idx: usize,
+        placement: SetupPartPlacement,
+    ) -> bool {
+        let Some(target) = self.setups.get_mut(setup_idx) else {
+            return false;
+        };
+        if let Some(existing) = target
+            .part_placements
+            .iter_mut()
+            .find(|p| p.matches_key(&placement.model_id, placement.body_index))
+        {
+            *existing = placement;
+        } else {
+            target.part_placements.push(placement);
+        }
+        self.mark_setup_and_carryover_dependents_dirty(setup_idx);
         true
     }
 
@@ -365,26 +399,7 @@ impl ProjectDocument {
             return false;
         };
         target.stock_transform = transform;
-        for op in &mut target.operations {
-            op.mark_dirty();
-        }
-        let mut dirty_ids: Vec<String> = vec![target.id.clone()];
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for setup in &mut self.setups {
-                if let Some(ref src_id) = setup.carryover_from_setup_id
-                    && dirty_ids.iter().any(|id| id == src_id)
-                    && !dirty_ids.iter().any(|id| id == &setup.id)
-                {
-                    for op in &mut setup.operations {
-                        op.mark_dirty();
-                    }
-                    dirty_ids.push(setup.id.clone());
-                    changed = true;
-                }
-            }
-        }
+        self.mark_setup_and_carryover_dependents_dirty(setup_idx);
         true
     }
 

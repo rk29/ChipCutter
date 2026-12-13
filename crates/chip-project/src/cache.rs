@@ -573,7 +573,11 @@ fn fingerprint_project_inputs(project: &ProjectDocument, cad_revision: u64) -> (
     project.models.len().hash(&mut h);
     for m in &project.models {
         m.id.hash(&mut h);
+        m.path.hash(&mut h);
         m.sha256.hash(&mut h);
+        m.role.hash(&mut h);
+        hash_serde(&m.unit_override, &mut h);
+        hash_serde(&m.transform, &mut h);
     }
     project.machine_id.hash(&mut h);
     hash_serde(&project.workpiece_material, &mut h);
@@ -589,6 +593,7 @@ fn fingerprint_project_inputs(project: &ProjectDocument, cad_revision: u64) -> (
             b.0.hash(&mut h);
         }
         hash_serde(&setup.model_transform, &mut h);
+        hash_serde(&setup.part_placements, &mut h);
         hash_serde(&setup.wcs, &mut h);
         hash_serde(&setup.stock, &mut h);
         hash_serde(&setup.stock_transform, &mut h);
@@ -695,6 +700,30 @@ impl HashMemo {
                     buf.extend_from_slice(&canon.to_bits().to_le_bytes());
                 }
             }
+            if !setup.part_placements.is_empty() {
+                buf.extend_from_slice(b"|part_placements_v1:");
+                for p in &setup.part_placements {
+                    buf.extend_from_slice(&(p.model_id.len() as u32).to_le_bytes());
+                    buf.extend_from_slice(p.model_id.as_bytes());
+                    match p.body_index {
+                        Some(bi) => {
+                            buf.push(1);
+                            buf.extend_from_slice(&bi.to_le_bytes());
+                        }
+                        None => buf.push(0),
+                    }
+                    buf.push(u8::from(p.included));
+                    for v in p
+                        .transform
+                        .rotate_deg
+                        .iter()
+                        .chain(p.transform.translate_mm.iter())
+                    {
+                        let canon = if v.abs() <= 1e-12 { 0.0_f64 } else { *v };
+                        buf.extend_from_slice(&canon.to_bits().to_le_bytes());
+                    }
+                }
+            }
             if let Ok(s) = toml::to_string(&setup.wcs) {
                 buf.extend_from_slice(s.as_bytes());
             }
@@ -778,10 +807,36 @@ impl HashMemo {
             chip_math::DisplayUnit::Inch => 1_u8,
         }]);
 
+        let has_non_default_model_meta = project.models.len() > 1
+            || project.models.iter().any(|m| {
+                !m.role.is_part() || m.unit_override.is_some() || !m.transform.is_identity()
+            });
         for m in &project.models {
             hasher.update(m.id.as_bytes());
             hasher.update(b":");
             hasher.update(m.sha256.as_bytes());
+            if has_non_default_model_meta {
+                hasher.update(b"|meta:");
+                hasher.update(m.path.as_bytes());
+                hasher.update([u8::from(m.role.is_fixture())]);
+                if let Some(u) = m.unit_override
+                    && let Ok(s) = toml::to_string(&u)
+                {
+                    hasher.update(s.as_bytes());
+                }
+                if !m.transform.is_identity() {
+                    for v in m
+                        .transform
+                        .translate_mm
+                        .iter()
+                        .chain(m.transform.rotate_deg.iter())
+                        .chain(m.transform.scale.iter())
+                    {
+                        let canon = if v.abs() <= 1e-12 { 0.0_f64 } else { *v };
+                        hasher.update(canon.to_bits().to_le_bytes());
+                    }
+                }
+            }
             hasher.update(b";");
         }
 

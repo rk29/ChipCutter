@@ -1042,6 +1042,7 @@ mod tests {
             message: "synthetic clamp collision".to_string(),
             fixture_id: Some("f1".to_string()),
             fixture_name: Some("Clamp".to_string()),
+            part_name: None,
             source_line: None,
             source_gcode: None,
         });

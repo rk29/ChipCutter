@@ -29,15 +29,20 @@ const MAX_ACCEPT_COST: f64 = 0.85;
 const AMBIGUITY_MARGIN: f64 = 0.045;
 
 /// Re-matches a face [`SelectionBinding`] (`PlanarFace`, `InternalCylinderFace`, `ConicalFace`, etc.)
-/// against `doc`.
+/// against `doc`, preserving `binding.model_id` and scoping to `binding.body_id` when `doc`
+/// contains multiple solid bodies including `binding.body_id`.
 pub fn rematch_face(doc: &CadDocument, binding: &SelectionBinding) -> RematchOutcome<FaceId> {
     let old_sig = &binding.signature;
+    let scope_body = (doc.bodies.len() > 1 && doc.bodies.iter().any(|b| b.id == binding.body_id))
+        .then_some(binding.body_id);
 
-    // 1. Exact fast-path if topology index & signature did not change at all
+    // 1. Exact fast-path if topology index, body scope & signature did not change at all
     if let Some(same_idx_face) = doc.face(FaceId(binding.last_index))
+        && scope_body.is_none_or(|bid| same_idx_face.body_id == bid)
         && signatures_nearly_identical(&same_idx_face.signature, old_sig)
-        && let Some(updated) = doc.bind_face(same_idx_face.id)
+        && let Some(mut updated) = doc.bind_face(same_idx_face.id)
     {
+        updated.model_id = binding.model_id.clone();
         return RematchOutcome::Matched {
             id: same_idx_face.id,
             updated_binding: updated,
@@ -62,6 +67,11 @@ pub fn rematch_face(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
     let mut candidates: Vec<FaceCandidate> = Vec::new();
 
     for face in &doc.faces {
+        if let Some(bid) = scope_body
+            && face.body_id != bid
+        {
+            continue;
+        }
         if face.signature.kind != old_sig.kind {
             continue;
         }
@@ -184,11 +194,12 @@ pub fn rematch_face(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
         };
     }
 
-    let Some(updated_binding) = doc.bind_face(best.face_id) else {
+    let Some(mut updated_binding) = doc.bind_face(best.face_id) else {
         return RematchOutcome::Missing {
             message: format!("Failed to bind matched Face #{}.", best.face_id.0),
         };
     };
+    updated_binding.model_id = binding.model_id.clone();
 
     RematchOutcome::Matched {
         id: best.face_id,
@@ -198,13 +209,19 @@ pub fn rematch_face(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
     }
 }
 
-/// Re-matches a closed boundary loop [`SelectionBinding`] against `doc`.
+/// Re-matches a closed boundary loop [`SelectionBinding`] against `doc`, preserving
+/// `binding.model_id` and scoping to `binding.body_id` when `doc` contains multiple solid bodies.
 pub fn rematch_loop(doc: &CadDocument, binding: &SelectionBinding) -> RematchOutcome<LoopId> {
     let old_sig = &binding.signature;
+    let scope_body = (doc.bodies.len() > 1 && doc.bodies.iter().any(|b| b.id == binding.body_id))
+        .then_some(binding.body_id);
+
     if let Some(same_lp) = doc.brep_loop(LoopId(binding.last_index))
+        && scope_body.is_none_or(|bid| doc.face(same_lp.face_id).is_some_and(|f| f.body_id == bid))
         && signatures_nearly_identical(&same_lp.signature, old_sig)
-        && let Some(updated) = doc.bind_loop(same_lp.id)
+        && let Some(mut updated) = doc.bind_loop(same_lp.id)
     {
+        updated.model_id = binding.model_id.clone();
         return RematchOutcome::Matched {
             id: same_lp.id,
             updated_binding: updated,
@@ -220,6 +237,11 @@ pub fn rematch_loop(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
 
     let mut scored: Vec<(LoopId, f64)> = Vec::new();
     for lp in &doc.loops {
+        if let Some(bid) = scope_body
+            && doc.face(lp.face_id).is_none_or(|f| f.body_id != bid)
+        {
+            continue;
+        }
         let cand_n = lp.signature.normal_or_axis.normalize_or_zero();
         let cos_align = cand_n.dot(old_n);
         if cos_align < 0.995 {
@@ -263,11 +285,12 @@ pub fn rematch_loop(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
         };
     }
 
-    let Some(updated_binding) = doc.bind_loop(best_id) else {
+    let Some(mut updated_binding) = doc.bind_loop(best_id) else {
         return RematchOutcome::Missing {
             message: format!("Failed to bind matched Loop #{}.", best_id.0),
         };
     };
+    updated_binding.model_id = binding.model_id.clone();
 
     RematchOutcome::Matched {
         id: best_id,
@@ -277,13 +300,19 @@ pub fn rematch_loop(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
     }
 }
 
-/// Re-matches a topological edge [`SelectionBinding`] against `doc`.
+/// Re-matches a topological edge [`SelectionBinding`] against `doc`, preserving `binding.model_id`
+/// and scoping to `binding.body_id` when `doc` contains multiple solid bodies.
 pub fn rematch_edge(doc: &CadDocument, binding: &SelectionBinding) -> RematchOutcome<EdgeId> {
     let old_sig = &binding.signature;
+    let scope_body = (doc.bodies.len() > 1 && doc.bodies.iter().any(|b| b.id == binding.body_id))
+        .then_some(binding.body_id);
+
     if let Some(same_edge) = doc.edge(EdgeId(binding.last_index))
+        && scope_body.is_none_or(|bid| same_edge.body_id == bid)
         && signatures_nearly_identical(&same_edge.signature, old_sig)
-        && let Some(updated) = doc.bind_edge(same_edge.id)
+        && let Some(mut updated) = doc.bind_edge(same_edge.id)
     {
+        updated.model_id = binding.model_id.clone();
         return RematchOutcome::Matched {
             id: same_edge.id,
             updated_binding: updated,
@@ -299,6 +328,11 @@ pub fn rematch_edge(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
 
     let mut scored: Vec<(EdgeId, f64)> = Vec::new();
     for edge in &doc.edges {
+        if let Some(bid) = scope_body
+            && edge.body_id != bid
+        {
+            continue;
+        }
         if edge.signature.kind != old_sig.kind {
             continue;
         }
@@ -344,11 +378,12 @@ pub fn rematch_edge(doc: &CadDocument, binding: &SelectionBinding) -> RematchOut
         };
     }
 
-    let Some(updated_binding) = doc.bind_edge(best_id) else {
+    let Some(mut updated_binding) = doc.bind_edge(best_id) else {
         return RematchOutcome::Missing {
             message: format!("Failed to bind matched Edge #{}.", best_id.0),
         };
     };
+    updated_binding.model_id = binding.model_id.clone();
 
     RematchOutcome::Matched {
         id: best_id,

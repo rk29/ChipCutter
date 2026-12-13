@@ -1,13 +1,15 @@
 //! Thin CAD/CAM -> `chip-stock` geometric adapter isolating `chip-cad` and `chip-cam` types
 //! from the pure volumetric `chip-stock` kernels.
 
+use std::collections::BTreeMap;
+
 use chip_bvh::TriMesh3D;
-use chip_cad::{BodyId, CadDocument, SurfaceKind};
+use chip_cad::{BodyId, CadDocument, SurfaceKind, is_mesh_face_sentinel};
 use chip_cam::{
     ExtractedFeature25D, GeometrySelectionItem, ResolvedRotaryConfig, ResolvedSetup,
     ResolvedStockGeometry, RotaryAxisKind, StockAxis, extract_selection_features,
 };
-use chip_math::DVec3;
+use chip_math::{Aabb3, DVec3};
 use chip_stock::{
     AnalyticHorizFace, Axis3, RotaryStockSpec, StockShapeSpec, TargetTriangle, TriDexelStock,
 };
@@ -184,8 +186,12 @@ pub fn extract_heightfield_target_from_cad(
 
     let mut triangles: Vec<TargetTriangle> = Vec::new();
 
-    // 1. Sloped / conical / toroidal / freeform STEP B-Rep triangles (strictly filtered by body_id)
+    // 1. Sloped / conical / toroidal / freeform STEP B-Rep triangles (strictly filtered by body_id;
+    //    skip all per-mesh pick sentinel FaceIds since `doc.meshes` are iterated below)
     for tri in &doc.render_mesh.pick_triangles {
+        if is_mesh_face_sentinel(tri.face_id) {
+            continue;
+        }
         let fid_idx = tri.face_id.0 as usize;
         if fid_idx < handled_horiz_face_ids.len() && handled_horiz_face_ids[fid_idx] {
             continue;
@@ -263,8 +269,11 @@ pub fn extract_tridexel_target_from_cad(
     let mut tris_wcs_all: Vec<[DVec3; 3]> = Vec::new();
     let mut tris_wcs_z: Vec<[DVec3; 3]> = Vec::new();
 
-    // 2. STEP B-Rep `pick_triangles` (ignore `MESH_FACE_SENTINEL` so `doc.meshes` are filtered below)
+    // 2. STEP B-Rep `pick_triangles` (skip all per-mesh pick sentinel IDs so `doc.meshes` are filtered below)
     for tri in &doc.render_mesh.pick_triangles {
+        if is_mesh_face_sentinel(tri.face_id) {
+            continue;
+        }
         let Some(face) = doc.face(tri.face_id) else {
             continue;
         };
@@ -333,6 +342,220 @@ pub fn extract_target_trimesh_from_cad(
     }
     let mesh = doc.build_wcs_tri_mesh(target_bodies, &setup.frame);
     (!mesh.is_empty()).then_some(mesh)
+}
+
+struct TargetPartEntry {
+    part_name: String,
+    aabb_wcs: Aabb3,
+    triangles: Vec<[DVec3; 3]>,
+}
+
+/// Spatial target-part lookup attributing a WCS gouge location to the offending part or STEP body
+/// display name across `Heightmap`, `TriDexel`, and `Cylindrical` verifiers.
+///
+/// Built lazily only when a `TargetModelGouge` diagnostic actually triggers (zero overhead on
+/// clean gouge-free simulations).
+pub(crate) struct TargetPartLocator {
+    parts: Vec<TargetPartEntry>,
+}
+
+impl TargetPartLocator {
+    pub(crate) fn from_cad(
+        doc: &CadDocument,
+        setup: &ResolvedSetup,
+        target_bodies: &[BodyId],
+    ) -> Self {
+        let include_body = |bid: BodyId| target_bodies.is_empty() || target_bodies.contains(&bid);
+        let mut by_body: BTreeMap<BodyId, TargetPartEntry> = BTreeMap::new();
+
+        for body in &doc.bodies {
+            if !include_body(body.id) {
+                continue;
+            }
+            let part_name = doc
+                .body_display_name(body.id)
+                .map(str::to_string)
+                .unwrap_or_else(|| body.name.clone());
+            by_body.insert(
+                body.id,
+                TargetPartEntry {
+                    part_name,
+                    aabb_wcs: Aabb3::EMPTY,
+                    triangles: Vec::new(),
+                },
+            );
+        }
+
+        for tri in &doc.render_mesh.pick_triangles {
+            if is_mesh_face_sentinel(tri.face_id) {
+                continue;
+            }
+            let Some(face) = doc.face(tri.face_id) else {
+                continue;
+            };
+            let Some(entry) = by_body.get_mut(&face.body_id) else {
+                continue;
+            };
+            let v0 = setup.frame.world_to_local_point(tri.v0_mm);
+            let v1 = setup.frame.world_to_local_point(tri.v1_mm);
+            let v2 = setup.frame.world_to_local_point(tri.v2_mm);
+            entry.aabb_wcs.extend_point(v0);
+            entry.aabb_wcs.extend_point(v1);
+            entry.aabb_wcs.extend_point(v2);
+            entry.triangles.push([v0, v1, v2]);
+        }
+
+        let mut parts: Vec<TargetPartEntry> = by_body
+            .into_values()
+            .filter(|e| !e.triangles.is_empty() && e.aabb_wcs.is_valid())
+            .collect();
+
+        for mesh in &doc.meshes {
+            if !include_body(mesh.id) {
+                continue;
+            }
+            let part_name = doc
+                .body_display_name(mesh.id)
+                .map(str::to_string)
+                .unwrap_or_else(|| mesh.name.clone());
+            let mut aabb_wcs = Aabb3::EMPTY;
+            let mut triangles = Vec::with_capacity(mesh.triangles.len());
+            for tri in &mesh.triangles {
+                let [i0, i1, i2] = tri.indices;
+                let (Some(&p0), Some(&p1), Some(&p2)) = (
+                    mesh.vertices_mm.get(i0 as usize),
+                    mesh.vertices_mm.get(i1 as usize),
+                    mesh.vertices_mm.get(i2 as usize),
+                ) else {
+                    continue;
+                };
+                let v0 = setup.frame.world_to_local_point(p0);
+                let v1 = setup.frame.world_to_local_point(p1);
+                let v2 = setup.frame.world_to_local_point(p2);
+                aabb_wcs.extend_point(v0);
+                aabb_wcs.extend_point(v1);
+                aabb_wcs.extend_point(v2);
+                triangles.push([v0, v1, v2]);
+            }
+            if !triangles.is_empty() && aabb_wcs.is_valid() {
+                parts.push(TargetPartEntry {
+                    part_name,
+                    aabb_wcs,
+                    triangles,
+                });
+            }
+        }
+
+        Self { parts }
+    }
+
+    /// Returns the display name of the target part closest to `point_wcs`.
+    pub(crate) fn locate_part_at_wcs(&self, point_wcs: DVec3) -> Option<String> {
+        if self.parts.is_empty() {
+            return None;
+        }
+        if self.parts.len() == 1 {
+            return Some(self.parts[0].part_name.clone());
+        }
+
+        let mut best_dist_sq = f64::INFINITY;
+        let mut best_idx: Option<usize> = None;
+
+        for (idx, part) in self.parts.iter().enumerate() {
+            let box_d2 = point_aabb_dist_sq(point_wcs, &part.aabb_wcs);
+            if box_d2 > best_dist_sq {
+                continue;
+            }
+            for &[a, b, c] in &part.triangles {
+                let d2 = point_triangle_dist_sq(point_wcs, a, b, c);
+                if d2 < best_dist_sq {
+                    best_dist_sq = d2;
+                    best_idx = Some(idx);
+                    if best_dist_sq <= 1e-12 {
+                        return Some(part.part_name.clone());
+                    }
+                }
+            }
+        }
+
+        best_idx.map(|i| self.parts[i].part_name.clone())
+    }
+}
+
+#[inline]
+fn point_aabb_dist_sq(p: DVec3, aabb: &Aabb3) -> f64 {
+    let dx = if p.x < aabb.min.x {
+        aabb.min.x - p.x
+    } else if p.x > aabb.max.x {
+        p.x - aabb.max.x
+    } else {
+        0.0
+    };
+    let dy = if p.y < aabb.min.y {
+        aabb.min.y - p.y
+    } else if p.y > aabb.max.y {
+        p.y - aabb.max.y
+    } else {
+        0.0
+    };
+    let dz = if p.z < aabb.min.z {
+        aabb.min.z - p.z
+    } else if p.z > aabb.max.z {
+        p.z - aabb.max.z
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy + dz * dz
+}
+
+/// Exact squared Euclidean distance from point `p` to 3D triangle `(a, b, c)` (Ericson, RTCD §5.1.5).
+#[inline]
+fn point_triangle_dist_sq(p: DVec3, a: DVec3, b: DVec3, c: DVec3) -> f64 {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return ap.length_squared();
+    }
+
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return bp.length_squared();
+    }
+
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return (p - (a + ab * v)).length_squared();
+    }
+
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return cp.length_squared();
+    }
+
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return (p - (a + ac * w)).length_squared();
+    }
+
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return (p - (b + (c - b) * w)).length_squared();
+    }
+
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    (p - (a + ab * v + ac * w)).length_squared()
 }
 
 #[cfg(test)]

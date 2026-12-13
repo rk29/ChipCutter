@@ -298,7 +298,9 @@ fn extract_selection_features_inner(
                     Err(CamError::FaceNotHorizontalInWcs { .. })
                         if allow_arbitrary_3d_orientation =>
                     {
-                        let fid = FaceId(binding.last_index);
+                        let fid = doc
+                            .resolve_face_binding(binding)
+                            .unwrap_or(FaceId(binding.last_index));
                         if !highlight_faces.contains(&fid) {
                             highlight_faces.push(fid);
                         }
@@ -373,7 +375,9 @@ fn extract_selection_features_inner(
                     Err(CamError::HoleNotAlignedWithWcsZ { .. })
                         if allow_arbitrary_3d_orientation =>
                     {
-                        let fid = FaceId(binding.last_index);
+                        let fid = doc
+                            .resolve_face_binding(binding)
+                            .unwrap_or(FaceId(binding.last_index));
                         if !highlight_faces.contains(&fid) {
                             highlight_faces.push(fid);
                         }

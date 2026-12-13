@@ -32,7 +32,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum GCodeUiAction {
     RunSimulationFirst,
-    JumpToCrash(SimDiagnostic),
+    JumpToCrash(Box<SimDiagnostic>),
     OpenPostProfileInspector(String),
 }
 
@@ -481,7 +481,7 @@ impl GCodePreviewPanelState {
             };
             if sim_verification_badge(ui, verified, crit_count, Some(verify_tip)).clicked() {
                 if let Some(diag) = first_crit.clone() {
-                    action = Some(GCodeUiAction::JumpToCrash(diag));
+                    action = Some(GCodeUiAction::JumpToCrash(Box::new(diag)));
                 } else if !verified {
                     action = Some(GCodeUiAction::RunSimulationFirst);
                 }
@@ -634,7 +634,7 @@ impl GCodePreviewPanelState {
                                             .clicked()
                                     {
                                         close_modal = true;
-                                        action = Some(GCodeUiAction::JumpToCrash(diag));
+                                        action = Some(GCodeUiAction::JumpToCrash(Box::new(diag)));
                                     }
                                     if ui.button("Cancel").clicked() {
                                         close_modal = true;

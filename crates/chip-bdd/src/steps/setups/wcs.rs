@@ -225,6 +225,7 @@ fn when_configure_3d_cad_feature_wcs_on_pure_2d(world: &mut BddWorld) -> Result<
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
 
     let dummy_binding = SelectionBinding {
+        model_id: None,
         body_id: chip_cad::BodyId(0),
         last_index: 0,
         signature: chip_cad::GeometricSignature {

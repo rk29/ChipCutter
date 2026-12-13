@@ -24,7 +24,7 @@ use chip_tools::{CutterGeometry, WorkpieceMaterialProfile};
 
 use crate::{
     cad_adapter::{
-        extract_heightfield_target_from_cad, extract_target_trimesh_from_cad,
+        TargetPartLocator, extract_heightfield_target_from_cad, extract_target_trimesh_from_cad,
         extract_tridexel_target_from_cad, rotary_stock_spec_from_cam, stock_shape_spec_from_cam,
     },
     progress::{SimProgressScope, SimProgressStage},
@@ -308,6 +308,7 @@ fn prepare_initial_stock(
             if let Some(ctx) = gpu_ctx
                 && input.doc.has_3d_geometry()
                 && input.doc.faces.is_empty()
+                && input.doc.meshes.len() == 1
             {
                 extract_target_trimesh_from_cad(input.doc, input.setup, input.target_bodies)
                     .map(|mesh| ctx.rasterize_tridexel_target_mesh(&td, &mesh))
@@ -382,6 +383,7 @@ fn flush_gpu_sweep_batch<B: SimStockBackend>(
     operations: &[SimOperationInput<'_>],
     operation_profiles: &[SweepToolSpec],
     coalescer: &mut ViolationBatchCoalescer,
+    resolve_gouge_part: &mut impl FnMut(chip_math::DVec3, usize) -> Option<String>,
 ) {
     if span_chords.is_empty() {
         return;
@@ -392,29 +394,33 @@ fn flush_gpu_sweep_batch<B: SimStockBackend>(
             .last()
             .copied()
             .unwrap_or(fallback_span_idx);
-        coalescer.push_batch_violations(&sweep_out.violations, |src_chord_idx| {
-            let hit_idx = batch_chord_spans
-                .get(src_chord_idx as usize)
-                .copied()
-                .unwrap_or(fallback_idx);
-            let s = &timeline.motion_spans[hit_idx];
-            let op = &operations[s.op_idx];
-            let prof = &operation_profiles[s.op_idx].profile;
-            let source_gcode = s
-                .source_line
-                .and_then(|ln| op.source_provenance.and_then(|p| p.gcode_for_line(ln)));
-            ResolvedSpanMetadata {
-                span_idx: s.global_seg_idx,
-                op_idx: s.op_idx,
-                op_id: op.op_id,
-                op_name: op.op_name,
-                tool_number: op.tool.tool_number,
-                time_sec: s.t_start_sec,
-                profile: prof,
-                source_line: s.source_line,
-                source_gcode,
-            }
-        });
+        coalescer.push_batch_violations(
+            &sweep_out.violations,
+            |src_chord_idx| {
+                let hit_idx = batch_chord_spans
+                    .get(src_chord_idx as usize)
+                    .copied()
+                    .unwrap_or(fallback_idx);
+                let s = &timeline.motion_spans[hit_idx];
+                let op = &operations[s.op_idx];
+                let prof = &operation_profiles[s.op_idx].profile;
+                let source_gcode = s
+                    .source_line
+                    .and_then(|ln| op.source_provenance.and_then(|p| p.gcode_for_line(ln)));
+                ResolvedSpanMetadata {
+                    span_idx: s.global_seg_idx,
+                    op_idx: s.op_idx,
+                    op_id: op.op_id,
+                    op_name: op.op_name,
+                    tool_number: op.tool.tool_number,
+                    time_sec: s.t_start_sec,
+                    profile: prof,
+                    source_line: s.source_line,
+                    source_gcode,
+                }
+            },
+            resolve_gouge_part,
+        );
     }
     span_chords.clear();
     batch_chord_spans.clear();
@@ -454,6 +460,32 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
         .collect();
 
     let mut coalescer = ViolationBatchCoalescer::default();
+    let mut target_part_locator: Option<TargetPartLocator> = None;
+    let rotary_spec_for_attr = input.setup.rotary.map(rotary_stock_spec_from_cam);
+    let mut resolve_gouge_part =
+        |loc_wcs: chip_math::DVec3, hit_span_idx: usize| -> Option<String> {
+            if !input.doc.has_3d_geometry() {
+                return None;
+            }
+            let locator = target_part_locator.get_or_insert_with(|| {
+                TargetPartLocator::from_cad(input.doc, input.setup, input.target_bodies)
+            });
+            let query_pt = if let Some(rot) = rotary_spec_for_attr
+                && let Some(sp) = timeline.motion_spans.get(hit_span_idx)
+            {
+                let mid_deg = 0.5 * (sp.segment.start_rotary_deg + sp.segment.end_rotary_deg);
+                if mid_deg.abs() > 1e-6 {
+                    let angle_rad = (-mid_deg * rot.direction_sign).to_radians();
+                    let q = chip_math::DQuat::from_axis_angle(rot.axis_unit(), angle_rad);
+                    rot.center_wcs + q * (loc_wcs - rot.center_wcs)
+                } else {
+                    loc_wcs
+                }
+            } else {
+                loc_wcs
+            };
+            locator.locate_part_at_wcs(query_pt)
+        };
     let mut per_op_errors: Vec<OperationErrorSnapshot> = Vec::new();
     let mut prev_vol = starting_stock_volume_mm3;
     let is_gpu_backend = backend.backend_info().is_gpu;
@@ -503,6 +535,7 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
                 input.operations,
                 &operation_profiles,
                 &mut coalescer,
+                &mut resolve_gouge_part,
             );
         }
 
@@ -566,6 +599,7 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
                     input.operations,
                     &operation_profiles,
                     &mut coalescer,
+                    &mut resolve_gouge_part,
                 );
             }
         } else {
@@ -596,6 +630,7 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
                     source_line: span.source_line,
                     source_gcode: span_source_gcode,
                 },
+                &mut resolve_gouge_part,
             );
         }
 
@@ -702,6 +737,7 @@ pub fn run_setup_simulation_with_backend<B: SimStockBackend>(
                 detail,
                 fixture_id: Some(hit.fixture_id),
                 fixture_name: Some(hit.fixture_name),
+                part_name: None,
                 source_line: span.source_line,
                 source_gcode: fix_source_gcode,
             });

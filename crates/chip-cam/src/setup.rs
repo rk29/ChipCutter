@@ -357,6 +357,65 @@ impl SetupModelTransform {
     }
 }
 
+/// Per-Setup independent rigid placement & inclusion control for a single project model (or a
+/// specific STEP solid body via `body_index`).
+///
+/// When `Setup.part_placements` is empty, Setup resolution falls back bit-for-bit to legacy
+/// `Setup.model_transform` + `Setup.target_bodies`. When non-empty, each entry controls whether
+/// its part is `included` in this Setup and specifies its rigid `SetupModelTransform` directly
+/// in Setup-posed space.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetupPartPlacement {
+    pub model_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_name_hint: Option<String>,
+    #[serde(default = "default_true")]
+    pub included: bool,
+    #[serde(default, skip_serializing_if = "SetupModelTransform::is_identity")]
+    pub transform: SetupModelTransform,
+}
+
+impl SetupPartPlacement {
+    /// Creates an included whole-model placement at identity pose.
+    pub fn new(model_id: impl Into<String>) -> Self {
+        Self {
+            model_id: model_id.into(),
+            body_index: None,
+            body_name_hint: None,
+            included: true,
+            transform: SetupModelTransform::IDENTITY,
+        }
+    }
+
+    /// Creates an included per-body placement for a multi-body STEP model at identity pose.
+    pub fn for_body(
+        model_id: impl Into<String>,
+        body_index: u32,
+        body_name_hint: Option<String>,
+    ) -> Self {
+        Self {
+            model_id: model_id.into(),
+            body_index: Some(body_index),
+            body_name_hint,
+            included: true,
+            transform: SetupModelTransform::IDENTITY,
+        }
+    }
+
+    /// Returns `true` when this placement targets the same `(model_id, body_index)` key.
+    #[inline]
+    pub fn matches_key(&self, model_id: &str, body_index: Option<u32>) -> bool {
+        self.model_id == model_id && self.body_index == body_index
+    }
+
+    /// Validates that the placement's rigid transform components are finite.
+    pub fn validate(&self) -> Result<(), CamError> {
+        self.transform.validate()
+    }
+}
+
 /// Single physical CNC clamping setup (`03-setups-wcs.md`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Setup {
@@ -366,6 +425,10 @@ pub struct Setup {
     pub target_bodies: Vec<BodyId>,
     #[serde(default, skip_serializing_if = "SetupModelTransform::is_identity")]
     pub model_transform: SetupModelTransform,
+    /// Optional per-part independent placement & inclusion table for multi-model / multi-body
+    /// Setups (empty = bit-identical fallback to `model_transform` + `target_bodies`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part_placements: Vec<SetupPartPlacement>,
     #[serde(default)]
     pub wcs_slot: WorkOffsetSlot,
     #[serde(default = "default_post_profile")]
@@ -399,6 +462,7 @@ impl Setup {
             name: name.into(),
             target_bodies: Vec::new(),
             model_transform: SetupModelTransform::IDENTITY,
+            part_placements: Vec::new(),
             wcs_slot,
             post_profile: default_post_profile(),
             wcs: WcsConfig::default(),
@@ -531,6 +595,19 @@ impl Setup {
         self.resolve_with_sketches(doc, &[], display_unit)
     }
 
+    /// Returns the effective `target_bodies` filter for `doc`: `self.target_bodies` when using
+    /// legacy single-pose mode (`part_placements.is_empty()`), or an empty slice (all composed
+    /// bodies) when `part_placements` is non-empty (excluded parts are already omitted during
+    /// Setup document composition).
+    #[inline]
+    pub fn effective_target_bodies(&self) -> &[BodyId] {
+        if self.part_placements.is_empty() {
+            &self.target_bodies
+        } else {
+            &[]
+        }
+    }
+
     /// Resolves this Setup against either a 3D [`CadDocument`] OR, when `doc.bodies.is_empty()`,
     /// a Pure-2D virtual sheet bounded by `sketches` and `self.stock`'s sheet Z thickness.
     pub fn resolve_with_sketches(
@@ -540,12 +617,22 @@ impl Setup {
         display_unit: DisplayUnit,
     ) -> Result<ResolvedSetup, CamError> {
         self.model_transform.validate()?;
+        for placement in &self.part_placements {
+            placement.validate()?;
+        }
         self.stock_transform.validate()?;
-        let model_pose = if doc.has_3d_geometry() && !self.model_transform.is_identity() {
+        // When `part_placements` is non-empty, `doc` is already composed in Setup-posed space
+        // with each included part transformed by its own `SetupPartPlacement.transform`.
+        // When `part_placements` is empty, preserve the zero-copy uniform `model_transform` fast path.
+        let model_pose = if doc.has_3d_geometry()
+            && self.part_placements.is_empty()
+            && !self.model_transform.is_identity()
+        {
             self.model_transform.to_rigid_frame()
         } else {
             RigidFrame3::IDENTITY
         };
+        let effective_bodies = self.effective_target_bodies();
 
         // 1. Orthonormal WCS rotation basis in posed setup world space (`origin == ZERO`)
         let rot_frame_posed = match self
@@ -619,7 +706,7 @@ impl Setup {
             )
         } else {
             let model_rot_aabb = if doc.has_3d_geometry() {
-                compute_tight_oriented_model_aabb(doc, &self.target_bodies, &rot_frame)?
+                compute_tight_oriented_model_aabb(doc, effective_bodies, &rot_frame)?
             } else {
                 compute_pure_2d_sheet_rot_aabb(
                     &self.id,
@@ -643,7 +730,7 @@ impl Setup {
                     z_axis: rot_frame.local_to_world_dir(r_stock.z_axis),
                 };
                 let model_in_stock_aabb =
-                    compute_tight_oriented_model_aabb(doc, &self.target_bodies, &stock_rot_frame)?;
+                    compute_tight_oriented_model_aabb(doc, effective_bodies, &stock_rot_frame)?;
                 let base_ctx = EvalContext::new(display_unit)
                     .with_var("model_top_z", model_in_stock_aabb.max.z)
                     .with_var("model_bottom_z", model_in_stock_aabb.min.z);
@@ -1314,6 +1401,7 @@ fn resolve_planar_face_sketch_frame(
 /// Converts a CAD-kernel-independent [`SketchFaceBinding`] into a [`SelectionBinding`] (`PlanarFace`).
 pub fn sketch_face_to_cad_binding(b: &SketchFaceBinding) -> SelectionBinding {
     SelectionBinding {
+        model_id: None,
         body_id: BodyId(b.body_id),
         last_index: b.last_face_index,
         signature: GeometricSignature {

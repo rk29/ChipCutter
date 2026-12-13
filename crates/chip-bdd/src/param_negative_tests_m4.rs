@@ -112,6 +112,7 @@ fn make_sim_diag(kind: SimIssueKind, severity: SimSeverity, op_id: &str) -> SimD
         message: "synthetic diagnostic".to_string(),
         fixture_id: None,
         fixture_name: None,
+        part_name: None,
         source_line: None,
         source_gcode: None,
     }
