@@ -47,7 +47,7 @@ SetupPostInput
 ---
 
 ## User-Editable TOML Post-Processor Profiles (`PostProfile`)
-Six built-in profiles are compiled directly into `chip-post` (`posts/*.post.toml`) and complemented by user custom profiles in `~/.config/chipcutter/posts/` (`dirs::config_dir()/chipcutter/posts`), so operators can clone, edit, import, and export custom `.post.toml` dialects without recompiling ChipCutter.
+Eight built-in profiles are compiled directly into `chip-post` (`posts/*.post.toml`) and complemented by user custom profiles in `~/.config/chipcutter/posts/` (`dirs::config_dir()/chipcutter/posts`), so operators can clone, edit, import, and export custom `.post.toml` dialects without recompiling ChipCutter.
 
 ### Configurable Profile Capabilities
 1. **Output Units & Formatting:**
@@ -151,3 +151,18 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
 
 8. **`grbl_rotary_wrap` (`posts/grbl_rotary_wrap.post.toml`) — GRBL 3-Axis Rotary Wrap (Y-Swapped):**
    - Based on `grbl` (`<= 80` chars/line, `split_files_by_tool`, expanded drill cycles, `M5`, `M30`) with `[rotary]` enabled and `swap_linear_axis = "replace_y"`, mapping rotary angular commands (`theta_rad * R_eff`) onto linear `Y` travel for standard 3-axis GRBL controllers running a rotary chuck on the Y stepper driver.
+
+---
+
+## Phase 42 (Completed — p42-m4–p42-m5) — Standalone G-Code Backplot Parser Boundary (`chip-gcode`)
+
+1. **Symmetric Layer 4 Peer Crate (`crates/chip-gcode`):**
+   - Strictly UI-agnostic, zero-unsafe, zero-new-external-dependency pure-Rust crate sitting alongside `chip-post` in Layer 4, depending solely on `chip-cl`, `chip-math`, `chip-tools`, `serde`, and `thiserror` (`chip-post` is a `[dev-dependency]` only for round-trip verification tests).
+   - Converts external `.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc` files into canonical `f64` millimeter `ParsedGCodeProgram` / `ParsedToolSection` (`chip_cl::GeneratedToolpath` + 1-based `segment_source_lines` / `GCodeSourceSpan` provenance), closing a verified round-trip loop with all 8 built-in `chip-post` dialects (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`).
+2. **Supported Dialect Contract (RS274NGC / GRBL / grblHAL / LinuxCNC / Fanuc / Haas):**
+   - Case-insensitive, optional-whitespace lexing with leading-zero normalization (`G00` == `G0`, `M03` == `M3`), `%` program markers, `O`-numbers, `N`-block numbers, parentheses `(...)` and semicolon `;` comments, and optional `/` block-delete handling.
+   - Modal state tracking across motion (`G0`/`G1`/`G2`/`G3`), planes (`G17`/`G18`/`G19`), units (`G20` inches converted strictly at boundary into `f64` mm / `G21` mm), distance (`G90`/`G91`), arc-center IJK (`G90.1`/`G91.1`), feed modes (`G93` inverse-time / `G94` units/min), work offsets (`G54`–`G59.3`), spindle (`M3`/`M4`/`M5` + `S`), coolant (`M7`/`M8`/`M9`), tool changes (`T#` + `M6` sectioning), safe retracts (`G53`/`G28`/`G30`), rotary axes (`A`/`B`/`C`), helical/planar `IJK` & `R`-word arcs, and canned drilling cycles (`G81`/`G82`/`G83`/`G73`, `G98`/`G99`, `G80` cancel).
+   - **Structured Header Extraction (`ParsedHeaderMetadata`):** Extracts `HeaderStockHint`, `HeaderToolHint` (`HeaderCutterKind`, diameter, flute count, stickout), and `HeaderRotaryHint` from ChipCutter-style and common CAM header comments without affecting motion decoding.
+3. **Safety-First Unsupported-Code & DoS Policy (`diagnostics.rs`, `parser.rs`):**
+   - Never silently drops geometry-altering or hazardous codes: unsupported codes that alter toolpath geometry or machine state (such as cutter compensation `G41`/`G42`, probing `G38.2`, subprogram calls `M98`/`O-call`, or macro expressions) emit explicit `ParseSeverity::Error` (`ParseDiagnosticKind::UnsupportedCode`) diagnostics naming the 1-based line, offending code, and raw block text; non-hazardous unknown codes emit explicit `Warning` diagnostics; safe simulation assumptions (`G53`/`G28`, `G43`) emit `Info` diagnostics.
+   - Enforces hard DoS safety caps (`DEFAULT_MAX_INPUT_BYTES = 64 MiB`, `DEFAULT_MAX_LINES = 2_000_000`, `DEFAULT_MAX_SEGMENTS = 2_000_000`, `DEFAULT_MAX_PECKS_PER_HOLE = 2_000`), returning `GCodeError::LimitExceeded` rather than exhausting memory.

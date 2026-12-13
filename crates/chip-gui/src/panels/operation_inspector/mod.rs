@@ -642,3 +642,5 @@ pub fn show_operation_inspector(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_tab_tests;

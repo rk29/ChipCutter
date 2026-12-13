@@ -126,3 +126,19 @@ During simulation (and automatically during `chipcutter simulate` / `chipcutter 
    - Opt-in via `SetupSimulationInput::evaluate_surface_finish`; leaves `StockErrorReport` metrology and all 6 collision/gouge verification rules identically invariant across CPU and GPU backends.
 3. **CLI & MCP Parity (`chip-cli`, `chip-mcp`):**
    - `chipcutter simulate --surface-finish` (with `--json` / `--report`) and `chip-mcp`'s `simulate` tool (`surface_finish: true`) emit structured `surface_finish_report` payloads alongside standard metrology and diagnostics.
+
+---
+
+## Phase 42 (Completed — p42-m2, p42-m4–p42-m5) — Signed Winding-Number Multi-Body Tri-Dexel Targets, Part/Line Provenance, & Standalone G-Code Backplot
+
+1. **Signed Nonzero Winding-Number Multi-Body Tri-Dexel Target Union (`crates/chip-stock/src/tridexel/grid.rs`, `p42-m2`):**
+   - Replaces even-odd ray-crossing parity in `rasterize_triangles_onto_plane` with **signed nonzero winding-number accumulation** whenever the input target mesh passes `is_mesh_consistently_oriented` (checking shared-edge opposing orientation consistency across all triangles): overlapping or coplanar-touching bodies in a multi-part composed Setup CAD document compute their exact boolean union instead of canceling interior overlaps to air.
+   - Retains an automatic mixed-winding fallback (plus same-sign grazing-edge deduplication when `total_winding != 0`) so unoriented or inconsistently wound imported meshes continue to rasterize cleanly without dropping solids.
+2. **Multi-Part Gouge & Source-Line Provenance (`crates/chip-sim/src/{timeline.rs, verifier.rs}`, `p42-m2` & `p42-m4`):**
+   - `SimDiagnostic` adds backward-compatible optional provenance fields (`#[serde(default, skip_serializing_if = "Option::is_none")]`):
+     - `part_name: Option<String>` — identifies which placed part/body was gouged in multi-model / multi-body Setups across `Heightmap`, `TriDexel`, and `Cylindrical` verifiers (populated via `ComposedCadProvenance.body_display_names` / target body names).
+     - `source_line: Option<usize>` and `source_gcode: Option<String>` — maps every crash, gouge, neck-clearance, holder, plunge, or fixture diagnostic back to its exact 1-based G-code line and raw block text during standalone G-code backplot.
+   - `MotionSpan` and `ScrubSnapshot` likewise carry `source_line: Option<usize>` (via `SimSourceProvenance` on `SimOperationInput`), enabling 1-to-1 bidirectional synchronization between the 3D simulation scrubber, the `[G-Code Preview]` pane, and clickable `[Diagnostics]` rows.
+3. **Standalone G-Code Backplot & 6-Rule Crash Verification (`chip-gcode` + `chip-project::backplot` + `chip-sim`, `p42-m4`–`p42-m5`):**
+   - `chip-project::backplot::run_gcode_backplot(&BackplotRequest)` parses any external `.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc` program through `chip-gcode`, resolves cutters deterministically (`BackplotToolBinding` explicit tool specs / tool library lookup / structured header hints / safe fallback with warnings), resolves raw stock (explicit CLI/MCP/GUI box or cylinder spec, parsed header stock hint, or auto-sized from cutting extents), loads optional reference target CAD/mesh solids and optional machine travel/spindle/feed limits, and executes `chip_sim::run_setup_simulation` (defaulting to volumetric `SimEngineKind::TriDexel`) across all **6 physical crash/gouge rules** without creating or mutating any `ProjectDocument`.
+   - Emits a structured `BackplotReport` combining parse diagnostics, resolved tool/stock tables, machine limit findings, full `SetupSimulationResult` metrology + 6-rule diagnostics (with `source_line` and `source_gcode`), and cycle-time estimates across GUI (`WorkspaceMode::GCodeBackplot`), CLI (`chipcutter verify-gcode`), and MCP (`verify_gcode` / `gui_open_gcode_backplot`).

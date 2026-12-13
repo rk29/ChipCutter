@@ -13,10 +13,10 @@
 
 ---
 
-## Cargo Workspace Layout (20 Crates)
+## Cargo Workspace Layout (21 Crates)
 ```text
 ChipCutter/
-├── Cargo.toml                  # Workspace root, lints, & shared dependency versions (20 crates, Rust 2024)
+├── Cargo.toml                  # Workspace root, lints, & shared dependency versions (21 crates, Rust 2024)
 ├── deny.toml                   # License, wildcard, & advisory enforcement
 ├── BACKLOG.md                  # Standalone unscheduled future-phase backlog
 ├── PLANNING.md                 # Roadmap, backlog, & per-phase plan conventions
@@ -39,11 +39,12 @@ ChipCutter/
     ├── chip-cam/               # Setups, WCS, 18 strategies (2.5D, 3D Surface, Undercut/Deburr, ThreadMill, 4-Axis Rotary), boundary preview, 3D workholding & fixture avoidance, cutting physics & machinability advisor, reach analysis, strategy validation, feed optimization
     ├── chip-sim/               # Simulation driver, SimProgressTracker, stage timing, trapezoidal timeline, CAD target adapters, 6-rule verifier (incl. FixtureCollision)
     ├── chip-post/              # 8 built-in + user TOML post profiles, modal state machine, rotary G93/G94/unwind math, swapped-axis wrap, quadrant-arc/drill expansion, comment sanitization (depends on `chip-cl`, zero `chip-cam` dep)
-    ├── chip-project/           # `.chip.toml` (schema_version = 3, auto-migrating v1/v2) & `.chipz` archives, headless mutations & Flip-Jig/Soft-Jaw wizards, associative reload, multi-setup/rotary carryover pipeline, DAG JobDispatcher, ToolpathCache, UndoHistory
+    ├── chip-gcode/             # Pure-Rust UI-agnostic RS274NGC/GRBL/LinuxCNC/Fanuc/Haas standalone G-code backplot parser -> canonical `chip-cl` segments + 1-based line provenance + structured header hints (depends only on `chip-cl`, `chip-math`, `chip-tools`, `serde`, `thiserror`)
+    ├── chip-project/           # `.chip.toml` (schema_version = 3, auto-migrating v1/v2) & `.chipz` archives, multi-model/multi-body Setup CAD composition, standalone G-code backplot orchestrator (`backplot`), headless mutations & Flip-Jig/Soft-Jaw wizards, associative reload, multi-setup/rotary carryover pipeline, DAG JobDispatcher, ToolpathCache, UndoHistory
     ├── chip-demos/             # Declarative SampleCatalog / SampleId registry and all built-in tutorial & sample project builders
-    ├── chip-mcp/               # UI-agnostic MCP 2025-03-26 / 2024-11-05 JSON-RPC 2.0 core, stdio & hardened Streamable HTTP transports, shared McpBackend & 47-tool / 7-resource / 2-template / 4-prompt CAM catalog (zero new external deps)
-    ├── chip-cli/               # Headless CLI binary (`chipcutter`, 25 subcommands incl. `mcp`, clap docgen parity, default `gpu-compute` with CPU fallback)
-    ├── chip-gui/               # `eframe` + `wgpu` + `egui_tiles` desktop app (`gtk3` + `gpu-compute` default, `flatpak-portal`), ViewportRenderer, GPU stock emit & 3D cutter presentation (`viewport/sim_gpu_render/`, `viewport/tool_mesh.rs`), off-thread StockRemeshWorker, `prefs.toml`, headless `--capture-*`, opt-in embedded MCP server (+6 live GUI tools & `chipcutter://gui/state`)
+    ├── chip-mcp/               # UI-agnostic MCP 2025-03-26 / 2024-11-05 JSON-RPC 2.0 core, stdio & hardened Streamable HTTP transports, shared McpBackend & 49-tool / 7-resource / 2-template / 4-prompt CAM catalog (incl. `setup_set_part_pose` & `verify_gcode`, zero new external deps)
+    ├── chip-cli/               # Headless CLI binary (`chipcutter`, 26 subcommands incl. `verify-gcode` & `mcp`, multi-model/part placement flags, clap docgen parity, default `gpu-compute` with CPU fallback)
+    ├── chip-gui/               # `eframe` + `wgpu` + `egui_tiles` desktop app (`gtk3` + `gpu-compute` default, `flatpak-portal`), multi-part Setup gizmos & isolated `GCodeBackplot` mode, ViewportRenderer, GPU stock emit & 3D cutter presentation (`viewport/sim_gpu_render/`, `viewport/tool_mesh.rs`), off-thread StockRemeshWorker, `prefs.toml`, headless `--capture-*`, opt-in embedded MCP server (+9 live GUI tools & `chipcutter://gui/state`)
     └── chip-bdd/               # Internal 3-driver Gherkin BDD test harness (`InProcess`, `CLI`, `GUI`, `publish = false`)
 ```
 
@@ -75,12 +76,13 @@ flowchart TB
     end
 
     subgraph L5["Layer 5 — Project & Pipeline Orchestration"]
-        PROJECT["chip-project\n.chip.toml / .chipz · Mutations · Wizards · JobDispatcher · Cache · UndoHistory · Reload"]
+        PROJECT["chip-project\n.chip.toml / .chipz · Multi-Part Composition · Backplot · Mutations · Wizards · JobDispatcher · Cache · UndoHistory · Reload"]
     end
 
-    subgraph L4["Layer 4 — Simulation & Post-Processing"]
+    subgraph L4["Layer 4 — Simulation, Post-Processing, & G-Code Backplot"]
         SIM["chip-sim\nSimulation Driver · 6-Rule Verifier · Timeline"]
         POST["chip-post\n.post.toml Profiles · G-Code Emitter (NO chip-cam dep)"]
+        GCODE["chip-gcode\nStandalone G-Code Parser -> chip-cl (NO chip-cam / UI dep)"]
     end
 
     subgraph L3["Layer 3 — CAM Toolpath Engine"]
@@ -123,6 +125,7 @@ flowchart TB
 
     PROJECT --> SIM
     PROJECT --> POST
+    PROJECT --> GCODE
     PROJECT --> MACHINES
 
     SIM --> CAM
@@ -132,6 +135,9 @@ flowchart TB
 
     POST --> CL
     POST --> TOOLS
+
+    GCODE --> CL
+    GCODE --> TOOLS
 
     CAM --> CAD
     CAM --> SKETCH
@@ -154,7 +160,7 @@ flowchart TB
     MESHIO --> MATH
     TOOLS --> MATH
 ```
-> **Dependency Rule:** Components may only depend on components in **strictly lower layers** (never on peers in the same layer or components in higher layers). Arrows above indicate the primary layer progression; higher layers may also import types directly from any lower layer (for example, `chip-cam` and `chip-gui` also depend directly on `chip-math` and `chip-tools`). `chip-post` depends only on `chip-cl`, `chip-tools`, and `chip-math` (zero `chip-cam` or CAD dependency); `chip-cam` uses `chip-sim` strictly as a `[dev-dependency]` for verification tests, and core crates use `chip-fixtures` strictly as a `[dev-dependency]` (no runtime cycles).
+> **Dependency Rule:** Components may only depend on components in **strictly lower layers** (never on peers in the same layer or components in higher layers). Arrows above indicate the primary layer progression; higher layers may also import types directly from any lower layer (for example, `chip-cam` and `chip-gui` also depend directly on `chip-math` and `chip-tools`). Both `chip-post` and `chip-gcode` are strictly UI-agnostic Layer 4 peers depending only on `chip-cl`, `chip-tools`, and `chip-math` (zero `chip-cam` or CAD dependency; `chip-gcode` uses `chip-post` solely as a `[dev-dependency]` for round-trip tests); `chip-cam` uses `chip-sim` strictly as a `[dev-dependency]` for verification tests, and core crates use `chip-fixtures` strictly as a `[dev-dependency]` (no runtime cycles).
 
 ---
 

@@ -81,15 +81,15 @@ For sharing self-contained bug reports, archiving shop jobs, or moving projects 
 ---
 
 ## Headless CLI (`chip-cli`)
-Binary name: `chipcutter` (25 top-level subcommands, providing full non-visual feature parity with the desktop GUI across scriptable authoring, analysis, generation, simulation, post-processing, profile management, and standalone MCP automation).
+Binary name: `chipcutter` (26 top-level subcommands, providing full non-visual feature parity with the desktop GUI across scriptable authoring, analysis, generation, simulation, standalone G-code backplot verification, post-processing, profile management, and standalone MCP automation).
 
 ### Composable Noun-Verb Grammar
 
 #### 1. Scriptable Project, Setup, Sketch, Operation, Keep-Out, & Workholding Authoring
 | Subcommand | Purpose |
 |---|---|
-| `chipcutter project new \| info \| set-properties \| swap-machine \| add-model \| remove-model \| save` | Creates new `.chip.toml` projects, inspects metadata/summaries (including honest `preset_match_summary` exact/family/mismatch counts), updates project name/units/workpiece material (with `--apply-presets` upgrading mismatched ops to physics-derived `auto` mode), swaps target machines with tool re-mapping, and attaches or removes CAD/mesh models (honoring `--config-dir` and `--json`). |
-| `chipcutter setup list \| inspect \| add \| duplicate \| remove \| reorder \| set-stock \| set-wcs \| set-rotary \| set-post \| set-target-bodies` | Authors and inspects clamping Setups (`G54`–`G59.3`), stock sizing modes (`FixedBox`, `RelativeBox`, `Cylinder`, `Pure2D`), WCS origins/orientations (including `--origin fixture-pin --fixture <id> --pin <id> --z-datum <...> --emit-probe-macro` and `setup inspect --json` `probed_pin_datum` summaries), 4th-axis rotary axes, post profiles, and target body filters. |
+| `chipcutter project new \| info \| set-properties \| swap-machine \| add-model \| list-models \| remove-model \| save` | Creates new `.chip.toml` projects, inspects metadata/summaries (including honest `preset_match_summary` exact/family/mismatch counts), updates project name/units/workpiece material (with `--apply-presets` upgrading mismatched ops to physics-derived `auto` mode), swaps target machines with tool re-mapping, and attaches, lists (`list-models`, including per-body STEP summaries), or removes CAD/mesh models (honoring `--config-dir` and `--json`). |
+| `chipcutter setup list \| inspect \| add \| duplicate \| remove \| reorder \| set-stock \| set-wcs \| set-model-pose \| list-parts \| set-part-pose \| set-rotary \| set-post \| set-target-bodies` | Authors and inspects clamping Setups (`G54`–`G59.3`), stock sizing modes (`FixedBox`, `RelativeBox`, `Cylinder`, `Pure2D`), WCS origins/orientations (including `--origin fixture-pin --fixture <id> --pin <id> --z-datum <...> --emit-probe-macro` and `setup inspect --json` `probed_pin_datum` summaries), per-setup model & multi-part rigid poses (`list-parts`, `set-part-pose` with `--model`, `--body`, `--include`/`--exclude`), 4th-axis rotary axes, post profiles, and target body filters. |
 | `chipcutter sketch list \| inspect \| create \| add-rect \| add-circle \| add-slot \| add-polygon \| add-polyline \| add-bolt-circle \| add-text \| move-entity \| set-construction \| remove-entity \| rebuild \| extract-features` | Authors parametric 2D sketches (anchored on Setup XY or 3D planar faces), TrueType/Hershey typography, construction toggles, region planarization rebuilds, and 2.5D feature extraction validation. |
 | `chipcutter op list \| inspect \| add \| edit (set \| set-tool) \| select \| suppress \| unsuppress \| duplicate \| remove \| reorder` | Full CRUD, geometry selection binding, global tool assignment (`--tool` resolving across project tools + unified `GlobalToolCatalog`), dynamic derived preset selection (`--preset auto` / `__auto_material__`), suppression, reordering (with Rest-machining DAG invalidation), and strategy parameter editing across all 18 machining strategies. |
 | `chipcutter keepout list \| add \| edit \| remove \| link \| unlink \| apply-to-setup` | Authors reusable named `SharedAvoidRegion` keep-out zones, links/unlinks them to specific operations, and configures Setup-wide fixture avoidance. |
@@ -113,6 +113,7 @@ Binary name: `chipcutter` (25 top-level subcommands, providing full non-visual f
 | `chipcutter generate <project.chip.toml \| bundle.chipz> [--setup <sel>] [--op <sel>] [--emit-cl <cl.json>] [--json]` | Generates enabled operations in topological DAG wave order in parallel, reporting per-operation segment/motion/tab/timing summaries and optionally emitting structured CL-data JSON (`--emit-cl`). |
 | `chipcutter validate <project.chip.toml \| bundle.chipz> [--generate] [--machine <id>] [--physics] [--strict-physics] [--json]` | Loads project + CAD/mesh/vector assets, checks SHA-256 / signature bindings, validates height/tool/parameter/DAG/machine-envelope invariants (optionally against `--machine <id>`), optionally runs cutting-physics machinability analysis (`--physics` / `--strict-physics`), and optionally generates all enabled toolpaths. |
 | `chipcutter simulate <project.chip.toml \| bundle.chipz> [--setup <sel>] [--engine heightmap\|tri-dexel] [--backend auto\|gpu\|cpu] [--resolution standard\|fine\|ultra] [--tolerance <mm>] [--all-setups] [--smooth-preview] [--export-stock-stl <out.stl>] [--probe-ray <ox,oy,oz,dx,dy,dz>] [--verify-tabs] [--benchmark] [--json] [--report report.json]` | Runs headless Heightmap, volumetric Tri-Dexel, or 4th-axis Cylindrical stock removal & 6-rule crash/gouge/fixture verification with metrology at `±tolerance` (`0.05 mm` default), smooth preview mesh invariance checks, WCS ray probing, holding-tab bridge verification, STL stock export, and `--all-setups` volumetric carryover. |
+| `chipcutter verify-gcode <program.nc \| .ngc> [--stock-box X,Y,Z \| --stock-cyl D,L] [--tool T#:spec]... [--tools-file <lib.tools.toml>] [--target <part.step\|.stl\|.obj\|.3mf>] [--machine <id>] [--engine tri-dexel\|heightmap] [--backend auto\|gpu\|cpu] [--resolution standard\|fine\|ultra] [--tolerance <mm>] [--export-stock-stl <out.stl>] [--report <out.json>] [--json]` | Parses any external RS274NGC/GRBL/LinuxCNC/Fanuc/Haas G-code file via `chip-gcode` and runs standalone volumetric Tri-Dexel (default) stock simulation and 6-rule crash/gouge verification with 1-based line provenance, optional reference target metrology, optional machine envelope checks, STL/JSON report export, and strict non-zero exit codes on parse errors or critical crashes. |
 | `chipcutter build <project.chip.toml \| bundle.chipz> [-o <out_dir>] [--setup <name>] [--post <profile>] [--allow-warnings]` | Generates all enabled operations in topological DAG order, runs mandatory 6-rule crash/gouge/fixture verification (automatically promoting to volumetric `TriDexel` for multi-setup carryover and undercut ops/cutters: `SlotUndercut`, `Dovetail`, `Undercut3D`, `LollipopEndmill`, `SlotMill`, `DovetailCutter`), and writes `.nc`/`.ngc` G-code files + `build_summary.json`. |
 | `chipcutter reload-step <project.chip.toml> [--step <revised.step>] [-o <out.chip.toml>] [--allow-needs-repick] [--json]` | Reloads a revised STEP file and associatively re-binds Setup WCS, face-anchored `SketchLayer`s, and Operation selections while preserving `ModelEntry.transform`. |
 | `chipcutter bundle pack <project.chip.toml> -o <out.chipz> [--allow-external-assets]` / `unpack <archive.chipz> -o <dir>` | Packs or safely extracts deterministic, zip-slip-hardened `.chipz` archives (including `models/`, `vectors/`, `fonts/`, `posts/`, and `machines/`), blocking out-of-project asset exfiltration unless `--allow-external-assets` is passed. |
@@ -144,7 +145,7 @@ Binary name: `chipcutter` (25 top-level subcommands, providing full non-visual f
 ---
 
 ## Verification & Testing Strategy
-Every crate in the 19-crate workspace enforces layered automated verification:
+Every crate in the 21-crate workspace enforces layered automated verification:
 
 1. **Core Kernel Unit & Property Tests (`chip-math`, `chip-bvh`, `chip-geom2d`, `chip-stock`, `chip-sketch`, `chip-tools`, `chip-post`):**
    - Expression parser, recursion/token DoS bounds, and mixed-unit round-trip accuracy (`1/4 in == 6.35 mm`).
@@ -211,4 +212,24 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - `chipcutter workholding add-parallels <project> [--preset thin-eighth|thin-3mm|heavy-quarter|heavy-6mm|custom] [--axis y|x] [--width <mm>] [--height <mm>] [--length <mm>] [--auto-space [true|false] | --spacing <mm>] [--setup <sel>] [-o <out>] [--json]`
    - `chipcutter workholding add-block-123 <project> [--standard imperial|metric] [--orientation 1-up|2-up|3-up] [--layout single|riser-pair|end-stop] [--x <mm>] [--y <mm>] [--pair-spacing <mm>] [--yaw <deg>] [--setup <sel>] [-o <out>] [--json]`
    - `chipcutter workholding soft-jaws <project> ... --bolt-pattern inception-low-profile`
+   - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`).
+
+---
+
+## Phase 42 (Completed — p42-m2–p42-m6) — Multi-Model Persistence, Multi-Part CLI Parity, & `chipcutter verify-gcode`
+
+1. **Backward-Compatible Multi-Model `.chip.toml` / `.chipz` Persistence (`p42-m2`):**
+   - Adds optional `#[serde(default, skip_serializing_if = ...)]` fields under `schema_version = 3`: `Setup.part_placements: Vec<SetupPartPlacement>` (`model_id`, optional `body_index`, `included`, rigid `transform: SetupModelTransform`), `SelectionBinding.model_id: Option<String>`, and `SolidBody.step_entity_id: Option<u64>`.
+   - Existing single-model `schema_version = 1 / 2 / 3` manifests with empty `part_placements` and `model_id: None` load and execute identically with zero golden drift. `.chipz` packing/unpacking (`pack_chipz_bundle_with_options`) bundles all project `models/*` entries (including multiple STEP/mesh parts alongside fixtures) cleanly.
+2. **Multi-Model & Multi-Body CLI Commands (`chip-cli`, `p42-m3`):**
+   - Migrates all CLI commands from single-model `load_primary_cad_for_project` onto unified `load_project_part_cads` + `compose_setup_cad_document`.
+   - Adds and extends:
+     - `chipcutter project list-models <project> [--json]` — lists all project models with roles, transforms, and per-body STEP solid summaries.
+     - `chipcutter inspect <file.step> --json` — includes structured `bodies` array (`body_index`, `name`, `step_entity_id`, `face_count`, `edge_count`, `aabb_mm`).
+     - `chipcutter setup list-parts <project> [--setup <sel>] [--json]` — reports effective Setup part placements, inclusion flags, and composed bounding boxes.
+     - `chipcutter setup set-part-pose <project> --model <id> [--body <idx>] [--setup <sel>] [--include | --exclude] [--rot-x/--rot-y/--rot-z <deg>] [--rot-axis <x,y,z> --rot-angle <deg>] [--move-x/--move-y/--move-z <mm>] [--center-xy] [--drop-z0 | --align-top-z0] [--reset] [-o <out>] [--json]`
+     - `chipcutter transform-model <project> [--model <id>] ...`, `chipcutter reload-step <project> [--model <id>] ...`, and `chipcutter op select <project> [--model <id>] ...` — scope mutations, reloads, and B-Rep bindings to a specific model in multi-model projects.
+3. **Standalone G-Code Backplot CLI (`chipcutter verify-gcode`, `p42-m5`):**
+   - Adds boxed `Commands::VerifyGcode(Box<VerifyGcodeArgs>)` (bringing `chipcutter` from `25` → `26` top-level subcommands while strictly preserving `size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`, and the Windows `768 KiB` stack guard).
+   - Defaults to volumetric `TriDexel`, supports `--stock-box` / `--stock-cyl` / `--stock-origin`, repeatable `--tool T#:spec`, `--tools-file`, `--target` (STEP/STL/OBJ/3MF reference solid), `--machine`, `--engine`, `--backend`, `--resolution`, `--tolerance`, `--export-stock-stl`, `--report`, and `--json`, exiting non-zero on parse errors or any critical 6-rule crash/gouge diagnostic.
    - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`).

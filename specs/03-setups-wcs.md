@@ -155,3 +155,17 @@ Extends `Setup.fixtures` (`schema_version = 3` backward-compatible) with waterti
    - Models matched twin parallel bars (`ThinEighthInch` `1/8"`, `Thin3mm`, `HeavyQuarterInch` `1/4"`, `Heavy6mm`, or `Custom`) seated beneath stock inside a vise or on the machine table, auto-spaced symmetrically to stock width or active vise inner jaw faces with live stock Z-elevation & through-cut channel clearance summaries.
 4. **1-2-3 Setup Blocks (`FixtureKind::SetupBlock123(Box<SetupBlock123Spec>)`, M141–M142):**
    - Models precision imperial (`1" × 2" × 3"` = `25.4 × 50.8 × 76.2 mm`) and metric (`25 × 50 × 75 mm`) setup blocks in all three orthogonal face-up orientations (`Flat1Up`, `OnEdge2Up`, `Standing3Up`) and three shop layouts (`Single` default for individual placement, `RiserPair` for matched pairs, `EndStop` for repeatable side stops) with arbitrary XY anchoring, yaw rotation, and Z datum reference.
+
+---
+
+## Phase 42 (Completed — p42-m2–p42-m3) — Multi-Model & Multi-Body Per-Setup Part Placement (`SetupPartPlacement`)
+
+1. **Per-Setup Part Selection & Independent Rigid Placement (`Setup.part_placements: Vec<SetupPartPlacement>`):**
+   - Each `Setup` carries an optional backward-compatible `part_placements: Vec<SetupPartPlacement>` (`#[serde(default, skip_serializing_if = "Vec::is_empty")]`), where each `SetupPartPlacement` identifies a logical part via `model_id: String` and optional `body_index: Option<u32>` (whole model vs. individual STEP solid body, keyed by `PartKey`), an `included: bool` flag (to include or exclude individual parts from this Setup without deleting them from the project), and an independent rigid `SE(3)` `transform: SetupModelTransform` (`rotate_deg`, `translate_mm`, canonical `f64` mm).
+   - **100% Single-Model Backward Compatibility:** When `Setup.part_placements` is empty, `effective_setup_part_placements` and `compose_setup_cad_document` fall back identically to pre-Phase 42 behavior (`Setup.model_transform` + `Setup.target_bodies` over `ModelRole::Part` bodies), preserving bit-for-bit golden parity.
+2. **Union Stock Auto-Sizing, WCS Anchoring, & Composed Setup Resolution:**
+   - `chip-project::compose_setup_cad_document` composes all `included == true` placed parts for a Setup (applying each part's rigid `SetupPartPlacement.transform` after project-level `ModelEntry.transform` scale/legacy frame) into a unified Setup `CadDocument` with `ComposedCadProvenance`.
+   - `Setup::resolve_with_sketches` evaluates `RelativeBox` / `RelativeCylinder` stock bounds, 27-point `ModelBoxPoint` / `StockBoxPoint` WCS anchors, and `SelectedCadFeature` WCS datums across the tight **union AABB** of all included placed parts in Setup WCS, so multiple parts can be arranged and machined simultaneously from a single shared piece of raw stock.
+   - Multi-body STEP files preserve their original STEP assembly relative positions by default on import while allowing any individual solid body to be excluded or independently translated/rotated per Setup.
+3. **Multi-Part Volumetric Stock Carryover Divergence Warning (`chip-project/src/validation.rs`):**
+   - When a downstream Setup configures `carryover_from_setup_id` on a multi-part job, `detect_carryover_inter_part_divergence` compares pairwise relative rigid transforms between shared included parts across the upstream and downstream Setups and emits a clear non-blocking validation warning whenever two parts moved independently relative to one another (preventing silent rigid-stock misalignment on multi-part Op-2 flips).

@@ -1,0 +1,1418 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[cfg(feature = "gpu-compute")]
+use std::f64::consts::PI;
+
+#[cfg(feature = "gpu-compute")]
+use chip_cad::BodyId;
+use chip_cad::{
+    CadDocument, CadKernel, MeshImportOptions, MonstertruckKernel, load_mesh_cad_document,
+};
+use chip_cam::{
+    AxisAnchor, BoxAnchor27, MotionRole, RotaryAxisKind, RotaryDriveMode, Setup, StockAxis,
+    StockConfig, ToolpathBuilder, WcsOriginMode, WorkOffsetSlot, XyArcMove,
+};
+use chip_fixtures::{sample_machined_plate_step, sample_rotary_shaft_stl_bytes};
+use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, DVec3, DisplayUnit, ParamLength};
+use chip_tools::{CutterGeometry, default_starter_tool_library};
+
+use chip_sim::{SimIssueKind, SimVerificationConfig};
+
+use chip_sim::*;
+
+#[cfg(feature = "gpu-compute")]
+fn make_test_box_mesh_body(
+    id: BodyId,
+    name: &str,
+    min: DVec3,
+    max: DVec3,
+) -> chip_cad::TriangleMeshBody {
+    let vertices_mm = vec![
+        DVec3::new(min.x, min.y, min.z),
+        DVec3::new(max.x, min.y, min.z),
+        DVec3::new(max.x, max.y, min.z),
+        DVec3::new(min.x, max.y, min.z),
+        DVec3::new(min.x, min.y, max.z),
+        DVec3::new(max.x, min.y, max.z),
+        DVec3::new(max.x, max.y, max.z),
+        DVec3::new(min.x, max.y, max.z),
+    ];
+    let raw_tris: [[u32; 3]; 12] = [
+        [0, 2, 1],
+        [0, 3, 2],
+        [4, 5, 6],
+        [4, 6, 7],
+        [0, 1, 5],
+        [0, 5, 4],
+        [3, 7, 6],
+        [3, 6, 2],
+        [0, 4, 7],
+        [0, 7, 3],
+        [1, 2, 6],
+        [1, 6, 5],
+    ];
+    let triangles = raw_tris
+        .into_iter()
+        .map(|indices| {
+            let v0 = vertices_mm[indices[0] as usize];
+            let v1 = vertices_mm[indices[1] as usize];
+            let v2 = vertices_mm[indices[2] as usize];
+            chip_cad::MeshTriangle {
+                indices,
+                normal: (v1 - v0).cross(v2 - v0).normalize_or_zero(),
+                aabb: chip_math::Aabb3::from_points([v0, v1, v2]),
+            }
+        })
+        .collect();
+    let size = max - min;
+    chip_cad::TriangleMeshBody {
+        id,
+        name: name.to_string(),
+        format: chip_cad::MeshFormat::ThreeMf,
+        detected_unit: Some(chip_cad::MeshUnitKind::Millimeter),
+        applied_unit: chip_cad::MeshUnitKind::Millimeter,
+        vertices_mm,
+        triangles,
+        aabb_mm: chip_math::Aabb3::new(min, max),
+        diagnostics: chip_cad::MeshDiagnostics {
+            raw_triangle_count: 12,
+            valid_triangle_count: 12,
+            degenerate_triangles_removed: 0,
+            welded_vertex_count: 8,
+            open_boundary_edges: 0,
+            non_manifold_edges: 0,
+            is_watertight: true,
+            signed_volume_mm3: size.x * size.y * size.z,
+        },
+    }
+}
+
+#[cfg(feature = "gpu-compute")]
+fn make_test_sculpted_dome_mesh_body(id: BodyId) -> chip_cad::TriangleMeshBody {
+    // Watertight 40 x 40 mm base block (Z = -12) topped with a smooth cosine dome (Z in [-6, -1])
+    let n = 16usize;
+    let x0 = -20.0;
+    let y0 = -20.0;
+    let step = 40.0 / n as f64;
+    let z_bot = -12.0;
+    let mut verts: Vec<DVec3> = Vec::new();
+    let top_idx = |i: usize, j: usize| -> u32 { (j * (n + 1) + i) as u32 };
+    let bot_base = ((n + 1) * (n + 1)) as u32;
+    let bot_idx = |i: usize, j: usize| -> u32 { bot_base + (j * (n + 1) + i) as u32 };
+
+    for j in 0..=n {
+        let y = y0 + j as f64 * step;
+        for i in 0..=n {
+            let x = x0 + i as f64 * step;
+            let r = (x * x + y * y).sqrt();
+            let dome = if r < 16.0 {
+                5.0 * (0.5 * (1.0 + (PI * r / 16.0).cos()))
+            } else {
+                0.0
+            };
+            verts.push(DVec3::new(x, y, -6.0 + dome));
+        }
+    }
+    for j in 0..=n {
+        let y = y0 + j as f64 * step;
+        for i in 0..=n {
+            let x = x0 + i as f64 * step;
+            verts.push(DVec3::new(x, y, z_bot));
+        }
+    }
+
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    for j in 0..n {
+        for i in 0..n {
+            let a = top_idx(i, j);
+            let b = top_idx(i + 1, j);
+            let c = top_idx(i + 1, j + 1);
+            let d = top_idx(i, j + 1);
+            tris.push([a, b, c]);
+            tris.push([a, c, d]);
+
+            let ba = bot_idx(i, j);
+            let bb = bot_idx(i + 1, j);
+            let bc = bot_idx(i + 1, j + 1);
+            let bd = bot_idx(i, j + 1);
+            tris.push([ba, bc, bb]);
+            tris.push([ba, bd, bc]);
+        }
+    }
+    // Perimeter walls
+    for i in 0..n {
+        // y = y0 (-Y face)
+        tris.push([bot_idx(i, 0), bot_idx(i + 1, 0), top_idx(i + 1, 0)]);
+        tris.push([bot_idx(i, 0), top_idx(i + 1, 0), top_idx(i, 0)]);
+        // y = +20 (+Y face)
+        tris.push([bot_idx(i + 1, n), bot_idx(i, n), top_idx(i, n)]);
+        tris.push([bot_idx(i + 1, n), top_idx(i, n), top_idx(i + 1, n)]);
+    }
+    for j in 0..n {
+        // x = x0 (-X face)
+        tris.push([bot_idx(0, j + 1), bot_idx(0, j), top_idx(0, j)]);
+        tris.push([bot_idx(0, j + 1), top_idx(0, j), top_idx(0, j + 1)]);
+        // x = +20 (+X face)
+        tris.push([bot_idx(n, j), bot_idx(n, j + 1), top_idx(n, j + 1)]);
+        tris.push([bot_idx(n, j), top_idx(n, j + 1), top_idx(n, j)]);
+    }
+
+    let triangles = tris
+        .into_iter()
+        .map(|indices| {
+            let v0 = verts[indices[0] as usize];
+            let v1 = verts[indices[1] as usize];
+            let v2 = verts[indices[2] as usize];
+            chip_cad::MeshTriangle {
+                indices,
+                normal: (v1 - v0).cross(v2 - v0).normalize_or_zero(),
+                aabb: chip_math::Aabb3::from_points([v0, v1, v2]),
+            }
+        })
+        .collect();
+    let aabb = chip_math::Aabb3::new(
+        DVec3::new(-20.0, -20.0, z_bot),
+        DVec3::new(20.0, 20.0, -1.0),
+    );
+    chip_cad::TriangleMeshBody {
+        id,
+        name: "Sculpted Dome".to_string(),
+        format: chip_cad::MeshFormat::ThreeMf,
+        detected_unit: Some(chip_cad::MeshUnitKind::Millimeter),
+        applied_unit: chip_cad::MeshUnitKind::Millimeter,
+        vertices_mm: verts,
+        triangles,
+        aabb_mm: aabb,
+        diagnostics: chip_cad::MeshDiagnostics {
+            raw_triangle_count: 0,
+            valid_triangle_count: 0,
+            degenerate_triangles_removed: 0,
+            welded_vertex_count: 0,
+            open_boundary_edges: 0,
+            non_manifold_edges: 0,
+            is_watertight: true,
+            signed_volume_mm3: 0.0,
+        },
+    }
+}
+
+#[cfg(feature = "gpu-compute")]
+#[test]
+fn gpu_vs_cpu_tridexel_end_to_end_parity_prismatic_sculpted_and_threadmill() {
+    let lib = default_starter_tool_library();
+    let flat_6 = &lib.tools[0];
+    let ball = lib
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }))
+        .unwrap();
+    let face = lib
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
+        .unwrap();
+
+    // === Case 1: 2.5D Prismatic STEP plate + Rule 1/2/5 faults ===
+    {
+        let step = sample_machined_plate_step().unwrap();
+        let doc = MonstertruckKernel
+            .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .unwrap();
+        let mut setup = Setup::new("s_td_prism", "Prismatic TriDexel", WorkOffsetSlot::G54);
+        let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+        let maabb = resolved.model_aabb_wcs;
+        let c = maabb.center();
+
+        let mut b0 = ToolpathBuilder::new("op_prism");
+        b0.rapid_to(DVec3::new(c.x - 15.0, c.y - 8.0, maabb.max.z + 10.0));
+        b0.linear_to(
+            DVec3::new(c.x - 15.0, c.y - 8.0, maabb.max.z - 2.0),
+            300.0,
+            MotionRole::Plunge,
+        );
+        b0.linear_to(
+            DVec3::new(c.x + 5.0, c.y - 8.0, maabb.max.z - 4.0),
+            800.0,
+            MotionRole::Cut,
+        );
+        b0.arc_xy_to(XyArcMove {
+            end_wcs: DVec3::new(c.x + 5.0, c.y + 8.0, maabb.max.z - 4.0),
+            center_xy: DVec2::new(c.x + 5.0, c.y),
+            radius_mm: 8.0,
+            ccw: true,
+            turns: 0,
+            feed_mm_min: 800.0,
+            role: MotionRole::Cut,
+        });
+        // Deliberate rapid crash + target gouge
+        b0.rapid_to(DVec3::new(c.x, c.y, maabb.max.z - 5.0));
+        b0.rapid_to(DVec3::new(c.x, c.y, maabb.max.z + 10.0));
+        let tp0 = b0.finish();
+
+        // Non-center-cutting FaceMill plunge (Rule 5)
+        let mut b1 = ToolpathBuilder::new("op_face_r5");
+        b1.rapid_to(DVec3::new(c.x + 12.0, c.y - 10.0, maabb.max.z + 8.0));
+        b1.linear_to(
+            DVec3::new(c.x + 12.0, c.y - 10.0, maabb.max.z - 2.0),
+            200.0,
+            MotionRole::Plunge,
+        );
+        b1.rapid_to(DVec3::new(c.x + 12.0, c.y - 10.0, maabb.max.z + 8.0));
+        let tp1 = b1.finish();
+
+        let ops = [
+            SimOperationInput {
+                op_id: "op_prism",
+                op_name: "Prismatic Slot & Fault",
+                tool: flat_6,
+                fallback_spindle_rpm: 12_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp0,
+                source_provenance: None,
+            },
+            SimOperationInput {
+                op_id: "op_face_r5",
+                op_name: "Face Plunge Rule 5",
+                tool: face,
+                fallback_spindle_rpm: 8_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp1,
+                source_provenance: None,
+            },
+        ];
+        let input = SetupSimulationInput {
+            doc: &doc,
+            setup: &resolved,
+            target_bodies: &[],
+            fixtures: &[],
+            operations: &ops,
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            ..SetupSimulationInput::new(&doc, &resolved, &[])
+        };
+        let sim_cpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            ..input
+        })
+        .unwrap();
+        let sim_gpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Gpu,
+            ..input
+        })
+        .unwrap();
+        assert!(!sim_cpu.active_backend.is_gpu);
+        assert!(sim_gpu.active_backend.is_gpu);
+
+        let vol_err = (sim_gpu.remaining_stock_volume_mm3 - sim_cpu.remaining_stock_volume_mm3)
+            .abs()
+            / sim_cpu.remaining_stock_volume_mm3.max(1.0);
+        assert!(
+            vol_err < 0.001,
+            "Prismatic TriDexel vol err {:.4}% > 0.1%",
+            vol_err * 100.0
+        );
+
+        let rc = sim_cpu.error_report.as_ref().unwrap();
+        let rg = sim_gpu.error_report.as_ref().unwrap();
+        assert!(
+            (rg.rms_error_mm - rc.rms_error_mm).abs() < 0.005,
+            "Prismatic TriDexel RMS mismatch: cpu={:.5}, gpu={:.5}",
+            rc.rms_error_mm,
+            rg.rms_error_mm
+        );
+        assert!(
+            (rg.mean_abs_error_mm - rc.mean_abs_error_mm).abs() < 0.005,
+            "Prismatic TriDexel MAE mismatch: cpu={:.5}, gpu={:.5}",
+            rc.mean_abs_error_mm,
+            rg.mean_abs_error_mm
+        );
+        assert!((rg.in_tolerance_surface_pct - rc.in_tolerance_surface_pct).abs() < 0.5);
+        assert_eq!(
+            sim_cpu.diagnostics.len(),
+            sim_gpu.diagnostics.len(),
+            "Prismatic TriDexel diag mismatch:\nCPU: {:#?}\nGPU: {:#?}",
+            sim_cpu.diagnostics,
+            sim_gpu.diagnostics
+        );
+        for (dc, dg) in sim_cpu.diagnostics.iter().zip(sim_gpu.diagnostics.iter()) {
+            assert_eq!(dc.kind, dg.kind);
+            assert_eq!(dc.severity, dg.severity);
+            assert_eq!(dc.op_idx, dg.op_idx);
+        }
+    }
+
+    // === Case 2: 3-axis sculpted dome mesh with BallEndmill 3D finishing passes ===
+    {
+        let dome = make_test_sculpted_dome_mesh_body(BodyId(0));
+        let mut doc = CadDocument::empty();
+        doc.source_name = "dome.stl".to_string();
+        doc.aabb_mm = dome.aabb_mm;
+        doc.meshes = vec![dome];
+
+        let mut setup = Setup::new("s_td_dome", "Sculpted Dome", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(44.0),
+            depth_y: ParamLength::from_mm(44.0),
+            height_z: ParamLength::from_mm(14.0),
+            xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+            z_align: chip_cam::FixedBoxZAlign::default(),
+        };
+        let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+        let mut bd = ToolpathBuilder::new("op_dome_3d");
+        bd.rapid_to(DVec3::new(-18.0, -14.0, 10.0));
+        for row in 0..8 {
+            let y = -14.0 + row as f64 * 4.0;
+            let dir = if row % 2 == 0 { 1.0 } else { -1.0 };
+            for step in 0..=12 {
+                let u = step as f64 / 12.0;
+                let x = if dir > 0.0 {
+                    -18.0 + 36.0 * u
+                } else {
+                    18.0 - 36.0 * u
+                };
+                let r = (x * x + y * y).sqrt();
+                let dome_z = if r < 16.0 {
+                    -5.0 + 5.0 * (0.5 * (1.0 + (PI * r / 16.0).cos()))
+                } else {
+                    -5.0
+                };
+                bd.linear_to(DVec3::new(x, y, dome_z), 1200.0, MotionRole::FinishCut);
+            }
+        }
+        bd.rapid_to(DVec3::new(18.0, 14.0, 10.0));
+        let tp_dome = bd.finish();
+
+        let ops = [SimOperationInput {
+            op_id: "op_dome_3d",
+            op_name: "3D Ball Parallel",
+            tool: ball,
+            fallback_spindle_rpm: 16_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp_dome,
+            source_provenance: None,
+        }];
+        let input = SetupSimulationInput {
+            doc: &doc,
+            setup: &resolved,
+            target_bodies: &[],
+            fixtures: &[],
+            operations: &ops,
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            ..SetupSimulationInput::new(&doc, &resolved, &[])
+        };
+        let sim_cpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            ..input
+        })
+        .unwrap();
+        let sim_gpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Gpu,
+            ..input
+        })
+        .unwrap();
+        assert!(sim_gpu.active_backend.is_gpu);
+
+        let vol_err = (sim_gpu.remaining_stock_volume_mm3 - sim_cpu.remaining_stock_volume_mm3)
+            .abs()
+            / sim_cpu.remaining_stock_volume_mm3.max(1.0);
+        assert!(
+            vol_err < 0.001,
+            "Sculpted dome TriDexel vol err {:.4}% > 0.1%",
+            vol_err * 100.0
+        );
+        let rc = sim_cpu.error_report.as_ref().unwrap();
+        let rg = sim_gpu.error_report.as_ref().unwrap();
+        assert!(
+            (rg.rms_error_mm - rc.rms_error_mm).abs() < 0.005,
+            "Sculpted dome RMS mismatch: cpu={:.5}, gpu={:.5}",
+            rc.rms_error_mm,
+            rg.rms_error_mm
+        );
+        assert!(
+            (rg.mean_abs_error_mm - rc.mean_abs_error_mm).abs() < 0.005,
+            "Sculpted dome MAE mismatch: cpu={:.5}, gpu={:.5}",
+            rc.mean_abs_error_mm,
+            rg.mean_abs_error_mm
+        );
+    }
+
+    // === Case 3: Helical ThreadMill undercut (true 3D multi-span internal threads) ===
+    {
+        let empty_doc = CadDocument::empty();
+        let mut setup = Setup::new("s_td_tm", "ThreadMill Helical", WorkOffsetSlot::G54);
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(100.0),
+            depth_y: ParamLength::from_mm(100.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+            z_align: chip_cam::FixedBoxZAlign::default(),
+        };
+        let resolved = setup.resolve(&empty_doc, DisplayUnit::Millimeter).unwrap();
+
+        // Pre-drill pilot bore with flat endmill, then cut helical multi-tooth internal thread
+        let mut bp = ToolpathBuilder::new("op_pilot");
+        bp.rapid_to(DVec3::new(0.0, 0.0, 6.0));
+        bp.linear_to(DVec3::new(0.0, 0.0, -16.0), 300.0, MotionRole::Plunge);
+        // Circular bore of R=1.5 with 6mm flat endmill -> 9mm pilot bore
+        for k in 0..=24 {
+            let ang = (k as f64 / 24.0) * std::f64::consts::TAU;
+            bp.linear_to(
+                DVec3::new(1.5 * ang.cos(), 1.5 * ang.sin(), -16.0),
+                600.0,
+                MotionRole::Cut,
+            );
+        }
+        bp.rapid_to(DVec3::new(0.0, 0.0, 6.0));
+        let tp_pilot = bp.finish();
+
+        let tm_tool = chip_tools::Tool {
+            id: chip_tools::ToolId("tm_m12".to_string()),
+            tool_number: 9,
+            length_offset_number: 9,
+            diameter_offset_number: 9,
+            name: "M12 Multi-Form ThreadMill".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: chip_tools::SpindleDirection::Cw,
+            default_coolant: chip_tools::CoolantMode::Flood,
+            stickout_length_mm: 24.0,
+            geometry: CutterGeometry::ThreadMill {
+                diameter_mm: 7.5,
+                neck_diameter_mm: 4.0,
+                neck_length_mm: 18.0,
+                pitch_mm: 1.75,
+                teeth_count: 5,
+                thread_angle_deg: 60.0,
+                flute_length_mm: 9.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+            presets: Vec::new(),
+        };
+
+        let mut bt = ToolpathBuilder::new("op_thread");
+        bt.rapid_to(DVec3::new(0.0, 0.0, 6.0));
+        bt.linear_to(DVec3::new(0.0, 0.0, -14.0), 400.0, MotionRole::Plunge);
+        let r_hel = 2.25; // cuts to radius 2.25 + 3.75 = 6.0 mm (M12 major radius)
+        bt.linear_to(DVec3::new(r_hel, 0.0, -14.0), 300.0, MotionRole::LeadIn);
+        let steps = 36usize;
+        for k in 1..=steps {
+            let u = k as f64 / steps as f64;
+            let ang = u * std::f64::consts::TAU;
+            let z = -14.0 + 1.75 * u;
+            bt.linear_to(
+                DVec3::new(r_hel * ang.cos(), r_hel * ang.sin(), z),
+                500.0,
+                MotionRole::Cut,
+            );
+        }
+        bt.linear_to(DVec3::new(0.0, 0.0, -12.25), 400.0, MotionRole::LeadOut);
+        bt.rapid_to(DVec3::new(0.0, 0.0, 6.0));
+        let tp_thread = bt.finish();
+
+        let ops = [
+            SimOperationInput {
+                op_id: "op_pilot",
+                op_name: "Pilot Bore",
+                tool: flat_6,
+                fallback_spindle_rpm: 12_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp_pilot,
+                source_provenance: None,
+            },
+            SimOperationInput {
+                op_id: "op_thread",
+                op_name: "Helical ThreadMill",
+                tool: &tm_tool,
+                fallback_spindle_rpm: 8_000.0,
+                intentional_edge_break_mm: 0.0,
+                toolpath: &tp_thread,
+                source_provenance: None,
+            },
+        ];
+        let input = SetupSimulationInput {
+            doc: &empty_doc,
+            setup: &resolved,
+            target_bodies: &[],
+            fixtures: &[],
+            operations: &ops,
+            resolution: SimResolution::Standard,
+            kinematics: MachineKinematicsConfig::default(),
+            verify_config: SimVerificationConfig::default(),
+            initial_stock: None,
+            initial_raw_volume_mm3: None,
+            carried_over_from_setup: None,
+            cancel: None,
+            ..SetupSimulationInput::new(&empty_doc, &resolved, &[])
+        };
+        let sim_cpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            ..input
+        })
+        .unwrap();
+        let sim_gpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Gpu,
+            ..input
+        })
+        .unwrap();
+        assert!(sim_gpu.active_backend.is_gpu);
+
+        let vol_err = (sim_gpu.remaining_stock_volume_mm3 - sim_cpu.remaining_stock_volume_mm3)
+            .abs()
+            / sim_cpu.remaining_stock_volume_mm3.max(1.0);
+        assert!(
+            vol_err < 0.001,
+            "ThreadMill helical TriDexel vol err {:.4}% > 0.1% (cpu={:.2}, gpu={:.2})",
+            vol_err * 100.0,
+            sim_cpu.remaining_stock_volume_mm3,
+            sim_gpu.remaining_stock_volume_mm3
+        );
+        assert_eq!(sim_cpu.diagnostics.len(), sim_gpu.diagnostics.len());
+    }
+}
+
+#[cfg(feature = "gpu-compute")]
+#[test]
+fn gpu_bvh_multibody_stl_target_bodies_filter_matches_cpu_tridexel_and_cylindrical() {
+    // Two disjoint 20 x 20 x 10 mm mesh bodies inside the same CadDocument (including
+    // MESH_FACE_SENTINEL pick_triangles to guard against multi-body bleed-through).
+    let mesh_left = make_test_box_mesh_body(
+        BodyId(0),
+        "Left Part",
+        DVec3::new(0.0, 0.0, -10.0),
+        DVec3::new(20.0, 20.0, 0.0),
+    );
+    let mesh_right = make_test_box_mesh_body(
+        BodyId(1),
+        "Right Part",
+        DVec3::new(30.0, 0.0, -10.0),
+        DVec3::new(50.0, 20.0, 0.0),
+    );
+
+    let mut render_mesh = chip_cad::build_render_mesh_for_triangle_mesh(
+        &mesh_left,
+        35.0,
+        chip_cad::MESH_FACE_SENTINEL,
+    );
+    let rm_right = chip_cad::build_render_mesh_for_triangle_mesh(
+        &mesh_right,
+        35.0,
+        chip_cad::MESH_FACE_SENTINEL,
+    );
+    let v_off = render_mesh.vertices.len() as u32;
+    render_mesh.vertices.extend(rm_right.vertices);
+    render_mesh
+        .indices
+        .extend(rm_right.indices.into_iter().map(|i| i + v_off));
+    render_mesh.pick_triangles.extend(rm_right.pick_triangles);
+
+    let full_aabb = chip_math::Aabb3::new(DVec3::new(0.0, 0.0, -10.0), DVec3::new(50.0, 20.0, 0.0));
+    let mut doc = CadDocument::empty();
+    doc.source_name = "two_bodies.3mf".to_string();
+    doc.meshes = vec![mesh_left, mesh_right];
+    doc.aabb_mm = full_aabb;
+    doc.render_mesh = render_mesh;
+
+    let mut setup = Setup::new("s_mb_gpu", "MultiBody GPU BVH", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+        anchor: BoxAnchor27 {
+            x: AxisAnchor::Min,
+            y: AxisAnchor::Min,
+            z: AxisAnchor::Max,
+        },
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(54.0),
+        depth_y: ParamLength::from_mm(24.0),
+        height_z: ParamLength::from_mm(14.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::default(),
+    };
+    let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+    let input_right = SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[BodyId(1)],
+        fixtures: &[],
+        operations: &[],
+        resolution: SimResolution::Standard,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    };
+    let cpu_td = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..input_right
+    })
+    .unwrap();
+    let gpu_td = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Gpu,
+        ..input_right
+    })
+    .unwrap();
+    assert!(gpu_td.active_backend.is_gpu);
+
+    let tgt_cpu = cpu_td.target_tridexel_stock.as_ref().unwrap();
+    let tgt_gpu = gpu_td.target_tridexel_stock.as_ref().unwrap();
+    assert!(
+        (tgt_gpu.compute_volume_mm3() - 4_000.0).abs() < 100.0,
+        "GPU BVH filtered BodyId(1) target vol expected ~4000, got {:.1}",
+        tgt_gpu.compute_volume_mm3()
+    );
+    assert!(
+        (tgt_gpu.compute_volume_mm3() - tgt_cpu.compute_volume_mm3()).abs() < 50.0,
+        "GPU vs CPU filtered BodyId(1) target vol mismatch: gpu={:.1}, cpu={:.1}",
+        tgt_gpu.compute_volume_mm3(),
+        tgt_cpu.compute_volume_mm3()
+    );
+    assert!(
+        tgt_gpu.sample_top_z(10.0, 10.0).is_none(),
+        "excluded BodyId(0) must NOT appear in GPU BVH TriDexel target"
+    );
+    assert!(
+        tgt_gpu.sample_top_z(40.0, 10.0).is_some(),
+        "selected BodyId(1) must appear in GPU BVH TriDexel target"
+    );
+
+    let rep_cpu = cpu_td.error_report.as_ref().unwrap();
+    let rep_gpu = gpu_td.error_report.as_ref().unwrap();
+    assert!(
+        (rep_gpu.target_volume_mm3 - rep_cpu.target_volume_mm3).abs() < 50.0,
+        "GPU vs CPU report target vol mismatch"
+    );
+    assert!(
+        (rep_gpu.excess_volume_mm3 - rep_cpu.excess_volume_mm3).abs() < 50.0,
+        "GPU vs CPU report excess vol mismatch"
+    );
+
+    // Also check Cylindrical GPU BVH target rasterization honors target_bodies filter!
+    let mut setup_cyl = Setup::new("s_mb_cyl", "MultiBody Cyl", WorkOffsetSlot::G54);
+    setup_cyl.wcs.origin = WcsOriginMode::ModelBoxPoint {
+        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+    };
+    setup_cyl.stock = StockConfig::FixedCylinder {
+        axis: StockAxis::X,
+        diameter: ParamLength::from_mm(40.0),
+        length: ParamLength::from_mm(60.0),
+        axial_top_offset: ParamLength::from_mm(0.0),
+    };
+    setup_cyl.rotary.mode = RotaryDriveMode::TwoLinearPlusRotary;
+    setup_cyl.rotary.axis = RotaryAxisKind::XAxis;
+    let res_cyl = setup_cyl.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+    let in_cyl = SetupSimulationInput {
+        doc: &doc,
+        setup: &res_cyl,
+        target_bodies: &[BodyId(1)],
+        fixtures: &[],
+        operations: &[],
+        resolution: SimResolution::Standard,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        ..SetupSimulationInput::new(&doc, &res_cyl, &[])
+    };
+    let cpu_cyl = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..in_cyl
+    })
+    .unwrap();
+    let gpu_cyl = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Gpu,
+        ..in_cyl
+    })
+    .unwrap();
+    assert!(gpu_cyl.active_backend.is_gpu);
+    let cc = cpu_cyl.as_cylindrical().unwrap();
+    let cg = gpu_cyl.as_cylindrical().unwrap();
+    let mut max_rt_diff = 0.0_f64;
+    let mut hit_count = 0usize;
+    for (a, b) in cc.r_target.iter().zip(cg.r_target.iter()) {
+        assert_eq!(*a >= 0.0, *b >= 0.0);
+        if *a >= 0.0 {
+            hit_count += 1;
+            max_rt_diff = max_rt_diff.max((f64::from(*a) - f64::from(*b)).abs());
+        }
+    }
+    assert!(hit_count > 100);
+    assert!(
+        max_rt_diff < 5e-3,
+        "Multi-body Cylindrical GPU BVH r_target max diff {max_rt_diff:.5} mm"
+    );
+}
+
+#[test]
+fn indexed_step_cylindrical_target_metrics_non_zero_rms_and_cpu_gpu_parity() {
+    use std::sync::atomic::AtomicBool;
+
+    use chip_cad::SurfaceKind;
+    use chip_cam::{
+        FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem, Operation, OperationGenRequest,
+        OperationKind, OperationRotaryMode, compute_index_angle_for_normal,
+        generate_operation_toolpath_with_rest,
+    };
+    use chip_fixtures::tutorial_indexed_4side_block_step;
+
+    let step = tutorial_indexed_4side_block_step().unwrap();
+    let doc = MonstertruckKernel
+        .load_step_bytes(
+            "11-indexed-multiface-block.step",
+            step.as_bytes(),
+            DEFAULT_TESS_CHORD_TOL_MM,
+        )
+        .unwrap();
+
+    let mut setup = Setup::new("s_idx_step", "Indexed 3+1 STEP", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(90.0),
+        depth_y: ParamLength::from_mm(36.0),
+        height_z: ParamLength::from_mm(36.0),
+        xy_align: FixedBoxXyAlign::CenterXy,
+        z_align: FixedBoxZAlign::CenterZ,
+    };
+    setup.rotary.mode = RotaryDriveMode::Indexed3Plus1;
+    setup.rotary.axis = RotaryAxisKind::XAxis;
+    setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
+    setup.rotary.chuck_length = ParamLength::from_mm(20.0);
+    setup.rotary.chuck_diameter = ParamLength::from_mm(65.0);
+    let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+    let rot = resolved.rotary.unwrap();
+
+    let lib = default_starter_tool_library();
+    let flat_6 = &lib.tools[0];
+    let cancel = AtomicBool::new(false);
+
+    // Generate all 5 indexed planar face operations (0°, 45°, 90°, 180°, 270°)
+    let mut generated = Vec::new();
+    for face in &doc.faces {
+        let SurfaceKind::Plane { normal, .. } = face.surface else {
+            continue;
+        };
+        let n_wcs = resolved.frame.world_to_local_dir(normal);
+        let Some(angle_deg) = compute_index_angle_for_normal(n_wcs, &rot) else {
+            continue;
+        };
+        let Some(binding) = doc.bind_face(face.id) else {
+            continue;
+        };
+        let mut op = Operation::new(
+            format!("op_idx_{}", angle_deg.round() as i32),
+            format!("Indexed {angle_deg:.0}°"),
+            OperationKind::Pocket2D,
+        );
+        op.tool_id = Some(flat_6.id.clone());
+        op.selections
+            .push(GeometrySelectionItem::PlanarFace { binding });
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(2.5);
+        op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg };
+        let tp = generate_operation_toolpath_with_rest(&OperationGenRequest {
+            doc: &doc,
+            sketches: &[],
+            setup: &resolved,
+            op: &op,
+            tool: flat_6,
+            clearing_tool: None,
+            display_unit: DisplayUnit::Millimeter,
+            is_first_tool_in_setup: generated.is_empty(),
+            upstream_rest: &[],
+            carryover_stock: None,
+            fixtures: &[],
+            shared_avoid_regions: &[],
+            cancel: &cancel,
+        })
+        .unwrap();
+        generated.push((op, tp));
+    }
+    assert_eq!(generated.len(), 5, "expected 5 indexed planar faces");
+
+    let sim_ops: Vec<SimOperationInput<'_>> = generated
+        .iter()
+        .map(|(op, tp)| SimOperationInput {
+            op_id: &op.id,
+            op_name: &op.name,
+            tool: flat_6,
+            fallback_spindle_rpm: 12_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: tp,
+            source_provenance: None,
+        })
+        .collect();
+
+    let input = SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[],
+        fixtures: &[],
+        operations: &sim_ops,
+        resolution: SimResolution::Standard,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    };
+
+    let cpu = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..input
+    })
+    .unwrap();
+    assert!(cpu.passed());
+    assert!(
+        !cpu.has_issue(SimIssueKind::PolarRotaryCenterlineVoid),
+        "centered indexed bar must not trigger off-axis centerline void warning"
+    );
+    let rc = cpu
+        .error_report
+        .as_ref()
+        .expect("11-indexed-step must produce a Cylindrical StockErrorReport");
+    let cpu_stub = rc
+        .holding_stub_volume_mm3
+        .expect("11-indexed-step 90 mm bar with 70 mm part must report holding_stub_volume_mm3");
+    let cpu_part_ex = rc
+        .part_excess_volume_mm3
+        .expect("11-indexed-step must report part_excess_volume_mm3");
+    assert!(
+        cpu_stub > 20_000.0,
+        "expected ~25,920 mm^3 unmachined bar stub ends, got {:.1}",
+        cpu_stub
+    );
+    assert!(
+        cpu_part_ex < cpu_stub,
+        "part excess ({cpu_part_ex:.1}) must exclude unmachined stub ({cpu_stub:.1})"
+    );
+    assert!(
+        rc.rms_error_mm < 1.0,
+        "11-indexed-step part-window RMS must ignore uncut bar ends, got {:.4}",
+        rc.rms_error_mm
+    );
+    assert!(
+        rc.max_excess_mm < 10.0,
+        "max_excess must reflect machined part window rather than 36x36 bar stub corner, got {:.3}",
+        rc.max_excess_mm
+    );
+    assert!(
+        rc.max_gouge_mm < 0.01,
+        "indexed STEP faces must be gouge-free, got {:.5}",
+        rc.max_gouge_mm
+    );
+    assert!(
+        rc.in_tolerance_surface_pct >= 90.0,
+        "expected >=90% in-tolerance surface inside the 70 mm machined part window, got {:.2}%",
+        rc.in_tolerance_surface_pct
+    );
+
+    #[cfg(feature = "gpu-compute")]
+    if GpuSimContext::shared_headless().is_some() {
+        let gpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::Heightmap,
+            backend_choice: SimComputeBackendChoice::Gpu,
+            ..input
+        })
+        .unwrap();
+        assert!(gpu.active_backend.is_gpu);
+        assert_eq!(gpu.critical_error_count(), 0);
+        let rg = gpu.error_report.as_ref().unwrap();
+        let gpu_stub = rg
+            .holding_stub_volume_mm3
+            .expect("GPU must report holding_stub_volume_mm3");
+        let gpu_part_ex = rg
+            .part_excess_volume_mm3
+            .expect("GPU must report part_excess_volume_mm3");
+        assert!(
+            (gpu_stub - cpu_stub).abs() < 25.0,
+            "holding_stub parity cpu={cpu_stub:.1} gpu={gpu_stub:.1}"
+        );
+        assert!(
+            (gpu_part_ex - cpu_part_ex).abs() < 25.0,
+            "part_excess parity cpu={cpu_part_ex:.1} gpu={gpu_part_ex:.1}"
+        );
+        let vol_err = (gpu.remaining_stock_volume_mm3 - cpu.remaining_stock_volume_mm3).abs()
+            / cpu.remaining_stock_volume_mm3.max(1.0);
+        assert!(vol_err < 0.001, "vol parity err {:.4}%", vol_err * 100.0);
+        assert!(
+            (rg.rms_error_mm - rc.rms_error_mm).abs() < 0.01,
+            "RMS parity cpu={:.4} gpu={:.4}",
+            rc.rms_error_mm,
+            rg.rms_error_mm
+        );
+        assert!(
+            (rg.mean_abs_error_mm - rc.mean_abs_error_mm).abs() < 0.01,
+            "MAE parity cpu={:.4} gpu={:.4}",
+            rc.mean_abs_error_mm,
+            rg.mean_abs_error_mm
+        );
+        assert!(
+            (rg.max_excess_mm - rc.max_excess_mm).abs() < 0.01,
+            "max_excess parity cpu={:.4} gpu={:.4}",
+            rc.max_excess_mm,
+            rg.max_excess_mm
+        );
+        assert!(
+            (rg.in_tolerance_surface_pct - rc.in_tolerance_surface_pct).abs() < 0.5,
+            "in_tol parity cpu={:.2}% gpu={:.2}%",
+            rc.in_tolerance_surface_pct,
+            rg.in_tolerance_surface_pct
+        );
+    }
+}
+
+#[test]
+fn rotary_tridexel_indexed_below_equator_removes_all_cut_material_and_matches_cpu_gpu() {
+    let stl = sample_rotary_shaft_stl_bytes();
+    let doc =
+        load_mesh_cad_document("rotary_shaft.stl", &stl, &MeshImportOptions::default()).unwrap();
+    let lib = default_starter_tool_library();
+    let flat_3mm = lib
+        .tools
+        .iter()
+        .find(|t| {
+            matches!(
+                t.geometry,
+                CutterGeometry::FlatEndmill { diameter_mm, .. } if diameter_mm <= 4.0
+            )
+        })
+        .unwrap_or(&lib.tools[0]);
+
+    let mut setup = Setup::new("s_rot_td", "Rotary Indexed Tri-Dexel", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+    };
+    setup.stock = StockConfig::FixedCylinder {
+        axis: StockAxis::X,
+        diameter: ParamLength::from_mm(42.0),
+        length: ParamLength::from_mm(80.0),
+        axial_top_offset: ParamLength::from_mm(0.0),
+    };
+    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+    setup.rotary.axis = RotaryAxisKind::XAxis;
+    let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+    // Indexed 3+1 cuts on 0°, 90°, 180°, 270° including a multi-stepdown A=0° off-centerline
+    // roughing slot extending below Z = 0 (Z = +6 -> 0 -> -5 -> -10.5 at Y = -17.0 mm, leaving
+    // outer rim intact while cutting cleanly through the bottom of the cylinder).
+    let mut b = ToolpathBuilder::new("op_idx_rough");
+    b.rotary_rapid_to(DVec3::new(-15.0, -17.0, 28.0), 0.0);
+    for &z_lvl in &[6.0_f64, 0.0, -5.0, -10.5] {
+        b.rotary_linear_to(
+            DVec3::new(-15.0, -17.0, z_lvl),
+            0.0,
+            300.0,
+            21.0,
+            MotionRole::Plunge,
+        );
+        b.rotary_linear_to(
+            DVec3::new(15.0, -17.0, z_lvl),
+            0.0,
+            600.0,
+            21.0,
+            MotionRole::Cut,
+        );
+        b.rotary_rapid_to(DVec3::new(15.0, -17.0, 28.0), 0.0);
+        b.rotary_rapid_to(DVec3::new(-15.0, -17.0, 28.0), 0.0);
+    }
+    for &ang in &[90.0_f64, 180.0, 270.0] {
+        b.rotary_rapid_to(DVec3::new(-12.0, 0.0, 28.0), ang);
+        b.rotary_linear_to(
+            DVec3::new(-12.0, 0.0, 16.5),
+            ang,
+            300.0,
+            16.5,
+            MotionRole::Plunge,
+        );
+        b.rotary_linear_to(
+            DVec3::new(12.0, 0.0, 16.5),
+            ang,
+            600.0,
+            16.5,
+            MotionRole::Cut,
+        );
+        b.rotary_rapid_to(DVec3::new(12.0, 0.0, 28.0), ang);
+    }
+    let tp = b.finish();
+
+    let input = SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[],
+        fixtures: &[],
+        operations: &[SimOperationInput {
+            op_id: "op_idx_rough",
+            op_name: "Indexed Adaptive Rough",
+            tool: flat_3mm,
+            fallback_spindle_rpm: 12_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp,
+            source_provenance: None,
+        }],
+        resolution: SimResolution::Standard,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    };
+
+    let cpu = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::TriDexel,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        ..input
+    })
+    .unwrap();
+    assert_eq!(cpu.engine, SimEngineKind::TriDexel);
+    assert!(cpu.is_rotary());
+    let td_cpu = cpu
+        .as_tridexel()
+        .expect("SimEngineKind::TriDexel on rotary setup must produce TriDexelStock");
+    assert!(
+        td_cpu
+            .sample_top_z(0.0, -17.0)
+            .is_some_and(|z| (z - (-10.5)).abs() < 0.05),
+        "deep A=0° cut below equator must remove material all the way to Z=-10.5 at (0, -17), got {:?}",
+        td_cpu.sample_top_z(0.0, -17.0)
+    );
+    // Analytical breakthrough window at Z=-10.5 on R=21 cylinder for 3.175mm cutter at Y=-17.0 is
+    // Y in [-18.5875, -18.1865]; sample at Y=-18.45 (well inside the breakthrough window).
+    assert!(
+        td_cpu.sample_top_z(0.0, -18.45).is_none(),
+        "deep A=0° cut to Z=-10.5 must break cleanly through cylinder bottom at (0, -18.45), got {:?}",
+        td_cpu.sample_top_z(0.0, -18.45)
+    );
+    assert!(
+        td_cpu.sample_top_z(0.0, -20.0).is_some_and(|z| z > 5.0),
+        "outer cylindrical rim outside cutter width must remain intact"
+    );
+    assert!(
+        (2_800.0..=3_600.0).contains(&cpu.removed_volume_mm3),
+        "expected ~3,196 mm^3 removed volume across 4 indexed sides, got {:.1}",
+        cpu.removed_volume_mm3
+    );
+    let rc = cpu
+        .error_report
+        .as_ref()
+        .expect("rotary Tri-Dexel must populate StockErrorReport");
+    assert!(rc.rms_error_mm.is_finite() && rc.target_volume_mm3 > 10_000.0);
+
+    // Verify incremental playback cursor sync matches final stock cleanly
+    let mid_stock = cpu.reconstruct_stock_at_time(cpu.timeline.total_time_sec * 0.5);
+    assert!(mid_stock.is_rotary());
+    assert!(
+        mid_stock.compute_volume_mm3() < cpu.initial_stock_volume_mm3
+            && mid_stock.compute_volume_mm3() >= cpu.remaining_stock_volume_mm3 - 1.0
+    );
+
+    #[cfg(feature = "gpu-compute")]
+    if GpuSimContext::shared_headless().is_some() {
+        let gpu = run_setup_simulation(&SetupSimulationInput {
+            engine: SimEngineKind::TriDexel,
+            backend_choice: SimComputeBackendChoice::Gpu,
+            ..input
+        })
+        .unwrap();
+        assert!(gpu.active_backend.is_gpu);
+        assert_eq!(gpu.engine, SimEngineKind::TriDexel);
+        assert!(gpu.is_rotary());
+        let td_gpu = gpu.as_tridexel().expect("expected GPU TriDexelStock");
+        assert!(
+            td_gpu
+                .sample_top_z(0.0, -17.0)
+                .is_some_and(|z| (z - (-10.5)).abs() < 0.05)
+        );
+        assert!(td_gpu.sample_top_z(0.0, -18.45).is_none());
+        let vol_err = (gpu.remaining_stock_volume_mm3 - cpu.remaining_stock_volume_mm3).abs()
+            / cpu.remaining_stock_volume_mm3.max(1.0);
+        assert!(
+            vol_err < 0.002,
+            "rotary Tri-Dexel CPU vs GPU volume parity err {:.4}%",
+            vol_err * 100.0
+        );
+        let rg = gpu.error_report.as_ref().unwrap();
+        assert!(
+            (rg.rms_error_mm - rc.rms_error_mm).abs() < 0.05,
+            "rotary Tri-Dexel RMS parity cpu={:.4} gpu={:.4}",
+            rc.rms_error_mm,
+            rg.rms_error_mm
+        );
+    }
+}
+
+#[test]
+fn simulation_reports_monotonic_percent_complete_and_honors_cancellation() {
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+    use chip_sim::progress::{SimProgressStage, SimProgressTracker};
+
+    let lib = default_starter_tool_library();
+    let flat_6mm = &lib.tools[0];
+
+    let mut setup = Setup::new("s_prog", "Progress Setup", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(100.0),
+        depth_y: ParamLength::from_mm(100.0),
+        height_z: ParamLength::from_mm(20.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::CenterZ,
+    };
+    let doc = CadDocument::empty();
+    let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+    let mut b = ToolpathBuilder::new("op_prog");
+    b.rapid_to(DVec3::new(-30.0, -25.0, 8.0));
+    b.linear_to(DVec3::new(-30.0, -25.0, -3.0), 300.0, MotionRole::Plunge);
+    for row in 0..20 {
+        let y = -25.0 + (row as f64) * 2.5;
+        let x_end = if row % 2 == 0 { 30.0 } else { -30.0 };
+        b.linear_to(DVec3::new(x_end, y, -3.0), 800.0, MotionRole::Cut);
+        if row < 19 {
+            b.linear_to(DVec3::new(x_end, y + 2.5, -3.0), 800.0, MotionRole::Cut);
+        }
+    }
+    b.rapid_to(DVec3::new(30.0, 25.0, 8.0));
+    let tp = b.finish();
+
+    let observed = Arc::new(Mutex::new(Vec::<(u8, SimProgressStage)>::new()));
+    let observed_cb = Arc::clone(&observed);
+    let tracker_slot: Arc<Mutex<Option<Arc<SimProgressTracker>>>> = Arc::new(Mutex::new(None));
+    let tracker_slot_cb = Arc::clone(&tracker_slot);
+    let tracker = Arc::new(SimProgressTracker::with_callback(Arc::new(move || {
+        if let Some(t) = tracker_slot_cb.lock().unwrap().as_ref() {
+            let snap = t.snapshot();
+            observed_cb
+                .lock()
+                .unwrap()
+                .push((snap.percent_rounded(), snap.stage));
+        }
+    })));
+    *tracker_slot.lock().unwrap() = Some(Arc::clone(&tracker));
+
+    let input = SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[],
+        fixtures: &[],
+        operations: &[SimOperationInput {
+            op_id: "op_prog",
+            op_name: "Progress Raster",
+            tool: flat_6mm,
+            fallback_spindle_rpm: 12_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp,
+            source_provenance: None,
+        }],
+        resolution: SimResolution::Standard,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    };
+
+    let _res = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        progress: Some(tracker.full_scope()),
+        ..input
+    })
+    .unwrap();
+
+    let final_snap = tracker.snapshot();
+    assert_eq!(final_snap.percent_rounded(), 100);
+    assert_eq!(final_snap.stage, SimProgressStage::Complete);
+
+    let log = observed.lock().unwrap();
+    assert!(
+        log.len() >= 5,
+        "expected multiple intermediate progress updates, got {log:?}"
+    );
+    assert!(
+        log.iter()
+            .any(|(pct, st)| *pct > 10 && *pct < 95 && *st == SimProgressStage::Sweeping),
+        "expected mid-sweep percentage updates in (10, 95), got {log:?}"
+    );
+    for w in log.windows(2) {
+        assert!(
+            w[1].0 >= w[0].0,
+            "progress percentage must be monotonic, saw regression {} -> {}",
+            w[0].0,
+            w[1].0
+        );
+    }
+
+    // Pre-cancelled run must return Cancelled without reporting 100% completion.
+    let cancel = AtomicBool::new(true);
+    let cancel_tracker = SimProgressTracker::new();
+    let cancel_input = SetupSimulationInput {
+        cancel: Some(&cancel),
+        ..input
+    };
+    let err = run_setup_simulation(&SetupSimulationInput {
+        engine: SimEngineKind::Heightmap,
+        backend_choice: SimComputeBackendChoice::Cpu,
+        progress: Some(cancel_tracker.full_scope()),
+        ..cancel_input
+    })
+    .unwrap_err();
+    assert!(matches!(err, SimError::Cancelled));
+    assert!(cancel_tracker.snapshot().percent_rounded() < 100);
+}
+
+#[cfg(feature = "gpu-compute")]
+#[test]
+fn batched_gpu_sweep_matches_cpu_volume_and_exact_violation_segment_on_long_path() {
+    let Some(_) = GpuSimContext::shared_headless() else {
+        return;
+    };
+
+    let lib = default_starter_tool_library();
+    let flat_6mm = &lib.tools[0];
+    let mut setup = Setup::new("s_batch_gpu", "Batched GPU Setup", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = StockConfig::FixedBox {
+        width_x: ParamLength::from_mm(100.0),
+        depth_y: ParamLength::from_mm(100.0),
+        height_z: ParamLength::from_mm(20.0),
+        xy_align: chip_cam::FixedBoxXyAlign::CenterXy,
+        z_align: chip_cam::FixedBoxZAlign::CenterZ,
+    };
+    let doc = CadDocument::empty();
+    let resolved = setup.resolve(&doc, DisplayUnit::Millimeter).unwrap();
+
+    // Build >300 segments spanning multiple GPU sweep batches, with a deliberate G0 rapid crash
+    // into uncut stock at a known mid-batch segment index.
+    let mut b = ToolpathBuilder::new("op_batch");
+    b.rapid_to(DVec3::new(-40.0, -30.0, 10.0));
+    b.linear_to(DVec3::new(-40.0, -30.0, -2.0), 400.0, MotionRole::Plunge);
+    for row in 0..160 {
+        let y = -30.0 + (row as f64) * 0.35;
+        let x_a = if row % 2 == 0 { -40.0 } else { 40.0 };
+        let x_b = -x_a;
+        b.linear_to(DVec3::new(x_a, y, -2.0), 1200.0, MotionRole::Cut);
+        b.linear_to(DVec3::new(x_b, y, -2.0), 1200.0, MotionRole::Cut);
+        if row == 110 {
+            // Deliberate G0 rapid plunge/drag through uncut stock on the far side
+            b.rapid_to(DVec3::new(x_b, 35.0, -4.0));
+            b.rapid_to(DVec3::new(x_b, y, 5.0));
+            b.linear_to(DVec3::new(x_b, y, -2.0), 400.0, MotionRole::Plunge);
+        }
+    }
+    b.rapid_to(DVec3::new(0.0, 0.0, 10.0));
+    let tp = b.finish();
+    assert!(tp.segments_wcs.len() > 300);
+
+    let input = SetupSimulationInput {
+        doc: &doc,
+        setup: &resolved,
+        target_bodies: &[],
+        fixtures: &[],
+        operations: &[SimOperationInput {
+            op_id: "op_batch",
+            op_name: "Batched Roughing",
+            tool: flat_6mm,
+            fallback_spindle_rpm: 12_000.0,
+            intentional_edge_break_mm: 0.0,
+            toolpath: &tp,
+            source_provenance: None,
+        }],
+        resolution: SimResolution::Standard,
+        kinematics: MachineKinematicsConfig::default(),
+        verify_config: SimVerificationConfig::default(),
+        initial_stock: None,
+        initial_raw_volume_mm3: None,
+        carried_over_from_setup: None,
+        cancel: None,
+        ..SetupSimulationInput::new(&doc, &resolved, &[])
+    };
+
+    for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
+        let cpu = run_setup_simulation(&SetupSimulationInput {
+            engine,
+            backend_choice: SimComputeBackendChoice::Cpu,
+            ..input
+        })
+        .unwrap();
+        let gpu = run_setup_simulation(&SetupSimulationInput {
+            engine,
+            backend_choice: SimComputeBackendChoice::Gpu,
+            ..input
+        })
+        .unwrap();
+        assert!(gpu.active_backend.is_gpu);
+
+        let vol_err = (gpu.remaining_stock_volume_mm3 - cpu.remaining_stock_volume_mm3).abs()
+            / cpu.remaining_stock_volume_mm3.max(1.0);
+        assert!(
+            vol_err < 0.002,
+            "{engine:?} batched GPU vs CPU volume err {:.4}%",
+            vol_err * 100.0
+        );
+
+        let cpu_rapid = cpu
+            .diagnostics
+            .iter()
+            .find(|d| d.kind == SimIssueKind::RapidIntoStock)
+            .expect("CPU must catch deliberate G0 rapid crash");
+        let gpu_rapid = gpu
+            .diagnostics
+            .iter()
+            .find(|d| d.kind == SimIssueKind::RapidIntoStock)
+            .expect("batched GPU must catch deliberate G0 rapid crash");
+        assert_eq!(
+            gpu_rapid.global_seg_idx, cpu_rapid.global_seg_idx,
+            "{engine:?} batched GPU must attribute rapid crash to exact offending segment"
+        );
+    }
+}

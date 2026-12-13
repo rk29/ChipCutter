@@ -160,25 +160,39 @@ WAYLAND_DISPLAY= WINIT_UNIX_BACKEND=x11 WGPU_BACKEND=vulkan xvfb-run -a cargo ru
 
 ---
 
-## 4. Workspace Layout
+## 4. Workspace Layout (21 Crates)
 
-See [**`ARCHITECTURE.md`**](ARCHITECTURE.md) for the end-to-end CAM data pipeline, crate dependency diagrams, concurrency model, and 3D `wgpu` viewport render passes.
+See [**`ARCHITECTURE.md`**](ARCHITECTURE.md) and [**`specs/01-architecture.md`**](specs/01-architecture.md) for the end-to-end CAM data pipeline, layered crate dependency DAG, concurrency model, and 3D `wgpu` viewport render passes.
 
-All core geometry, CAM, simulation, post-processing, and project persistence crates are strictly **UI-agnostic** (`#![deny(unsafe_code)]`, `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`):
+All core geometry, CAM, simulation, post-processing, G-code parsing, project persistence, and MCP crates are strictly **UI-agnostic** (`#![deny(unsafe_code)]`, `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`):
 
 | Path | Description |
 |---|---|
-| [`crates/chip-math`](crates/chip-math) | Canonical `f64` millimeter types, `RigidFrame3` WCS math, 2D arc polylines, and machinist unit/expression evaluator |
-| [`crates/chip-cad`](crates/chip-cad) | `CadKernel` trait, `monstertruck` STEP B-Rep loader/tessellator, R-tree ray picker, topology graph, and `GeometricSignature` reload re-matching |
+| [`crates/chip-math`](crates/chip-math) | Canonical `f64` millimeter types, `RigidFrame3` WCS math, `ArcPolyline2D`, and machinist unit/expression evaluator |
+| [`crates/chip-mesh-io`](crates/chip-mesh-io) | UI-agnostic binary/ASCII STL, Wavefront OBJ, and zip-slip-hardened 3MF triangle-mesh codecs |
+| [`crates/chip-bvh`](crates/chip-bvh) | Pure flat-array binary SAH BVH (`FlatBvhNode`/`GpuTriangle`), `TriMesh3D`, and `SegmentBvh` spatial queries |
+| [`crates/chip-geom2d`](crates/chip-geom2d) | Pure exact 2D arc-polyline offsetting, `RegionSet2D` booleans/sweeps, Voronoi medial axis, and triangulation |
+| [`crates/chip-tools`](crates/chip-tools) | 10 cutter geometries, `AnalyticCutterEnvelope`, thread tables, 13 built-in materials, SFM/chipload math, `PresetStore`, and Fusion 360 importer |
+| [`crates/chip-machines`](crates/chip-machines) | `MachineDefinition` specs, 7 read-only built-in CNC machines, and upgrade-safe user machine storage |
+| [`crates/chip-cl`](crates/chip-cl) | Typed Cutter Location IR (`ClEvent`, `GeneratedToolpath`, `ToolpathBuilder`, `WorkOffsetSlot`, `RotaryUnwindMode`) |
+| [`crates/chip-fixtures`](crates/chip-fixtures) | Synthetic STEP/STL/OBJ/3MF/DXF/SVG sample & test geometry generators and `builtin://sample/...` URI resolver |
+| [`crates/chip-cad`](crates/chip-cad) | `CadKernel` trait, `monstertruck` multi-body STEP assembly (`NAUO`) & mesh loaders, `CadDocument::compose`, BVH picking, topology graph, and `GeometricSignature` reload |
 | [`crates/chip-sketch`](crates/chip-sketch) | DXF & SVG importers, gap-healing planarizer, parametric 2D sketch primitives, and TrueType (`skrifa`) + Hershey CAM typography |
-| [`crates/chip-tools`](crates/chip-tools) | 6 cutter geometries (incl. sharp V-bits), material presets, coupled SFM/chipload & chip-thinning math, `.tools.toml` I/O, and Fusion 360 importer |
-| [`crates/chip-cam`](crates/chip-cam) | Setups, stock, WCS, `cavalier_contours` offsetting & 2D booleans, `boostvoronoi` medial axis, and all 6 machining strategies (incl. 2D Adaptive, Rest, & Two-Tool V-Carving / V-Inlays) |
-| [`crates/chip-sim`](crates/chip-sim) | Trapezoidal motion timeline, revolved cutter profiles/meshes, analytical 3D conical V-bit sweeper, 2.5D Z-dexel stock heightmap, and 5-rule crash/gouge verifier |
-| [`crates/chip-post`](crates/chip-post) | Typed `ClEvent` consumer, modal state machine, quadrant arc & peck-drill expansion, and `.post.toml` G-code emitter |
-| [`crates/chip-project`](crates/chip-project) | Deterministic `.chip.toml` (`schema_version = 1 / 2 / 3`), `.chipz` portable bundles (incl. meshes/vectors/fonts), associative STEP + face-sketch reload, DAG wave `JobDispatcher`, and Undo/Redo |
-| [`crates/chip-cli`](crates/chip-cli) | `chipcutter` headless CLI binary and Phase 1–5 golden end-to-end G-code snapshot suite |
-| [`crates/chip-gui`](crates/chip-gui) | `eframe` + `egui_tiles` + `wgpu` 4x MSAA 3D/2D CAD/CAM desktop application |
-| [`posts/`](posts) | Built-in TOML post-processor profiles (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`) |
+| [`crates/chip-stock`](crates/chip-stock) | Volumetric stock kernels (`HeightfieldStock`, signed-winding `TriDexelStock`, `CylindricalStock`), optional `wgpu` compute (`gpu-compute`), and metrology |
+| [`crates/chip-cam`](crates/chip-cam) | Setups, `SetupPartPlacement`, WCS, 3D workholding fixtures, cutting physics & Machinability Advisor, reach analysis, and all 18 machining strategies |
+| [`crates/chip-sim`](crates/chip-sim) | Simulation driver, trapezoidal motion timeline, surface-finish heatmap post-pass, and 6-rule crash/gouge/fixture verifier with part & G-code line provenance |
+| [`crates/chip-post`](crates/chip-post) | Typed `ClEvent` consumer, modal state machine, rotary G93/G94/unwind math, and 8 built-in + custom `.post.toml` G-code emitters |
+| [`crates/chip-gcode`](crates/chip-gcode) | Pure-Rust RS274NGC/GRBL/LinuxCNC/Fanuc/Haas standalone G-code backplot parser → canonical `chip-cl` segments with 1-based line provenance |
+| [`crates/chip-project`](crates/chip-project) | Deterministic `.chip.toml` (`schema_version = 1 / 2 / 3`), `.chipz` portable bundles, multi-part Setup composition, standalone `backplot` orchestrator, wizards, DAG `JobDispatcher`, and Undo/Redo |
+| [`crates/chip-demos`](crates/chip-demos) | `SampleCatalog` registry and all 34 built-in tutorial & sample project builders |
+| [`crates/chip-mcp`](crates/chip-mcp) | UI-agnostic MCP `2025-03-26` JSON-RPC 2.0 core (`stdio` & hardened Streamable HTTP) and 49-tool CAM catalog |
+| [`crates/chip-cli`](crates/chip-cli) | `chipcutter` headless CLI binary (26 subcommands incl. `verify-gcode` & `mcp`), `clap` docgen parity, and golden snapshot suite |
+| [`crates/chip-gui`](crates/chip-gui) | `eframe` + `egui_tiles` + `wgpu` 4x MSAA 3D/2D desktop CAM & standalone G-code backplot application (+9 live GUI MCP tools) |
+| [`crates/chip-bdd`](crates/chip-bdd) | Internal 3-driver Gherkin BDD harness (`InProcess`, `CLI`, `GUI`) and `bdd-report` parity & step-stats CLI (`publish = false`) |
+| [`machines/`](machines) | 7 built-in TOML CNC machine definitions (`generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) |
+| [`posts/`](posts) | 8 built-in TOML post-processor profiles (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`) |
+| [`skills/`](skills) | Full-parity `chipcutter-cli` Agent Skill and tutorial authoring contributor skill |
+| [`behavior/`](behavior) | Gherkin `.feature` specifications, personas, and `RULES.md` (83 feature files, 240 Active scenarios) |
 | [`specs/`](specs) | Authoritative subsystem architecture & algorithm specifications (`00-overview.md` – `13-mcp-automation.md`, incl. concise `10-roadmap.md` phase index) |
 | [`plans/`](plans) | Per-phase directories (`pXXX-<short-name>/000-overview.md` and `NNN-<short-name>.md` milestone plans; see [`PLANNING.md`](PLANNING.md)) |
 | [`BACKLOG.md`](BACKLOG.md) | Standalone unscheduled future-phase backlog |

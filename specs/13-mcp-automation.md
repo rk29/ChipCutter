@@ -1,6 +1,6 @@
 # 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
 
-> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144** and **Phase 38 — Milestones p38-m1–p38-m3**). Ships `47` core CAM tools (`53` total with `6` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts.
+> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, and **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**). Ships `49` core CAM tools (`58` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts.
 
 ---
 
@@ -118,26 +118,29 @@ pub trait McpBackend: Send {
 ```
 Both **`HeadlessMcpBackend`** (M138) and **`GuiMcpBackend`** (M139) delegate core CAM domain operations to a shared **`McpSessionExecutor`** operating on `(&mut ProjectDocument, &mut LoadedCadAssets, &mut ToolpathCache, &McpSessionContext)` so schemas, validation, JSON responses, and error diagnostics stay 100% identical across standalone and embedded modes.
 
-### Core CAM Tools (47 Tools — Shared Across Headless & Desktop GUI)
+### Core CAM Tools (49 Tools — Shared Across Headless & Desktop GUI)
 | Domain | Tools | Capabilities |
 |---|---|---|
-| **Project & Models** | `project_new`, `project_open`, `project_save`, `project_info`, `project_set_properties`, `project_swap_machine`, `project_models` | Create/open/save `.chip.toml`/`.chipz`, inspect summary + `preset_match_summary`, edit name/units/workpiece material (`apply_presets`), swap machines with tool remapping, add/remove/transform/reload STEP/mesh models. |
-| **CAD, Mesh, Sketch, & Analysis** | `cad_inspect`, `cad_import_mesh`, `cad_import_2d`, `measure`, `reach_analyze`, `sketch_list`, `sketch_manage` | Inspect STEP/STL/OBJ/3MF/DXF/SVG, import meshes/vectors, exact `f64` bore/face/entity measurement, min-R & stickout reach analysis, full parametric 2D sketch & typography CRUD + feature extraction. |
-| **Setups, WCS, Stock, & Rotary** | `setup_list`, `setup_inspect`, `setup_manage`, `setup_set_stock`, `setup_set_wcs`, `setup_set_model_pose`, `setup_set_rotary` | Setup CRUD/reorder, post & `target_bodies`, oriented stock (`Setup.stock_transform`), WCS (including `FixtureDatumPin` & probe macro), per-setup rigid model pose (`Setup.model_transform`), and 4th-axis rotary config (`X`/`Y`/`Z`). |
+| **Project & Models** | `project_new`, `project_open`, `project_save`, `project_info`, `project_set_properties`, `project_swap_machine`, `project_models` | Create/open/save `.chip.toml`/`.chipz`, inspect summary + `preset_match_summary`, edit name/units/workpiece material (`apply_presets`), swap machines with tool remapping, list/add/remove/transform/reload multi-model STEP/mesh assets (scoped by `model_id`). |
+| **CAD, Mesh, Sketch, & Analysis** | `cad_inspect`, `cad_import_mesh`, `cad_import_2d`, `measure`, `reach_analyze`, `sketch_list`, `sketch_manage` | Inspect STEP (incl. multi-body `bodies` array)/STL/OBJ/3MF/DXF/SVG, import meshes/vectors, exact `f64` bore/face/entity measurement, min-R & stickout reach analysis, full parametric 2D sketch & typography CRUD + feature extraction. |
+| **Setups, WCS, Stock, & Rotary** | `setup_list`, `setup_inspect`, `setup_manage`, `setup_set_stock`, `setup_set_wcs`, `setup_set_model_pose`, `setup_set_part_pose`, `setup_set_rotary` | Setup CRUD/reorder, post & `target_bodies`, oriented stock (`Setup.stock_transform`), WCS (including `FixtureDatumPin` & probe macro), per-setup rigid model pose (`Setup.model_transform`), per-part placement & include/exclude (`setup_set_part_pose` over `Setup.part_placements`), and 4th-axis rotary config (`X`/`Y`/`Z`). |
 | **Workholding & Keep-Outs** | `workholding_list`, `workholding_add`, `workholding_remove`, `workholding_wizard`, `keepout_manage` | Vises (generic & Inception Low Profile), V-blocks, matched machinist parallels, 1-2-3 setup blocks, toe clamps, spoilboards, SMW modular plates/pins/clamps, Carvera Air & Makera Z1 4th-axis rotary modules, imported fixture models, Flip-Jig / Plate-Flip / Soft-Jaw wizards, and shared keep-out regions. |
 | **Tools, Materials, Machines, & Posts** | `tools_list`, `tools_manage`, `tools_calc`, `tools_match_preset`, `materials_list`, `machines_manage`, `posts_manage` | Unified Global Tool Library + project tool CRUD, physics preset synthesis (`--derive`), `Auto (Derived)` matching, SFM/chipload/chip-thinning calc, 13 built-in + custom materials, read-only-protected machine & post CRUD/clone/import/export. |
-| **Operations** | `op_list`, `op_inspect`, `op_add`, `op_edit`, `op_select`, `op_manage` | Full CRUD across all 18 machining strategies, geometry/avoid selection binding, tool & `auto` preset assignment, heights/passes/linking/strategy edits, suppress/unsuppress/duplicate/remove/reorder with Rest DAG invalidation. |
-| **Advisor, Pipeline, Bundles, & Samples** | `advisor_check`, `advisor_fix`, `validate`, `generate`, `simulate`, `build_gcode`, `bundle_manage`, `samples_manage` | Physics machinability diagnostics & 1-click fixes, project/physics validation, parallel DAG toolpath generation (`emit_cl`), Heightmap/Tri-Dexel/Cylindrical 6-rule simulation & metrology, verified G-code posting, `.chipz` pack/unpack, and built-in sample listing/loading. |
+| **Operations** | `op_list`, `op_inspect`, `op_add`, `op_edit`, `op_select`, `op_manage` | Full CRUD across all 18 machining strategies, multi-model geometry/avoid selection binding (`model_id`), tool & `auto` preset assignment, heights/passes/linking/strategy edits, suppress/unsuppress/duplicate/remove/reorder with Rest DAG invalidation. |
+| **Advisor, Pipeline, Backplot, Bundles, & Samples** | `advisor_check`, `advisor_fix`, `validate`, `generate`, `simulate`, `verify_gcode`, `build_gcode`, `bundle_manage`, `samples_manage` | Physics machinability diagnostics & 1-click fixes, project/physics validation, parallel DAG toolpath generation (`emit_cl`), Heightmap/Tri-Dexel/Cylindrical 6-rule simulation & metrology, standalone external G-code backplot & 6-rule crash verification (`verify_gcode`, conditionally write-gated only when exporting files), verified G-code posting, `.chipz` pack/unpack, and built-in sample listing/loading. |
 
-### Live Desktop GUI Extension Tools (6 Tools — M139, Exposed Only by `GuiMcpBackend`; 53 Total Tools)
+### Live Desktop GUI Extension Tools (9 Tools — Exposed Only by `GuiMcpBackend`; 58 Total Tools)
 | Tool | Behavior |
 |---|---|
-| `gui_get_session_state` | Returns active project path, dirty flag, active setup/op/inspector focus, camera pose & projection, visibility toggles, simulation cursor/engine/status, and undo/redo depths. |
+| `gui_get_session_state` | Returns active project path, dirty flag, active setup/op/inspector focus, camera pose & projection, visibility toggles, simulation cursor/engine/status, undo/redo depths, and standalone backplot state (`workspace_mode`, `backplot_file`, `backplot_active_line`, `backplot_passed`). |
 | `gui_set_camera` | Switches viewport camera to standard presets (`iso`, `top`, `bottom`, `front`, `back`, `right`, `left`, `setup_top`, `sketch`, `fit`) or explicit `(eye_mm, target_mm, orthographic)` coordinates. |
 | `gui_set_visibility` | Toggles viewport layers (`toolpaths`, `rapids`, `stock`, `fixtures`, `ghost_part`, `sim_stock`, `sim_cutter`, `sim_heatmap`, `cutting_speed_heatmap`, `finish_heatmap`, `reach_heatmap`, `z_planes`, `grid`). |
 | `gui_focus_item` | Focuses Project, Setup (+ tab), Operation (+ tab), Sketch, Model, Fixture, Keep-Out, or Tool in the Project Tree & right Inspector. |
 | `gui_capture_viewport` | Renders the live 3D viewport via `render_offscreen_rgba_on_device` (using the active `wgpu` device or headless fallback), encodes PNG + base64, and returns an MCP `Image` (`image/png`) content block alongside camera/dimension metadata. |
 | `gui_undo_redo` | Invokes `ChipCutterApp::perform_undo()` or `perform_redo()` and reports the updated history depths. |
+| `gui_open_gcode_backplot` | Opens an external `.nc`/`.ngc` file or inline G-code text directly inside the desktop GUI's isolated `WorkspaceMode::GCodeBackplot` session (optional stock, tools, target solid, machine, and engine overrides), awaits background backplot completion, and returns the live verification summary without mutating any open `ProjectDocument`. |
+| `gui_select_model` | Selects a specific project `model_id` (and optional STEP `body_index`) in the Project Tree and Model Properties Inspector. |
+| `gui_focus_setup_part` | Focuses a specific placed part (`model_id`, optional `body_index`) inside the active Setup's **Setup Parts & Placement** inspector and activates its viewport placement context. |
 
 ### Resources, Resource Templates, & Prompts (8 Static Resources, 2 Templates, 4 Prompts)
 - **Static Resources (7 core + 1 GUI = 8):** `chipcutter://project/manifest`, `chipcutter://project/summary`, `chipcutter://materials`, `chipcutter://machines`, `chipcutter://posts`, `chipcutter://tools/global`, `chipcutter://samples`, plus `chipcutter://gui/state` *(GUI only)*.
@@ -203,3 +206,17 @@ sequenceDiagram
    - Extends the core `simulate` tool schema and executor with optional `surface_finish: boolean` (default `false`), emitting structured `surface_finish_report` (`SurfaceFinishReport` + per-operation summaries) alongside existing `error_report` and 6-rule diagnostics without altering metrology or collision counts.
 3. **Live GUI Heatmap Visibility Parity (`chip-gui`, `p38-m2`):**
    - Extends `gui_get_session_state` and `gui_set_visibility` with `cutting_speed_heatmap` and `finish_heatmap` boolean keys (mutually exclusive across `sim_heatmap`, `cutting_speed_heatmap`, and `finish_heatmap`, preserving backward-compatible `sim_heatmap` / `heatmap` aliases).
+
+---
+
+## 10. Phase 42 Extensions (Completed — p42-m3, p42-m5–p42-m6)
+
+1. **Multi-Model & Multi-Body Part Placement Parity (`chip-mcp`, `chip-gui`, `p42-m3`):**
+   - Generalizes `LoadedCadAssets` inside `chip-mcp` to `part_cads: BTreeMap<String, CadDocument>` backed by `composed_setup_cad(...)`.
+   - Extends `project_models` (`list` / `add` / `remove` / `transform` / `reload` scoped by `model_id`), `cad_inspect` (structured `bodies` array for multi-body STEP files), `setup_inspect` (`part_placements` & composed bounds), and `op_select` (`model_id` binding).
+   - Adds write-gated core tool **`setup_set_part_pose`** (independent per-Setup `SetupPartPlacement` rigid rotation/translation and `included` toggling) plus live GUI tools **`gui_select_model`** and **`gui_focus_setup_part`**.
+2. **Standalone G-Code Backplot MCP Tools & Session State (`chip-mcp`, `chip-gui`, `p42-m5`):**
+   - Adds core tool **`verify_gcode`** accepting `gcode_path` or `gcode_text` with optional stock, tool table, reference target CAD/mesh, machine, engine (`tri_dexel` default), resolution, tolerance, and optional `export_stock_stl` / `report_path` outputs. Enforces workspace path confinement and **conditional write-gating** (`tool_requires_write("verify_gcode", args)` returns `false` for pure read-only in-memory verification, requiring `--allow-write` only when `export_stock_stl` or `report_path` is supplied).
+   - Adds live GUI tool **`gui_open_gcode_backplot`** and extends **`chipcutter://gui/state`** (`gui_get_session_state`) with `workspace_mode`, `backplot_file`, `backplot_active_line`, and `backplot_passed` fields.
+3. **CLI Reference & Agent Skill Synchronization (`p42-m3`, `p42-m5`–`p42-m6`):**
+   - Regenerates `docs/cli-reference.{md,html}` (`26` top-level `chipcutter` subcommands including `verify-gcode` and all multi-model/part-placement subcommands) and updates `skills/chipcutter-cli/references/{project-and-cad,setups-wcs-stock,analysis-simulation-build}.md`, locked in by `cli_docs_parity` and `cli_skill_parity`.

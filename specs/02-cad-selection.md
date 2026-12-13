@@ -9,7 +9,7 @@ All interaction with STEP files and B-Rep topology goes through an internal trai
 ```text
 CadDocument
  ├── bodies: Vec<SolidBody>          (BodyId)
- │    └── { id, name, faces: Vec<FaceId>, edges: Vec<EdgeId>, aabb_mm }
+ │    └── { id, name, step_entity_id: Option<u64>, faces: Vec<FaceId>, edges: Vec<EdgeId>, aabb_mm }
  ├── meshes: Vec<TriangleMeshBody>   (BodyId; imported STL / OBJ / 3MF)
  │    └── { id, name, format, detected_unit, applied_unit, vertices_mm, triangles, aabb_mm, diagnostics }
  ├── faces: Vec<BRepFace>            (FaceId)
@@ -108,7 +108,7 @@ Every operation maintains explicit 5-plane Z heights (`Clearance >= Retract >= F
 STEP exports from parametric CAD tools do not guarantee stable entity numbering across edits. To prevent losing CAM work when a STEP part is revised:
 
 ### Stored Selection Binding
-Each 3D B-Rep geometry reference (including `SketchAnchor::PlanarFace` anchors, Setup WCS refs, operation selections, and avoid-region selections) in `.chip.toml` stores a `SelectionBinding { body_id, last_index, signature: GeometricSignature }`:
+Each 3D B-Rep geometry reference (including `SketchAnchor::PlanarFace` anchors, Setup WCS refs, operation selections, and avoid-region selections) in `.chip.toml` stores a `SelectionBinding { model_id: Option<String>, body_id, last_index, signature: GeometricSignature }` (`model_id` omitted when `None` for 100% backward compatibility with single-model projects, resolving legacy `None` bindings to the primary `ModelRole::Part` model while new multi-model picks bind explicitly in part-local coordinates):
 - `kind: EntitySignatureKind` (`PlanarFace`, `InternalCylinderFace`, `ExternalCylinderFace`, `ConicalFace`, `OtherFace`, `LineEdge`, `CircleEdge`, `OtherEdge`, `EdgeLoop`)
 - `normal_or_axis: DVec3` (unit surface normal, cylinder/cone/torus axis, or edge direction)
 - `centroid_mm: DVec3` (mm; for cylinders, exact 3D axis midpoint invariant to STEP seam rotation)
@@ -128,3 +128,17 @@ Each 3D B-Rep geometry reference (including `SketchAnchor::PlanarFace` anchors, 
 5. Candidate matching checks an exact-index fast path first, then filters matching `EntitySignatureKind` candidates by orientation alignment (**`cos_align >= 0.998`** for faces; **`cos_align >= 0.995`** for loops and edges) and scores weighted orientation, radius/area/perimeter delta, and centroid shift:
    - **Exact / High-Confidence Match:** Automatically re-bind to the new `FaceId`/`LoopId`/`EdgeId` and mark dependent operations **Dirty**.
    - **Ambiguous or Missing Match:** Mark the operation (or warn on face-anchored sketches / shared avoid regions / WCS refs) **Needs Re-pick** with a warning badge in the CAM tree while preserving all feeds, speeds, tool, heights, and linking parameters for 1-click re-binding.
+6. **Scoped Multi-Model Reload (`reload_step_model_by_id`):** When reloading one model in a multi-model project, re-matching scopes strictly to `SelectionBinding` entries targeting that `model_id` (plus legacy `model_id: None` bindings when reloading the primary part model), leaving selections on all sibling models untouched.
+
+---
+
+## Phase 42 (Completed — p42-m2–p42-m3) — Multi-Body STEP Assemblies, `CadDocument::compose`, & Part-Local Provenance
+
+1. **Multi-Body STEP Assembly & Rigid Placement Extraction (`crates/chip-cad/src/monstertruck_kernel.rs`):**
+   - Extracts human-readable `MANIFOLD_SOLID_BREP` / `PRODUCT` / `NEXT_ASSEMBLY_USAGE_OCCURRENCE` (`NAUO`) body names and deterministic `step_entity_id: Option<u64>` occurrence keys onto `SolidBody`.
+   - Walks STEP assembly graphs (`NAUO` trees) composing rigid `ITEM_DEFINED_TRANSFORMATION` frames (from `AXIS2_PLACEMENT_3D` source/target frames in canonical `f64` mm) and instantiates shared `CLOSED_SHELL` definitions independently per occurrence—preserving every body's initial relative assembly pose on import while keeping each body independently selectable and transformable.
+2. **Body Extraction & Multi-Model Document Composition (`crates/chip-cad/src/compose.rs`):**
+   - `CadDocument::extract_body(body_id: BodyId) -> Option<CadDocument>` isolates any single STEP `SolidBody` or `TriangleMeshBody` cleanly into a standalone `CadDocument`.
+   - `CadDocument::compose(parts: &[ComposedPartInput<'_>]) -> ComposedCadDocument` deterministically merges multiple CAD models and/or individual STEP solid bodies (each keyed by `PartKey { model_id, body_index }` and transformed by its per-Setup `RigidFrame3`) into a unified Setup `CadDocument` with globally unique renumbered `BodyId`/`FaceId`/`LoopId`/`EdgeId` indices, distinct per-mesh pick sentinels (`mesh_face_sentinel_for_slot`, preventing cross-part mesh bleed-through during raycast picking and BVH filtering), and a bidirectional `ComposedCadProvenance` map (`resolve_composed_face`, `face_to_local`, `edge_to_local`, `loop_to_local`, `body_display_names`, `mesh_sentinel_to_part`).
+3. **Part-Local Selection Binding & Reload Isolation:**
+   - All 3D picks in a multi-part Setup resolve through `ComposedCadProvenance` back to part-local `(model_id, local_body_id, local_entity_id)` coordinates and part-local `GeometricSignature`s before Setup part transforms are applied, so repositioning any part inside a Setup never breaks its operation selections or sibling-part bindings.

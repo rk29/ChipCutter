@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 42 — Multi-Model & Multi-Body STEP Placement, Standalone G-Code Backplot, & Setup-Scoped Inspector Cleanup (Planned — p42-m1–p42-m6)
+# Phase 42 — Multi-Model & Multi-Body STEP Placement, Standalone G-Code Backplot, & Setup-Scoped Inspector Cleanup (Completed — p42-m1–p42-m6)
 
 Delivers three cohesive CAM, verification, and desktop ergonomics capabilities across the full ChipCutter stack (`GUI`, `CLI`, `MCP`, and `chip-bdd`): removing setup-scoped orientation/placement controls from the global Model Properties inspector so setup poses live exclusively in the Setup context; enabling true multi-model projects and multi-body STEP assemblies with independent per-part placement on shared Setup stock, interactive 3D gizmos, and unified multi-body volumetric gouge/collision verification; and introducing a standalone G-Code Backplot & 6-Rule Crash Verification engine powered by the new zero-dependency `chip-gcode` crate. Promotes **`18` incoming `@ignore` contextual BDD scenarios** across **four new `.feature` files** (with zero edits to the `79` pre-existing `.feature` files) to `100%` passing three-driver parity (`InProcess`, `CLI`, `GUI`) while keeping `cargo deny check`, Windows CLI stack limits, and all release gates green.
 
@@ -45,16 +45,17 @@ main (Phase 42 planning baseline + 18 @ignore scenarios)
 
 ---
 
-## Quantitative Baseline & Target Outcomes
+## Quantitative Baseline & Verified Outcomes
 
-| Metric | Verified Post-Phase 41 Baseline | Phase 42 Target (`p42-m6`) |
+| Metric | Verified Post-Phase 41 Baseline | Verified Phase 42 Outcome (`p42-m6`) |
 |---|---|---|
 | Workspace crates | `20` | **`21`** (`+1`: `crates/chip-gcode` added in `p42-m4`) |
+| CLI subcommands / MCP tools | `25` CLI / `47` core (`53` GUI) MCP | **`26` CLI / `49` core (`58` GUI) MCP** (`+verify-gcode`, `+setup_set_part_pose`, `+verify_gcode`, `+gui_open_gcode_backplot`, `+gui_select_model`, `+gui_focus_setup_part`) |
 | Feature files / Active BDD scenarios | `79` files / `222` Active (`0` `@ignore`, `0` `@disabled`) | **`83` files / `240` Active** (`+4` files, `+18` scenarios, **`0` `@ignore`**, `0` `@disabled`) |
-| 3-driver parity (`InProcess` / `CLI` / `GUI`) | `636/636` (`0` NYS) | **`100%` passing, `0` NYS** (`CHIP_BDD_SEEDS=3` `--release`) |
-| Parameterized templates / `StepParam` enums | `69` templates / `68` enums (`411` variants, `0` non-`kebab-case`, `0` unused) | **`0` non-`kebab-case`**, **`0` unused bindings/variants**, **`0` ambiguous adjacent ops** |
+| 3-driver parity (`InProcess` / `CLI` / `GUI`) | `636/636` (`222` / `193` / `221`, `0` NYS) | **`687/687`** (`240` / `208` / `239`, **`100%` passing**, **`0` NYS**, verified across `CHIP_BDD_SEEDS=3` `--release`) |
+| Parameterized templates / `StepParam` enums | `69` templates / `68` enums (`411` variants, `0` non-`kebab-case`, `0` unused) | **`69` templates / `68` enums (`413` variants, `942 / 1,655` matched invocations, `23.08%` / `3.18×` template-aware reuse, `0` non-`kebab-case`, `0` unused bindings/variants, `0` ambiguous adjacent ops)** |
 | Existing `.feature` files modified (Rule 5) | `0` | **`0`** (all `79` pre-existing `.feature` files untouched) |
-| Rust↔Python step-stats parity (`--check-step-stats-parity`) | Exact match | **Exact match** |
+| Rust↔Python step-stats parity (`--check-step-stats-parity`) | Exact match | **Exact match** (`120 / 520` template-aware, `156 / 885` exact) |
 
 ### Incoming `@ignore` BDD Feature Files (`4` New Files, `18` Scenarios Total)
 
@@ -87,19 +88,19 @@ main (Phase 42 planning baseline + 18 @ignore scenarios)
 - **Tri-Dexel Backplot & 6-Rule Crash Verifier (`chip-sim`):** Connect parsed external G-code programs directly into ChipCutter's volumetric Tri-Dexel stock simulator and 6-rule crash verifier (rapid-into-stock, target gouge against optional reference CAD, holder/shank collision, spindle-off cut, plunge-rate/tool-table checks, and optional fixture collision) with source G-code line mapping on every diagnostic.
 
 ### Milestone p42-m5 — Standalone G-Code Backplot Parity Across GUI, CLI, & MCP ([`005-gcode-backplot-gui-cli-mcp.md`](005-gcode-backplot-gui-cli-mcp.md))
-- **Desktop GUI, CLI, & MCP Backplot Surfaces (`chip-gui`, `chip-cli`, `chip-mcp`):** Add interactive **Backplot G-Code** desktop workflow (load external `.nc`/`.ngc`, configure stock/tool table/optional reference CAD, scrub timeline with line-highlighted G-code preview and clickable 6-rule crash markers), headless `chipcutter backplot` CLI command (JSON + summary + exit codes + boxed args), and standalone/embedded `gcode_backplot` MCP tools.
+- **Desktop GUI, CLI, & MCP Backplot Surfaces (`chip-gui`, `chip-cli`, `chip-mcp`):** Add interactive **Backplot G-Code** desktop workflow (`WorkspaceMode::GCodeBackplot`: load external `.nc`/`.ngc`, configure stock/tool table/optional reference CAD, scrub timeline with line-highlighted click-line-to-scrub `[G-Code Preview]` and clickable 6-rule crash markers), headless `chipcutter verify-gcode` CLI command (JSON + summary + exit codes + boxed args), and standalone/embedded `verify_gcode` / `gui_open_gcode_backplot` MCP tools.
 - **BDD Promotion (`7` scenarios):** Wire `InProcess`, `CLI`, and `GUI` bindings + Rule 4 negative tests and untag `behavior/simulation/standalone_gcode_backplot.feature` (`7` scenarios).
 
 ### Milestone p42-m6 — Spec Sync, CLI/Skill Docgen, BDD Parity, & Phase 42 Release Gate ([`006-spec-sync-and-release-gate.md`](006-spec-sync-and-release-gate.md))
-- **Spec, CLI Reference, & Agent Skill Sync:** Synchronize `specs/` (`01-architecture.md`, `02-cad-selection.md`, `03-setups-wcs.md`, `06-simulation.md`, `08-ui-viewport.md`, `09-project-cli.md`, `10-roadmap.md`, `12-behavior-testing.md`, `13-mcp-automation.md`), regenerate `docs/cli-reference.md`, `docs/cli-reference.html`, and the `chipcutter-cli` Agent Skill, and verify zero broken links across `specs/`, `plans/`, and `BACKLOG.md`.
+- **Spec, CLI Reference, & Agent Skill Sync:** Synchronize `specs/` (`01-architecture.md`, `02-cad-selection.md`, `03-setups-wcs.md`, `06-simulation.md`, `07-post-processor.md`, `08-ui-viewport.md`, `09-persistence-cli.md`, `10-roadmap.md`, `12-behavior-testing.md`, `13-mcp-automation.md`), top-level docs (`README.md`, `ARCHITECTURE.md`, `DEVELOPMENT.md`), regenerate `docs/cli-reference.md`, `docs/cli-reference.html`, and the `chipcutter-cli` Agent Skill, and verify zero broken links across `specs/`, `plans/`, and `BACKLOG.md`.
 - **Full `AGENTS.md` §4 Release Gate:** Pass `cargo fmt`, `cargo clippy` (default + `flatpak-portal`), `cargo deny check` (default + `flatpak-portal`), workspace tests (including Windows `768 KiB` stack guard), Python test suite, `--check-step-stats-parity`, and `--release` `CHIP_BDD_SEEDS=3` 3-driver `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` at `240/240` Active scenarios (`0` `@ignore`, `0` NYS).
 
 ---
 
 ## Phase Exit Criteria
 
-- [ ] Model Properties Inspector (`model_inspector.rs`) contains strictly project-global controls (zero setup orientation/placement widgets, zero `PickModelLayFlatFace` remnants), while legacy rigid pose migration lives cleanly in `setup_inspector/wcs_tab.rs` with atomic Undo and `<= 1.0 px` 10-frame layout stability.
-- [ ] Multi-model projects and multi-body STEP assemblies preserve initial STEP `NAUO`/`ITEM_DEFINED_TRANSFORMATION` positions, support independent per-part Setup placement/include/exclude, bind selections part-locally, pass signed-winding Tri-Dexel union & multi-body gouge diagnostics (`SimDiagnostic.part_name`), and achieve full GUI/CLI/MCP parity (including interactive 3D transform gizmo).
-- [ ] Standalone G-Code Backplot (`chip-gcode` + `chip-sim`) parses external `.nc`/`.ngc` programs cleanly with zero new external dependencies and runs Tri-Dexel material removal plus all 6 crash-verification rules across GUI, CLI, and MCP.
-- [ ] All **`240` Active BDD scenarios** across **`83` `.feature` files** (`+18` new scenarios, **`0` `@ignore`**, `0` `@disabled`, `0` `Not Yet Supported`) pass `100%` across `InProcess`, `CLI`, and `GUI` under `--release` `CHIP_BDD_SEEDS=3` with zero Rule 5 edits to the `79` pre-existing `.feature` files, zero non-`kebab-case` variants, zero unused bindings/variants, and Rule 4 negative assertion tests for every new `Then` helper.
-- [ ] All specifications, CLI/Skill auto-generated documentation, `specs/10-roadmap.md`, and `000-overview.md` are synchronized, zero touched/new production `.rs` files exceed `2,500` LOC, and the full `AGENTS.md` §4 release gate passes cleanly.
+- [x] Model Properties Inspector (`model_inspector.rs`) contains strictly project-global controls (zero setup orientation/placement widgets, zero `PickModelLayFlatFace` remnants), while legacy rigid pose migration lives cleanly in `setup_inspector/wcs_tab.rs` with atomic Undo and `<= 1.0 px` 10-frame layout stability.
+- [x] Multi-model projects and multi-body STEP assemblies preserve initial STEP `NAUO`/`ITEM_DEFINED_TRANSFORMATION` positions, support independent per-part Setup placement/include/exclude, bind selections part-locally, pass signed-winding Tri-Dexel union & multi-body gouge diagnostics (`SimDiagnostic.part_name`), and achieve full GUI/CLI/MCP parity (including interactive 3D transform gizmo).
+- [x] Standalone G-Code Backplot (`chip-gcode` + `chip-sim`) parses external `.nc`/`.ngc` programs cleanly with zero new external dependencies and runs Tri-Dexel material removal plus all 6 crash-verification rules across GUI, CLI, and MCP.
+- [x] All **`240` Active BDD scenarios** across **`83` `.feature` files** (`+18` new scenarios, **`0` `@ignore`**, `0` `@disabled`, `0` `Not Yet Supported`) pass `100%` across `InProcess`, `CLI`, and `GUI` (`687/687`) under `--release` `CHIP_BDD_SEEDS=3` with zero Rule 5 edits to the `79` pre-existing `.feature` files, zero non-`kebab-case` variants, zero unused bindings/variants, and Rule 4 negative assertion tests for every new `Then` helper.
+- [x] All specifications, CLI/Skill auto-generated documentation, `specs/10-roadmap.md`, and `000-overview.md` are synchronized, zero touched/new production `.rs` files exceed `2,500` LOC, and the full `AGENTS.md` §4 release gate passes cleanly.
