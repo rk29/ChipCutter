@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.43.0" date="2026-12-13">
+      <description>
+        <p>Feature release completing Phase 43 Behavior-Test-Only Line &amp; Branch Coverage Reporting &amp; Progression Integration (p43-m1–p43-m4):</p>
+        <ul>
+          <li>Added the dedicated [profile.bdd-coverage] Cargo profile and deterministic LLVM source-based coverage engine (scripts/bdd_coverage.py) measuring behavior-test-only line and branch coverage via bdd-report across in-process, cli, gui, and deduplicated combined profiles with mathematically verified exact set-union and overlap partition proofs.</li>
+          <li>Committed ChipCutter's verified 3-backend LLVM 23.1.5 coverage ledger (docs/bdd-coverage.json: 51.64% lines and 40.05% branches across Core 18 production crates; 49.88% lines and 39.14% branches across all 20 workspace libraries; 0 double-counting) and wired offline ledger verification into scripts/update_progression.py (--check-coverage-ledger).</li>
+          <li>Integrated a zero-dependency interactive BDD Code Coverage (Line &amp; Branch) panel into docs/progression.html with Core (18) / All (20) scope switching, 3-view Canvas 2D charts (Backend vs. Combined, Unique vs. Shared Overlap, Release Trend), and a sortable 20-crate breakdown table.</li>
+          <li>Added a reproducible bdd-coverage GitHub Actions CI job (push to main and workflow_dispatch), expanded the Python telemetry test suite to 51 deterministic unit and negative tests, and kept all 83 .feature files (240 Active scenarios, 687/687 3-driver parity, 0 @ignore) and Rust crate dependencies completely unchanged.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.42.0" date="2026-12-13">
       <description>
         <p>Feature release completing Phase 42 Multi-Model &amp; Multi-Body STEP Placement, Standalone G-Code Backplot &amp; Verification, and Setup-Scoped Model Inspector Cleanup (p42-m1–p42-m6):</p>
