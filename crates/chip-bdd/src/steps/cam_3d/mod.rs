@@ -4,6 +4,8 @@
 
 mod adaptive_roughing;
 mod deburr_undercut;
+mod extended_strategies;
+mod extended_strategies_suite;
 mod lifecycle_advisor;
 mod rotary;
 mod state;
@@ -26,6 +28,21 @@ pub(crate) use deburr_undercut::then_validation_rejects_invalid_undercut_and_deb
 pub use deburr_undercut::{
     verify_deburr3d_wall_clearance, verify_invalid_undercut_and_deburr_errors,
     verify_undercut_open_air_entry_exit,
+};
+pub(crate) use extended_strategies::apply_extended_cam_modifier;
+#[cfg(test)]
+pub use extended_strategies::{
+    verify_keyway_side_groove_and_rail, verify_left_hand_metric_thread_toolpath,
+    verify_parallel_cross_and_scallop_inside_out, verify_pencil_valley_toolpath,
+    verify_wrapped_rotary_toolpath,
+};
+pub(crate) use extended_strategies_suite::{
+    try_apply_extended_advisor_fixes, try_run_extended_advisor,
+};
+#[cfg(test)]
+pub use extended_strategies_suite::{
+    verify_advisor_detects_four_hazards, verify_advisor_fixes_resolved_four_hazards,
+    verify_deburr_spring_and_undercut_cusp, verify_multi_strategy_suite_toolpaths,
 };
 #[cfg(test)]
 pub use lifecycle_advisor::{
@@ -63,4 +80,5 @@ pub fn register(reg: &mut StepRegistry) {
     deburr_undercut::register(reg);
     rotary::register(reg);
     lifecycle_advisor::register(reg);
+    extended_strategies::register(reg);
 }

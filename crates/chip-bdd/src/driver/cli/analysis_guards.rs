@@ -459,6 +459,32 @@ impl CliDriver {
                 let out = run_cli(&["posts", "delete", id, "--config-dir", &cfg_arg, "--json"]);
                 classify_ro(&out, id)
             }
+            DriverPostProfileAction::Export { id, dest } => {
+                let dest_arg = dest.to_string_lossy();
+                let out = run_cli(&[
+                    "posts",
+                    "export",
+                    id,
+                    "--output",
+                    &dest_arg,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, id)
+            }
+            DriverPostProfileAction::Import { src } => {
+                let src_arg = src.to_string_lossy();
+                let out = run_cli(&[
+                    "posts",
+                    "import",
+                    &src_arg,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, &src_arg)
+            }
         };
         Ok(res)
     }
@@ -538,6 +564,32 @@ impl CliDriver {
             DriverMachineProfileAction::Delete { id } => {
                 let out = run_cli(&["machines", "delete", id, "--config-dir", &cfg_arg, "--json"]);
                 classify_ro(&out, id)
+            }
+            DriverMachineProfileAction::Export { id, dest } => {
+                let dest_arg = dest.to_string_lossy();
+                let out = run_cli(&[
+                    "machines",
+                    "export",
+                    id,
+                    "--output",
+                    &dest_arg,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, id)
+            }
+            DriverMachineProfileAction::Import { src } => {
+                let src_arg = src.to_string_lossy();
+                let out = run_cli(&[
+                    "machines",
+                    "import",
+                    &src_arg,
+                    "--config-dir",
+                    &cfg_arg,
+                    "--json",
+                ]);
+                classify_ro(&out, &src_arg)
             }
         };
         Ok(res)

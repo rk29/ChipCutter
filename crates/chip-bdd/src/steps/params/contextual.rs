@@ -258,6 +258,8 @@ pub enum CutterClass {
     ShortFluteEndmill,
     ReducedFluteWiderShank,
     LimitedStickout,
+    FaceMill,
+    SpotDrill,
 }
 
 impl CutterClass {
@@ -287,6 +289,8 @@ impl CutterClass {
             Self::ShortFluteEndmill => ContextCutterClass::ShortFluteEndmill,
             Self::ReducedFluteWiderShank => ContextCutterClass::ReducedFluteWiderShank,
             Self::LimitedStickout => ContextCutterClass::LimitedStickout,
+            Self::FaceMill => ContextCutterClass::FaceMill,
+            Self::SpotDrill => ContextCutterClass::SpotDrill,
         }
     }
 }
@@ -315,6 +319,8 @@ impl StepParam for CutterClass {
         "short-flute-endmill",
         "reduced-flute-wider-shank",
         "limited-stickout",
+        "face-mill",
+        "spot-drill",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -340,6 +346,8 @@ impl StepParam for CutterClass {
             "short-flute-endmill" => Some(Self::ShortFluteEndmill),
             "reduced-flute-wider-shank" => Some(Self::ReducedFluteWiderShank),
             "limited-stickout" => Some(Self::LimitedStickout),
+            "face-mill" => Some(Self::FaceMill),
+            "spot-drill" => Some(Self::SpotDrill),
             _ => None,
         }
     }
@@ -352,6 +360,7 @@ impl StepParam for CutterClass {
 pub enum CamOpKind {
     Parallel3D,
     Scallop3D,
+    Pencil3D,
     Adaptive3D,
     Waterline3D,
     Facing,
@@ -370,6 +379,7 @@ pub enum CamOpKind {
     VCarve,
     Rotary2Linear,
     Rotary4AxisSim,
+    RotaryWrap,
 }
 
 impl CamOpKind {
@@ -378,6 +388,7 @@ impl CamOpKind {
         match self {
             Self::Parallel3D => OperationKind::Parallel3D,
             Self::Scallop3D => OperationKind::Scallop3D,
+            Self::Pencil3D => OperationKind::Pencil3D,
             Self::Adaptive3D => OperationKind::Adaptive3D,
             Self::Waterline3D => OperationKind::Waterline3D,
             Self::Facing => OperationKind::Facing,
@@ -385,7 +396,7 @@ impl CamOpKind {
             Self::SlotUndercut => OperationKind::SlotUndercut,
             Self::Dovetail => OperationKind::Dovetail,
             Self::Deburr3D => OperationKind::Deburr3D,
-            Self::Pocket2D | Self::Adaptive2D => OperationKind::Pocket2D,
+            Self::Pocket2D | Self::Adaptive2D | Self::RotaryWrap => OperationKind::Pocket2D,
             Self::Contour2D => OperationKind::Contour2D,
             Self::Drilling | Self::HelicalBore => OperationKind::DrillBore,
             Self::HelicalThreadMill => OperationKind::ThreadMill,
@@ -401,6 +412,7 @@ impl CamOpKind {
         match self {
             Self::Parallel3D => "3D Parallel",
             Self::Scallop3D => "3D Scallop",
+            Self::Pencil3D => "3D Pencil",
             Self::Adaptive3D => "3D Adaptive",
             Self::Waterline3D => "3D Waterline",
             Self::Facing => "Facing",
@@ -419,6 +431,7 @@ impl CamOpKind {
             Self::VCarve => "V-Carve",
             Self::Rotary2Linear => "Rotary 2-Linear",
             Self::Rotary4AxisSim => "Simultaneous 4-Axis",
+            Self::RotaryWrap => "Rotary Wrap",
         }
     }
 }
@@ -428,6 +441,7 @@ impl StepParam for CamOpKind {
     const VARIANTS: &'static [&'static str] = &[
         "3d-parallel",
         "3d-scallop",
+        "3d-pencil",
         "3d-adaptive",
         "3d-waterline",
         "facing",
@@ -446,12 +460,14 @@ impl StepParam for CamOpKind {
         "v-carve",
         "rotary-2-linear",
         "rotary-4-axis-sim",
+        "rotary-wrap",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "3d-parallel" => Some(Self::Parallel3D),
             "3d-scallop" => Some(Self::Scallop3D),
+            "3d-pencil" => Some(Self::Pencil3D),
             "3d-adaptive" => Some(Self::Adaptive3D),
             "3d-waterline" => Some(Self::Waterline3D),
             "facing" => Some(Self::Facing),
@@ -470,6 +486,7 @@ impl StepParam for CamOpKind {
             "v-carve" => Some(Self::VCarve),
             "rotary-2-linear" => Some(Self::Rotary2Linear),
             "rotary-4-axis-sim" => Some(Self::Rotary4AxisSim),
+            "rotary-wrap" => Some(Self::RotaryWrap),
             _ => None,
         }
     }
@@ -671,6 +688,22 @@ pub enum OpPassModifier {
     ByLevelClimbWaterline,
     ByDepthRegionConventionalWaterline,
     WaterlineRampedWithStockAllowance,
+    PencilValleyCleanupFromReference,
+    ParallelCrossPassOneWayClimbSlope,
+    ScallopConstantCuspInsideOut,
+    WrappedCylindricalSketchPocket,
+    KeywayEntryBoreCenter,
+    SideGrooveUndercut,
+    ExternalDovetailRail,
+    LeftHandMultiPassSpringMetricThread,
+    AngledOneWayClimbFacing,
+    SpotDwellSimpleAndAutoDrill,
+    ModeledFaceChamferAndSpiralWearContour,
+    DeflectionRubbingChiploadAndPlungeHazards,
+    MultiPassSpringDeburrExtensions,
+    CuspDrivenUndercutLeadoutClearance,
+    CarveraRotaryUnwindPost,
+    PostCompCoolantCyclesBlendAndArcs,
 }
 
 impl StepParam for OpPassModifier {
@@ -778,6 +811,22 @@ impl StepParam for OpPassModifier {
         "by-level-climb-waterline",
         "by-depth-region-conventional-waterline",
         "waterline-ramped-with-stock-allowance",
+        "pencil-valley-cleanup-from-reference",
+        "parallel-cross-pass-one-way-climb-slope",
+        "scallop-constant-cusp-inside-out",
+        "wrapped-cylindrical-sketch-pocket",
+        "keyway-entry-bore-center",
+        "side-groove-undercut",
+        "external-dovetail-rail",
+        "left-hand-multi-pass-spring-metric-thread",
+        "angled-one-way-climb-facing",
+        "spot-dwell-simple-and-auto-drill",
+        "modeled-face-chamfer-and-spiral-wear-contour",
+        "deflection-rubbing-chipload-and-plunge-hazards",
+        "multi-pass-spring-deburr-extensions",
+        "cusp-driven-undercut-leadout-clearance",
+        "carvera-rotary-unwind-post",
+        "post-comp-coolant-cycles-blend-and-arcs",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -903,6 +952,34 @@ impl StepParam for OpPassModifier {
             }
             "waterline-ramped-with-stock-allowance" => {
                 Some(Self::WaterlineRampedWithStockAllowance)
+            }
+            "pencil-valley-cleanup-from-reference" => Some(Self::PencilValleyCleanupFromReference),
+            "parallel-cross-pass-one-way-climb-slope" => {
+                Some(Self::ParallelCrossPassOneWayClimbSlope)
+            }
+            "scallop-constant-cusp-inside-out" => Some(Self::ScallopConstantCuspInsideOut),
+            "wrapped-cylindrical-sketch-pocket" => Some(Self::WrappedCylindricalSketchPocket),
+            "keyway-entry-bore-center" => Some(Self::KeywayEntryBoreCenter),
+            "side-groove-undercut" => Some(Self::SideGrooveUndercut),
+            "external-dovetail-rail" => Some(Self::ExternalDovetailRail),
+            "left-hand-multi-pass-spring-metric-thread" => {
+                Some(Self::LeftHandMultiPassSpringMetricThread)
+            }
+            "angled-one-way-climb-facing" => Some(Self::AngledOneWayClimbFacing),
+            "spot-dwell-simple-and-auto-drill" => Some(Self::SpotDwellSimpleAndAutoDrill),
+            "modeled-face-chamfer-and-spiral-wear-contour" => {
+                Some(Self::ModeledFaceChamferAndSpiralWearContour)
+            }
+            "deflection-rubbing-chipload-and-plunge-hazards" => {
+                Some(Self::DeflectionRubbingChiploadAndPlungeHazards)
+            }
+            "multi-pass-spring-deburr-extensions" => Some(Self::MultiPassSpringDeburrExtensions),
+            "cusp-driven-undercut-leadout-clearance" => {
+                Some(Self::CuspDrivenUndercutLeadoutClearance)
+            }
+            "carvera-rotary-unwind-post" => Some(Self::CarveraRotaryUnwindPost),
+            "post-comp-coolant-cycles-blend-and-arcs" => {
+                Some(Self::PostCompCoolantCyclesBlendAndArcs)
             }
             _ => None,
         }

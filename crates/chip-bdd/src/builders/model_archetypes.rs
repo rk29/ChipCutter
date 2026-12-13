@@ -812,7 +812,7 @@ fn build_bossed_plate_stl(
     encode_binary_stl_f32(&tris)
 }
 
-fn build_extruded_xz_profile_step(
+pub(crate) fn build_extruded_xz_profile_step(
     xz_pts: &[(f64, f64)],
     ly: f64,
     filename: &str,

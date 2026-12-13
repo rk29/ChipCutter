@@ -104,7 +104,7 @@ fn emit_partition(
     emit_structured_header(&mut writer, setup_in, profile, &tools_used, est_time_sec)?;
 
     // Resolve WCS work-offset code (`G54`..`G59.3`)
-    let wcs_code = resolve_wcs_code(setup_in.wcs_slot, profile, &mut warnings);
+    let wcs_code = resolve_wcs_code(setup_in.wcs_slot, profile)?;
 
     // 1b. Optional opt-in controller-dialect-aware probing setup instructions (before spindle start!)
     if let Some(ref datum) = setup_in.fixture_datum
@@ -847,32 +847,26 @@ fn emit_probe_datum_macro_block(
     Ok(())
 }
 
-fn resolve_wcs_code(
-    slot: WorkOffsetSlot,
-    profile: &PostProfile,
-    warnings: &mut Vec<String>,
-) -> String {
+fn resolve_wcs_code(slot: WorkOffsetSlot, profile: &PostProfile) -> Result<String, PostError> {
     if !profile.emit_wcs_code || slot == WorkOffsetSlot::Default {
-        return String::new();
+        return Ok(String::new());
     }
     match slot {
-        WorkOffsetSlot::Default => String::new(),
+        WorkOffsetSlot::Default => Ok(String::new()),
         WorkOffsetSlot::G54
         | WorkOffsetSlot::G55
         | WorkOffsetSlot::G56
         | WorkOffsetSlot::G57
         | WorkOffsetSlot::G58
-        | WorkOffsetSlot::G59 => slot.short_code().to_string(),
+        | WorkOffsetSlot::G59 => Ok(slot.short_code().to_string()),
         WorkOffsetSlot::G59_1 | WorkOffsetSlot::G59_2 | WorkOffsetSlot::G59_3 => {
             if profile.allow_extended_wcs {
-                slot.short_code().to_string()
+                Ok(slot.short_code().to_string())
             } else {
-                warnings.push(format!(
-                    "Profile '{}' does not support extended WCS '{}'; falling back to G59.",
-                    profile.id,
-                    slot.short_code()
-                ));
-                "G59".to_string()
+                Err(PostError::UnsupportedExtendedWcs {
+                    profile_id: profile.id.clone(),
+                    wcs_code: slot.short_code().to_string(),
+                })
             }
         }
     }

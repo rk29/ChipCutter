@@ -339,6 +339,10 @@ fn append_configured_operation(
                 p.min_stepover = ParamLength::from_mm(0.5);
             }
         }
+        CamOpKind::Pencil3D => {
+            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+        }
         CamOpKind::Adaptive3D => match features.as_ref().and_then(|f| f.archetype) {
             Some(ModelArchetype::OverhangingTFlange) => {
                 op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.0);
@@ -714,6 +718,11 @@ fn append_configured_operation(
                 };
                 world.cam_2d.last_gen_errors.clear();
             }
+        }
+        CamOpKind::RotaryWrap => {
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
+            op.passes.multiple_depths = false;
         }
     }
 

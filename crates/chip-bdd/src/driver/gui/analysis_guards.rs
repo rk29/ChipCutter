@@ -233,6 +233,13 @@ impl GuiDriver {
             DriverPostProfileAction::Delete { id } => {
                 self.app.delete_post_profile_headless(id, config_dir)
             }
+            DriverPostProfileAction::Export { id, dest } => {
+                self.app.export_post_profile_headless(id, dest, config_dir)
+            }
+            DriverPostProfileAction::Import { src } => self
+                .app
+                .import_post_profile_headless(src, config_dir)
+                .map(|_| ()),
         };
         Ok(res)
     }
@@ -281,6 +288,15 @@ impl GuiDriver {
             DriverMachineProfileAction::Delete { id } => self
                 .app
                 .delete_machine_headless(id, config_dir)
+                .map_err(fmt_err),
+            DriverMachineProfileAction::Export { id, dest } => self
+                .app
+                .export_machine_headless(id, dest, config_dir)
+                .map_err(fmt_err),
+            DriverMachineProfileAction::Import { src } => self
+                .app
+                .import_machine_headless(src, config_dir)
+                .map(|_| ())
                 .map_err(fmt_err),
         };
         Ok(res)

@@ -573,6 +573,9 @@ fn then_feed_opt_preserves_rapids_plunges_and_drills(
 // ── Machinability Advisor Critical Hazard Detection & Fix ────────────────────────────────────────
 
 fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = super::try_run_extended_advisor(world) {
+        return res;
+    }
     if let Some(res) = crate::steps::keepout_reach::try_run_advisor(world) {
         return res;
     }
@@ -633,6 +636,9 @@ fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = super::try_apply_extended_advisor_fixes(world) {
+        return res;
+    }
     if let Some(res) = crate::steps::keepout_reach::try_apply_advisor_fixes(world) {
         return res;
     }

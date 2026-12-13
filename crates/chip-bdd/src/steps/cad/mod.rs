@@ -18,6 +18,7 @@ pub use import::{
 #[cfg(test)]
 pub use state::CadMeasureScenarioState;
 pub use state::CadState;
+pub(crate) use state::TempDiskFile;
 
 /// Registers all CAD, mesh import, transform, unit, and measurement BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {

@@ -58,5 +58,5 @@ pub use storage::{
 };
 pub use thread_tables::{
     ThreadSpecEntry, ThreadStandardKind, find_thread_spec, iso60_pitch_diameter_mm,
-    thread_specs_for_standard,
+    suggest_thread_for_hole_diameter, thread_specs_for_standard,
 };

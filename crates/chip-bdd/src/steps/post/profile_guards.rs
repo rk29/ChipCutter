@@ -95,6 +95,9 @@ fn then_post_rejects_reason(
         PostRejectReason::UnsafeInjectedControlChars => {
             then_post_rejects_unsafe_control_chars(world)
         }
+        PostRejectReason::ExtendedWcsUnsupported => {
+            super::extended_controls::then_post_rejects_extended_wcs_unsupported(world)
+        }
     }
 }
 

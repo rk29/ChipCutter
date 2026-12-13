@@ -428,6 +428,21 @@ impl McpDriver {
                 profile.id.as_str(),
             ),
             DriverPostProfileAction::Delete { id } => (json!({ "action": "delete", "id": id }), id),
+            DriverPostProfileAction::Export { id, dest } => (
+                json!({
+                    "action": "export",
+                    "id": id,
+                    "path": dest.to_string_lossy(),
+                }),
+                id,
+            ),
+            DriverPostProfileAction::Import { src } => (
+                json!({
+                    "action": "import",
+                    "path": src.to_string_lossy(),
+                }),
+                "import",
+            ),
         };
         let (is_err, payload) = session.call_tool("posts_manage", args)?;
         if !is_err {
@@ -486,6 +501,21 @@ impl McpDriver {
             DriverMachineProfileAction::Delete { id } => {
                 (json!({ "action": "delete", "id": id }), id)
             }
+            DriverMachineProfileAction::Export { id, dest } => (
+                json!({
+                    "action": "export",
+                    "id": id,
+                    "path": dest.to_string_lossy(),
+                }),
+                id,
+            ),
+            DriverMachineProfileAction::Import { src } => (
+                json!({
+                    "action": "import",
+                    "path": src.to_string_lossy(),
+                }),
+                "import",
+            ),
         };
         let (is_err, payload) = session.call_tool("machines_manage", args)?;
         if !is_err {

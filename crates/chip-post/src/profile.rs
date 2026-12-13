@@ -87,6 +87,13 @@ pub enum PostError {
         max: usize,
         line: String,
     },
+    #[error(
+        "post-processor profile '{profile_id}' does not support extended work offset '{wcs_code}'"
+    )]
+    UnsupportedExtendedWcs {
+        profile_id: String,
+        wcs_code: String,
+    },
 }
 
 /// Output length/feedrate unit system (`G21` mm vs `G20` inch).

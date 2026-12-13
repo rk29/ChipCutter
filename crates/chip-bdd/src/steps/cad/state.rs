@@ -36,7 +36,7 @@ pub struct TempDiskFile {
 }
 
 impl TempDiskFile {
-    pub(super) fn create(prefix: &str, ext: &str, bytes: &[u8]) -> Result<Self, StepError> {
+    pub(crate) fn create(prefix: &str, ext: &str, bytes: &[u8]) -> Result<Self, StepError> {
         let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
         let file_name = format!("chip_bdd_{prefix}_{pid}_{seq}.{ext}");

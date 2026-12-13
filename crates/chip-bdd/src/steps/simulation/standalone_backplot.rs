@@ -22,7 +22,10 @@ use chip_math::DVec3;
 use chip_mcp::{
     HeadlessMcpBackend, HeadlessMcpConfig, JsonRpcId, JsonRpcRequest, McpDispatchOutcome, McpServer,
 };
-use chip_project::{BackplotRequest, BackplotStockSpec, BackplotToolBinding, run_gcode_backplot};
+use chip_project::{
+    BackplotRequest, BackplotStockSource, BackplotStockSpec, BackplotToolBinding,
+    BackplotToolSource, run_gcode_backplot,
+};
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution, SimSeverity};
 use serde_json::{Value, json};
 
@@ -63,6 +66,10 @@ pub struct BackplotRunObservation {
     pub initial_units: UnitsFallback,
     pub detected_rotary_axis: Option<char>,
     pub total_segments: usize,
+    pub section_count: usize,
+    pub tool_numbers_used: Vec<u32>,
+    pub stock_source: BackplotStockSource,
+    pub header_tool_numbers: Vec<u32>,
     pub removed_volume_mm3: f64,
     pub critical_error_count: usize,
     pub warning_count: usize,
@@ -111,6 +118,11 @@ pub struct StandaloneBackplotBddState {
     pub expected_unsafe_plunge_lines: Vec<usize>,
     pub expected_unsupported_lines: Vec<usize>,
     pub expected_malformed_arc_lines: Vec<usize>,
+    pub expected_extended_faults: Vec<(usize, ParseDiagnosticKind)>,
+    pub expected_header_tool_numbers: Vec<u32>,
+    pub expected_section_count: usize,
+    pub oversized_gcode_file: Option<crate::steps::cad::TempDiskFile>,
+    pub oversized_open_err: Option<String>,
     pub single_observation: Option<BackplotRunObservation>,
     pub batch_observations: Vec<(PendingBackplotProgram, BackplotRunObservation)>,
     pub gui_crash_line: Option<usize>,
@@ -327,12 +339,22 @@ fn observe_backplot_report(
         .values()
         .filter(|r| r.warning.is_some())
         .count();
+    let header_tool_numbers: Vec<u32> = rep
+        .resolved_tools
+        .values()
+        .filter(|r| r.source == BackplotToolSource::HeaderComment)
+        .map(|r| r.tool_number)
+        .collect();
     BackplotRunObservation {
         label: label.to_string(),
         passed: rep.passed,
         initial_units: rep.parsed.initial_units,
         detected_rotary_axis: rep.parsed.detected_rotary_axis,
         total_segments: rep.parsed.total_segments,
+        section_count: rep.parsed.sections.len(),
+        tool_numbers_used: rep.parsed.tool_numbers_used.clone(),
+        stock_source: rep.resolved_stock.source,
+        header_tool_numbers,
         removed_volume_mm3,
         critical_error_count: rep.parsed.error_count()
             + sim_crit
@@ -656,6 +678,32 @@ fn parse_cli_json_observation(
     let total_segments = json["parse_summary"]["total_segments"]
         .as_u64()
         .unwrap_or(0) as usize;
+    let section_count = json["parse_summary"]["section_count"].as_u64().unwrap_or(0) as usize;
+    let tool_numbers_used: Vec<u32> = json["parse_summary"]["tool_numbers_used"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as u32))
+                .collect()
+        })
+        .unwrap_or_default();
+    let stock_source: BackplotStockSource =
+        serde_json::from_value(json["resolved_stock"]["source"].clone())
+            .unwrap_or(BackplotStockSource::AutoFitFromToolpath);
+    let header_tool_numbers: Vec<u32> = json["resolved_tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let src: BackplotToolSource =
+                        serde_json::from_value(item["source"].clone()).ok()?;
+                    (src == BackplotToolSource::HeaderComment)
+                        .then(|| item["tool_number"].as_u64().map(|n| n as u32))
+                        .flatten()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let removed_volume_mm3 = json["removed_volume_mm3"].as_f64().unwrap_or(0.0);
     let critical_error_count = json["critical_error_count"].as_u64().unwrap_or(0) as usize;
     let warning_count = json["warning_count"].as_u64().unwrap_or(0) as usize;
@@ -697,6 +745,10 @@ fn parse_cli_json_observation(
         initial_units,
         detected_rotary_axis,
         total_segments,
+        section_count,
+        tool_numbers_used,
+        stock_source,
+        header_tool_numbers,
         removed_volume_mm3,
         critical_error_count,
         warning_count,
@@ -1110,8 +1162,9 @@ fn when_open_external_gcode_in_backplot_mode(world: &mut BddWorld) -> Result<(),
     }
     world.simulation.backplot.opened = true;
 
-    // For loader-only scenarios (Scenario 6, which doesn't have a separate simulation When step),
-    // execute through the active driver immediately so parse diagnostics are populated.
+    // For loader-only scenarios (Scenario 6 & extended fault Scenario 13, which don't have a
+    // separate simulation When step), execute through the active driver immediately so parse
+    // diagnostics are populated.
     if !world
         .simulation
         .backplot
@@ -1121,6 +1174,11 @@ fn when_open_external_gcode_in_backplot_mode(world: &mut BddWorld) -> Result<(),
             .simulation
             .backplot
             .expected_malformed_arc_lines
+            .is_empty()
+        || !world
+            .simulation
+            .backplot
+            .expected_extended_faults
             .is_empty()
     {
         let prog = world.simulation.backplot.pending_programs[0].clone();

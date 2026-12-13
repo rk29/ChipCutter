@@ -128,6 +128,9 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_post_gcode_for_each_configured_post(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(res) = super::extended_controls::try_post_extended_controls(world) {
+        return res;
+    }
     if let Some(res) = crate::steps::fixture_plate::try_post_grbl_and_linuxcnc(world) {
         return res;
     }
@@ -187,6 +190,9 @@ fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .map_err(|e| StepError::Execution(format!("post_project_setup failed: {e}")))?;
     world.mark_driver_exercised();
 
+    if world.cam_3d.extended.thread_lh.is_some() {
+        world.post_state.thread_posted_native = Some((profile.id.clone(), profile, files.clone()));
+    }
     world.posted_files = files;
     Ok(())
 }

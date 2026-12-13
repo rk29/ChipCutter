@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 
 use chip_machines::{
     MachineDefinition, MachineStorageError, clone_machine_definition, delete_user_machine_in,
-    load_available_machines_in, resolve_machine_definition_in, save_user_machine_in,
+    export_machine_to_path, import_machine_from_path_in, load_available_machines_in,
+    resolve_machine_definition_in, save_user_machine_in,
 };
 use chip_post::{
     PostError, PostProfile, clone_post_profile, delete_user_post_profile_in,
-    load_available_post_profiles_in, save_user_post_profile_in,
+    export_post_profile_to_path, import_post_profile_from_path_in, load_available_post_profiles_in,
+    save_user_post_profile_in,
 };
 use chip_project::mark_ops_dirty_with_rest;
 use chip_tools::{
@@ -185,6 +187,44 @@ impl ChipCutterApp {
         load_available_machines_in(Some(config_dir), self.active_project_dir())
     }
 
+    /// Exports machine profile `id` (resolved from `config_dir`) to `dest`.
+    pub fn export_machine_headless(
+        &self,
+        id: &str,
+        dest: &Path,
+        config_dir: &Path,
+    ) -> Result<(), MachineStorageError> {
+        let machine = self
+            .load_available_machines_headless(config_dir)
+            .into_iter()
+            .find(|m| m.id.eq_ignore_ascii_case(id))
+            .ok_or_else(|| MachineStorageError::UnknownMachine {
+                id_or_path: id.to_string(),
+            })?;
+        export_machine_to_path(&machine, dest)
+    }
+
+    /// Imports a `.machine.toml` profile from `src` strictly into `config_dir` and updates the
+    /// headless app's machine roster.
+    pub fn import_machine_headless(
+        &mut self,
+        src: &Path,
+        config_dir: &Path,
+    ) -> Result<MachineDefinition, MachineStorageError> {
+        let existing: Vec<String> = self
+            .load_available_machines_headless(config_dir)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        let imported = import_machine_from_path_in(src, config_dir, &existing, None)?;
+        self.upsert_custom_machine(&imported, true);
+        self.logs.push(format!(
+            "[MACHINES] Imported custom machine '{}' ({}).",
+            imported.name, imported.id
+        ));
+        Ok(imported)
+    }
+
     /// Clones post profile `source_id` into `new_id` / `new_name` and persists the custom
     /// `.post.toml` exclusively inside caller-supplied `config_dir` (never touching
     /// `$HOME/.config/chipcutter`). Built-in target IDs are rejected with
@@ -264,6 +304,44 @@ impl ChipCutterApp {
     /// Lists all available post profiles (built-ins + custom profiles strictly in `config_dir`).
     pub fn load_available_post_profiles_headless(&self, config_dir: &Path) -> Vec<PostProfile> {
         load_available_post_profiles_in(Some(config_dir), self.active_project_dir())
+    }
+
+    /// Exports post profile `id` (resolved from `config_dir`) to `dest`.
+    pub fn export_post_profile_headless(
+        &self,
+        id: &str,
+        dest: &Path,
+        config_dir: &Path,
+    ) -> Result<(), PostError> {
+        let profile = self
+            .load_available_post_profiles_headless(config_dir)
+            .into_iter()
+            .find(|p| p.id.eq_ignore_ascii_case(id))
+            .ok_or_else(|| PostError::UnknownProfile {
+                id_or_path: id.to_string(),
+            })?;
+        export_post_profile_to_path(&profile, dest)
+    }
+
+    /// Imports a `.post.toml` profile from `src` strictly into `config_dir` and updates the
+    /// headless app's post-profile roster.
+    pub fn import_post_profile_headless(
+        &mut self,
+        src: &Path,
+        config_dir: &Path,
+    ) -> Result<PostProfile, PostError> {
+        let existing: Vec<String> = self
+            .load_available_post_profiles_headless(config_dir)
+            .into_iter()
+            .map(|p| p.id)
+            .collect();
+        let imported = import_post_profile_from_path_in(src, config_dir, &existing)?;
+        self.upsert_custom_post_profile(&imported, None, true);
+        self.logs.push(format!(
+            "[POST] Imported custom post profile '{}' ({}).",
+            imported.name, imported.id
+        ));
+        Ok(imported)
     }
 
     /// Evaluates coupled SFM/RPM/chipload/feed kinematics and radial chip thinning using the

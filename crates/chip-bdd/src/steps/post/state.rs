@@ -8,6 +8,8 @@ use chip_post::{PostError, PostOutputFile, PostProfile, SwapAxisTarget};
 use chip_project::{ProjectValidationReport, TempExtractGuard};
 use chip_tools::Tool;
 
+use super::extended_controls::ExtendedPostState;
+
 /// G-code post-processing and machine definition BDD state carried on [`crate::world::BddWorld`].
 #[derive(Default)]
 pub struct PostState {
@@ -69,4 +71,7 @@ pub struct PostState {
     pub thread_revs: usize,
     pub thread_posted_split: Vec<(String, PostProfile, Vec<PostOutputFile>)>,
     pub thread_posted_native: Option<(String, PostProfile, Vec<PostOutputFile>)>,
+
+    // Extended Carvera, formatting controls, profile portability, & machine limit checks (p44-m3)
+    pub extended: ExtendedPostState,
 }

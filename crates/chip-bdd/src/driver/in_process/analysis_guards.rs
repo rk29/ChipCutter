@@ -15,12 +15,14 @@ use chip_gui::panels::project_properties::ProjectPropertiesActions;
 use chip_machines::{
     MachineDefinition, MachineStorageError, build_global_tool_catalog, builtin_global_tool_ids,
     builtin_machine_definitions, clone_machine_definition, delete_user_machine_in,
-    load_available_machines_in, save_user_machine_in,
+    export_machine_to_path, import_machine_from_path_in, load_available_machines_in,
+    save_user_machine_in,
 };
 use chip_math::RigidFrame3;
 use chip_post::{
     PostError, PostProfile, clone_post_profile, delete_user_post_profile_in,
-    load_available_post_profiles_in, save_user_post_profile_in,
+    export_post_profile_to_path, import_post_profile_from_path_in, load_available_post_profiles_in,
+    save_user_post_profile_in,
 };
 use chip_project::{ProjectDocument, ProjectMachinabilityReport, analyze_project_machinability};
 use chip_tools::{
@@ -291,6 +293,24 @@ impl InProcessDriver {
                 save_user_post_profile_in(&edited, config_dir).map(|_| ())
             }
             DriverPostProfileAction::Delete { id } => delete_user_post_profile_in(id, config_dir),
+            DriverPostProfileAction::Export { id, dest } => {
+                let found = load_available_post_profiles_in(Some(config_dir), None)
+                    .into_iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(id));
+                match found {
+                    Some(prof) => export_post_profile_to_path(&prof, dest),
+                    None => Err(PostError::UnknownProfile {
+                        id_or_path: id.to_string(),
+                    }),
+                }
+            }
+            DriverPostProfileAction::Import { src } => {
+                let existing: Vec<String> = load_available_post_profiles_in(Some(config_dir), None)
+                    .into_iter()
+                    .map(|p| p.id)
+                    .collect();
+                import_post_profile_from_path_in(src, config_dir, &existing).map(|_| ())
+            }
         };
         Ok(res)
     }
@@ -331,6 +351,26 @@ impl InProcessDriver {
             }
             DriverMachineProfileAction::Delete { id } => {
                 delete_user_machine_in(id, config_dir).map_err(fmt_err)
+            }
+            DriverMachineProfileAction::Export { id, dest } => {
+                let found = load_available_machines_in(Some(config_dir), None)
+                    .into_iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(id));
+                match found {
+                    Some(m) => export_machine_to_path(&m, dest).map_err(fmt_err),
+                    None => Err(fmt_err(MachineStorageError::UnknownMachine {
+                        id_or_path: id.to_string(),
+                    })),
+                }
+            }
+            DriverMachineProfileAction::Import { src } => {
+                let existing: Vec<String> = load_available_machines_in(Some(config_dir), None)
+                    .into_iter()
+                    .map(|m| m.id)
+                    .collect();
+                import_machine_from_path_in(src, config_dir, &existing, None)
+                    .map(|_| ())
+                    .map_err(fmt_err)
             }
         };
         Ok(res)

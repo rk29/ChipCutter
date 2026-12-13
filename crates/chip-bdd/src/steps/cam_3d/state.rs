@@ -9,6 +9,8 @@ use chip_cam::{
 };
 use chip_machines::MachineDefinition;
 
+use super::extended_strategies::ExtendedCamState;
+
 /// State for 3-axis roughing/finishing machining boundaries & rest machining.
 #[derive(Debug, Clone)]
 pub struct SurfaceBoundaryRestState {
@@ -114,4 +116,5 @@ pub struct Cam3dState {
     pub lifecycle: Option<OperationLifecycleState>,
     pub feed_opt: Option<FeedOptComparisonState>,
     pub advisor: Option<MachinabilityAdvisorState>,
+    pub extended: ExtendedCamState,
 }

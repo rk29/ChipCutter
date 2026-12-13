@@ -383,6 +383,45 @@ pub fn chamfer_mill(
 
 // ── 2. Specialty & Preset-Specific Cutter Constructors ───────────────────────────────────────────
 
+/// Builds a [`CutterGeometry::FaceMill`] multi-insert cutter with an Aluminum 6061 preset.
+#[must_use]
+pub fn face_mill(id: &str, tool_number: u32, cutting_diameter_mm: f64, flutes: u32) -> Tool {
+    Tool {
+        id: ToolId(id.to_string()),
+        tool_number,
+        length_offset_number: tool_number,
+        diameter_offset_number: tool_number,
+        name: format!("{cutting_diameter_mm:.0}mm Face Mill"),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::AirBlast,
+        stickout_length_mm: 32.0,
+        geometry: CutterGeometry::FaceMill {
+            cutting_diameter_mm,
+            outside_diameter_mm: cutting_diameter_mm + 2.0,
+            corner_radius_mm: 0.4,
+            flute_length_mm: 6.0,
+            overall_length_mm: 55.0,
+            shank_diameter_mm: 12.0,
+            flutes,
+        },
+        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "bdd_al_face",
+            name: "Aluminum 6061 Face Mill",
+            material: "Aluminum 6061",
+            diameter_mm: cutting_diameter_mm,
+            flutes,
+            surface_speed_m_min: 220.0,
+            chipload_mm_tooth: 0.04,
+            default_stepdown_mm: 1.5,
+            default_stepover_mm: cutting_diameter_mm * 0.65,
+            coolant_override: Some(CoolantMode::AirBlast),
+        })],
+    }
+}
+
 /// Builds a [`CutterGeometry::SlotMill`] (T-slot) cutter with an Aluminum 6061 preset.
 #[must_use]
 pub fn slot_mill(

@@ -143,6 +143,9 @@ fn given_invalid_asset_fixture_on_disk(
         InvalidAssetFixture::InvalidChipzBundles => {
             crate::steps::project::given_corrupted_and_path_traversal_chipz_bundles(world)
         }
+        InvalidAssetFixture::GCodeOversizedFile => {
+            crate::steps::simulation::backplot_extended::given_gcode_oversized_file_on_disk(world)
+        }
     }
 }
 
@@ -152,6 +155,9 @@ fn when_attempt_load_invalid_asset(world: &mut BddWorld, args: &StepArgs) -> Res
     match (action, target) {
         (FileLoadAction::Import, InvalidAssetTarget::File) => {
             when_attempt_import_invalid_file(world)
+        }
+        (FileLoadAction::Open, InvalidAssetTarget::File) => {
+            crate::steps::simulation::backplot_extended::when_attempt_open_invalid_gcode_file(world)
         }
         (FileLoadAction::Open, InvalidAssetTarget::ProjectFiles) => {
             crate::steps::project::when_attempt_open_invalid_project_files(world)
@@ -189,6 +195,9 @@ fn then_attempt_load_rejects_fault(world: &mut BddWorld, args: &StepArgs) -> Res
         }
         (FileLoadAction::Unpack, InvalidAssetFault::PathTraversalChipzBundle) => {
             crate::steps::project::then_traversal_bundle_rejected_without_escape(world)
+        }
+        (FileLoadAction::Open, InvalidAssetFault::GCodeOversizedFile) => {
+            crate::steps::simulation::backplot_extended::then_rejects_gcode_oversized_file(world)
         }
         other => Err(StepError::InvalidParameter(format!(
             "unsupported invalid asset fault pair: {other:?}"

@@ -117,6 +117,9 @@ fn then_dialect_headers_report_offset_and_probe_macro(
     match dialect {
         PostDialect::Grbl => then_grbl_headers_report_offset_and_probe_macro(world),
         PostDialect::LinuxCnc => then_linuxcnc_headers_report_offset_and_probe_macro(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "fixture-plate probe macro headers expect grbl or linuxcnc, got {other:?}"
+        ))),
     }
 }
 

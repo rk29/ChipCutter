@@ -29,7 +29,7 @@ use crate::{
         project::{fixed_box_stock, fixed_cylinder_stock, relative_box_stock_with_sheet},
         tools::{
             ball_endmill, chamfer_mill, custom_flat_endmill_with_preset, dovetail_cutter,
-            flat_endmill, slot_mill, thread_mill, twist_drill,
+            face_mill, flat_endmill, slot_mill, thread_mill, twist_drill,
         },
     },
     context::{
@@ -100,6 +100,8 @@ pub enum ContextCutterClass {
     ShortFluteEndmill,
     ReducedFluteWiderShank,
     LimitedStickout,
+    FaceMill,
+    SpotDrill,
 }
 
 /// Boundary modifier applied to the active operation in [`WorldCursor`].
@@ -907,6 +909,14 @@ fn build_cutter_for_class(
             .flute_length(14.0)
             .stickout(18.0)
             .build()),
+        ContextCutterClass::FaceMill => Ok(face_mill("ctx_face_mill_25", 14, 25.0, 4)),
+        ContextCutterClass::SpotDrill => Ok(chamfer_mill("ctx_spot_drill_90", 15, 6.0, 90.0)
+            .name("6.0mm 90deg Spot Drill")
+            .tip_diameter(0.2)
+            .flute_length(14.0)
+            .stickout(28.0)
+            .coolant(CoolantMode::Flood)
+            .build()),
     }
 }
 
@@ -956,7 +966,9 @@ pub fn append_contextual_operation(
 ) -> Result<(usize, usize), StepError> {
     let setup_idx = world.cursor.require_setup_idx()?;
     let default_cutter = match kind {
-        OperationKind::Parallel3D | OperationKind::Scallop3D => ContextCutterClass::BallEndmill,
+        OperationKind::Parallel3D | OperationKind::Scallop3D | OperationKind::Pencil3D => {
+            ContextCutterClass::BallEndmill
+        }
         OperationKind::Deburr3D | OperationKind::ChamferTrace => ContextCutterClass::ChamferMill,
         OperationKind::Undercut3D => ContextCutterClass::Lollipop,
         OperationKind::SlotUndercut => ContextCutterClass::SlotMill,

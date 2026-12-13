@@ -192,16 +192,22 @@ impl StepParam for SuppressionOutput {
 pub enum PostRejectReason {
     EmptySetup,
     UnsafeInjectedControlChars,
+    ExtendedWcsUnsupported,
 }
 
 impl StepParam for PostRejectReason {
     const TYPE_NAME: &'static str = "PostRejectReason";
-    const VARIANTS: &'static [&'static str] = &["empty-setup", "unsafe-control-characters"];
+    const VARIANTS: &'static [&'static str] = &[
+        "empty-setup",
+        "unsafe-control-characters",
+        "extended-wcs-unsupported",
+    ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "empty-setup" => Some(Self::EmptySetup),
             "unsafe-control-characters" => Some(Self::UnsafeInjectedControlChars),
+            "extended-wcs-unsupported" => Some(Self::ExtendedWcsUnsupported),
             _ => None,
         }
     }
@@ -392,6 +398,7 @@ pub enum InvalidAssetFixture {
     InvalidFusionArchives,
     InvalidProjectFiles,
     InvalidChipzBundles,
+    GCodeOversizedFile,
 }
 
 impl StepParam for InvalidAssetFixture {
@@ -404,6 +411,7 @@ impl StepParam for InvalidAssetFixture {
         "invalid-fusion-archives",
         "invalid-project-files",
         "invalid-chipz-bundles",
+        "gcode-oversized-file",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -415,6 +423,7 @@ impl StepParam for InvalidAssetFixture {
             "invalid-fusion-archives" => Some(Self::InvalidFusionArchives),
             "invalid-project-files" => Some(Self::InvalidProjectFiles),
             "invalid-chipz-bundles" => Some(Self::InvalidChipzBundles),
+            "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
             _ => None,
         }
     }
@@ -480,6 +489,7 @@ pub enum InvalidAssetFault {
     UnsupportedFutureProjectVersion,
     CorruptedChipzBundle,
     PathTraversalChipzBundle,
+    GCodeOversizedFile,
 }
 
 impl StepParam for InvalidAssetFault {
@@ -492,6 +502,7 @@ impl StepParam for InvalidAssetFault {
         "unsupported-future-project-version",
         "corrupted-chipz-bundle",
         "path-traversal-chipz-bundle",
+        "gcode-oversized-file",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -503,6 +514,7 @@ impl StepParam for InvalidAssetFault {
             "unsupported-future-project-version" => Some(Self::UnsupportedFutureProjectVersion),
             "corrupted-chipz-bundle" => Some(Self::CorruptedChipzBundle),
             "path-traversal-chipz-bundle" => Some(Self::PathTraversalChipzBundle),
+            "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
             _ => None,
         }
     }
@@ -565,16 +577,20 @@ impl StepParam for OperationFlagStatus {
 pub enum PostDialect {
     Grbl,
     LinuxCnc,
+    Carvera,
+    Carvera4Axis,
 }
 
 impl StepParam for PostDialect {
     const TYPE_NAME: &'static str = "PostDialect";
-    const VARIANTS: &'static [&'static str] = &["grbl", "linuxcnc"];
+    const VARIANTS: &'static [&'static str] = &["grbl", "linuxcnc", "carvera", "carvera-4-axis"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "grbl" => Some(Self::Grbl),
             "linuxcnc" => Some(Self::LinuxCnc),
+            "carvera" => Some(Self::Carvera),
+            "carvera-4-axis" => Some(Self::Carvera4Axis),
             _ => None,
         }
     }

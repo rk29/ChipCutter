@@ -1281,3 +1281,42 @@ fn carvera_posts_emit_m6_g28_m2_without_g53_and_4axis_g93_g94() {
         "Carvera 4-axis must never emit G53:\n{nc4}"
     );
 }
+
+#[test]
+fn grbl_rejects_unsupported_extended_wcs_with_clear_error() {
+    let (lib, op1, tp1, _, _, _, _) = build_synthetic_multi_tool_job();
+    let grbl = resolve_post_profile("grbl", None).unwrap();
+    assert!(!grbl.allow_extended_wcs);
+
+    let input = SetupPostInput {
+        project_name: "ext_wcs.chip.toml",
+        setup_name: "Setup 1",
+        wcs_slot: WorkOffsetSlot::G59_1,
+        wcs_origin_description: "Stock Top Center".to_string(),
+        stock: PostStockSummary::Box {
+            size_mm: DVec3::new(100.0, 80.0, 15.0),
+        },
+        rotary: None,
+        fixture_datum: None,
+        clearance_z_wcs: 20.0,
+        retract_z_wcs: 10.0,
+        operations: vec![OperationPostInput {
+            op_name: &op1,
+            tool: &lib.tools[6],
+            toolpath: &tp1,
+        }],
+    };
+
+    let err = post_process_setup(&input, &grbl, "ext_wcs")
+        .expect_err("GRBL must reject extended WCS G59.1 instead of silently falling back to G59");
+    assert!(
+        matches!(
+            err,
+            PostError::UnsupportedExtendedWcs {
+                ref profile_id,
+                ref wcs_code
+            } if profile_id == "grbl" && wcs_code == "G59.1"
+        ),
+        "unexpected error: {err:?}"
+    );
+}

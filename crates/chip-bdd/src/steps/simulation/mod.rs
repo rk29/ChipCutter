@@ -1,6 +1,7 @@
 //! Stock simulation, 6-rule crash/gouge verification, volumetric/rotary simulation,
 //! and metrology BDD steps.
 
+pub mod backplot_extended;
 mod setup_sim;
 pub mod standalone_backplot;
 mod state;
@@ -22,6 +23,7 @@ pub use volumetric_and_collision::{verify_diagnostics_contain, verify_diagnostic
 
 /// Registers all stock simulation and crash/gouge verification BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {
+    backplot_extended::register(reg);
     setup_sim::register(reg);
     standalone_backplot::register(reg);
     surface_finish::register(reg);

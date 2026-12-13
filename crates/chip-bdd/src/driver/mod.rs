@@ -540,6 +540,10 @@ pub enum DriverPostProfileAction<'a> {
     },
     /// Delete profile `id` from `config_dir`.
     Delete { id: &'a str },
+    /// Export profile `id` from `config_dir` to `dest`.
+    Export { id: &'a str, dest: &'a Path },
+    /// Import profile from `src` into `config_dir`.
+    Import { src: &'a Path },
 }
 
 /// Atomic machine profile store action executed inside an isolated `config_dir`.
@@ -558,6 +562,10 @@ pub enum DriverMachineProfileAction<'a> {
     },
     /// Delete machine `id` from `config_dir`.
     Delete { id: &'a str },
+    /// Export machine `id` from `config_dir` to `dest`.
+    Export { id: &'a str, dest: &'a Path },
+    /// Import machine from `src` into `config_dir`.
+    Import { src: &'a Path },
 }
 
 /// Specification for applying an independent per-setup model pose via
