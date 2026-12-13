@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chip_cad::CadDocument;
+use chip_cad::{CadDocument, ModelTransform};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixtureKind, PinWcsZDatum, ProbedPinDatumSummary, ResolvedSetup,
     Setup, SetupModelTransform, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
@@ -11,13 +11,21 @@ use crate::{
     panels::{AlignEdgeTarget, ViewportPickMode},
     theme::ThemeTokens,
     widgets::{
-        BadgeTone, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm, OrientationPanelEdit,
-        OrientationPanelParams, OrientationPickButtons, badge_pill, drag_angle_deg, grid_row,
-        inspector_grid, render_orientation_panel, section_card, static_card, viewport_pick_toggle,
+        BadgeTone, BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, InspectorForm,
+        OrientationPanelEdit, OrientationPanelParams, OrientationPickButtons, badge_pill,
+        drag_angle_deg, grid_row, inline_banner, inspector_grid, render_orientation_panel,
+        section_card, static_card, viewport_pick_toggle,
     },
 };
 
 use super::{render_post_body, render_work_offset_row, show_27pt_xy_matrix};
+
+/// Deferred legacy project-level rigid pose migration action triggered inside `[WCS & Post]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LegacyPoseAction {
+    MigrateToSetup,
+    ClearLegacy,
+}
 
 pub(super) struct WcsTabCtx<'a> {
     pub(super) setup: &'a mut Setup,
@@ -30,6 +38,8 @@ pub(super) struct WcsTabCtx<'a> {
     pub(super) pick_mode: &'a mut ViewportPickMode,
     pub(super) show_27pt_dots: &'a mut bool,
     pub(super) open_post_inspector: &'a mut Option<String>,
+    pub(super) legacy_pose: Option<ModelTransform>,
+    pub(super) legacy_pose_action: &'a mut Option<LegacyPoseAction>,
     pub(super) mutated_label: &'a mut Option<&'static str>,
 }
 
@@ -267,6 +277,47 @@ fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_>) {
             *ctx.mutated_label = Some("Align Setup Model Top to Z=0");
         }
     });
+
+    if let Some(pre_transform) = ctx.legacy_pose {
+        ui.add_space(4.0);
+        inline_banner(
+            ui,
+            BannerKind::Warn,
+            format!(
+                "Legacy project-level model pose detected (Rot [{:.1}, {:.1}, {:.1}] deg, Move [{:.2}, {:.2}, {:.2}] mm). Migrate it onto '{}' so each Setup owns an independent pose while keeping project-level Scale.",
+                pre_transform.rotate_deg[0],
+                pre_transform.rotate_deg[1],
+                pre_transform.rotate_deg[2],
+                pre_transform.translate_mm[0],
+                pre_transform.translate_mm[1],
+                pre_transform.translate_mm[2],
+                ctx.setup.name,
+            ),
+        );
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if ui
+                .small_button("Migrate Pose to Active Setup")
+                .on_hover_text(
+                    "Move legacy project-level rotation/translation onto the active Setup (preserving project Scale)",
+                )
+                .clicked()
+            {
+                *ctx.legacy_pose_action = Some(LegacyPoseAction::MigrateToSetup);
+            }
+            if ui
+                .small_button("Clear Legacy Pose")
+                .on_hover_text(
+                    "Zero legacy project-level rotation/translation while preserving project Scale",
+                )
+                .clicked()
+            {
+                *ctx.legacy_pose_action = Some(LegacyPoseAction::ClearLegacy);
+            }
+        });
+    }
+
     ui.add_space(4.0);
 
     let edit = render_orientation_panel(

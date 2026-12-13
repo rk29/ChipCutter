@@ -232,7 +232,6 @@ impl HeadlessBrowserSession {
                             ModelInspectorCtx {
                                 project,
                                 model_idx,
-                                active_setup_idx: self.active_setup_idx,
                                 history: &mut self.history,
                                 cad_doc: None,
                                 lock_uniform_scale: &mut lock,

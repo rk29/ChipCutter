@@ -10,13 +10,16 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::path::Path;
 
-use chip_cad::{BodyId, CadDocument};
+use chip_cad::{
+    BodyId, CadDocument, ModelTransform, euler_xyz_deg_to_rotation_matrix,
+    rotation_matrix_to_xyz_euler_deg,
+};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixtureBody, ResolvedFixtureSolid, ResolvedSetup, RotaryConfig, Setup,
     SetupHeights, SetupModelTransform, StockConfig, StockTransform, WcsConfig, WorkOffsetSlot,
 };
 use chip_machines::MachineDefinition;
-use chip_math::EvalContext;
+use chip_math::{DVec3, EvalContext};
 use chip_post::{PostProfileSource, load_available_post_profiles};
 use chip_project::{ModelEntry, ProjectDocument, UndoHistory};
 
@@ -34,8 +37,16 @@ use self::{
     heights_tab::{HeightsTabCtx, show_heights_tab},
     rotary_tab::show_rotary_tab,
     stock_tab::{StockTabView, show_stock_tab},
-    wcs_tab::{WcsTabCtx, show_wcs_tab},
+    wcs_tab::{LegacyPoseAction, WcsTabCtx, show_wcs_tab},
 };
+
+/// Actions emitted by [`show_setup_inspector`] for the parent `ChipCutterApp`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SetupInspectorResult {
+    pub align_camera_requested: bool,
+    pub model_transform_changed: bool,
+    pub fit_camera_requested: bool,
+}
 
 /// Live rapid-avoidance and collision summary shown inside the `[Fixtures]` Setup tab (`M61`).
 #[derive(Debug, Clone, Copy, Default)]
@@ -130,7 +141,7 @@ impl SetupParamsSnapshot {
 }
 
 /// Renders the tabbed **Setup Inspector** (`[WCS & Post]`, `[Stock]`, `[Fixtures]`, `[4th Axis]`, `[Heights]`).
-pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bool {
+pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> SetupInspectorResult {
     let SetupInspectorCtx {
         project,
         setup_idx,
@@ -157,15 +168,23 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
         open_soft_jaw_wizard,
     } = ctx;
 
+    let mut result = SetupInspectorResult::default();
     if setup_idx >= project.setups.len() {
         empty_inspector_notice(ui, "No Setup selected.");
-        return false;
+        return result;
     }
 
     let display_unit = project.display_units;
-    let mut align_camera_requested = false;
     let pre_setup = SetupParamsSnapshot::capture(&project.setups[setup_idx]);
     let mut mutated_label: Option<&'static str> = None;
+    let legacy_pose_model: Option<(usize, ModelTransform)> =
+        project.primary_part_model_index().and_then(|m_idx| {
+            let xf = project.models.get(m_idx)?.transform;
+            let has_legacy_rigid_pose = xf.rotate_deg.iter().any(|v| v.abs() > 1e-9)
+                || xf.translate_mm.iter().any(|v| v.abs() > 1e-9);
+            has_legacy_rigid_pose.then_some((m_idx, xf))
+        });
+    let mut legacy_pose_action: Option<LegacyPoseAction> = None;
 
     static_card(ui, None, |ui| {
         let setup = &mut project.setups[setup_idx];
@@ -183,7 +202,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                     }
                     let tip = "Align viewport camera to this Setup's +Z axis";
                     if ui.small_button("Align Top").on_hover_text(tip).clicked() {
-                        align_camera_requested = true;
+                        result.align_camera_requested = true;
                     }
                 },
             );
@@ -367,6 +386,8 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
                         pick_mode,
                         show_27pt_dots,
                         open_post_inspector,
+                        legacy_pose: legacy_pose_model.map(|(_, xf)| xf),
+                        legacy_pose_action: &mut legacy_pose_action,
                         mutated_label: &mut mutated_label,
                     },
                 ),
@@ -433,7 +454,58 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
         },
     );
 
-    if let Some(action) = mutated_label {
+    if let Some(action) = legacy_pose_action
+        && let Some((model_idx, pre_transform)) = legacy_pose_model
+    {
+        match action {
+            LegacyPoseAction::MigrateToSetup => {
+                let pre_setup_pose = pre_setup.model_transform;
+                let legacy_r = euler_xyz_deg_to_rotation_matrix(pre_transform.rotate_deg);
+                let legacy_t = DVec3::from_array(pre_transform.translate_mm);
+                let cur_r = pre_setup_pose.rotation_matrix();
+                let cur_t = DVec3::from_array(pre_setup_pose.translate_mm);
+                let composed_r = cur_r * legacy_r;
+                let composed_t = cur_r * legacy_t + cur_t;
+                let migrated_pose = SetupModelTransform::with_euler_deg(
+                    rotation_matrix_to_xyz_euler_deg(composed_r),
+                    [composed_t.x, composed_t.y, composed_t.z],
+                );
+                if migrated_pose.validate().is_ok() {
+                    let mut pre_doc = project.clone();
+                    pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
+                    history.record_before_edit(
+                        "Migrate Legacy Model Pose to Active Setup",
+                        None,
+                        &pre_doc,
+                    );
+                    project.models[model_idx].transform.rotate_deg = [0.0; 3];
+                    project.models[model_idx].transform.translate_mm = [0.0; 3];
+                    project.apply_setup_model_transform(setup_idx, migrated_pose);
+                    for setup in &mut project.setups {
+                        for op in &mut setup.operations {
+                            op.mark_dirty();
+                        }
+                    }
+                    result.model_transform_changed = true;
+                    result.fit_camera_requested = true;
+                }
+            }
+            LegacyPoseAction::ClearLegacy => {
+                let mut pre_doc = project.clone();
+                pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
+                history.record_before_edit("Clear Legacy Model Pose", None, &pre_doc);
+                project.models[model_idx].transform.rotate_deg = [0.0; 3];
+                project.models[model_idx].transform.translate_mm = [0.0; 3];
+                for setup in &mut project.setups {
+                    for op in &mut setup.operations {
+                        op.mark_dirty();
+                    }
+                }
+                result.model_transform_changed = true;
+                result.fit_camera_requested = true;
+            }
+        }
+    } else if let Some(action) = mutated_label {
         let post_only = action == "Change Post Profile" || action == "Rename Setup";
         let pose_or_stock_changed = project.setups[setup_idx].model_transform
             != pre_setup.model_transform
@@ -454,7 +526,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> bo
         }
     }
 
-    align_camera_requested
+    result
 }
 
 pub(super) fn render_work_offset_row(

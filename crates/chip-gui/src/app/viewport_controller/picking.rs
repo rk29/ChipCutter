@@ -32,7 +32,6 @@ impl ChipCutterApp {
             | ViewportPickMode::OpPlanarFaces { .. }
             | ViewportPickMode::PickSketchHostFace { .. }
             | ViewportPickMode::RebindSketchHostFace { .. }
-            | ViewportPickMode::PickModelLayFlatFace { .. }
             | ViewportPickMode::PickSetupLayFlatFace { .. }
             | ViewportPickMode::PickStockAlignFace { .. } => PickFilter::FacesOnly,
             ViewportPickMode::SetupWcsOriginFeature { .. } => PickFilter::Any,
@@ -805,8 +804,7 @@ impl ChipCutterApp {
                         .push("Align Stock Edge requires clicking a straight 3D edge.".to_string());
                 }
             }
-            ViewportPickMode::PickModelLayFlatFace { .. }
-            | ViewportPickMode::PickSetupLayFlatFace { .. }
+            ViewportPickMode::PickSetupLayFlatFace { .. }
             | ViewportPickMode::PickStockAlignFace { .. }
             | ViewportPickMode::PlaceFixtureClamp { .. }
             | ViewportPickMode::Measure => {}
@@ -1025,45 +1023,5 @@ impl ChipCutterApp {
                 angle_deg
             ));
         }
-    }
-
-    pub(crate) fn apply_lay_flat_face_normal(&mut self, model_idx: usize, normal: DVec3) {
-        if model_idx >= self.project.models.len() {
-            return;
-        }
-        let Some(m) = &self.assets.model else {
-            return;
-        };
-        let pivot = if m.doc.aabb_mm.is_valid() {
-            m.doc.aabb_mm.center()
-        } else {
-            DVec3::ZERO
-        };
-        let old_xf = self.project.models[model_idx].transform;
-        let laid_xf = old_xf.laid_flat_normal_to_neg_z(normal, pivot);
-        let laid_doc = m.raw_doc.transformed(&laid_xf);
-        let final_xf = if laid_doc.aabb_mm.is_valid() {
-            laid_xf.dropped_bottom_to_z0_for_aabb(laid_doc.aabb_mm)
-        } else {
-            laid_xf
-        };
-        if final_xf.validate().is_err() {
-            return;
-        }
-        self.history
-            .record_before_edit("Lay Model Flat on Face", None, &self.project);
-        self.project.models[model_idx].transform = final_xf;
-        for setup in &mut self.project.setups {
-            for op in &mut setup.operations {
-                op.mark_dirty();
-            }
-        }
-        self.selection.pick_mode = ViewportPickMode::InspectEntity;
-        self.sync_loaded_model_transform();
-        self.fit_scene_to_viewport();
-        self.logs.push(format!(
-            "Laid model flat on clicked face (normal {:+.3}, {:+.3}, {:+.3}) and dropped bottom to Z = 0.",
-            normal.x, normal.y, normal.z
-        ));
     }
 }

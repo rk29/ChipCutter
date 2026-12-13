@@ -204,9 +204,6 @@ pub enum ViewportPickMode {
         sketch_idx: usize,
         tool: SketchAuthorTool,
     },
-    PickModelLayFlatFace {
-        model_idx: usize,
-    },
     PickSetupLayFlatFace {
         setup_idx: usize,
     },
@@ -282,10 +279,6 @@ impl ViewportPickMode {
                 "2D Sketch Draw [{}]: Click on the Sketch plane (2D Snapping active; Right-Click / Esc to exit)",
                 tool.short_label()
             )),
-            Self::PickModelLayFlatFace { .. } => Some(
-                "Lay Flat on Face: Click any planar STEP face or STL triangle to lay it flat (-Z) on Z=0 (Esc to cancel)"
-                    .to_string(),
-            ),
             Self::PickSetupLayFlatFace { .. } => Some(
                 "Lay Setup Model Flat: Click any planar STEP face or mesh triangle to orient it to -Z on Z=0 for this Setup (Esc to cancel)"
                     .to_string(),
@@ -399,12 +392,6 @@ impl ViewportPickMode {
                     tool.short_label()
                 ),
                 true,
-            )),
-            Self::PickModelLayFlatFace { .. } => Some((
-                "Lay Model Flat on Face",
-                "Click any planar STEP face or STL triangle in 3D to place it flat (-Z) on Z = 0"
-                    .to_string(),
-                false,
             )),
             Self::PickSetupLayFlatFace { .. } => Some((
                 "Lay Setup Model Flat on Face",

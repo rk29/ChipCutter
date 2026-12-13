@@ -339,7 +339,7 @@ pub(super) fn show_model_item_context_menu(
     pick_mode: &mut ViewportPickMode,
     emitted_action: &mut Option<BrowserAction>,
 ) {
-    if ui.button("Inspect / Transform").clicked() {
+    if ui.button("Model Properties").clicked() {
         *focus = InspectorFocus::Model { model_idx };
         *pick_mode = ViewportPickMode::InspectEntity;
         ui.close();

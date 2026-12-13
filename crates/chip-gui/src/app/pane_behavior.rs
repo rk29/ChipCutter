@@ -265,27 +265,6 @@ impl PaneBehavior<'_> {
                     self.app.sync_viewport_scene_state();
                 }
             }
-        } else if let ViewportPickMode::PickModelLayFlatFace { model_idx } =
-            self.app.selection.pick_mode
-        {
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
-                let mm_per_px = self.app.camera.mm_per_pixel(avail.height());
-                if let Some(m) = &self.app.assets.model {
-                    let pick_ray = self.app.highlight.world_ray_to_cad_model_space(&ray);
-                    let hit = m
-                        .picker
-                        .pick(&m.doc, &pick_ray, mm_per_px, PickFilter::FacesOnly);
-                    self.app.highlight.hovered = hit.map(|h| h.target);
-                    if response.clicked_by(egui::PointerButton::Primary)
-                        && let Some((_, normal)) = m.picker.pick_surface_normal(&m.doc, &pick_ray)
-                    {
-                        self.app.apply_lay_flat_face_normal(model_idx, normal);
-                        self.app.sync_viewport_scene_state();
-                    }
-                }
-            }
         } else if let ViewportPickMode::PickSetupLayFlatFace { setup_idx } =
             self.app.selection.pick_mode
         {
@@ -837,7 +816,7 @@ impl PaneBehavior<'_> {
                         .setups
                         .get(setup_idx)
                         .map(|s| s.stock_transform);
-                    let align = show_setup_inspector(
+                    let setup_res = show_setup_inspector(
                         ui,
                         SetupInspectorCtx {
                             project: &mut self.app.project,
@@ -877,7 +856,13 @@ impl PaneBehavior<'_> {
                         .setups
                         .get(setup_idx)
                         .map(|s| s.stock_transform);
-                    if post_model_pose != pre_model_pose || post_stock_pose != pre_stock_pose {
+                    if setup_res.model_transform_changed {
+                        self.app.sync_loaded_model_transform();
+                        frame_geo = None;
+                        self.app.workers.cached_frame_geo = None;
+                        self.app.sync_viewport_scene_state();
+                    } else if post_model_pose != pre_model_pose || post_stock_pose != pre_stock_pose
+                    {
                         frame_geo = None;
                         self.app.workers.cached_frame_geo = None;
                         self.app.sync_viewport_scene_state();
@@ -913,7 +898,11 @@ impl PaneBehavior<'_> {
                     if let Some(pid) = open_post_inspector {
                         self.app.open_post_profile_inspector(Some(&pid));
                     }
-                    if align {
+                    if setup_res.fit_camera_requested {
+                        self.app.workers.cached_frame_geo = frame_geo.take();
+                        self.app.fit_scene_to_viewport();
+                    }
+                    if setup_res.align_camera_requested {
                         self.app.workers.cached_frame_geo = frame_geo.take();
                         self.app.align_camera_to_active_setup();
                     }
@@ -1023,7 +1012,6 @@ impl PaneBehavior<'_> {
                         ModelInspectorCtx {
                             project: &mut self.app.project,
                             model_idx,
-                            active_setup_idx: self.app.selection.active_setup_idx,
                             history: &mut self.app.history,
                             cad_doc: cad_ref,
                             lock_uniform_scale: &mut self
@@ -1050,10 +1038,18 @@ impl PaneBehavior<'_> {
                         self.app.sync_loaded_model_transform();
                         frame_geo = None;
                     }
-                    if res.setup_pose_changed {
+                    if res.open_active_setup_requested && !self.app.project.setups.is_empty() {
+                        let target_setup = self
+                            .app
+                            .selection
+                            .active_setup_idx
+                            .min(self.app.project.setups.len().saturating_sub(1));
+                        self.app.selection.active_setup_idx = target_setup;
+                        self.app.selection.inspector_focus = InspectorFocus::Setup {
+                            setup_idx: target_setup,
+                        };
+                        self.app.selection.setup_tab = SetupTab::Wcs;
                         frame_geo = None;
-                        self.app.workers.cached_frame_geo = None;
-                        self.app.sync_viewport_scene_state();
                     }
                     if res.fit_camera_requested {
                         self.app.fit_scene_to_viewport();

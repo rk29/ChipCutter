@@ -2070,3 +2070,282 @@ fn phase34_rotary_sync_center_wcs_actionable_readouts_and_10frame_stability() {
         }
     }
 }
+
+#[test]
+fn p42_m1_setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stability() {
+    use chip_cad::{MeshImportOptions, ModelTransform, load_mesh_cad_document};
+    use chip_cam::{Setup, SetupModelTransform, WorkOffsetSlot};
+    use chip_fixtures::sample_sculpted_dome_stl_bytes;
+    use chip_project::ModelEntry;
+
+    const BANNED: [char; 6] = ['✓', '☑', '☐', '▾', '▸', '↳'];
+    let stl = sample_sculpted_dome_stl_bytes();
+    let doc = load_mesh_cad_document("dome.stl", &stl, &MeshImportOptions::default()).unwrap();
+
+    let mut proj = ProjectDocument::new("P42 M1 Setup Legacy Pose");
+    let mut entry = ModelEntry::new("model_1", "dome.stl", "0".repeat(64));
+    entry.transform = ModelTransform {
+        rotate_deg: [0.0; 3],
+        translate_mm: [0.0; 3],
+        scale: [2.0, 2.0, 2.0],
+    };
+    proj.models.push(entry);
+    let mut op1 = Operation::new("op_1", "Face 1", OperationKind::Facing);
+    op1.runtime_status = OperationStatus::Clean;
+    proj.setups[0].operations.push(op1);
+
+    let mut setup2 = Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55);
+    let setup2_pose = SetupModelTransform::with_euler_deg([0.0, 0.0, 45.0], [-10.0, 6.0, 0.0]);
+    setup2.model_transform = setup2_pose;
+    let mut op2 = Operation::new("op_2", "Face 2", OperationKind::Facing);
+    op2.runtime_status = OperationStatus::Clean;
+    setup2.operations.push(op2);
+    proj.setups.push(setup2);
+
+    let ctx = egui::Context::default();
+    let mut hist = UndoHistory::default();
+    let mut tab = SetupTab::Wcs;
+    let mut pick_mode = ViewportPickMode::InspectEntity;
+
+    let run = |events: Vec<egui::Event>,
+               proj: &mut ProjectDocument,
+               hist: &mut UndoHistory,
+               tab: &mut SetupTab,
+               pick_mode: &mut ViewportPickMode,
+               time: f64| {
+        let mut sel_fix = None;
+        let mut show_fix = true;
+        let mut show_27 = false;
+        let mut show_z = false;
+        let mut open_mm = false;
+        let mut open_post: Option<String> = None;
+        let mut m_changed = false;
+        let mut sw_mid = None;
+        let mut imp_fix = false;
+        let mut open_fj = false;
+        let mut open_fp = false;
+        let mut open_sj = false;
+        let mut res = Default::default();
+        let mut win_rect = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(520.0, 1200.0),
+                )),
+                events,
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                let resp = egui::Window::new("p42_m1_setup_legacy_win")
+                    .default_width(420.0)
+                    .default_height(1000.0)
+                    .max_width(440.0)
+                    .max_height(1080.0)
+                    .show(ui.ctx(), |ui| {
+                        res = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                project: proj,
+                                setup_idx: 0,
+                                history: hist,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: None,
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab,
+                                pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_changed,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                            },
+                        );
+                    });
+                if let Some(ir) = resp {
+                    win_rect = ir.response.rect;
+                }
+            },
+        );
+        out.textures_delta.clear();
+        (out.shapes, res, win_rect)
+    };
+
+    // 1. Clean modern project (zero rigid pose) must NOT show the legacy pose migration banner
+    let _ = run(vec![], &mut proj, &mut hist, &mut tab, &mut pick_mode, 0.0);
+    let (clean_shapes, _, _) = run(
+        vec![],
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        0.016,
+    );
+    let mut clean_texts = Vec::new();
+    collect_texts(&clean_shapes, &mut clean_texts);
+    let clean_joined = clean_texts.join("\n");
+    assert!(
+        !clean_joined.contains("Migrate Pose to Active Setup")
+            && !clean_joined.contains("Clear Legacy Pose"),
+        "Clean modern project must not render legacy rigid pose migration chrome"
+    );
+
+    // 2. Inject legacy project-level rigid pose while preserving scale = [2.0; 3]
+    proj.models[0].transform.rotate_deg = [90.0, 0.0, 0.0];
+    proj.models[0].transform.translate_mm = [5.0, -3.0, 2.0];
+
+    let _ = run(
+        vec![],
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        0.032,
+    );
+    let (legacy_shapes, _, _) = run(
+        vec![],
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        0.048,
+    );
+    let migrate_pt = legacy_shapes
+        .iter()
+        .find_map(|cs| find_text_containing(&cs.shape, "Migrate Pose to Active Setup"))
+        .expect(
+            "Setup Inspector WCS tab must render 'Migrate Pose to Active Setup' for legacy pose",
+        );
+
+    let (_, res_mig, _) = run(
+        click_at(migrate_pt),
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        0.064,
+    );
+    assert!(res_mig.model_transform_changed);
+    assert!(res_mig.fit_camera_requested);
+    assert_eq!(proj.models[0].transform.rotate_deg, [0.0; 3]);
+    assert_eq!(proj.models[0].transform.translate_mm, [0.0; 3]);
+    assert_eq!(proj.models[0].transform.scale, [2.0, 2.0, 2.0]);
+    assert!((proj.setups[0].model_transform.rotate_deg[0] - 90.0).abs() < 1e-6);
+    assert!((proj.setups[0].model_transform.translate_mm[0] - 5.0).abs() < 1e-6);
+    assert!((proj.setups[0].model_transform.translate_mm[1] - (-3.0)).abs() < 1e-6);
+    assert!((proj.setups[0].model_transform.translate_mm[2] - 2.0).abs() < 1e-6);
+    assert_eq!(proj.setups[1].model_transform, setup2_pose);
+    assert_eq!(
+        proj.setups[0].operations[0].runtime_status,
+        OperationStatus::Dirty
+    );
+
+    // Atomic Undo restores both ModelEntry rigid pose and Setup 1 identity pose
+    assert_eq!(
+        hist.undo(&mut proj).as_deref(),
+        Some("Migrate Legacy Model Pose to Active Setup")
+    );
+    assert_eq!(proj.models[0].transform.rotate_deg, [90.0, 0.0, 0.0]);
+    assert_eq!(proj.models[0].transform.translate_mm, [5.0, -3.0, 2.0]);
+    assert_eq!(proj.models[0].transform.scale, [2.0, 2.0, 2.0]);
+    assert_eq!(
+        proj.setups[0].model_transform,
+        SetupModelTransform::IDENTITY
+    );
+    assert_eq!(proj.setups[1].model_transform, setup2_pose);
+
+    // 3. Click "Clear Legacy Pose" -> clears legacy pose while preserving scale & Setup poses, with Undo
+    let _ = run(
+        vec![],
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        0.080,
+    );
+    let (legacy_shapes_2, _, _) = run(
+        vec![],
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        0.096,
+    );
+    let clear_pt = legacy_shapes_2
+        .iter()
+        .find_map(|cs| find_text_containing(&cs.shape, "Clear Legacy Pose"))
+        .expect("Setup Inspector WCS tab must render 'Clear Legacy Pose' for legacy pose");
+    let (_, res_clear, _) = run(
+        click_at(clear_pt),
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        0.112,
+    );
+    assert!(res_clear.model_transform_changed);
+    assert_eq!(proj.models[0].transform.rotate_deg, [0.0; 3]);
+    assert_eq!(proj.models[0].transform.translate_mm, [0.0; 3]);
+    assert_eq!(proj.models[0].transform.scale, [2.0, 2.0, 2.0]);
+    assert_eq!(
+        proj.setups[0].model_transform,
+        SetupModelTransform::IDENTITY
+    );
+    assert_eq!(proj.setups[1].model_transform, setup2_pose);
+    assert_eq!(
+        hist.undo(&mut proj).as_deref(),
+        Some("Clear Legacy Model Pose")
+    );
+    assert_eq!(proj.models[0].transform.rotate_deg, [90.0, 0.0, 0.0]);
+
+    // 4. 10-frame layout stability (<= 1.0 px drift across frames 2..10) + zero banned glyphs
+    let mut settled: Option<egui::Vec2> = None;
+    for frame in 0..10 {
+        let (fr_shapes, _, rect) = run(
+            vec![],
+            &mut proj,
+            &mut hist,
+            &mut tab,
+            &mut pick_mode,
+            0.2 + frame as f64 * 0.016,
+        );
+        if frame == 9 {
+            let mut texts = Vec::new();
+            collect_texts(&fr_shapes, &mut texts);
+            for txt in &texts {
+                for ch in BANNED {
+                    assert!(
+                        !txt.contains(ch),
+                        "Setup Inspector legacy banner rendered banned glyph '{ch}' in '{txt}'"
+                    );
+                }
+            }
+        }
+        if frame >= 2 {
+            let sz = rect.size();
+            if let Some(base) = settled {
+                assert!(
+                    (sz.x - base.x).abs() <= 1.0 && (sz.y - base.y).abs() <= 1.0,
+                    "Setup Inspector legacy banner drifted on frame {frame}: ({:.2}, {:.2}) vs settled ({:.2}, {:.2})",
+                    sz.x,
+                    sz.y,
+                    base.x,
+                    base.y
+                );
+            } else {
+                settled = Some(sz);
+            }
+        }
+    }
+}

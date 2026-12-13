@@ -4,7 +4,6 @@ Feature: Model Properties and Setup Properties Inspector Scope Separation
   I want the Model Properties inspector to show only project-level model settings while the Setup Properties inspector exclusively hosts setup-scoped part orientation and placement controls
   So that I never accidentally edit a setup-specific orientation on a shared project model or lose access to legacy pose migration
 
-  @ignore
   Scenario: Model Properties inspector displays project-level model settings and omits setup-scoped orientation and placement controls
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
@@ -12,7 +11,6 @@ Feature: Model Properties and Setup Properties Inspector Scope Separation
     Then the Model Properties inspector shows model details, role, import units, and uniform scale controls
     And the Model Properties inspector omits setup-scoped orientation and placement controls
 
-  @ignore
   Scenario: Setup Properties inspector hosts setup-scoped orientation and placement controls and migrates a saved legacy model pose without altering other setups
     Given an open desktop workspace
     And the workspace contains a legacy project with a saved model pose and two setups
