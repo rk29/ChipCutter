@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.42.0" date="2026-12-13">
+      <description>
+        <p>Feature release completing Phase 42 Multi-Model &amp; Multi-Body STEP Placement, Standalone G-Code Backplot &amp; Verification, and Setup-Scoped Model Inspector Cleanup (p42-m1–p42-m6):</p>
+        <ul>
+          <li>Scoped Model Properties strictly to project-global metadata (Model Info, Role, Import Units, Scale &amp; Target Dimensions) and relocated legacy project-level rigid pose migration into the Setup Inspector WCS tab with atomic Undo.</li>
+          <li>Added multi-model and multi-body STEP assembly support (AP203/AP214/AP242 NAUO and ITEM_DEFINED_TRANSFORMATION parsing, CadDocument::compose, SetupPartPlacement union stock, signed nonzero winding-number Tri-Dexel target grids, per-part SimDiagnostic attribution, interactive 3D Translate/Rotate part gizmo, and full CLI/MCP parity).</li>
+          <li>Introduced the UI-agnostic Layer 4 chip-gcode crate (RS274NGC/GRBL/grblHAL/Carvera/LinuxCNC/Fanuc/Haas parser, planar/helical G2/G3 arcs, canned cycles, 4th-axis rotary + G93/G94, T# M6 sectioning, and header extraction) powering standalone Tri-Dexel 6-rule G-code backplot verification with exact source_line and source_gcode diagnostics across GUI (WorkspaceMode::GCodeBackplot), CLI (verify-gcode), and MCP (backplot_gcode).</li>
+          <li>Added 18 new multi-driver BDD scenarios across Model Inspector scope, multi-body STEP assemblies, multi-model shared stock, and standalone G-code backplot, bringing total behavioral coverage to 240 Active scenarios across 83 features (687/687 3-driver parity, 0 @ignore, 0 unsupported).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.41.0" date="2026-12-09">
       <description>
         <p>Feature release completing Phase 41 Pocket &amp; 3D Clearing Behavioral Completeness, Analytical 3D Rest, and Inspector Parity (p41-m1–p41-m5):</p>
