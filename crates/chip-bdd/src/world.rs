@@ -16,7 +16,8 @@ use crate::{
     registry::StepError,
     steps::{
         cad::CadState, cam_2d::Cam2dState, cam_3d::Cam3dState, cam_boundaries::CamBoundariesState,
-        cam_rotary::CamRotaryState, fixture_plate::FixturePlateBddState,
+        cam_rotary::CamRotaryState, cli_full_parity::CliFullParityState,
+        fixture_plate::FixturePlateBddState,
         global_tools_derived_presets::GlobalToolsDerivedPresetsState, gui::GuiState,
         keepout_reach::KeepoutReachState, materials::MaterialsState,
         mcp_automation::McpAutomationState, orientation_workholding::OrientationWorkholdingState,
@@ -120,6 +121,7 @@ pub struct BddWorld {
     pub cam_boundaries: CamBoundariesState,
     pub cam_rotary: CamRotaryState,
     pub keepout_reach: KeepoutReachState,
+    pub cli_full_parity: CliFullParityState,
 }
 
 impl BddWorld {
@@ -169,6 +171,7 @@ impl BddWorld {
             cam_boundaries: CamBoundariesState::default(),
             cam_rotary: CamRotaryState::default(),
             keepout_reach: KeepoutReachState::default(),
+            cli_full_parity: CliFullParityState::default(),
         }
     }
 

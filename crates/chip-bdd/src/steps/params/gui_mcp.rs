@@ -26,6 +26,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<InspectorTabKind>();
     reg.register_param::<InspectorTargetKind>();
     reg.register_param::<WorkspaceShortcutKind>();
+    reg.register_param::<CliWorkflowKind>();
 }
 
 // ── ViewportPickRole ─────────────────────────────────────────────────────────────────────────────
@@ -676,6 +677,43 @@ impl StepParam for WorkspaceShortcutKind {
             "command-palette-and-escape-cascade" => Some(Self::CommandPaletteAndEscapeCascade),
             "part-gizmo-translate-rotate" => Some(Self::PartGizmoTranslateRotate),
             "viewport-overlays-and-tab-pick" => Some(Self::ViewportOverlaysAndTabPick),
+            _ => None,
+        }
+    }
+}
+
+// ── CliWorkflowKind ──────────────────────────────────────────────────────────────────────────────
+
+/// End-to-end command-line subcommand and flag parity workflows exercised in `p44-m5`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CliWorkflowKind {
+    ProjectAndSetupCrud,
+    OpAndKeepoutCrud,
+    ToolsFullCrud,
+    WorkholdingAndSamples,
+    VerifyGcodeFlags,
+    ValidateSimMeasureFlags,
+}
+
+impl StepParam for CliWorkflowKind {
+    const TYPE_NAME: &'static str = "CliWorkflowKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "project-and-setup-crud",
+        "op-and-keepout-crud",
+        "tools-full-crud",
+        "workholding-and-samples",
+        "verify-gcode-flags",
+        "validate-sim-measure-flags",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "project-and-setup-crud" => Some(Self::ProjectAndSetupCrud),
+            "op-and-keepout-crud" => Some(Self::OpAndKeepoutCrud),
+            "tools-full-crud" => Some(Self::ToolsFullCrud),
+            "workholding-and-samples" => Some(Self::WorkholdingAndSamples),
+            "verify-gcode-flags" => Some(Self::VerifyGcodeFlags),
+            "validate-sim-measure-flags" => Some(Self::ValidateSimMeasureFlags),
             _ => None,
         }
     }

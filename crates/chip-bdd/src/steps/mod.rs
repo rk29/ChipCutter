@@ -6,6 +6,7 @@ pub mod cam_2d;
 pub mod cam_3d;
 pub mod cam_boundaries;
 pub mod cam_rotary;
+pub mod cli_full_parity;
 pub(crate) mod common;
 pub mod contextual;
 pub mod fixture_plate;
@@ -49,5 +50,6 @@ pub fn build_default_registry() -> StepRegistry {
     global_tools_derived_presets::register(&mut reg);
     orientation_workholding::register(&mut reg);
     mcp_automation::register(&mut reg);
+    cli_full_parity::register(&mut reg);
     reg
 }
