@@ -36,7 +36,8 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 TOKEN_LEDGER_SCHEMA_VERSION = 1
-COVERAGE_LEDGER_SCHEMA_VERSION = 1
+COVERAGE_LEDGER_SCHEMA_VERSION = 2
+COVERAGE_SUPPORTED_SCHEMA_VERSIONS = (1, 2)
 COVERAGE_CORE_CRATES = frozenset(
     {
         "chip-math",
@@ -61,6 +62,19 @@ COVERAGE_CORE_CRATES = frozenset(
 )
 COVERAGE_SAMPLE_FIXTURE_CRATES = frozenset({"chip-demos", "chip-fixtures"})
 COVERAGE_ALL_CRATES = COVERAGE_CORE_CRATES | COVERAGE_SAMPLE_FIXTURE_CRATES
+COVERAGE_CANONICAL_DRIVERS = ("in-process", "cli", "gui", "mcp")
+COVERAGE_DRIVER_FIELD_MAP = {
+    "in-process": "in_process",
+    "cli": "cli",
+    "gui": "gui",
+    "mcp": "mcp",
+}
+COVERAGE_DRIVER_SHORT_LABELS = {
+    "in-process": "IP",
+    "cli": "CLI",
+    "gui": "GUI",
+    "mcp": "MCP",
+}
 COVERAGE_DRIVERS = ("in_process", "cli", "gui")
 COVERAGE_OVERLAP_BUCKETS = (
     "only_in_process",
@@ -75,6 +89,10 @@ COVERAGE_VERIFICATION_KEYS = (
     "set_union_exact_branches",
     "bounds_verified",
     "overlap_partition_verified",
+)
+COVERAGE_V2_VERIFICATION_KEYS = (
+    *COVERAGE_VERIFICATION_KEYS,
+    "weighted_inclusion_exclusion_verified",
 )
 TOKEN_LEDGER_DESCRIPTION = (
     "Aggregate UTC-hourly LLM token usage ledger for ChipCutter sessions and subagents "
@@ -1620,6 +1638,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p42-m{m - 165}"
     if 172 <= m <= 175:
         return f"p43-m{m - 171}"
+    if 176 <= m <= 182:
+        return f"p44-m{m - 175}"
     return f"M{m}"
 
 
@@ -1669,7 +1689,44 @@ def _is_finite_number(val: Any) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
 
 
-def _validate_coverage_metric_block(block: Any, path: str, errors: list[str]) -> None:
+def _coverage_driver_field(driver: str) -> str:
+    return COVERAGE_DRIVER_FIELD_MAP.get(driver, driver.replace("-", "_"))
+
+
+def _validate_coverage_entry(sub: Any, total: int, path: str, errors: list[str]) -> int | None:
+    if not isinstance(sub, dict):
+        errors.append(f"{path}: expected object, got {type(sub).__name__}")
+        return None
+    cov = sub.get("covered")
+    pct = sub.get("pct")
+    if not _is_nonneg_int(cov):
+        errors.append(f"{path}.covered: expected non-negative int, got {cov!r}")
+        return None
+    if cov > total:
+        errors.append(f"{path}.covered ({cov}) exceeds total ({total})")
+    if "missed" in sub:
+        missed = sub.get("missed")
+        if not _is_nonneg_int(missed):
+            errors.append(f"{path}.missed: expected non-negative int, got {missed!r}")
+        elif cov + missed != total:
+            errors.append(f"{path}: covered ({cov}) + missed ({missed}) != total ({total})")
+    if not _is_finite_number(pct) or not (0.0 <= float(pct) <= 100.0):
+        errors.append(f"{path}.pct: expected number in [0, 100], got {pct!r}")
+    else:
+        expected_pct = (100.0 * cov / total) if total > 0 else 0.0
+        if abs(float(pct) - expected_pct) > 0.15:
+            errors.append(f"{path}.pct ({pct}) diverges from covered/total ({expected_pct:.2f}%)")
+    return cov
+
+
+def _validate_coverage_metric_block(
+    block: Any,
+    path: str,
+    errors: list[str],
+    *,
+    schema_version: int = 1,
+    expected_fields: tuple[str, ...] = COVERAGE_DRIVERS,
+) -> None:
     if not isinstance(block, dict):
         errors.append(f"{path}: expected object, got {type(block).__name__}")
         return
@@ -1679,126 +1736,217 @@ def _validate_coverage_metric_block(block: Any, path: str, errors: list[str]) ->
         errors.append(f"{path}.total: expected non-negative int, got {total!r}")
         return
 
+    n_drivers = len(expected_fields)
+    expected_field_set = set(expected_fields)
     covered_by_key: dict[str, int] = {}
-    for key in (*COVERAGE_DRIVERS, "combined"):
-        sub = block.get(key)
-        if not isinstance(sub, dict):
-            errors.append(f"{path}.{key}: expected object, got {type(sub).__name__}")
-            continue
-        cov = sub.get("covered")
-        pct = sub.get("pct")
-        if not _is_nonneg_int(cov):
-            errors.append(f"{path}.{key}.covered: expected non-negative int, got {cov!r}")
-            continue
-        if cov > total:
-            errors.append(f"{path}.{key}.covered ({cov}) exceeds total ({total})")
-        if "missed" in sub:
-            missed = sub.get("missed")
-            if not _is_nonneg_int(missed):
-                errors.append(f"{path}.{key}.missed: expected non-negative int, got {missed!r}")
-            elif cov + missed != total:
-                errors.append(
-                    f"{path}.{key}: covered ({cov}) + missed ({missed}) != total ({total})"
-                )
-        if not _is_finite_number(pct) or not (0.0 <= float(pct) <= 100.0):
-            errors.append(f"{path}.{key}.pct: expected number in [0, 100], got {pct!r}")
-        else:
-            expected_pct = (100.0 * cov / total) if total > 0 else 0.0
-            if abs(float(pct) - expected_pct) > 0.15:
-                errors.append(
-                    f"{path}.{key}.pct ({pct}) diverges from covered/total ({expected_pct:.2f}%)"
-                )
-        covered_by_key[key] = cov
 
-    if all(k in covered_by_key for k in (*COVERAGE_DRIVERS, "combined")):
-        ip_cov = covered_by_key["in_process"]
-        cli_cov = covered_by_key["cli"]
-        gui_cov = covered_by_key["gui"]
-        comb_cov = covered_by_key["combined"]
-        max_drv = max(ip_cov, cli_cov, gui_cov)
-        sum_drv = ip_cov + cli_cov + gui_cov
+    if schema_version == 1:
+        for key in expected_fields:
+            cov = _validate_coverage_entry(block.get(key), total, f"{path}.{key}", errors)
+            if cov is not None:
+                covered_by_key[key] = cov
+    else:
+        backends = block.get("backends")
+        if not isinstance(backends, dict):
+            errors.append(f"{path}.backends: expected object, got {type(backends).__name__}")
+        else:
+            if set(backends.keys()) != expected_field_set:
+                errors.append(
+                    f"{path}.backends: keys {sorted(backends.keys())} do not match "
+                    f"expected drivers {list(expected_fields)}"
+                )
+            for key in expected_fields:
+                if key in backends:
+                    cov = _validate_coverage_entry(
+                        backends[key], total, f"{path}.backends.{key}", errors
+                    )
+                    if cov is not None:
+                        covered_by_key[key] = cov
+        for key in expected_fields:
+            if key in block:
+                top_cov = _validate_coverage_entry(block[key], total, f"{path}.{key}", errors)
+                if top_cov is not None and key in covered_by_key and top_cov != covered_by_key[key]:
+                    errors.append(
+                        f"{path}.{key}.covered ({top_cov}) != backends.{key}.covered ({covered_by_key[key]})"
+                    )
+                elif top_cov is not None and key not in covered_by_key:
+                    covered_by_key[key] = top_cov
+
+    comb_cov = _validate_coverage_entry(block.get("combined"), total, f"{path}.combined", errors)
+
+    if comb_cov is not None and all(k in covered_by_key for k in expected_fields) and n_drivers >= 2:
+        drv_vals = [covered_by_key[k] for k in expected_fields]
+        max_drv = max(drv_vals)
+        sum_drv = sum(drv_vals)
         if comb_cov < max_drv:
-            errors.append(
-                f"{path}.combined.covered ({comb_cov}) < max(drivers) ({max_drv})"
-            )
+            errors.append(f"{path}.combined.covered ({comb_cov}) < max(drivers) ({max_drv})")
         if comb_cov > sum_drv:
             errors.append(
                 f"{path}.combined.covered ({comb_cov}) > sum(drivers) ({sum_drv}); double-counting detected"
             )
-    else:
-        comb_cov = covered_by_key.get("combined")
 
     overlap = block.get("overlap")
     if not isinstance(overlap, dict):
         errors.append(f"{path}.overlap: expected object, got {type(overlap).__name__}")
         return
 
-    ov_vals: dict[str, int] = {}
-    for bkey in (*COVERAGE_OVERLAP_BUCKETS, "total_covered", "uncovered"):
-        val = overlap.get(bkey)
-        if not _is_nonneg_int(val):
-            errors.append(f"{path}.overlap.{bkey}: expected non-negative int, got {val!r}")
-        else:
-            ov_vals[bkey] = val
+    unique_vals: dict[str, int] = {}
+    shared_vals: dict[str, int] = {}
+    scalars: dict[str, int] = {}
+    expected_shared_keys = [str(k) for k in range(2, n_drivers + 1)]
 
-    if len(ov_vals) == len(COVERAGE_OVERLAP_BUCKETS) + 2:
-        bucket_sum = sum(ov_vals[k] for k in COVERAGE_OVERLAP_BUCKETS)
+    if schema_version == 1:
+        for drv in expected_fields:
+            okey = f"only_{drv}"
+            val = overlap.get(okey)
+            if not _is_nonneg_int(val):
+                errors.append(f"{path}.overlap.{okey}: expected non-negative int, got {val!r}")
+            else:
+                unique_vals[drv] = val
+        for sk, bkey in (("2", "shared_2"), ("3", "shared_all_3")):
+            val = overlap.get(bkey)
+            if not _is_nonneg_int(val):
+                errors.append(f"{path}.overlap.{bkey}: expected non-negative int, got {val!r}")
+            else:
+                shared_vals[sk] = val
+        for skey in ("total_covered", "uncovered"):
+            val = overlap.get(skey)
+            if not _is_nonneg_int(val):
+                errors.append(f"{path}.overlap.{skey}: expected non-negative int, got {val!r}")
+            else:
+                scalars[skey] = val
+        if "2" in shared_vals and "3" in shared_vals:
+            scalars["shared_partial"] = shared_vals["2"]
+            scalars["shared_all"] = shared_vals["3"]
+    else:
+        u_map = overlap.get("unique_by_backend")
+        if not isinstance(u_map, dict):
+            errors.append(
+                f"{path}.overlap.unique_by_backend: expected object, got {type(u_map).__name__}"
+            )
+        else:
+            if set(u_map.keys()) != expected_field_set:
+                errors.append(
+                    f"{path}.overlap.unique_by_backend: keys {sorted(u_map.keys())} "
+                    f"do not match expected drivers {list(expected_fields)}"
+                )
+            for drv in expected_fields:
+                if drv in u_map:
+                    val = u_map[drv]
+                    if not _is_nonneg_int(val):
+                        errors.append(
+                            f"{path}.overlap.unique_by_backend.{drv}: expected non-negative int, got {val!r}"
+                        )
+                    else:
+                        unique_vals[drv] = val
+
+        s_map = overlap.get("shared_by_count")
+        if not isinstance(s_map, dict):
+            errors.append(
+                f"{path}.overlap.shared_by_count: expected object, got {type(s_map).__name__}"
+            )
+        else:
+            if set(s_map.keys()) != set(expected_shared_keys):
+                errors.append(
+                    f"{path}.overlap.shared_by_count: keys {sorted(s_map.keys())} "
+                    f"do not match expected multiplicities {expected_shared_keys}"
+                )
+            for sk in expected_shared_keys:
+                if sk in s_map:
+                    val = s_map[sk]
+                    if not _is_nonneg_int(val):
+                        errors.append(
+                            f"{path}.overlap.shared_by_count.{sk}: expected non-negative int, got {val!r}"
+                        )
+                    else:
+                        shared_vals[sk] = val
+
+        for skey in ("shared_partial", "shared_all", "total_covered", "uncovered"):
+            val = overlap.get(skey)
+            if not _is_nonneg_int(val):
+                errors.append(f"{path}.overlap.{skey}: expected non-negative int, got {val!r}")
+            else:
+                scalars[skey] = val
+
+    if len(unique_vals) == n_drivers and len(shared_vals) == len(expected_shared_keys) and len(scalars) == 4:
+        exp_partial = sum(shared_vals[str(k)] for k in range(2, n_drivers))
+        exp_all = shared_vals[str(n_drivers)]
+        if scalars["shared_partial"] != exp_partial:
+            errors.append(
+                f"{path}.overlap.shared_partial ({scalars['shared_partial']}) != "
+                f"sum(shared_by_count[2..{n_drivers - 1}]) ({exp_partial})"
+            )
+        if scalars["shared_all"] != exp_all:
+            errors.append(
+                f"{path}.overlap.shared_all ({scalars['shared_all']}) != "
+                f"shared_by_count['{n_drivers}'] ({exp_all})"
+            )
+
+        unique_sum = sum(unique_vals.values())
+        shared_sum = sum(shared_vals.values())
+        bucket_sum = unique_sum + shared_sum
         if comb_cov is not None and bucket_sum != comb_cov:
             errors.append(
                 f"{path}.overlap partition sum ({bucket_sum}) != combined.covered ({comb_cov})"
             )
-        if comb_cov is not None and ov_vals["total_covered"] != comb_cov:
+        if comb_cov is not None and scalars["total_covered"] != comb_cov:
             errors.append(
-                f"{path}.overlap.total_covered ({ov_vals['total_covered']}) != combined.covered ({comb_cov})"
+                f"{path}.overlap.total_covered ({scalars['total_covered']}) != combined.covered ({comb_cov})"
             )
-        if ov_vals["total_covered"] + ov_vals["uncovered"] != total:
+        if scalars["total_covered"] + scalars["uncovered"] != total:
             errors.append(
-                f"{path}.overlap: total_covered ({ov_vals['total_covered']}) + "
-                f"uncovered ({ov_vals['uncovered']}) != total ({total})"
+                f"{path}.overlap: total_covered ({scalars['total_covered']}) + "
+                f"uncovered ({scalars['uncovered']}) != total ({total})"
             )
-        if all(k in covered_by_key for k in COVERAGE_DRIVERS):
-            sum_drv = (
-                covered_by_key["in_process"]
-                + covered_by_key["cli"]
-                + covered_by_key["gui"]
-            )
-            weighted_sum = (
-                ov_vals["only_in_process"]
-                + ov_vals["only_cli"]
-                + ov_vals["only_gui"]
-                + 2 * ov_vals["shared_2"]
-                + 3 * ov_vals["shared_all_3"]
+
+        if all(k in covered_by_key for k in expected_fields):
+            sum_drv = sum(covered_by_key[k] for k in expected_fields)
+            weighted_sum = unique_sum + sum(
+                k * shared_vals[str(k)] for k in range(2, n_drivers + 1)
             )
             if weighted_sum != sum_drv:
                 errors.append(
                     f"{path}.overlap weighted inclusion-exclusion sum ({weighted_sum}) != "
                     f"sum(drivers) ({sum_drv})"
                 )
-            for drv, only_k in (
-                ("in_process", "only_in_process"),
-                ("cli", "only_cli"),
-                ("gui", "only_gui"),
-            ):
-                min_drv = ov_vals[only_k] + ov_vals["shared_all_3"]
+            for drv in expected_fields:
+                min_drv = unique_vals[drv] + scalars["shared_all"]
                 if min_drv > covered_by_key[drv]:
                     errors.append(
-                        f"{path}.overlap.{only_k} + shared_all_3 ({min_drv}) > {drv}.covered ({covered_by_key[drv]})"
+                        f"{path}.overlap unique({drv}) + shared_all ({min_drv}) > {drv}.covered ({covered_by_key[drv]})"
+                    )
+                if covered_by_key[drv] > unique_vals[drv] + shared_sum:
+                    errors.append(
+                        f"{path}.overlap {drv}.covered ({covered_by_key[drv]}) > unique({drv}) + shared_sum ({unique_vals[drv] + shared_sum})"
                     )
 
-        pair_src = overlap.get("shared_2_pairs") if isinstance(overlap.get("shared_2_pairs"), dict) else overlap
-        pair_keys = ("in_process_cli", "in_process_gui", "cli_gui")
-        if all(pk in pair_src for pk in pair_keys):
-            p_vals: list[int] = []
-            for pk in pair_keys:
-                pv = pair_src.get(pk)
-                if not _is_nonneg_int(pv):
-                    errors.append(f"{path}.overlap.{pk}: expected non-negative int, got {pv!r}")
-                else:
-                    p_vals.append(pv)
-            if len(p_vals) == 3 and sum(p_vals) != ov_vals["shared_2"]:
-                errors.append(
-                    f"{path}.overlap pairwise sum ({sum(p_vals)}) != shared_2 ({ov_vals['shared_2']})"
-                )
+        if schema_version == 1:
+            pair_src = (
+                overlap.get("shared_2_pairs")
+                if isinstance(overlap.get("shared_2_pairs"), dict)
+                else overlap
+            )
+            pair_keys = ("in_process_cli", "in_process_gui", "cli_gui")
+            if all(pk in pair_src for pk in pair_keys):
+                p_vals: list[int] = []
+                for pk in pair_keys:
+                    pv = pair_src.get(pk)
+                    if not _is_nonneg_int(pv):
+                        errors.append(f"{path}.overlap.{pk}: expected non-negative int, got {pv!r}")
+                    else:
+                        p_vals.append(pv)
+                if len(p_vals) == 3 and sum(p_vals) != shared_vals["2"]:
+                    errors.append(
+                        f"{path}.overlap pairwise sum ({sum(p_vals)}) != shared_2 ({shared_vals['2']})"
+                    )
+
+
+def _metric_driver_sub(metric_block: dict[str, Any], key: str, schema_version: int) -> Any:
+    if key == "combined":
+        return metric_block.get("combined")
+    if schema_version >= 2 and isinstance(metric_block.get("backends"), dict):
+        return metric_block["backends"].get(key)
+    return metric_block.get(key)
 
 
 def _sum_crate_metrics_into_scope_check(
@@ -1806,14 +1954,25 @@ def _sum_crate_metrics_into_scope_check(
     scope_block: dict[str, Any],
     scope_name: str,
     errors: list[str],
+    *,
+    schema_version: int = 1,
+    expected_fields: tuple[str, ...] = COVERAGE_DRIVERS,
 ) -> None:
+    ov_scalar_keys = (
+        (*COVERAGE_OVERLAP_BUCKETS, "total_covered", "uncovered")
+        if schema_version == 1
+        else ("shared_partial", "shared_all", "total_covered", "uncovered")
+    )
+    shared_keys = [str(k) for k in range(2, len(expected_fields) + 1)]
     for metric in ("lines", "branches"):
         s_metric = scope_block.get(metric)
         if not isinstance(s_metric, dict):
             continue
         sum_total = 0
-        sum_drv = {k: 0 for k in (*COVERAGE_DRIVERS, "combined")}
-        sum_ov = {k: 0 for k in (*COVERAGE_OVERLAP_BUCKETS, "total_covered", "uncovered")}
+        sum_drv = {k: 0 for k in (*expected_fields, "combined")}
+        sum_ov = {k: 0 for k in ov_scalar_keys}
+        sum_unique = {k: 0 for k in expected_fields}
+        sum_shared = {k: 0 for k in shared_keys}
         valid = True
         for cr in crates:
             cm = cr.get(metric)
@@ -1822,7 +1981,7 @@ def _sum_crate_metrics_into_scope_check(
                 break
             sum_total += cm["total"]
             for k in sum_drv:
-                sub = cm.get(k)
+                sub = _metric_driver_sub(cm, k, schema_version)
                 if not isinstance(sub, dict) or not _is_nonneg_int(sub.get("covered")):
                     valid = False
                     break
@@ -1836,6 +1995,23 @@ def _sum_crate_metrics_into_scope_check(
                     valid = False
                     break
                 sum_ov[k] += ov[k]
+            if valid and schema_version >= 2:
+                ub = ov.get("unique_by_backend")
+                sb = ov.get("shared_by_count")
+                if not isinstance(ub, dict) or not isinstance(sb, dict):
+                    valid = False
+                else:
+                    for k in expected_fields:
+                        if not _is_nonneg_int(ub.get(k)):
+                            valid = False
+                            break
+                        sum_unique[k] += ub[k]
+                    if valid:
+                        for sk in shared_keys:
+                            if not _is_nonneg_int(sb.get(sk)):
+                                valid = False
+                                break
+                            sum_shared[sk] += sb[sk]
             if not valid:
                 break
         if not valid:
@@ -1846,7 +2022,7 @@ def _sum_crate_metrics_into_scope_check(
                 f"sum of crates ({sum_total})"
             )
         for k, s_val in sum_drv.items():
-            sub = s_metric.get(k)
+            sub = _metric_driver_sub(s_metric, k, schema_version)
             if isinstance(sub, dict) and sub.get("covered") != s_val:
                 errors.append(
                     f"latest.scopes.{scope_name}.{metric}.{k}.covered ({sub.get('covered')}) != "
@@ -1860,10 +2036,27 @@ def _sum_crate_metrics_into_scope_check(
                         f"latest.scopes.{scope_name}.{metric}.overlap.{k} ({s_ov.get(k)}) != "
                         f"sum of crates ({s_val})"
                     )
+            if schema_version >= 2:
+                s_ub = s_ov.get("unique_by_backend")
+                if isinstance(s_ub, dict):
+                    for k, s_val in sum_unique.items():
+                        if s_ub.get(k) != s_val:
+                            errors.append(
+                                f"latest.scopes.{scope_name}.{metric}.overlap.unique_by_backend.{k} "
+                                f"({s_ub.get(k)}) != sum of crates ({s_val})"
+                            )
+                s_sb = s_ov.get("shared_by_count")
+                if isinstance(s_sb, dict):
+                    for sk, s_val in sum_shared.items():
+                        if s_sb.get(sk) != s_val:
+                            errors.append(
+                                f"latest.scopes.{scope_name}.{metric}.overlap.shared_by_count.{sk} "
+                                f"({s_sb.get(sk)}) != sum of crates ({s_val})"
+                            )
 
 
 def check_coverage_ledger_invariants(data: Any) -> list[str]:
-    """Validate `docs/bdd-coverage.json` (`schema_version == 1`) schema and mathematical invariants.
+    """Validate `docs/bdd-coverage.json` (`schema_version` 1 or 2) schema & mathematical invariants.
 
     Returns a list of violation diagnostics (empty list means completely valid).
     """
@@ -1872,10 +2065,13 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
         return [f"root: expected JSON object, got {type(data).__name__}"]
 
     sv = data.get("schema_version")
-    if isinstance(sv, bool) or sv != COVERAGE_LEDGER_SCHEMA_VERSION:
+    if isinstance(sv, bool) or sv not in COVERAGE_SUPPORTED_SCHEMA_VERSIONS:
         errors.append(
-            f"schema_version: expected {COVERAGE_LEDGER_SCHEMA_VERSION}, got {sv!r}"
+            f"schema_version: expected one of {list(COVERAGE_SUPPORTED_SCHEMA_VERSIONS)}, got {sv!r}"
         )
+        effective_sv = COVERAGE_LEDGER_SCHEMA_VERSION
+    else:
+        effective_sv = int(sv)
 
     latest = data.get("latest")
     if not isinstance(latest, dict):
@@ -1888,12 +2084,33 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
             errors.append(f"latest.{key}: expected non-empty string, got {val!r}")
 
     drivers_exec = latest.get("drivers_executed")
-    if not isinstance(drivers_exec, list) or not all(isinstance(d, str) for d in drivers_exec):
-        errors.append(f"latest.drivers_executed: expected list of driver names, got {drivers_exec!r}")
+    expected_fields: tuple[str, ...]
+    if effective_sv == 1:
+        if not isinstance(drivers_exec, list) or not all(isinstance(d, str) for d in drivers_exec):
+            errors.append(
+                f"latest.drivers_executed: expected list of driver names, got {drivers_exec!r}"
+            )
+        else:
+            for req_d in COVERAGE_REQUIRED_DRIVERS_EXECUTED:
+                if req_d not in drivers_exec:
+                    errors.append(f"latest.drivers_executed: missing required driver {req_d!r}")
+        expected_fields = COVERAGE_DRIVERS
     else:
-        for req_d in COVERAGE_REQUIRED_DRIVERS_EXECUTED:
-            if req_d not in drivers_exec:
-                errors.append(f"latest.drivers_executed: missing required driver {req_d!r}")
+        if (
+            not isinstance(drivers_exec, list)
+            or len(drivers_exec) < 2
+            or not all(isinstance(d, str) and d in COVERAGE_DRIVER_FIELD_MAP for d in drivers_exec)
+            or len(set(drivers_exec)) != len(drivers_exec)
+        ):
+            errors.append(
+                f"latest.drivers_executed: expected list of >=2 unique supported drivers "
+                f"{list(COVERAGE_CANONICAL_DRIVERS)!r}, got {drivers_exec!r}"
+            )
+            expected_fields = tuple(
+                _coverage_driver_field(d) for d in COVERAGE_CANONICAL_DRIVERS
+            )
+        else:
+            expected_fields = tuple(_coverage_driver_field(d) for d in drivers_exec)
 
     excl = latest.get("excluded_binary_wrappers")
     if excl is not None:
@@ -1907,12 +2124,15 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
                     )
 
     verif = latest.get("verification")
+    req_vkeys = COVERAGE_VERIFICATION_KEYS if effective_sv == 1 else COVERAGE_V2_VERIFICATION_KEYS
     if not isinstance(verif, dict):
         errors.append("latest.verification: missing or non-object")
     else:
-        for vkey in COVERAGE_VERIFICATION_KEYS:
+        for vkey in req_vkeys:
             if verif.get(vkey) is not True:
-                errors.append(f"latest.verification.{vkey}: expected True, got {verif.get(vkey)!r}")
+                errors.append(
+                    f"latest.verification.{vkey}: expected True, got {verif.get(vkey)!r}"
+                )
 
     scopes = latest.get("scopes")
     if not isinstance(scopes, dict):
@@ -1929,8 +2149,20 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
                 errors.append(
                     f"latest.scopes.{scope_name}.crate_count: expected {exp_cnt}, got {cc!r}"
                 )
-            _validate_coverage_metric_block(sb.get("lines"), f"latest.scopes.{scope_name}.lines", errors)
-            _validate_coverage_metric_block(sb.get("branches"), f"latest.scopes.{scope_name}.branches", errors)
+            _validate_coverage_metric_block(
+                sb.get("lines"),
+                f"latest.scopes.{scope_name}.lines",
+                errors,
+                schema_version=effective_sv,
+                expected_fields=expected_fields,
+            )
+            _validate_coverage_metric_block(
+                sb.get("branches"),
+                f"latest.scopes.{scope_name}.branches",
+                errors,
+                schema_version=effective_sv,
+                expected_fields=expected_fields,
+            )
 
         core_sb = scopes.get("core_18")
         all_sb = scopes.get("all_20")
@@ -1945,9 +2177,9 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
                                 f"latest.scopes.core_18.{metric}.total ({cm['total']}) > "
                                 f"all_20.{metric}.total ({am['total']})"
                             )
-                    for k in (*COVERAGE_DRIVERS, "combined"):
-                        csub = cm.get(k)
-                        asub = am.get(k)
+                    for k in (*expected_fields, "combined"):
+                        csub = _metric_driver_sub(cm, k, effective_sv)
+                        asub = _metric_driver_sub(am, k, effective_sv)
                         if (
                             isinstance(csub, dict)
                             and isinstance(asub, dict)
@@ -1986,9 +2218,7 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
                 errors.append(f"{prefix}.name: duplicate crate {name!r}")
             seen_names.add(name)
 
-            expected_group = (
-                "core" if name in COVERAGE_CORE_CRATES else "samples_fixtures"
-            )
+            expected_group = "core" if name in COVERAGE_CORE_CRATES else "samples_fixtures"
             if name in COVERAGE_ALL_CRATES and group != expected_group:
                 errors.append(
                     f"{prefix}.group ({group!r}) for {name!r} does not match expected {expected_group!r}"
@@ -1996,8 +2226,20 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
             if not _is_nonneg_int(files_cnt):
                 errors.append(f"{prefix}.files: expected non-negative int, got {files_cnt!r}")
 
-            _validate_coverage_metric_block(cr.get("lines"), f"{prefix}({name}).lines", errors)
-            _validate_coverage_metric_block(cr.get("branches"), f"{prefix}({name}).branches", errors)
+            _validate_coverage_metric_block(
+                cr.get("lines"),
+                f"{prefix}({name}).lines",
+                errors,
+                schema_version=effective_sv,
+                expected_fields=expected_fields,
+            )
+            _validate_coverage_metric_block(
+                cr.get("branches"),
+                f"{prefix}({name}).branches",
+                errors,
+                schema_version=effective_sv,
+                expected_fields=expected_fields,
+            )
             valid_crate_entries.append(cr)
             if group == "core":
                 core_crate_entries.append(cr)
@@ -2005,11 +2247,21 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
         if isinstance(scopes, dict):
             if isinstance(scopes.get("core_18"), dict):
                 _sum_crate_metrics_into_scope_check(
-                    core_crate_entries, scopes["core_18"], "core_18", errors
+                    core_crate_entries,
+                    scopes["core_18"],
+                    "core_18",
+                    errors,
+                    schema_version=effective_sv,
+                    expected_fields=expected_fields,
                 )
             if isinstance(scopes.get("all_20"), dict):
                 _sum_crate_metrics_into_scope_check(
-                    valid_crate_entries, scopes["all_20"], "all_20", errors
+                    valid_crate_entries,
+                    scopes["all_20"],
+                    "all_20",
+                    errors,
+                    schema_version=effective_sv,
+                    expected_fields=expected_fields,
                 )
 
     history = data.get("history")
@@ -2024,6 +2276,22 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
             for k in ("label", "git_sha", "generated_utc"):
                 if not isinstance(entry.get(k), str) or not str(entry.get(k)).strip():
                     errors.append(f"{hp}.{k}: expected non-empty string, got {entry.get(k)!r}")
+            raw_drivers = entry.get("drivers")
+            if raw_drivers is None:
+                entry_fields = COVERAGE_DRIVERS
+            elif (
+                isinstance(raw_drivers, list)
+                and len(raw_drivers) >= 2
+                and all(isinstance(d, str) and d in COVERAGE_DRIVER_FIELD_MAP for d in raw_drivers)
+                and len(set(raw_drivers)) == len(raw_drivers)
+            ):
+                entry_fields = tuple(_coverage_driver_field(d) for d in raw_drivers)
+            else:
+                errors.append(
+                    f"{hp}.drivers: expected list of >=2 unique supported drivers, got {raw_drivers!r}"
+                )
+                entry_fields = COVERAGE_DRIVERS
+
             for scope_name in ("core_18", "all_20"):
                 hs = entry.get(scope_name)
                 if not isinstance(hs, dict):
@@ -2034,9 +2302,13 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
                     cov = hs.get(f"{kind}_covered")
                     pct = hs.get(f"{kind}_pct")
                     if not _is_nonneg_int(tot):
-                        errors.append(f"{hp}.{scope_name}.{kind}_total: expected non-negative int, got {tot!r}")
+                        errors.append(
+                            f"{hp}.{scope_name}.{kind}_total: expected non-negative int, got {tot!r}"
+                        )
                     if not _is_nonneg_int(cov):
-                        errors.append(f"{hp}.{scope_name}.{kind}_covered: expected non-negative int, got {cov!r}")
+                        errors.append(
+                            f"{hp}.{scope_name}.{kind}_covered: expected non-negative int, got {cov!r}"
+                        )
                     if _is_nonneg_int(tot) and _is_nonneg_int(cov) and cov > tot:
                         errors.append(
                             f"{hp}.{scope_name}.{kind}_covered ({cov}) > {kind}_total ({tot})"
@@ -2045,8 +2317,7 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
                         errors.append(
                             f"{hp}.{scope_name}.{kind}_pct: expected number in [0, 100], got {pct!r}"
                         )
-                for drv in COVERAGE_DRIVERS:
-                    for kind in ("lines", "branches"):
+                    for drv in entry_fields:
                         dk = f"{drv}_{kind}_pct"
                         if dk in hs:
                             dv = hs[dk]
@@ -2054,6 +2325,17 @@ def check_coverage_ledger_invariants(data: Any) -> list[str]:
                                 errors.append(
                                     f"{hp}.{scope_name}.{dk}: expected number in [0, 100], got {dv!r}"
                                 )
+                    bmap = hs.get(f"backends_{kind}_pct")
+                    if bmap is not None:
+                        if not isinstance(bmap, dict):
+                            errors.append(f"{hp}.{scope_name}.backends_{kind}_pct: expected object")
+                        else:
+                            for drv in entry_fields:
+                                dv = bmap.get(drv)
+                                if not _is_finite_number(dv) or not (0.0 <= float(dv) <= 100.0):
+                                    errors.append(
+                                        f"{hp}.{scope_name}.backends_{kind}_pct.{drv}: expected number in [0, 100], got {dv!r}"
+                                    )
 
     return errors
 
@@ -2083,6 +2365,23 @@ def format_coverage_ledger_summary_lines(ledger: dict[str, Any]) -> list[str]:
     """Format compact 2-line summary of Core (18) and All (20) line & branch coverage."""
     latest = ledger.get("latest") or {}
     scopes = latest.get("scopes") or {}
+    sv = int(ledger.get("schema_version") or 1)
+    drivers_exec = latest.get("drivers_executed")
+    if not isinstance(drivers_exec, list) or not drivers_exec:
+        drivers_exec = list(COVERAGE_REQUIRED_DRIVERS_EXECUTED)
+    drv_info = [
+        (_coverage_driver_field(d), COVERAGE_DRIVER_SHORT_LABELS.get(d, d.upper()))
+        for d in drivers_exec
+    ]
+
+    def _fmt_strip(metric: dict[str, Any]) -> str:
+        parts: list[str] = []
+        for field, short in drv_info:
+            sub = _metric_driver_sub(metric, field, sv)
+            pct = float(sub.get("pct", 0.0)) if isinstance(sub, dict) else 0.0
+            parts.append(f"{short} {pct:.1f}%")
+        return " / ".join(parts)
+
     out: list[str] = []
     for key, label in (("core_18", "Core (18)"), ("all_20", "All  (20)")):
         sc = scopes.get(key)
@@ -2092,19 +2391,13 @@ def format_coverage_ledger_summary_lines(ledger: dict[str, Any]) -> list[str]:
         br = sc.get("branches") or {}
         ln_c = ln.get("combined") or {}
         br_c = br.get("combined") or {}
-        ln_ip = (ln.get("in_process") or {}).get("pct", 0.0)
-        ln_cli = (ln.get("cli") or {}).get("pct", 0.0)
-        ln_gui = (ln.get("gui") or {}).get("pct", 0.0)
-        br_ip = (br.get("in_process") or {}).get("pct", 0.0)
-        br_cli = (br.get("cli") or {}).get("pct", 0.0)
-        br_gui = (br.get("gui") or {}).get("pct", 0.0)
         out.append(
             f"  {label}: Lines {float(ln_c.get('pct', 0.0)):5.1f}% "
             f"({int(ln_c.get('covered', 0)):,}/{int(ln.get('total', 0)):,}; "
-            f"IP {float(ln_ip):.1f}% / CLI {float(ln_cli):.1f}% / GUI {float(ln_gui):.1f}%) · "
+            f"{_fmt_strip(ln)}) · "
             f"Branches {float(br_c.get('pct', 0.0)):5.1f}% "
             f"({int(br_c.get('covered', 0)):,}/{int(br.get('total', 0)):,}; "
-            f"IP {float(br_ip):.1f}% / CLI {float(br_cli):.1f}% / GUI {float(br_gui):.1f}%)"
+            f"{_fmt_strip(br)})"
         )
     return out
 
@@ -3415,64 +3708,75 @@ def main() -> int:
 
     repo_dir = Path(args.repo).resolve()
 
-    if args.check_step_stats_parity:
-        stats_json_path = Path(args.bdd_stats_json).resolve() if args.bdd_stats_json else None
-        ok, diffs, py_stats, _ = check_step_stats_parity(repo_dir, bdd_stats_json=stats_json_path)
-        if ok:
-            print(
-                f"PASS: Rust<->Python BDD step stats parity verified "
-                f"(scenarios={py_stats['total_scenarios']} [{py_stats['active_scenarios']} active, "
-                f"{py_stats['ignored_scenarios']} @ignore, {py_stats['disabled_scenarios']} @disabled], "
-                f"invocations={py_stats['total_invocations']}, "
-                f"exact={py_stats['exact_reused_steps']}/{py_stats['exact_unique_steps']} "
-                f"({py_stats['exact_reuse_pct']:.2f}%, {py_stats['exact_reuse_ratio']:.2f}x), "
-                f"template={py_stats['template_reused_steps']}/{py_stats['template_unique_steps']} "
-                f"({py_stats['template_reuse_pct']:.2f}%, {py_stats['template_reuse_ratio']:.2f}x), "
-                f"templates={py_stats['parameterized_template_count']}, "
-                f"canonical_entries={len(py_stats['canonical_counts'])})"
-            )
-            return 0
-        print(f"FAIL: Rust<->Python BDD step stats parity check found {len(diffs)} mismatch(es):", file=sys.stderr)
-        for line in diffs[:40]:
-            print(f"  - {line}", file=sys.stderr)
-        if len(diffs) > 40:
-            print(f"  ... and {len(diffs) - 40} more mismatch(es)", file=sys.stderr)
-        return 1
+    if args.check_step_stats_parity or args.check_coverage_ledger:
+        check_rc = 0
+        if args.check_step_stats_parity:
+            stats_json_path = Path(args.bdd_stats_json).resolve() if args.bdd_stats_json else None
+            ok, diffs, py_stats, _ = check_step_stats_parity(repo_dir, bdd_stats_json=stats_json_path)
+            if ok:
+                print(
+                    f"PASS: Rust<->Python BDD step stats parity verified "
+                    f"(scenarios={py_stats['total_scenarios']} [{py_stats['active_scenarios']} active, "
+                    f"{py_stats['ignored_scenarios']} @ignore, {py_stats['disabled_scenarios']} @disabled], "
+                    f"invocations={py_stats['total_invocations']}, "
+                    f"exact={py_stats['exact_reused_steps']}/{py_stats['exact_unique_steps']} "
+                    f"({py_stats['exact_reuse_pct']:.2f}%, {py_stats['exact_reuse_ratio']:.2f}x), "
+                    f"template={py_stats['template_reused_steps']}/{py_stats['template_unique_steps']} "
+                    f"({py_stats['template_reuse_pct']:.2f}%, {py_stats['template_reuse_ratio']:.2f}x), "
+                    f"templates={py_stats['parameterized_template_count']}, "
+                    f"canonical_entries={len(py_stats['canonical_counts'])})"
+                )
+            else:
+                print(
+                    f"FAIL: Rust<->Python BDD step stats parity check found {len(diffs)} mismatch(es):",
+                    file=sys.stderr,
+                )
+                for line in diffs[:40]:
+                    print(f"  - {line}", file=sys.stderr)
+                if len(diffs) > 40:
+                    print(f"  ... and {len(diffs) - 40} more mismatch(es)", file=sys.stderr)
+                check_rc = 1
 
-    if args.check_coverage_ledger:
-        cov_path = (
-            (repo_dir / args.coverage_ledger).resolve()
-            if not os.path.isabs(args.coverage_ledger)
-            else Path(args.coverage_ledger)
-        )
-        if not cov_path.is_file():
-            print(f"FAIL: BDD coverage ledger not found at {cov_path}", file=sys.stderr)
-            return 1
-        try:
-            raw_cov = json.loads(cov_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"FAIL: Unable to read/parse BDD coverage ledger {cov_path}: {exc}", file=sys.stderr)
-            return 1
-        violations = check_coverage_ledger_invariants(raw_cov)
-        if violations:
-            print(
-                f"FAIL: BDD coverage ledger check found {len(violations)} violation(s) in {cov_path}:",
-                file=sys.stderr,
+        if args.check_coverage_ledger:
+            cov_path = (
+                (repo_dir / args.coverage_ledger).resolve()
+                if not os.path.isabs(args.coverage_ledger)
+                else Path(args.coverage_ledger)
             )
-            for v in violations[:40]:
-                print(f"  - {v}", file=sys.stderr)
-            if len(violations) > 40:
-                print(f"  ... and {len(violations) - 40} more violation(s)", file=sys.stderr)
-            return 1
-        cov_latest = raw_cov["latest"]
-        print(
-            f"PASS: BDD coverage ledger verified ({cov_path.name}, schema v{raw_cov['schema_version']}, "
-            f"tag={cov_latest.get('git_tag') or '-'}, sha={cov_latest.get('git_sha')}, "
-            f"crates={len(cov_latest.get('crates') or [])}, history={len(raw_cov.get('history') or [])})"
-        )
-        for line in format_coverage_ledger_summary_lines(raw_cov):
-            print(line)
-        return 0
+            if not cov_path.is_file():
+                print(f"FAIL: BDD coverage ledger not found at {cov_path}", file=sys.stderr)
+                check_rc = 1
+            else:
+                try:
+                    raw_cov = json.loads(cov_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    print(
+                        f"FAIL: Unable to read/parse BDD coverage ledger {cov_path}: {exc}",
+                        file=sys.stderr,
+                    )
+                    check_rc = 1
+                else:
+                    violations = check_coverage_ledger_invariants(raw_cov)
+                    if violations:
+                        print(
+                            f"FAIL: BDD coverage ledger check found {len(violations)} violation(s) in {cov_path}:",
+                            file=sys.stderr,
+                        )
+                        for v in violations[:40]:
+                            print(f"  - {v}", file=sys.stderr)
+                        if len(violations) > 40:
+                            print(f"  ... and {len(violations) - 40} more violation(s)", file=sys.stderr)
+                        check_rc = 1
+                    else:
+                        cov_latest = raw_cov["latest"]
+                        print(
+                            f"PASS: BDD coverage ledger verified ({cov_path.name}, schema v{raw_cov['schema_version']}, "
+                            f"tag={cov_latest.get('git_tag') or '-'}, sha={cov_latest.get('git_sha')}, "
+                            f"crates={len(cov_latest.get('crates') or [])}, history={len(raw_cov.get('history') or [])})"
+                        )
+                        for line in format_coverage_ledger_summary_lines(raw_cov):
+                            print(line)
+        return check_rc
 
     html_path = (repo_dir / args.html).resolve() if not os.path.isabs(args.html) else Path(args.html)
     ledger_path = (repo_dir / args.ledger).resolve() if not os.path.isabs(args.ledger) else Path(args.ledger)

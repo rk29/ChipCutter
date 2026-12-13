@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit, negative-invariant, CLI, and HTML/JS integrity tests for BDD code coverage telemetry (p43-m2)."""
+"""Unit, negative-invariant, CLI, and HTML/JS integrity tests for BDD code coverage telemetry (p43-m2 / p44-m2)."""
 
 from __future__ import annotations
 
@@ -227,6 +227,242 @@ def make_valid_coverage_ledger() -> dict[str, Any]:
     }
 
 
+def _make_v2_metric_block(
+    total: int,
+    unique_by_backend: dict[str, int],
+    pair_counts: dict[tuple[str, str], int],
+    triple_counts: dict[tuple[str, str, str], int],
+    shared_all_4: int,
+) -> dict[str, Any]:
+    """Construct a mathematically exact 4-backend `schema_version = 2` MetricBlock."""
+    fields = ("in_process", "cli", "gui", "mcp")
+    cov_by_field = {f: unique_by_backend[f] + shared_all_4 for f in fields}
+    for (a, b), v in pair_counts.items():
+        cov_by_field[a] += v
+        cov_by_field[b] += v
+    for (a, b, c), v in triple_counts.items():
+        cov_by_field[a] += v
+        cov_by_field[b] += v
+        cov_by_field[c] += v
+
+    shared_2 = sum(pair_counts.values())
+    shared_3 = sum(triple_counts.values())
+    shared_partial = shared_2 + shared_3
+    comb_cov = sum(unique_by_backend.values()) + shared_partial + shared_all_4
+    uncovered = total - comb_cov
+    assert uncovered >= 0, "total must be >= combined covered"
+
+    def pct(cov: int) -> float:
+        return round(100.0 * cov / total, 2) if total > 0 else 0.0
+
+    backends = {f: {"covered": cov_by_field[f], "pct": pct(cov_by_field[f])} for f in fields}
+    blk: dict[str, Any] = {"total": total, "backends": backends}
+    for f in fields:
+        blk[f] = dict(backends[f])
+    blk["combined"] = {"covered": comb_cov, "pct": pct(comb_cov)}
+    blk["overlap"] = {
+        "unique_by_backend": dict(unique_by_backend),
+        "shared_by_count": {"2": shared_2, "3": shared_3, "4": shared_all_4},
+        "shared_partial": shared_partial,
+        "shared_all": shared_all_4,
+        "total_covered": comb_cov,
+        "uncovered": uncovered,
+    }
+    return blk
+
+
+def _sum_v2_metric_blocks(blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    fields = ("in_process", "cli", "gui", "mcp")
+    total = sum(b["total"] for b in blocks)
+    cov_by_field = {f: sum(b["backends"][f]["covered"] for b in blocks) for f in fields}
+    comb_cov = sum(b["combined"]["covered"] for b in blocks)
+    uniq = {f: sum(b["overlap"]["unique_by_backend"][f] for b in blocks) for f in fields}
+    sh = {k: sum(b["overlap"]["shared_by_count"][k] for b in blocks) for k in ("2", "3", "4")}
+    sh_partial = sh["2"] + sh["3"]
+    sh_all = sh["4"]
+    uncovered = total - comb_cov
+
+    def pct(cov: int) -> float:
+        return round(100.0 * cov / total, 2) if total > 0 else 0.0
+
+    backends = {f: {"covered": cov_by_field[f], "pct": pct(cov_by_field[f])} for f in fields}
+    blk: dict[str, Any] = {"total": total, "backends": backends}
+    for f in fields:
+        blk[f] = dict(backends[f])
+    blk["combined"] = {"covered": comb_cov, "pct": pct(comb_cov)}
+    blk["overlap"] = {
+        "unique_by_backend": uniq,
+        "shared_by_count": sh,
+        "shared_partial": sh_partial,
+        "shared_all": sh_all,
+        "total_covered": comb_cov,
+        "uncovered": uncovered,
+    }
+    return blk
+
+
+def make_valid_v2_coverage_ledger(*, include_v1_history: bool = True) -> dict[str, Any]:
+    """Build a complete, mathematically exact 4-backend `schema_version = 2` coverage ledger."""
+    crates: list[dict[str, Any]] = []
+    for idx, name in enumerate(sorted(up.COVERAGE_CORE_CRATES)):
+        crates.append(
+            {
+                "name": name,
+                "group": "core",
+                "files": 3 + (idx % 5),
+                "lines": _make_v2_metric_block(
+                    total=1000 + idx * 50,
+                    unique_by_backend={
+                        "in_process": 15 + idx,
+                        "cli": 10 + (idx % 4),
+                        "gui": 30 + (idx % 7),
+                        "mcp": 25 + (idx % 6),
+                    },
+                    pair_counts={
+                        ("in_process", "cli"): 20,
+                        ("in_process", "gui"): 30,
+                        ("cli", "mcp"): 18,
+                    },
+                    triple_counts={
+                        ("in_process", "cli", "gui"): 40,
+                        ("in_process", "cli", "mcp"): 35,
+                    },
+                    shared_all_4=450 + idx * 20,
+                ),
+                "branches": _make_v2_metric_block(
+                    total=400 + idx * 20,
+                    unique_by_backend={
+                        "in_process": 6 + (idx % 3),
+                        "cli": 5 + (idx % 2),
+                        "gui": 12 + (idx % 5),
+                        "mcp": 10 + (idx % 4),
+                    },
+                    pair_counts={
+                        ("in_process", "cli"): 10,
+                        ("gui", "mcp"): 8,
+                    },
+                    triple_counts={
+                        ("in_process", "cli", "gui"): 18,
+                        ("in_process", "gui", "mcp"): 14,
+                    },
+                    shared_all_4=150 + idx * 8,
+                ),
+            }
+        )
+    for idx, name in enumerate(sorted(up.COVERAGE_SAMPLE_FIXTURE_CRATES)):
+        crates.append(
+            {
+                "name": name,
+                "group": "samples_fixtures",
+                "files": 2 + idx,
+                "lines": _make_v2_metric_block(
+                    total=500 + idx * 100,
+                    unique_by_backend={"in_process": 10, "cli": 4, "gui": 14, "mcp": 8},
+                    pair_counts={("in_process", "cli"): 10, ("cli", "mcp"): 6},
+                    triple_counts={("in_process", "cli", "gui"): 16},
+                    shared_all_4=170 + idx * 20,
+                ),
+                "branches": _make_v2_metric_block(
+                    total=180 + idx * 40,
+                    unique_by_backend={"in_process": 4, "cli": 2, "gui": 6, "mcp": 4},
+                    pair_counts={("in_process", "mcp"): 5},
+                    triple_counts={("in_process", "cli", "gui"): 8},
+                    shared_all_4=50 + idx * 10,
+                ),
+            }
+        )
+
+    core_crates = [c for c in crates if c["group"] == "core"]
+    core_lines = _sum_v2_metric_blocks([c["lines"] for c in core_crates])
+    core_branches = _sum_v2_metric_blocks([c["branches"] for c in core_crates])
+    all_lines = _sum_v2_metric_blocks([c["lines"] for c in crates])
+    all_branches = _sum_v2_metric_blocks([c["branches"] for c in crates])
+
+    def _hist_v2_scope(ln: dict[str, Any], br: dict[str, Any]) -> dict[str, Any]:
+        fields = ("in_process", "cli", "gui", "mcp")
+        out: dict[str, Any] = {
+            "lines_pct": ln["combined"]["pct"],
+            "lines_covered": ln["combined"]["covered"],
+            "lines_total": ln["total"],
+            "branches_pct": br["combined"]["pct"],
+            "branches_covered": br["combined"]["covered"],
+            "branches_total": br["total"],
+            "backends_lines_pct": {f: ln["backends"][f]["pct"] for f in fields},
+            "backends_branches_pct": {f: br["backends"][f]["pct"] for f in fields},
+        }
+        for f in fields:
+            out[f"{f}_lines_pct"] = ln["backends"][f]["pct"]
+            out[f"{f}_branches_pct"] = br["backends"][f]["pct"]
+        return out
+
+    history: list[dict[str, Any]] = []
+    if include_v1_history:
+        v1 = make_valid_coverage_ledger()
+        v1_entry = copy.deepcopy(v1["history"][0])
+        v1_entry["label"] = "v0.43.0"
+        history.append(v1_entry)
+    history.append(
+        {
+            "label": "v0.44.0",
+            "git_sha": "abc4444",
+            "generated_utc": "2026-12-15T12:00:00Z",
+            "drivers": ["in-process", "cli", "gui", "mcp"],
+            "core_18": _hist_v2_scope(core_lines, core_branches),
+            "all_20": _hist_v2_scope(all_lines, all_branches),
+        }
+    )
+
+    return {
+        "schema_version": 2,
+        "description": (
+            "Behavior-test-only line and branch code coverage measured via chip-bdd "
+            "bdd-report across in-process, cli, gui, mcp, and deduplicated combined LLVM profiles."
+        ),
+        "latest": {
+            "generated_utc": "2026-12-15T12:00:00Z",
+            "git_sha": "abc4444",
+            "git_tag": "v0.44.0",
+            "toolchain": "rustc 1.100.1 (LLVM 23.1.5)",
+            "profile": "bdd-coverage",
+            "drivers_executed": ["in-process", "cli", "gui", "mcp"],
+            "bdd_scenarios": {
+                "active": 292,
+                "in_process": "292/292",
+                "cli": "260/260",
+                "gui": "291/291",
+                "mcp": "260/260",
+                "total_executions": 1103,
+            },
+            "excluded_binary_wrappers": [
+                "crates/chip-cli/src/main.rs",
+                "crates/chip-gui/src/main.rs",
+                "crates/chip-gui/src/linux_gsettings.rs",
+            ],
+            "scopes": {
+                "core_18": {
+                    "crate_count": 18,
+                    "lines": core_lines,
+                    "branches": core_branches,
+                },
+                "all_20": {
+                    "crate_count": 20,
+                    "lines": all_lines,
+                    "branches": all_branches,
+                },
+            },
+            "crates": crates,
+            "verification": {
+                "set_union_exact_lines": True,
+                "set_union_exact_branches": True,
+                "bounds_verified": True,
+                "overlap_partition_verified": True,
+                "weighted_inclusion_exclusion_verified": True,
+            },
+        },
+        "history": history,
+    }
+
+
 class TestCoverageLedgerValidation(unittest.TestCase):
     def test_valid_ledger_passes_validation_and_file_load(self) -> None:
         ledger = make_valid_coverage_ledger()
@@ -246,13 +482,19 @@ class TestCoverageLedgerValidation(unittest.TestCase):
             self.assertIsNone(up.load_coverage_ledger(missing))
 
     def test_rejects_unknown_schema_version(self) -> None:
-        for bad_sv in (0, 2, "1", True, None):
+        for bad_sv in (0, 3, 99, "1", True, None):
             ledger = make_valid_coverage_ledger()
             ledger["schema_version"] = bad_sv
             with self.subTest(schema_version=bad_sv):
                 with self.assertRaises(ValueError) as ctx:
                     up.validate_coverage_ledger(ledger)
                 self.assertIn("schema_version", str(ctx.exception))
+
+        # Declaring schema_version=2 on a legacy v1 payload must also be rejected.
+        mismatched = make_valid_coverage_ledger()
+        mismatched["schema_version"] = 2
+        with self.assertRaises(ValueError):
+            up.validate_coverage_ledger(mismatched)
 
     def test_rejects_double_counted_combined_exceeding_sum_and_total(self) -> None:
         # Case 1: combined.covered exceeds sum(drivers) on a crate
@@ -351,6 +593,99 @@ class TestCoverageLedgerValidation(unittest.TestCase):
             bad_json.write_text("{not valid json", encoding="utf-8")
             with self.assertRaises(ValueError):
                 up.load_coverage_ledger(bad_json)
+
+    def test_v2_four_backend_ledger_with_mixed_history_passes_and_cli_prints_mcp(self) -> None:
+        ledger = make_valid_v2_coverage_ledger(include_v1_history=True)
+        self.assertEqual(up.check_coverage_ledger_invariants(ledger), [])
+        self.assertIs(up.validate_coverage_ledger(ledger), ledger)
+
+        summary_lines = up.format_coverage_ledger_summary_lines(ledger)
+        self.assertEqual(len(summary_lines), 2)
+        for line in summary_lines:
+            self.assertIn("IP ", line)
+            self.assertIn("CLI ", line)
+            self.assertIn("GUI ", line)
+            self.assertIn("MCP ", line)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            v2_path = Path(tmpdir) / "bdd-coverage-v2.json"
+            v2_path.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "update_progression.py"),
+                    "--repo",
+                    str(REPO_ROOT),
+                    "--coverage-ledger",
+                    str(v2_path),
+                    "--check-coverage-ledger",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("schema v2", proc.stdout)
+            self.assertIn("MCP ", proc.stdout)
+            self.assertIn("history=2", proc.stdout)
+
+    def test_v2_rejects_4_backend_double_counting_and_weighted_ie_tampering(self) -> None:
+        # 1. Naive sum double-counting across 4 backends
+        bad1 = make_valid_v2_coverage_ledger()
+        cr_ln = bad1["latest"]["crates"][0]["lines"]
+        cr_ln["total"] = 8000
+        cr_ln["combined"]["covered"] = (
+            sum(cr_ln["backends"][f]["covered"] for f in ("in_process", "cli", "gui", "mcp")) + 1
+        )
+        cr_ln["combined"]["pct"] = round(100.0 * cr_ln["combined"]["covered"] / cr_ln["total"], 2)
+        with self.assertRaises(ValueError) as ctx1:
+            up.validate_coverage_ledger(bad1)
+        self.assertIn("double-counting", str(ctx1.exception))
+
+        # 2. Subtle weighted inclusion-exclusion shift: move 5 from shared_by_count["2"] -> ["3"]
+        #    Preserves shared_partial, partition sum == combined.covered, and total_covered + uncovered == total!
+        bad2 = make_valid_v2_coverage_ledger()
+        ov = bad2["latest"]["scopes"]["core_18"]["lines"]["overlap"]
+        ov["shared_by_count"]["2"] -= 5
+        ov["shared_by_count"]["3"] += 5
+        with self.assertRaises(ValueError) as ctx2:
+            up.validate_coverage_ledger(bad2)
+        self.assertIn("inclusion-exclusion", str(ctx2.exception))
+
+        # 3. Missing backend key in unique_by_backend
+        bad3 = make_valid_v2_coverage_ledger()
+        del bad3["latest"]["scopes"]["core_18"]["lines"]["overlap"]["unique_by_backend"]["mcp"]
+        with self.assertRaises(ValueError) as ctx3:
+            up.validate_coverage_ledger(bad3)
+        self.assertIn("unique_by_backend", str(ctx3.exception))
+
+        # 4. Wrong shared_by_count key range (missing "4")
+        bad4 = make_valid_v2_coverage_ledger()
+        del bad4["latest"]["scopes"]["core_18"]["lines"]["overlap"]["shared_by_count"]["4"]
+        with self.assertRaises(ValueError) as ctx4:
+            up.validate_coverage_ledger(bad4)
+        self.assertIn("shared_by_count", str(ctx4.exception))
+
+        # 5. weighted_inclusion_exclusion_verified = False
+        bad5 = make_valid_v2_coverage_ledger()
+        bad5["latest"]["verification"]["weighted_inclusion_exclusion_verified"] = False
+        with self.assertRaises(ValueError) as ctx5:
+            up.validate_coverage_ledger(bad5)
+        self.assertIn("weighted_inclusion_exclusion_verified", str(ctx5.exception))
+
+        # 6. Crate-to-scope reconciliation mismatch on mcp unique hits
+        bad6 = make_valid_v2_coverage_ledger()
+        bad6["latest"]["scopes"]["core_18"]["lines"]["overlap"]["unique_by_backend"]["mcp"] += 1
+        with self.assertRaises(ValueError):
+            up.validate_coverage_ledger(bad6)
+
+    def test_committed_v1_docs_bdd_coverage_json_passes_validation(self) -> None:
+        committed_path = REPO_ROOT / "docs" / "bdd-coverage.json"
+        loaded = up.load_coverage_ledger(committed_path)
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(loaded["schema_version"], 1)
+        self.assertEqual(up.check_coverage_ledger_invariants(loaded), [])
 
 
 class TestCoverageLedgerCliAndEmbedding(unittest.TestCase):
@@ -492,6 +827,12 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             "llvm-profdata merge -sparse",
             "renderBddCodeCoverage",
             "drawBddCodeCovChart",
+            "COV_DRIVER_META",
+            "normalizeCovOverlap",
+            "unique_by_backend",
+            "shared_by_count",
+            "weighted_inclusion_exclusion_verified",
+            "'mcp'",
         )
         for token in required_tokens:
             with self.subTest(token=token):
@@ -512,7 +853,7 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
         if parsed["bdd_code_coverage"] is not None:
             up.validate_coverage_ledger(parsed["bdd_code_coverage"])
 
-    def test_fmt_ms_id_phase_43_and_js_fmt_ms_lockstep_parity(self) -> None:
+    def test_fmt_ms_id_phase_44_and_js_fmt_ms_lockstep_parity(self) -> None:
         expected = {
             146: "p38-m1",
             150: "p38-m5",
@@ -528,13 +869,20 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             173: "p43-m2",
             174: "p43-m3",
             175: "p43-m4",
+            176: "p44-m1",
+            177: "p44-m2",
+            178: "p44-m3",
+            179: "p44-m4",
+            180: "p44-m5",
+            181: "p44-m6",
+            182: "p44-m7",
             145: "M145",
-            176: "M176",
+            183: "M183",
         }
         for ms_num, label in expected.items():
             self.assertEqual(up.fmt_ms_id(ms_num), label)
 
-        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..176
+        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..183
         m = re.search(r"const fmtMs = m => \{([\s\S]*?)\n\s*\};", self.html_text)
         self.assertIsNotNone(m, "Expected inline `const fmtMs = m => { ... };` in docs/progression.html")
         assert m is not None
@@ -546,6 +894,7 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             "m >= 161 && m <= 165",
             "m >= 166 && m <= 171",
             "m >= 172 && m <= 175",
+            "m >= 176 && m <= 182",
         ):
             self.assertIn(phrase, js_body)
 

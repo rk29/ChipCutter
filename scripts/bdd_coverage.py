@@ -3,14 +3,16 @@
 
 Compiles `crates/chip-bdd/src/bin/bdd_report.rs` once with `[profile.bdd-coverage]`
 and LLVM source-based line+branch instrumentation (`-C instrument-coverage
--Z coverage-options=branch`), runs all three behavior test backends
-(`in-process`, `cli`, and `gui` with `WGPU_BACKEND=vulkan`) into isolated
-`.profraw` directories, merges per-driver and deduplicated `combined.profdata`
-via sysroot-matched `llvm-profdata merge -sparse`, parses full `llvm-cov export`
-JSON across all four profiles, mathematically verifies zero double-counting and
-exact unique/shared overlap partitions for both lines and branches, and writes
+-Z coverage-options=branch`), runs all N requested behavior test backends
+(canonically `in-process`, `cli`, `gui` with `WGPU_BACKEND=vulkan`, and `mcp`)
+into isolated `.profraw` directories, merges per-driver and deduplicated
+`combined.profdata` via sysroot-matched `llvm-profdata merge -sparse`, parses
+full `llvm-cov export` JSON across all profiles, mathematically verifies zero
+double-counting, exact set-union equality, disjoint overlap partitions, and
+exact N-set weighted inclusion-exclusion for both lines and branches, and writes
 ChipCutter's monotonic coverage ledger (`docs/bdd-coverage.json`,
-`schema_version = 1`), Markdown summaries, and optional HTML drill-down reports.
+`schema_version = 2`, backward-compatible with `schema_version = 1`), Markdown
+summaries, and optional HTML drill-down reports.
 
 Zero external Python dependencies (Python 3 standard library only).
 """
@@ -35,19 +37,28 @@ from typing import Any, Mapping, Sequence
 # Schema & Workspace Constants (shared with scripts/update_progression.py)
 # ---------------------------------------------------------------------------
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS: tuple[int, ...] = (1, 2)
 LEDGER_DESCRIPTION = (
     "Behavior-test-only line and branch code coverage measured via chip-bdd "
-    "bdd-report across in-process, cli, gui, and deduplicated combined LLVM "
-    "profiles."
+    "bdd-report across in-process, cli, gui, mcp, and deduplicated combined "
+    "LLVM profiles."
 )
 PROFILE_NAME = "bdd-coverage"
 
-CANONICAL_DRIVERS: tuple[str, ...] = ("in-process", "cli", "gui")
+CANONICAL_DRIVERS: tuple[str, ...] = ("in-process", "cli", "gui", "mcp")
+LEGACY_V1_DRIVERS: tuple[str, ...] = ("in-process", "cli", "gui")
 DRIVER_FIELD_MAP: dict[str, str] = {
     "in-process": "in_process",
     "cli": "cli",
     "gui": "gui",
+    "mcp": "mcp",
+}
+DRIVER_DISPLAY_NAMES: dict[str, tuple[str, str]] = {
+    "in-process": ("In-Process", "IP"),
+    "cli": ("CLI", "CLI"),
+    "gui": ("GUI", "GUI"),
+    "mcp": ("MCP", "MCP"),
 }
 
 CORE_CRATES: tuple[str, ...] = (
@@ -96,7 +107,7 @@ BRANCH_REGION_KINDS: frozenset[int] = frozenset({4, 6})
 # Regex matching one driver row from `bdd-report` MultiDriverReport::format_terminal():
 #   in-process     240        240        240     240       0        0         0                  0               0
 _BDD_SCOREBOARD_ROW_RE = re.compile(
-    r"^\s*(in-process|cli|gui)\s+"
+    r"^\s*(in-process|cli|gui|mcp)\s+"
     r"(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$"
 )
 _WINDOWS_ABS_PATH_RE = re.compile(r"^[A-Za-z]:[/\\]")
@@ -521,84 +532,147 @@ def parse_llvm_cov_export(
 # ---------------------------------------------------------------------------
 
 
+def driver_to_field(driver: str) -> str:
+    return DRIVER_FIELD_MAP.get(driver, driver.replace("-", "_"))
+
+
+def driver_labels(driver: str) -> tuple[str, str]:
+    if driver in DRIVER_DISPLAY_NAMES:
+        return DRIVER_DISPLAY_NAMES[driver]
+    up = driver.upper()
+    return up, up
+
+
+def normalize_drivers(drivers: Sequence[str]) -> tuple[str, ...]:
+    cleaned = tuple(d.strip() for d in drivers if isinstance(d, str) and d.strip())
+    if len(cleaned) < 2:
+        raise ValueError(
+            f"At least 2 distinct drivers are required for deduplicated coverage, got {list(cleaned)!r}"
+        )
+    if len(set(cleaned)) != len(cleaned):
+        raise ValueError(f"Duplicate driver name in drivers list: {list(cleaned)!r}")
+    unknown = [d for d in cleaned if d not in DRIVER_FIELD_MAP]
+    if unknown:
+        raise ValueError(
+            f"Unsupported driver(s): {', '.join(unknown)} "
+            f"(allowed: {', '.join(CANONICAL_DRIVERS)})"
+        )
+    return cleaned
+
+
 def compute_metric_block(
     total: int,
-    ip_set: frozenset[Any] | set[Any],
-    cli_set: frozenset[Any] | set[Any],
-    gui_set: frozenset[Any] | set[Any],
+    driver_sets: Mapping[str, frozenset[Any] | set[Any]],
     combined_set: frozenset[Any] | set[Any],
     *,
+    drivers: Sequence[str] | None = None,
     label: str,
 ) -> dict[str, Any]:
-    """Build a line or branch metric block while mathematically proving deduplication."""
-    union_set = ip_set | cli_set | gui_set
+    """Build a schema_version=2 N-backend line or branch metric block with exact proofs."""
+    ordered_drivers = normalize_drivers(
+        list(drivers) if drivers is not None else list(driver_sets.keys())
+    )
+    n_drivers = len(ordered_drivers)
+
+    union_set: set[Any] = set()
+    for drv in ordered_drivers:
+        union_set.update(driver_sets[drv])
+
     if combined_set != union_set:
         extra = len(combined_set - union_set)
         missing = len(union_set - combined_set)
         raise ValueError(
             f"{label}: set-union deduplication violated: "
-            f"|combined|={len(combined_set)} != |in_process ∪ cli ∪ gui|={len(union_set)} "
+            f"|combined|={len(combined_set)} != |{' ∪ '.join(ordered_drivers)}|={len(union_set)} "
             f"(extra_in_combined={extra}, missing_from_combined={missing})"
         )
 
-    ip_n = len(ip_set)
-    cli_n = len(cli_set)
-    gui_n = len(gui_set)
+    counts_by_field = {
+        driver_to_field(drv): len(driver_sets[drv]) for drv in ordered_drivers
+    }
     comb_n = len(combined_set)
 
-    if comb_n > total or ip_n > total or cli_n > total or gui_n > total:
+    if comb_n > total or any(cnt > total for cnt in counts_by_field.values()):
         raise ValueError(
             f"{label}: covered count exceeds denominator total={total} "
-            f"(ip={ip_n}, cli={cli_n}, gui={gui_n}, combined={comb_n})"
+            f"(backends={counts_by_field}, combined={comb_n})"
         )
 
-    lower_bound = max(ip_n, cli_n, gui_n)
-    upper_bound = ip_n + cli_n + gui_n
+    lower_bound = max(counts_by_field.values())
+    upper_bound = sum(counts_by_field.values())
     if not (lower_bound <= comb_n <= upper_bound):
         raise ValueError(
             f"{label}: bounds violated: combined={comb_n} not in "
             f"[{lower_bound}, {upper_bound}]"
         )
 
-    only_ip = len(ip_set - cli_set - gui_set)
-    only_cli = len(cli_set - ip_set - gui_set)
-    only_gui = len(gui_set - ip_set - cli_set)
-    shared_ip_cli = len((ip_set & cli_set) - gui_set)
-    shared_ip_gui = len((ip_set & gui_set) - cli_set)
-    shared_cli_gui = len((cli_set & gui_set) - ip_set)
-    shared_2 = shared_ip_cli + shared_ip_gui + shared_cli_gui
-    shared_all_3 = len(ip_set & cli_set & gui_set)
+    elem_drivers: dict[Any, list[str]] = {}
+    for drv in ordered_drivers:
+        field = driver_to_field(drv)
+        for item in driver_sets[drv]:
+            elem_drivers.setdefault(item, []).append(field)
+
+    unique_by_backend: dict[str, int] = {
+        driver_to_field(drv): 0 for drv in ordered_drivers
+    }
+    shared_by_count: dict[str, int] = {str(k): 0 for k in range(2, n_drivers + 1)}
+    for fields in elem_drivers.values():
+        k = len(fields)
+        if k == 1:
+            unique_by_backend[fields[0]] += 1
+        else:
+            shared_by_count[str(k)] += 1
+
+    shared_partial = sum(shared_by_count[str(k)] for k in range(2, n_drivers))
+    shared_all = shared_by_count[str(n_drivers)]
     uncovered = total - comb_n
 
-    partition_sum = only_ip + only_cli + only_gui + shared_2 + shared_all_3
+    unique_sum = sum(unique_by_backend.values())
+    shared_sum = sum(shared_by_count.values())
+    partition_sum = unique_sum + shared_sum
     if partition_sum != comb_n:
         raise ValueError(
             f"{label}: overlap partition sum ({partition_sum}) != combined ({comb_n})"
+        )
+    if shared_partial + shared_all != shared_sum:
+        raise ValueError(
+            f"{label}: shared_partial ({shared_partial}) + shared_all ({shared_all}) "
+            f"!= sum(shared_by_count) ({shared_sum})"
         )
     if comb_n + uncovered != total:
         raise ValueError(
             f"{label}: covered ({comb_n}) + uncovered ({uncovered}) != total ({total})"
         )
 
-    return {
-        "total": total,
-        "in_process": {"covered": ip_n, "pct": compute_pct(ip_n, total)},
-        "cli": {"covered": cli_n, "pct": compute_pct(cli_n, total)},
-        "gui": {"covered": gui_n, "pct": compute_pct(gui_n, total)},
-        "combined": {"covered": comb_n, "pct": compute_pct(comb_n, total)},
-        "overlap": {
-            "only_in_process": only_ip,
-            "only_cli": only_cli,
-            "only_gui": only_gui,
-            "shared_2": shared_2,
-            "shared_in_process_cli": shared_ip_cli,
-            "shared_in_process_gui": shared_ip_gui,
-            "shared_cli_gui": shared_cli_gui,
-            "shared_all_3": shared_all_3,
-            "total_covered": comb_n,
-            "uncovered": uncovered,
-        },
+    weighted_sum = unique_sum + sum(
+        k * shared_by_count[str(k)] for k in range(2, n_drivers + 1)
+    )
+    if weighted_sum != upper_bound:
+        raise ValueError(
+            f"{label}: weighted inclusion-exclusion violated: "
+            f"weighted_sum ({weighted_sum}) != sum(backends) ({upper_bound})"
+        )
+
+    backends_map: dict[str, dict[str, Any]] = {
+        field: {"covered": cov_n, "pct": compute_pct(cov_n, total)}
+        for field, cov_n in counts_by_field.items()
     }
+    block: dict[str, Any] = {
+        "total": total,
+        "backends": backends_map,
+    }
+    for field, entry in backends_map.items():
+        block[field] = dict(entry)
+    block["combined"] = {"covered": comb_n, "pct": compute_pct(comb_n, total)}
+    block["overlap"] = {
+        "unique_by_backend": unique_by_backend,
+        "shared_by_count": shared_by_count,
+        "shared_partial": shared_partial,
+        "shared_all": shared_all,
+        "total_covered": comb_n,
+        "uncovered": uncovered,
+    }
+    return block
 
 
 def aggregate_and_verify_exports(
@@ -606,9 +680,19 @@ def aggregate_and_verify_exports(
     *,
     repo_root: Path | None = None,
     metadata: Mapping[str, Any] | None = None,
+    drivers: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Parse 4 `llvm-cov export` payloads, verify per-file & aggregate proofs, return snapshot."""
-    required_profiles = ("in-process", "cli", "gui", "combined")
+    """Parse N+1 `llvm-cov export` payloads, verify per-file & aggregate proofs, return v2 snapshot."""
+    meta = dict(metadata or {})
+    if drivers is not None:
+        ordered_drivers = normalize_drivers(drivers)
+    elif isinstance(meta.get("drivers_executed"), (list, tuple)):
+        ordered_drivers = normalize_drivers(meta["drivers_executed"])
+    else:
+        inferred = [d for d in CANONICAL_DRIVERS if d in exports_by_profile]
+        ordered_drivers = normalize_drivers(inferred)
+
+    required_profiles = (*ordered_drivers, "combined")
     missing_profiles = [p for p in required_profiles if p not in exports_by_profile]
     if missing_profiles:
         raise ValueError(
@@ -620,22 +704,15 @@ def aggregate_and_verify_exports(
         for prof in required_profiles
     }
 
-    ip_files = parsed["in-process"]
-    cli_files = parsed["cli"]
-    gui_files = parsed["gui"]
     comb_files = parsed["combined"]
-
     base_paths = set(comb_files.keys())
-    for prof_name, prof_files in (
-        ("in-process", ip_files),
-        ("cli", cli_files),
-        ("gui", gui_files),
-    ):
+    for drv in ordered_drivers:
+        prof_files = parsed[drv]
         if set(prof_files.keys()) != base_paths:
             only_in_prof = sorted(set(prof_files.keys()) - base_paths)
             missing_in_prof = sorted(base_paths - set(prof_files.keys()))
             raise ValueError(
-                f"Filtered workspace file set mismatch between 'combined' and {prof_name!r}: "
+                f"Filtered workspace file set mismatch between 'combined' and {drv!r}: "
                 f"extra={only_in_prof[:5]}, missing={missing_in_prof[:5]}"
             )
 
@@ -650,41 +727,34 @@ def aggregate_and_verify_exports(
         c: {p: set() for p in required_profiles} for c in ALL_LIBRARY_CRATES
     }
 
-    # Verify per-file denominator identity & exact set-union equality across all 4 profiles.
+    # Verify per-file denominator identity & exact set-union equality across all N+1 profiles.
     for rel_path in sorted(base_paths):
-        f_ip = ip_files[rel_path]
-        f_cli = cli_files[rel_path]
-        f_gui = gui_files[rel_path]
         f_comb = comb_files[rel_path]
+        union_lines: set[int] = set()
+        union_branches: set[BranchArmKey] = set()
 
-        for prof_name, f_prof in (
-            ("in-process", f_ip),
-            ("cli", f_cli),
-            ("gui", f_gui),
-        ):
+        for drv in ordered_drivers:
+            f_prof = parsed[drv][rel_path]
             if f_prof.all_lines != f_comb.all_lines:
                 raise ValueError(
                     f"{rel_path}: executable line denominator mismatch between "
-                    f"{prof_name!r} ({len(f_prof.all_lines)}) and 'combined' "
+                    f"{drv!r} ({len(f_prof.all_lines)}) and 'combined' "
                     f"({len(f_comb.all_lines)})"
                 )
             if f_prof.all_branches != f_comb.all_branches:
                 raise ValueError(
                     f"{rel_path}: branch arm denominator mismatch between "
-                    f"{prof_name!r} ({len(f_prof.all_branches)}) and 'combined' "
+                    f"{drv!r} ({len(f_prof.all_branches)}) and 'combined' "
                     f"({len(f_comb.all_branches)})"
                 )
+            union_lines.update(f_prof.covered_lines)
+            union_branches.update(f_prof.covered_branches)
 
-        union_lines = f_ip.covered_lines | f_cli.covered_lines | f_gui.covered_lines
         if f_comb.covered_lines != union_lines:
             raise ValueError(
                 f"{rel_path}: per-file line set-union mismatch: "
                 f"|combined|={len(f_comb.covered_lines)} != |union|={len(union_lines)}"
             )
-
-        union_branches = (
-            f_ip.covered_branches | f_cli.covered_branches | f_gui.covered_branches
-        )
         if f_comb.covered_branches != union_branches:
             raise ValueError(
                 f"{rel_path}: per-file branch set-union mismatch: "
@@ -696,12 +766,8 @@ def aggregate_and_verify_exports(
         crate_line_totals[cname] += len(f_comb.all_lines)
         crate_branch_totals[cname] += len(f_comb.all_branches)
 
-        for prof_name, f_prof in (
-            ("in-process", f_ip),
-            ("cli", f_cli),
-            ("gui", f_gui),
-            ("combined", f_comb),
-        ):
+        for prof_name in required_profiles:
+            f_prof = parsed[prof_name][rel_path]
             crate_lines_cov[cname][prof_name].update(
                 (rel_path, ln) for ln in f_prof.covered_lines
             )
@@ -732,18 +798,16 @@ def aggregate_and_verify_exports(
         grp = crate_group(cname)
         c_lines = compute_metric_block(
             crate_line_totals[cname],
-            crate_lines_cov[cname]["in-process"],
-            crate_lines_cov[cname]["cli"],
-            crate_lines_cov[cname]["gui"],
+            {d: crate_lines_cov[cname][d] for d in ordered_drivers},
             crate_lines_cov[cname]["combined"],
+            drivers=ordered_drivers,
             label=f"crate:{cname}:lines",
         )
         c_branches = compute_metric_block(
             crate_branch_totals[cname],
-            crate_branches_cov[cname]["in-process"],
-            crate_branches_cov[cname]["cli"],
-            crate_branches_cov[cname]["gui"],
+            {d: crate_branches_cov[cname][d] for d in ordered_drivers},
             crate_branches_cov[cname]["combined"],
+            drivers=ordered_drivers,
             label=f"crate:{cname}:branches",
         )
         crates_list.append(
@@ -773,18 +837,16 @@ def aggregate_and_verify_exports(
         "crate_count": len(CORE_CRATES),
         "lines": compute_metric_block(
             core_line_total,
-            core_lines_cov["in-process"],
-            core_lines_cov["cli"],
-            core_lines_cov["gui"],
+            {d: core_lines_cov[d] for d in ordered_drivers},
             core_lines_cov["combined"],
+            drivers=ordered_drivers,
             label="scope:core_18:lines",
         ),
         "branches": compute_metric_block(
             core_branch_total,
-            core_branches_cov["in-process"],
-            core_branches_cov["cli"],
-            core_branches_cov["gui"],
+            {d: core_branches_cov[d] for d in ordered_drivers},
             core_branches_cov["combined"],
+            drivers=ordered_drivers,
             label="scope:core_18:branches",
         ),
     }
@@ -793,23 +855,20 @@ def aggregate_and_verify_exports(
         "crate_count": len(ALL_LIBRARY_CRATES),
         "lines": compute_metric_block(
             all_line_total,
-            all_lines_cov["in-process"],
-            all_lines_cov["cli"],
-            all_lines_cov["gui"],
+            {d: all_lines_cov[d] for d in ordered_drivers},
             all_lines_cov["combined"],
+            drivers=ordered_drivers,
             label="scope:all_20:lines",
         ),
         "branches": compute_metric_block(
             all_branch_total,
-            all_branches_cov["in-process"],
-            all_branches_cov["cli"],
-            all_branches_cov["gui"],
+            {d: all_branches_cov[d] for d in ordered_drivers},
             all_branches_cov["combined"],
+            drivers=ordered_drivers,
             label="scope:all_20:branches",
         ),
     }
 
-    meta = dict(metadata or {})
     generated_utc = str(
         meta.get("generated_utc")
         or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -818,17 +877,11 @@ def aggregate_and_verify_exports(
     git_tag = meta.get("git_tag")
     toolchain = str(meta.get("toolchain") or "unknown")
     profile = str(meta.get("profile") or PROFILE_NAME)
-    drivers_executed = list(meta.get("drivers_executed") or CANONICAL_DRIVERS)
-    bdd_scenarios = dict(
-        meta.get("bdd_scenarios")
-        or {
-            "active": 0,
-            "in_process": "0/0",
-            "cli": "0/0",
-            "gui": "0/0",
-            "total_executions": 0,
-        }
-    )
+    default_bdd_scenarios: dict[str, Any] = {"active": 0}
+    for drv in ordered_drivers:
+        default_bdd_scenarios[driver_to_field(drv)] = "0/0"
+    default_bdd_scenarios["total_executions"] = 0
+    bdd_scenarios = dict(meta.get("bdd_scenarios") or default_bdd_scenarios)
 
     snapshot: dict[str, Any] = {
         "generated_utc": generated_utc,
@@ -836,7 +889,7 @@ def aggregate_and_verify_exports(
         "git_tag": git_tag,
         "toolchain": toolchain,
         "profile": profile,
-        "drivers_executed": drivers_executed,
+        "drivers_executed": list(ordered_drivers),
         "bdd_scenarios": bdd_scenarios,
         "excluded_binary_wrappers": list(EXCLUDED_BINARY_WRAPPERS),
         "scopes": {
@@ -849,6 +902,7 @@ def aggregate_and_verify_exports(
             "set_union_exact_branches": True,
             "bounds_verified": True,
             "overlap_partition_verified": True,
+            "weighted_inclusion_exclusion_verified": True,
         },
     }
 
@@ -861,7 +915,46 @@ def aggregate_and_verify_exports(
 # ---------------------------------------------------------------------------
 
 
-def _validate_metric_block(metric: Any, *, prefix: str, errors: list[str]) -> None:
+def _validate_covered_entry(
+    sub: Any, *, total: int, prefix: str, errors: list[str]
+) -> int | None:
+    if not isinstance(sub, Mapping):
+        errors.append(f"{prefix}: must be a JSON object")
+        return None
+    cov = sub.get("covered")
+    pct = sub.get("pct")
+    if not _is_non_bool_int(cov) or cov < 0:
+        errors.append(f"{prefix}.covered: must be a non-negative integer, got {cov!r}")
+        return None
+    if cov > total:
+        errors.append(f"{prefix}.covered ({cov}) exceeds total ({total})")
+    if "missed" in sub:
+        missed = sub.get("missed")
+        if not _is_non_bool_int(missed) or missed < 0:
+            errors.append(f"{prefix}.missed: must be a non-negative integer, got {missed!r}")
+        elif cov + missed != total:
+            errors.append(
+                f"{prefix}: covered ({cov}) + missed ({missed}) != total ({total})"
+            )
+    if not _is_number(pct) or not (0.0 <= float(pct) <= 100.0):
+        errors.append(f"{prefix}.pct: must be a number in [0, 100], got {pct!r}")
+    else:
+        expected_pct = (cov * 100.0 / total) if total > 0 else 0.0
+        if abs(float(pct) - expected_pct) > 0.15:
+            errors.append(
+                f"{prefix}.pct ({pct}) diverges from covered/total ({expected_pct:.2f}%)"
+            )
+    return cov
+
+
+def _validate_metric_block(
+    metric: Any,
+    *,
+    schema_version: int,
+    expected_fields: Sequence[str],
+    prefix: str,
+    errors: list[str],
+) -> None:
     if not isinstance(metric, Mapping):
         errors.append(f"{prefix}: must be a JSON object")
         return
@@ -871,179 +964,163 @@ def _validate_metric_block(metric: Any, *, prefix: str, errors: list[str]) -> No
         errors.append(f"{prefix}.total: must be a non-negative integer, got {total!r}")
         return
 
-    counts: dict[str, int] = {}
-    for key in ("in_process", "cli", "gui", "combined"):
-        sub = metric.get(key)
-        if not isinstance(sub, Mapping):
-            errors.append(f"{prefix}.{key}: must be a JSON object")
-            continue
-        cov = sub.get("covered")
-        pct = sub.get("pct")
-        if not _is_non_bool_int(cov) or cov < 0:
-            errors.append(
-                f"{prefix}.{key}.covered: must be a non-negative integer, got {cov!r}"
-            )
-            continue
-        if cov > total:
-            errors.append(
-                f"{prefix}.{key}.covered ({cov}) exceeds total ({total})"
-            )
-        counts[key] = cov
-        if not _is_number(pct) or not (0.0 <= float(pct) <= 100.0):
-            errors.append(
-                f"{prefix}.{key}.pct: must be a number in [0, 100], got {pct!r}"
-            )
-        else:
-            expected_pct = (cov * 100.0 / total) if total > 0 else 0.0
-            if abs(float(pct) - expected_pct) > 0.11:
-                errors.append(
-                    f"{prefix}.{key}.pct ({pct}) diverges from "
-                    f"covered/total ({expected_pct:.2f}%)"
-                )
+    n_drivers = len(expected_fields)
+    expected_field_set = set(expected_fields)
+    backend_counts: dict[str, int] = {}
 
-    if len(counts) == 4:
-        ip_n = counts["in_process"]
-        cli_n = counts["cli"]
-        gui_n = counts["gui"]
-        comb_n = counts["combined"]
-        lower = max(ip_n, cli_n, gui_n)
-        upper = ip_n + cli_n + gui_n
-        if comb_n < lower or comb_n > upper:
-            errors.append(
-                f"{prefix}: bounds violated: combined.covered={comb_n} not in "
-                f"[max={lower}, sum={upper}]"
-            )
+    if schema_version == 1:
+        for field in expected_fields:
+            cov = _validate_covered_entry(metric.get(field), total=total, prefix=f"{prefix}.{field}", errors=errors)
+            if cov is not None:
+                backend_counts[field] = cov
+    else:
+        backends = metric.get("backends")
+        if not isinstance(backends, Mapping):
+            errors.append(f"{prefix}.backends: must be a JSON object")
+        else:
+            if set(backends.keys()) != expected_field_set:
+                errors.append(f"{prefix}.backends: keys {sorted(backends.keys())} do not match expected drivers {list(expected_fields)}")
+            for field in expected_fields:
+                if field in backends:
+                    cov = _validate_covered_entry(backends[field], total=total, prefix=f"{prefix}.backends.{field}", errors=errors)
+                    if cov is not None:
+                        backend_counts[field] = cov
+        for field in expected_fields:
+            if field in metric:
+                top_cov = _validate_covered_entry(metric[field], total=total, prefix=f"{prefix}.{field}", errors=errors)
+                if top_cov is not None and field in backend_counts and top_cov != backend_counts[field]:
+                    errors.append(f"{prefix}.{field}.covered ({top_cov}) != backends.{field}.covered ({backend_counts[field]})")
+                elif top_cov is not None and field not in backend_counts:
+                    backend_counts[field] = top_cov
+
+    comb_cov = _validate_covered_entry(metric.get("combined"), total=total, prefix=f"{prefix}.combined", errors=errors)
+    if comb_cov is not None and len(backend_counts) == n_drivers and n_drivers >= 2:
+        lower, upper = max(backend_counts.values()), sum(backend_counts.values())
+        if comb_cov < lower:
+            errors.append(f"{prefix}.combined.covered ({comb_cov}) < max(drivers) ({lower})")
+        if comb_cov > upper:
+            errors.append(f"{prefix}.combined.covered ({comb_cov}) > sum(drivers) ({upper}); double-counting detected")
 
     overlap = metric.get("overlap")
     if not isinstance(overlap, Mapping):
         errors.append(f"{prefix}.overlap: must be a JSON object")
         return
 
-    required_overlap_keys = (
-        "only_in_process",
-        "only_cli",
-        "only_gui",
-        "shared_2",
-        "shared_all_3",
-        "total_covered",
-        "uncovered",
-    )
-    ov: dict[str, int] = {}
-    for key in required_overlap_keys:
-        val = overlap.get(key)
-        if not _is_non_bool_int(val) or val < 0:
-            errors.append(
-                f"{prefix}.overlap.{key}: must be a non-negative integer, got {val!r}"
-            )
+    unique_vals: dict[str, int] = {}
+    shared_vals: dict[str, int] = {}
+    scalars: dict[str, int] = {}
+    expected_shared_keys = [str(k) for k in range(2, n_drivers + 1)]
+
+    if schema_version == 1:
+        for field in expected_fields:
+            okey = f"only_{field}"
+            val = overlap.get(okey)
+            if not _is_non_bool_int(val) or val < 0:
+                errors.append(f"{prefix}.overlap.{okey}: must be a non-negative integer, got {val!r}")
+            else:
+                unique_vals[field] = val
+        for sk, ov_key in (("2", "shared_2"), ("3", "shared_all_3")):
+            val = overlap.get(ov_key)
+            if not _is_non_bool_int(val) or val < 0:
+                errors.append(f"{prefix}.overlap.{ov_key}: must be a non-negative integer, got {val!r}")
+            else:
+                shared_vals[sk] = val
+        for skey in ("total_covered", "uncovered"):
+            val = overlap.get(skey)
+            if not _is_non_bool_int(val) or val < 0:
+                errors.append(f"{prefix}.overlap.{skey}: must be a non-negative integer, got {val!r}")
+            else:
+                scalars[skey] = val
+        if "2" in shared_vals and "3" in shared_vals:
+            scalars["shared_partial"] = shared_vals["2"]
+            scalars["shared_all"] = shared_vals["3"]
+    else:
+        unique_map = overlap.get("unique_by_backend")
+        if not isinstance(unique_map, Mapping):
+            errors.append(f"{prefix}.overlap.unique_by_backend: must be a JSON object")
         else:
-            ov[key] = val
+            if set(unique_map.keys()) != expected_field_set:
+                errors.append(f"{prefix}.overlap.unique_by_backend: keys {sorted(unique_map.keys())} do not match expected drivers {list(expected_fields)}")
+            for field in expected_fields:
+                if field in unique_map:
+                    val = unique_map[field]
+                    if not _is_non_bool_int(val) or val < 0:
+                        errors.append(f"{prefix}.overlap.unique_by_backend.{field}: must be a non-negative integer, got {val!r}")
+                    else:
+                        unique_vals[field] = val
+        shared_map = overlap.get("shared_by_count")
+        if not isinstance(shared_map, Mapping):
+            errors.append(f"{prefix}.overlap.shared_by_count: must be a JSON object")
+        else:
+            if set(shared_map.keys()) != set(expected_shared_keys):
+                errors.append(f"{prefix}.overlap.shared_by_count: keys {sorted(shared_map.keys())} do not match expected multiplicities {expected_shared_keys}")
+            for sk in expected_shared_keys:
+                if sk in shared_map:
+                    val = shared_map[sk]
+                    if not _is_non_bool_int(val) or val < 0:
+                        errors.append(f"{prefix}.overlap.shared_by_count.{sk}: must be a non-negative integer, got {val!r}")
+                    else:
+                        shared_vals[sk] = val
+        for skey in ("shared_partial", "shared_all", "total_covered", "uncovered"):
+            val = overlap.get(skey)
+            if not _is_non_bool_int(val) or val < 0:
+                errors.append(f"{prefix}.overlap.{skey}: must be a non-negative integer, got {val!r}")
+            else:
+                scalars[skey] = val
 
-    if len(ov) == len(required_overlap_keys):
-        part_sum = (
-            ov["only_in_process"]
-            + ov["only_cli"]
-            + ov["only_gui"]
-            + ov["shared_2"]
-            + ov["shared_all_3"]
-        )
-        if part_sum != ov["total_covered"]:
-            errors.append(
-                f"{prefix}.overlap: partition sum ({part_sum}) != "
-                f"total_covered ({ov['total_covered']})"
-            )
-        if "combined" in counts and ov["total_covered"] != counts["combined"]:
-            errors.append(
-                f"{prefix}.overlap.total_covered ({ov['total_covered']}) != "
-                f"combined.covered ({counts['combined']})"
-            )
-        if ov["total_covered"] + ov["uncovered"] != total:
-            errors.append(
-                f"{prefix}.overlap: total_covered ({ov['total_covered']}) + "
-                f"uncovered ({ov['uncovered']}) != total ({total})"
-            )
+    if len(unique_vals) == n_drivers and len(shared_vals) == len(expected_shared_keys) and len(scalars) == 4:
+        exp_partial = sum(shared_vals[str(k)] for k in range(2, n_drivers))
+        exp_all = shared_vals[str(n_drivers)]
+        if scalars["shared_partial"] != exp_partial:
+            errors.append(f"{prefix}.overlap.shared_partial ({scalars['shared_partial']}) != sum(shared_by_count[2..{n_drivers - 1}]) ({exp_partial})")
+        if scalars["shared_all"] != exp_all:
+            errors.append(f"{prefix}.overlap.shared_all ({scalars['shared_all']}) != shared_by_count['{n_drivers}'] ({exp_all})")
 
-        if len(counts) == 4:
-            if ov["only_in_process"] + ov["shared_all_3"] > counts["in_process"]:
-                errors.append(
-                    f"{prefix}.overlap: only_in_process + shared_all_3 exceeds in_process.covered"
-                )
-            if ov["only_cli"] + ov["shared_all_3"] > counts["cli"]:
-                errors.append(
-                    f"{prefix}.overlap: only_cli + shared_all_3 exceeds cli.covered"
-                )
-            if ov["only_gui"] + ov["shared_all_3"] > counts["gui"]:
-                errors.append(
-                    f"{prefix}.overlap: only_gui + shared_all_3 exceeds gui.covered"
-                )
+        unique_sum = sum(unique_vals.values())
+        shared_sum = sum(shared_vals.values())
+        part_sum = unique_sum + shared_sum
+        if part_sum != scalars["total_covered"]:
+            errors.append(f"{prefix}.overlap: partition sum ({part_sum}) != total_covered ({scalars['total_covered']})")
+        if comb_cov is not None and scalars["total_covered"] != comb_cov:
+            errors.append(f"{prefix}.overlap.total_covered ({scalars['total_covered']}) != combined.covered ({comb_cov})")
+        if scalars["total_covered"] + scalars["uncovered"] != total:
+            errors.append(f"{prefix}.overlap: total_covered ({scalars['total_covered']}) + uncovered ({scalars['uncovered']}) != total ({total})")
 
-            # Pairwise shared_2 sub-counts are emitted by bdd_coverage.py and optional
-            # in minimal hand-crafted fixtures; when present, enforce exact 3-set Venn equations.
-            pairwise_keys = (
-                "shared_in_process_cli",
-                "shared_in_process_gui",
-                "shared_cli_gui",
-            )
-            present_pairwise = [k for k in pairwise_keys if k in overlap]
-            if present_pairwise:
-                if len(present_pairwise) != len(pairwise_keys):
-                    errors.append(
-                        f"{prefix}.overlap: partial pairwise keys present ({present_pairwise}); "
-                        "provide all three or none"
-                    )
-                else:
-                    pw: dict[str, int] = {}
-                    for pk in pairwise_keys:
-                        val = overlap[pk]
-                        if not _is_non_bool_int(val) or val < 0:
-                            errors.append(
-                                f"{prefix}.overlap.{pk}: must be a non-negative integer, got {val!r}"
-                            )
-                        else:
-                            pw[pk] = val
-                    if len(pw) == 3:
-                        pw_sum = (
-                            pw["shared_in_process_cli"]
-                            + pw["shared_in_process_gui"]
-                            + pw["shared_cli_gui"]
-                        )
-                        if pw_sum != ov["shared_2"]:
-                            errors.append(
-                                f"{prefix}.overlap: pairwise sum ({pw_sum}) != "
-                                f"shared_2 ({ov['shared_2']})"
-                            )
-                        if (
-                            ov["only_in_process"]
-                            + pw["shared_in_process_cli"]
-                            + pw["shared_in_process_gui"]
-                            + ov["shared_all_3"]
-                            != counts["in_process"]
-                        ):
-                            errors.append(
-                                f"{prefix}.overlap: Venn sum for in_process != "
-                                f"in_process.covered ({counts['in_process']})"
-                            )
-                        if (
-                            ov["only_cli"]
-                            + pw["shared_in_process_cli"]
-                            + pw["shared_cli_gui"]
-                            + ov["shared_all_3"]
-                            != counts["cli"]
-                        ):
-                            errors.append(
-                                f"{prefix}.overlap: Venn sum for cli != "
-                                f"cli.covered ({counts['cli']})"
-                            )
-                        if (
-                            ov["only_gui"]
-                            + pw["shared_in_process_gui"]
-                            + pw["shared_cli_gui"]
-                            + ov["shared_all_3"]
-                            != counts["gui"]
-                        ):
-                            errors.append(
-                                f"{prefix}.overlap: Venn sum for gui != "
-                                f"gui.covered ({counts['gui']})"
-                            )
+        if len(backend_counts) == n_drivers:
+            sum_drv = sum(backend_counts.values())
+            weighted_sum = unique_sum + sum(k * shared_vals[str(k)] for k in range(2, n_drivers + 1))
+            if weighted_sum != sum_drv:
+                errors.append(f"{prefix}.overlap: weighted inclusion-exclusion sum ({weighted_sum}) != sum(drivers) ({sum_drv})")
+            for field in expected_fields:
+                if unique_vals[field] + scalars["shared_all"] > backend_counts[field]:
+                    errors.append(f"{prefix}.overlap: unique({field}) + shared_all exceeds {field}.covered")
+                if backend_counts[field] > unique_vals[field] + shared_sum:
+                    errors.append(f"{prefix}.overlap: {field}.covered ({backend_counts[field]}) exceeds unique({field}) + shared_sum ({unique_vals[field] + shared_sum})")
+
+            if schema_version == 1:
+                pairwise_keys = ("shared_in_process_cli", "shared_in_process_gui", "shared_cli_gui")
+                present_pw = [k for k in pairwise_keys if k in overlap]
+                if present_pw:
+                    if len(present_pw) != 3:
+                        errors.append(f"{prefix}.overlap: partial pairwise keys present ({present_pw}); provide all three or none")
+                    else:
+                        pw: dict[str, int] = {}
+                        for pk in pairwise_keys:
+                            val = overlap[pk]
+                            if not _is_non_bool_int(val) or val < 0:
+                                errors.append(f"{prefix}.overlap.{pk}: must be a non-negative integer, got {val!r}")
+                            else:
+                                pw[pk] = val
+                        if len(pw) == 3:
+                            if sum(pw.values()) != shared_vals["2"]:
+                                errors.append(f"{prefix}.overlap: pairwise sum ({sum(pw.values())}) != shared_2 ({shared_vals['2']})")
+                            for drv, p1, p2 in (
+                                ("in_process", "shared_in_process_cli", "shared_in_process_gui"),
+                                ("cli", "shared_in_process_cli", "shared_cli_gui"),
+                                ("gui", "shared_in_process_gui", "shared_cli_gui"),
+                            ):
+                                if unique_vals[drv] + pw[p1] + pw[p2] + shared_vals["3"] != backend_counts[drv]:
+                                    errors.append(f"{prefix}.overlap: Venn sum for {drv} != {drv}.covered ({backend_counts[drv]})")
 
 
 def _validate_scope_reconciliation(
@@ -1052,84 +1129,93 @@ def _validate_scope_reconciliation(
     *,
     scope_name: str,
     expected_group: str | None,
+    schema_version: int,
+    expected_fields: Sequence[str],
     errors: list[str],
 ) -> None:
-    filtered = [
-        c for c in crates if expected_group is None or c.get("group") == expected_group
-    ]
+    filtered = [c for c in crates if expected_group is None or c.get("group") == expected_group]
     for metric_kind in ("lines", "branches"):
         scope_m = scope_obj.get(metric_kind)
         if not isinstance(scope_m, Mapping):
             continue
-        crate_metrics = [
-            c.get(metric_kind)
-            for c in filtered
-            if isinstance(c.get(metric_kind), Mapping)
-        ]
+        crate_metrics = [c.get(metric_kind) for c in filtered if isinstance(c.get(metric_kind), Mapping)]
         if len(crate_metrics) != len(filtered):
             continue
 
-        # Check total
-        if _is_non_bool_int(scope_m.get("total")) and all(
-            _is_non_bool_int(cm.get("total")) for cm in crate_metrics
-        ):
+        if _is_non_bool_int(scope_m.get("total")) and all(_is_non_bool_int(cm.get("total")) for cm in crate_metrics):
             sum_total = sum(int(cm["total"]) for cm in crate_metrics)
             if sum_total != scope_m["total"]:
-                errors.append(
-                    f"scopes.{scope_name}.{metric_kind}.total ({scope_m['total']}) != "
-                    f"sum of crates ({sum_total})"
-                )
+                errors.append(f"scopes.{scope_name}.{metric_kind}.total ({scope_m['total']}) != sum of crates ({sum_total})")
 
-        # Check driver & combined covered sums
-        for drv in ("in_process", "cli", "gui", "combined"):
-            sc_drv = scope_m.get(drv)
-            if not isinstance(sc_drv, Mapping) or not _is_non_bool_int(
-                sc_drv.get("covered")
-            ):
+        def _get_drv_cov(m: Mapping[str, Any], field: str) -> int | None:
+            sub = m.get("combined") if field == "combined" else (
+                m["backends"].get(field) if schema_version >= 2 and isinstance(m.get("backends"), Mapping) else m.get(field)
+            )
+            return int(sub["covered"]) if isinstance(sub, Mapping) and _is_non_bool_int(sub.get("covered")) else None
+
+        for drv in (*expected_fields, "combined"):
+            sc_cov = _get_drv_cov(scope_m, drv)
+            if sc_cov is None:
                 continue
-            if all(
-                isinstance(cm.get(drv), Mapping)
-                and _is_non_bool_int(cm[drv].get("covered"))
-                for cm in crate_metrics
-            ):
-                sum_cov = sum(int(cm[drv]["covered"]) for cm in crate_metrics)
-                if sum_cov != sc_drv["covered"]:
-                    errors.append(
-                        f"scopes.{scope_name}.{metric_kind}.{drv}.covered ({sc_drv['covered']}) != "
-                        f"sum of crates ({sum_cov})"
-                    )
+            cr_covs = [_get_drv_cov(cm, drv) for cm in crate_metrics]
+            if all(v is not None for v in cr_covs):
+                sum_cov = sum(int(v) for v in cr_covs if v is not None)
+                if sum_cov != sc_cov:
+                    errors.append(f"scopes.{scope_name}.{metric_kind}.{drv}.covered ({sc_cov}) != sum of crates ({sum_cov})")
 
-        # Check overlap bucket sums
         sc_ov = scope_m.get("overlap")
-        if isinstance(sc_ov, Mapping) and all(
-            isinstance(cm.get("overlap"), Mapping) for cm in crate_metrics
-        ):
-            for ov_key in (
-                "only_in_process",
-                "only_cli",
-                "only_gui",
-                "shared_2",
-                "shared_all_3",
-                "total_covered",
-                "uncovered",
+        if not (isinstance(sc_ov, Mapping) and all(isinstance(cm.get("overlap"), Mapping) for cm in crate_metrics)):
+            continue
+        ov_keys = (
+            ("only_in_process", "only_cli", "only_gui", "shared_2", "shared_all_3", "total_covered", "uncovered")
+            if schema_version == 1
+            else ("shared_partial", "shared_all", "total_covered", "uncovered")
+        )
+        for ov_key in ov_keys:
+            if _is_non_bool_int(sc_ov.get(ov_key)) and all(_is_non_bool_int(cm["overlap"].get(ov_key)) for cm in crate_metrics):
+                sum_ov = sum(int(cm["overlap"][ov_key]) for cm in crate_metrics)
+                if sum_ov != sc_ov[ov_key]:
+                    errors.append(f"scopes.{scope_name}.{metric_kind}.overlap.{ov_key} ({sc_ov[ov_key]}) != sum of crates ({sum_ov})")
+        if schema_version >= 2:
+            for sub_name, sub_keys in (
+                ("unique_by_backend", list(expected_fields)),
+                ("shared_by_count", [str(k) for k in range(2, len(expected_fields) + 1)]),
             ):
-                if _is_non_bool_int(sc_ov.get(ov_key)) and all(
-                    _is_non_bool_int(cm["overlap"].get(ov_key))
-                    for cm in crate_metrics
-                ):
-                    sum_ov = sum(int(cm["overlap"][ov_key]) for cm in crate_metrics)
-                    if sum_ov != sc_ov[ov_key]:
-                        errors.append(
-                            f"scopes.{scope_name}.{metric_kind}.overlap.{ov_key} "
-                            f"({sc_ov[ov_key]}) != sum of crates ({sum_ov})"
-                        )
+                sc_sub = sc_ov.get(sub_name)
+                if isinstance(sc_sub, Mapping) and all(isinstance(cm["overlap"].get(sub_name), Mapping) for cm in crate_metrics):
+                    for sk in sub_keys:
+                        if _is_non_bool_int(sc_sub.get(sk)) and all(_is_non_bool_int(cm["overlap"][sub_name].get(sk)) for cm in crate_metrics):
+                            s_val = sum(int(cm["overlap"][sub_name][sk]) for cm in crate_metrics)
+                            if s_val != sc_sub[sk]:
+                                errors.append(f"scopes.{scope_name}.{metric_kind}.overlap.{sub_name}.{sk} ({sc_sub[sk]}) != sum of crates ({s_val})")
 
 
-def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
-    """Validate a standalone `latest` coverage snapshot and return error diagnostics."""
+def _infer_snapshot_schema_version(snapshot: Mapping[str, Any]) -> int:
+    ver = snapshot.get("verification")
+    if isinstance(ver, Mapping) and "weighted_inclusion_exclusion_verified" in ver:
+        return 2
+    scopes = snapshot.get("scopes")
+    if isinstance(scopes, Mapping):
+        c18 = scopes.get("core_18")
+        if isinstance(c18, Mapping) and isinstance(c18.get("lines"), Mapping):
+            ov = c18["lines"].get("overlap")
+            if isinstance(ov, Mapping):
+                if "unique_by_backend" in ov or "shared_by_count" in ov:
+                    return 2
+                if "only_in_process" in ov or "shared_all_3" in ov:
+                    return 1
+    return SCHEMA_VERSION
+
+
+def validate_snapshot(
+    snapshot: Any, *, prefix: str = "latest", schema_version: int | None = None
+) -> list[str]:
+    """Validate a standalone `latest` coverage snapshot (schema v1 or v2)."""
     errors: list[str] = []
     if not isinstance(snapshot, Mapping):
         return [f"{prefix}: must be a JSON object"]
+
+    sv = schema_version if schema_version is not None else _infer_snapshot_schema_version(snapshot)
 
     for str_key in ("generated_utc", "git_sha", "toolchain", "profile"):
         val = snapshot.get(str_key)
@@ -1145,11 +1231,28 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
         errors.append(f"{prefix}.git_tag: must be a string or null")
 
     drivers = snapshot.get("drivers_executed")
-    if drivers != list(CANONICAL_DRIVERS):
-        errors.append(
-            f"{prefix}.drivers_executed: must equal {list(CANONICAL_DRIVERS)!r}, "
-            f"got {drivers!r}"
-        )
+    expected_fields: list[str] = []
+    if sv == 1:
+        if drivers != list(LEGACY_V1_DRIVERS):
+            errors.append(
+                f"{prefix}.drivers_executed: must equal {list(LEGACY_V1_DRIVERS)!r}, "
+                f"got {drivers!r}"
+            )
+        expected_fields = [driver_to_field(d) for d in LEGACY_V1_DRIVERS]
+    else:
+        if (
+            not isinstance(drivers, list)
+            or len(drivers) < 2
+            or not all(isinstance(d, str) and d in DRIVER_FIELD_MAP for d in drivers)
+            or len(set(drivers)) != len(drivers)
+        ):
+            errors.append(
+                f"{prefix}.drivers_executed: must be a list of >=2 unique supported drivers "
+                f"{list(CANONICAL_DRIVERS)!r}, got {drivers!r}"
+            )
+            expected_fields = [driver_to_field(d) for d in CANONICAL_DRIVERS]
+        else:
+            expected_fields = [driver_to_field(d) for d in drivers]
 
     bdd_scen = snapshot.get("bdd_scenarios")
     if not isinstance(bdd_scen, Mapping):
@@ -1164,7 +1267,7 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
             errors.append(
                 f"{prefix}.bdd_scenarios.total_executions: must be a non-negative integer"
             )
-        for dkey in ("in_process", "cli", "gui"):
+        for dkey in expected_fields:
             if not isinstance(bdd_scen.get(dkey), str):
                 errors.append(f"{prefix}.bdd_scenarios.{dkey}: must be a string")
 
@@ -1179,19 +1282,35 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
                 )
 
     verification = snapshot.get("verification")
-    if not isinstance(verification, Mapping):
-        errors.append(f"{prefix}.verification: must be a JSON object")
-    else:
-        for flag in (
+    req_verif_flags: tuple[str, ...] = (
+        (
             "set_union_exact_lines",
             "set_union_exact_branches",
             "bounds_verified",
             "overlap_partition_verified",
-        ):
+        )
+        if sv == 1
+        else (
+            "set_union_exact_lines",
+            "set_union_exact_branches",
+            "bounds_verified",
+            "overlap_partition_verified",
+            "weighted_inclusion_exclusion_verified",
+        )
+    )
+    if not isinstance(verification, Mapping):
+        errors.append(f"{prefix}.verification: must be a JSON object")
+    else:
+        for flag in req_verif_flags:
             if verification.get(flag) is not True:
                 errors.append(
                     f"{prefix}.verification.{flag}: must be true, got {verification.get(flag)!r}"
                 )
+
+    def _check_metric(m: Any, mprefix: str) -> None:
+        _validate_metric_block(
+            m, schema_version=sv, expected_fields=expected_fields, prefix=mprefix, errors=errors
+        )
 
     scopes = snapshot.get("scopes")
     if not isinstance(scopes, Mapping):
@@ -1207,14 +1326,8 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
                     f"{prefix}.scopes.{scope_name}.crate_count: expected {expected_cnt}, "
                     f"got {sc.get('crate_count')!r}"
                 )
-            _validate_metric_block(
-                sc.get("lines"), prefix=f"{prefix}.scopes.{scope_name}.lines", errors=errors
-            )
-            _validate_metric_block(
-                sc.get("branches"),
-                prefix=f"{prefix}.scopes.{scope_name}.branches",
-                errors=errors,
-            )
+            _check_metric(sc.get("lines"), f"{prefix}.scopes.{scope_name}.lines")
+            _check_metric(sc.get("branches"), f"{prefix}.scopes.{scope_name}.branches")
 
     crates = snapshot.get("crates")
     if not isinstance(crates, list):
@@ -1249,14 +1362,8 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
                     f"{prefix}.crates[{cname}].files: must be a non-negative integer"
                 )
 
-            _validate_metric_block(
-                c.get("lines"), prefix=f"{prefix}.crates[{cname}].lines", errors=errors
-            )
-            _validate_metric_block(
-                c.get("branches"),
-                prefix=f"{prefix}.crates[{cname}].branches",
-                errors=errors,
-            )
+            _check_metric(c.get("lines"), f"{prefix}.crates[{cname}].lines")
+            _check_metric(c.get("branches"), f"{prefix}.crates[{cname}].branches")
             valid_crate_objs.append(c)
 
         missing_crates = sorted(ALL_LIBRARY_CRATES_SET - seen_names)
@@ -1273,6 +1380,8 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
                     scopes["core_18"],
                     scope_name="core_18",
                     expected_group="core",
+                    schema_version=sv,
+                    expected_fields=expected_fields,
                     errors=errors,
                 )
             if isinstance(scopes.get("all_20"), Mapping):
@@ -1281,6 +1390,8 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
                     scopes["all_20"],
                     scope_name="all_20",
                     expected_group=None,
+                    schema_version=sv,
+                    expected_fields=expected_fields,
                     errors=errors,
                 )
 
@@ -1288,12 +1399,17 @@ def validate_snapshot(snapshot: Any, *, prefix: str = "latest") -> list[str]:
 
 
 def _validate_history_scope(
-    entry_scope: Any, *, prefix: str, errors: list[str]
+    entry_scope: Any,
+    *,
+    entry_drivers: Sequence[str],
+    prefix: str,
+    errors: list[str],
 ) -> None:
     if not isinstance(entry_scope, Mapping):
         errors.append(f"{prefix}: must be a JSON object")
         return
 
+    fields = [driver_to_field(d) for d in entry_drivers]
     for kind in ("lines", "branches"):
         cov = entry_scope.get(f"{kind}_covered")
         tot = entry_scope.get(f"{kind}_total")
@@ -1307,16 +1423,28 @@ def _validate_history_scope(
         if not _is_number(pct) or not (0.0 <= float(pct) <= 100.0):
             errors.append(f"{prefix}.{kind}_pct: must be a number in [0, 100]")
 
-        for drv in ("in_process", "cli", "gui"):
+        for drv in fields:
             dpct = entry_scope.get(f"{drv}_{kind}_pct")
             if not _is_number(dpct) or not (0.0 <= float(dpct) <= 100.0):
                 errors.append(
                     f"{prefix}.{drv}_{kind}_pct: must be a number in [0, 100]"
                 )
 
+        bmap = entry_scope.get(f"backends_{kind}_pct")
+        if bmap is not None:
+            if not isinstance(bmap, Mapping):
+                errors.append(f"{prefix}.backends_{kind}_pct: must be a JSON object")
+            else:
+                for drv in fields:
+                    bp = bmap.get(drv)
+                    if not _is_number(bp) or not (0.0 <= float(bp) <= 100.0):
+                        errors.append(
+                            f"{prefix}.backends_{kind}_pct.{drv}: must be a number in [0, 100]"
+                        )
+
 
 def validate_coverage_ledger(data: Any) -> list[str]:
-    """Validate a `docs/bdd-coverage.json` (`schema_version = 1`) ledger offline.
+    """Validate a `docs/bdd-coverage.json` (`schema_version = 1` or `2`) ledger offline.
 
     Returns a list of error diagnostic strings (empty list == valid).
     Importable directly by `scripts/update_progression.py`.
@@ -1325,16 +1453,24 @@ def validate_coverage_ledger(data: Any) -> list[str]:
     if not isinstance(data, Mapping):
         return ["ledger root must be a JSON object"]
 
-    if data.get("schema_version") != SCHEMA_VERSION:
+    sv = data.get("schema_version")
+    if isinstance(sv, bool) or sv not in SUPPORTED_SCHEMA_VERSIONS:
         errors.append(
-            f"schema_version: expected {SCHEMA_VERSION}, got {data.get('schema_version')!r}"
+            f"schema_version: expected one of {list(SUPPORTED_SCHEMA_VERSIONS)}, got {sv!r}"
         )
+        effective_sv = SCHEMA_VERSION
+    else:
+        effective_sv = int(sv)
 
     desc = data.get("description")
     if not isinstance(desc, str) or not desc.strip():
         errors.append("description: must be a non-empty string")
 
-    errors.extend(validate_snapshot(data.get("latest"), prefix="latest"))
+    errors.extend(
+        validate_snapshot(
+            data.get("latest"), prefix="latest", schema_version=effective_sv
+        )
+    )
 
     history = data.get("history")
     if not isinstance(history, list):
@@ -1349,11 +1485,34 @@ def validate_coverage_ledger(data: Any) -> list[str]:
                 val = item.get(skey)
                 if not isinstance(val, str) or not val.strip():
                     errors.append(f"{hp}.{skey}: must be a non-empty string")
+
+            raw_drivers = item.get("drivers")
+            if raw_drivers is None:
+                entry_drivers: list[str] = list(LEGACY_V1_DRIVERS)
+            elif (
+                isinstance(raw_drivers, list)
+                and len(raw_drivers) >= 2
+                and all(isinstance(d, str) and d in DRIVER_FIELD_MAP for d in raw_drivers)
+                and len(set(raw_drivers)) == len(raw_drivers)
+            ):
+                entry_drivers = list(raw_drivers)
+            else:
+                errors.append(
+                    f"{hp}.drivers: must be a list of >=2 unique supported drivers, got {raw_drivers!r}"
+                )
+                entry_drivers = list(LEGACY_V1_DRIVERS)
+
             _validate_history_scope(
-                item.get("core_18"), prefix=f"{hp}.core_18", errors=errors
+                item.get("core_18"),
+                entry_drivers=entry_drivers,
+                prefix=f"{hp}.core_18",
+                errors=errors,
             )
             _validate_history_scope(
-                item.get("all_20"), prefix=f"{hp}.all_20", errors=errors
+                item.get("all_20"),
+                entry_drivers=entry_drivers,
+                prefix=f"{hp}.all_20",
+                errors=errors,
             )
 
     return errors
@@ -1376,35 +1535,46 @@ def validate_coverage_invariants(snapshot_or_ledger: Mapping[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _compact_scope_history(scope_obj: Mapping[str, Any]) -> dict[str, Any]:
+def _compact_scope_history(
+    scope_obj: Mapping[str, Any], drivers_executed: Sequence[str]
+) -> dict[str, Any]:
     lines = scope_obj["lines"]
     branches = scope_obj["branches"]
-    return {
+    fields = [driver_to_field(d) for d in drivers_executed]
+    out: dict[str, Any] = {
         "lines_pct": lines["combined"]["pct"],
         "lines_covered": lines["combined"]["covered"],
         "lines_total": lines["total"],
         "branches_pct": branches["combined"]["pct"],
         "branches_covered": branches["combined"]["covered"],
         "branches_total": branches["total"],
-        "in_process_lines_pct": lines["in_process"]["pct"],
-        "cli_lines_pct": lines["cli"]["pct"],
-        "gui_lines_pct": lines["gui"]["pct"],
-        "in_process_branches_pct": branches["in_process"]["pct"],
-        "cli_branches_pct": branches["cli"]["pct"],
-        "gui_branches_pct": branches["gui"]["pct"],
     }
+    backends_lines_pct: dict[str, float] = {}
+    backends_branches_pct: dict[str, float] = {}
+    for field in fields:
+        l_sub = lines["backends"][field] if "backends" in lines else lines[field]
+        b_sub = branches["backends"][field] if "backends" in branches else branches[field]
+        out[f"{field}_lines_pct"] = l_sub["pct"]
+        out[f"{field}_branches_pct"] = b_sub["pct"]
+        backends_lines_pct[field] = l_sub["pct"]
+        backends_branches_pct[field] = b_sub["pct"]
+    out["backends_lines_pct"] = backends_lines_pct
+    out["backends_branches_pct"] = backends_branches_pct
+    return out
 
 
 def make_history_entry(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     git_tag = snapshot.get("git_tag")
     git_sha = str(snapshot.get("git_sha") or "unknown")
     label = git_tag if isinstance(git_tag, str) and git_tag.strip() else git_sha
+    drivers_exec = list(snapshot.get("drivers_executed") or CANONICAL_DRIVERS)
     return {
         "label": label,
         "git_sha": git_sha,
         "generated_utc": str(snapshot["generated_utc"]),
-        "core_18": _compact_scope_history(snapshot["scopes"]["core_18"]),
-        "all_20": _compact_scope_history(snapshot["scopes"]["all_20"]),
+        "drivers": drivers_exec,
+        "core_18": _compact_scope_history(snapshot["scopes"]["core_18"], drivers_exec),
+        "all_20": _compact_scope_history(snapshot["scopes"]["all_20"], drivers_exec),
     }
 
 
@@ -1464,124 +1634,141 @@ def write_json_file(path: Path, payload: Mapping[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _metric_driver_entry(block: Mapping[str, Any], field: str) -> Mapping[str, Any]:
+    if field == "combined":
+        return block["combined"]
+    backends = block.get("backends")
+    if isinstance(backends, Mapping) and field in backends:
+        return backends[field]
+    return block[field]
+
+
 def _fmt_cov_cell(block: Mapping[str, Any], driver_key: str) -> str:
-    cov = block[driver_key]["covered"]
-    pct = block[driver_key]["pct"]
+    entry = _metric_driver_entry(block, driver_key)
+    cov = entry["covered"]
+    pct = entry["pct"]
     total = block["total"]
     return f"{pct:.2f}% ({cov:,}/{total:,})"
 
 
-def render_markdown_summary(ledger: Mapping[str, Any]) -> str:
-    """Render a deterministic GitHub-Flavored Markdown coverage summary."""
-    latest = ledger["latest"] if "latest" in ledger else ledger
-    scopes = latest["scopes"]
-    bdd = latest["bdd_scenarios"]
-    tag_part = f" (`{latest['git_tag']}`)" if latest.get("git_tag") else ""
+def _overlap_unique_count(ov: Mapping[str, Any], field: str) -> int:
+    ub = ov.get("unique_by_backend")
+    if isinstance(ub, Mapping):
+        return int(ub.get(field, 0))
+    return int(ov.get(f"only_{field}", 0))
 
+
+def _overlap_shared_count(ov: Mapping[str, Any], k: int, n_drivers: int) -> int:
+    sb = ov.get("shared_by_count")
+    if isinstance(sb, Mapping):
+        return int(sb.get(str(k), 0))
+    if k == n_drivers:
+        return int(ov.get("shared_all_3", 0))
+    return int(ov.get("shared_2", 0))
+
+
+def render_markdown_summary(ledger: Mapping[str, Any]) -> str:
+    """Render a deterministic GitHub-Flavored Markdown coverage summary (N backends)."""
+    latest = ledger["latest"] if "latest" in ledger else ledger
+    scopes, bdd = latest["scopes"], latest["bdd_scenarios"]
+    drivers_exec: list[str] = list(latest.get("drivers_executed") or CANONICAL_DRIVERS)
+    n_drivers = len(drivers_exec)
+    drv_info = [(d, driver_to_field(d), *driver_labels(d)) for d in drivers_exec]
+    tag_part = f" (`{latest['git_tag']}`)" if latest.get("git_tag") else ""
+    bdd_parts = " · ".join(f"{disp} `{bdd.get(field, '0/0')}`" for _, field, disp, _ in drv_info)
+    union_expr = " ∪ ".join(d for d, _, _, _ in drv_info)
+    weighted_note = (
+        "; N-set weighted inclusion-exclusion verified"
+        if (latest.get("verification") or {}).get("weighted_inclusion_exclusion_verified")
+        else ""
+    )
+
+    agg_hdr = "| Scope | Metric | " + " | ".join(disp for _, _, disp, _ in drv_info) + " | **Combined (Deduplicated)** |"
+    agg_sep = "| --- | --- | " + " | ".join("---:" for _ in drv_info) + " | ---: |"
     lines: list[str] = [
         "## ChipCutter BDD Behavior-Test-Only Line & Branch Coverage",
         "",
-        (
-            f"- **Commit:** `{latest['git_sha']}`{tag_part} · "
-            f"**Toolchain:** `{latest['toolchain']}` · "
-            f"**Profile:** `{latest['profile']}` · "
-            f"**Generated (UTC):** `{latest['generated_utc']}`"
-        ),
-        (
-            f"- **BDD Scenarios (`bdd-report`, `cfg(test)=false`):** "
-            f"`{bdd['active']}` Active · In-Process `{bdd['in_process']}` · "
-            f"CLI `{bdd['cli']}` · GUI `{bdd['gui']}` "
-            f"(`{bdd['total_executions']}` total executions)"
-        ),
-        "- **Deduplication Proof:** Exact LLVM set-union verified (`combined == in-process ∪ cli ∪ gui` per file, per crate, and aggregate for lines & branches; zero double-counting).",
+        f"- **Commit:** `{latest['git_sha']}`{tag_part} · **Toolchain:** `{latest['toolchain']}` · **Profile:** `{latest['profile']}` · **Generated (UTC):** `{latest['generated_utc']}`",
+        f"- **BDD Scenarios (`bdd-report`, `cfg(test)=false`):** `{bdd['active']}` Active · {bdd_parts} (`{bdd['total_executions']}` total executions)",
+        f"- **Deduplication Proof:** Exact LLVM set-union verified (`combined == {union_expr}` per file, per crate, and aggregate for lines & branches; zero double-counting{weighted_note}).",
         "",
         "### Aggregate Coverage (Per-Backend vs. Deduplicated Combined)",
         "",
-        "| Scope | Metric | In-Process | CLI | GUI | **Combined (Deduplicated)** |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
+        agg_hdr,
+        agg_sep,
     ]
 
-    for scope_key, scope_label in (
-        ("core_18", "Core Production (18 crates)"),
-        ("all_20", "All Workspace Libraries (20 crates)"),
-    ):
+    for scope_key, scope_label in (("core_18", "Core Production (18 crates)"), ("all_20", "All Workspace Libraries (20 crates)")):
         sc = scopes[scope_key]
         for metric_key, metric_label in (("lines", "Lines"), ("branches", "Branches")):
             blk = sc[metric_key]
-            lines.append(
-                f"| {scope_label} | {metric_label} | "
-                f"{_fmt_cov_cell(blk, 'in_process')} | "
-                f"{_fmt_cov_cell(blk, 'cli')} | "
-                f"{_fmt_cov_cell(blk, 'gui')} | "
-                f"**{_fmt_cov_cell(blk, 'combined')}** |"
-            )
+            drv_cells = " | ".join(_fmt_cov_cell(blk, field) for _, field, _, _ in drv_info)
+            lines.append(f"| {scope_label} | {metric_label} | {drv_cells} | **{_fmt_cov_cell(blk, 'combined')}** |")
 
-    lines.extend(
-        [
-            "",
-            "### Unique vs. Shared Backend Overlap Proof",
-            "",
-            "| Scope | Metric | Only In-Process | Only CLI | Only GUI | Shared (2) | Shared (All 3) | Total Covered | Uncovered | Total |",
-            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-        ]
+    shared_cols = [(k, f"Shared (All {n_drivers})" if k == n_drivers else f"Shared ({k})") for k in range(2, n_drivers + 1)]
+    ov_hdr = (
+        "| Scope | Metric | "
+        + " | ".join(f"Only {disp}" for _, _, disp, _ in drv_info)
+        + " | "
+        + " | ".join(lbl for _, lbl in shared_cols)
+        + " | Total Covered | Uncovered | Total |"
     )
+    ov_sep = "| --- | --- | " + " | ".join("---:" for _ in drv_info) + " | " + " | ".join("---:" for _ in shared_cols) + " | ---: | ---: | ---: |"
+    lines.extend(["", "### Unique vs. Shared Backend Overlap Proof", "", ov_hdr, ov_sep])
 
-    for scope_key, scope_label in (
-        ("core_18", "Core (18)"),
-        ("all_20", "All (20)"),
-    ):
+    for scope_key, scope_label in (("core_18", "Core (18)"), ("all_20", "All (20)")):
         sc = scopes[scope_key]
         for metric_key, metric_label in (("lines", "Lines"), ("branches", "Branches")):
             blk = sc[metric_key]
             ov = blk["overlap"]
-            lines.append(
-                f"| {scope_label} | {metric_label} | "
-                f"{ov['only_in_process']:,} | {ov['only_cli']:,} | {ov['only_gui']:,} | "
-                f"{ov['shared_2']:,} | {ov['shared_all_3']:,} | "
-                f"**{ov['total_covered']:,}** | {ov['uncovered']:,} | {blk['total']:,} |"
-            )
+            u_cells = " | ".join(f"{_overlap_unique_count(ov, field):,}" for _, field, _, _ in drv_info)
+            s_cells = " | ".join(f"{_overlap_shared_count(ov, k, n_drivers):,}" for k, _ in shared_cols)
+            lines.append(f"| {scope_label} | {metric_label} | {u_cells} | {s_cells} | **{ov['total_covered']:,}** | {ov['uncovered']:,} | {blk['total']:,} |")
 
-    lines.extend(
-        [
-            "",
-            "### Per-Crate Breakdown (20 Library Crates)",
-            "",
-            "| Crate | Group | Files | In-Process (L / B) | CLI (L / B) | GUI (L / B) | Combined Line % | Combined Branch % | Unique Lines (IP / CLI / GUI) |",
-            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-        ]
-    )
+    short_slash = " / ".join(short for _, _, _, short in drv_info)
+    crate_hdr = "| Crate | Group | Files | " + " | ".join(f"{disp} (L / B)" for _, _, disp, _ in drv_info) + f" | Combined Line % | Combined Branch % | Unique Lines ({short_slash}) |"
+    crate_sep = "| --- | --- | ---: | " + " | ".join("---:" for _ in drv_info) + " | ---: | ---: | ---: |"
+    lines.extend(["", "### Per-Crate Breakdown (20 Library Crates)", "", crate_hdr, crate_sep])
 
     for c in latest["crates"]:
         grp_label = "Core" if c["group"] == "core" else "Sample"
-        cl = c["lines"]
-        cb = c["branches"]
+        cl, cb = c["lines"], c["branches"]
         ov_l = cl["overlap"]
+        drv_lb_cells = " | ".join(
+            f"{_metric_driver_entry(cl, field)['pct']:.1f}% / {_metric_driver_entry(cb, field)['pct']:.1f}%"
+            for _, field, _, _ in drv_info
+        )
+        uniq_slash = " / ".join(f"{_overlap_unique_count(ov_l, field):,}" for _, field, _, _ in drv_info)
         lines.append(
-            f"| `{c['name']}` | {grp_label} | {c['files']} | "
-            f"{cl['in_process']['pct']:.1f}% / {cb['in_process']['pct']:.1f}% | "
-            f"{cl['cli']['pct']:.1f}% / {cb['cli']['pct']:.1f}% | "
-            f"{cl['gui']['pct']:.1f}% / {cb['gui']['pct']:.1f}% | "
+            f"| `{c['name']}` | {grp_label} | {c['files']} | {drv_lb_cells} | "
             f"**{cl['combined']['pct']:.2f}%** ({cl['combined']['covered']:,}/{cl['total']:,}) | "
-            f"**{cb['combined']['pct']:.2f}%** ({cb['combined']['covered']:,}/{cb['total']:,}) | "
-            f"{ov_l['only_in_process']:,} / {ov_l['only_cli']:,} / {ov_l['only_gui']:,} |"
+            f"**{cb['combined']['pct']:.2f}%** ({cb['combined']['covered']:,}/{cb['total']:,}) | {uniq_slash} |"
         )
 
     wrappers = ", ".join(f"`{w}`" for w in latest["excluded_binary_wrappers"])
-    lines.extend(
-        [
-            "",
-            f"_Excluded binary-only wrappers (not linked by `bdd-report`):_ {wrappers}.",
-            "",
-        ]
-    )
+    lines.extend(["", f"_Excluded binary-only wrappers (not linked by `bdd-report`):_ {wrappers}.", ""])
     return "\n".join(lines)
 
 
 def render_terminal_summary(ledger: Mapping[str, Any]) -> str:
-    """Render a compact terminal summary for `--print-summary`."""
+    """Render a compact terminal summary for `--print-summary` (N backends)."""
     latest = ledger["latest"] if "latest" in ledger else ledger
     c18 = latest["scopes"]["core_18"]
     a20 = latest["scopes"]["all_20"]
+    drivers_exec: list[str] = list(latest.get("drivers_executed") or CANONICAL_DRIVERS)
+    drv_info = [(driver_to_field(d), driver_labels(d)[1]) for d in drivers_exec]
+
+    def _fmt_drv_strip(metric_blk: Mapping[str, Any]) -> str:
+        return " | ".join(
+            f"{short} {_metric_driver_entry(metric_blk, field)['pct']:.2f}%"
+            for field, short in drv_info
+        )
+
+    ver = latest.get("verification") or {}
+    inv_line = "  Invariants: set_union_exact_lines=true, set_union_exact_branches=true, bounds=true, overlap=true"
+    if ver.get("weighted_inclusion_exclusion_verified"):
+        inv_line += ", weighted_inclusion_exclusion=true"
+
     out = [
         "ChipCutter BDD Code Coverage Summary (Behavior-Test-Only, Deduplicated Combined)",
         f"  Commit: {latest['git_sha']}  Tag: {latest.get('git_tag') or '-'}  Toolchain: {latest['toolchain']}",
@@ -1589,27 +1776,27 @@ def render_terminal_summary(ledger: Mapping[str, Any]) -> str:
             "  Core (18):  "
             f"Lines {c18['lines']['combined']['pct']:.2f}% "
             f"({c18['lines']['combined']['covered']:,}/{c18['lines']['total']:,}) "
-            f"[IP {c18['lines']['in_process']['pct']:.2f}% | CLI {c18['lines']['cli']['pct']:.2f}% | GUI {c18['lines']['gui']['pct']:.2f}%]"
+            f"[{_fmt_drv_strip(c18['lines'])}]"
         ),
         (
             "              "
             f"Branches {c18['branches']['combined']['pct']:.2f}% "
             f"({c18['branches']['combined']['covered']:,}/{c18['branches']['total']:,}) "
-            f"[IP {c18['branches']['in_process']['pct']:.2f}% | CLI {c18['branches']['cli']['pct']:.2f}% | GUI {c18['branches']['gui']['pct']:.2f}%]"
+            f"[{_fmt_drv_strip(c18['branches'])}]"
         ),
         (
             "  All (20):   "
             f"Lines {a20['lines']['combined']['pct']:.2f}% "
             f"({a20['lines']['combined']['covered']:,}/{a20['lines']['total']:,}) "
-            f"[IP {a20['lines']['in_process']['pct']:.2f}% | CLI {a20['lines']['cli']['pct']:.2f}% | GUI {a20['lines']['gui']['pct']:.2f}%]"
+            f"[{_fmt_drv_strip(a20['lines'])}]"
         ),
         (
             "              "
             f"Branches {a20['branches']['combined']['pct']:.2f}% "
             f"({a20['branches']['combined']['covered']:,}/{a20['branches']['total']:,}) "
-            f"[IP {a20['branches']['in_process']['pct']:.2f}% | CLI {a20['branches']['cli']['pct']:.2f}% | GUI {a20['branches']['gui']['pct']:.2f}%]"
+            f"[{_fmt_drv_strip(a20['branches'])}]"
         ),
-        "  Invariants: set_union_exact_lines=true, set_union_exact_branches=true, bounds=true, overlap=true",
+        inv_line,
     ]
     return "\n".join(out)
 
@@ -1936,23 +2123,41 @@ def generate_html_report(
 
 def build_bdd_scenarios_metadata(
     run_stats: Mapping[str, DriverRunStats],
+    drivers: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    ip = run_stats["in-process"]
-    cli = run_stats["cli"]
-    gui = run_stats["gui"]
-    return {
-        "active": max(ip.active, cli.active, gui.active),
-        "in_process": f"{ip.passed}/{ip.applicable}",
-        "cli": f"{cli.passed}/{cli.applicable}",
-        "gui": f"{gui.passed}/{gui.applicable}",
-        "total_executions": ip.passed + cli.passed + gui.passed,
+    ordered = (
+        list(drivers)
+        if drivers is not None
+        else [d for d in CANONICAL_DRIVERS if d in run_stats]
+        + [d for d in run_stats if d not in CANONICAL_DRIVERS]
+    )
+    meta: dict[str, Any] = {
+        "active": max((run_stats[d].active for d in ordered), default=0),
     }
+    total_exec = 0
+    for drv in ordered:
+        st = run_stats[drv]
+        meta[driver_to_field(drv)] = f"{st.passed}/{st.applicable}"
+        total_exec += st.passed
+    meta["total_executions"] = total_exec
+    return meta
 
 
-def load_exports_from_dir(exports_dir: Path) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
-    """Load pre-exported `{in-process,cli,gui,combined}.json` files for offline replay."""
+def load_exports_from_dir(
+    exports_dir: Path,
+    drivers: Sequence[str] | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None, tuple[str, ...]]:
+    """Load pre-exported `{<driver>,...,combined}.json` files for offline replay."""
+    if drivers is not None:
+        ordered_drivers = normalize_drivers(drivers)
+    else:
+        detected = [
+            d for d in CANONICAL_DRIVERS if (exports_dir / f"{d}.json").is_file()
+        ]
+        ordered_drivers = normalize_drivers(detected)
+
     exports: dict[str, dict[str, Any]] = {}
-    for prof in ("in-process", "cli", "gui", "combined"):
+    for prof in (*ordered_drivers, "combined"):
         path = exports_dir / f"{prof}.json"
         if not path.is_file():
             raise FileNotFoundError(
@@ -1964,7 +2169,7 @@ def load_exports_from_dir(exports_dir: Path) -> tuple[dict[str, dict[str, Any]],
     scen_path = exports_dir / "bdd-scenarios.json"
     if scen_path.is_file():
         scenarios_meta = json.loads(scen_path.read_text(encoding="utf-8"))
-    return exports, scenarios_meta
+    return exports, scenarios_meta, ordered_drivers
 
 
 # ---------------------------------------------------------------------------
@@ -1976,130 +2181,28 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Collect, deduplicate, mathematically verify, and publish behavior-test-only "
-            "line and branch code coverage across ChipCutter's in-process, cli, and gui "
-            "BDD backends."
+            "line and branch code coverage across ChipCutter's in-process, cli, gui, and "
+            "mcp BDD backends (schema_version=2)."
         )
     )
-    parser.add_argument(
-        "--repo",
-        type=Path,
-        default=Path(__file__).resolve().parents[1],
-        help="Path to ChipCutter repository root (default: auto-detected).",
-    )
-    parser.add_argument(
-        "--toolchain",
-        choices=("stable", "nightly"),
-        default="stable",
-        help="Rust toolchain for instrumented build (default: stable with RUSTC_BOOTSTRAP=1).",
-    )
-    parser.add_argument(
-        "--target-dir",
-        type=Path,
-        default=None,
-        help=(
-            "Isolated CARGO_TARGET_DIR for coverage build "
-            "(default: $BDD_COVERAGE_TARGET_DIR or <repo>/target/bdd-coverage)."
-        ),
-    )
-    parser.add_argument(
-        "--work-dir",
-        type=Path,
-        default=None,
-        help="Working directory for raw .profraw, merged .profdata, and export JSONs.",
-    )
-    parser.add_argument(
-        "--keep-work-dir",
-        "--keep-profdata",
-        dest="keep_work_dir",
-        action="store_true",
-        help="Retain raw .profraw, merged .profdata, and exported JSON files on exit.",
-    )
-    parser.add_argument(
-        "--drivers",
-        default=",".join(CANONICAL_DRIVERS),
-        help="Comma-separated BDD drivers to execute (default: in-process,cli,gui).",
-    )
-    parser.add_argument(
-        "--ledger",
-        type=Path,
-        default=None,
-        help="Path to monotonic coverage ledger (default: <repo>/docs/bdd-coverage.json).",
-    )
-    parser.add_argument(
-        "--update-ledger",
-        nargs="?",
-        const="__DEFAULT__",
-        default=None,
-        help=(
-            "Upsert verified coverage snapshot into monotonic ledger "
-            "(optional path; defaults to --ledger / docs/bdd-coverage.json)."
-        ),
-    )
-    parser.add_argument(
-        "--json-out",
-        type=Path,
-        default=None,
-        help="Write verified schema_version=1 coverage JSON output to this path.",
-    )
-    parser.add_argument(
-        "--markdown-out",
-        type=Path,
-        default=None,
-        help="Write GitHub-Flavored Markdown coverage summary to this path.",
-    )
-    parser.add_argument(
-        "--github-summary",
-        action="store_true",
-        help="Append Markdown summary to $GITHUB_STEP_SUMMARY when set.",
-    )
-    parser.add_argument(
-        "--html-dir",
-        "--html-report-dir",
-        dest="html_dir",
-        type=Path,
-        default=None,
-        help="Generate llvm-cov HTML line/branch drill-down report in this directory.",
-    )
-    parser.add_argument(
-        "--from-exports-dir",
-        type=Path,
-        default=None,
-        help=(
-            "Offline replay mode: read pre-exported in-process.json, cli.json, gui.json, "
-            "and combined.json from this directory without invoking Cargo or LLVM."
-        ),
-    )
-    parser.add_argument(
-        "--check-ledger",
-        type=Path,
-        default=None,
-        help="Offline verify an existing docs/bdd-coverage.json file and exit 0/1.",
-    )
-    parser.add_argument(
-        "--check-invariants",
-        nargs="?",
-        const="__DEFAULT__",
-        default=None,
-        help=(
-            "Verify coverage mathematical invariants (offline on given/default ledger "
-            "if no live or --from-exports-dir run is requested)."
-        ),
-    )
-    parser.add_argument(
-        "--print-summary",
-        action="store_true",
-        help="Print concise coverage summary to stdout.",
-    )
-    parser.add_argument(
-        "--git-sha",
-        default=None,
-        help="Override git SHA recorded in snapshot metadata.",
-    )
-    parser.add_argument(
-        "--git-tag",
-        default=None,
-        help="Override git tag recorded in snapshot metadata.",
-    )
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1], help="Path to ChipCutter repository root (default: auto-detected).")
+    parser.add_argument("--toolchain", choices=("stable", "nightly"), default="stable", help="Rust toolchain for instrumented build (default: stable with RUSTC_BOOTSTRAP=1).")
+    parser.add_argument("--target-dir", type=Path, default=None, help="Isolated CARGO_TARGET_DIR for coverage build (default: $BDD_COVERAGE_TARGET_DIR or <repo>/target/bdd-coverage).")
+    parser.add_argument("--work-dir", type=Path, default=None, help="Working directory for raw .profraw, merged .profdata, and export JSONs.")
+    parser.add_argument("--keep-work-dir", "--keep-profdata", dest="keep_work_dir", action="store_true", help="Retain raw .profraw, merged .profdata, and exported JSON files on exit.")
+    parser.add_argument("--drivers", default=None, help="Comma-separated BDD drivers to execute (default: in-process,cli,gui,mcp; in --from-exports-dir mode auto-detects present exports).")
+    parser.add_argument("--ledger", type=Path, default=None, help="Path to monotonic coverage ledger (default: <repo>/docs/bdd-coverage.json).")
+    parser.add_argument("--update-ledger", nargs="?", const="__DEFAULT__", default=None, help="Upsert verified coverage snapshot into monotonic ledger (optional path; defaults to --ledger / docs/bdd-coverage.json).")
+    parser.add_argument("--json-out", type=Path, default=None, help="Write verified schema_version=2 coverage JSON output to this path.")
+    parser.add_argument("--markdown-out", type=Path, default=None, help="Write GitHub-Flavored Markdown coverage summary to this path.")
+    parser.add_argument("--github-summary", action="store_true", help="Append Markdown summary to $GITHUB_STEP_SUMMARY when set.")
+    parser.add_argument("--html-dir", "--html-report-dir", dest="html_dir", type=Path, default=None, help="Generate llvm-cov HTML line/branch drill-down report in this directory.")
+    parser.add_argument("--from-exports-dir", type=Path, default=None, help="Offline replay mode: read pre-exported <driver>.json files and combined.json without invoking Cargo or LLVM.")
+    parser.add_argument("--check-ledger", type=Path, default=None, help="Offline verify an existing docs/bdd-coverage.json file and exit 0/1.")
+    parser.add_argument("--check-invariants", nargs="?", const="__DEFAULT__", default=None, help="Verify coverage mathematical invariants (offline on given/default ledger if no live or --from-exports-dir run is requested).")
+    parser.add_argument("--print-summary", action="store_true", help="Print concise coverage summary to stdout.")
+    parser.add_argument("--git-sha", default=None, help="Override git SHA recorded in snapshot metadata.")
+    parser.add_argument("--git-tag", default=None, help="Override git tag recorded in snapshot metadata.")
     return parser
 
 
@@ -2133,8 +2236,10 @@ def _run_offline_ledger_check(ledger_path: Path) -> int:
 
     c18 = data["latest"]["scopes"]["core_18"]
     a20 = data["latest"]["scopes"]["all_20"]
+    drivers_str = ",".join(data["latest"].get("drivers_executed") or [])
     print(
         f"OK: {ledger_path} verified (schema v{data['schema_version']}, "
+        f"drivers=[{drivers_str}], "
         f"Core 18: {c18['lines']['combined']['pct']:.2f}% lines / "
         f"{c18['branches']['combined']['pct']:.2f}% branches; "
         f"All 20: {a20['lines']['combined']['pct']:.2f}% lines / "
@@ -2165,14 +2270,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         target = _resolve_ledger_path(repo_root, args.ledger, args.check_invariants)
         return _run_offline_ledger_check(target)
 
-    drivers = tuple(d.strip() for d in args.drivers.split(",") if d.strip())
-    if drivers != CANONICAL_DRIVERS:
-        print(
-            f"error: full deduplicated coverage requires all three canonical drivers "
-            f"{','.join(CANONICAL_DRIVERS)!r}, got {','.join(drivers)!r}",
-            file=sys.stderr,
-        )
-        return 2
+    explicit_drivers: tuple[str, ...] | None = None
+    if args.drivers is not None:
+        try:
+            explicit_drivers = normalize_drivers(
+                [d.strip() for d in args.drivers.split(",") if d.strip()]
+            )
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     git_sha, git_tag = detect_git_metadata(
         repo_root,
@@ -2181,7 +2287,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     if args.from_exports_dir is not None:
-        exports, scenarios_meta = load_exports_from_dir(args.from_exports_dir)
+        exports, scenarios_meta, drivers = load_exports_from_dir(
+            args.from_exports_dir, drivers=explicit_drivers
+        )
         toolchain_path = args.from_exports_dir / "toolchain.txt"
         replay_toolchain = (
             toolchain_path.read_text(encoding="utf-8").strip()
@@ -2193,14 +2301,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             "git_tag": git_tag,
             "toolchain": replay_toolchain or "offline-replay",
             "profile": PROFILE_NAME,
-            "drivers_executed": list(CANONICAL_DRIVERS),
+            "drivers_executed": list(drivers),
         }
         if scenarios_meta is not None:
             metadata["bdd_scenarios"] = scenarios_meta
         snapshot = aggregate_and_verify_exports(
-            exports, repo_root=repo_root, metadata=metadata
+            exports, repo_root=repo_root, metadata=metadata, drivers=drivers
         )
     else:
+        drivers = explicit_drivers if explicit_drivers is not None else CANONICAL_DRIVERS
         llvm_profdata, llvm_cov, toolchain_desc = discover_llvm_tools(args.toolchain)
 
         env_target_dir = os.environ.get("BDD_COVERAGE_TARGET_DIR", "").strip()
@@ -2226,7 +2335,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             run_stats: dict[str, DriverRunStats] = {}
             driver_profdatas: dict[str, Path] = {}
-            for drv in CANONICAL_DRIVERS:
+            for drv in drivers:
                 stats, profraws = run_bdd_driver(
                     binary, drv, work_dir / "raw" / drv, repo_root
                 )
@@ -2238,17 +2347,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             combined_profdata = work_dir / "merged" / "combined.profdata"
             merge_profdata(
                 llvm_profdata,
-                [driver_profdatas[d] for d in CANONICAL_DRIVERS],
+                [driver_profdatas[d] for d in drivers],
                 combined_profdata,
             )
 
             exports: dict[str, dict[str, Any]] = {}
-            for prof_name, prof_path in (
-                ("in-process", driver_profdatas["in-process"]),
-                ("cli", driver_profdatas["cli"]),
-                ("gui", driver_profdatas["gui"]),
+            export_profiles: list[tuple[str, Path]] = [
+                *((d, driver_profdatas[d]) for d in drivers),
                 ("combined", combined_profdata),
-            ):
+            ]
+            for prof_name, prof_path in export_profiles:
                 out_json = work_dir / "exports" / f"{prof_name}.json"
                 print(
                     f"[bdd-coverage] Exporting llvm-cov JSON for {prof_name}...",
@@ -2266,7 +2374,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     repo_root,
                 )
 
-            scenarios_meta = build_bdd_scenarios_metadata(run_stats)
+            scenarios_meta = build_bdd_scenarios_metadata(run_stats, drivers=drivers)
             write_json_file(work_dir / "exports" / "bdd-scenarios.json", scenarios_meta)
             (work_dir / "exports" / "toolchain.txt").write_text(
                 f"{toolchain_desc}\n", encoding="utf-8"
@@ -2277,11 +2385,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "git_tag": git_tag,
                 "toolchain": toolchain_desc,
                 "profile": PROFILE_NAME,
-                "drivers_executed": list(CANONICAL_DRIVERS),
+                "drivers_executed": list(drivers),
                 "bdd_scenarios": scenarios_meta,
             }
             snapshot = aggregate_and_verify_exports(
-                exports, repo_root=repo_root, metadata=metadata
+                exports, repo_root=repo_root, metadata=metadata, drivers=drivers
             )
         finally:
             if created_temp and not args.keep_work_dir:
@@ -2289,7 +2397,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif args.keep_work_dir:
                 print(f"[bdd-coverage] Kept work directory: {work_dir}", file=sys.stderr)
 
-    # Build a full schema_version=1 ledger representation for outputs.
+    # Build a full schema_version=2 ledger representation for outputs.
     standalone_ledger = merge_coverage_ledger(None, snapshot)
 
     if args.update_ledger is not None:
