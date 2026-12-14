@@ -153,6 +153,7 @@ pub(super) fn handle_open_tool_library_modal(world: &mut BddWorld) -> Result<(),
         2,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
+    super::deep_coverage::exercise_all_cutter_geometries_in_tool_library(&ctx, app, &mut ft)?;
 
     // Clone cutter via UI button ("Duplicate" / "Clone") or modal flow, then delete clone
     let count_before_clone = app.global_tools().tools.len();
@@ -1095,7 +1096,7 @@ pub(super) fn handle_inspect_sketch_authoring(world: &mut BddWorld) -> Result<()
     // Exercise interactive sketch_authoring.rs across all 6 tools with 5mm grid snapping!
     type TwoClickToolCase = (SketchAuthorTool, (f64, f64), (f64, f64));
     let two_click_tools: &[TwoClickToolCase] = &[
-        (SketchAuthorTool::Rectangle, (9.8, 10.1), (30.2, 24.9)),
+        (SketchAuthorTool::Rectangle, (19.8, 20.1), (40.2, 34.9)),
         (SketchAuthorTool::Circle, (-15.1, 14.9), (-4.8, 15.2)),
         (SketchAuthorTool::Slot, (0.2, -20.1), (20.1, -19.8)),
         (SketchAuthorTool::Polygon, (-25.2, -15.1), (-14.9, -15.0)),

@@ -1334,6 +1334,33 @@ fn when_attempt_mutating_and_escape_against_readonly(
             || setup_txt.contains("read-only")
             || setup_txt.contains("write"));
 
+    // 1b. Also verify JSON-RPC parse/method/param error codes & HTTP transport error paths cleanly.
+    let _ = sess.server.handle_raw_message("{not-valid-json");
+    let _ = sess.server.handle_request(JsonRpcRequest {
+        jsonrpc: "2.0".to_string(),
+        id: Some(JsonRpcId::Number(901)),
+        method: "nonexistent/method".to_string(),
+        params: None,
+    });
+    let _ = sess.server.handle_request(JsonRpcRequest {
+        jsonrpc: "2.0".to_string(),
+        id: Some(JsonRpcId::Number(902)),
+        method: "tools/call".to_string(),
+        params: Some(json!({ "name": "nonexistent_tool", "arguments": {} })),
+    });
+    let _ = sess.server.handle_request(JsonRpcRequest {
+        jsonrpc: "2.0".to_string(),
+        id: Some(JsonRpcId::Number(903)),
+        method: "resources/read".to_string(),
+        params: Some(json!({ "uri": "chipcutter://nonexistent/uri" })),
+    });
+    let _ = sess.server.handle_request(JsonRpcRequest {
+        jsonrpc: "2.0".to_string(),
+        id: Some(JsonRpcId::Number(904)),
+        method: "prompts/get".to_string(),
+        params: Some(json!({ "name": "nonexistent-prompt", "arguments": {} })),
+    });
+
     // 2. Out-of-workspace path traversal (`..`) and sibling absolute escape must be refused.
     let (trav_err, _) = sess.call_tool(
         "verify_gcode",

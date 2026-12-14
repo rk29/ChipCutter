@@ -356,6 +356,124 @@ fn run_via_cli(
         "setup set-target-bodies all --json",
     )?;
 
+    // Exercise `setup set-stock` across relative-box, fixed-box, relative-cylinder, and fixed-cylinder
+    // plus `setup set-wcs` across stock-box-point, model-box-point, and selected-feature on `dup_id`
+    // before removing it cleanly.
+    let _ = run_cli_json(
+        &[
+            "setup",
+            "set-stock",
+            &proj_arg,
+            "--setup",
+            &dup_id,
+            "--mode",
+            "relative-box",
+            "--side-x",
+            "4",
+            "--side-neg-x",
+            "6",
+            "--side-y",
+            "5",
+            "--side-neg-y",
+            "3",
+            "--top-offset",
+            "2",
+            "--bottom-offset",
+            "1",
+            "--round-increment",
+            "5",
+            "--json",
+        ],
+        "setup set-stock relative-box",
+    )?;
+    let _ = run_cli_json(
+        &[
+            "setup",
+            "set-stock",
+            &proj_arg,
+            "--setup",
+            &dup_id,
+            "--mode",
+            "fixed-box",
+            "--x",
+            "110",
+            "--y",
+            "90",
+            "--z",
+            "22",
+            "--json",
+        ],
+        "setup set-stock fixed-box",
+    )?;
+    let _ = run_cli_json(
+        &[
+            "setup",
+            "set-stock",
+            &proj_arg,
+            "--setup",
+            &dup_id,
+            "--mode",
+            "relative-cylinder",
+            "--axis",
+            "x",
+            "--top-offset",
+            "2",
+            "--bottom-offset",
+            "2",
+            "--json",
+        ],
+        "setup set-stock relative-cylinder",
+    )?;
+    let _ = run_cli_json(
+        &[
+            "setup",
+            "set-stock",
+            &proj_arg,
+            "--setup",
+            &dup_id,
+            "--mode",
+            "fixed-cylinder",
+            "--axis",
+            "z",
+            "--diameter",
+            "55",
+            "--length",
+            "35",
+            "--json",
+        ],
+        "setup set-stock fixed-cylinder",
+    )?;
+    for (origin, anchor) in [
+        ("stock-box-point", "top-front-left"),
+        ("stock-box-point", "top-center"),
+        ("stock-box-point", "volumetric-center"),
+        ("model-box-point", "bottom-front-left"),
+        ("model-box-point", "min,mid,max"),
+    ] {
+        let _ = run_cli_json(
+            &[
+                "setup", "set-wcs", &proj_arg, "--setup", &dup_id, "--origin", origin, "--anchor",
+                anchor, "--json",
+            ],
+            "setup set-wcs anchor",
+        )?;
+    }
+    let _ = run_cli_json(
+        &[
+            "setup",
+            "set-wcs",
+            &proj_arg,
+            "--setup",
+            &dup_id,
+            "--origin",
+            "selected-feature",
+            "--feature",
+            "edge-mid:0",
+            "--json",
+        ],
+        "setup set-wcs selected-feature",
+    )?;
+
     let _rm_setup = run_cli_json(
         &["setup", "remove", &proj_arg, "--setup", &dup_id, "--json"],
         "setup remove --json",

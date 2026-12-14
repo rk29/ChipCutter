@@ -23,6 +23,7 @@ use chip_tools::{
     default_starter_tool_library,
 };
 
+pub(super) mod deep_coverage;
 mod modals;
 
 use modals::*;
@@ -1467,6 +1468,7 @@ fn handle_inspect_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> 
         2,
         |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
     )?;
+    deep_coverage::exercise_all_setup_variants_in_inspector(&ctx, app, &mut ft)?;
 
     world.gui_state.inspectors_modals.frame_time = ft;
     world.gui_state.inspectors_modals.setup_all_tabs = Some(SetupAllTabsCapture {

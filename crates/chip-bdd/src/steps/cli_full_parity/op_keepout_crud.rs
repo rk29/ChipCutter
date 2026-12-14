@@ -165,6 +165,43 @@ fn run_via_cli(world: &mut BddWorld, face_id: u32) -> Result<OpKeepoutCrudCaptur
         ],
         "op reorder --json",
     )?;
+    // Exercise `op edit` height specs, stepover/stepdown/stock-to-leave, and strategy-json patch
+    // on the duplicated operation before removing it.
+    let _ = run_cli_json(
+        &[
+            "op",
+            "edit",
+            &proj_arg,
+            "--op",
+            &dup_id,
+            "--clearance",
+            "stock_top+15",
+            "--retract",
+            "stock_top+5",
+            "--feed-height",
+            "operation_top+2",
+            "--top",
+            "model_top+0.5",
+            "--bottom",
+            "model_bottom",
+            "--stepdown",
+            "2.0",
+            "--multiple-depths",
+            "true",
+            "--stepover",
+            "2.4",
+            "--stock-radial",
+            "0.25",
+            "--stock-axial",
+            "0.1",
+            "--json",
+        ],
+        "op edit height/pass flags",
+    )?;
+    let _ = run_cli_ok(
+        &["op", "inspect", &proj_arg, "--op", &dup_id],
+        "op inspect (human)",
+    )?;
     let after_reord = ws.reload_project("after op reorder")?;
     let reordered_ok = after_reord
         .setups

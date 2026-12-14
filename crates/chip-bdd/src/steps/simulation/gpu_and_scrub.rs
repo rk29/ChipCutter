@@ -294,7 +294,7 @@ fn when_scrub_simulation_timeline(
         )));
     }
 
-    let primary_req = DriverSimSetupRequest::new(
+    let mut primary_req = DriverSimSetupRequest::new(
         &project,
         setup_idx,
         &cad_doc,
@@ -305,6 +305,38 @@ fn when_scrub_simulation_timeline(
         SimEngineKind::Heightmap,
         SimVerificationConfig::default(),
     );
+    primary_req.backend_choice = SimComputeBackendChoice::Gpu;
+
+    // Also verify GPU vs CPU Heightmap parity on the multi-op setup directly.
+    let mut cpu_hm_req = DriverSimSetupRequest::new(
+        &project,
+        setup_idx,
+        &cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    cpu_hm_req.backend_choice = SimComputeBackendChoice::Cpu;
+    let cpu_hm = world.driver.simulate_setup(cpu_hm_req)?;
+
+    let mut gpu_hm_req = DriverSimSetupRequest::new(
+        &project,
+        setup_idx,
+        &cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    gpu_hm_req.backend_choice = SimComputeBackendChoice::Gpu;
+    let gpu_hm = world.driver.simulate_setup(gpu_hm_req)?;
+    verify_gpu_cpu_sim_parity(&cpu_hm, &gpu_hm, "heightmap-2.5d")?;
+
     let crash_req = DriverSimSetupRequest::new(
         &crash_proj,
         setup_idx,

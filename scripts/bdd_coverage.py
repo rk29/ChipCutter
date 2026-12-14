@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -2004,6 +2005,11 @@ def run_bdd_driver(
     env["LLVM_PROFILE_FILE"] = str(raw_dir / "prof-%p-%m.profraw")
     # Prevent child bdd-report invocations from appending redundant tables to GITHUB_STEP_SUMMARY.
     env.pop("GITHUB_STEP_SUMMARY", None)
+    # Single-threaded rayon per instrumented driver eliminates LLVM coverage counter false sharing
+    # across cores (which otherwise degrades tight BVH/Tri-Dexel loops >5-10x) while keeping
+    # counter updates deterministic; N drivers execute concurrently in isolated OS processes.
+    env.setdefault("RAYON_NUM_THREADS", "1")
+    env.setdefault("WGPU_BACKEND", "vulkan")
     if driver == "gui":
         env["WGPU_BACKEND"] = "vulkan"
 
@@ -2335,14 +2341,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             run_stats: dict[str, DriverRunStats] = {}
             driver_profdatas: dict[str, Path] = {}
-            for drv in drivers:
-                stats, profraws = run_bdd_driver(
-                    binary, drv, work_dir / "raw" / drv, repo_root
-                )
-                run_stats[drv] = stats
-                merged_path = work_dir / "merged" / f"{drv}.profdata"
-                merge_profdata(llvm_profdata, profraws, merged_path)
-                driver_profdatas[drv] = merged_path
+            with ThreadPoolExecutor(max_workers=max(1, len(drivers))) as pool:
+                futures = {
+                    drv: pool.submit(
+                        run_bdd_driver, binary, drv, work_dir / "raw" / drv, repo_root
+                    )
+                    for drv in drivers
+                }
+                for drv in drivers:
+                    stats, profraws = futures[drv].result()
+                    run_stats[drv] = stats
+                    merged_path = work_dir / "merged" / f"{drv}.profdata"
+                    merge_profdata(llvm_profdata, profraws, merged_path)
+                    driver_profdatas[drv] = merged_path
 
             combined_profdata = work_dir / "merged" / "combined.profdata"
             merge_profdata(

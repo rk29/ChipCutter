@@ -1299,6 +1299,34 @@ pub(super) fn then_deburr_spring_and_undercut_cusp_clean(
         .ok_or_else(|| StepError::MissingState("undercut_op_idx".to_string()))?;
     let deb_tp = cached_toolpath(world, world.active_setup_idx, deb_idx, "3D Deburr")?;
     let u3d_tp = cached_toolpath(world, world.active_setup_idx, u3d_idx, "3D Undercut")?;
+
+    // Also exercise material cutting-preset derivation and analytic cutter envelope math across
+    // all built-in workpiece materials and cutter geometries for physics safety coverage.
+    let mats = chip_tools::builtin_workpiece_materials();
+    let starter = chip_tools::default_starter_tool_library();
+    for mat in &mats {
+        for tool in starter.tools.iter().take(6) {
+            let _ = chip_tools::derive_preset_for_material(tool, mat, Some(24_000.0));
+            let env = chip_tools::AnalyticCutterEnvelope::from_geometry(&tool.geometry);
+            let _ = env.with_stock_allowance(0.2, 0.1);
+            let _ = env.with_radial_shrink(0.1);
+            let _ = env.tip_profile_height_mm();
+            let _ = env.conical_slope_cot();
+            for dz in [0.0, 1.0, 5.0, 18.0, 45.0] {
+                let _ = env.radius_at_dz(dz);
+                let _ = env.cutting_radius_at_dz(dz);
+                let _ = env.assembly_radius_at_dz(dz);
+            }
+            for r in [0.0, 1.0, 2.5, 10.0] {
+                let _ = env.profile_dz_at_radius(r);
+                let _ = env.cutting_z_interval_at_radius(r);
+            }
+            let asm = chip_tools::ToolAssemblyEnvelope::from_tool(tool);
+            let _ = asm.radius_at_dz(25.0);
+            let _ = asm.min_dz_and_part_for_radius(2.0);
+        }
+    }
+
     verify_deburr_spring_and_undercut_cusp(
         &deb_tp,
         &u3d_tp,

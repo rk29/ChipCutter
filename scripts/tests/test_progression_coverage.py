@@ -679,13 +679,21 @@ class TestCoverageLedgerValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             up.validate_coverage_ledger(bad6)
 
-    def test_committed_v1_docs_bdd_coverage_json_passes_validation(self) -> None:
+    def test_committed_docs_bdd_coverage_json_passes_validation(self) -> None:
         committed_path = REPO_ROOT / "docs" / "bdd-coverage.json"
         loaded = up.load_coverage_ledger(committed_path)
         self.assertIsNotNone(loaded)
         assert loaded is not None
-        self.assertEqual(loaded["schema_version"], 1)
+        self.assertEqual(loaded["schema_version"], 2)
+        self.assertEqual(loaded["latest"]["drivers_executed"], ["in-process", "cli", "gui", "mcp"])
+        self.assertGreaterEqual(len(loaded["history"]), 2)
+        self.assertEqual(loaded["history"][0]["git_sha"], "9eaebc3")
         self.assertEqual(up.check_coverage_ledger_invariants(loaded), [])
+
+        # Confirm schema_version=1 backward compatibility still validates cleanly.
+        v1_ledger = make_valid_coverage_ledger()
+        self.assertEqual(v1_ledger["schema_version"], 1)
+        self.assertEqual(up.check_coverage_ledger_invariants(v1_ledger), [])
 
 
 class TestCoverageLedgerCliAndEmbedding(unittest.TestCase):

@@ -122,8 +122,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 # Run all unit, STEP/DXF/SVG/typography, heightmap oracle, golden G-code, and offscreen GPU render tests
 WGPU_BACKEND=vulkan cargo test --workspace
 
-# Run the multi-driver BDD parity suite (enforcing 0 Not Yet Supported across in-process, cli, and gui)
-cargo run --release -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported
+# Run the multi-driver BDD parity suite (enforcing 0 Not Yet Supported across in-process, cli, gui, and mcp)
+WGPU_BACKEND=vulkan cargo run --release -p chip-bdd --bin bdd-report -- --driver all --fail-on-unsupported
+
+# Run a single BDD driver directly (in-process, cli, gui, or mcp):
+CHIP_BDD_DRIVER=mcp WGPU_BACKEND=vulkan cargo test --locked -p chip-bdd
 
 # Run the headless CLI (no window server or GPU required):
 #   STEP & 2D DXF/SVG inspection, validation, heightmap simulation, G-code build, & .chipz bundling
@@ -159,7 +162,7 @@ WAYLAND_DISPLAY= WINIT_UNIX_BACKEND=x11 WGPU_BACKEND=vulkan xvfb-run -a cargo ru
 ```
 
 ### Behavior-Test-Only Line & Branch Coverage
-ChipCutter measures line and branch code coverage **strictly from its Gherkin behavior test suite** (`chip-bdd` via `bdd-report` with `cfg(test) = false`) across `in-process`, `cli`, and `gui` (`WGPU_BACKEND=vulkan`) using LLVM source-based instrumentation and `llvm-profdata merge -sparse` so combined coverage never double-counts code hit by multiple backends.
+ChipCutter measures line and branch code coverage **strictly from its Gherkin behavior test suite** (`chip-bdd` via `bdd-report` with `cfg(test) = false`) across all **4 backends** (`in-process`, `cli`, `gui`, and `mcp`, with `WGPU_BACKEND=vulkan`) using LLVM source-based instrumentation and `llvm-profdata merge -sparse` so combined coverage never double-counts code hit by multiple backends, persisted in `docs/bdd-coverage.json` (`schema_version = 2` N-backend format preserving `v0.43.0`'s 3-backend baseline monotonically in `history`).
 
 - **Prerequisite:** Install the sysroot-matched `llvm-tools` component so `scripts/bdd_coverage.py` invokes the exact LLVM version bundled with `rustc` (never mix system `apt` LLVM binaries):
   ```bash
@@ -168,9 +171,12 @@ ChipCutter measures line and branch code coverage **strictly from its Gherkin be
 - **Isolated Profile & Target Cache:** Builds use the dedicated `[profile.bdd-coverage]` profile in `Cargo.toml` (`opt-level = 1`, `lto = false`, `strip = "none"`, `debug = true`, `debug-assertions = false`) inside an isolated target directory (`target/bdd-coverage` by default, overridable via `--target-dir` or `$BDD_COVERAGE_TARGET_DIR`) so standard developer target caches remain untouched.
 
 ```bash
-# Collect 3-backend line & branch coverage, mathematically verify zero double-counting,
-# print a concise summary, and update docs/bdd-coverage.json:
+# Collect 4-backend line & branch coverage (in-process, cli, gui, mcp), mathematically verify
+# zero double-counting & weighted inclusion-exclusion, print a summary, and update docs/bdd-coverage.json:
 python3 scripts/bdd_coverage.py --update-ledger --print-summary
+
+# Reuse a shared instrumented target cache across worktrees:
+python3 scripts/bdd_coverage.py --target-dir /workspace/cargo-target-cache/bdd-coverage --update-ledger --print-summary
 
 # Generate an optional HTML line/branch drill-down report for local inspection:
 python3 scripts/bdd_coverage.py --html-dir /tmp/chipcutter-bdd-cov-html --print-summary
@@ -178,7 +184,7 @@ python3 scripts/bdd_coverage.py --html-dir /tmp/chipcutter-bdd-cov-html --print-
 # Use nightly natively (without RUSTC_BOOTSTRAP=1) if desired:
 python3 scripts/bdd_coverage.py --toolchain nightly --print-summary
 
-# Verify committed ledger schema & non-double-counting invariants offline (no LLVM required):
+# Verify committed schema_version = 2 ledger & non-double-counting invariants offline (no LLVM required):
 python3 scripts/bdd_coverage.py --check-invariants --ledger docs/bdd-coverage.json
 python3 scripts/update_progression.py --check-coverage-ledger
 ```
@@ -213,11 +219,11 @@ All core geometry, CAM, simulation, post-processing, G-code parsing, project per
 | [`crates/chip-mcp`](crates/chip-mcp) | UI-agnostic MCP `2025-03-26` JSON-RPC 2.0 core (`stdio` & hardened Streamable HTTP) and 49-tool CAM catalog |
 | [`crates/chip-cli`](crates/chip-cli) | `chipcutter` headless CLI binary (26 subcommands incl. `verify-gcode` & `mcp`), `clap` docgen parity, and golden snapshot suite |
 | [`crates/chip-gui`](crates/chip-gui) | `eframe` + `egui_tiles` + `wgpu` 4x MSAA 3D/2D desktop CAM & standalone G-code backplot application (+9 live GUI MCP tools) |
-| [`crates/chip-bdd`](crates/chip-bdd) | Internal 3-driver Gherkin BDD harness (`InProcess`, `CLI`, `GUI`) and `bdd-report` parity & step-stats CLI (`publish = false`) |
+| [`crates/chip-bdd`](crates/chip-bdd) | Internal 4-driver Gherkin BDD harness (`InProcess`, `CLI`, `GUI`, `MCP`) and `bdd-report` parity & step-stats CLI (`publish = false`) |
 | [`machines/`](machines) | 7 built-in TOML CNC machine definitions (`generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) |
 | [`posts/`](posts) | 8 built-in TOML post-processor profiles (`grbl`, `grblhal_atc`, `carvera`, `carvera_4axis`, `linuxcnc`, `linuxcnc_4axis`, `grblhal_4axis`, `grbl_rotary_wrap`) |
 | [`skills/`](skills) | Full-parity `chipcutter-cli` Agent Skill and tutorial authoring contributor skill |
-| [`behavior/`](behavior) | Gherkin `.feature` specifications, personas, and `RULES.md` (83 feature files, 240 Active scenarios) |
+| [`behavior/`](behavior) | Gherkin `.feature` specifications, personas, and `RULES.md` (96 feature files, 292 Active scenarios) |
 | [`specs/`](specs) | Authoritative subsystem architecture & algorithm specifications (`00-overview.md` – `13-mcp-automation.md`, incl. concise `10-roadmap.md` phase index) |
 | [`plans/`](plans) | Per-phase directories (`pXXX-<short-name>/000-overview.md` and `NNN-<short-name>.md` milestone plans; see [`PLANNING.md`](PLANNING.md)) |
 | [`BACKLOG.md`](BACKLOG.md) | Standalone unscheduled future-phase backlog |

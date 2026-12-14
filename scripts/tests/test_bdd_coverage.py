@@ -994,13 +994,21 @@ class TestNegativeDoubleCountingAndInvariantRejections(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "scopes.core_18.lines.total"):
             bc.validate_coverage_invariants(bad)
 
-    def test_committed_v1_ledger_remains_valid_and_v1_optional_pairwise_works(self) -> None:
+    def test_committed_v2_ledger_is_valid_and_v1_optional_pairwise_works(self) -> None:
         committed = json.loads((REPO_ROOT / "docs" / "bdd-coverage.json").read_text(encoding="utf-8"))
-        self.assertEqual(committed["schema_version"], 1)
+        self.assertEqual(committed["schema_version"], 2)
+        self.assertEqual(committed["latest"]["drivers_executed"], ["in-process", "cli", "gui", "mcp"])
+        self.assertGreaterEqual(len(committed["history"]), 2)
+        self.assertEqual(committed["history"][0]["git_sha"], "9eaebc3")
         self.assertEqual(bc.validate_coverage_ledger(committed), [])
 
-        # Strip optional pairwise keys from v1 ledger -> must remain valid.
-        minimal = copy.deepcopy(committed)
+        # Build a valid schema_version=1 ledger (with pairwise keys) and confirm both
+        # full v1 and minimal v1 (without optional pairwise keys) validate cleanly.
+        v1_ledger = _build_synthetic_v1_ledger()
+        self.assertEqual(v1_ledger["schema_version"], 1)
+        self.assertEqual(bc.validate_coverage_ledger(v1_ledger), [])
+
+        minimal = copy.deepcopy(v1_ledger)
         for scope_obj in minimal["latest"]["scopes"].values():
             for metric_key in ("lines", "branches"):
                 ov = scope_obj[metric_key]["overlap"]
@@ -1012,6 +1020,147 @@ class TestNegativeDoubleCountingAndInvariantRejections(unittest.TestCase):
                 for pk in ("shared_in_process_cli", "shared_in_process_gui", "shared_cli_gui"):
                     ov.pop(pk, None)
         self.assertEqual(bc.validate_coverage_ledger(minimal), [])
+
+
+def _make_v1_metric(
+    total: int,
+    only_ip: int,
+    only_cli: int,
+    only_gui: int,
+    sh_ip_cli: int,
+    sh_ip_gui: int,
+    sh_cli_gui: int,
+    sh_all_3: int,
+) -> dict[str, Any]:
+    shared_2 = sh_ip_cli + sh_ip_gui + sh_cli_gui
+    ip_cov = only_ip + sh_ip_cli + sh_ip_gui + sh_all_3
+    cli_cov = only_cli + sh_ip_cli + sh_cli_gui + sh_all_3
+    gui_cov = only_gui + sh_ip_gui + sh_cli_gui + sh_all_3
+    comb_cov = only_ip + only_cli + only_gui + shared_2 + sh_all_3
+    return {
+        "total": total,
+        "in_process": {"covered": ip_cov, "pct": bc.compute_pct(ip_cov, total)},
+        "cli": {"covered": cli_cov, "pct": bc.compute_pct(cli_cov, total)},
+        "gui": {"covered": gui_cov, "pct": bc.compute_pct(gui_cov, total)},
+        "combined": {"covered": comb_cov, "pct": bc.compute_pct(comb_cov, total)},
+        "overlap": {
+            "only_in_process": only_ip,
+            "only_cli": only_cli,
+            "only_gui": only_gui,
+            "shared_2": shared_2,
+            "shared_in_process_cli": sh_ip_cli,
+            "shared_in_process_gui": sh_ip_gui,
+            "shared_cli_gui": sh_cli_gui,
+            "shared_all_3": sh_all_3,
+            "total_covered": comb_cov,
+            "uncovered": total - comb_cov,
+        },
+    }
+
+
+def _sum_v1_metrics(blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    return _make_v1_metric(
+        total=sum(b["total"] for b in blocks),
+        only_ip=sum(b["overlap"]["only_in_process"] for b in blocks),
+        only_cli=sum(b["overlap"]["only_cli"] for b in blocks),
+        only_gui=sum(b["overlap"]["only_gui"] for b in blocks),
+        sh_ip_cli=sum(b["overlap"]["shared_in_process_cli"] for b in blocks),
+        sh_ip_gui=sum(b["overlap"]["shared_in_process_gui"] for b in blocks),
+        sh_cli_gui=sum(b["overlap"]["shared_cli_gui"] for b in blocks),
+        sh_all_3=sum(b["overlap"]["shared_all_3"] for b in blocks),
+    )
+
+
+def _build_synthetic_v1_ledger() -> dict[str, Any]:
+    crates: list[dict[str, Any]] = []
+    for idx, name in enumerate(sorted(bc.CORE_CRATES)):
+        crates.append(
+            {
+                "name": name,
+                "group": "core",
+                "files": 3 + (idx % 4),
+                "lines": _make_v1_metric(100 + idx * 10, 5, 4, 6, 8, 9, 3, 40 + idx),
+                "branches": _make_v1_metric(40 + idx * 4, 2, 1, 3, 3, 4, 1, 12 + (idx % 5)),
+            }
+        )
+    for idx, name in enumerate(sorted(bc.SAMPLES_FIXTURES_CRATES)):
+        crates.append(
+            {
+                "name": name,
+                "group": "samples_fixtures",
+                "files": 2 + idx,
+                "lines": _make_v1_metric(50 + idx * 10, 2, 1, 3, 2, 3, 1, 10 + idx),
+                "branches": _make_v1_metric(20 + idx * 4, 1, 0, 1, 1, 1, 0, 4 + idx),
+            }
+        )
+
+    core_crates = [c for c in crates if c["group"] == "core"]
+    core_lines = _sum_v1_metrics([c["lines"] for c in core_crates])
+    core_branches = _sum_v1_metrics([c["branches"] for c in core_crates])
+    all_lines = _sum_v1_metrics([c["lines"] for c in crates])
+    all_branches = _sum_v1_metrics([c["branches"] for c in crates])
+
+    def _hist_scope(ln: dict[str, Any], br: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "lines_pct": ln["combined"]["pct"],
+            "lines_covered": ln["combined"]["covered"],
+            "lines_total": ln["total"],
+            "branches_pct": br["combined"]["pct"],
+            "branches_covered": br["combined"]["covered"],
+            "branches_total": br["total"],
+            "in_process_lines_pct": ln["in_process"]["pct"],
+            "cli_lines_pct": ln["cli"]["pct"],
+            "gui_lines_pct": ln["gui"]["pct"],
+            "in_process_branches_pct": br["in_process"]["pct"],
+            "cli_branches_pct": br["cli"]["pct"],
+            "gui_branches_pct": br["gui"]["pct"],
+        }
+
+    return {
+        "schema_version": 1,
+        "description": "Synthetic schema_version=1 3-backend BDD coverage ledger for unit tests.",
+        "latest": {
+            "generated_utc": "2026-12-10T10:00:00Z",
+            "git_sha": "9eaebc3",
+            "git_tag": "v0.43.0",
+            "toolchain": "rustc 1.100.1 (LLVM 23.1.5)",
+            "profile": "bdd-coverage",
+            "drivers_executed": ["in-process", "cli", "gui"],
+            "bdd_scenarios": {
+                "total": 203,
+                "active": 203,
+                "ignored": 0,
+                "disabled": 0,
+                "in_process": "203/203",
+                "cli": "173/173",
+                "gui": "200/200",
+                "total_executions": 576,
+            },
+            "excluded_crates": ["chip-bdd"],
+            "excluded_binary_wrappers": ["crates/chip-gui/src/main.rs"],
+            "scopes": {
+                "core_18": {"crate_count": 18, "lines": core_lines, "branches": core_branches},
+                "all_20": {"crate_count": 20, "lines": all_lines, "branches": all_branches},
+            },
+            "crates": crates,
+            "verification": {
+                "set_union_exact_lines": True,
+                "set_union_exact_branches": True,
+                "bounds_verified": True,
+                "overlap_partition_verified": True,
+                "inclusion_exclusion_verified": True,
+            },
+        },
+        "history": [
+            {
+                "label": "9eaebc3",
+                "git_sha": "9eaebc3",
+                "generated_utc": "2026-12-10T10:00:00Z",
+                "core_18": _hist_scope(core_lines, core_branches),
+                "all_20": _hist_scope(all_lines, all_branches),
+            }
+        ],
+    }
 
 
 class TestMonotonicLedgerMerge(unittest.TestCase):
@@ -1061,9 +1210,7 @@ class TestMonotonicLedgerMerge(unittest.TestCase):
         )
 
     def test_monotonic_v1_to_v2_upgrade_preserves_v043_history_verbatim(self) -> None:
-        v1_committed = json.loads(
-            (REPO_ROOT / "docs" / "bdd-coverage.json").read_text(encoding="utf-8")
-        )
+        v1_committed = _build_synthetic_v1_ledger()
         self.assertEqual(v1_committed["schema_version"], 1)
         orig_v1_entry = copy.deepcopy(v1_committed["history"][0])
 

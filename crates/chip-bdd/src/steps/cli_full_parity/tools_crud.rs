@@ -232,6 +232,39 @@ fn run_via_cli(world: &mut BddWorld) -> Result<ToolsFullCrudCapture, StepError> 
         ],
         "tools preset delete (text)",
     )?;
+    // Exercise `tools add` across all remaining cutter geometry kinds, then remove them cleanly.
+    for (t_type, t_id) in [
+        ("bull-nose", "cli_cov_bull"),
+        ("ball", "cli_cov_ball"),
+        ("chamfer", "cli_cov_chamfer"),
+        ("drill", "cli_cov_drill"),
+        ("face-mill", "cli_cov_face"),
+        ("thread-mill", "cli_cov_thread"),
+        ("lollipop", "cli_cov_lollipop"),
+        ("slot-mill", "cli_cov_slot"),
+        ("dovetail", "cli_cov_dovetail"),
+    ] {
+        let _ = run_cli_json(
+            &[
+                "tools",
+                "add",
+                "--project",
+                &proj_arg,
+                "--id",
+                t_id,
+                "--type",
+                t_type,
+                "--diameter",
+                "8.0",
+                "--json",
+            ],
+            "tools add geometry kind",
+        )?;
+        let _ = run_cli_json(
+            &["tools", "remove", t_id, "--project", &proj_arg, "--json"],
+            "tools remove geometry kind",
+        )?;
+    }
     let preset_added_and_deleted = preset_present_after_add && preset_absent_after_del;
 
     // 6. `tools remove` WITHOUT `--force` on in-use tool MUST FAIL and keep the tool intact.

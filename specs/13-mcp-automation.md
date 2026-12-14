@@ -1,6 +1,6 @@
 # 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
 
-> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, and **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**). Ships `49` core CAM tools (`58` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts.
+> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**, and **Phase 44 — Milestone p44-m1**). Ships `49` core CAM tools (`58` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts, verified end-to-end as `chip-bdd`'s fourth behavioral driver (`DriverKind::Mcp`).
 
 ---
 
@@ -220,3 +220,19 @@ sequenceDiagram
    - Adds live GUI tool **`gui_open_gcode_backplot`** and extends **`chipcutter://gui/state`** (`gui_get_session_state`) with `workspace_mode`, `backplot_file`, `backplot_active_line`, and `backplot_passed` fields.
 3. **CLI Reference & Agent Skill Synchronization (`p42-m3`, `p42-m5`–`p42-m6`):**
    - Regenerates `docs/cli-reference.{md,html}` (`26` top-level `chipcutter` subcommands including `verify-gcode` and all multi-model/part-placement subcommands) and updates `skills/chipcutter-cli/references/{project-and-cad,setups-wcs-stock,analysis-simulation-build}.md`, locked in by `cli_docs_parity` and `cli_skill_parity`.
+
+---
+
+## 11. Phase 44 Extensions — 28 Core Schema/Response Parity Fixes & `McpDriver` 4th BDD Backend (Completed — p44-m1)
+
+1. **28 Core MCP Tool Schema & Structured-JSON Response Parity Updates (Zero New Core Tools; `49` Core / `58` GUI Tools Unchanged):**
+   - **`simulate` (9 parity items):** Wires `tolerance_mm` and `verify_tabs` into `SimVerificationConfig`; adds optional `initial_stock_from_part`, `smooth_preview`, `probe_rays`, `rotary_u_zones`, and write-gated `cl_bundle_path` request parameters; emits structured `error_report`, `stock_kind`, `tab_verification`, `ray_probes`, `smooth_preview`, `rotary_zone_metrics`, `carried_over_from_setup`, `starting_stock_volume_mm3`, and `cumulative_error_report`.
+   - **`setup_inspect` (4 parity items):** Emits structured `wcs_frame`, `rotary_envelope`, `stock_cylinder`, and resolved `probed_pin_datum`.
+   - **`setup_set_wcs` (1 grouped item):** Supports `origin_mode: "fixture_pin"` (`fixture_id`, `pin_id`, `z_datum`, `emit_probe_datum_macro`), returning resolved `probed_pin_datum`.
+   - **`measure` (1 item):** Replaces debug-string formatting in `"bore"` / `"bores"` / `"faces"` branches with structured `serde_json::to_value(&res)` exact-`f64` measurement payloads.
+   - **`project_models` (`reload` & `transform`, 2 items):** `reload` emits per-operation `operation_outcomes[]` and honors `allow_needs_repick: bool`; `transform` accepts non-uniform `scale_xyz: [sx, sy, sz]`.
+   - **`workholding_add` & `workholding_wizard` (1 grouped item):** Exposes full parameters and structured JSON reports for `pin`, `plate_clamp`, and `rotary` fixtures plus `plate_flip_wizard`, `flip_jig`, and `soft_jaws` wizards.
+   - **10 Additional Single-Field Parity Fixes:** `build_gcode` per-file summary metadata (`path`, `setup_id`, `line_count`, `byte_len`, `header_comments`, `warnings[]`); `reach_analyze` structured `issue_counts` and per-finding flute/stickout/radius requirements; `cad_import_2d` `join_tol_mm`/`svg_dpi` inputs and `available_layers[]`/`canvas_size_mm` outputs; `sketch_manage` `ParamLength` expression strings plus `hershey_mono`/`h_align`/`v_align`; `tools_calc` `feed_mm_min`/`max_thinning_mult` overrides; `tools_manage(import_fusion)` structured `warnings[]`; `op_edit` downstream `invalidated_op_ids[]`; `posts_manage(edit)` `coord_decimals`; `machines_manage(edit)` `travel_x_mm`; and `setup_set_model_pose` (`rot_axis`/`rot_angle_deg`) + `setup_set_stock` (optional `mode` + `stock_translate_mm`).
+2. **4th Behavioral Verification Driver (`DriverKind::Mcp` in `crates/chip-bdd/src/driver/mcp/`):**
+   - Executes all applicable non-GUI behavioral scenarios (`0` `Not Yet Supported`, `100%` passing) directly in-process via real JSON-RPC 2.0 `McpServer::handle_request` over `HeadlessMcpBackend` with isolated `TempWorkspacePool` project/config roots (zero subprocess spawns, `cfg(test) = false`).
+   - Verified alongside `in-process`, `cli`, and `gui` in `.github/workflows/ci.yml`'s 4-driver `bdd-suite` matrix and `scripts/bdd_coverage.py`'s 4-backend `schema_version = 2` LLVM line & branch coverage pipeline, plus dedicated full-surface scenarios in [`behavior/automation/mcp_full_surface_and_resources.feature`](../behavior/automation/mcp_full_surface_and_resources.feature) covering core tool workflows, all static/template resources and guided prompts, default read-only + workspace-escape + `stdio` transport guarantees, and live desktop GUI MCP tools.

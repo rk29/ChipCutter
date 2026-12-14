@@ -152,6 +152,7 @@ jobs:
     name: BDD Line & Branch Coverage
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -175,7 +176,7 @@ jobs:
       - name: Run Python coverage & progression unit tests
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
-      - name: Collect & verify 3-backend BDD line & branch coverage
+      - name: Collect & verify 4-backend BDD line & branch coverage
         run: |
           python3 scripts/bdd_coverage.py \
             --target-dir target/bdd-coverage \

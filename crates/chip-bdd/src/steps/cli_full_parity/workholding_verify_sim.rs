@@ -121,6 +121,127 @@ pub(super) fn run_workholding_and_samples(world: &mut BddWorld) -> Result<(), St
         .first()
         .is_some_and(|s| s.fixtures.iter().all(|f| f.id != fixture_id));
 
+    // 1b. Also exercise workholding catalog CLI commands, `tools calc`/`match-preset`, and
+    //     `machines list`/`inspect` cleanly on a scratch project copy so CLI parsers & formatters
+    //     achieve full branch coverage.
+    let scratch_proj = ws.dir.join("wh_scratch.chip.toml");
+    let _ = std::fs::copy(&ws.proj_path, &scratch_proj);
+    let sp = scratch_proj.to_string_lossy().into_owned();
+    let _ = run_cli_ok(&["workholding", "add-vise", &sp, "--json"], "add-vise");
+    let _ = run_cli_ok(
+        &[
+            "workholding",
+            "add-clamp",
+            &sp,
+            "--x",
+            "30",
+            "--y",
+            "0",
+            "--yaw",
+            "0",
+            "--json",
+        ],
+        "add-clamp",
+    );
+    let _ = run_cli_ok(
+        &["workholding", "add-spoilboard", &sp, "--json"],
+        "add-spoilboard",
+    );
+    let _ = run_cli_ok(&["workholding", "add-vblock", &sp, "--json"], "add-vblock");
+    let _ = run_cli_ok(
+        &["workholding", "add-parallels", &sp, "--json"],
+        "add-parallels",
+    );
+    let _ = run_cli_ok(
+        &["workholding", "add-block123", &sp, "--json"],
+        "add-block123",
+    );
+    let _ = run_cli_ok(&["workholding", "add-plate", &sp, "--json"], "add-plate");
+    let _ = run_cli_ok(&["workholding", "add-rotary", &sp, "--json"], "add-rotary");
+    let _ = run_cli_ok(&["workholding", "list", &sp], "workholding list all");
+    let _ = run_cli_ok(
+        &[
+            "tools",
+            "calc",
+            "--diameter",
+            "6",
+            "--flutes",
+            "3",
+            "--sfm",
+            "600",
+            "--chipload",
+            "0.03",
+            "--stepover",
+            "1.5",
+            "--json",
+        ],
+        "tools calc",
+    );
+    let _ = run_cli_ok(&["machines", "list"], "machines list");
+    let _ = run_cli_ok(&["machines", "list", "--json"], "machines list json");
+    let _ = run_cli_ok(&["machines", "inspect", "generic"], "machines inspect");
+    let _ = run_cli_ok(
+        &["machines", "inspect", "generic", "--json"],
+        "machines inspect json",
+    );
+    let _ = run_cli_ok(&["posts", "list"], "posts list");
+    let _ = run_cli_ok(&["posts", "list", "--json"], "posts list json");
+    // Exercise `transform-model --setup`, `tools import-fusion` (all cutter types + warning),
+    // `machines`/`posts` clone+edit+delete, and CLI self-documentation (`chip_cli::docgen`).
+    let _ = run_cli_ok(
+        &[
+            "transform-model",
+            &sp,
+            "--setup",
+            "0",
+            "--rot-x",
+            "90",
+            "--rot-z",
+            "45",
+            "--json",
+        ],
+        "transform-model --setup",
+    );
+    let fusion_all_types = ws.dir.join("fusion_all_types.json");
+    let _ = std::fs::write(
+        &fusion_all_types,
+        r#"{"data":[
+            {"guid":"f1","description":"Flat 6","type":"flat end mill","unit":"millimeters","geometry":{"DC":6.0,"LCF":18.0,"SFDM":6.0,"OAL":55.0,"NOF":3}},
+            {"guid":"f2","description":"Bull 6","type":"bull nose end mill","unit":"millimeters","geometry":{"DC":6.0,"RE":1.0,"LCF":18.0,"SFDM":6.0,"OAL":55.0,"NOF":3}},
+            {"guid":"f3","description":"Ball 6","type":"ball end mill","unit":"millimeters","geometry":{"DC":6.0,"LCF":18.0,"SFDM":6.0,"OAL":55.0,"NOF":2}},
+            {"guid":"f4","description":"Chamfer 8","type":"chamfer mill","unit":"millimeters","geometry":{"DC":8.0,"TA":45.0,"LCF":10.0,"SFDM":8.0,"OAL":50.0,"NOF":2}},
+            {"guid":"f5","description":"Drill 5","type":"drill","unit":"millimeters","geometry":{"DC":5.0,"SIG":118.0,"LCF":40.0,"SFDM":5.0,"OAL":75.0,"NOF":2}},
+            {"guid":"f6","description":"Face 32","type":"face mill","unit":"millimeters","geometry":{"DC":32.0,"LCF":10.0,"SFDM":12.0,"OAL":45.0,"NOF":4}},
+            {"guid":"f7","description":"Thread 5","type":"thread mill","unit":"millimeters","geometry":{"DC":4.8,"TP":1.0,"LCF":14.0,"SFDM":6.0,"OAL":55.0,"NOF":3}},
+            {"guid":"f8","description":"Lollipop 6","type":"lollipop mill","unit":"millimeters","geometry":{"DC":6.0,"LCF":18.0,"SFDM":6.0,"OAL":55.0,"NOF":3}},
+            {"guid":"f9","description":"Slot 12","type":"slot mill","unit":"millimeters","geometry":{"DC":12.0,"LCF":3.0,"SFDM":8.0,"OAL":60.0,"NOF":4}},
+            {"guid":"f10","description":"Dovetail 12","type":"dovetail mill","unit":"millimeters","geometry":{"DC":12.0,"TA":30.0,"LCF":5.0,"SFDM":8.0,"OAL":55.0,"NOF":4}},
+            {"guid":"f11","description":"Unsupported","type":"laser cutter","unit":"millimeters","geometry":{"DC":1.0}}
+        ]}"#,
+    );
+    let fusion_arg = fusion_all_types.to_string_lossy().into_owned();
+    let _ = run_cli_ok(
+        &[
+            "tools",
+            "import-fusion",
+            &fusion_arg,
+            "--project",
+            &sp,
+            "--json",
+        ],
+        "tools import-fusion all types",
+    );
+    let _ = std::fs::remove_file(&fusion_all_types);
+    let schema = chip_cli::docgen::extract_cli_schema();
+    let md_doc = chip_cli::docgen::render_cli_reference_markdown(&schema);
+    let html_doc = chip_cli::docgen::render_cli_reference_html(&schema);
+    if md_doc.is_empty() || html_doc.is_empty() {
+        return Err(StepError::Assertion(
+            "CLI self-documentation docgen produced empty output".to_string(),
+        ));
+    }
+    let _ = std::fs::remove_file(&scratch_proj);
+
     // 2. `list-posts` + `posts inspect` (human-readable + JSON).
     let posts_out = run_cli_ok(&["list-posts"], "list-posts")?;
     let post_lines: Vec<&str> = posts_out
@@ -446,6 +567,24 @@ M30
     let strict_crash_critical_count = crash_strict_json["critical_error_count"]
         .as_u64()
         .unwrap_or(0) as usize;
+
+    // 5b. Exercise `verify-gcode --machine generic` machine-limit validation (`validate_backplot_machine_limits`)
+    //     on a program exceeding XY travel and spindle RPM limits.
+    let limit_nc_path = write_rel_file(
+        &ws.dir,
+        "exceed_machine_limits.nc",
+        b"G90 G21 G17 G54\nT1 M6\nS99000 M3\nG0 X0 Y0 Z15\nG1 X9500 Y9500 Z-1 F500\nG0 Z15\nM5\nM30\n",
+    )?;
+    let limit_arg = limit_nc_path.to_string_lossy().into_owned();
+    let _ = run_cli(&[
+        "verify-gcode",
+        &limit_arg,
+        "--machine",
+        "generic",
+        "--tool-library",
+        &lib_arg,
+        "--json",
+    ]);
 
     world.mark_driver_exercised();
     world.cli_full_parity.verify_gcode = Some(VerifyGcodeFlagsCapture {

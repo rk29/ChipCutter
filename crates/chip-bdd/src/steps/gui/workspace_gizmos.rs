@@ -415,6 +415,7 @@ fn handle_inspect_simulation_hud(world: &mut BddWorld) -> Result<(), StepError> 
     app.sim_panel_mut().jump_to_time(total_sec * 0.5);
     app.sim_panel_mut().is_playing = true;
     app.sim_panel_mut().speed_multiplier = 2.0;
+    super::inspectors_modals::deep_coverage::exercise_sim_viewport_display_modes(app);
     app.set_sim_stock_display_mode_headless(SimStockDisplayMode::ErrorHeatmap);
 
     let texts = pump_panel_and_assert_ascii_glyphs(
@@ -819,6 +820,9 @@ fn handle_command_palette_and_escape_cascade(world: &mut BddWorld) -> Result<(),
     }
     let top_menus_and_toolbar_rendered =
         top_texts.iter().any(|t| t == "File") && top_texts.iter().any(|t| t == "Edit");
+    super::inspectors_modals::deep_coverage::exercise_menus_browser_context_menus_and_panes(
+        &ctx, app, &mut ft,
+    )?;
 
     let ops_before = app.project().setups[0].operations.len();
     app.run_palette_command(CommandId::AddOpPocket2D, &ctx);
@@ -1473,6 +1477,9 @@ fn handle_viewport_overlays_and_tab_pick(world: &mut BddWorld) -> Result<(), Ste
             || t.contains("Stickout")
             || t.contains("Flute")
     });
+    super::inspectors_modals::deep_coverage::exercise_boundary_previews_and_viewport_picking(
+        &ctx, app, &mut ft,
+    )?;
 
     // 4. Manual holding-tab placement & removal via real viewport placement handler
     let mut sk = SketchLayer::new("sk_tabs", "Tab Contour Sketch", "setup_1");

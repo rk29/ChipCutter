@@ -672,6 +672,83 @@ impl GuiMcpLiveSession {
             && part_json["gizmo_enabled"].as_bool() == Some(true)
             && matches!(self.app.inspector_focus(), InspectorFocus::Setup { .. });
 
+        // 3b. Also exercise all camera presets, visibility flags, focus targets, and session state
+        //     over the live GUI MCP bridge (`gui_set_camera`, `gui_set_visibility`, `gui_focus_item`).
+        for preset in [
+            "iso",
+            "top",
+            "bottom",
+            "front",
+            "back",
+            "right",
+            "left",
+            "setup_top",
+            "sketch",
+            "fit",
+        ] {
+            let _ = self.call_rpc(
+                "tools/call",
+                json!({ "name": "gui_set_camera", "arguments": { "preset": preset } }),
+            )?;
+        }
+        let _ = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_set_camera",
+                "arguments": { "eye_mm": [100.0, -100.0, 120.0], "target_mm": [0.0, 0.0, 0.0], "orthographic": true }
+            }),
+        )?;
+        let _ = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_set_visibility",
+                "arguments": {
+                    "toolpaths": true, "rapids": false, "stock": true, "fixtures": true,
+                    "ghost_part": true, "sim_stock": true, "sim_cutter": true,
+                    "sim_heatmap": true, "z_planes": true, "grid": true
+                }
+            }),
+        )?;
+        let _ = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_set_visibility",
+                "arguments": { "cutting_speed_heatmap": true, "reach_heatmap": true }
+            }),
+        )?;
+        let _ = self.call_rpc(
+            "tools/call",
+            json!({
+                "name": "gui_set_visibility",
+                "arguments": { "finish_heatmap": true, "reach_heatmap": false }
+            }),
+        )?;
+        for (kind, tab) in [
+            ("project", None),
+            ("setup", Some("wcs")),
+            ("setup", Some("stock")),
+            ("setup", Some("heights")),
+            ("setup", Some("fixtures")),
+            ("setup", Some("rotary")),
+            ("operation", Some("tool")),
+            ("operation", Some("geometry")),
+            ("operation", Some("heights")),
+            ("operation", Some("linking")),
+        ] {
+            let mut args = json!({ "kind": kind, "index": 0 });
+            if let Some(t) = tab {
+                args["tab"] = json!(t);
+            }
+            let _ = self.call_rpc(
+                "tools/call",
+                json!({ "name": "gui_focus_item", "arguments": args }),
+            )?;
+        }
+        let _ = self.call_rpc(
+            "tools/call",
+            json!({ "name": "gui_get_session_state", "arguments": {} }),
+        )?;
+
         let focus_capture = crate::steps::mcp_full_surface::McpGuiFocusCapture {
             focus_item_ok,
             select_model_ok,
