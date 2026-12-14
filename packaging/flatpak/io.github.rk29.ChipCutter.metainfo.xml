@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.44.0" date="2026-12-14">
+      <description>
+        <p>Feature release completing Phase 44 4th MCP BDD Backend, N-Backend Coverage Pipeline, &amp; +20pp Behavioral Coverage Expansion (p44-m1–p44-m7):</p>
+        <ul>
+          <li>Elevated ChipCutter's Model Context Protocol server (chip-mcp) to a first-class 4th chip-bdd driver (DriverKind::Mcp) alongside InProcess, CLI, and GUI, closing 28 targeted schema and structured-JSON response parity gaps across existing core MCP tools and expanding the CI bdd-suite matrix to all 4 drivers.</li>
+          <li>Generalized ChipCutter's behavior-test-only LLVM coverage engine (scripts/bdd_coverage.py), ledger (docs/bdd-coverage.json), and progression dashboard (docs/progression.html) to an N-backend schema_version = 2 architecture with mathematically verified exact set-union, disjoint overlap partition, and weighted inclusion-exclusion proofs preserving v0.43.0's 3-backend history entry.</li>
+          <li>Added 52 new contextual Gherkin BDD scenarios across 13 new .feature files (leaving all 83 pre-existing .feature files bit-for-bit untouched) covering MCP full surface, CAM strategies/advisor, post dialects/controls, backplot faults, STL/OBJ/3MF meshes, 2D sketches/vectors, persistence security, GPU stock sim, periodic B-Rep/measurements, built-in samples, complete CLI subcommand parity, and desktop GUI inspectors/modals/shortcuts/gizmos—reaching 292 Active scenarios across 96 features (1,063/1,063 4-driver parity, 0 @ignore, 0 unsupported).</li>
+          <li>Lifted live verified 4-backend LLVM 23.1.5 behavior-test-only coverage by +21.45 pp on Core 18 lines (73.09%, 133,432/182,552) and +24.27 pp on All 20 lines (74.15%, 142,443/192,100), lifted chip-mcp line coverage by +49.35 pp to 75.27% (7,510/9,977), raised branch coverage to 53.35% Core 18 / 53.62% All 20, expanded the Python telemetry test suite to 60/60 passing tests, and added zero new external Rust crate dependencies.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.43.0" date="2026-12-13">
       <description>
         <p>Feature release completing Phase 43 Behavior-Test-Only Line &amp; Branch Coverage Reporting &amp; Progression Integration (p43-m1–p43-m4):</p>
