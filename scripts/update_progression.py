@@ -257,6 +257,15 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "and synced specs/developer docs/release gate (p43-m4); "
         "0 new Rust dependencies, 0 .feature changes (240 Active BDD across 83 features, 687/687 3-driver parity, 0 NYS, 0 @ignore), 51/51 Python telemetry unit & negative tests, avg_fn_cx 4.77, 0 files >2.5k"
     ),
+    "v0.44.0": (
+        "Phase 44 (p44-m1\u2013p44-m7): 4th MCP BDD Backend, N-Backend Coverage Pipeline, & +20pp Behavioral Coverage Expansion \u2014 "
+        "closed 28 core chip-mcp schema/JSON parity gaps, added DriverKind::Mcp 4th BDD backend over real McpServer::handle_request, & expanded CI bdd-suite to 4 drivers (p44-m1), "
+        "generalized scripts/bdd_coverage.py, docs/bdd-coverage.json, scripts/update_progression.py, & docs/progression.html to N-backend schema_version=2 with weighted inclusion-exclusion proofs preserving v0.43.0 history (p44-m2), "
+        "added 52 contextual BDD scenarios across 13 new .feature files (0 edits to 83 pre-existing .feature files) covering MCP full surface, CAM/advisor/post/backplot (p44-m3), mesh/sketches/persistence/periodic-CAD/GPU-sim/samples (p44-m4), complete CLI parity (p44-m5), & desktop GUI inspectors/modals/shortcuts/gizmos (p44-m6), "
+        "and captured live verified 4-backend LLVM 23.1.5 coverage (Core 18: 73.09% lines [133,432/182,552, +21.45pp] / 53.35% branches [20,541/38,504, +13.30pp]; All 20: 74.15% lines [142,443/192,100, +24.27pp] / 53.62% branches [21,265/39,662, +14.48pp]; chip-mcp 75.27% lines [+49.35pp]; 0 double-counting) (p44-m7); "
+        "+31,199 Rust SLOC (+42 #[test] + +52 BDD -> 1,360 distinct tests: 1,068 #[test] + 292 Active BDD across 96 features, 1,063/1,063 4-driver parity, 0 NYS, 0 @ignore), "
+        "60/60 Python tests, 0 new Rust deps, template-aware reuse 141/613 (23.00%, 3.27x across 2,007 inv, 84 templates matching 1,154 inv, 76.5% inv reused), avg_fn_cx 4.70 (-0.07), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -319,6 +328,13 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "9eaebc3": [172],  # p43-m1
     "99b7dfb": [174],  # p43-m3
     "9df75bb": [175],  # p43-m4
+    "e6271e6": [176],  # p44-m1
+    "d676fc2": [177],  # p44-m2
+    "68f9d6a": [178],  # p44-m3
+    "72ed07a": [179],  # p44-m4
+    "24f133f": [180],  # p44-m5
+    "60c5b32": [181],  # p44-m6
+    "5c64287": [182],  # p44-m7
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -410,6 +426,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1797188546,
         "label": "Phase 43 \u00b7 v0.43.0 BDD Coverage",
         "detail": "p43-m1\u2013p43-m4: Dedicated [profile.bdd-coverage] & LLVM 23.1.5 behavior-test-only line/branch coverage engine (scripts/bdd_coverage.py) with exact set-union deduplication proofs across in-process/cli/gui, verified docs/bdd-coverage.json ledger (Core 18: 51.64% lines / 40.05% branches; All 20: 49.88% / 39.14%; 0 double-counting), interactive Canvas 2D coverage dashboard in docs/progression.html, & bdd-coverage CI job; 51/51 Python tests, 0 new Rust deps, 0 .feature changes (240 Active BDD, 687/687, 0 NYS, 0 @ignore), Cx 4.77, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1797226272,
+        "label": "Phase 44 \u00b7 v0.44.0 4-Backend BDD & +20pp",
+        "detail": "p44-m1\u2013p44-m7: DriverKind::Mcp 4th BDD backend + 28 chip-mcp parity fixes, N-backend schema_version=2 coverage engine & weighted inclusion-exclusion proofs, +52 BDD scenarios across 13 new .feature files (0 edits to 83 existing); Core 18 lines 51.64% -> 73.09% (+21.45pp), All 20 lines 49.88% -> 74.15% (+24.27pp), chip-mcp 25.92% -> 75.27% (+49.35pp), branches 53.35% / 53.62% (0 double-counting); +31,199 SLOC, 292 Active BDD across 96 features (1,063/1,063 4-driver parity, 0 NYS, 0 @ignore), 1,360 tests + 60 Py, reuse 141/613 (23.00%, 3.27x across 2,007 inv), Cx 4.70 (-0.07), 0 >2.5k",
         "kind": "milestone",
     },
 ]
