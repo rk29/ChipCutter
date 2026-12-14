@@ -1861,106 +1861,107 @@
     </div>
   </section>
 
-  <!-- v0.41.0 (PHASE 41) HIGHLIGHTS, PRIOR v0.40.0/v0.40.1 SCORECARD & PHASE 42 RECOMMENDATIONS -->
+  <!-- v0.44.0 (PHASE 44) HIGHLIGHTS, PRIOR v0.43.0 SCORECARD & PHASE 45+ RECOMMENDATIONS -->
   <section class="panel">
     <div class="panel-header">
       <div>
-        <h2 class="panel-title"><code>v0.41.0</code> (Phase 41 · <code>p41-m1–p41-m5</code> · <code>5b2fb72</code>) Highlights, Prior (<code>v0.40.0</code>/<code>v0.40.1</code>) Scorecard &amp; Phase 42 Watch-Items</h2>
-        <p class="panel-subtitle">Synthesis of the 9 post-<code>v0.40.1</code> commits through <strong><code>v0.41.0</code></strong> (<code>940d8c9..5b2fb72</code>): <strong><code>Adaptive3D</code> analytical <code>FromPreviousTool</code> Minkowski rest subtraction</strong>, <strong><code>Waterline3D</code> <code>even_stepdowns</code></strong>, <strong><code>Pocket2D</code> finish-wall tangent leads/seam-overlap &amp; <code>linking_tab_visibility</code> inspector cleanup</strong> (<code>p41-m1</code>), <strong><code>chip-geom2d</code> courtyard-hole <code>union_simple_ccw_loops</code> boolean fix</strong> (<code>p41-m3</code>), &amp; <strong><code>+20</code> new 3-driver contextual BDD scenarios</strong> across <code>5</code> new features (<code>p41-m2–p41-m4</code>) — lifting ChipCutter past <strong><code>400,553</code> Rust SLOC</strong> with <strong><code>222</code> active BDD scenarios</strong> (<strong><code>636/636</code></strong>, <strong><code>0 @ignore</code></strong>, <strong><code>0</code> NYS</strong>), <strong><code>1,196</code> total tests</strong>, <strong><code>3.45×</code> reuse ratio</strong> (<code>78.5%</code> inv reused, single-use <code>Given</code>s <code>34 → 35</code>), <strong><code>avg_fn_cx 4.73</code></strong>, &amp; <strong><code>0</code> files &gt;2,500 LOC</strong></p>
+        <h2 class="panel-title"><code>v0.44.0</code> (Phase 44 · <code>p44-m1–p44-m7</code> · <code>2fec6f3</code>) Highlights, Prior (<code>v0.43.0</code>) Scorecard &amp; Phase 45+ Watch-Items</h2>
+        <p class="panel-subtitle">Synthesis of the 10 post-<code>v0.43.0</code> commits through <strong><code>v0.44.0</code></strong> (<code>4da8d5f..2fec6f3</code>): <strong>4th BDD backend (<code>DriverKind::Mcp</code>) &amp; <code>28</code> core MCP schema/response parity fixes</strong> (<code>p44-m1</code>), <strong>N-backend <code>schema_version = 2</code> coverage engine &amp; dashboard</strong> with exact weighted inclusion-exclusion (<code>p44-m2</code>), <strong><code>+52</code> new behavioral scenarios across <code>13</code> new <code>.feature</code> files</strong> (<code>p44-m3–p44-m6</code>, <code>0</code> edits to all <code>83</code> pre-existing features), &amp; <strong>live 4-backend LLVM <code>23.1.5</code> coverage capture</strong> (<code>p44-m7</code>) — lifting ChipCutter to <strong><code>456,675</code> Rust SLOC</strong> with <strong><code>292</code> active BDD scenarios</strong> (<strong><code>1,063/1,063</code></strong> 4-driver parity, <strong><code>0 @ignore</code></strong>, <strong><code>0</code> NYS</strong>), <strong><code>Core 18: 73.09%</code> lines (<code>+21.45 pp</code>)</strong>, <strong><code>All 20: 74.15%</code> lines (<code>+24.27 pp</code>)</strong>, <strong><code>3.27×</code> reuse ratio</strong> (<code>84</code> templates, <code>76.5%</code> inv reused), <strong><code>avg_fn_cx 4.70</code></strong>, &amp; <strong><code>0</code> files &gt;2,500 LOC</strong></p>
       </div>
     </div>
 
     <div class="insights-grid">
       <div class="insight-card" style="--card-accent: #38bdf8">
         <h4>
-          Phase 41 (<code>p41-m1</code>) · Analytical 3D Rest, Even Stepdowns, &amp; Finish Leads
-          <span class="status-pill status-exceeded">+10 Parity Tests · GUI/CLI Aligned</span>
+          Phase 44 (<code>p44-m1</code>) · 4th BDD Backend (<code>DriverKind::Mcp</code>) &amp; 28 Parity Fixes
+          <span class="status-pill status-exceeded">chip-mcp 25.9% → 75.3% (+49.4 pp)</span>
         </h4>
         <p>
-          <strong><code>657901d</code>:</strong> Implemented analytical per-slice <code>FromPreviousTool</code> Minkowski rest subtraction in <code>Adaptive3D</code>, wired <code>Waterline3D</code> <code>even_stepdowns</code> uniform Z-level spacing, added <code>Pocket2D</code> finish-wall tangent lead-in/lead-out transitions &amp; seam-overlap, and unified <code>linking_tab_visibility</code> inspector rules across <code>Pocket2D</code>, <code>Adaptive3D</code>, &amp; <code>Waterline3D</code> (<code>+672</code> LOC in <code>chip-cam/tests/p41_parity.rs</code>).
+          <strong><code>e6271e6</code>:</strong> Added <code>DriverKind::Mcp</code> executing in-process over real <code>McpServer::handle_request</code> (<code>HeadlessMcpBackend</code>) with isolated workspaces &amp; config dirs, closing <code>28</code> schema and structured-JSON response parity gaps across existing tools with zero new core tools or dependencies. Expanded CI's <code>bdd-suite</code> matrix to <code>[in-process, cli, gui, mcp]</code> and contributed <strong><code>2,727</code> unique Core-18 lines</strong> &amp; <strong><code>449</code> unique branches</strong> exercised exclusively via MCP.
         </p>
       </div>
 
       <div class="insight-card" style="--card-accent: #34d399">
         <h4>
-          Phase 41 (<code>p41-m2–p41-m4</code>) · Contextual BDD Stress-Test
-          <span class="status-pill status-exceeded">+20 Scenarios · Givens 34 → 35</span>
+          Phase 44 (<code>p44-m2</code> &amp; <code>p44-m7</code>) · N-Backend Coverage (<code>schema_version = 2</code>)
+          <span class="status-pill status-exceeded">5 Exact Proofs · 60/60 Py Tests</span>
         </h4>
         <p>
-          <strong><code>51c6ab6..ecca1ea</code>:</strong> Delivered <code>+20</code> complex Pocket2D, rotary open-pocket, Adaptive3D, Waterline3D, &amp; pocket-inspector scenarios purely on <code>WorldCursor</code>/<code>ModelFeatures</code>/<code>ContextSimPlan</code> (<code>81</code> lowercase <code>kebab-case</code> <code>StepParam</code> enums / <code>433</code> variants, <code>0</code> unused): single-use <code>Given</code>s grew only <code>34 → 35</code> (<code>+1</code>) across <code>+180</code> invocations while reuse ratio reached an all-time high of <strong><code>3.45×</code></strong> (<strong><code>78.5%</code></strong> of all <code>1,561</code> invocations reused; <code>69</code> templates match <code>934</code> inv = <code>59.8%</code>)!
+          <strong><code>d676fc2</code> &amp; <code>5c64287</code>:</strong> Generalized <code>scripts/bdd_coverage.py</code>, <code>docs/bdd-coverage.json</code>, <code>scripts/update_progression.py</code>, &amp; <code>docs/progression.html</code> to arbitrary N-backend coverage (preserving <code>v0.43.0</code>'s 3-backend baseline losslessly in <code>history[0]</code>), enforcing <code>set_union_exact</code>, bounds, overlap partition, and exact N-set weighted inclusion-exclusion while eliminating LLVM counter false sharing via parallel <code>RAYON_NUM_THREADS=1</code> driver runs.
         </p>
       </div>
 
       <div class="insight-card" style="--card-accent: #a78bfa">
         <h4>
-          <code>p41-m3</code> · Real 2D Boolean Bug Caught by 3D Rest BDD
-          <span class="status-pill status-exceeded">chip-geom2d Courtyard-Hole Fix</span>
+          Phase 44 (<code>p44-m3–p44-m6</code>) · <code>+52</code> Scenarios &amp; <code>+21.45 pp</code> Line Lift
+          <span class="status-pill status-exceeded">Core 73.09% · All 74.15%</span>
         </h4>
         <p>
-          <strong><code>19b6ac3</code>:</strong> Authoring the <code>Adaptive3D</code> <code>FromPrecedingOperations</code> bossed-cavity rest scenario exposed a courtyard-hole drop in <code>chip_geom2d::region::union_simple_ccw_loops</code> when uniting swept regions enclosing an interior boss. Fixed <code>region.rs</code> (<code>+44</code> SLOC / <code>+34</code> tests) &amp; paired all Phase 41 assertion modules with Rule 4 negative tests (<code>p41_negative_tests.rs</code>, <code>+22</code> meta-tests → <code>143</code> total).
+          <strong><code>60c5b32..72ed07a</code>:</strong> Promoted <code>52</code> scenarios across <code>13</code> new <code>.feature</code> files (<strong><code>0</code> edits to <code>83</code> pre-existing features</strong>) spanning CAM/Advisor/Post/Backplot, Mesh/Sketches/Persistence/Periodic-CAD/GPU-Sim/Samples, all <code>54/118</code> previously uncalled CLI subcommands, and headless GUI inspectors/modals/shortcuts/gizmos — surging <code>chip-gui +32.37 pp</code>, <code>chip-cli +30.62 pp</code>, <code>chip-cad +31.41 pp</code>, <code>chip-sketch +30.97 pp</code>, <code>chip-mesh-io +45.31 pp</code>, &amp; <code>chip-demos 9.66% → 94.20%</code> while catching real legacy-migration &amp; extended-WCS bugs.
         </p>
       </div>
 
       <div class="insight-card" style="--card-accent: #22c55e">
         <h4>
-          400k Rust SLOC Milestone &amp; <code>v0.41.0</code> Release Gate
-          <span class="status-pill status-good">636 / 636 · 0 @ignore</span>
+          <code>v0.44.0</code> Release Gate &amp; 4-Driver Parity
+          <span class="status-pill status-good">1,063 / 1,063 · 0 @ignore</span>
         </h4>
         <p>
-          <strong><code>v0.41.0</code> (<code>5b2fb72</code>):</strong> Crossed <strong><code>400,553</code></strong> Rust SLOC (<strong><code>41.6%</code></strong> verif, <strong><code>0.72:1</code></strong> ratio, <code>0.95</code> BDD scen/kLOC) at <strong><code>avg_fn_cx 4.73</code></strong> (<code>&lt; 4.75</code>) with <strong><code>0</code> files &gt;2,500 LOC</strong> (<code>pocket2d.rs</code> <code>2,405</code> LOC, <code>-95</code> margin; max BDD <code>2,044</code>). Passed full <code>1,196</code>-test gate, dual <code>clippy</code>, dual <code>cargo deny</code>, <code>--check-step-stats-parity</code>, &amp; <code>636/636</code> <code>--release</code> 3-driver BDD parity.
+          <strong><code>v0.44.0</code> (<code>2fec6f3</code>):</strong> Reached <strong><code>456,675</code></strong> Rust SLOC (<code>21</code> crates, <code>44.9%</code> verif, <code>1.16</code> BDD scen/kLOC) while pulling <strong><code>avg_fn_cx</code> down to <code>4.70</code></strong> (<code>&lt; 4.75</code>) with <strong><code>0</code> files &gt;2,500 LOC</strong> (<code>app/mod.rs</code> <code>2,424</code> LOC, <code>-76</code> margin; max BDD <code>2,115</code>). Passed <code>CHIP_BDD_SEEDS=3</code> across all <code>4</code> drivers, <code>60/60</code> Python tests, dual <code>clippy</code>/<code>deny</code>, <code>--check-step-stats-parity</code>, &amp; <code>--check-coverage-ledger</code>.
         </p>
-        <div class="parity-strip" id="highlights-parity-strip">
-          <div class="parity-box"><div class="p-lbl">In-Process</div><div class="p-val">222/222</div><div class="p-sub">0 NYS · 0 @ignore</div></div>
-          <div class="parity-box"><div class="p-lbl">CLI Driver</div><div class="p-val">193/193</div><div class="p-sub">0 NYS · 29 GUI/desk N/A</div></div>
-          <div class="parity-box"><div class="p-lbl">GUI Driver</div><div class="p-val">221/221</div><div class="p-sub">0 NYS · 1 CLI-only N/A</div></div>
-          <div class="parity-box"><div class="p-lbl">Step Reuse</div><div class="p-val" style="color:#2dd4bf">117/453 (25.8%)</div><div class="p-sub">1,561 steps · 3.45×</div></div>
+        <div class="parity-strip compact-5" id="highlights-parity-strip">
+          <div class="parity-box"><div class="p-lbl">In-Process</div><div class="p-val">292/292</div><div class="p-sub">0 NYS · 0 @ignore</div></div>
+          <div class="parity-box"><div class="p-lbl">CLI Driver</div><div class="p-val">244/244</div><div class="p-sub">0 NYS · 48 GUI N/A</div></div>
+          <div class="parity-box"><div class="p-lbl">GUI Driver</div><div class="p-val">288/288</div><div class="p-sub">0 NYS · 4 CLI N/A</div></div>
+          <div class="parity-box"><div class="p-lbl">MCP Driver</div><div class="p-val">239/239</div><div class="p-sub">0 NYS · 53 N/A</div></div>
+          <div class="parity-box"><div class="p-lbl">Step Reuse</div><div class="p-val" style="color:#2dd4bf">141/613 (23.0%)</div><div class="p-sub">2,007 steps · 3.27×</div></div>
         </div>
       </div>
     </div>
 
     <div class="two-col" style="margin-bottom: 18px;">
       <div>
-        <h3 style="margin:0 0 8px;font-size:13.5px;color:var(--text)">Prior (<code>v0.40.0</code> / <code>v0.40.1</code>) Recommendations — Status Scorecard</h3>
+        <h3 style="margin:0 0 8px;font-size:13.5px;color:var(--text)">Prior (<code>v0.43.0</code>) Recommendations — Status Scorecard</h3>
         <div class="table-scroll" style="max-height:none">
           <table class="compact-table">
             <thead>
               <tr>
                 <th>#</th>
-                <th><code>v0.40.0</code> / <code>v0.40.1</code> Recommendation</th>
+                <th><code>v0.43.0</code> Recommendation</th>
                 <th>Verdict</th>
-                <th>Before → After (<code>621e2af → 5b2fb72</code>)</th>
+                <th>Before → After (<code>026c0a7 → 2fec6f3</code>)</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <td class="num">1</td>
-                <td>Schedule 4-axis simultaneous speed control (<code>G93</code>) &amp; reachability audit (<code>BACKLOG.md</code> §7.1–§7.2)</td>
-                <td><span class="status-pill status-good">Queued for Ph 42</span></td>
-                <td style="font-size:11.5px;color:var(--text-muted)">Deferred cleanly while Phase 41 closed Pocket2D / Adaptive3D / Waterline3D behavioral &amp; analytical-rest completeness right after <code>v0.40.1</code>; ready in <code>BACKLOG.md</code> §7.1–§7.2</td>
+                <td>Use the live <code>docs/bdd-coverage.json</code> baseline to target high-headroom crates (<code>chip-gui</code>, <code>chip-mcp</code>, <code>chip-cad</code>, <code>chip-cli</code>, <code>chip-mesh-io</code>)</td>
+                <td><span class="status-pill status-exceeded">Delivered &amp; Exceeded</span></td>
+                <td style="font-size:11.5px;color:var(--text-muted)">Every targeted crate surged: <code>chip-mcp</code> <code>25.9% → 75.3%</code> (<code>+49.4 pp</code>), <code>chip-mesh-io</code> <code>18.5% → 63.8%</code>, <code>chip-gui</code> <code>31.2% → 63.5%</code>, <code>chip-cad</code> <code>39.6% → 71.0%</code>, <code>chip-sketch</code> <code>45.4% → 76.4%</code>, <code>chip-cli</code> <code>41.4% → 72.0%</code> — lifting <strong>Core 18 <code>+21.45 pp</code> (<code>73.09%</code>)</strong> &amp; <strong>All 20 <code>+24.27 pp</code> (<code>74.15%</code>)</strong></td>
               </tr>
               <tr>
                 <td class="num">2</td>
-                <td>Advance high-leverage CAD prep, verification, guided setup, &amp; multi-model tracks (<code>BACKLOG.md</code> §1–§4)</td>
-                <td><span class="status-pill status-good">Expanded &amp; Queued</span></td>
-                <td style="font-size:11.5px;color:var(--text-muted)">Preserved and enriched in <code>BACKLOG.md</code> (<code>abf925e</code>) with <strong>§3.3 Multi-Model Projects &amp; Multi-Body STEP Part Placement</strong> and <strong>§8.1 Model Properties Inspector UX Cleanup</strong></td>
+                <td>Pull workspace <code>avg_fn_cx</code> back below <code>&lt; 4.75</code> (<code>4.77 → &lt;= 4.73</code>)</td>
+                <td><span class="status-pill status-exceeded">Achieved (4.70)</span></td>
+                <td style="font-size:11.5px;color:var(--text-muted)">Workspace <code>avg_fn_cx</code> dropped <strong><code>-0.07</code></strong> (<code>4.77 → 4.70</code>), clearing both the <code>4.75</code> watch ceiling and the <code>&lt;= 4.73</code> target cleanly</td>
               </tr>
               <tr>
                 <td class="num">3</td>
-                <td>Extract inline tests from <code>chip-tools/src/envelope.rs</code> before next tool-geometry touch</td>
-                <td><span class="status-pill status-good">Deferred (Watch +1)</span></td>
-                <td style="font-size:11.5px;color:var(--text-muted)"><code>envelope.rs</code> stayed flat at <strong><code>2,370</code> LOC</strong> (<code>-130</code> margin), while <code>pocket2d.rs</code> rose to <strong><code>2,405</code> LOC</strong> (<code>-95</code> margin); <strong><code>0</code> shipped &gt;2.5k</strong> held, with both queued for Phase 42 modularization</td>
+                <td>Pre-touch modularization of <code>app/mod.rs</code> (<code>2,424</code>), <code>pocket2d.rs</code> (<code>2,405</code>), &amp; <code>envelope.rs</code> (<code>2,370</code>)</td>
+                <td><span class="status-pill status-good">Cleanly Held (0 &gt;2.5k)</span></td>
+                <td style="font-size:11.5px;color:var(--text-muted)">All three stayed completely untouched in Phase 44 (<strong><code>0</code> shipped &amp; <code>0</code> <code>chip-bdd</code> files &gt;2,500 LOC</strong>) and remain queued ahead of the next GUI/CAM feature touch</td>
               </tr>
               <tr>
                 <td class="num">4</td>
-                <td>Enforce contextual BDD &amp; <code>kebab-case</code> discipline across all new scenarios</td>
-                <td><span class="status-pill status-exceeded">Completed &amp; Proven</span></td>
-                <td style="font-size:11.5px;color:var(--text-muted)">Authored <strong><code>+20</code> new scenarios</strong> (<code>636/636</code> 3-driver parity, <code>0 @ignore</code>, <code>0</code> NYS) on <code>WorldCursor</code>/<code>ContextSimPlan</code> &amp; <code>81</code> <code>kebab-case</code> enums (<code>433</code> variants) — holding single-use <code>Given</code>s at <strong><code>35</code> (<code>+1</code>)</strong> &amp; lifting reuse ratio <strong><code>3.25× → 3.45×</code></strong> (<code>78.5%</code> inv reused)!</td>
+                <td>Lift BDD step reuse back above <code>25%</code> while expanding coverage</td>
+                <td><span class="status-pill status-good">Stabilized (3.27× · 76.5% inv)</span></td>
+                <td style="font-size:11.5px;color:var(--text-muted)">Absorbing <strong><code>+52</code> scenarios</strong> across <code>13</code> new subsystems held canonical reuse flat (<code>23.08% → 23.00%</code>) while lifting reuse ratio (<strong><code>3.18× → 3.27×</code></strong>), templates (<code>69 → 84</code>), &amp; reused invocation share (<code>75.8% → 76.5%</code>)</td>
               </tr>
               <tr>
                 <td class="num">5</td>
-                <td>Preserve <code>avg_fn_cx &lt; 4.75</code>, release progression discipline, &amp; CI parity gates</td>
-                <td><span class="status-pill status-exceeded">Passed</span></td>
-                <td style="font-size:11.5px;color:var(--text-muted)">Held <strong><code>avg_fn_cx</code> at <code>4.73</code></strong> (<code>&lt; 4.75</code>), passed <code>636/636</code> 3-driver BDD, <code>--check-step-stats-parity</code>, <code>0</code> unused bindings/variants, <code>0</code> <code>cargo deny</code> warnings, &amp; mandatory pre-push progression refresh</td>
+                <td>Schedule next domain feature track from <code>BACKLOG.md</code> &amp; preserve CI/release hygiene</td>
+                <td><span class="status-pill status-exceeded">CI Expanded + Ready</span></td>
+                <td style="font-size:11.5px;color:var(--text-muted)">Expanded CI to 4-driver <code>bdd-suite</code> &amp; 4-backend <code>bdd-coverage</code> (<code>1,063/1,063</code> BDD, <code>60/60</code> Py tests, <code>0 @ignore</code>, dual <code>clippy</code>/<code>deny</code>); domain tracks in <code>BACKLOG.md</code> are ready for Phase 45+</td>
               </tr>
             </tbody>
           </table>
@@ -2004,27 +2005,27 @@
       </div>
     </div>
 
-    <h3 style="margin:0 0 4px;font-size:13.5px;color:var(--text)">Next Recommendations Going Into Phase 42 (<code>5b2fb72</code> · <code>v0.41.0</code> Released)</h3>
+    <h3 style="margin:0 0 4px;font-size:13.5px;color:var(--text)">Next Recommendations Going Into Phase 45+ (<code>2fec6f3</code> · <code>v0.44.0</code> Released)</h3>
     <div class="rec-list">
       <div class="rec-item">
-        <h4><span class="rec-num">1</span>Schedule Multi-Model / Multi-Body STEP Part Placement (<code>BACKLOG.md</code> §3.3 + §8.1) or 4-Axis <code>G93</code> Speed Control (§7.1–§7.2)</h4>
-        <p>With Pocket2D, Adaptive3D, and Waterline3D now backed by <code>222</code> Active 3-driver BDD scenarios (<code>636/636</code>, <code>0.95</code> scen/kLOC), prioritize either <em>Multi-Model Projects &amp; Multi-Body STEP Part Placement</em> (§3.3 — loading multiple CAD/mesh files or decomposing multi-body STEP assemblies into independently selectable/transformable parts from shared stock with full GUI/CLI/MCP parity, paired with §8.1 removing the setup-scoped Orientation &amp; Placement panel from Model Properties) or <em>4-Axis Simultaneous Speed Control (<code>G93</code>) &amp; Reachability Audit</em> (§7.1–§7.2).</p>
+        <h4><span class="rec-num">1</span>Schedule High-Leverage Domain Feature Tracks from <code>BACKLOG.md</code> on Top of the 4-Driver / <code>73.1%</code>-Line Safety Net</h4>
+        <p>With <code>292</code> Active BDD scenarios, <code>1,063/1,063</code> 4-driver parity (<code>InProcess</code>, <code>CLI</code>, <code>GUI</code>, <code>MCP</code>), <code>Core 18: 73.09%</code> / <code>All 20: 74.15%</code> verified LLVM line coverage, and <code>avg_fn_cx = 4.70</code>, prioritize the next manufacturing tracks in <code>BACKLOG.md</code>: <em>4-Axis Simultaneous Speed Control (<code>G93</code>) &amp; Reachability Audit</em>, <em>Adaptive/Progressive STEP Tessellation &amp; Local Binary Cache</em>, or <em>Guided Operation Setup &amp; Reusable Machining Recipes</em> / <em>Live CAD Auto-Reload, Tool Library Interop, &amp; Simulation Video Export</em>.</p>
       </div>
       <div class="rec-item">
-        <h4><span class="rec-num">2</span>Modularize <code>chip-cam/src/strategies/pocket2d.rs</code> (<code>2,405</code> LOC) &amp; Extract <code>chip-tools/src/envelope.rs</code> (<code>2,370</code> LOC) Inline Tests</h4>
-        <p><code>pocket2d.rs</code> now sits just <code>95</code> LOC below the <code>2,500</code>-LOC ceiling (<code>2,405</code> LOC, <code>258</code> inline test SLOC), and <code>envelope.rs</code> remains at <code>2,370</code> LOC (<code>651</code> inline test SLOC). Split <code>pocket2d.rs</code> into focused submodules (<code>open_pocket.rs</code>, <code>finish_wall.rs</code>, <code>tests.rs</code>) and extract <code>envelope.rs</code> inline tests before their next feature touches so all shipped production files retain generous headroom under <code>2,500</code> LOC.</p>
+        <h4><span class="rec-num">2</span>Pre-Touch Modularization of <code>app/mod.rs</code> (<code>2,424</code> LOC), <code>pocket2d.rs</code> (<code>2,405</code> LOC), <code>envelope.rs</code> (<code>2,370</code> LOC), &amp; <code>setups_workholding.rs</code> (<code>2,201</code> LOC)</h4>
+        <p><code>crates/chip-gui/src/app/mod.rs</code> (<code>2,424</code> LOC, <code>-76</code> margin) remains closest to the <code>2,500</code>-LOC shipped ceiling, followed by <code>pocket2d.rs</code> (<code>2,405</code> LOC, <code>-95</code>), <code>envelope.rs</code> (<code>2,370</code> LOC, <code>-130</code>), and newly grown <code>chip-mcp/src/executor/setups_workholding.rs</code> (<code>2,201</code> LOC, <code>-299</code>). Split <code>app/mod.rs</code> workspace-mode/backplot/multi-model dispatch into sibling <code>app/</code> submodules before adding new GUI workflows.</p>
       </div>
       <div class="rec-item">
-        <h4><span class="rec-num">3</span>Advance High-Leverage CAD Prep, Verification, Guided Setup, &amp; Large-STEP Tracks (<code>BACKLOG.md</code> §1, §2, §4)</h4>
-        <p>Prioritize <em>Standalone G-Code Backplot &amp; Crash Verification Mode</em> (§4.2), <em>Live CAD Auto-Reload &amp; Diff Preview</em> (§4.1), <em>Broader Tool Library Interop &amp; Printable Setup Sheets</em> (§4.3), and <em>Simulation Video Export</em> (§4.4) atop <code>SimDiagnosticCounts</code>, alongside <em>Adaptive/Progressive STEP Tessellation &amp; Local Binary Cache</em> (§1.1–§1.2) or <em>Guided Operation Setup &amp; Reusable Recipes</em> (§2.1–§2.3).</p>
+        <h4><span class="rec-num">3</span>Target Branch Coverage Headroom (<code>53.35% → 60%+</code>) &amp; High-Value Remaining Error Paths</h4>
+        <p>Core kernels now sit at <code>70%–97%</code> line coverage, while branch coverage (<code>53.35%</code> Core 18 / <code>53.62%</code> All 20) reflects remaining untested negative/boundary branches in <code>chip-gui</code> (<code>39.99%</code> B), <code>chip-cad</code> (<code>48.54%</code> B), <code>chip-cli</code> (<code>53.24%</code> B), and <code>chip-mcp</code> (<code>53.76%</code> B). Pair every future Phase 45+ feature with explicit negative/rejection BDD scenarios so branch coverage climbs alongside line coverage.</p>
       </div>
       <div class="rec-item">
-        <h4><span class="rec-num">4</span>Sustain Contextual BDD Reuse While Deepening GUI Journeys (<code>BACKLOG.md</code> §5.1)</h4>
-        <p>Phase 41 proved <code>WorldCursor</code>/<code>ModelFeatures</code>/<code>ContextSimPlan</code> absorbs <code>20</code> complex CAM/inspector scenarios with only <code>+1</code> single-use <code>Given</code> (<code>34 → 35</code>) while lifting reuse ratio to <code>3.45×</code> (<code>78.5%</code> inv reused). Continue authoring Phase 42+ scenarios on contextual builders with Rule 4 negative assertion tests, parameterize recurring <code>Then</code> assertions when reused, and expand multi-step GUI user journeys &amp; visual regression coverage.</p>
+        <h4><span class="rec-num">4</span>Consolidate Repeated Phase 42–44 Domain Steps onto Parameterized Templates (<code>23.0% → &gt;25%</code>)</h4>
+        <p>Now that Phase 44's <code>13</code> new <code>.feature</code> files are active and stable (<code>141/613</code> = <code>23.00%</code>, <code>3.27×</code> reuse ratio, <code>76.5%</code> of invocations reused), reuse the <code>84</code> existing <code>StepParam</code> templates across Phase 45+ phases and fold recurring CLI/MCP/GUI assertion phrasing into compact closed-set <code>kebab-case</code> templates to lift canonical reuse back above <code>25%</code>.</p>
       </div>
       <div class="rec-item">
-        <h4><span class="rec-num">5</span>Preserve <code>avg_fn_cx &lt; 4.75</code>, Release Progression Discipline, &amp; CI Parity Gates</h4>
-        <p>With workspace <code>avg_fn_cx</code> at <code>4.73</code> (<code>0.02</code> below the <code>&lt; 4.75</code> ceiling), keep new Phase 42 functions concise and modular, keep <code>bdd-report --driver all --fail-on-unsupported --fail-on-ignored</code>, <code>--check-step-stats-parity</code>, and <code>0</code> <code>cargo deny</code> warnings green on every milestone, enforce the <code>AGENTS.md</code> §1/§4 pre-push progression refresh on every future release, and continue trimming legacy <code>ui_hygiene_guards.rs</code> allowlist entries.</p>
+        <h4><span class="rec-num">5</span>Preserve 4-Driver Release Gate, Live <code>schema_version = 2</code> Coverage Refresh, &amp; CI Hygiene</h4>
+        <p>Keep <code>bdd-report --driver all --fail-on-unsupported --fail-on-ignored</code>, <code>scripts/bdd_coverage.py --check-invariants</code>, <code>scripts/update_progression.py --check-step-stats-parity --check-coverage-ledger</code>, <code>scripts/tests</code> (<code>60/60</code>), and dual <code>cargo deny</code> / <code>clippy</code> green on every milestone and release, continuing to append verified release points to <code>docs/bdd-coverage.json</code>'s multi-release <code>history[]</code> trend.</p>
       </div>
     </div>
   </section>
@@ -2072,7 +2073,7 @@
       </div>
       <div class="method-item">
         <h4>Behavior-Test-Only Line &amp; Branch Coverage</h4>
-        <p>Committed in <code>docs/bdd-coverage.json</code> (<code>schema_version = 1</code>) from a single instrumented <code>bdd-report</code> build (<code>-C instrument-coverage -Z coverage-options=branch</code>, <code>cfg(test)=false</code> — zero unit tests and zero <code>chip-bdd</code> harness files). Isolated <code>in-process</code>, <code>cli</code>, and <code>gui</code> profiles merge via <code>llvm-profdata merge -sparse</code> so combined line/branch coverage equals the exact set union with zero double-counting, verified offline by <code>--check-coverage-ledger</code> across <code>Core Production (18)</code> and <code>All Libraries (20)</code> scopes.</p>
+        <p>Committed in <code>docs/bdd-coverage.json</code> (<code>schema_version = 2</code>, preserving <code>v0.43.0</code>'s 3-backend history) from a single instrumented <code>bdd-report</code> build (<code>-C instrument-coverage -Z coverage-options=branch</code>, <code>cfg(test)=false</code> — zero unit tests and zero <code>chip-bdd</code> harness files). Isolated <code>in-process</code>, <code>cli</code>, <code>gui</code>, and <code>mcp</code> profiles merge via <code>llvm-profdata merge -sparse</code> so combined line/branch coverage equals the exact set union with zero double-counting, verified offline by <code>--check-coverage-ledger</code> (including N-set weighted inclusion-exclusion) across <code>Core Production (18)</code> and <code>All Libraries (20)</code> scopes.</p>
       </div>
       <div class="method-item">
         <h4>Aggregate LLM Token Usage Ledger</h4>
@@ -6005,10 +6006,20 @@ const DATA = {"meta":{"start_ts":1794877341,"end_ts":1797226272,"start_str":"Nov
     const hiParity = document.getElementById('highlights-parity-strip');
     const reuse = DATA.bdd_step_reuse;
     if (hiParity && reuse) {
+      const covScen = DATA.bdd_code_coverage && DATA.bdd_code_coverage.latest && DATA.bdd_code_coverage.latest.bdd_scenarios;
+      const mcpStr = (covScen && covScen.mcp) ? covScen.mcp : null;
+      const guiStr = (covScen && covScen.gui) ? covScen.gui : (bp.gui || `${guiRun}/${guiRun}`);
+      const cliStr = (covScen && covScen.cli) ? covScen.cli : (bp.cli || `${cliRun}/${cliRun}`);
+      const mcpBox = mcpStr
+        ? `<div class="parity-box"><div class="p-lbl">MCP Driver</div><div class="p-val">${escHtml(mcpStr)}</div><div class="p-sub">${unsupportedScen} NYS · ${activeScen - Number(String(mcpStr).split('/')[0] || 0)} N/A</div></div>`
+        : '';
+      const guiNaDisplay = (covScen && covScen.gui) ? (activeScen - Number(String(covScen.gui).split('/')[0] || 0)) : guiNa;
+      hiParity.classList.toggle('compact-5', Boolean(mcpStr));
       hiParity.innerHTML = `
         <div class="parity-box"><div class="p-lbl">In-Process</div><div class="p-val">${escHtml(bp.in_process || `${activeScen}/${activeScen}`)}</div><div class="p-sub">${unsupportedScen} NYS · ${ignoredScen} @ignore</div></div>
-        <div class="parity-box"><div class="p-lbl">CLI Driver</div><div class="p-val">${escHtml(bp.cli || `${cliRun}/${cliRun}`)}</div><div class="p-sub">${unsupportedScen} NYS · ${cliNa} GUI/desk N/A</div></div>
-        <div class="parity-box"><div class="p-lbl">GUI Driver</div><div class="p-val">${escHtml(bp.gui || `${guiRun}/${guiRun}`)}</div><div class="p-sub">${unsupportedScen} NYS · ${guiNa} CLI-only N/A</div></div>
+        <div class="parity-box"><div class="p-lbl">CLI Driver</div><div class="p-val">${escHtml(cliStr)}</div><div class="p-sub">${unsupportedScen} NYS · ${cliNa} GUI N/A</div></div>
+        <div class="parity-box"><div class="p-lbl">GUI Driver</div><div class="p-val">${escHtml(guiStr)}</div><div class="p-sub">${unsupportedScen} NYS · ${guiNaDisplay} CLI N/A</div></div>
+        ${mcpBox}
         <div class="parity-box"><div class="p-lbl">Step Reuse</div><div class="p-val" style="color:#2dd4bf">${reuse.reused_steps}/${reuse.unique_steps} (${reuse.reuse_pct.toFixed(1)}%)</div><div class="p-sub">${reuse.invocations.toLocaleString()} steps · ${reuse.reuse_ratio.toFixed(2)}×</div></div>
       `;
     }
