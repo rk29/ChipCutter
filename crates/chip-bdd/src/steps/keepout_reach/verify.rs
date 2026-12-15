@@ -23,6 +23,51 @@ pub fn verify_no_cuts_inside_keepout_rect(
     Ok(())
 }
 
+/// Verifies a drilling operation skipped exactly 1 hole inside the keep-out region with a warning.
+pub fn verify_drill_skips_blocked_hole(
+    tp: &GeneratedToolpath,
+    total_holes: usize,
+) -> Result<(), StepError> {
+    let expected = total_holes.saturating_sub(1);
+    if tp.stats.pass_count != expected {
+        return Err(StepError::Assertion(format!(
+            "expected {expected} of {total_holes} holes drilled, got {}",
+            tp.stats.pass_count
+        )));
+    }
+    if !tp
+        .warnings
+        .iter()
+        .any(|w| w.contains("Skipped 1 hole(s) inside Avoid / Keep-Out region"))
+    {
+        return Err(StepError::Assertion(format!(
+            "expected structured hole skip warning, got {:?}",
+            tp.warnings
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies an operation with a partial keep-out still cuts its unblocked area.
+pub fn verify_unblocked_cuts_remain(
+    label: &str,
+    tp: &GeneratedToolpath,
+    min_passes: usize,
+) -> Result<(), StepError> {
+    if tp.segments_wcs.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "{label}: produced 0 toolpath segments on unblocked side"
+        )));
+    }
+    if min_passes > 0 && tp.stats.pass_count < min_passes {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected at least {min_passes} unblocked pass(es), got {}",
+            tp.stats.pass_count
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies a rotary toolpath stays outside the axial band `(-excluded_half_x, +excluded_half_x)`,
 /// cuts both sides, and only crosses the band via rapid moves at `Z >= safe_retract_z_min`.
 pub fn verify_rotary_axial_keepout_band(

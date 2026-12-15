@@ -227,7 +227,7 @@ impl GuiDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
         scrub_fractions: &[(&str, f64)],
-        crash_req: Option<DriverSimSetupRequest<'_>>,
+        scrub_crash_timestamp: bool,
     ) -> Result<DriverTimelineScrubReport, StepError> {
         let primary = self.simulate_setup_impl(req)?;
         let full = primary.full_result.as_ref().ok_or_else(|| {
@@ -240,14 +240,15 @@ impl GuiDriver {
             self.app.sim_panel_mut().current_time_sec = t;
             let _ = self.app.sim_panel_mut().is_busy();
         }
-        let crash_res = match crash_req {
-            Some(creq) => Some(self.simulate_setup_impl(creq)?),
-            None => None,
-        };
-        let crash_full = crash_res.as_ref().and_then(|r| r.full_result.as_ref());
-        if let Some(diag) = crash_full.and_then(|c| c.diagnostics.first()) {
+        if scrub_crash_timestamp
+            && let Some(diag) = full
+                .diagnostics
+                .iter()
+                .find(|d| d.severity == chip_sim::SimSeverity::CriticalError)
+                .or_else(|| full.diagnostics.first())
+        {
             self.app.sim_panel_mut().current_time_sec = diag.timeline_time_sec;
         }
-        scrub_sim_result_checkpoints(full, scrub_fractions, crash_full)
+        scrub_sim_result_checkpoints(full, scrub_fractions, scrub_crash_timestamp)
     }
 }

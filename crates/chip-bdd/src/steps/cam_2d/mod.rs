@@ -4,6 +4,7 @@
 
 mod chamfer_and_vcarve;
 mod drilling_and_thread;
+mod extended_presets_p45;
 mod facing_and_pocket;
 mod pocket_strategies;
 mod state;
@@ -34,6 +35,12 @@ pub(crate) use drilling_and_thread::{
 pub use drilling_and_thread::{
     verify_drill_cycles_and_tip_breakthrough, verify_helical_bore_inner_arc_feed,
     verify_thread_mill_helical_entry_exit_and_pitch,
+};
+#[cfg(test)]
+pub use extended_presets_p45::{
+    verify_external_boss_thread_mill, verify_narrow_slot_reach_blocked,
+    verify_one_way_conventional_facing, verify_rest_corner_slowdown_and_plate_clearance,
+    verify_standard_slot_undercut_preset_toolpath, verify_vcarve_adaptive_flat_clearing,
 };
 pub(crate) use facing_and_pocket::{
     given_setup_with_outer_contour_rectangular_tabs, then_narrow_pocket_generation_fails,
@@ -98,6 +105,7 @@ pub fn register(reg: &mut StepRegistry) {
     pocket_strategies::register(reg);
     drilling_and_thread::register(reg);
     chamfer_and_vcarve::register(reg);
+    extended_presets_p45::register(reg);
 }
 
 // ── Shared `cam_2d`-local canonical When steps ───────────────────────────────────────────────────

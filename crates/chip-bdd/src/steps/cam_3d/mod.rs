@@ -6,6 +6,7 @@ mod adaptive_roughing;
 mod deburr_undercut;
 mod extended_strategies;
 mod extended_strategies_suite;
+mod finishing_advisor_p45;
 mod lifecycle_advisor;
 mod rotary;
 mod state;
@@ -45,6 +46,11 @@ pub use extended_strategies_suite::{
     verify_deburr_spring_and_undercut_cusp, verify_multi_strategy_suite_toolpaths,
 };
 #[cfg(test)]
+pub use finishing_advisor_p45::{
+    verify_bull_nose_cusp_height_parallel, verify_deep_bore_three_hazards_flagged,
+    verify_deep_bore_three_hazards_resolved,
+};
+#[cfg(test)]
 pub use lifecycle_advisor::{
     verify_advisor_fix_resolved_critical_hazard,
     verify_feed_opt_preserves_rapids_plunges_and_drills,
@@ -81,4 +87,5 @@ pub fn register(reg: &mut StepRegistry) {
     rotary::register(reg);
     lifecycle_advisor::register(reg);
     extended_strategies::register(reg);
+    finishing_advisor_p45::register(reg);
 }

@@ -4,7 +4,6 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
   I want GPU-accelerated top-down 2.5D and shaped-cutter volumetric stock simulations to match standard material removal and metrology, simulation resolution tiers to run reliably, and 90-degree indexed setups to carry over prior stock cleanly
   So that stock verification stays accurate across every cutter profile, resolution level, and multi-setup orientation
 
-  @ignore
   Scenario: GPU-accelerated top-down 2.5D stock simulation matches standard top-down material removal within tolerance
     Given a pocketed-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
@@ -15,7 +14,6 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
     And I run gpu-top-down-25d stock simulation
     Then GPU-accelerated top-down 2.5D stock simulation matches standard remaining-stock volume and removed volume within tolerance
 
-  @ignore
   Scenario: GPU-accelerated volumetric stock simulation and metrology match standard simulation across shaped cutters
     Given a stepped-boss-plate 3D model
     And a 3-axis setup with exact-model-box stock
@@ -26,7 +24,6 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
     Then GPU-accelerated volumetric stock simulation matches standard remaining-stock metrology within tolerance for every shaped cutter
     And stock simulation reports finite remaining-stock volume, removed volume, and surface deviation metrology
 
-  @ignore
   Scenario: Volumetric stock simulation runs cleanly across fast, standard, and fine simulation resolution tiers
     Given a pocketed-plate 3D model
     And a 3-axis setup with exact-model-box stock
@@ -37,7 +34,6 @@ Feature: Accelerated Top-Down and Shaped-Cutter Stock Simulation, Resolution Tie
     And I run volumetric-3d stock simulation at fine resolution
     Then every simulation resolution tier completes cleanly with consistent material removal within geometric tolerance
 
-  @ignore
   Scenario: Indexing a part 90 degrees between setups carries over remaining simulated stock accurately
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock

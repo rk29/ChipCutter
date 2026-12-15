@@ -8,7 +8,10 @@ use crate::{
     context::OpTag,
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
-    steps::params::{SimCleanOutcome, SimDiagSeverity, SimDiagnosticKind, SimScope, StockSimMode},
+    steps::params::{
+        SimCleanOutcome, SimDiagSeverity, SimDiagnosticKind, SimResolutionTier, SimScope,
+        StockSimMode,
+    },
     template::StepArgs,
     world::BddWorld,
 };
@@ -18,6 +21,10 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when_param(
         "I run {mode:StockSimMode} stock simulation",
         when_run_stock_simulation,
+    );
+    reg.when_template(
+        "I run {mode:StockSimMode} stock simulation at {tier:SimResolutionTier} resolution",
+        when_run_stock_simulation_at_resolution,
     );
     reg.when(
         "I configure a cutter pass encroaching into the setup fixture",
@@ -447,7 +454,17 @@ fn when_run_stock_simulation(world: &mut BddWorld, mode: StockSimMode) -> Result
             super::gpu_and_scrub::when_run_gpu_volumetric_3d_sim(world)
         }
         StockSimMode::GpuRotary4Axis => super::gpu_and_scrub::when_run_gpu_rotary_4_axis_sim(world),
+        StockSimMode::GpuTopDown25d => super::gpu_and_scrub::when_run_gpu_top_down_25d_sim(world),
     }
+}
+
+fn when_run_stock_simulation_at_resolution(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let mode: StockSimMode = args.param("mode")?;
+    let tier: SimResolutionTier = args.param("tier")?;
+    super::gpu_and_scrub::when_run_stock_simulation_at_resolution(world, mode, tier)
 }
 
 fn then_stock_sim_reports_diagnostic(

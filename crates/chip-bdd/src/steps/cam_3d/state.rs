@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use chip_cam::{
     GeneratedToolpath, MachinabilityCheckKind, MachinabilityFix, OperationMachinabilityReport,
-    ResolvedRotaryConfig,
+    ResolvedRotaryConfig, SetupMachinabilityReport,
 };
 use chip_machines::MachineDefinition;
 
@@ -102,6 +102,19 @@ pub struct MachinabilityAdvisorState {
     pub applied_fix_kind: Option<MachinabilityCheckKind>,
     pub applied_fix: Option<MachinabilityFix>,
     pub after_fix_report: Option<OperationMachinabilityReport>,
+    pub apply_all_fixes: bool,
+    pub initial_setup_report: Option<SetupMachinabilityReport>,
+    pub after_setup_report: Option<SetupMachinabilityReport>,
+}
+
+/// State for `p45-m4` bull-nose cusp-height 3D parallel finishing.
+#[derive(Debug, Clone)]
+pub struct BullNoseCuspState {
+    pub op_idx: usize,
+    pub tool_d_mm: f64,
+    pub corner_r_mm: f64,
+    pub target_cusp_mm: f64,
+    pub fallback_stepover_mm: f64,
 }
 
 /// Consolidated scenario state for all 3D, Undercut, Rotary, Lifecycle, FeedOpt & Advisor steps.
@@ -116,5 +129,6 @@ pub struct Cam3dState {
     pub lifecycle: Option<OperationLifecycleState>,
     pub feed_opt: Option<FeedOptComparisonState>,
     pub advisor: Option<MachinabilityAdvisorState>,
+    pub bull_nose_cusp: Option<BullNoseCuspState>,
     pub extended: ExtendedCamState,
 }

@@ -20,7 +20,8 @@ Feature: Accelerated Stock Simulation Parity, Timeline Checkpoints, and Shank Co
     Given a pocketed-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
-    And a 2d-pocket operation with a flat-endmill cutter
+    And a 2d-pocket operation with a short-stickout-endmill cutter
+    And a configured short-stickout-deep-pocket fault
     When I generate toolpaths for the setup
     And I run setup stock simulation
     And I scrub the simulation timeline to midpoint

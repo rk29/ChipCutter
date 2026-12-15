@@ -1052,6 +1052,16 @@ pub(super) fn then_advisor_detects_all_four_hazards(world: &mut BddWorld) -> Res
 pub(super) fn then_advisor_fixes_resolve_all_four_hazards(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    if world.cam_3d.extended.advisor_all_hazards.is_none()
+        && world
+            .cam_3d
+            .advisor
+            .as_ref()
+            .and_then(|a| a.after_setup_report.as_ref())
+            .is_some()
+    {
+        return super::finishing_advisor_p45::then_advisor_fixes_resolve_deep_bore_hazards(world);
+    }
     let st = world
         .cam_3d
         .extended

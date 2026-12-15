@@ -15,7 +15,7 @@ use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 pub use crate::builders::{
     geometry::{box_stl_bytes, build_stored_zip_bytes, make_rect_sketch},
     project::make_single_setup_project,
-    tools::{ball_endmill, chamfer_mill, flat_endmill, twist_drill},
+    tools::{ball_endmill, flat_endmill, twist_drill},
 };
 use crate::{
     driver::{

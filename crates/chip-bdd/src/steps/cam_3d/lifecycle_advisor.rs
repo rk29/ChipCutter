@@ -609,9 +609,9 @@ fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
     };
     world.mark_driver_exercised();
 
-    let initial = report
-        .setups
-        .get(world.active_setup_idx)
+    let initial_setup = report.setups.get(world.active_setup_idx).cloned();
+    let initial = initial_setup
+        .as_ref()
         .and_then(|s| s.operations.first())
         .cloned()
         .ok_or_else(|| {
@@ -629,6 +629,7 @@ fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .advisor
         .as_mut()
         .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
+    st.initial_setup_report = initial_setup;
     st.initial_report = Some(initial);
     st.applied_fix_kind = applied_kind;
     st.applied_fix = applied_fix;
@@ -646,14 +647,15 @@ fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepEr
         return res;
     }
 
-    let machine = world
-        .cam_3d
-        .advisor
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?
-        .machine
-        .clone();
-    {
+    let (machine, apply_all) = {
+        let st = world
+            .cam_3d
+            .advisor
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
+        (st.machine.clone(), st.apply_all_fixes)
+    };
+    let outcome = {
         let project = world
             .project
             .as_mut()
@@ -663,11 +665,14 @@ fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepEr
             .primary_model_bytes
             .as_ref()
             .map(|(n, b)| (n.as_str(), b.as_slice()));
-        let _outcome = world
+        world
             .driver
-            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, false)?;
-    }
+            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, apply_all)?
+    };
     world.mark_driver_exercised();
+    if let Some(st) = world.cam_3d.advisor.as_mut() {
+        st.after_setup_report = outcome.after.setups.get(world.active_setup_idx).cloned();
+    }
     Ok(())
 }
 

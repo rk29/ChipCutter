@@ -758,6 +758,9 @@ fn negative_m4_spindle_stall_and_advisor_hazard_templates_reject_inverted_report
         applied_fix_kind: Some(MachinabilityCheckKind::SpindlePowerStall),
         applied_fix: None,
         after_fix_report: Some(critical_op_rep),
+        apply_all_fixes: false,
+        initial_setup_report: None,
+        after_setup_report: None,
     });
     assert_fails_assertion(
         &reg,

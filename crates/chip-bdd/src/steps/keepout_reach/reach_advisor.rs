@@ -119,12 +119,47 @@ fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepErr
         when_inspect_reach_relieved_neck(world)?;
         return Ok(());
     }
+    if let Some(rough_tool_id) = world
+        .cam_2d
+        .p45_narrow_slot_reach
+        .as_ref()
+        .map(|s| s.rough_tool_id.clone())
+    {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let tool = project
+            .tool(&rough_tool_id)
+            .ok_or_else(|| StepError::MissingState(format!("tool {}", rough_tool_id.0)))?
+            .clone();
+        let model_ref = world
+            .primary_model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let reach = world.driver.analyze_tool_reach(
+            project,
+            world.active_setup_idx,
+            cad_doc,
+            model_ref,
+            &tool,
+        )?;
+        world.mark_driver_exercised();
+        if let Some(st) = world.cam_2d.p45_narrow_slot_reach.as_mut() {
+            st.reach_result = Some(reach);
+        }
+        return Ok(());
+    }
     Err(StepError::MissingState(
-        "reach_corner_hole or reach_depth_neck".to_string(),
+        "reach_corner_hole, reach_depth_neck, or p45_narrow_slot_reach".to_string(),
     ))
 }
 
-pub(super) fn try_run_advisor(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+pub(crate) fn try_run_advisor(world: &mut BddWorld) -> Option<Result<(), StepError>> {
     if let Some(slot) = world
         .keepout_reach
         .advisor_power_depth
@@ -144,7 +179,7 @@ pub(super) fn try_run_advisor(world: &mut BddWorld) -> Option<Result<(), StepErr
     None
 }
 
-pub(super) fn try_apply_advisor_fixes(world: &mut BddWorld) -> Option<Result<(), StepError>> {
+pub(crate) fn try_apply_advisor_fixes(world: &mut BddWorld) -> Option<Result<(), StepError>> {
     if world.keepout_reach.advisor_helical_bore.is_some() {
         return Some(when_apply_advisor_fixes_deep_helical_bore(world));
     }
@@ -717,7 +752,7 @@ fn then_reach_reports_zero_issues(world: &mut BddWorld) -> Result<(), StepError>
     then_reach_relieved_neck_clears_all(world)
 }
 
-pub(super) fn try_verify_advisor_flags_critical(
+pub(crate) fn try_verify_advisor_flags_critical(
     world: &mut BddWorld,
 ) -> Option<Result<(), StepError>> {
     if world.keepout_reach.advisor_power_depth.is_some() {
@@ -729,7 +764,7 @@ pub(super) fn try_verify_advisor_flags_critical(
     None
 }
 
-pub(super) fn try_verify_advisor_zero_critical(
+pub(crate) fn try_verify_advisor_zero_critical(
     world: &mut BddWorld,
 ) -> Option<Result<(), StepError>> {
     if world.keepout_reach.advisor_power_depth.is_some() {

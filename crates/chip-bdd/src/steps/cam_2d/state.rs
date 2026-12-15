@@ -143,4 +143,23 @@ pub struct Cam2dState {
     pub inlay_artwork_aabb: Option<Aabb2>,
     pub inlay_mirrored_solid_probe: DVec2,
     pub inlay_unmirrored_only_probe: DVec2,
+
+    // p45-m4: Extended presets, external thread, adaptive V-Carve, narrow-slot reach & rest feed_opt
+    pub p45_tslot_preset: Option<(usize, chip_cam::SlotUndercutPreset)>,
+    pub p45_keyway_preset: Option<(usize, chip_cam::SlotUndercutPreset)>,
+    pub p45_ext_thread_op: Option<(usize, f64, f64, f64, f64)>,
+    pub p45_vcarve_adaptive_op: Option<usize>,
+    pub p45_narrow_slot_reach: Option<P45NarrowSlotReachState>,
+}
+
+/// State for `p45-m4` narrow-slot reach, 2D rest corner slowdown, and staggered fixture plate.
+#[derive(Debug, Clone)]
+pub struct P45NarrowSlotReachState {
+    pub rough_op_idx: usize,
+    pub finish_op_idx: Option<usize>,
+    pub rough_tool_id: chip_tools::ToolId,
+    pub narrow_slot_width_mm: f64,
+    pub plate_top_z_wcs: f64,
+    pub nominal_finish_feed_mm_min: f64,
+    pub reach_result: Option<chip_cam::ReachAnalysisResult>,
 }

@@ -818,6 +818,9 @@ pub(super) fn apply_keepout_preset(
             });
             Ok(())
         }
+        ContextKeepoutSpec::SketchedPartialAvoidance => {
+            crate::steps::keepout_reach::setup_sketched_partial_keepout_on_active_op(world)
+        }
     }
 }
 
@@ -832,9 +835,6 @@ pub(super) fn apply_setups_post_pass_modifier(
     match modifier {
         OpPassModifier::AvoidAllSetupFixtures => {
             crate::steps::keepout_reach::setup_fixture_trimmed_25d_and_3d(world)
-        }
-        OpPassModifier::MultiOpSketchedKeepouts => {
-            crate::steps::keepout_reach::setup_multi_op_keepout_scenarios(world)
         }
         OpPassModifier::IndexedOppositeAngleFixtureAvoidance => {
             apply_indexed_opposite_angle_fixture_avoidance(world)

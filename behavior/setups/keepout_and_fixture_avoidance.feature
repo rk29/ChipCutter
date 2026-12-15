@@ -29,14 +29,47 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
     And setup stock simulation reports zero fixture-collisions
     And setup stock simulation reports zero critical-crashes-or-gouges
 
-  Scenario: Keep-out regions exclude blocked segments across contour, V-Carve, drilling, 3D surfacing, and 3D edge deburring operations
-    Given a prismatic-bracket 3D model
-    And a 3-axis setup with rectangular-box stock
+  Scenario: A sketched keep-out region excludes blocked segments on a 2D contour operation while cutting unblocked areas
+    Given a pure-2d setup with rectangular-box stock
     And a 2d-contour operation with a flat-endmill cutter
-    And the operation uses multi-op-sketched-keepouts
+    And a sketched-partial-avoidance keep-out region
     When I generate toolpaths for the setup
     Then every operation excludes cutting moves inside its inflated keep-out region
-    And the drilling operation skips blocked holes with a warning
+    And every operation still cuts its remaining unblocked areas
+
+  Scenario: A sketched keep-out region excludes blocked segments on a V-Carve operation while carving unblocked halves
+    Given a pure-2d setup with rectangular-box stock
+    And a v-carve operation with a v-bit cutter
+    And a sketched-partial-avoidance keep-out region
+    When I generate toolpaths for the setup
+    Then every operation excludes cutting moves inside its inflated keep-out region
+    And every operation still cuts its remaining unblocked areas
+
+  Scenario: A sketched keep-out region over a hole causes drilling to skip the blocked hole with a warning while drilling unblocked holes
+    Given a prismatic-bracket 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a drilling operation with a twist-drill cutter
+    And a sketched-partial-avoidance keep-out region
+    When I generate toolpaths for the setup
+    Then the drilling operation skips blocked holes with a warning
+    And every operation still cuts its remaining unblocked areas
+
+  Scenario: A sketched keep-out region excludes blocked segments on a 3D waterline surfacing operation while cutting unblocked regions
+    Given a circular-dome 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a 3d-waterline operation with a ball-nose cutter
+    And a sketched-partial-avoidance keep-out region
+    When I generate toolpaths for the setup
+    Then every operation excludes cutting moves inside its inflated keep-out region
+    And every operation still cuts its remaining unblocked areas
+
+  Scenario: A sketched keep-out region excludes blocked segments on a 3D edge deburring operation while deburring unblocked edges
+    Given a prismatic-bracket 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a 3d-edge-deburring operation with a chamfer-mill cutter
+    And a sketched-partial-avoidance keep-out region
+    When I generate toolpaths for the setup
+    Then every operation excludes cutting moves inside its inflated keep-out region
     And every operation still cuts its remaining unblocked areas
 
   Scenario: Excluding the entire cutting area with a keep-out region fails toolpath generation with a clear error

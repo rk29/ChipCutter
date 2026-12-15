@@ -1119,9 +1119,9 @@ impl BddDriver for McpDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
         scrub_fractions: &[(&str, f64)],
-        crash_req: Option<DriverSimSetupRequest<'_>>,
+        scrub_crash_timestamp: bool,
     ) -> Result<crate::driver::DriverTimelineScrubReport, StepError> {
-        self.scrub_simulation_timeline_impl(req, scrub_fractions, crash_req)
+        self.scrub_simulation_timeline_impl(req, scrub_fractions, scrub_crash_timestamp)
     }
 
     fn run_standalone_backplot(

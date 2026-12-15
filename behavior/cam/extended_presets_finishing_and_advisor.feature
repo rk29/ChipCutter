@@ -4,7 +4,6 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
   I want one-way conventional facing, standard metric T-slot and keyway presets, bull-nose cusp-height finishing, external-boss thread milling, adaptive V-Carve flat clearing, deep-hole and inner-arc advisor fixes, narrow-slot reach detection, rest corner feedrate optimization, and staggered fixture plates to behave accurately
   So that specialized machining setups generate safe, collision-free toolpaths with trustworthy cutting diagnostics
 
-  @ignore
   Scenario: One-way conventional facing cuts every pass in the conventional direction with rapid return moves
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
@@ -15,7 +14,6 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     Then every facing cutting pass travels in the conventional direction with rapid returns between passes
     And setup stock simulation reports zero critical-crashes-or-gouges
 
-  @ignore
   Scenario: Standard metric T-slot and keyway undercut presets apply standard groove dimensions cleanly
     Given a pure-2d setup with deep-rectangular-box stock
     And a slot-undercut operation with a slot-mill cutter
@@ -27,7 +25,6 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     Then both standard metric T-slot and keyway undercut toolpaths cut their standardized groove dimensions cleanly
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
-  @ignore
   Scenario: 3D parallel finishing with a bull-nose cutter honors cusp-height stepover without gouging the curved surface
     Given a circular-dome 3D model
     And a 3-axis setup with exact-model-box stock
@@ -38,7 +35,6 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     Then the bull-nose 3D parallel toolpath adapts pass spacing to maintain the target cusp height
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
-  @ignore
   Scenario: External-boss helical thread milling and V-Carve adaptive flat-area clearing generate clean collision-free toolpaths
     Given a stepped-boss-plate 3D model
     And a 3-axis setup with exact-model-box stock
@@ -52,7 +48,6 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     And the V-Carve operation clears wide flat interior areas using adaptive passes inside the carved outline
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
-  @ignore
   Scenario: The Machinability Advisor flags deep-bore full-depth finishing, deep-hole chip evacuation, and helical inner-arc overload and clears each hazard with its recommended fix
     Given a deep-bore-plate 3D model
     And a 3-axis setup with exact-model-box stock
@@ -65,7 +60,6 @@ Feature: Extended Facing Passes, Standard Undercut Presets, Bull-Nose Finishing,
     Then the Machinability Advisor flags deep-bore full-depth finish, deep-hole chip evacuation, and helical inner-arc overload hazards
     And applying the recommended Machinability Advisor fixes resolves the detected cutting hazards
 
-  @ignore
   Scenario: Tool reach inspection flags narrow-slot blockage while 2D rest corner-slowdown optimization and staggered fixture-plate grids behave accurately
     Given a filleted-pocket-plate 3D model
     And a 3-axis setup with fixture-plate-box stock

@@ -646,7 +646,7 @@ impl CliDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
         scrub_fractions: &[(&str, f64)],
-        crash_req: Option<DriverSimSetupRequest<'_>>,
+        scrub_crash_timestamp: bool,
     ) -> Result<DriverTimelineScrubReport, StepError> {
         // Execute real CLI simulation first to verify CLI pipeline parity & volume/diagnostics.
         let mut cli_req = DriverSimSetupRequest::new(
@@ -663,26 +663,6 @@ impl CliDriver {
         cli_req.extra_model_files = req.extra_model_files;
         cli_req.backend_choice = req.backend_choice;
         let cli_primary = self.simulate_setup_impl(cli_req)?;
-        let cli_crash_count = match crash_req.as_ref() {
-            Some(creq) => {
-                let mut cli_creq = DriverSimSetupRequest::new(
-                    creq.project,
-                    creq.setup_idx,
-                    creq.cad_doc,
-                    creq.cad_revision,
-                    creq.cache,
-                    creq.model_bytes,
-                    creq.resolution,
-                    creq.engine,
-                    creq.verify_config,
-                );
-                cli_creq.extra_model_files = creq.extra_model_files;
-                cli_creq.backend_choice = creq.backend_choice;
-                let res = self.simulate_setup_impl(cli_creq)?;
-                Some(res.diagnostics.len())
-            }
-            None => None,
-        };
 
         // Reconstruct checkpoints with the shared `chip-sim` timeline/checkpoint engine and
         // cross-check final volume & crash diagnostic parity against CLI output.
@@ -700,20 +680,15 @@ impl CliDriver {
                 cli_primary.remaining_stock_volume_mm3, full.remaining_stock_volume_mm3
             )));
         }
-        let ip_crash = match crash_req {
-            Some(creq) => Some(ip.simulate_setup(creq)?),
-            None => None,
-        };
-        let crash_full = ip_crash.as_ref().and_then(|r| r.full_result.as_ref());
-        if let (Some(cli_n), Some(cf)) = (cli_crash_count, crash_full)
-            && cli_n == 0
-            && !cf.diagnostics.is_empty()
+        if scrub_crash_timestamp
+            && cli_primary.diagnostics.is_empty()
+            && !full.diagnostics.is_empty()
         {
             return Err(StepError::Assertion(
                 "CLI crash simulation missed diagnostics reported by timeline checkpoint sim"
                     .to_string(),
             ));
         }
-        scrub_sim_result_checkpoints(full, scrub_fractions, crash_full)
+        scrub_sim_result_checkpoints(full, scrub_fractions, scrub_crash_timestamp)
     }
 }

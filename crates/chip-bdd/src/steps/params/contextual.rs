@@ -144,6 +144,7 @@ pub enum StockPreset {
     RectangularBoxRotary,
     TwoSidedAllowanceBox,
     Flipped180CarryoverBox,
+    Indexed90CarryoverBox,
     CarryoverBox,
     OversizedForMachineTravel,
     FixturePlateBox,
@@ -169,6 +170,7 @@ impl StockPreset {
             Self::RectangularBoxRotary => ContextStockPreset::RectangularBoxRotary,
             Self::TwoSidedAllowanceBox => ContextStockPreset::TwoSidedAllowanceBox,
             Self::Flipped180CarryoverBox => ContextStockPreset::Flipped180CarryoverBox,
+            Self::Indexed90CarryoverBox => ContextStockPreset::Indexed90CarryoverBox,
             Self::CarryoverBox => ContextStockPreset::CarryoverBox,
             Self::OversizedForMachineTravel => ContextStockPreset::OversizedForMachineTravel,
             Self::FixturePlateBox => ContextStockPreset::FixturePlateBox,
@@ -195,6 +197,7 @@ impl StepParam for StockPreset {
         "rectangular-box-rotary",
         "two-sided-allowance-box",
         "flipped-180-carryover-box",
+        "indexed-90-carryover-box",
         "carryover-box",
         "oversized-for-machine-travel",
         "fixture-plate-box",
@@ -218,6 +221,7 @@ impl StepParam for StockPreset {
             "rectangular-box-rotary" => Some(Self::RectangularBoxRotary),
             "two-sided-allowance-box" => Some(Self::TwoSidedAllowanceBox),
             "flipped-180-carryover-box" => Some(Self::Flipped180CarryoverBox),
+            "indexed-90-carryover-box" => Some(Self::Indexed90CarryoverBox),
             "carryover-box" => Some(Self::CarryoverBox),
             "oversized-for-machine-travel" => Some(Self::OversizedForMachineTravel),
             "fixture-plate-box" => Some(Self::FixturePlateBox),
@@ -239,6 +243,7 @@ impl StepParam for StockPreset {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CutterClass {
     FlatEndmill,
+    BullNose,
     BallNose,
     SmallerBallNose,
     ChamferMill,
@@ -268,6 +273,7 @@ impl CutterClass {
     pub const fn to_context(self) -> ContextCutterClass {
         match self {
             Self::FlatEndmill => ContextCutterClass::FlatEndmill,
+            Self::BullNose => ContextCutterClass::BullNose,
             Self::BallNose => ContextCutterClass::BallEndmill,
             Self::SmallerBallNose => ContextCutterClass::SmallerBallEndmill,
             Self::ChamferMill => ContextCutterClass::ChamferMill,
@@ -300,6 +306,7 @@ impl StepParam for CutterClass {
     const TYPE_NAME: &'static str = "CutterClass";
     const VARIANTS: &'static [&'static str] = &[
         "flat-endmill",
+        "bull-nose",
         "ball-nose",
         "smaller-ball-nose",
         "chamfer-mill",
@@ -327,6 +334,7 @@ impl StepParam for CutterClass {
     fn parse(token: &str) -> Option<Self> {
         match token {
             "flat-endmill" => Some(Self::FlatEndmill),
+            "bull-nose" => Some(Self::BullNose),
             "ball-nose" => Some(Self::BallNose),
             "smaller-ball-nose" => Some(Self::SmallerBallNose),
             "chamfer-mill" => Some(Self::ChamferMill),
@@ -650,7 +658,6 @@ pub enum OpPassModifier {
     PolarVoidAndStubMetrology,
     OverhangingRoofTslotUndercut,
     AvoidAllSetupFixtures,
-    MultiOpSketchedKeepouts,
     IndexedOppositeAngleFixtureAvoidance,
     SharedFacePocketRegion,
     TwoZoneAcrossStockPockets,
@@ -768,7 +775,6 @@ impl StepParam for OpPassModifier {
         "polar-void-and-stub-metrology",
         "overhanging-roof-tslot-undercut",
         "avoid-all-setup-fixtures",
-        "multi-op-sketched-keepouts",
         "indexed-opposite-angle-fixture-avoidance",
         "shared-face-pocket-region",
         "two-zone-across-stock-pockets",
@@ -885,7 +891,6 @@ impl StepParam for OpPassModifier {
             "polar-void-and-stub-metrology" => Some(Self::PolarVoidAndStubMetrology),
             "overhanging-roof-tslot-undercut" => Some(Self::OverhangingRoofTslotUndercut),
             "avoid-all-setup-fixtures" => Some(Self::AvoidAllSetupFixtures),
-            "multi-op-sketched-keepouts" => Some(Self::MultiOpSketchedKeepouts),
             "indexed-opposite-angle-fixture-avoidance" => {
                 Some(Self::IndexedOppositeAngleFixtureAvoidance)
             }
@@ -1067,6 +1072,7 @@ pub enum KeepoutPreset {
     BareReusable,
     FullMachiningArea,
     RotaryAxialCenterBand,
+    SketchedPartialAvoidance,
 }
 
 impl KeepoutPreset {
@@ -1077,6 +1083,7 @@ impl KeepoutPreset {
             Self::BareReusable => ContextKeepoutSpec::BareReusable,
             Self::FullMachiningArea => ContextKeepoutSpec::FullMachiningArea,
             Self::RotaryAxialCenterBand => ContextKeepoutSpec::RotaryAxialCenterBand,
+            Self::SketchedPartialAvoidance => ContextKeepoutSpec::SketchedPartialAvoidance,
         }
     }
 }
@@ -1088,6 +1095,7 @@ impl StepParam for KeepoutPreset {
         "bare-reusable",
         "full-machining-area",
         "rotary-axial-center-band",
+        "sketched-partial-avoidance",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -1096,6 +1104,7 @@ impl StepParam for KeepoutPreset {
             "bare-reusable" => Some(Self::BareReusable),
             "full-machining-area" => Some(Self::FullMachiningArea),
             "rotary-axial-center-band" => Some(Self::RotaryAxialCenterBand),
+            "sketched-partial-avoidance" => Some(Self::SketchedPartialAvoidance),
             _ => None,
         }
     }

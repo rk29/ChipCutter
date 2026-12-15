@@ -99,7 +99,7 @@ fn frozen_macro_enum_variant_ceilings() {
     let checks: &[(&str, usize, &str)] = &[
         (
             "OpPassModifier",
-            113, // Ratcheted down from 118 in p45-m1 (retired 5 compound post/CAM macros)
+            112, // Ratcheted down from 118 -> 113 (p45-m1) -> 112 (p45-m4 H13)
             "M1 (frozen in p45-m1; never extend)",
         ),
         ("CliWorkflowKind", 0, "M7 / H6 (retired in p45-m5)"),
@@ -326,7 +326,7 @@ fn try_interceptor_count_never_regresses() {
     // M8 / Rule 4: Track every `fn try_` function in `steps/` on a strictly shrinking allowlist
     // (total reduced below pre-Phase-45 baseline of 58 in p45-m1 after retiring
     // `post/extended_controls.rs::try_post_extended_controls`).
-    const MAX_TOTAL_TRY_FNS: usize = 57;
+    const MAX_TOTAL_TRY_FNS: usize = 53;
     const LEGACY_TRY_FN_ALLOWLIST: &[(&str, usize, &str)] = &[
         ("cad/mesh_formats_p44.rs", 2, "p45-m2/p45-m3 (H8/H9)"),
         ("cam_2d/mod.rs", 1, "legacy hook (never extend)"),
@@ -354,7 +354,7 @@ fn try_interceptor_count_never_regresses() {
         ),
         ("fixture_plate.rs", 2, "legacy hook (never extend)"),
         ("gui/inspectors_modals/mod.rs", 1, "p45-m7 (H2)"),
-        ("keepout_reach/mod.rs", 7, "p45-m4 (H13)"),
+        ("keepout_reach/mod.rs", 3, "p45-m4 (H13 reduced 7->3)"),
         ("keepout_reach/reach_advisor.rs", 4, "p45-m4 (H13)"),
         (
             "orientation_workholding.rs",

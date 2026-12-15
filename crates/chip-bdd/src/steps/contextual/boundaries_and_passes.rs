@@ -629,7 +629,6 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
             super::passes_pocket2d::apply_pocket_strategy_modifier(world, modifier)
         }
         OpPassModifier::AvoidAllSetupFixtures
-        | OpPassModifier::MultiOpSketchedKeepouts
         | OpPassModifier::IndexedOppositeAngleFixtureAvoidance
         | OpPassModifier::SharedFacePocketRegion
         | OpPassModifier::TwoZoneAcrossStockPockets

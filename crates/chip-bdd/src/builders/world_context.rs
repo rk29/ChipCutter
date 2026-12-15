@@ -6,14 +6,14 @@
 //! [`OpContextParams`], attach boundary/fixture/fault modifiers to the active slot, and apply
 //! [`ContextSimPlan`] to [`DriverSimSetupRequest`].
 
-use chip_cad::CadDocument;
+use chip_cad::{CadDocument, SurfaceKind};
 use chip_cam::{
     AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind,
     FixtureZRef, GeometrySelectionItem, HeightReference, HeightSpec, MachiningBoundaryConfig,
     MachiningBoundaryMode, Operation, OperationKind, PocketStrategyKind, RotaryAxisKind,
     RotaryConfig, RotaryDirection, RotaryDriveMode, RotaryFixturePreset, RotaryUnwindMode, Setup,
-    StockAxis, StockConfig, StrategyParams, ToolContainmentMode, WcsOrientationMode, WcsOriginMode,
-    WorkOffsetSlot,
+    StockAxis, StockConfig, StrategyParams, ToolContainmentMode, WcsAxisRef, WcsOrientationMode,
+    WcsOriginMode, WorkOffsetSlot,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
 use chip_project::{ModelEntry, compute_sha256_hex};
@@ -64,6 +64,7 @@ pub enum ContextStockPreset {
     RectangularBoxRotary,
     TwoSidedAllowanceBox,
     Flipped180CarryoverBox,
+    Indexed90CarryoverBox,
     CarryoverBox,
     OversizedForMachineTravel,
     FixturePlateBox,
@@ -80,6 +81,7 @@ pub enum ContextStockPreset {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ContextCutterClass {
     FlatEndmill,
+    BullNose,
     BallEndmill,
     SmallerBallEndmill,
     ChamferMill,
@@ -158,6 +160,7 @@ pub enum ContextKeepoutSpec {
     BareReusable,
     FullMachiningArea,
     RotaryAxialCenterBand,
+    SketchedPartialAvoidance,
 }
 
 /// Fault modifier applied to the active operation for simulation hazard scenarios.
@@ -313,6 +316,49 @@ pub fn add_contextual_setup(
         };
     }
 
+    let indexed_90_wcs = if stock_preset == ContextStockPreset::Indexed90CarryoverBox {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc for 90-degree index".to_string()))?;
+        let pos_y = doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { normal, .. } if normal.y > 0.99
+                )
+            })
+            .and_then(|f| doc.bind_face(f.id))
+            .ok_or_else(|| {
+                StepError::Execution("missing +Y planar face for 90-deg index".to_string())
+            })?;
+        let pos_x = doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { normal, .. } if normal.x > 0.99
+                )
+            })
+            .and_then(|f| doc.bind_face(f.id))
+            .ok_or_else(|| {
+                StepError::Execution("missing +X planar face for 90-deg index".to_string())
+            })?;
+        Some(WcsOrientationMode::SelectZAndX {
+            z_ref: WcsAxisRef::FaceAxis(pos_y),
+            flip_z: false,
+            x_ref: Some(WcsAxisRef::FaceAxis(pos_x)),
+            flip_x: false,
+            clock_90: 0,
+            extra_z_rot_deg: 0.0,
+        })
+    } else {
+        None
+    };
+
     let setup_idx = {
         let project = world.ensure_contextual_project();
         if stock_preset == ContextStockPreset::TwoSidedAllowanceBox {
@@ -330,6 +376,12 @@ pub fn add_contextual_setup(
                 clock_90: 0,
                 extra_z_rot_deg: 0.0,
             };
+            if let Some(op1) = project.setups.first() {
+                setup.carryover_from_setup_id = Some(op1.id.clone());
+            }
+        } else if let Some(ori) = indexed_90_wcs {
+            setup.wcs_slot = WorkOffsetSlot::G55;
+            setup.wcs.orientation = ori;
             if let Some(op1) = project.setups.first() {
                 setup.carryover_from_setup_id = Some(op1.id.clone());
             }
@@ -590,7 +642,8 @@ fn build_stock_and_wcs(
                 },
             )
         }
-        ContextStockPreset::CarryoverBox
+        ContextStockPreset::Indexed90CarryoverBox
+        | ContextStockPreset::CarryoverBox
         | ContextStockPreset::OversizedForMachineTravel
         | ContextStockPreset::FixturePlateBox
         | ContextStockPreset::FixturePlateFlipBox
@@ -615,6 +668,46 @@ fn build_rotary_stock_and_wcs(
 ) -> (StockConfig, WcsOriginMode) {
     let archetype = features.and_then(|f| f.archetype);
     match stock_preset {
+        ContextStockPreset::Indexed90CarryoverBox => {
+            let part_y = features.map_or(20.0, |f| f.size_mm.y.max(4.0));
+            let (xy_margin, op1_top, op1_bot) = world
+                .project
+                .as_ref()
+                .and_then(|p| p.setups.first())
+                .map_or((3.0, 2.0, 3.0), |s| match &s.stock {
+                    StockConfig::RelativeBox {
+                        side_pos_x,
+                        top_offset_z,
+                        bottom_offset_z,
+                        ..
+                    } => (
+                        side_pos_x.value_mm,
+                        top_offset_z.value_mm,
+                        bottom_offset_z.value_mm,
+                    ),
+                    _ => (3.0, 2.0, 3.0),
+                });
+            // In Setup 2 (rotated +90 deg about X: +Z = model +Y, +Y = model -Z, +X = model +X):
+            // - X margins remain `xy_margin`
+            // - +Y side is model -Z (`op1_bot`), -Y side is model +Z (`op1_top`)
+            // - +Z top & -Z bottom allowances are model +/-Y (`xy_margin`)
+            (
+                StockConfig::RelativeBox {
+                    symmetric_xy: false,
+                    side_pos_x: ParamLength::from_mm(xy_margin),
+                    side_neg_x: ParamLength::from_mm(xy_margin),
+                    side_pos_y: ParamLength::from_mm(op1_bot),
+                    side_neg_y: ParamLength::from_mm(op1_top),
+                    top_offset_z: ParamLength::from_mm(xy_margin),
+                    bottom_offset_z: ParamLength::from_mm(xy_margin),
+                    sheet_thickness_z: ParamLength::from_mm(part_y + 2.0 * xy_margin),
+                    round_increment_mm: None,
+                },
+                WcsOriginMode::StockBoxPoint {
+                    anchor: BoxAnchor27::TOP_CENTER,
+                },
+            )
+        }
         ContextStockPreset::RectangularBoxRotary => {
             if archetype == Some(ModelArchetype::EccentricCrankshaft) {
                 (
@@ -759,6 +852,23 @@ fn build_cutter_for_class(
                     .stickout(30.0)
                     .build())
             }
+        }
+        ContextCutterClass::BullNose => {
+            let mut tool = flat_endmill("ctx_bull_6_r1_5", 21, 6.0)
+                .name("6.0mm R1.5 Bull-Nose Endmill")
+                .flute_length(20.0)
+                .stickout(32.0)
+                .overall_length(60.0)
+                .build();
+            tool.geometry = CutterGeometry::BullNoseEndmill {
+                diameter_mm: 6.0,
+                corner_radius_mm: 1.5,
+                flute_length_mm: 20.0,
+                shank_diameter_mm: 6.0,
+                overall_length_mm: 60.0,
+                flutes: 3,
+            };
+            Ok(tool)
         }
         ContextCutterClass::BallEndmill => {
             if features.and_then(|f| f.archetype) == Some(ModelArchetype::OverhangingRoof) {

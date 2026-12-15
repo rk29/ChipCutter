@@ -89,7 +89,7 @@ pub(crate) fn in_process_measure_entity_targets(
 pub(crate) fn scrub_sim_result_checkpoints(
     sim: &SetupSimulationResult,
     scrub_fractions: &[(&str, f64)],
-    crash_sim: Option<&SetupSimulationResult>,
+    scrub_crash_timestamp: bool,
 ) -> Result<DriverTimelineScrubReport, StepError> {
     let total_t = sim.timeline.total_time_sec;
     let init_vol = sim.reconstruct_stock_at_time(0.0).compute_volume_mm3();
@@ -113,21 +113,21 @@ pub(crate) fn scrub_sim_result_checkpoints(
         });
     }
 
-    let (crash_diagnostic, crash_sample) = if let Some(csim) = crash_sim {
-        let diag = csim
+    let (crash_diagnostic, crash_sample) = if scrub_crash_timestamp {
+        let diag = sim
             .diagnostics
             .iter()
             .find(|d| d.severity == chip_sim::SimSeverity::CriticalError)
-            .or_else(|| csim.diagnostics.first())
+            .or_else(|| sim.diagnostics.first())
             .cloned();
         let sample = if let Some(ref d) = diag {
             let t = d.timeline_time_sec;
-            let snap = csim.timeline.sample_at_time(t).ok_or_else(|| {
+            let snap = sim.timeline.sample_at_time(t).ok_or_else(|| {
                 StepError::Assertion(format!(
                     "crash timeline.sample_at_time({t:.3}) returned None"
                 ))
             })?;
-            let vol = csim.reconstruct_stock_at_time(t).compute_volume_mm3();
+            let vol = sim.reconstruct_stock_at_time(t).compute_volume_mm3();
             Some(DriverTimelineScrubSample {
                 label: "crash-timestamp".to_string(),
                 time_sec: snap.time_sec,
@@ -470,17 +470,12 @@ impl InProcessDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
         scrub_fractions: &[(&str, f64)],
-        crash_req: Option<DriverSimSetupRequest<'_>>,
+        scrub_crash_timestamp: bool,
     ) -> Result<DriverTimelineScrubReport, StepError> {
         let primary = self.simulate_setup_impl(req)?;
         let full = primary.full_result.as_ref().ok_or_else(|| {
             StepError::Execution("in-process simulation missing full_result".to_string())
         })?;
-        let crash_res = match crash_req {
-            Some(creq) => Some(self.simulate_setup_impl(creq)?),
-            None => None,
-        };
-        let crash_full = crash_res.as_ref().and_then(|r| r.full_result.as_ref());
-        scrub_sim_result_checkpoints(full, scrub_fractions, crash_full)
+        scrub_sim_result_checkpoints(full, scrub_fractions, scrub_crash_timestamp)
     }
 }

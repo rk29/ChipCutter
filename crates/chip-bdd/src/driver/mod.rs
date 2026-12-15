@@ -1625,13 +1625,14 @@ pub trait BddDriver {
         mesh_p2: DVec3,
     ) -> Result<DriverExtendedMeasurements, StepError>;
 
-    /// Runs simulation and scrubs checkpoints at `scrub_fractions` (and optional `crash_req`
-    /// with an injected crash timestamp) to verify monotonic volume reduction and exact cursor sync.
+    /// Runs simulation and scrubs checkpoints at `scrub_fractions` (and, when
+    /// `scrub_crash_timestamp` is true, at the first critical diagnostic timestamp of `req`)
+    /// to verify monotonic volume reduction and exact cursor sync.
     fn scrub_simulation_timeline(
         &mut self,
         req: DriverSimSetupRequest<'_>,
         scrub_fractions: &[(&str, f64)],
-        crash_req: Option<DriverSimSetupRequest<'_>>,
+        scrub_crash_timestamp: bool,
     ) -> Result<DriverTimelineScrubReport, StepError>;
 
     /// Executes standalone G-code backplot verification through this driver's native surface

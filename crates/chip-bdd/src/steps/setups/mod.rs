@@ -21,6 +21,8 @@ use crate::{
     world::BddWorld,
 };
 
+#[cfg(test)]
+pub use carryover::verify_90_degree_indexed_carryover_start;
 pub(crate) use expanded_workholding::{
     add_two_pocket_sketch_and_op, configure_encroaching_parallels_pass,
     then_reloaded_project_preserves_block123, then_validation_reports_jaw_opening_error,

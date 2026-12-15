@@ -40,6 +40,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<SketchSnapTarget>();
     reg.register_param::<SketchPickEntityKind>();
     reg.register_param::<VectorErrorFixture>();
+    reg.register_param::<UndercutPresetKind>();
 }
 
 // ── ValidationOutcome ────────────────────────────────────────────────────────────────────────────
@@ -1182,6 +1183,28 @@ impl StepParam for VectorErrorFixture {
         match token {
             "empty-dxf-file" => Some(Self::EmptyDxfFile),
             "malformed-svg-xml" => Some(Self::MalformedSvgXml),
+            _ => None,
+        }
+    }
+}
+
+// ── UndercutPresetKind ───────────────────────────────────────────────────────────────────────────
+
+/// Standard metric groove preset family applied to a slot-undercut operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndercutPresetKind {
+    StandardMetricTSlot,
+    StandardMetricKeyway,
+}
+
+impl StepParam for UndercutPresetKind {
+    const TYPE_NAME: &'static str = "UndercutPresetKind";
+    const VARIANTS: &'static [&'static str] = &["standard-metric-t-slot", "standard-metric-keyway"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "standard-metric-t-slot" => Some(Self::StandardMetricTSlot),
+            "standard-metric-keyway" => Some(Self::StandardMetricKeyway),
             _ => None,
         }
     }

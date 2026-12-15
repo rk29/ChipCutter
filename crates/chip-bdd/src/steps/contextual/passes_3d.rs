@@ -700,6 +700,9 @@ fn apply_aggressive_low_power_cut(world: &mut BddWorld) -> Result<(), StepError>
         applied_fix_kind: None,
         applied_fix: None,
         after_fix_report: None,
+        apply_all_fixes: false,
+        initial_setup_report: None,
+        after_setup_report: None,
     });
     Ok(())
 }

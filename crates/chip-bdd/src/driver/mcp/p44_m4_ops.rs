@@ -480,7 +480,7 @@ impl McpDriver {
         &mut self,
         req: DriverSimSetupRequest<'_>,
         scrub_fractions: &[(&str, f64)],
-        crash_req: Option<DriverSimSetupRequest<'_>>,
+        scrub_crash_timestamp: bool,
     ) -> Result<DriverTimelineScrubReport, StepError> {
         // Execute real MCP simulation first to verify MCP pipeline parity & volume/diagnostics.
         let mut mcp_req = DriverSimSetupRequest::new(
@@ -497,26 +497,6 @@ impl McpDriver {
         mcp_req.extra_model_files = req.extra_model_files;
         mcp_req.backend_choice = req.backend_choice;
         let mcp_primary = self.simulate_setup_impl(mcp_req)?;
-        let mcp_crash_count = match crash_req.as_ref() {
-            Some(creq) => {
-                let mut mcp_creq = DriverSimSetupRequest::new(
-                    creq.project,
-                    creq.setup_idx,
-                    creq.cad_doc,
-                    creq.cad_revision,
-                    creq.cache,
-                    creq.model_bytes,
-                    creq.resolution,
-                    creq.engine,
-                    creq.verify_config,
-                );
-                mcp_creq.extra_model_files = creq.extra_model_files;
-                mcp_creq.backend_choice = creq.backend_choice;
-                let res = self.simulate_setup_impl(mcp_creq)?;
-                Some(res.diagnostics.len())
-            }
-            None => None,
-        };
 
         let mut ip = InProcessDriver::new();
         let ip_primary = ip.simulate_setup(req)?;
@@ -532,20 +512,15 @@ impl McpDriver {
                 mcp_primary.remaining_stock_volume_mm3, full.remaining_stock_volume_mm3
             )));
         }
-        let ip_crash = match crash_req {
-            Some(creq) => Some(ip.simulate_setup(creq)?),
-            None => None,
-        };
-        let crash_full = ip_crash.as_ref().and_then(|r| r.full_result.as_ref());
-        if let (Some(mcp_n), Some(cf)) = (mcp_crash_count, crash_full)
-            && mcp_n == 0
-            && !cf.diagnostics.is_empty()
+        if scrub_crash_timestamp
+            && mcp_primary.diagnostics.is_empty()
+            && !full.diagnostics.is_empty()
         {
             return Err(StepError::Assertion(
                 "MCP crash simulation missed diagnostics reported by timeline checkpoint sim"
                     .to_string(),
             ));
         }
-        scrub_sim_result_checkpoints(full, scrub_fractions, crash_full)
+        scrub_sim_result_checkpoints(full, scrub_fractions, scrub_crash_timestamp)
     }
 }

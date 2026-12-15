@@ -2,9 +2,7 @@
 //! tool reach inspection, and Machinability Advisor scenarios.
 
 use chip_cad::{CadDocument, FaceId};
-use chip_cam::{
-    GeneratedToolpath, ReachAnalysisResult, ResolvedSetup, Setup, SetupMachinabilityReport,
-};
+use chip_cam::{ReachAnalysisResult, ResolvedSetup, Setup, SetupMachinabilityReport};
 use chip_machines::MachineDefinition;
 use chip_project::{ProjectDocument, ProjectMachinabilityReport, ToolpathCache};
 use chip_sketch::SketchLayer;
@@ -44,27 +42,17 @@ pub struct FixtureTrimSimCheck {
     pub min_expected_removed_mm3: f64,
 }
 
+/// Per-operation sketched keep-out verification metadata recorded directly on the active
+/// scenario project (`H13`, replacing the retired multi-project scratch sweep).
 #[derive(Debug, Clone)]
-pub struct MultiOpKeepoutState {
-    pub contour_rect_wcs: [f64; 4],
-    pub contour_min_clr_mm: f64,
-    pub contour_tp: Option<GeneratedToolpath>,
-    pub vcarve_rect_wcs: [f64; 4],
-    pub vcarve_min_clr_mm: f64,
-    pub vcarve_flat_min_clr_mm: f64,
-    pub vcarve_tp: Option<GeneratedToolpath>,
-    pub vcarve_flat_tp: Option<GeneratedToolpath>,
-    pub drill_total_holes: usize,
-    pub drill_tp: Option<GeneratedToolpath>,
-    pub deburr_rect_wcs: [f64; 4],
-    pub deburr_min_clr_mm: f64,
-    pub deburr_tp: Option<GeneratedToolpath>,
-    pub waterline_rect_wcs: [f64; 4],
-    pub waterline_tp: Option<GeneratedToolpath>,
-    // Setup parameters saved for When step
-    pub radial_clearance_mm: f64,
-    pub contour_depth_mm: f64,
-    pub vcarve_flat_depth_mm: f64,
+pub struct SketchedKeepoutCheck {
+    pub setup_idx: usize,
+    pub op_idx: usize,
+    pub label: String,
+    pub rect_wcs: [f64; 4],
+    pub min_clearance_mm: f64,
+    pub min_passes: usize,
+    pub drill_total_holes: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -151,7 +139,7 @@ pub struct AdvisorHelicalBoreState {
 pub struct KeepoutReachState {
     pub rapid_avoid: Option<RapidAvoidState>,
     pub fixture_trim_25d_3d: Option<FixtureTrim25d3dState>,
-    pub multi_op_keepout: Option<MultiOpKeepoutState>,
+    pub sketched_keepouts: Vec<SketchedKeepoutCheck>,
     pub rotary_axial_keepout: Option<RotaryAxialKeepoutState>,
     pub indexed_fixture_avoid: Option<IndexedFixtureAvoidState>,
     pub reach_corner_hole: Option<ReachCornerHoleState>,

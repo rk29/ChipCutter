@@ -21,6 +21,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<PoseRotationMode>();
     reg.register_param::<TimelineScrubPoint>();
     reg.register_param::<BackplotProgramKind>();
+    reg.register_param::<SimResolutionTier>();
 }
 
 // ── StockSimMode ─────────────────────────────────────────────────────────────────────────────────
@@ -35,6 +36,7 @@ pub enum StockSimMode {
     MachinedPartVolumetric3d,
     GpuVolumetric3d,
     GpuRotary4Axis,
+    GpuTopDown25d,
 }
 
 impl StepParam for StockSimMode {
@@ -47,6 +49,7 @@ impl StepParam for StockSimMode {
         "machined-part-volumetric-3d",
         "gpu-volumetric-3d",
         "gpu-rotary-4-axis",
+        "gpu-top-down-25d",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -58,6 +61,7 @@ impl StepParam for StockSimMode {
             "machined-part-volumetric-3d" => Some(Self::MachinedPartVolumetric3d),
             "gpu-volumetric-3d" => Some(Self::GpuVolumetric3d),
             "gpu-rotary-4-axis" => Some(Self::GpuRotary4Axis),
+            "gpu-top-down-25d" => Some(Self::GpuTopDown25d),
             _ => None,
         }
     }
@@ -511,6 +515,41 @@ impl StepParam for BackplotProgramKind {
                 Some(Self::CannedCycleRetractPlanesAndFaults)
             }
             "hazardous-controller-codes" => Some(Self::HazardousControllerCodes),
+            _ => None,
+        }
+    }
+}
+
+// ── SimResolutionTier ────────────────────────────────────────────────────────────────────────────
+
+/// Stock simulation grid resolution tier (`fast`, `standard`, `fine`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SimResolutionTier {
+    Fast,
+    Standard,
+    Fine,
+}
+
+impl SimResolutionTier {
+    #[must_use]
+    pub const fn to_sim_resolution(self) -> chip_sim::SimResolution {
+        match self {
+            Self::Fast => chip_sim::SimResolution::Standard,
+            Self::Standard => chip_sim::SimResolution::Fine,
+            Self::Fine => chip_sim::SimResolution::Ultra,
+        }
+    }
+}
+
+impl StepParam for SimResolutionTier {
+    const TYPE_NAME: &'static str = "SimResolutionTier";
+    const VARIANTS: &'static [&'static str] = &["fast", "standard", "fine"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "fast" => Some(Self::Fast),
+            "standard" => Some(Self::Standard),
+            "fine" => Some(Self::Fine),
             _ => None,
         }
     }

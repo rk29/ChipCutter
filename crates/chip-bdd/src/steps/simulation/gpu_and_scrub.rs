@@ -1,23 +1,36 @@
 //! Milestone `p44-m4` GPU parity, timeline checkpoint scrubbing, wide-shank collision, and
 //! heightmap undercut advisory BDD steps (`behavior/simulation/gpu_parity_and_timeline_scrub.feature`).
 
-use chip_project::ToolpathCache;
+use chip_cad::SurfaceKind;
+use chip_cam::{
+    ChamferSourceMode, ChamferTraceMode, ChamferTraceParams, Deburr3DParams, DovetailMode,
+    DovetailParams, GeometrySelectionItem, HeightReference, HeightSpec, Operation, OperationKind,
+    StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness, ThreadMillParams,
+    UndercutEntryMode, VCarveParams,
+};
+use chip_math::{DVec2, ParamLength, approx_eq};
 use chip_sim::{
     SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution, SimSeverity,
     SimVerificationConfig,
 };
+use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 
 use crate::{
-    builders::tools::custom_flat_endmill_with_preset,
-    driver::{
-        DriverGenerateRequest, DriverSimResult, DriverSimSetupRequest, DriverTimelineScrubReport,
+    builders::{
+        geometry::open_polyline,
+        world_context::{ContextCutterClass, resolve_or_embed_cutter},
     },
+    driver::{DriverSimResult, DriverSimSetupRequest, DriverTimelineScrubReport},
     registry::{StepError, StepRegistry},
-    steps::params::TimelineScrubPoint,
+    steps::{
+        common::{make_rect_sketch, sketch_layer_all},
+        params::{SimResolutionTier, StockSimMode, TimelineScrubPoint},
+    },
     world::BddWorld,
 };
 
-/// State for `behavior/simulation/gpu_parity_and_timeline_scrub.feature`.
+/// State for `behavior/simulation/gpu_parity_and_timeline_scrub.feature` and
+/// `behavior/simulation/gpu_heightfield_cutters_and_carryover.feature`.
 #[derive(Debug, Default)]
 pub struct GpuScrubP44State {
     // Scenario 4.1: GPU vs CPU volumetric 3D & 4th-axis rotary parity
@@ -26,12 +39,19 @@ pub struct GpuScrubP44State {
     pub cpu_rotary_sim: Option<DriverSimResult>,
     pub gpu_rotary_sim: Option<DriverSimResult>,
 
-    // Scenario 4.2: Multi-operation timeline checkpoint scrubbing
+    // Scenario 4.2 (H12): Multi-operation timeline checkpoint scrubbing
     pub requested_scrub_points: Vec<TimelineScrubPoint>,
+    /// `(point, time_sec, remaining_volume_mm3)` recorded immediately on each scrub invocation.
+    pub scrub_invocations: Vec<(TimelineScrubPoint, f64, f64)>,
     pub scrub_report: Option<DriverTimelineScrubReport>,
 
     // Scenario 4.3: Preserved top-down Heightmap result alongside volumetric 3D result
     pub last_heightmap_setup_sim: Option<DriverSimResult>,
+
+    // p45-m4: GPU top-down 2.5D heightfield, shaped cutters, and resolution tiers
+    pub gpu_heightfield_sim: Option<DriverSimResult>,
+    pub shaped_cutters_active: bool,
+    pub resolution_tier_sims: Vec<(SimResolution, DriverSimResult)>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -50,6 +70,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "setup stock simulation warns that the undercut feature requires full 3D volumetric stock simulation",
         then_setup_sim_warns_undercut_requires_volumetric,
+    );
+
+    // p45-m4: GPU 2.5D heightfield parity, shaped-cutter GPU volumetric parity, resolution tiers
+    reg.given(
+        "shaped-cutter operations covering ball-nose, v-bit, lollipop, chamfer-mill, dovetail-cutter, and thread-mill profiles",
+        given_shaped_cutter_operations_for_setup,
+    );
+    reg.then(
+        "GPU-accelerated top-down 2.5D stock simulation matches standard remaining-stock volume and removed volume within tolerance",
+        then_gpu_heightfield_25d_matches_cpu_parity,
+    );
+    reg.then(
+        "GPU-accelerated volumetric stock simulation matches standard remaining-stock metrology within tolerance for every shaped cutter",
+        then_gpu_volumetric_matches_cpu_for_shaped_cutters,
+    );
+    reg.then(
+        "every simulation resolution tier completes cleanly with consistent material removal within geometric tolerance",
+        then_every_resolution_tier_consistent,
     );
 }
 
@@ -76,19 +114,24 @@ pub(super) fn when_run_gpu_volumetric_3d_sim(world: &mut BddWorld) -> Result<(),
         .position(|s| !s.rotary.is_enabled())
         .unwrap_or(0);
 
-    let mut cpu_req = DriverSimSetupRequest::new(
-        project,
-        setup_idx,
-        cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::TriDexel,
-        SimVerificationConfig::default(),
-    );
-    cpu_req.backend_choice = SimComputeBackendChoice::Cpu;
-    let cpu_sim = world.driver.simulate_setup(cpu_req)?;
+    // Reuse CPU volumetric baseline if already computed by a preceding `volumetric-3d` step.
+    let cpu_sim = if let Some(existing) = world.simulation.p44_m4.cpu_volumetric_sim.take() {
+        existing
+    } else {
+        let mut cpu_req = DriverSimSetupRequest::new(
+            project,
+            setup_idx,
+            cad_doc,
+            world.cad_revision,
+            &world.toolpath_cache,
+            model_ref,
+            SimResolution::Standard,
+            SimEngineKind::TriDexel,
+            SimVerificationConfig::default(),
+        );
+        cpu_req.backend_choice = SimComputeBackendChoice::Cpu;
+        world.driver.simulate_setup(cpu_req)?
+    };
 
     let mut gpu_req = DriverSimSetupRequest::new(
         project,
@@ -108,6 +151,97 @@ pub(super) fn when_run_gpu_volumetric_3d_sim(world: &mut BddWorld) -> Result<(),
     world.driver_sim_results = vec![gpu_sim.clone_summary()];
     world.simulation.p44_m4.cpu_volumetric_sim = Some(cpu_sim);
     world.simulation.p44_m4.gpu_volumetric_sim = Some(gpu_sim);
+    Ok(())
+}
+
+pub(super) fn when_run_gpu_top_down_25d_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+    let mut gpu_req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Fine,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    gpu_req.backend_choice = SimComputeBackendChoice::Gpu;
+    let gpu_sim = world.driver.simulate_setup(gpu_req)?;
+    world.mark_driver_exercised();
+
+    world.simulation.p44_m4.gpu_heightfield_sim = Some(gpu_sim.clone_summary());
+    world.driver_sim_results = vec![gpu_sim];
+    Ok(())
+}
+
+pub(super) fn when_run_stock_simulation_at_resolution(
+    world: &mut BddWorld,
+    mode: StockSimMode,
+    tier: SimResolutionTier,
+) -> Result<(), StepError> {
+    let engine = match mode {
+        StockSimMode::Volumetric3d | StockSimMode::GpuVolumetric3d => SimEngineKind::TriDexel,
+        StockSimMode::Setup | StockSimMode::GpuTopDown25d => SimEngineKind::Heightmap,
+        other => {
+            return Err(StepError::InvalidParameter(format!(
+                "resolution-tier simulation is not supported for mode {other:?}"
+            )));
+        }
+    };
+    let backend = match mode {
+        StockSimMode::GpuVolumetric3d | StockSimMode::GpuTopDown25d => SimComputeBackendChoice::Gpu,
+        _ => SimComputeBackendChoice::Cpu,
+    };
+    let resolution = tier.to_sim_resolution();
+
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        resolution,
+        engine,
+        SimVerificationConfig::default(),
+    );
+    req.backend_choice = backend;
+    let sim = world.driver.simulate_setup(req)?;
+    world.mark_driver_exercised();
+
+    world
+        .simulation
+        .p44_m4
+        .resolution_tier_sims
+        .push((resolution, sim.clone_summary()));
+    world.driver_sim_results = vec![sim];
     Ok(())
 }
 
@@ -234,18 +368,13 @@ fn then_gpu_volumetric_and_rotary_match_cpu_parity(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-// ── Scenario 4.2: Multi-operation timeline scrubbing & checkpoint restore ────────────────────────
+// ── Scenario 4.2: Multi-operation timeline scrubbing & checkpoint restore (H12) ──────────────────
 
 fn when_scrub_simulation_timeline(
     world: &mut BddWorld,
     point: TimelineScrubPoint,
 ) -> Result<(), StepError> {
     world.simulation.p44_m4.requested_scrub_points.push(point);
-
-    // Execute the full multi-checkpoint scrub once the crash-timestamp point is requested.
-    if point != TimelineScrubPoint::CrashTimestamp {
-        return Ok(());
-    }
 
     let project = world
         .project
@@ -263,99 +392,123 @@ fn when_scrub_simulation_timeline(
         .map(|(n, b)| (n.as_str(), b.as_slice()));
     let setup_idx = world.active_setup_idx;
 
-    // Build a deterministic crash variant of the same multi-op project where the pocket tool has a
-    // very short stickout (3.0 mm) so the tool holder collides with the stock during pocket roughing
-    // across all 4 drivers, producing a real critical crash timestamp in the timeline.
-    let mut crash_proj = project.clone();
-    let crash_tool = custom_flat_endmill_with_preset("p44_crash_holder", 99, 6.0, 2.5, 3.0);
-    let crash_tool_id = crash_tool.id.clone();
-    crash_proj.ensure_tool_embedded(&crash_tool);
-    if let Some(setup) = crash_proj.setups.get_mut(setup_idx)
-        && let Some(pocket_op) = setup.operations.last_mut()
-    {
-        pocket_op.tool_id = Some(crash_tool_id);
-        pocket_op.mark_dirty();
+    let req = DriverSimSetupRequest::new(
+        &project,
+        setup_idx,
+        &cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+
+    let step_report = match point {
+        TimelineScrubPoint::Midpoint => {
+            world
+                .driver
+                .scrub_simulation_timeline(req, &[("midpoint", 0.5)], false)?
+        }
+        TimelineScrubPoint::End => {
+            world
+                .driver
+                .scrub_simulation_timeline(req, &[("end", 1.0)], false)?
+        }
+        TimelineScrubPoint::CrashTimestamp => {
+            world.driver.scrub_simulation_timeline(req, &[], true)?
+        }
+    };
+    world.mark_driver_exercised();
+
+    // Immediately record and verify the real checkpoint restored by this scrub step (no no-ops).
+    let (sample_time_sec, sample_vol_mm3) = match point {
+        TimelineScrubPoint::Midpoint | TimelineScrubPoint::End => {
+            let expected_label = match point {
+                TimelineScrubPoint::Midpoint => "midpoint",
+                TimelineScrubPoint::End => "end",
+                TimelineScrubPoint::CrashTimestamp => unreachable!(),
+            };
+            let sample = step_report
+                .samples
+                .iter()
+                .find(|s| s.label == expected_label)
+                .ok_or_else(|| {
+                    StepError::Assertion(format!(
+                        "scrub to `{expected_label}` returned no matching checkpoint sample"
+                    ))
+                })?;
+            if !sample.time_sec.is_finite() || !sample.remaining_volume_mm3.is_finite() {
+                return Err(StepError::Assertion(format!(
+                    "scrub to `{expected_label}` returned non-finite checkpoint (t={}, vol={})",
+                    sample.time_sec, sample.remaining_volume_mm3
+                )));
+            }
+            (sample.time_sec, sample.remaining_volume_mm3)
+        }
+        TimelineScrubPoint::CrashTimestamp => {
+            let sample = step_report.crash_sample.as_ref().ok_or_else(|| {
+                StepError::Assertion(
+                    "scrub to `crash-timestamp` returned no crash checkpoint sample".to_string(),
+                )
+            })?;
+            (sample.time_sec, sample.remaining_volume_mm3)
+        }
+    };
+
+    world
+        .simulation
+        .p44_m4
+        .scrub_invocations
+        .push((point, sample_time_sec, sample_vol_mm3));
+
+    match world.simulation.p44_m4.scrub_report.as_mut() {
+        Some(acc) => {
+            acc.samples.extend(step_report.samples);
+            if step_report.crash_diagnostic.is_some() {
+                acc.crash_diagnostic = step_report.crash_diagnostic;
+            }
+            if step_report.crash_sample.is_some() {
+                acc.crash_sample = step_report.crash_sample;
+            }
+        }
+        None => {
+            world.simulation.p44_m4.scrub_report = Some(step_report);
+        }
     }
-    let mut crash_cache = ToolpathCache::new(16);
-    let crash_gen = world.driver.generate_project(DriverGenerateRequest {
-        project: &mut crash_proj,
-        cad_doc: &cad_doc,
-        cad_revision: world.cad_revision,
-        cache: &mut crash_cache,
-        model_bytes: model_ref,
-        extra_model_files: None,
-        setup_filter: None,
-        op_filter: None,
-    })?;
-    if !crash_gen.is_ok() {
-        return Err(StepError::Execution(format!(
-            "crash timeline variant failed generation: {:?}",
-            crash_gen.errors
+    Ok(())
+}
+
+/// Verifies every requested [`TimelineScrubPoint`] was genuinely scrubbed (never a deferred no-op).
+pub fn verify_scrub_invocations_recorded(
+    requested: &[TimelineScrubPoint],
+    invocations: &[(TimelineScrubPoint, f64, f64)],
+) -> Result<(), StepError> {
+    if requested.is_empty() {
+        return Err(StepError::Assertion(
+            "expected at least one timeline scrub invocation, got 0".to_string(),
+        ));
+    }
+    if invocations.len() != requested.len() {
+        return Err(StepError::Assertion(format!(
+            "timeline scrub step mismatch: {} point(s) requested ({requested:?}) but only {} actually executed ({invocations:?})",
+            requested.len(),
+            invocations.len()
         )));
     }
-
-    let mut primary_req = DriverSimSetupRequest::new(
-        &project,
-        setup_idx,
-        &cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    primary_req.backend_choice = SimComputeBackendChoice::Gpu;
-
-    // Also verify GPU vs CPU Heightmap parity on the multi-op setup directly.
-    let mut cpu_hm_req = DriverSimSetupRequest::new(
-        &project,
-        setup_idx,
-        &cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    cpu_hm_req.backend_choice = SimComputeBackendChoice::Cpu;
-    let cpu_hm = world.driver.simulate_setup(cpu_hm_req)?;
-
-    let mut gpu_hm_req = DriverSimSetupRequest::new(
-        &project,
-        setup_idx,
-        &cad_doc,
-        world.cad_revision,
-        &world.toolpath_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    gpu_hm_req.backend_choice = SimComputeBackendChoice::Gpu;
-    let gpu_hm = world.driver.simulate_setup(gpu_hm_req)?;
-    verify_gpu_cpu_sim_parity(&cpu_hm, &gpu_hm, "heightmap-2.5d")?;
-
-    let crash_req = DriverSimSetupRequest::new(
-        &crash_proj,
-        setup_idx,
-        &cad_doc,
-        world.cad_revision,
-        &crash_cache,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-
-    let report = world.driver.scrub_simulation_timeline(
-        primary_req,
-        &[("midpoint", 0.5), ("end", 1.0)],
-        Some(crash_req),
-    )?;
-    world.mark_driver_exercised();
-    world.simulation.p44_m4.scrub_report = Some(report);
+    for (idx, (&req_pt, &(inv_pt, t, vol))) in requested.iter().zip(invocations.iter()).enumerate()
+    {
+        if req_pt != inv_pt {
+            return Err(StepError::Assertion(format!(
+                "scrub invocation #{idx} mismatch: requested {req_pt:?}, executed {inv_pt:?}"
+            )));
+        }
+        if !t.is_finite() || t < 0.0 || !vol.is_finite() || vol < 0.0 {
+            return Err(StepError::Assertion(format!(
+                "scrub invocation #{idx} ({inv_pt:?}) recorded invalid checkpoint (t={t}, vol={vol})"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -440,6 +593,10 @@ pub fn verify_timeline_scrub_monotonic_and_crash(
 fn then_timeline_scrub_restores_checkpoints_monotonically(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    verify_scrub_invocations_recorded(
+        &world.simulation.p44_m4.requested_scrub_points,
+        &world.simulation.p44_m4.scrub_invocations,
+    )?;
     let report = world
         .simulation
         .p44_m4
@@ -506,4 +663,406 @@ fn then_setup_sim_warns_undercut_requires_volumetric(
         .or_else(|| world.driver_sim_results.first())
         .ok_or_else(|| StepError::MissingState("last_heightmap_setup_sim".to_string()))?;
     verify_heightmap_undercut_warning(sim)
+}
+
+// ── p45-m4: GPU 2.5D Heightfield Parity, Shaped Cutters, and Resolution Tiers ────────────────────
+
+fn given_shaped_cutter_operations_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let boss_top_z = features.boss_top_z_mm.unwrap_or(features.size_mm.z);
+    let half_x = 0.5 * features.size_mm.x;
+    let half_y = 0.5 * features.size_mm.y;
+
+    let setup_id = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+
+    // Resolve or embed all 6 shaped cutter profiles into the active project.
+    let ball_id = resolve_or_embed_cutter(world, ContextCutterClass::BallEndmill)?;
+    let vbit_id = resolve_or_embed_cutter(world, ContextCutterClass::VBit)?;
+    let lolli_id = resolve_or_embed_cutter(world, ContextCutterClass::Lollipop)?;
+    let chamf_id = resolve_or_embed_cutter(world, ContextCutterClass::ChamferMill)?;
+    let dove_id = resolve_or_embed_cutter(world, ContextCutterClass::DovetailCutter)?;
+    let thread_id = resolve_or_embed_cutter(world, ContextCutterClass::ThreadMill)?;
+
+    // Bind top planar boss face for EdgeChamfer.
+    let boss_face_sel = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let face = doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { origin_mm, normal }
+                    if normal.z > 0.99 && approx_eq(origin_mm.z, boss_top_z, 1e-2)
+                )
+            })
+            .ok_or_else(|| {
+                StepError::Execution("missing stepped-boss top planar face".to_string())
+            })?;
+        let binding = doc
+            .bind_face(face.id)
+            .ok_or_else(|| StepError::Execution("bind stepped-boss top face failed".to_string()))?;
+        GeometrySelectionItem::PlanarFace { binding }
+    };
+
+    // 1. Ball-nose Trace line across top face
+    let mut sk_ball = SketchLayer::new("sk_shaped_ball", "Ball Trace Line", &setup_id);
+    sk_ball.anchor = SketchAnchor::SetupXy {
+        setup_id: setup_id.clone(),
+        plane_ref: SketchPlaneRef::StockTop,
+        z_offset: ParamLength::from_mm(0.0),
+    };
+    sk_ball.entities.push(SketchEntityEntry {
+        id: "ent_ball_line".to_string(),
+        name: "Ball Trace".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_polyline(open_polyline(&[
+            DVec2::new(-12.0, -8.0),
+            DVec2::new(12.0, -8.0),
+        ])),
+    });
+    sk_ball.rebuild_regions(None);
+
+    let mut op_ball = Operation::new(
+        "op_shaped_ball",
+        "Ball-Nose Trace",
+        OperationKind::ChamferTrace,
+    );
+    op_ball.tool_id = Some(ball_id);
+    op_ball.selections = vec![GeometrySelectionItem::SketchEntity {
+        sketch_id: "sk_shaped_ball".to_string(),
+        entity_id: "ent_ball_line".to_string(),
+        reverse: false,
+        side_flip: false,
+    }];
+    op_ball.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_ball.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
+    op_ball.strategy = Some(StrategyParams::ChamferTrace(ChamferTraceParams {
+        mode: ChamferTraceMode::CurveTrace,
+        trace_axial_offset: ParamLength::from_mm(-2.0),
+        ..ChamferTraceParams::default()
+    }));
+
+    // 2. V-Bit V-Carve rectangle on top face
+    let sk_vbit = make_rect_sketch(
+        "sk_shaped_vbit",
+        "V-Bit Groove",
+        &setup_id,
+        -10.0,
+        2.0,
+        20.0,
+        6.0,
+    );
+    let mut op_vbit = Operation::new("op_shaped_vbit", "V-Bit Carve", OperationKind::VCarve);
+    op_vbit.tool_id = Some(vbit_id);
+    op_vbit.selections = vec![sketch_layer_all("sk_shaped_vbit")];
+    op_vbit.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_vbit.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
+    op_vbit.strategy = Some(StrategyParams::VCarve(VCarveParams {
+        flat_depth: Some(ParamLength::from_mm(2.0)),
+        ..VCarveParams::default()
+    }));
+
+    // 3. Lollipop 3D Edge Deburring on stepped boss
+    let mut op_lolli = Operation::new(
+        "op_shaped_lolli",
+        "Lollipop Deburr",
+        OperationKind::Deburr3D,
+    );
+    op_lolli.tool_id = Some(lolli_id);
+    op_lolli.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op_lolli.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op_lolli.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams::default()));
+
+    // 4. Chamfer-Mill Edge Chamfer around boss top face
+    let mut op_chamf = Operation::new(
+        "op_shaped_chamf",
+        "Chamfer Boss Edge",
+        OperationKind::ChamferTrace,
+    );
+    op_chamf.tool_id = Some(chamf_id);
+    op_chamf.selections = vec![boss_face_sel];
+    op_chamf.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_chamf.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
+    op_chamf.strategy = Some(StrategyParams::ChamferTrace(ChamferTraceParams {
+        mode: ChamferTraceMode::EdgeChamfer,
+        chamfer_source: ChamferSourceMode::SharpEdge {
+            width: ParamLength::from_mm(1.0),
+        },
+        tip_offset: ParamLength::from_mm(1.0),
+        ..ChamferTraceParams::default()
+    }));
+
+    // 5. Dovetail-Cutter open-ended slot along outer margin edge
+    let mut sk_dove = SketchLayer::new("sk_shaped_dove", "Dovetail Axis", &setup_id);
+    sk_dove.anchor = SketchAnchor::SetupXy {
+        setup_id: setup_id.clone(),
+        plane_ref: SketchPlaneRef::StockTop,
+        z_offset: ParamLength::from_mm(0.0),
+    };
+    sk_dove.entities.push(SketchEntityEntry {
+        id: "ent_dove_axis".to_string(),
+        name: "Dovetail Axis".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_polyline(open_polyline(&[
+            DVec2::new(-half_x, half_y - 4.0),
+            DVec2::new(half_x, half_y - 4.0),
+        ])),
+    });
+    sk_dove.rebuild_regions(None);
+
+    let mut op_dove = Operation::new(
+        "op_shaped_dove",
+        "Dovetail Undercut",
+        OperationKind::Dovetail,
+    );
+    op_dove.tool_id = Some(dove_id);
+    op_dove.selections = vec![GeometrySelectionItem::SketchEntity {
+        sketch_id: "sk_shaped_dove".to_string(),
+        entity_id: "ent_dove_axis".to_string(),
+        reverse: false,
+        side_flip: false,
+    }];
+    op_dove.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_dove.heights.bottom = HeightSpec::new(HeightReference::StockTop, -6.0);
+    op_dove.strategy = Some(StrategyParams::Dovetail(DovetailParams {
+        mode: DovetailMode::InternalSlot,
+        top_throat_width: ParamLength::from_mm(10.0),
+        dovetail_depth: ParamLength::from_mm(4.0),
+        entry_mode: UndercutEntryMode::OpenEnd,
+        entry_extension: ParamLength::from_mm(8.0),
+        ..DovetailParams::default()
+    }));
+
+    // 6. Thread-Mill helical pass around circular boss sketch (exercises CardinalThreadMill GPU kernel)
+    let mut sk_tm = SketchLayer::new("sk_shaped_tm", "Thread Circle", &setup_id);
+    sk_tm.anchor = SketchAnchor::SetupXy {
+        setup_id: setup_id.clone(),
+        plane_ref: SketchPlaneRef::StockTop,
+        z_offset: ParamLength::from_mm(0.0),
+    };
+    sk_tm.entities.push(SketchEntityEntry {
+        id: "ent_tm_circle".to_string(),
+        name: "Thread Boss Circle".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(0.0),
+            ParamLength::from_mm(0.0),
+            ParamLength::from_mm(12.0),
+        ),
+    });
+    sk_tm.rebuild_regions(None);
+    let tm_reg_id = sk_tm
+        .regions
+        .first()
+        .ok_or_else(|| StepError::Execution("thread circle sketch has no region".to_string()))?
+        .id
+        .clone();
+
+    let mut op_tm = Operation::new(
+        "op_shaped_tm",
+        "Thread Mill Pass",
+        OperationKind::ThreadMill,
+    );
+    op_tm.tool_id = Some(thread_id);
+    op_tm.selections = vec![GeometrySelectionItem::SketchRegion {
+        sketch_id: "sk_shaped_tm".to_string(),
+        region_id: tm_reg_id,
+    }];
+    op_tm.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_tm.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.5);
+    op_tm.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
+        form: ThreadFormKind::ExternalBoss,
+        handedness: ThreadHandedness::RightHand,
+        cut_direction: ThreadCutDirection::Climb,
+        major_diameter: ParamLength::from_mm(12.0),
+        pitch: ParamLength::from_mm(1.5),
+        ..ThreadMillParams::default()
+    }));
+
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    project.sketches.push(sk_ball);
+    project.sketches.push(sk_vbit);
+    project.sketches.push(sk_dove);
+    project.sketches.push(sk_tm);
+    let setup = project
+        .setups
+        .get_mut(setup_idx)
+        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    setup.operations.push(op_ball);
+    setup.operations.push(op_vbit);
+    setup.operations.push(op_lolli);
+    setup.operations.push(op_chamf);
+    setup.operations.push(op_dove);
+    setup.operations.push(op_tm);
+    world.cursor.active_op_idx = Some(setup.operations.len().saturating_sub(1));
+    world.simulation.p44_m4.shaped_cutters_active = true;
+    Ok(())
+}
+
+fn then_gpu_heightfield_25d_matches_cpu_parity(world: &mut BddWorld) -> Result<(), StepError> {
+    let cpu = world
+        .simulation
+        .p44_m4
+        .last_heightmap_setup_sim
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("last_heightmap_setup_sim".to_string()))?;
+    let gpu = world
+        .simulation
+        .p44_m4
+        .gpu_heightfield_sim
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("gpu_heightfield_sim".to_string()))?;
+    verify_gpu_cpu_sim_parity(cpu, gpu, "gpu-top-down-25d")
+}
+
+/// Verifies GPU volumetric simulation matches CPU across shaped cutters (volume + metrology report).
+pub fn verify_gpu_shaped_cutters_parity(
+    cpu: &DriverSimResult,
+    gpu: &DriverSimResult,
+    generated_op_count: usize,
+) -> Result<(), StepError> {
+    if generated_op_count < 6 {
+        return Err(StepError::Assertion(format!(
+            "expected all 6 shaped-cutter operations to generate toolpaths, got {generated_op_count}"
+        )));
+    }
+    verify_gpu_cpu_sim_parity(cpu, gpu, "shaped-cutters-volumetric-3d")?;
+    if gpu.removed_volume_mm3 <= 10.0 {
+        return Err(StepError::Assertion(format!(
+            "shaped-cutter GPU volumetric simulation removed negligible material ({:.2} mm³)",
+            gpu.removed_volume_mm3
+        )));
+    }
+    if let (Some(c_err), Some(g_err)) = (cpu.error_report.as_ref(), gpu.error_report.as_ref()) {
+        if !g_err.rms_error_mm.is_finite()
+            || !g_err.max_gouge_mm.is_finite()
+            || !g_err.max_excess_mm.is_finite()
+        {
+            return Err(StepError::Assertion(format!(
+                "shaped-cutter GPU metrology report contains non-finite values: {g_err:?}"
+            )));
+        }
+        let rms_diff = (c_err.rms_error_mm - g_err.rms_error_mm).abs();
+        if rms_diff > 0.35 {
+            return Err(StepError::Assertion(format!(
+                "shaped-cutter GPU RMS error ({:.4} mm) diverged from CPU ({:.4} mm) by {rms_diff:.4} mm > 0.35 mm",
+                g_err.rms_error_mm, c_err.rms_error_mm
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_gpu_volumetric_matches_cpu_for_shaped_cutters(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup = project
+        .setups
+        .get(world.active_setup_idx)
+        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let mut generated_non_empty = 0usize;
+    for op_idx in 0..setup.operations.len() {
+        if let Some((_, tp)) = world.toolpath_cache.get_for_operation(
+            project,
+            world.active_setup_idx,
+            op_idx,
+            world.cad_revision,
+        ) && !tp.segments_wcs.is_empty()
+        {
+            generated_non_empty += 1;
+        }
+    }
+    let st = &world.simulation.p44_m4;
+    let cpu_vol = st
+        .cpu_volumetric_sim
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cpu_volumetric_sim".to_string()))?;
+    let gpu_vol = st
+        .gpu_volumetric_sim
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("gpu_volumetric_sim".to_string()))?;
+    verify_gpu_shaped_cutters_parity(cpu_vol, gpu_vol, generated_non_empty)
+}
+
+/// Verifies `Fast`, `Standard`, and `Fine` resolution tiers all complete cleanly and agree on
+/// removed/remaining stock volume within tight geometric tolerance.
+pub fn verify_resolution_tier_consistency(
+    runs: &[(SimResolution, DriverSimResult)],
+) -> Result<(), StepError> {
+    let find_tier = |tier: SimResolution| {
+        runs.iter()
+            .find(|(r, _)| *r == tier)
+            .map(|(_, s)| s)
+            .ok_or_else(|| {
+                StepError::Assertion(format!(
+                    "missing volumetric simulation result for resolution tier {tier:?}"
+                ))
+            })
+    };
+    let fast = find_tier(SimResolution::Standard)?;
+    let std_sim = find_tier(SimResolution::Fine)?;
+    let fine = find_tier(SimResolution::Ultra)?;
+
+    for (label, sim) in [("fast", fast), ("standard", std_sim), ("fine", fine)] {
+        if sim.critical_error_count != 0 {
+            return Err(StepError::Assertion(format!(
+                "resolution tier `{label}` reported {} critical error(s)",
+                sim.critical_error_count
+            )));
+        }
+        if !sim.remaining_stock_volume_mm3.is_finite()
+            || !sim.removed_volume_mm3.is_finite()
+            || sim.remaining_stock_volume_mm3 <= 0.0
+            || sim.removed_volume_mm3 <= 10.0
+        {
+            return Err(StepError::Assertion(format!(
+                "resolution tier `{label}` reported invalid volumes (rem={}, rmv={})",
+                sim.remaining_stock_volume_mm3, sim.removed_volume_mm3
+            )));
+        }
+    }
+
+    let rem_tol = (fine.remaining_stock_volume_mm3.abs() * 0.03).max(200.0);
+    let rmv_tol = (fine.removed_volume_mm3.abs() * 0.08).max(200.0);
+    for (label, sim) in [("fast", fast), ("standard", std_sim)] {
+        let rem_diff = (sim.remaining_stock_volume_mm3 - fine.remaining_stock_volume_mm3).abs();
+        if rem_diff > rem_tol {
+            return Err(StepError::Assertion(format!(
+                "resolution tier `{label}` remaining volume ({:.2} mm³) diverged from fine ({:.2} mm³) by {rem_diff:.2} mm³ > tol {rem_tol:.2} mm³",
+                sim.remaining_stock_volume_mm3, fine.remaining_stock_volume_mm3
+            )));
+        }
+        let rmv_diff = (sim.removed_volume_mm3 - fine.removed_volume_mm3).abs();
+        if rmv_diff > rmv_tol {
+            return Err(StepError::Assertion(format!(
+                "resolution tier `{label}` removed volume ({:.2} mm³) diverged from fine ({:.2} mm³) by {rmv_diff:.2} mm³ > tol {rmv_tol:.2} mm³",
+                sim.removed_volume_mm3, fine.removed_volume_mm3
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_every_resolution_tier_consistent(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_resolution_tier_consistency(&world.simulation.p44_m4.resolution_tier_sims)
 }
