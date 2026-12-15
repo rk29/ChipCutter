@@ -20,6 +20,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<PartStockConfig>();
     reg.register_param::<PoseRotationMode>();
     reg.register_param::<TimelineScrubPoint>();
+    reg.register_param::<BackplotProgramKind>();
 }
 
 // ── StockSimMode ─────────────────────────────────────────────────────────────────────────────────
@@ -471,6 +472,45 @@ impl StepParam for TimelineScrubPoint {
             "midpoint" => Some(Self::Midpoint),
             "end" => Some(Self::End),
             "crash-timestamp" => Some(Self::CrashTimestamp),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotProgramKind ──────────────────────────────────────────────────────────────────────────
+
+/// Focused external G-code program archetype exercised in standalone backplot edge-case scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotProgramKind {
+    RModeMinorAndMajorArcs,
+    InvalidRArcFaults,
+    IncrementalAndInverseTimeRotary,
+    FusionInchAndCylindricalHeaders,
+    CannedCycleRetractPlanesAndFaults,
+    HazardousControllerCodes,
+}
+
+impl StepParam for BackplotProgramKind {
+    const TYPE_NAME: &'static str = "BackplotProgramKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "r-mode-minor-and-major-arcs",
+        "invalid-r-arc-faults",
+        "incremental-and-inverse-time-rotary",
+        "fusion-inch-and-cylindrical-headers",
+        "canned-cycle-retract-planes-and-faults",
+        "hazardous-controller-codes",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "r-mode-minor-and-major-arcs" => Some(Self::RModeMinorAndMajorArcs),
+            "invalid-r-arc-faults" => Some(Self::InvalidRArcFaults),
+            "incremental-and-inverse-time-rotary" => Some(Self::IncrementalAndInverseTimeRotary),
+            "fusion-inch-and-cylindrical-headers" => Some(Self::FusionInchAndCylindricalHeaders),
+            "canned-cycle-retract-planes-and-faults" => {
+                Some(Self::CannedCycleRetractPlanesAndFaults)
+            }
+            "hazardous-controller-codes" => Some(Self::HazardousControllerCodes),
             _ => None,
         }
     }

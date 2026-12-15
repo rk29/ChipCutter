@@ -294,6 +294,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "font": { "type": "string", "description": "Font source for add_text ('sans_bold'/'outline', 'hershey_simplex', 'hershey_duplex', 'hershey_mono', 'hershey_script', or '@<font_path>')." },
                 "h_align": { "type": "string", "enum": ["left", "center", "right"], "description": "Horizontal text alignment for add_text." },
                 "v_align": { "type": "string", "enum": ["baseline", "middle", "top"], "description": "Vertical text alignment for add_text." },
+                "mirror_x": { "type": "boolean", "description": "Horizontally mirror strokes for reverse signage in add_text." },
                 "dx": { "type": "number", "description": "Delta X for move_entity." },
                 "dy": { "type": "number", "description": "Delta Y for move_entity." },
                 "is_construction": { "type": "boolean", "description": "Construction-only flag for set_construction." },

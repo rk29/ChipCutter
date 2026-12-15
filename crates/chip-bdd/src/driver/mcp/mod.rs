@@ -1281,4 +1281,26 @@ impl BddDriver for McpDriver {
     ) -> Result<crate::driver::McpExecutorErrorRecord, StepError> {
         self.mcp_trigger_executor_error_impl(case)
     }
+
+    fn snap_sketch_point_2d(
+        &mut self,
+        _sketch: &chip_sketch::SketchLayer,
+        _query_xy: DVec2,
+        _stock_xy_bounds: Option<chip_math::Aabb2>,
+        _projected_cad_points: &[DVec2],
+        _snap_radius_mm: f64,
+        _grid_step_mm: Option<f64>,
+    ) -> Result<chip_sketch::SketchSnapResult, StepError> {
+        Err(not_applicable(DriverKind::Mcp, "snap_sketch_point_2d"))
+    }
+
+    fn pick_sketch_entity_2d(
+        &mut self,
+        _sketch: &chip_sketch::SketchLayer,
+        _query_xy: DVec2,
+        _edge_tol_mm: f64,
+        _prefer_regions: bool,
+    ) -> Result<Option<chip_sketch::SketchPickHit>, StepError> {
+        Err(not_applicable(DriverKind::Mcp, "pick_sketch_entity_2d"))
+    }
 }

@@ -12,10 +12,17 @@ Feature: Standalone Backplot Extended G-Code Dialects and Comprehensive Fault Di
     And standalone stock simulation removes material along the programmed cutting passes
     And standalone G-code verification reports zero critical crashes or collisions
 
-  Scenario: Standalone backplot surfaces explicit line-numbered diagnostics for syntax, modal, safety, and oversized-file faults
-    Given an external G-code file exercising syntax errors, unclosed comments, non-finite numbers, unknown codes, zero feedrate, spindle-off cuts, invalid canned cycles, mid-program work offset switches, block delete, machine retracts, tool-length offsets, and ambiguous dwells
-    And gcode-oversized-file on disk
+  Scenario: Standalone backplot surfaces line-numbered syntax diagnostics for malformed tokens, unclosed comments, non-finite numbers, and unknown codes
+    Given an external G-code file with syntax errors, unclosed comments, non-finite numbers, and unknown codes
     When I open the external G-code file in standalone backplot mode
-    And I attempt to open the invalid file
-    Then the G-code loader surfaces explicit line-numbered diagnostics for every syntax, modal, and safety fault class
-    And attempting to open rejects the gcode-oversized-file with a clear error
+    Then the G-code loader surfaces explicit line-numbered diagnostics for every expected parse fault
+
+  Scenario: Standalone backplot surfaces line-numbered modal and safety diagnostics for spindle-off cuts, zero feedrate, work offset switches, block delete, tool-length offsets, machine retracts, and ambiguous dwells
+    Given an external G-code file with spindle-off cuts, zero feedrate, work offset switches, block delete, tool-length offsets, machine retracts, and ambiguous dwells
+    When I open the external G-code file in standalone backplot mode
+    Then the G-code loader surfaces explicit line-numbered diagnostics for every expected parse fault
+
+  Scenario: Standalone backplot rejects an oversized external G-code file exceeding the safety size ceiling
+    Given gcode-oversized-file on disk
+    When I attempt to open the invalid file
+    Then attempting to open rejects the gcode-oversized-file with a clear error

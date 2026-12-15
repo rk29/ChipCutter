@@ -24,7 +24,7 @@ pub use primitives::{
     RectEvalSpec, SlotLengthMode, build_circle_polyline, build_rectangle_polyline,
     build_regular_polygon_polyline, build_slot_polyline,
 };
-pub use snap::{SketchSnapContext, snap_sketch_point_2d};
+pub use snap::{SketchSnapContext, SketchSnapResult, SnapKind, snap_sketch_point_2d};
 pub use svg_import::{SvgImportOptions, SvgImportReport, import_svg_bytes, import_svg_path};
 pub use typography::{
     BUILTIN_DEJAVU_SANS_BOLD_TTF, CustomFontMap, HersheyFontKind, SketchFontSource, SketchTextSpec,

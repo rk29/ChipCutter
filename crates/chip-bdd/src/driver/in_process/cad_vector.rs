@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use chip_cad::{
-    CadDocument, CadError, CadKernel, MeshUnitKind, ModelTransform, MonstertruckKernel,
-    TopologyGraph, load_model_bytes_cad_doc, load_model_entry_cad_doc,
+    CadDocument, CadError, CadKernel, MeshImportOptions, MeshUnitKind, ModelTransform,
+    MonstertruckKernel, TopologyGraph, load_mesh_cad_document, load_model_entry_cad_doc,
     load_model_entry_cad_doc_transformed,
 };
 use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
@@ -71,7 +71,14 @@ impl InProcessDriver {
         bytes: &[u8],
         unit_override: Option<MeshUnitKind>,
     ) -> Result<Result<CadDocument, CadError>, StepError> {
-        Ok(load_model_bytes_cad_doc(file_name, bytes, unit_override))
+        Ok(load_mesh_cad_document(
+            file_name,
+            bytes,
+            &MeshImportOptions {
+                unit_override,
+                ..MeshImportOptions::default()
+            },
+        ))
     }
 
     pub(super) fn transform_model_impl(

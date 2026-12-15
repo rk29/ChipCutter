@@ -26,6 +26,7 @@ pub mod project_p44;
 pub mod setups;
 pub mod simulation;
 pub mod sketches;
+pub mod sketches_hershey_snap_p45;
 pub mod sketches_p44;
 
 use crate::registry::StepRegistry;
@@ -39,6 +40,7 @@ pub fn build_default_registry() -> StepRegistry {
     cad::register(&mut reg);
     sketches::register(&mut reg);
     sketches_p44::register(&mut reg);
+    sketches_hershey_snap_p45::register(&mut reg);
     setups::register(&mut reg);
     fixture_plate::register(&mut reg);
     cam::register(&mut reg);

@@ -148,4 +148,7 @@ pub struct CadState {
 
     // Extended 3MF/OBJ formats, periodic CAD rematch & entity measurement (`p44-m4`)
     pub p44_m4: super::mesh_formats_p44::MeshPeriodicP44State,
+
+    // Mesh format edge cases & malformed mesh rejection (`p45-m2`)
+    pub p45_m2: super::mesh_edge_cases_p45::MeshEdgeCasesP45State,
 }

@@ -119,6 +119,9 @@ pub fn import_dxf_bytes(
     bytes: &[u8],
     opts: &DxfImportOptions,
 ) -> Result<DxfImportReport, DxfImportError> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Err(DxfImportError::DxfParse("DXF file is empty".to_string()));
+    }
     let mut cursor = Cursor::new(bytes);
     let drawing =
         Drawing::load(&mut cursor).map_err(|e| DxfImportError::DxfParse(e.to_string()))?;

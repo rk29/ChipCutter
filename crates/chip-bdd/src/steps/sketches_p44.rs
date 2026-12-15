@@ -515,40 +515,6 @@ fn when_place_custom_font_outline_typography(world: &mut BddWorld) -> Result<(),
         ..SketchTextSpec::default()
     };
 
-    // Exercise the full Hershey single-line ASCII glyph set (upper/lower/digits/punctuation)
-    // across all 4 Hershey font styles alongside custom TrueType outline typography.
-    let pangram =
-        "The Quick Brown Fox Jumps Over Lazy Dogs!\n0123456789 +-*/=()[]{}<>:;,.'\"?@#%&_~^|\\`";
-    for font in chip_sketch::HersheyFontKind::ALL {
-        let mut hsk = SketchLayer::new("sk_hershey_pangram", "Hershey Pangram", "setup_1");
-        hsk.entities.push(SketchEntityEntry {
-            id: format!("hershey_{font:?}"),
-            name: format!("Hershey {font:?}"),
-            sub_layer: None,
-            is_construction: false,
-            entity: SketchEntity::Text(SketchTextSpec {
-                content: pangram.to_string(),
-                font: SketchFontSource::Hershey { font },
-                cap_height: ParamLength::from_mm(6.0),
-                x: ParamLength::from_mm(0.0),
-                y: ParamLength::from_mm(0.0),
-                h_align: TextHAlign::Right,
-                v_align: TextVAlign::Top,
-                letter_spacing: ParamLength::from_mm(0.5),
-                line_spacing_factor: 1.3,
-                rotation_deg: 15.0,
-                mirror_x: font == chip_sketch::HersheyFontKind::Script,
-                ..SketchTextSpec::default()
-            }),
-        });
-        hsk.rebuild_regions(None);
-        if hsk.open_chain_count() == 0 {
-            return Err(StepError::Assertion(format!(
-                "Hershey pangram ({font:?}) produced 0 strokes"
-            )));
-        }
-    }
-
     let mut project = match world.project.take() {
         Some(p) => p,
         None => {

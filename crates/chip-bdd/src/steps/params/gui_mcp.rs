@@ -118,11 +118,15 @@ impl StepParam for UndoRestoreScope {
 
 // ── FormulaInputKind ─────────────────────────────────────────────────────────────────────────────
 
-/// Formula expression input test case (`valid mixed-unit and variable` vs `invalid`).
+/// Formula expression input test case covering arithmetic, functions, imperial defaults, and errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormulaInputKind {
     ValidMixedUnitAndVariables,
     InvalidExpression,
+    TrigAndAngleFormulas,
+    MinMaxSqrtAbsFormulas,
+    ImperialDefaultUnitFormulas,
+    InvalidMathDiagnosticFormulas,
 }
 
 impl StepParam for FormulaInputKind {
@@ -130,12 +134,20 @@ impl StepParam for FormulaInputKind {
     const VARIANTS: &'static [&'static str] = &[
         "valid-mixed-unit-and-variable-formulas",
         "invalid-formula-expression",
+        "trig-and-angle-formulas",
+        "min-max-sqrt-abs-formulas",
+        "imperial-default-unit-formulas",
+        "invalid-math-diagnostic-formulas",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "valid-mixed-unit-and-variable-formulas" => Some(Self::ValidMixedUnitAndVariables),
             "invalid-formula-expression" => Some(Self::InvalidExpression),
+            "trig-and-angle-formulas" => Some(Self::TrigAndAngleFormulas),
+            "min-max-sqrt-abs-formulas" => Some(Self::MinMaxSqrtAbsFormulas),
+            "imperial-default-unit-formulas" => Some(Self::ImperialDefaultUnitFormulas),
+            "invalid-math-diagnostic-formulas" => Some(Self::InvalidMathDiagnosticFormulas),
             _ => None,
         }
     }

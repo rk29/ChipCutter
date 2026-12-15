@@ -7,6 +7,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use chip_cam::ResolvedStockGeometry;
 use chip_gcode::{ParseDiagnosticKind, ParseSeverity, UnitsFallback};
 use chip_math::DVec3;
 use chip_project::{BackplotReport, BackplotStockSource, BackplotToolBinding, BackplotToolSource};
@@ -23,6 +24,7 @@ pub struct BackplotParseDiagObs {
     pub line: usize,
     pub severity: ParseSeverity,
     pub kind: ParseDiagnosticKind,
+    pub code: Option<String>,
     pub message: String,
     pub raw_line: String,
 }
@@ -49,7 +51,14 @@ pub struct BackplotRunObservation {
     pub section_count: usize,
     pub tool_numbers_used: Vec<u32>,
     pub stock_source: BackplotStockSource,
+    pub stock_kind: String,
+    pub stock_size_mm: [f64; 3],
+    pub stock_rotary_axis: Option<char>,
     pub header_tool_numbers: Vec<u32>,
+    pub header_tool_diameters_mm: BTreeMap<u32, f64>,
+    pub total_time_sec: f64,
+    pub cutting_distance_mm: f64,
+    pub rapid_distance_mm: f64,
     pub removed_volume_mm3: f64,
     pub critical_error_count: usize,
     pub warning_count: usize,
@@ -100,34 +109,69 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
             line: d.line,
             severity: d.severity,
             kind: d.kind,
+            code: d.code.clone(),
             message: d.message.clone(),
             raw_line: d.raw_line.clone(),
         })
         .collect();
-    let (removed_volume_mm3, sim_crit, sim_warn, sim_diagnostics) =
-        if let Some(sim) = &rep.sim_result {
-            let counts = sim.diagnostic_counts();
-            let diags = sim
-                .diagnostics
-                .iter()
-                .map(|d| BackplotSimDiagObs {
-                    severity: d.severity,
-                    kind: d.kind,
-                    source_line: d.source_line,
-                    source_gcode: d.source_gcode.clone(),
-                    location_wcs: d.location_wcs,
-                    message: d.message.clone(),
-                })
-                .collect();
-            (
-                (sim.initial_stock_volume_mm3 - sim.remaining_stock_volume_mm3).max(0.0),
-                counts.critical_errors,
-                counts.warnings,
-                diags,
-            )
-        } else {
-            (0.0, 0, 0, Vec::new())
-        };
+    let (
+        removed_volume_mm3,
+        total_time_sec,
+        cutting_distance_mm,
+        rapid_distance_mm,
+        sim_crit,
+        sim_warn,
+        sim_diagnostics,
+    ) = if let Some(sim) = &rep.sim_result {
+        let counts = sim.diagnostic_counts();
+        let diags = sim
+            .diagnostics
+            .iter()
+            .map(|d| BackplotSimDiagObs {
+                severity: d.severity,
+                kind: d.kind,
+                source_line: d.source_line,
+                source_gcode: d.source_gcode.clone(),
+                location_wcs: d.location_wcs,
+                message: d.message.clone(),
+            })
+            .collect();
+        let cutting_dist: f64 = rep
+            .parsed
+            .sections
+            .iter()
+            .map(|s| s.toolpath.stats.cutting_distance_mm)
+            .sum();
+        let rapid_dist: f64 = rep
+            .parsed
+            .sections
+            .iter()
+            .map(|s| s.toolpath.stats.rapid_distance_mm)
+            .sum();
+        (
+            (sim.initial_stock_volume_mm3 - sim.remaining_stock_volume_mm3).max(0.0),
+            sim.timeline.total_time_sec,
+            cutting_dist,
+            rapid_dist,
+            counts.critical_errors,
+            counts.warnings,
+            diags,
+        )
+    } else {
+        let cutting_dist: f64 = rep
+            .parsed
+            .sections
+            .iter()
+            .map(|s| s.toolpath.stats.cutting_distance_mm)
+            .sum();
+        let rapid_dist: f64 = rep
+            .parsed
+            .sections
+            .iter()
+            .map(|s| s.toolpath.stats.rapid_distance_mm)
+            .sum();
+        (0.0, 0.0, cutting_dist, rapid_dist, 0, 0, Vec::new())
+    };
     let fallback_warns = rep
         .resolved_tools
         .values()
@@ -139,6 +183,20 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
         .filter(|r| r.source == BackplotToolSource::HeaderComment)
         .map(|r| r.tool_number)
         .collect();
+    let header_tool_diameters_mm: BTreeMap<u32, f64> = rep
+        .resolved_tools
+        .values()
+        .filter(|r| r.source == BackplotToolSource::HeaderComment)
+        .map(|r| (r.tool_number, r.tool.geometry.cutting_diameter_mm()))
+        .collect();
+    let stock_aabb = rep.resolved_stock.geometry.aabb_wcs();
+    let stock_sz = stock_aabb.max - stock_aabb.min;
+    let stock_kind = match rep.resolved_stock.geometry {
+        ResolvedStockGeometry::Box { .. } => "box",
+        ResolvedStockGeometry::Cylinder { .. } => "cylinder",
+    }
+    .to_string();
+    let stock_rotary_axis = rep.resolved_stock.rotary.map(|r| r.axis_letter);
     BackplotRunObservation {
         label: label.to_string(),
         passed: rep.passed,
@@ -148,7 +206,14 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
         section_count: rep.parsed.sections.len(),
         tool_numbers_used: rep.parsed.tool_numbers_used.clone(),
         stock_source: rep.resolved_stock.source,
+        stock_kind,
+        stock_size_mm: [stock_sz.x, stock_sz.y, stock_sz.z],
+        stock_rotary_axis,
         header_tool_numbers,
+        header_tool_diameters_mm,
+        total_time_sec,
+        cutting_distance_mm,
+        rapid_distance_mm,
         removed_volume_mm3,
         critical_error_count: rep.parsed.error_count()
             + sim_crit
@@ -205,6 +270,24 @@ pub(crate) fn parse_cli_json_observation(
     let stock_source: BackplotStockSource =
         serde_json::from_value(json["resolved_stock"]["source"].clone())
             .unwrap_or(BackplotStockSource::AutoFitFromToolpath);
+    let stock_kind = json["resolved_stock"]["kind"]
+        .as_str()
+        .unwrap_or("box")
+        .to_string();
+    let stock_size_mm = json["resolved_stock"]["size_mm"]
+        .as_array()
+        .filter(|a| a.len() == 3)
+        .map(|a| {
+            [
+                a[0].as_f64().unwrap_or(0.0),
+                a[1].as_f64().unwrap_or(0.0),
+                a[2].as_f64().unwrap_or(0.0),
+            ]
+        })
+        .unwrap_or([0.0; 3]);
+    let stock_rotary_axis = json["resolved_stock"]["rotary_axis"]
+        .as_str()
+        .and_then(|s| s.chars().next());
     let header_tool_numbers: Vec<u32> = json["resolved_tools"]
         .as_array()
         .map(|arr| {
@@ -219,6 +302,30 @@ pub(crate) fn parse_cli_json_observation(
                 .collect()
         })
         .unwrap_or_default();
+    let header_tool_diameters_mm: BTreeMap<u32, f64> = json["resolved_tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let src: BackplotToolSource =
+                        serde_json::from_value(item["source"].clone()).ok()?;
+                    if src != BackplotToolSource::HeaderComment {
+                        return None;
+                    }
+                    let tn = item["tool_number"].as_u64()? as u32;
+                    let dia = item["diameter_mm"].as_f64()?;
+                    Some((tn, dia))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let total_time_sec = json["timeline"]["total_time_sec"].as_f64().unwrap_or(0.0);
+    let cutting_distance_mm = json["timeline"]["cutting_distance_mm"]
+        .as_f64()
+        .unwrap_or(0.0);
+    let rapid_distance_mm = json["timeline"]["rapid_distance_mm"]
+        .as_f64()
+        .unwrap_or(0.0);
     let removed_volume_mm3 = json["removed_volume_mm3"].as_f64().unwrap_or(0.0);
     let critical_error_count = json["critical_error_count"].as_u64().unwrap_or(0) as usize;
     let warning_count = json["warning_count"].as_u64().unwrap_or(0) as usize;
@@ -232,6 +339,7 @@ pub(crate) fn parse_cli_json_observation(
                 line: diag.line,
                 severity: diag.severity,
                 kind: diag.kind,
+                code: diag.code,
                 message: diag.message,
                 raw_line: diag.raw_line,
             });
@@ -263,7 +371,14 @@ pub(crate) fn parse_cli_json_observation(
         section_count,
         tool_numbers_used,
         stock_source,
+        stock_kind,
+        stock_size_mm,
+        stock_rotary_axis,
         header_tool_numbers,
+        header_tool_diameters_mm,
+        total_time_sec,
+        cutting_distance_mm,
+        rapid_distance_mm,
         removed_volume_mm3,
         critical_error_count,
         warning_count,

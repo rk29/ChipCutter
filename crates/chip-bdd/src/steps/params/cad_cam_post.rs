@@ -34,6 +34,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<SketchPrimitiveKind>();
     reg.register_param::<SketchEntityEdit>();
     reg.register_param::<SampleCategoryKind>();
+    reg.register_param::<MeshEdgeAssetKind>();
+    reg.register_param::<MeshErrorFixture>();
+    reg.register_param::<HersheyFontChoice>();
+    reg.register_param::<SketchSnapTarget>();
+    reg.register_param::<SketchPickEntityKind>();
+    reg.register_param::<VectorErrorFixture>();
 }
 
 // ── ValidationOutcome ────────────────────────────────────────────────────────────────────────────
@@ -917,6 +923,265 @@ impl StepParam for SampleCategoryKind {
             "vcarve-inlay" => Some(Self::VcarveInlay),
             "workholding-wizards" => Some(Self::WorkholdingWizards),
             "2d-and-3d-tutorials" => Some(Self::Tutorials2dAnd3d),
+            _ => None,
+        }
+    }
+}
+
+// ── MeshEdgeAssetKind ────────────────────────────────────────────────────────────────────────────
+
+/// Triangle mesh format edge-case asset imported in `mesh_format_edge_cases.feature`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeshEdgeAssetKind {
+    AsciiStlBlock,
+    BinaryStlSolidHeader,
+    ObjUnitCommentRelative,
+    ThreeMfMirroredNestedAssembly,
+    MinimalThreeMfMeterFallback,
+}
+
+impl StepParam for MeshEdgeAssetKind {
+    const TYPE_NAME: &'static str = "MeshEdgeAssetKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "ascii-stl-block",
+        "binary-stl-solid-header",
+        "obj-unit-comment-relative",
+        "3mf-mirrored-nested-assembly",
+        "minimal-3mf-meter-fallback",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "ascii-stl-block" => Some(Self::AsciiStlBlock),
+            "binary-stl-solid-header" => Some(Self::BinaryStlSolidHeader),
+            "obj-unit-comment-relative" => Some(Self::ObjUnitCommentRelative),
+            "3mf-mirrored-nested-assembly" => Some(Self::ThreeMfMirroredNestedAssembly),
+            "minimal-3mf-meter-fallback" => Some(Self::MinimalThreeMfMeterFallback),
+            _ => None,
+        }
+    }
+}
+
+// ── MeshErrorFixture ─────────────────────────────────────────────────────────────────────────────
+
+/// Single malformed or unsafe triangle mesh file tested in mesh rejection scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MeshErrorFixture {
+    TruncatedBinaryStl,
+    UnsafePath3mf,
+    EmptyMeshFile,
+    CorruptObjFaceIndex,
+    NonFiniteBinaryStl,
+    MalformedAsciiStlVertex,
+    InvalidAsciiStlFloat,
+    NonFiniteAsciiStlVertex,
+    EmptyAsciiStlFacets,
+    MalformedObjVertex,
+    NonFiniteObjVertex,
+    UnsupportedMeshExtension,
+    Corrupt3mfZip,
+    MissingModel3mf,
+    Invalid3mfTransform,
+    CyclicComponent3mf,
+    Missing3mfObjectRef,
+    OutOfBounds3mfTriangle,
+    EmptyTriangles3mf,
+    Malformed3mfVertexXml,
+    Invalid3mfVertexFloat,
+    NonFinite3mfVertex,
+    Missing3mfTriangleAttr,
+    Invalid3mfTriangleIndex,
+    Missing3mfObjectId,
+    Invalid3mfObjectId,
+    NonUtf83mfModel,
+    BackslashUnsafe3mf,
+}
+
+impl StepParam for MeshErrorFixture {
+    const TYPE_NAME: &'static str = "MeshErrorFixture";
+    const VARIANTS: &'static [&'static str] = &[
+        "truncated-binary-stl",
+        "unsafe-path-3mf",
+        "empty-mesh-file",
+        "corrupt-obj-face-index",
+        "non-finite-binary-stl",
+        "malformed-ascii-stl-vertex",
+        "invalid-ascii-stl-float",
+        "non-finite-ascii-stl-vertex",
+        "empty-ascii-stl-facets",
+        "malformed-obj-vertex",
+        "non-finite-obj-vertex",
+        "unsupported-mesh-extension",
+        "corrupt-3mf-zip",
+        "missing-model-3mf",
+        "invalid-3mf-transform",
+        "cyclic-component-3mf",
+        "missing-3mf-object-ref",
+        "out-of-bounds-3mf-triangle",
+        "empty-triangles-3mf",
+        "malformed-3mf-vertex-xml",
+        "invalid-3mf-vertex-float",
+        "non-finite-3mf-vertex",
+        "missing-3mf-triangle-attr",
+        "invalid-3mf-triangle-index",
+        "missing-3mf-object-id",
+        "invalid-3mf-object-id",
+        "non-utf8-3mf-model",
+        "backslash-unsafe-3mf",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "truncated-binary-stl" => Some(Self::TruncatedBinaryStl),
+            "unsafe-path-3mf" => Some(Self::UnsafePath3mf),
+            "empty-mesh-file" => Some(Self::EmptyMeshFile),
+            "corrupt-obj-face-index" => Some(Self::CorruptObjFaceIndex),
+            "non-finite-binary-stl" => Some(Self::NonFiniteBinaryStl),
+            "malformed-ascii-stl-vertex" => Some(Self::MalformedAsciiStlVertex),
+            "invalid-ascii-stl-float" => Some(Self::InvalidAsciiStlFloat),
+            "non-finite-ascii-stl-vertex" => Some(Self::NonFiniteAsciiStlVertex),
+            "empty-ascii-stl-facets" => Some(Self::EmptyAsciiStlFacets),
+            "malformed-obj-vertex" => Some(Self::MalformedObjVertex),
+            "non-finite-obj-vertex" => Some(Self::NonFiniteObjVertex),
+            "unsupported-mesh-extension" => Some(Self::UnsupportedMeshExtension),
+            "corrupt-3mf-zip" => Some(Self::Corrupt3mfZip),
+            "missing-model-3mf" => Some(Self::MissingModel3mf),
+            "invalid-3mf-transform" => Some(Self::Invalid3mfTransform),
+            "cyclic-component-3mf" => Some(Self::CyclicComponent3mf),
+            "missing-3mf-object-ref" => Some(Self::Missing3mfObjectRef),
+            "out-of-bounds-3mf-triangle" => Some(Self::OutOfBounds3mfTriangle),
+            "empty-triangles-3mf" => Some(Self::EmptyTriangles3mf),
+            "malformed-3mf-vertex-xml" => Some(Self::Malformed3mfVertexXml),
+            "invalid-3mf-vertex-float" => Some(Self::Invalid3mfVertexFloat),
+            "non-finite-3mf-vertex" => Some(Self::NonFinite3mfVertex),
+            "missing-3mf-triangle-attr" => Some(Self::Missing3mfTriangleAttr),
+            "invalid-3mf-triangle-index" => Some(Self::Invalid3mfTriangleIndex),
+            "missing-3mf-object-id" => Some(Self::Missing3mfObjectId),
+            "invalid-3mf-object-id" => Some(Self::Invalid3mfObjectId),
+            "non-utf8-3mf-model" => Some(Self::NonUtf83mfModel),
+            "backslash-unsafe-3mf" => Some(Self::BackslashUnsafe3mf),
+            _ => None,
+        }
+    }
+}
+
+// ── HersheyFontChoice ────────────────────────────────────────────────────────────────────────────
+
+/// Built-in single-line Hershey engraving font family (`chip_sketch::HersheyFontKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HersheyFontChoice {
+    SimplexSans,
+    DuplexRoman,
+    Monospace,
+    Script,
+}
+
+impl StepParam for HersheyFontChoice {
+    const TYPE_NAME: &'static str = "HersheyFontChoice";
+    const VARIANTS: &'static [&'static str] =
+        &["simplex-sans", "duplex-roman", "monospace", "script"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "simplex-sans" => Some(Self::SimplexSans),
+            "duplex-roman" => Some(Self::DuplexRoman),
+            "monospace" => Some(Self::Monospace),
+            "script" => Some(Self::Script),
+            _ => None,
+        }
+    }
+}
+
+impl HersheyFontChoice {
+    /// Maps this step token to [`chip_sketch::HersheyFontKind`].
+    #[must_use]
+    pub const fn to_font_kind(self) -> chip_sketch::HersheyFontKind {
+        match self {
+            Self::SimplexSans => chip_sketch::HersheyFontKind::SimplexSans,
+            Self::DuplexRoman => chip_sketch::HersheyFontKind::DuplexRoman,
+            Self::Monospace => chip_sketch::HersheyFontKind::Mono,
+            Self::Script => chip_sketch::HersheyFontKind::Script,
+        }
+    }
+}
+
+// ── SketchSnapTarget ─────────────────────────────────────────────────────────────────────────────
+
+/// 2D sketch snapping geometric target exercised by `snap_sketch_point_2d`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SketchSnapTarget {
+    Grid,
+    Origin,
+    Endpoint,
+    Midpoint,
+    Center,
+    Quadrant,
+}
+
+impl StepParam for SketchSnapTarget {
+    const TYPE_NAME: &'static str = "SketchSnapTarget";
+    const VARIANTS: &'static [&'static str] = &[
+        "grid", "origin", "endpoint", "midpoint", "center", "quadrant",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "grid" => Some(Self::Grid),
+            "origin" => Some(Self::Origin),
+            "endpoint" => Some(Self::Endpoint),
+            "midpoint" => Some(Self::Midpoint),
+            "center" => Some(Self::Center),
+            "quadrant" => Some(Self::Quadrant),
+            _ => None,
+        }
+    }
+}
+
+// ── SketchPickEntityKind ─────────────────────────────────────────────────────────────────────────
+
+/// 2D sketch entity kind targeted during interactive 2D sketch picking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SketchPickEntityKind {
+    Line,
+    Arc,
+    Circle,
+    Rectangle,
+    Text,
+}
+
+impl StepParam for SketchPickEntityKind {
+    const TYPE_NAME: &'static str = "SketchPickEntityKind";
+    const VARIANTS: &'static [&'static str] = &["line", "arc", "circle", "rectangle", "text"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "line" => Some(Self::Line),
+            "arc" => Some(Self::Arc),
+            "circle" => Some(Self::Circle),
+            "rectangle" => Some(Self::Rectangle),
+            "text" => Some(Self::Text),
+            _ => None,
+        }
+    }
+}
+
+// ── VectorErrorFixture ───────────────────────────────────────────────────────────────────────────
+
+/// Single empty or malformed 2D vector drawing fixture rejected during import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum VectorErrorFixture {
+    EmptyDxfFile,
+    MalformedSvgXml,
+}
+
+impl StepParam for VectorErrorFixture {
+    const TYPE_NAME: &'static str = "VectorErrorFixture";
+    const VARIANTS: &'static [&'static str] = &["empty-dxf-file", "malformed-svg-xml"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "empty-dxf-file" => Some(Self::EmptyDxfFile),
+            "malformed-svg-xml" => Some(Self::MalformedSvgXml),
             _ => None,
         }
     }

@@ -63,6 +63,14 @@ pub struct StandaloneBackplotBddState {
     pub expected_extended_faults: Vec<(usize, ParseDiagnosticKind)>,
     pub expected_header_tool_numbers: Vec<u32>,
     pub expected_section_count: usize,
+    pub loader_only: bool,
+    pub expected_arc_sweep_mm: Option<f64>,
+    pub expected_inc_rotary_cut_mm: Option<f64>,
+    pub expected_fusion_stock_mm: Option<[f64; 3]>,
+    pub expected_fusion_tool_dias_mm: Vec<(u32, f64)>,
+    pub expected_cyl_stock_dims_mm: Option<(f64, f64)>,
+    pub expected_canned_faults: Vec<(usize, ParseDiagnosticKind)>,
+    pub expected_hazardous_codes: Vec<(usize, &'static str)>,
     pub oversized_gcode_file: Option<crate::steps::cad::TempDiskFile>,
     pub oversized_open_err: Option<String>,
     pub single_observation: Option<BackplotRunObservation>,
@@ -643,14 +651,14 @@ fn when_open_external_gcode_in_backplot_mode(world: &mut BddWorld) -> Result<(),
     }
     world.simulation.backplot.opened = true;
 
-    // For loader-only scenarios (Scenario 6 & extended fault Scenario 13, which don't have a
-    // separate simulation When step), execute through the active driver immediately so parse
-    // diagnostics are populated.
-    if !world
-        .simulation
-        .backplot
-        .expected_unsupported_lines
-        .is_empty()
+    // For loader-only scenarios (which do not have a separate simulation When step), execute
+    // through the active driver immediately so parse diagnostics and resolved headers are populated.
+    if world.simulation.backplot.loader_only
+        || !world
+            .simulation
+            .backplot
+            .expected_unsupported_lines
+            .is_empty()
         || !world
             .simulation
             .backplot
@@ -662,11 +670,22 @@ fn when_open_external_gcode_in_backplot_mode(world: &mut BddWorld) -> Result<(),
             .expected_extended_faults
             .is_empty()
     {
-        let prog = world.simulation.backplot.pending_programs[0].clone();
+        let programs = world.simulation.backplot.pending_programs.clone();
         let overrides = world.simulation.backplot.tool_overrides.clone();
         let cli_tools = world.simulation.backplot.cli_tool_specs.clone();
-        let obs = execute_backplot_through_driver(world, &prog, &overrides, &cli_tools, None)?;
-        world.simulation.backplot.single_observation = Some(obs);
+        if programs.len() == 1 {
+            let obs =
+                execute_backplot_through_driver(world, &programs[0], &overrides, &cli_tools, None)?;
+            world.simulation.backplot.single_observation = Some(obs);
+        } else {
+            let mut results = Vec::with_capacity(programs.len());
+            for prog in programs {
+                let obs =
+                    execute_backplot_through_driver(world, &prog, &overrides, &cli_tools, None)?;
+                results.push((prog, obs));
+            }
+            world.simulation.backplot.batch_observations = results;
+        }
     }
     Ok(())
 }

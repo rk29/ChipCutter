@@ -284,4 +284,5 @@ pub struct GuiState {
     pub pocket_inspector: super::PocketInspectorParityCapture,
     pub inspectors_modals: super::GuiInspectorsModalsCapture,
     pub workspace_gizmos: super::GuiWorkspaceGizmosCapture,
+    pub formula_p45: super::formula_functions_p45::FormulaFunctionsP45State,
 }

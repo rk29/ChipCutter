@@ -420,10 +420,8 @@ fn no_unasserted_envelope_or_fallible_sweeps_in_steps() {
     // 2. Zero unasserted `let _ =` discards over fallible server/driver/CLI/geometry sweeps
     //    outside the strictly scoped legacy files scheduled for cleanup in `p45-m2`, `p45-m5`,
     //    and `p45-m7`.
-    const LEGACY_UNASSERTED_DISCARD_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cad/mesh_formats_p44.rs", 3, "p45-m2 (H8)"),
-        ("gui/inspectors_modals/deep_coverage.rs", 5, "p45-m7 (H1)"),
-    ];
+    const LEGACY_UNASSERTED_DISCARD_ALLOWLIST: &[(&str, usize, &str)] =
+        &[("gui/inspectors_modals/deep_coverage.rs", 5, "p45-m7 (H1)")];
 
     let root = steps_root();
     let mut files = Vec::new();

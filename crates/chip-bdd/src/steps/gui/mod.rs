@@ -4,6 +4,7 @@
 
 mod browser_and_undo;
 mod browser_controls;
+pub mod formula_functions_p45;
 pub mod inspectors_modals;
 mod mcp_agent_status;
 mod model_inspector_scope;
@@ -51,6 +52,7 @@ pub use workspace_polish::WorkspacePolishCapture;
 pub fn register(reg: &mut StepRegistry) {
     viewport_and_hover::register(reg);
     browser_and_undo::register(reg);
+    formula_functions_p45::register(reg);
     browser_controls::register(reg);
     session_and_viewport::register(reg);
     workspace_polish::register(reg);

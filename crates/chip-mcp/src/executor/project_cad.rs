@@ -1770,6 +1770,9 @@ pub(crate) fn tool_sketch_manage(
             if let Some(spacing) = arg_param_length(args, "letter_spacing", &eval_ctx)? {
                 spec.letter_spacing = spacing;
             }
+            if let Some(mirror_x) = arg_bool(args, "mirror_x") {
+                spec.mirror_x = mirror_x;
+            }
             project.sketches[si].entities.push(SketchEntityEntry {
                 id: ent_id.clone(),
                 name: arg_str(args, "name").unwrap_or("Text").to_string(),

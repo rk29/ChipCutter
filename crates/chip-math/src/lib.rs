@@ -9,7 +9,7 @@ pub(crate) mod geom3d;
 pub(crate) mod units;
 
 pub use contour::trace_binary_grid_contours;
-pub use expr::{EvalContext, ParamLength, evaluate_length_mm};
+pub use expr::{EvalContext, ExprError, MAX_EXPR_DEPTH, ParamLength, evaluate_length_mm};
 pub use frame::{FrameError, RigidFrame3};
 pub use geom2d::{Aabb2, ArcPolyline2D, ArcSegment2D, closest_point_on_segment_2d};
 pub use geom3d::{

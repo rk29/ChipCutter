@@ -893,4 +893,38 @@ impl BddDriver for InProcessDriver {
     ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
         self.probe_standalone_mcp_readonly_mode_impl(config_dir)
     }
+
+    fn snap_sketch_point_2d(
+        &mut self,
+        sketch: &chip_sketch::SketchLayer,
+        query_xy: DVec2,
+        stock_xy_bounds: Option<chip_math::Aabb2>,
+        projected_cad_points: &[DVec2],
+        snap_radius_mm: f64,
+        grid_step_mm: Option<f64>,
+    ) -> Result<chip_sketch::SketchSnapResult, StepError> {
+        let ctx = chip_sketch::SketchSnapContext {
+            sketch,
+            stock_xy_bounds,
+            projected_cad_points,
+            snap_radius_mm,
+            grid_step_mm,
+        };
+        Ok(chip_sketch::snap_sketch_point_2d(query_xy, &ctx))
+    }
+
+    fn pick_sketch_entity_2d(
+        &mut self,
+        sketch: &chip_sketch::SketchLayer,
+        query_xy: DVec2,
+        edge_tol_mm: f64,
+        prefer_regions: bool,
+    ) -> Result<Option<chip_sketch::SketchPickHit>, StepError> {
+        Ok(chip_sketch::pick_sketch_layer_2d(
+            sketch,
+            query_xy,
+            edge_tol_mm,
+            prefer_regions,
+        ))
+    }
 }

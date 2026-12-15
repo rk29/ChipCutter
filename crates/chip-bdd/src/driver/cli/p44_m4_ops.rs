@@ -513,10 +513,16 @@ impl CliDriver {
         let mut reloaded = reload_project(&proj_path, "after sketch add-text")?;
         let custom_fonts = reloaded.load_custom_fonts(None);
         let font_ref = (!custom_fonts.is_empty()).then_some(&custom_fonts);
+        let mut strokes = Vec::new();
         for sk in &mut reloaded.sketches {
             sk.rebuild_regions(font_ref);
+            if sk.id == sketch_id
+                && let Some(last) = sk.entities.last()
+                && let chip_sketch::SketchEntity::Text(ts) = &last.entity
+            {
+                strokes = ts.evaluate_polylines(font_ref);
+            }
         }
-        let strokes = spec.evaluate_polylines(font_ref);
         *project = reloaded;
         Ok(Ok(strokes))
     }

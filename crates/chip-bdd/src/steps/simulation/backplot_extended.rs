@@ -1,8 +1,13 @@
-//! Extended standalone G-code backplot dialects, header hints, comprehensive 12-kind fault
-//! diagnostics, and `GCodeError::LimitExceeded` DoS boundary BDD steps
-//! (`behavior/simulation/backplot_dialects_and_faults.feature`, `p44-m3`).
+//! Extended standalone G-code backplot dialects, M4-decomposed fault diagnostics,
+//! `GCodeError::LimitExceeded` DoS boundary, and `p45-m2` radius-mode arcs, incremental/G93 rotary
+//! motion, Fusion/cylindrical headers, G98/G99 canned cycles, and hazardous controller code BDD
+//! steps (`behavior/simulation/backplot_dialects_and_faults.feature`,
+//! `behavior/simulation/gcode_arcs_cycles_and_headers.feature`).
+
+use std::f64::consts::PI;
 
 use chip_gcode::{DEFAULT_MAX_INPUT_BYTES, ParseDiagnosticKind, UnitsFallback};
+use chip_math::MM_PER_INCH;
 use chip_project::BackplotStockSource;
 
 use super::standalone_backplot::{
@@ -10,31 +15,70 @@ use super::standalone_backplot::{
 };
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::cad::TempDiskFile,
+    steps::{cad::TempDiskFile, params::BackplotProgramKind},
     world::BddWorld,
 };
 
-/// Registers all extended standalone G-code backplot BDD steps (`p44-m3`).
+/// Registers all extended standalone G-code backplot BDD steps (`p44-m3`, `p45-m2`).
 pub fn register(reg: &mut StepRegistry) {
+    // ── backplot_dialects_and_faults.feature (M4 decomposed) ─────────────────────────────────
     reg.given(
         "an external G-code file exercising vertical-plane arcs, absolute arc centers, spot and chip-break canned cycles, multi-tool changes, and header metadata hints",
         given_extended_dialect_gcode,
     );
     reg.given(
-        "an external G-code file exercising syntax errors, unclosed comments, non-finite numbers, unknown codes, zero feedrate, spindle-off cuts, invalid canned cycles, mid-program work offset switches, block delete, machine retracts, tool-length offsets, and ambiguous dwells",
-        given_comprehensive_fault_gcode,
+        "an external G-code file with syntax errors, unclosed comments, non-finite numbers, and unknown codes",
+        given_syntax_parse_fault_gcode,
+    );
+    reg.given(
+        "an external G-code file with spindle-off cuts, zero feedrate, work offset switches, block delete, tool-length offsets, machine retracts, and ambiguous dwells",
+        given_modal_and_safety_fault_gcode,
     );
     reg.then(
         "the standalone backplot loader parses header stock and tool hints and simulates every tool change, canned cycle, and arc plane accurately",
         then_extended_backplot_dialects_verified,
     );
     reg.then(
-        "the G-code loader surfaces explicit line-numbered diagnostics for every syntax, modal, and safety fault class",
-        then_comprehensive_fault_diagnostics_verified,
+        "the G-code loader surfaces explicit line-numbered diagnostics for every expected parse fault",
+        then_expected_parse_fault_diagnostics_verified,
+    );
+
+    // ── gcode_arcs_cycles_and_headers.feature (`p45-m2`) ─────────────────────────────────────
+    reg.given_param(
+        "an external G-code program with {program:BackplotProgramKind}",
+        given_backplot_program_kind,
+    );
+    reg.then(
+        "both minor and major radius-mode arcs sweep their programmed paths accurately",
+        then_minor_and_major_r_arcs_swept_accurately,
+    );
+    reg.then(
+        "standalone backplot reports line-numbered diagnostics for oversized-chord and full-circle radius-mode arcs",
+        then_invalid_r_arc_diagnostics_reported,
+    );
+    reg.then(
+        "incremental positioning moves and inverse-time rotary feedrate moves resolve to accurate toolpath geometry and finite cycle time",
+        then_incremental_and_g93_rotary_verified,
+    );
+    reg.then(
+        "standalone backplot extracts the inch stock dimensions, cutter definitions, and cylindrical rotary stock metadata from the program headers",
+        then_fusion_inch_and_cylindrical_headers_verified,
+    );
+    reg.then(
+        "canned drilling cycles return to the initial plane or retract plane according to the active return mode",
+        then_g98_and_g99_retract_planes_verified,
+    );
+    reg.then(
+        "malformed canned drilling cycles surface explicit line-numbered diagnostics",
+        then_malformed_canned_cycles_reported,
+    );
+    reg.then(
+        "standalone backplot reports explicit line-numbered warnings for coordinate rotation, scaling, probing, threading, rigid tapping, smoothing, and subprogram return codes",
+        then_hazardous_controller_codes_reported,
     );
 }
 
-// ── Scenario 12: Vertical-plane arcs, G90.1, G81/G82/G73, multi-tool M6, header hints ───────────
+// ── Scenario 1: Vertical-plane arcs, G90.1, G81/G82/G73, multi-tool M6, header hints ────────────
 
 fn given_extended_dialect_gcode(world: &mut BddWorld) -> Result<(), StepError> {
     world.simulation.backplot = StandaloneBackplotBddState::default();
@@ -42,13 +86,6 @@ fn given_extended_dialect_gcode(world: &mut BddWorld) -> Result<(), StepError> {
     let stock_x = world.rng.f64_step("bp_ext_stock_x", 86.0, 96.0, 2.0);
     let stock_y = world.rng.f64_step("bp_ext_stock_y", 56.0, 66.0, 2.0);
 
-    // Valid multi-tool program covering:
-    // - ChipCutter generator, stock, WCS, Safe Z, and T1 header hints
-    // - Fusion 360 T2 & T3 tool header comments
-    // - G90.1 absolute arc centers (G17 XY arc + G18 XZ vertical-plane arc)
-    // - G19 YZ vertical-plane arc (under G91.1)
-    // - G81 simple spot, G82 spot with dwell (P0.4s), G73 chip-break peck cycle
-    // - Multi-tool M6 switches (T1 -> T2 -> T3 = 3 tool sections)
     let gcode = format!(
         "\
 ( Generated by ChipCutter )
@@ -87,13 +124,6 @@ G0 X70.0 Y15.0 Z2.0
 G1 X70.0 Y25.0 Z-1.5 F400
 G19 G2 Y30.0 Z3.5 J5.0 K0.0 F600
 G17
-G1 X60.0 Y25.0 Z-1.0 F500
-; Exercise R-word arcs (minor and major >180 deg) and G91 incremental + G90 return
-G2 X68.0 Y25.0 R4.0 F600
-G3 X60.0 Y25.0 R-4.0 F600
-G91
-G1 X2.0 Y2.0 F400
-G90
 M7
 M9
 G0 Z15.0
@@ -180,41 +210,69 @@ fn then_extended_backplot_dialects_verified(world: &mut BddWorld) -> Result<(), 
     )
 }
 
-// ── Scenario 13: All 12 untested ParseDiagnosticKind variants + GCodeError::LimitExceeded ───────
+// ── M4 Decomposed Fault Scenarios: Syntax faults vs. Modal/Safety faults vs. 64 MiB DoS limit ───
 
-fn given_comprehensive_fault_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_syntax_parse_fault_gcode(world: &mut BddWorld) -> Result<(), StepError> {
     world.simulation.backplot = StandaloneBackplotBddState::default();
-
-    // Exact 1-based line numbers covering every remaining ParseDiagnosticKind:
+    // Exact 1-based line numbers:
     //  1: G90 G21 G17 G54
     //  2: G0 X10 @ Y20              -> SyntaxError
     //  3: (unclosed header comment  -> UnclosedComment
     //  4: G0 XNaN Y0                -> NonFiniteNumber
     //  5: G999 M777                 -> UnknownCode
-    //  6: G43 H1 Z10                -> ToolLengthOffset
-    //  7: / G0 X5 Y5 Z10            -> BlockDelete
-    //  8: G55                       -> WcsSwitch
-    //  9: G1 X10 Y0 Z-1 F500        -> SpindleNotRunning
-    // 10: G1 X15 Y0 F0              -> InvalidFeedrate
-    // 11: S12000 M3
-    // 12: G83 X10 Y10 Z-5 R2 F200   -> InvalidCannedCycle (missing Q)
-    // 13: G4 P500                   -> AmbiguousDwell (P >= 100)
-    // 14: G53 G0 Z0                 -> MachineRetract
-    // 15: M5
-    // 16: M30
+    //  6: M30
     let gcode = "\
 G90 G21 G17 G54
 G0 X10 @ Y20
 (unclosed header comment
 G0 XNaN Y0
 G999 M777
+M30
+"
+    .to_string();
+
+    world.simulation.backplot.loader_only = true;
+    world.simulation.backplot.expected_extended_faults = vec![
+        (2, ParseDiagnosticKind::SyntaxError),
+        (3, ParseDiagnosticKind::UnclosedComment),
+        (4, ParseDiagnosticKind::NonFiniteNumber),
+        (5, ParseDiagnosticKind::UnknownCode),
+    ];
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "syntax_parse_faults".to_string(),
+            gcode_text: gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        });
+    Ok(())
+}
+
+fn given_modal_and_safety_fault_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+    world.simulation.backplot = StandaloneBackplotBddState::default();
+    // Exact 1-based line numbers:
+    //  1: G90 G21 G17 G54
+    //  2: G43 H1 Z10                -> ToolLengthOffset
+    //  3: / G0 X5 Y5 Z10            -> BlockDelete
+    //  4: G55                       -> WcsSwitch
+    //  5: G1 X10 Y0 Z-1 F500        -> SpindleNotRunning
+    //  6: G1 X15 Y0 F0              -> InvalidFeedrate
+    //  7: S12000 M3
+    //  8: G4 P500                   -> AmbiguousDwell (P >= 100)
+    //  9: G53 G0 Z0                 -> MachineRetract
+    // 10: M5
+    // 11: M30
+    let gcode = "\
+G90 G21 G17 G54
 G43 H1 Z10
 / G0 X5 Y5 Z10
 G55
 G1 X10 Y0 Z-1 F500
 G1 X15 Y0 F0
 S12000 M3
-G83 X10 Y10 Z-5 R2 F200
 G4 P500
 G53 G0 Z0
 M5
@@ -222,26 +280,22 @@ M30
 "
     .to_string();
 
+    world.simulation.backplot.loader_only = true;
     world.simulation.backplot.expected_extended_faults = vec![
-        (2, ParseDiagnosticKind::SyntaxError),
-        (3, ParseDiagnosticKind::UnclosedComment),
-        (4, ParseDiagnosticKind::NonFiniteNumber),
-        (5, ParseDiagnosticKind::UnknownCode),
-        (6, ParseDiagnosticKind::ToolLengthOffset),
-        (7, ParseDiagnosticKind::BlockDelete),
-        (8, ParseDiagnosticKind::WcsSwitch),
-        (9, ParseDiagnosticKind::SpindleNotRunning),
-        (10, ParseDiagnosticKind::InvalidFeedrate),
-        (12, ParseDiagnosticKind::InvalidCannedCycle),
-        (13, ParseDiagnosticKind::AmbiguousDwell),
-        (14, ParseDiagnosticKind::MachineRetract),
+        (2, ParseDiagnosticKind::ToolLengthOffset),
+        (3, ParseDiagnosticKind::BlockDelete),
+        (4, ParseDiagnosticKind::WcsSwitch),
+        (5, ParseDiagnosticKind::SpindleNotRunning),
+        (6, ParseDiagnosticKind::InvalidFeedrate),
+        (8, ParseDiagnosticKind::AmbiguousDwell),
+        (9, ParseDiagnosticKind::MachineRetract),
     ];
     world
         .simulation
         .backplot
         .pending_programs
         .push(PendingBackplotProgram {
-            label: "comprehensive_faults".to_string(),
+            label: "modal_safety_faults".to_string(),
             gcode_text: gcode,
             expected_units: Some(UnitsFallback::Millimeters),
             expected_rotary_axis: None,
@@ -284,7 +338,7 @@ pub fn verify_extended_backplot_fault_diagnostics(
     Ok(())
 }
 
-fn then_comprehensive_fault_diagnostics_verified(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_expected_parse_fault_diagnostics_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let obs = world
         .simulation
         .backplot
@@ -300,8 +354,6 @@ fn then_comprehensive_fault_diagnostics_verified(world: &mut BddWorld) -> Result
 // ── Oversized G-code file DoS limit rejection across all 4 drivers ──────────────────────────────
 
 pub(crate) fn given_gcode_oversized_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    // Exceed DEFAULT_MAX_INPUT_BYTES (64 MiB) by 4 KiB so parse_gcode rejects immediately in O(1)
-    // with GCodeError::LimitExceeded { kind: "input_bytes", .. }.
     let target_bytes = DEFAULT_MAX_INPUT_BYTES + 4096;
     let line = b"(oversized gcode payload padding line for dos limit verification)\n";
     let mut payload = Vec::with_capacity(target_bytes + line.len());
@@ -352,4 +404,768 @@ pub fn verify_oversized_gcode_rejected(open_err: Option<&str>) -> Result<(), Ste
 
 pub(crate) fn then_rejects_gcode_oversized_file(world: &mut BddWorld) -> Result<(), StepError> {
     verify_oversized_gcode_rejected(world.simulation.backplot.oversized_open_err.as_deref())
+}
+
+// ── p45-m2: gcode_arcs_cycles_and_headers.feature (6 scenarios) ──────────────────────────────────
+
+fn given_backplot_program_kind(
+    world: &mut BddWorld,
+    program: BackplotProgramKind,
+) -> Result<(), StepError> {
+    world.simulation.backplot = StandaloneBackplotBddState::default();
+    match program {
+        BackplotProgramKind::RModeMinorAndMajorArcs => given_r_mode_minor_major_arcs(world),
+        BackplotProgramKind::InvalidRArcFaults => given_invalid_r_arc_faults(world),
+        BackplotProgramKind::IncrementalAndInverseTimeRotary => {
+            given_incremental_and_g93_rotary(world)
+        }
+        BackplotProgramKind::FusionInchAndCylindricalHeaders => {
+            given_fusion_inch_and_cylindrical_headers(world)
+        }
+        BackplotProgramKind::CannedCycleRetractPlanesAndFaults => {
+            given_canned_cycle_retract_planes_and_faults(world)
+        }
+        BackplotProgramKind::HazardousControllerCodes => given_hazardous_controller_codes(world),
+    }
+}
+
+fn given_r_mode_minor_major_arcs(world: &mut BddWorld) -> Result<(), StepError> {
+    let r = world.rng.f64_step("bp_r_arc_radius_mm", 8.0, 12.0, 2.0);
+    let x0 = 25.0;
+    let x1 = x0 + r;
+    let y0 = 25.0;
+
+    // Chord == r -> exact 60 deg minor arc (+R) and 300 deg major arc (-R) across both CW & CCW!
+    // Plunge Z=2.0 -> Z=-2.0 is 4.0 mm; four arcs sum to 2 * full circumference = 4 * PI * r.
+    let gcode = format!(
+        "\
+(T1 D=6.0 CR=0. - ZMIN=-2.0 - flat end mill)
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X{x0:.3} Y{y0:.3} Z15.0
+G0 X{x0:.3} Y{y0:.3} Z2.0
+G1 Z-2.0 F300
+G2 X{x1:.3} Y{y0:.3} R{r:.3} F600
+G3 X{x0:.3} Y{y0:.3} R-{r:.3} F600
+G3 X{x1:.3} Y{y0:.3} R{r:.3} F600
+G2 X{x0:.3} Y{y0:.3} R-{r:.3} F600
+G0 Z15.0
+M5
+M30
+"
+    );
+    world.simulation.backplot.expected_arc_sweep_mm = Some(4.0 + 4.0 * PI * r);
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "r_mode_minor_major_arcs".to_string(),
+            gcode_text: gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        });
+    Ok(())
+}
+
+/// Verifies minor (`+R`) and major (`-R`) arcs swept their combined analytical path length cleanly.
+pub fn verify_r_mode_minor_major_arc_sweep(
+    obs: &BackplotRunObservation,
+    expected_cut_mm: f64,
+    tol_mm: f64,
+) -> Result<(), StepError> {
+    if !obs.parse_diagnostics.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "valid minor/major R-mode arcs produced unexpected parse diagnostics: {:?}",
+            obs.parse_diagnostics
+        )));
+    }
+    if obs.total_segments < 6 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 6 segments for minor/major R-mode arc program, got {}",
+            obs.total_segments
+        )));
+    }
+    if (obs.cutting_distance_mm - expected_cut_mm).abs() > tol_mm {
+        return Err(StepError::Assertion(format!(
+            "R-mode minor/major arc cutting distance {:.3} mm differs from analytical sweep {:.3} mm (tol {tol_mm} mm)",
+            obs.cutting_distance_mm, expected_cut_mm
+        )));
+    }
+    Ok(())
+}
+
+fn then_minor_and_major_r_arcs_swept_accurately(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .simulation
+        .backplot
+        .single_observation
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    let expected = world
+        .simulation
+        .backplot
+        .expected_arc_sweep_mm
+        .ok_or_else(|| StepError::MissingState("expected_arc_sweep_mm".to_string()))?;
+    verify_r_mode_minor_major_arc_sweep(obs, expected, 1.5)
+}
+
+fn given_invalid_r_arc_faults(world: &mut BddWorld) -> Result<(), StepError> {
+    // Exact 1-based line numbers (modal position stays at (10, 0, -1) on arc error):
+    //  6: G2 X100 Y0 R10         -> oversized chord (> 2R)
+    //  7: G2 X10 Y0 R10          -> full-circle R-mode (start == end)
+    //  8: G2 X20 Y0 R0           -> zero radius R-mode
+    //  9: G2 X20 Y10             -> missing both R and IJK
+    // 10: G2 X10 Y0 I5 J0 P0.5   -> non-integer helical P turns
+    // 11: G2 X25 Y0 I5 J0        -> IJK radius mismatch > 0.5 mm
+    // 12: G2 X10 Y0 I0 J0        -> degenerate zero-radius IJK arc
+    let gcode = "\
+(T1 D=6.0 CR=0. - flat end mill)
+G90 G21 G17 G54
+S12000 M3
+G0 X10 Y0 Z10
+G1 Z-1.0 F300
+G2 X100 Y0 R10
+G2 X10 Y0 R10
+G2 X20 Y0 R0
+G2 X20 Y10
+G2 X10 Y0 I5 J0 P0.5
+G2 X25 Y0 I5 J0
+G2 X10 Y0 I0 J0
+M5
+M30
+"
+    .to_string();
+
+    world.simulation.backplot.loader_only = true;
+    world.simulation.backplot.expected_malformed_arc_lines = vec![6, 7, 8, 9, 10, 11, 12];
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "invalid_r_arc_faults".to_string(),
+            gcode_text: gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        });
+    Ok(())
+}
+
+/// Verifies oversized-chord (`line 6`) and full-circle (`line 7`) radius-mode arc diagnostics plus
+/// every additional malformed-arc line in `expected_lines`.
+pub fn verify_invalid_r_arc_diagnostics(
+    obs: &BackplotRunObservation,
+    oversized_chord_line: usize,
+    full_circle_line: usize,
+    expected_lines: &[usize],
+) -> Result<(), StepError> {
+    if obs.passed {
+        return Err(StepError::Assertion(
+            "invalid R-mode arc program must not report passed=true".to_string(),
+        ));
+    }
+    let has_chord = obs.parse_diagnostics.iter().any(|d| {
+        d.line == oversized_chord_line
+            && d.kind == ParseDiagnosticKind::MalformedArc
+            && d.message.to_ascii_lowercase().contains("chord")
+    });
+    if !has_chord {
+        return Err(StepError::Assertion(format!(
+            "missing oversized-chord MalformedArc diagnostic on line {oversized_chord_line}; got {:?}",
+            obs.parse_diagnostics
+        )));
+    }
+    let has_full = obs.parse_diagnostics.iter().any(|d| {
+        d.line == full_circle_line
+            && d.kind == ParseDiagnosticKind::MalformedArc
+            && (d.message.to_ascii_lowercase().contains("full") || d.message.contains("360"))
+    });
+    if !has_full {
+        return Err(StepError::Assertion(format!(
+            "missing full-circle R-mode MalformedArc diagnostic on line {full_circle_line}; got {:?}",
+            obs.parse_diagnostics
+        )));
+    }
+    for &line in expected_lines {
+        if !obs
+            .parse_diagnostics
+            .iter()
+            .any(|d| d.line == line && d.kind == ParseDiagnosticKind::MalformedArc)
+        {
+            return Err(StepError::Assertion(format!(
+                "missing MalformedArc diagnostic on line {line}; got {:?}",
+                obs.parse_diagnostics
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_invalid_r_arc_diagnostics_reported(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .simulation
+        .backplot
+        .single_observation
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    verify_invalid_r_arc_diagnostics(
+        obs,
+        6,
+        7,
+        &world.simulation.backplot.expected_malformed_arc_lines,
+    )
+}
+
+fn given_incremental_and_g93_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+    let dx1 = world.rng.f64_step("bp_g91_dx1_mm", 8.0, 14.0, 2.0);
+    let dx2 = world.rng.f64_step("bp_g91_dx2_mm", 10.0, 16.0, 2.0);
+    let da_deg = world.rng.f64_step("bp_g93_da_deg", 60.0, 120.0, 30.0);
+
+    // G91 relative linear move + G93 inverse-time rotary move (F12.0 => 1/12 min = 5.0 sec) + G94/G90 return.
+    let gcode = format!(
+        "\
+( Stock:        Cyl(X) D=40.000  L=80.000 mm )
+( Rotary 4th:   A-Axis (X) | Continuous | Clearance R=25mm )
+( Tools Used: )
+(   T1: 6mm 6mm Flat Endmill [Stickout: 25mm] )
+G90 G94 G17 G21 G54
+T1 M6
+S12000 M3
+G0 X-20.0 Y0.0 Z25.0 A0.0
+G0 X-20.0 Y0.0 Z22.0
+G1 Z18.0 F300
+G91
+G1 X{dx1:.3} F600
+G93
+G1 X{dx2:.3} A{da_deg:.1} F12.0
+G94
+G90
+G0 Z25.0
+M5
+M30
+"
+    );
+
+    // Plunge (4 mm) + incremental linear move (dx1) + inverse-time helical/rotary move (>= dx2).
+    world.simulation.backplot.expected_inc_rotary_cut_mm = Some(4.0 + dx1 + dx2);
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "incremental_g91_g93_rotary".to_string(),
+            gcode_text: gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: Some('A'),
+        });
+    Ok(())
+}
+
+/// Verifies `G91` incremental motion and `G93` inverse-time rotary integration produce finite
+/// cycle time and accurate cutting travel along the detected rotary axis.
+pub fn verify_incremental_and_g93_rotary(
+    obs: &BackplotRunObservation,
+    min_expected_cut_mm: f64,
+    min_expected_time_sec: f64,
+) -> Result<(), StepError> {
+    if obs.detected_rotary_axis != Some('A') {
+        return Err(StepError::Assertion(format!(
+            "expected detected_rotary_axis == Some('A'), got {:?}",
+            obs.detected_rotary_axis
+        )));
+    }
+    if !obs.parse_diagnostics.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "valid G91/G93 rotary program produced unexpected parse diagnostics: {:?}",
+            obs.parse_diagnostics
+        )));
+    }
+    if !obs.total_time_sec.is_finite() || obs.total_time_sec < min_expected_time_sec {
+        return Err(StepError::Assertion(format!(
+            "G93 inverse-time rotary cycle time {:.3} s must be finite and >= {min_expected_time_sec:.2} s",
+            obs.total_time_sec
+        )));
+    }
+    if obs.cutting_distance_mm < min_expected_cut_mm - 0.5 {
+        return Err(StepError::Assertion(format!(
+            "G91/G93 cutting distance {:.3} mm below expected >= {min_expected_cut_mm:.3} mm",
+            obs.cutting_distance_mm
+        )));
+    }
+    Ok(())
+}
+
+fn then_incremental_and_g93_rotary_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .simulation
+        .backplot
+        .single_observation
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    let min_cut = world
+        .simulation
+        .backplot
+        .expected_inc_rotary_cut_mm
+        .ok_or_else(|| StepError::MissingState("expected_inc_rotary_cut_mm".to_string()))?;
+    // F12.0 in G93 alone contributes 60/12 = 5.0 sec.
+    verify_incremental_and_g93_rotary(obs, min_cut, 4.5)
+}
+
+fn given_fusion_inch_and_cylindrical_headers(world: &mut BddWorld) -> Result<(), StepError> {
+    let sx_in = world.rng.f64_step("bp_fus_sx_in", 3.0, 5.0, 0.5);
+    let sy_in = world.rng.f64_step("bp_fus_sy_in", 2.0, 3.5, 0.5);
+    let sz_in = world.rng.f64_step("bp_fus_sz_in", 0.5, 1.0, 0.25);
+
+    let cyl_d_mm = world.rng.f64_step("bp_cyl_d_mm", 36.0, 52.0, 4.0);
+    let cyl_l_mm = world.rng.f64_step("bp_cyl_l_mm", 70.0, 100.0, 10.0);
+
+    // Program 1: Fusion 360 G20 inch STOCK/BLOCK + multiple cutter types (bull, chamfer, ball, face).
+    let fusion_inch_gcode = format!(
+        "\
+(STOCK/BLOCK,{sx_in:.3},{sy_in:.3},{sz_in:.3},0.0,0.0,{sz_in:.3})
+(T1 D=0.25 CR=0.03 - ZMIN=-0.20 - bull nose end mill)
+(T2 D=0.50 TAPER=90deg - chamfer mill)
+(T3 D=0.375 - ball end mill)
+(T4 D=2.00 - face mill)
+G90 G20 G17 G54
+T1 M6
+S10000 M3
+G0 X0.5 Y0.5 Z0.5
+G1 Z-0.1 F12.0
+G1 X1.5 Y0.5 F30.0
+G0 Z0.5
+T2 M6
+G0 X0.5 Y1.0 Z0.5
+G1 Z-0.05 F10.0
+G1 X1.5 Y1.0 F25.0
+G0 Z0.5
+T3 M6
+G0 X0.5 Y1.2 Z0.5
+G1 Z-0.05 F10.0
+G1 X1.5 Y1.2 F25.0
+G0 Z0.5
+T4 M6
+G0 X0.5 Y1.4 Z0.5
+G1 Z-0.02 F15.0
+G1 X1.5 Y1.4 F35.0
+G0 Z0.5
+M5
+M30
+"
+    );
+
+    // Program 2: ChipCutter cylindrical rotary header metadata.
+    let cyl_rotary_gcode = format!(
+        "\
+( Generated by ChipCutter )
+( Stock:        Cyl(X) D={cyl_d_mm:.3}  L={cyl_l_mm:.3} mm )
+( Rotary 4th:   A-Axis (X) | Continuous | Clearance R=35mm )
+( Safe Z:       Clearance=35.000  Retract=28.000 mm )
+( Tools Used: )
+(   T1: 6mm Ball Endmill [Stickout: 25mm] )
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X-10.0 Y0.0 Z35.0 A0.0
+G1 Z24.0 F300
+G1 X10.0 A45.0 F500
+G0 Z35.0
+M5
+M30
+"
+    );
+
+    world.simulation.backplot.loader_only = true;
+    world.simulation.backplot.expected_fusion_stock_mm = Some([
+        sx_in * MM_PER_INCH,
+        sy_in * MM_PER_INCH,
+        sz_in * MM_PER_INCH,
+    ]);
+    world.simulation.backplot.expected_fusion_tool_dias_mm = vec![
+        (1, 0.25 * MM_PER_INCH),
+        (2, 0.50 * MM_PER_INCH),
+        (3, 0.375 * MM_PER_INCH),
+        (4, 2.00 * MM_PER_INCH),
+    ];
+    world.simulation.backplot.expected_cyl_stock_dims_mm = Some((cyl_d_mm, cyl_l_mm));
+    world.simulation.backplot.pending_programs = vec![
+        PendingBackplotProgram {
+            label: "fusion360_inch_headers".to_string(),
+            gcode_text: fusion_inch_gcode,
+            expected_units: Some(UnitsFallback::Inches),
+            expected_rotary_axis: None,
+        },
+        PendingBackplotProgram {
+            label: "cylindrical_rotary_headers".to_string(),
+            gcode_text: cyl_rotary_gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: Some('A'),
+        },
+    ];
+    Ok(())
+}
+
+/// Verifies Fusion 360 inch stock/tool headers and cylindrical rotary stock headers were parsed
+/// into canonical millimeters with exact tool diameters and rotary axis metadata.
+pub fn verify_fusion_inch_and_cylindrical_headers(
+    fusion_obs: &BackplotRunObservation,
+    expected_fusion_stock_mm: [f64; 3],
+    expected_fusion_tools_mm: &[(u32, f64)],
+    cyl_obs: &BackplotRunObservation,
+    expected_cyl_diameter_mm: f64,
+    expected_cyl_length_mm: f64,
+) -> Result<(), StepError> {
+    if fusion_obs.initial_units != UnitsFallback::Inches {
+        return Err(StepError::Assertion(format!(
+            "Fusion inch header program expected Inches, got {:?}",
+            fusion_obs.initial_units
+        )));
+    }
+    if fusion_obs.stock_source != BackplotStockSource::HeaderComment
+        || fusion_obs.stock_kind != "box"
+    {
+        return Err(StepError::Assertion(format!(
+            "Fusion inch stock expected HeaderComment/box, got {:?}/{}",
+            fusion_obs.stock_source, fusion_obs.stock_kind
+        )));
+    }
+    for (idx, (&actual, &exp)) in fusion_obs
+        .stock_size_mm
+        .iter()
+        .zip(expected_fusion_stock_mm.iter())
+        .enumerate()
+    {
+        if (actual - exp).abs() > 0.1 {
+            return Err(StepError::Assertion(format!(
+                "Fusion inch stock axis {idx}: got {actual:.3} mm, expected {exp:.3} mm"
+            )));
+        }
+    }
+    for &(tn, exp_dia) in expected_fusion_tools_mm {
+        let Some(&actual_dia) = fusion_obs.header_tool_diameters_mm.get(&tn) else {
+            return Err(StepError::Assertion(format!(
+                "missing Fusion header tool T{tn}; got {:?}",
+                fusion_obs.header_tool_diameters_mm
+            )));
+        };
+        if (actual_dia - exp_dia).abs() > 0.05 {
+            return Err(StepError::Assertion(format!(
+                "Fusion inch tool T{tn} diameter {actual_dia:.3} mm differs from expected {exp_dia:.3} mm"
+            )));
+        }
+    }
+
+    if cyl_obs.stock_source != BackplotStockSource::HeaderComment
+        || cyl_obs.stock_kind != "cylinder"
+    {
+        return Err(StepError::Assertion(format!(
+            "cylindrical rotary header expected HeaderComment/cylinder, got {:?}/{}",
+            cyl_obs.stock_source, cyl_obs.stock_kind
+        )));
+    }
+    if cyl_obs.stock_rotary_axis != Some('A') {
+        return Err(StepError::Assertion(format!(
+            "cylindrical rotary header expected stock_rotary_axis == Some('A'), got {:?}",
+            cyl_obs.stock_rotary_axis
+        )));
+    }
+    let cyl_sz = cyl_obs.stock_size_mm;
+    if (cyl_sz[0] - expected_cyl_length_mm).abs() > 0.1
+        || (cyl_sz[1] - expected_cyl_diameter_mm).abs() > 0.1
+        || (cyl_sz[2] - expected_cyl_diameter_mm).abs() > 0.1
+    {
+        return Err(StepError::Assertion(format!(
+            "cylindrical stock size {cyl_sz:?} differs from expected L={expected_cyl_length_mm:.2}, D={expected_cyl_diameter_mm:.2}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_fusion_inch_and_cylindrical_headers_verified(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let batch = &world.simulation.backplot.batch_observations;
+    if batch.len() < 2 {
+        return Err(StepError::MissingState(
+            "expected 2 header-metadata backplot observations".to_string(),
+        ));
+    }
+    let exp_box = world
+        .simulation
+        .backplot
+        .expected_fusion_stock_mm
+        .ok_or_else(|| StepError::MissingState("expected_fusion_stock_mm".to_string()))?;
+    let (exp_d, exp_l) = world
+        .simulation
+        .backplot
+        .expected_cyl_stock_dims_mm
+        .ok_or_else(|| StepError::MissingState("expected_cyl_stock_dims_mm".to_string()))?;
+    verify_fusion_inch_and_cylindrical_headers(
+        &batch[0].1,
+        exp_box,
+        &world.simulation.backplot.expected_fusion_tool_dias_mm,
+        &batch[1].1,
+        exp_d,
+        exp_l,
+    )
+}
+
+fn given_canned_cycle_retract_planes_and_faults(world: &mut BddWorld) -> Result<(), StepError> {
+    let init_z = world.rng.f64_step("bp_canned_init_z_mm", 14.0, 20.0, 2.0);
+    let r_plane = 2.0;
+
+    // Program 0: G98 initial-plane retract across 3 holes (each hole retracts back to `init_z`).
+    let g98_gcode = format!(
+        "\
+(T1 D=5.0 - twist drill)
+G90 G21 G17 G54
+T1 M6
+S6000 M3
+G0 X0 Y0 Z{init_z:.2}
+G98 G81 X10 Y10 Z-6.0 R{r_plane:.2} F200
+X25 Y10
+X40 Y10
+G80
+G0 Z{init_z:.2}
+M5
+M30
+"
+    );
+
+    // Program 1: identical 3 holes under G99 R-plane retract (retracts only to `r_plane` between holes).
+    let g99_gcode = format!(
+        "\
+(T1 D=5.0 - twist drill)
+G90 G21 G17 G54
+T1 M6
+S6000 M3
+G0 X0 Y0 Z{init_z:.2}
+G99 G81 X10 Y10 Z-6.0 R{r_plane:.2} F200
+X25 Y10
+X40 Y10
+G80
+G0 Z{init_z:.2}
+M5
+M30
+"
+    );
+
+    // Program 2: Malformed canned cycles exercising every validation branch in `cycles.rs`.
+    //  6: G81 missing Z
+    //  8: G81 missing R
+    // 10: G81 Z above R
+    // 12: G83 missing Q
+    // 14: G83 Q <= 0
+    // 16: G82 negative dwell P
+    let faulty_canned_gcode = "\
+(T1 D=5.0 - twist drill)
+G90 G21 G17 G54
+T1 M6
+S6000 M3
+G0 X0 Y0 Z15.0
+G81 X10 Y10 R2.0 F200
+G80
+G81 X10 Y10 Z-5.0 F200
+G80
+G81 X10 Y10 Z5.0 R2.0 F200
+G80
+G83 X10 Y10 Z-8.0 R2.0 F200
+G80
+G83 X10 Y10 Z-8.0 R2.0 Q-1.0 F200
+G80
+G82 X10 Y10 Z-3.0 R2.0 P-0.5 F200
+G80
+M5
+M30
+"
+    .to_string();
+
+    world.simulation.backplot.loader_only = true;
+    world.simulation.backplot.expected_canned_faults = vec![
+        (6, ParseDiagnosticKind::InvalidCannedCycle),
+        (8, ParseDiagnosticKind::InvalidCannedCycle),
+        (10, ParseDiagnosticKind::InvalidCannedCycle),
+        (12, ParseDiagnosticKind::InvalidCannedCycle),
+        (14, ParseDiagnosticKind::InvalidCannedCycle),
+        (16, ParseDiagnosticKind::InvalidCannedCycle),
+    ];
+    world.simulation.backplot.pending_programs = vec![
+        PendingBackplotProgram {
+            label: "canned_g98_initial_plane".to_string(),
+            gcode_text: g98_gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        },
+        PendingBackplotProgram {
+            label: "canned_g99_r_plane".to_string(),
+            gcode_text: g99_gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        },
+        PendingBackplotProgram {
+            label: "canned_cycle_faults".to_string(),
+            gcode_text: faulty_canned_gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        },
+    ];
+    Ok(())
+}
+
+/// Verifies `G98` initial-plane retract produces strictly more rapid Z travel than `G99` R-plane
+/// retract on identical holes while both parse cleanly with zero errors.
+pub fn verify_g98_vs_g99_retract_planes(
+    g98_obs: &BackplotRunObservation,
+    g99_obs: &BackplotRunObservation,
+) -> Result<(), StepError> {
+    if !g98_obs.parse_diagnostics.is_empty() || !g99_obs.parse_diagnostics.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "valid G98/G99 canned cycles produced parse diagnostics: g98={:?}, g99={:?}",
+            g98_obs.parse_diagnostics, g99_obs.parse_diagnostics
+        )));
+    }
+    if g98_obs.rapid_distance_mm <= g99_obs.rapid_distance_mm + 10.0 {
+        return Err(StepError::Assertion(format!(
+            "G98 initial-plane rapid travel ({:.2} mm) must exceed G99 R-plane rapid travel ({:.2} mm) by > 10 mm",
+            g98_obs.rapid_distance_mm, g99_obs.rapid_distance_mm
+        )));
+    }
+    if (g98_obs.cutting_distance_mm - g99_obs.cutting_distance_mm).abs() > 0.5 {
+        return Err(StepError::Assertion(format!(
+            "G98 ({:.2} mm) and G99 ({:.2} mm) should share identical cutting feed distance",
+            g98_obs.cutting_distance_mm, g99_obs.cutting_distance_mm
+        )));
+    }
+    Ok(())
+}
+
+fn then_g98_and_g99_retract_planes_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let batch = &world.simulation.backplot.batch_observations;
+    if batch.len() < 3 {
+        return Err(StepError::MissingState(
+            "expected 3 canned-cycle backplot observations".to_string(),
+        ));
+    }
+    verify_g98_vs_g99_retract_planes(&batch[0].1, &batch[1].1)
+}
+
+fn then_malformed_canned_cycles_reported(world: &mut BddWorld) -> Result<(), StepError> {
+    let batch = &world.simulation.backplot.batch_observations;
+    if batch.len() < 3 {
+        return Err(StepError::MissingState(
+            "expected malformed canned-cycle observation".to_string(),
+        ));
+    }
+    verify_extended_backplot_fault_diagnostics(
+        &batch[2].1,
+        &world.simulation.backplot.expected_canned_faults,
+    )
+}
+
+fn given_hazardous_controller_codes(world: &mut BddWorld) -> Result<(), StepError> {
+    // Exact 1-based lines exercising every hazardous G/M classifier in `diagnostics.rs`:
+    //  2: G68 X0 Y0 R45          -> coordinate rotation
+    //  3: G69                    -> coordinate rotation cancel
+    //  4: G51 X0 Y0 P2.0         -> coordinate scaling
+    //  5: G50                    -> coordinate scaling cancel
+    //  6: G38.2 Z-10 F100        -> probing
+    //  7: G33 Z-10 K1.5          -> threading
+    //  8: G84 X10 Y10 Z-8 R2 F200 -> rigid tapping
+    //  9: G85 X20 Y10 Z-8 R2 F200 -> canned boring
+    // 10: G5.1 Q1                -> high-speed spline/smoothing
+    // 11: G10 L2 P1 X0 Y0        -> programmable offset write
+    // 12: G42 D1                 -> cutter comp right
+    // 13: M99                    -> subprogram return
+    let gcode = "\
+G90 G21 G17 G54
+G68 X0 Y0 R45
+G69
+G51 X0 Y0 P2.0
+G50
+G38.2 Z-10 F100
+G33 Z-10 K1.5
+G84 X10 Y10 Z-8 R2 F200
+G85 X20 Y10 Z-8 R2 F200
+G5.1 Q1
+G10 L2 P1 X0 Y0
+G42 D1
+M99
+M30
+"
+    .to_string();
+
+    world.simulation.backplot.loader_only = true;
+    world.simulation.backplot.expected_hazardous_codes = vec![
+        (2, "G68"),
+        (3, "G69"),
+        (4, "G51"),
+        (5, "G50"),
+        (6, "G38.2"),
+        (7, "G33"),
+        (8, "G84"),
+        (9, "G85"),
+        (10, "G5.1"),
+        (11, "G10"),
+        (12, "G42"),
+        (13, "M99"),
+    ];
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "hazardous_controller_codes".to_string(),
+            gcode_text: gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        });
+    Ok(())
+}
+
+/// Verifies every hazardous controller code appears on its exact line as `UnsupportedCode` with
+/// matching normalized code label and non-empty diagnostic message.
+pub fn verify_hazardous_controller_codes(
+    obs: &BackplotRunObservation,
+    expected_line_codes: &[(usize, &str)],
+) -> Result<(), StepError> {
+    if expected_line_codes.is_empty() {
+        return Err(StepError::Assertion(
+            "expected hazardous code list must not be empty".to_string(),
+        ));
+    }
+    if obs.passed {
+        return Err(StepError::Assertion(
+            "program with hazardous controller codes must not report passed=true".to_string(),
+        ));
+    }
+    for &(line, code) in expected_line_codes {
+        let matched = obs.parse_diagnostics.iter().any(|d| {
+            d.line == line
+                && d.kind == ParseDiagnosticKind::UnsupportedCode
+                && d.code.as_deref() == Some(code)
+                && !d.message.trim().is_empty()
+        });
+        if !matched {
+            return Err(StepError::Assertion(format!(
+                "missing UnsupportedCode diagnostic for {code} on line {line}; got {:?}",
+                obs.parse_diagnostics
+                    .iter()
+                    .map(|d| (d.line, d.kind, d.code.as_deref()))
+                    .collect::<Vec<_>>()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_hazardous_controller_codes_reported(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .simulation
+        .backplot
+        .single_observation
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
+    verify_hazardous_controller_codes(obs, &world.simulation.backplot.expected_hazardous_codes)
 }

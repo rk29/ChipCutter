@@ -3,6 +3,7 @@
 
 mod import;
 mod mesh_and_transforms;
+pub mod mesh_edge_cases_p45;
 pub mod mesh_formats_p44;
 pub mod multi_body_step;
 mod state;
@@ -25,6 +26,7 @@ pub(crate) use state::TempDiskFile;
 pub fn register(reg: &mut StepRegistry) {
     import::register(reg);
     mesh_and_transforms::register(reg);
+    mesh_edge_cases_p45::register(reg);
     mesh_formats_p44::register(reg);
     multi_body_step::register(reg);
     units_measure::register(reg);

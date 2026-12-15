@@ -346,6 +346,7 @@ impl McpDriver {
                 "v_align": v_align_mcp_arg(spec.v_align),
                 "rotation_deg": spec.rotation_deg,
                 "letter_spacing": spec.letter_spacing.value_mm,
+                "mirror_x": spec.mirror_x,
             }),
         )?;
         if is_err {
@@ -354,10 +355,16 @@ impl McpDriver {
         let mut reloaded = session.read_project_manifest()?;
         let custom_fonts = reloaded.load_custom_fonts(None);
         let font_ref = (!custom_fonts.is_empty()).then_some(&custom_fonts);
+        let mut strokes = Vec::new();
         for sk in &mut reloaded.sketches {
             sk.rebuild_regions(font_ref);
+            if sk.id == sketch_id
+                && let Some(last) = sk.entities.last()
+                && let chip_sketch::SketchEntity::Text(ts) = &last.entity
+            {
+                strokes = ts.evaluate_polylines(font_ref);
+            }
         }
-        let strokes = spec.evaluate_polylines(font_ref);
         *project = reloaded;
         Ok(Ok(strokes))
     }

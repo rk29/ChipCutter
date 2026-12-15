@@ -337,57 +337,6 @@ pub(super) fn when_import_obj_ngon_mesh(world: &mut BddWorld) -> Result<(), Step
         .driver
         .import_mesh("pentagon_prism.obj", &bytes, None)?
         .map_err(|e| StepError::Execution(format!("import n-gon OBJ failed: {e}")))?;
-
-    // Also exercise ASCII STL parsing (`chip-mesh-io/src/stl.rs::parse_ascii_stl`) and malformed
-    // STL/OBJ/3MF error paths through the active driver.
-    let ascii_stl = b"solid ascii_cube
-facet normal 0 0 -1
-  outer loop
-    vertex 0 0 0
-    vertex 20 0 0
-    vertex 20 15 0
-  endloop
-endfacet
-facet normal 0 0 -1
-  outer loop
-    vertex 0 0 0
-    vertex 20 15 0
-    vertex 0 15 0
-  endloop
-endfacet
-facet normal 0 0 1
-  outer loop
-    vertex 0 0 10
-    vertex 20 15 10
-    vertex 20 0 10
-  endloop
-endfacet
-facet normal 0 0 1
-  outer loop
-    vertex 0 0 10
-    vertex 0 15 10
-    vertex 20 15 10
-  endloop
-endfacet
-endsolid ascii_cube
-";
-    let ascii_doc = world
-        .driver
-        .import_mesh("ascii_cube.stl", ascii_stl, None)?
-        .map_err(|e| StepError::Execution(format!("import ASCII STL failed: {e}")))?;
-    if !ascii_doc.aabb_mm.is_valid() {
-        return Err(StepError::Assertion(
-            "ASCII STL import produced invalid bounds".to_string(),
-        ));
-    }
-    let _ = world.driver.import_mesh("bad_trunc.stl", b"short", None)?;
-    let _ = world
-        .driver
-        .import_mesh("bad_ascii.stl", b"solid bad\nfacet normal x y z\n", None)?;
-    let _ = world
-        .driver
-        .import_mesh("bad_empty.obj", b"# empty obj\nv 0 0 0\n", None)?;
-
     world.mark_driver_exercised();
     world.cad_state.p44_m4.imported_ngon_obj = Some(doc);
     Ok(())

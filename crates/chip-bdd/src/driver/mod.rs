@@ -50,7 +50,8 @@ use chip_sim::{
     SimEngineKind, SimIssueKind, SimResolution, SimVerificationConfig, SurfaceFinishReport,
 };
 use chip_sketch::{
-    DxfImportReport, SketchEntityEntry, SketchTextSpec, SvgImportReport, VectorImportUnits,
+    DxfImportReport, SketchEntityEntry, SketchLayer, SketchPickHit, SketchSnapResult,
+    SketchTextSpec, SvgImportReport, VectorImportUnits,
 };
 use chip_stock::StockErrorReport;
 use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportError, FusionImportReport, Tool};
@@ -1653,6 +1654,28 @@ pub trait BddDriver {
         &mut self,
         config_dir: &Path,
     ) -> Result<DriverMcpReadonlyProbeOutcome, StepError>;
+
+    /// Snaps a 2D sketch cursor coordinate against `sketch` (`InProcess` and `Gui`; returns
+    /// `NotApplicableToDriver` on `Cli` and `Mcp`).
+    fn snap_sketch_point_2d(
+        &mut self,
+        sketch: &SketchLayer,
+        query_xy: DVec2,
+        stock_xy_bounds: Option<chip_math::Aabb2>,
+        projected_cad_points: &[DVec2],
+        snap_radius_mm: f64,
+        grid_step_mm: Option<f64>,
+    ) -> Result<SketchSnapResult, StepError>;
+
+    /// Picks a 2D sketch entity or closed region at `query_xy` (`InProcess` and `Gui`; returns
+    /// `NotApplicableToDriver` on `Cli` and `Mcp`).
+    fn pick_sketch_entity_2d(
+        &mut self,
+        sketch: &SketchLayer,
+        query_xy: DVec2,
+        edge_tol_mm: f64,
+        prefer_regions: bool,
+    ) -> Result<Option<SketchPickHit>, StepError>;
 
     /// Generates all dirty setups in `project` through this driver's native `generate_project`
     /// implementation, updating `cache` and operation statuses cleanly.
