@@ -10,16 +10,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chip_cad::{CadDocument, ModelTransform, euler_xyz_deg_to_rotation_matrix};
 use chip_cam::{Setup, SetupModelTransform, WorkOffsetSlot};
 use chip_fixtures::sample_sculpted_dome_stl_bytes;
-use chip_gui::panels::{
-    InspectorFocus, SetupTab, ViewportPickMode,
-    model_inspector::{ModelInspectorCtx, show_model_inspector},
-    setup_inspector::{FixtureSafetySummary, SetupInspectorCtx, show_setup_inspector},
+use chip_gui::{
+    WorkspacePane,
+    panels::{InspectorFocus, SetupTab},
 };
-use chip_project::UndoHistory;
 
 use crate::{
     builders::gui_harness::{
-        click_primary, collect_texts, find_text_rect_containing, pump_ui_frame,
+        assert_no_exotic_glyphs, click_primary, collect_texts, find_text_rect_containing,
+        pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
     world::BddWorld,
@@ -155,9 +154,7 @@ fn given_workspace_contains_imported_model_and_setup(
         .map_err(|e| StepError::Execution(format!("apply_model_transform_headless failed: {e}")))?;
 
     if app.project().setups.is_empty() {
-        app.project_mut()
-            .setups
-            .push(Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54));
+        app.push_setup_headless(Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54));
     }
 
     world.gui_state.model_inspector_scope = ModelInspectorScopeCapture {
@@ -203,15 +200,14 @@ fn given_workspace_contains_legacy_project_with_pose_and_two_setups(
 
     let setup2_pose =
         SetupModelTransform::with_euler_deg([0.0, 0.0, s2_rot_z], [s2_tx, s2_ty, 0.0]);
-    let proj = app.project_mut();
-    if proj.setups.is_empty() {
-        proj.setups
-            .push(Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54));
+    if app.project().setups.is_empty() {
+        app.push_setup_headless(Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54));
     }
-    proj.setups[0].model_transform = SetupModelTransform::IDENTITY;
+    app.set_setup_model_transform_headless(0, SetupModelTransform::IDENTITY)
+        .map_err(StepError::Execution)?;
     let mut setup2 = Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55);
     setup2.model_transform = setup2_pose;
-    proj.setups.push(setup2);
+    app.push_setup_headless(setup2);
 
     world.gui_state.model_inspector_scope = ModelInspectorScopeCapture {
         cad_doc: Some(doc),
@@ -231,12 +227,6 @@ fn when_inspect_model_properties_for_selected_model(world: &mut BddWorld) -> Res
         .app_ctx
         .clone()
         .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
-    let doc = world
-        .gui_state
-        .model_inspector_scope
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("imported model cad_doc".to_string()))?;
     let mut frame_time = world.gui_state.model_inspector_scope.frame_time;
 
     let app = world
@@ -244,37 +234,22 @@ fn when_inspect_model_properties_for_selected_model(world: &mut BddWorld) -> Res
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-
-    let mut history = UndoHistory::default();
-    let mut lock_uniform = true;
-    let mut pick_mode = ViewportPickMode::InspectEntity;
-    let mut focus = InspectorFocus::Model { model_idx: 0 };
+    app.set_inspector_focus(InspectorFocus::Model { model_idx: 0 });
 
     let mut last_shapes = Vec::new();
-    for _ in 0..2 {
+    for frame_idx in 0..3 {
         frame_time += 0.05;
         last_shapes = pump_ui_frame(
             &ctx,
-            egui::vec2(480.0, 1100.0),
+            egui::vec2(480.0, 1400.0),
             frame_time,
             Vec::new(),
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = show_model_inspector(
-                        ui,
-                        ModelInspectorCtx {
-                            project: app.project_mut(),
-                            model_idx: 0,
-                            history: &mut history,
-                            cad_doc: Some(&doc),
-                            lock_uniform_scale: &mut lock_uniform,
-                            pick_mode: &mut pick_mode,
-                            focus: &mut focus,
-                        },
-                    );
-                });
-            },
+            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
         );
+        let _ = assert_no_exotic_glyphs(
+            &last_shapes,
+            &format!("model_properties_inspector frame {frame_idx}"),
+        )?;
     }
 
     let mut texts = Vec::new();
@@ -288,82 +263,12 @@ fn when_inspect_model_properties_for_selected_model(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn step_setup_inspector_frame(
-    ctx: &egui::Context,
-    project: &mut chip_project::ProjectDocument,
-    history: &mut UndoHistory,
-    doc: &CadDocument,
-    frame_time: &mut f64,
-    events: Vec<egui::Event>,
-) -> (
-    Vec<egui::epaint::ClippedShape>,
-    chip_gui::panels::setup_inspector::SetupInspectorResult,
-) {
-    let mut tab = SetupTab::Wcs;
-    let mut pick_mode = ViewportPickMode::InspectEntity;
-    let mut sel_fix = None;
-    let mut show_fix = true;
-    let mut show_27 = false;
-    let mut show_z = false;
-    let mut open_mm = false;
-    let mut open_post: Option<String> = None;
-    let mut m_changed = false;
-    let mut sw_mid = None;
-    let mut imp_fix = false;
-    let mut open_fj = false;
-    let mut open_fp = false;
-    let mut open_sj = false;
-    let mut res = Default::default();
-
-    *frame_time += 0.05;
-    let shapes = pump_ui_frame(ctx, egui::vec2(500.0, 1400.0), *frame_time, events, |ui| {
-        egui::CentralPanel::default().show(ui, |ui| {
-            res = show_setup_inspector(
-                ui,
-                SetupInspectorCtx {
-                    project,
-                    setup_idx: 0,
-                    history,
-                    project_dir: None,
-                    cad_doc: Some(doc),
-                    resolved: None,
-                    resolved_fixtures: &[],
-                    fixture_safety: FixtureSafetySummary::default(),
-                    tab: &mut tab,
-                    pick_mode: &mut pick_mode,
-                    selected_fixture_idx: &mut sel_fix,
-                    show_fixtures: &mut show_fix,
-                    show_27pt_dots: &mut show_27,
-                    show_z_planes: &mut show_z,
-                    machines: &[],
-                    open_machine_manager: &mut open_mm,
-                    open_post_inspector: &mut open_post,
-                    machine_changed: &mut m_changed,
-                    switch_machine_id: &mut sw_mid,
-                    import_fixture_requested: &mut imp_fix,
-                    open_flip_jig_wizard: &mut open_fj,
-                    open_fixture_plate_wizard: &mut open_fp,
-                    open_soft_jaw_wizard: &mut open_sj,
-                    multi_part: None,
-                },
-            );
-        });
-    });
-    (shapes, res)
-}
-
 fn when_inspect_setup_properties_for_setup_1(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
         .clone()
         .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
-    let doc = world
-        .gui_state
-        .model_inspector_scope
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("imported model cad_doc".to_string()))?;
     let mut frame_time = world.gui_state.model_inspector_scope.frame_time;
 
     let app = world
@@ -371,24 +276,25 @@ fn when_inspect_setup_properties_for_setup_1(world: &mut BddWorld) -> Result<(),
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
 
-    let mut history = UndoHistory::default();
-    let _ = step_setup_inspector_frame(
-        &ctx,
-        app.project_mut(),
-        &mut history,
-        &doc,
-        &mut frame_time,
-        Vec::new(),
-    );
-    let (shapes, _) = step_setup_inspector_frame(
-        &ctx,
-        app.project_mut(),
-        &mut history,
-        &doc,
-        &mut frame_time,
-        Vec::new(),
-    );
+    let mut shapes = Vec::new();
+    for frame_idx in 0..3 {
+        frame_time += 0.05;
+        shapes = pump_ui_frame(
+            &ctx,
+            egui::vec2(500.0, 1800.0),
+            frame_time,
+            Vec::new(),
+            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+        );
+        let _ = assert_no_exotic_glyphs(
+            &shapes,
+            &format!("setup_properties_inspector frame {frame_idx}"),
+        )?;
+    }
 
     let mut texts = Vec::new();
     for cs in &shapes {
@@ -412,12 +318,6 @@ fn when_apply_legacy_pose_migration_to_setup_1(world: &mut BddWorld) -> Result<(
         .app_ctx
         .clone()
         .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
-    let doc = world
-        .gui_state
-        .model_inspector_scope
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("imported model cad_doc".to_string()))?;
     let migrate_pos = world
         .gui_state
         .model_inspector_scope
@@ -448,17 +348,34 @@ fn when_apply_legacy_pose_migration_to_setup_1(world: &mut BddWorld) -> Result<(
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
 
-    let mut history = UndoHistory::default();
-    let (_, res) = step_setup_inspector_frame(
+    // Perturb camera target away from origin so clicking Migrate proves fit-camera ran!
+    app.camera_mut().target_mm = chip_math::DVec3::new(999.0, -888.0, 777.0);
+    let cam_target_before = app.camera().target_mm;
+    let setup1_before = app.project().setups[0].model_transform;
+
+    frame_time += 0.05;
+    let click_shapes = pump_ui_frame(
         &ctx,
-        app.project_mut(),
-        &mut history,
-        &doc,
-        &mut frame_time,
+        egui::vec2(500.0, 1800.0),
+        frame_time,
         click_primary(migrate_pos),
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+    );
+    let _ = assert_no_exotic_glyphs(&click_shapes, "legacy_pose_migration_click")?;
+    frame_time += 0.05;
+    let _ = pump_ui_frame(
+        &ctx,
+        egui::vec2(500.0, 1800.0),
+        frame_time,
+        Vec::new(),
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
     );
 
+    let fit_camera_requested = (app.camera().target_mm - cam_target_before).length() > 1.0;
     let proj = app.project();
     let legacy_model_transform_after = proj
         .models
@@ -475,6 +392,7 @@ fn when_apply_legacy_pose_migration_to_setup_1(world: &mut BddWorld) -> Result<(
         .get(1)
         .ok_or_else(|| StepError::MissingState("project setup 1".to_string()))?
         .model_transform;
+    let model_transform_changed = setup_1_pose_after != setup1_before;
 
     world.gui_state.model_inspector_scope.frame_time = frame_time;
     world.gui_state.model_inspector_scope.migration = Some(LegacyPoseMigrationCapture {
@@ -482,8 +400,8 @@ fn when_apply_legacy_pose_migration_to_setup_1(world: &mut BddWorld) -> Result<(
         expected_legacy_translate_mm,
         expected_preserved_scale,
         setup_2_pose_before,
-        model_transform_changed: res.model_transform_changed,
-        fit_camera_requested: res.fit_camera_requested,
+        model_transform_changed,
+        fit_camera_requested,
         legacy_model_transform_after,
         setup_1_pose_after,
         setup_2_pose_after,

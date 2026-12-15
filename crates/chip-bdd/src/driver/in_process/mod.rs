@@ -73,6 +73,30 @@ impl BddDriver for InProcessDriver {
         Ok(())
     }
 
+    fn open_desktop_session(
+        &mut self,
+        theme: Option<chip_gui::theme::AppTheme>,
+    ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
+        let (ctx, mut app) = match theme {
+            Some(t) => crate::builders::gui_harness::new_headless_app_with_theme(t),
+            None => crate::builders::gui_harness::new_headless_app(),
+        };
+        app.sim_panel_mut().backend_choice = chip_sim::SimComputeBackendChoice::Cpu;
+        Ok((ctx, app))
+    }
+
+    fn export_catalog_sample_project_file(
+        &mut self,
+        sample_id: chip_demos::SampleId,
+        dest: &Path,
+    ) -> Result<(), StepError> {
+        let (ctx, mut app) = crate::builders::gui_harness::new_headless_app();
+        app.load_catalog_sample_headless(&ctx, sample_id)
+            .map_err(StepError::Execution)?;
+        app.save_project_headless(dest)
+            .map_err(|e| StepError::Execution(format!("save sample project file: {e}")))
+    }
+
     fn require_in_process_only(&mut self, _action: &str) -> Result<(), StepError> {
         Ok(())
     }

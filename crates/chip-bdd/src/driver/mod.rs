@@ -992,6 +992,28 @@ pub trait BddDriver {
     /// Verifies this driver supports interactive GUI steps (supported by `InProcess` and `Gui`).
     fn require_gui(&mut self, action: &str) -> Result<(), StepError>;
 
+    /// Opens an isolated headless desktop GUI session (`egui::Context` + `ChipCutterApp`) for
+    /// `@gui` scenarios, returning [`StepError::NotApplicableToDriver`] on non-GUI drivers.
+    fn open_desktop_session(
+        &mut self,
+        _theme: Option<chip_gui::theme::AppTheme>,
+    ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
+        Err(unsupported(self.kind(), "open_desktop_session"))
+    }
+
+    /// Materializes a built-in catalog sample project onto disk at `dest` via a headless desktop
+    /// session without leaking secondary `ChipCutterApp` construction into step modules.
+    fn export_catalog_sample_project_file(
+        &mut self,
+        _sample_id: SampleId,
+        _dest: &Path,
+    ) -> Result<(), StepError> {
+        Err(unsupported(
+            self.kind(),
+            "export_catalog_sample_project_file",
+        ))
+    }
+
     /// Verifies this driver supports direct in-process-only domain steps (supported by `InProcess`).
     fn require_in_process_only(&mut self, action: &str) -> Result<(), StepError>;
 

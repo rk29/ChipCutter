@@ -694,3 +694,415 @@ fn m128_headless_add_rotary_module_fixture_syncs_viewport_and_supports_undo() {
     assert!(app.undo_headless());
     assert!(app.project.setups[0].fixtures.is_empty());
 }
+
+#[test]
+fn p45_m7_all_setup_stock_fixture_and_wcs_variants_render_cleanly_without_exotic_glyphs() {
+    use chip_cam::{
+        BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixturePlateClamp,
+        FixturePlatePin, FixturePlatePreset, GridCoord, InceptionJawMode, PinWcsZDatum,
+        RotaryFixturePreset, StockAxis, StockConfig, StockTransform, WcsOriginMode,
+    };
+    use chip_math::{DVec2, DVec3, ParamLength};
+
+    use crate::{
+        layout::WorkspacePane,
+        panels::{InspectorFocus, SetupTab},
+    };
+
+    const BANNED: [char; 6] = ['☑', '☐', '▾', '▸', '↳', '✓'];
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    collect_texts(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn pump_inspector(ctx: &egui::Context, app: &mut ChipCutterApp, t: f64) -> Vec<String> {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 2200.0),
+                )),
+                time: Some(t),
+                ..Default::default()
+            },
+            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+        );
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for cs in &out.shapes {
+            collect_texts(&cs.shape, &mut texts);
+        }
+        assert!(!texts.is_empty(), "inspector rendered empty frame");
+        for txt in &texts {
+            for ch in BANNED {
+                assert!(!txt.contains(ch), "banned glyph '{ch}' in {txt:?}");
+            }
+            assert!(!txt.contains('\u{FFFD}'), "tofu U+FFFD in {txt:?}");
+        }
+        texts
+    }
+
+    let ctx = egui::Context::default();
+    let (mut app, _tmp, _step_path) = headless_app_with_sample_step("chipcutter_p45_m7_variants");
+    let mut t = 1.0;
+
+    // 1. All 4 StockConfig variants render their expected mode controls cleanly
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Stock);
+    let stocks = [
+        StockConfig::RelativeBox {
+            side_pos_x: ParamLength::from_mm(4.0),
+            side_neg_x: ParamLength::from_mm(6.0),
+            side_pos_y: ParamLength::from_mm(5.0),
+            side_neg_y: ParamLength::from_mm(3.0),
+            symmetric_xy: false,
+            top_offset_z: ParamLength::from_mm(2.0),
+            bottom_offset_z: ParamLength::from_mm(3.0),
+            sheet_thickness_z: ParamLength::from_mm(15.0),
+            round_increment_mm: Some(5.0),
+        },
+        StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(120.0),
+            depth_y: ParamLength::from_mm(90.0),
+            height_z: ParamLength::from_mm(25.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::OffsetFromTop {
+                top_allowance: ParamLength::from_mm(1.5),
+            },
+        },
+        StockConfig::RelativeCylinder {
+            axis: StockAxis::X,
+            radial_offset: ParamLength::from_mm(3.0),
+            top_offset: ParamLength::from_mm(2.0),
+            bottom_offset: ParamLength::from_mm(2.0),
+        },
+        StockConfig::FixedCylinder {
+            axis: StockAxis::Z,
+            diameter: ParamLength::from_mm(60.0),
+            length: ParamLength::from_mm(40.0),
+            axial_top_offset: ParamLength::from_mm(2.0),
+        },
+    ];
+    for stock in stocks {
+        app.set_setup_stock_headless(0, stock).unwrap();
+        app.set_setup_stock_transform_headless(
+            0,
+            StockTransform {
+                rotate_deg: [10.0, -5.0, 15.0],
+                translate_mm: [1.0, -1.0, 0.0],
+            },
+        )
+        .unwrap();
+        t += 0.05;
+        let texts = pump_inspector(&ctx, &mut app, t);
+        assert!(texts.iter().any(|s| s.contains("Stock")));
+    }
+
+    // 2. All FixtureBody editor kinds render cleanly
+    let mut plate = FixtureBody::default_fixture_plate(
+        "cov_plate",
+        "SMW Fixture Plate",
+        FixturePlatePreset::default(),
+    );
+    if let FixtureKind::FixturePlate { pins, clamps, .. } = &mut plate.kind {
+        pins.push(FixturePlatePin::new(
+            "cov_pin_a",
+            "Datum Pin A",
+            GridCoord { col: 1, row: 1 },
+            6.0,
+            10.0,
+            true,
+        ));
+        clamps.push(FixturePlateClamp::default_at(
+            "cov_clamp_1",
+            "Edge Clamp 1",
+            GridCoord { col: 3, row: 1 },
+            0.0,
+            20.0,
+        ));
+    }
+    app.set_setup_fixtures_headless(
+        0,
+        vec![
+            FixtureBody::default_vise("cov_vise", "Generic Vise"),
+            FixtureBody::default_inception_low_profile_vise(
+                "cov_lp_vise",
+                "Low Profile Vise",
+                InceptionJawMode::default(),
+            ),
+            FixtureBody::default_toe_clamp("cov_toe", "Toe Clamp", DVec2::new(35.0, 0.0), 0.0),
+            FixtureBody::default_spoilboard("cov_spoil", "MDF Spoilboard"),
+            FixtureBody::default_box_keepout(
+                "cov_box_ko",
+                "Box KeepOut",
+                DVec3::new(0.0, 40.0, 5.0),
+            ),
+            FixtureBody::default_cylinder_keepout(
+                "cov_cyl_ko",
+                "Bolt KeepOut",
+                DVec2::new(-30.0, 0.0),
+                0.0,
+                18.0,
+            ),
+            plate,
+            FixtureBody::default_rotary_module(
+                "cov_rotary",
+                "Carvera Air 4th Axis",
+                RotaryFixturePreset::default(),
+            ),
+            FixtureBody::default_vblock("cov_vblock", "90 deg V-Block"),
+            FixtureBody::default_parallels("cov_par", "Matched Parallels"),
+            FixtureBody::default_block_123("cov_123", "1-2-3 Block"),
+        ],
+    )
+    .unwrap();
+    app.set_setup_tab(SetupTab::Fixtures);
+    for idx in 0..app.project.setups[0].fixtures.len() {
+        app.set_selected_fixture_idx(Some(idx));
+        t += 0.05;
+        let texts = pump_inspector(&ctx, &mut app, t);
+        assert!(texts.iter().any(|s| s.contains("Fixture")));
+    }
+
+    // 3. WCS origin variants (StockBoxPoint, ModelBoxPoint, FixtureDatumPin)
+    app.set_setup_tab(SetupTab::Wcs);
+    for origin in [
+        WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        },
+        WcsOriginMode::ModelBoxPoint {
+            anchor: BoxAnchor27::TOP_FRONT_LEFT,
+        },
+        WcsOriginMode::FixtureDatumPin {
+            fixture_id: "cov_plate".to_string(),
+            pin_id: "cov_pin_a".to_string(),
+            z_datum: PinWcsZDatum::StockTop,
+        },
+        WcsOriginMode::FixtureDatumPin {
+            fixture_id: "cov_plate".to_string(),
+            pin_id: "cov_pin_a".to_string(),
+            z_datum: PinWcsZDatum::PlateTop,
+        },
+    ] {
+        let mut wcs = app.project.setups[0].wcs.clone();
+        wcs.origin = origin;
+        app.set_setup_wcs_headless(0, wcs).unwrap();
+        t += 0.05;
+        let texts = pump_inspector(&ctx, &mut app, t);
+        assert!(
+            texts
+                .iter()
+                .any(|s| s.contains("Work Offset") || s.contains("WCS Origin")),
+            "WCS tab did not render expected Work Offset / WCS Origin heading: {texts:?}"
+        );
+    }
+
+    // 4. All SimStockDisplayMode transitions preserve clean enum state
+    for mode in crate::panels::simulation::SimStockDisplayMode::ALL {
+        app.set_sim_stock_display_mode_headless(mode);
+        assert_eq!(app.sim_stock_display_mode(), mode);
+    }
+}
+
+#[test]
+fn p45_m7_all_cutter_geometry_variants_render_cleanly_in_tool_library() {
+    use chip_math::DisplayUnit;
+    use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+    const BANNED: [char; 6] = ['☑', '☐', '▾', '▸', '↳', '✓'];
+    fn collect_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    collect_texts(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let ctx = egui::Context::default();
+    let mut app = ChipCutterApp::new_headless(&ctx);
+    let variants: &[(&str, CutterGeometry)] = &[
+        (
+            "Flat",
+            CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+        ),
+        (
+            "Ball",
+            CutterGeometry::BallEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 2,
+            },
+        ),
+        (
+            "Bull",
+            CutterGeometry::BullNoseEndmill {
+                diameter_mm: 6.0,
+                corner_radius_mm: 1.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 4,
+            },
+        ),
+        (
+            "Chamfer",
+            CutterGeometry::ChamferMill {
+                diameter_mm: 6.0,
+                tip_diameter_mm: 0.4,
+                included_angle_deg: 90.0,
+                flute_length_mm: 10.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: 6.0,
+                flutes: 2,
+            },
+        ),
+        (
+            "Drill",
+            CutterGeometry::TwistDrill {
+                diameter_mm: 5.0,
+                point_angle_deg: 118.0,
+                flute_length_mm: 30.0,
+                overall_length_mm: 70.0,
+                shank_diameter_mm: 5.0,
+                flutes: 2,
+            },
+        ),
+        (
+            "Thread",
+            CutterGeometry::ThreadMill {
+                diameter_mm: 4.8,
+                neck_diameter_mm: 3.2,
+                neck_length_mm: 14.0,
+                pitch_mm: 1.0,
+                teeth_count: 1,
+                thread_angle_deg: 60.0,
+                flute_length_mm: 12.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+        ),
+        (
+            "Lollipop",
+            CutterGeometry::LollipopEndmill {
+                diameter_mm: 6.0,
+                neck_diameter_mm: 3.0,
+                neck_length_mm: 18.0,
+                flute_length_mm: 6.0,
+                overall_length_mm: 60.0,
+                shank_diameter_mm: 6.0,
+                flutes: 4,
+            },
+        ),
+        (
+            "Slot",
+            CutterGeometry::SlotMill {
+                diameter_mm: 12.0,
+                cutting_thickness_mm: 3.0,
+                corner_radius_mm: 0.2,
+                neck_diameter_mm: 6.0,
+                neck_length_mm: 14.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 4,
+            },
+        ),
+        (
+            "Dovetail",
+            CutterGeometry::DovetailCutter {
+                diameter_mm: 12.0,
+                side_angle_deg: 60.0,
+                cutting_height_mm: 4.0,
+                corner_radius_mm: 0.2,
+                neck_diameter_mm: 5.5,
+                neck_length_mm: 14.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 4,
+            },
+        ),
+    ];
+
+    app.open_tool_library_modal();
+    let mut t = 1.0;
+    for (idx, (label, geom)) in variants.iter().enumerate() {
+        let tid = format!("p45_m7_geom_{idx}");
+        app.add_user_global_tool_headless(Tool {
+            id: ToolId(tid.clone()),
+            tool_number: 50 + idx as u32,
+            length_offset_number: 50 + idx as u32,
+            diameter_offset_number: 50 + idx as u32,
+            name: format!("Smoke {label} Cutter"),
+            vendor: Some("ChipCutter".to_string()),
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::Flood,
+            stickout_length_mm: 35.0,
+            geometry: geom.clone(),
+            presets: Vec::new(),
+        })
+        .unwrap();
+        let pos = app
+            .global_tools()
+            .tools
+            .iter()
+            .position(|tool| tool.id.0 == tid)
+            .expect("inserted smoke tool must exist in global_tools");
+        app.tool_library_modal_mut().selected_tool_idx = pos;
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            t += 0.05;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 1400.0),
+                    )),
+                    time: Some(t),
+                    ..Default::default()
+                },
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            );
+            out.textures_delta.clear();
+            texts.clear();
+            for cs in &out.shapes {
+                collect_texts(&cs.shape, &mut texts);
+            }
+        }
+        let expected_name = format!("Smoke {label} Cutter");
+        assert!(
+            texts.iter().any(|s| s.contains(&expected_name)),
+            "Tool Library did not render selected cutter '{expected_name}'"
+        );
+        assert!(
+            texts.iter().any(|s| s.contains("Physical Geometry"))
+                && texts.iter().any(|s| s.contains("Geometry Valid")),
+            "CutterGeometry::{label} did not render Physical Geometry / Geometry Valid"
+        );
+        for txt in &texts {
+            for ch in BANNED {
+                assert!(!txt.contains(ch), "banned glyph '{ch}' in {txt:?}");
+            }
+            assert!(!txt.contains('\u{FFFD}'), "tofu U+FFFD in {txt:?}");
+        }
+    }
+}

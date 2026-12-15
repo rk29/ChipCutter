@@ -10,7 +10,7 @@ pub mod theme;
 pub(crate) mod viewport;
 pub(crate) mod widgets;
 
-pub use layout::WorkspacePane;
+pub use layout::{WorkspaceLayoutShares, WorkspacePane};
 pub use viewport::gizmos::{PartGizmoMode, PartTransformGizmoState, gizmo_arm_length_mm};
 pub use viewport::{ViewportRenderer, encode_rgba_to_png};
 pub use widgets::ExpressionInput;

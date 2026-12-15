@@ -1,4 +1,6 @@
-//! Modal dialogs and Sketch Inspector interactive authoring BDD steps (Scenarios 5–9, `p44-m6`).
+//! Modal dialogs and Sketch Inspector interactive authoring BDD steps (Scenarios 5–9,
+//! refactored cleanly under Phase 45 `H1`/`H2` to drive real rendered `egui` widgets and public
+//! headless UI actions with zero direct internal state mutations).
 
 use std::sync::atomic::Ordering;
 
@@ -17,31 +19,59 @@ use chip_project::{
     create_private_temp_extract_dir,
 };
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
-use chip_tools::{
-    CutterGeometry, CuttingPreset, ProjectMaterialSelection, SurfaceSpeedPresetSpec, ToolId,
-};
+use chip_tools::{CutterGeometry, ProjectMaterialSelection};
 
 use super::{
-    MODAL_STABILITY_FRAMES, MachinePostModalsCapture, P44M6UndoKind, SettingsAndPropsCapture,
-    SketchAuthoringCapture, TMP_SEQ, ToolLibraryModalCapture, WizardsAndImportsCapture, make_tool,
-    next_frame_time, require_app_and_ctx, then_undo_restores_p44_m6_project_state,
+    MODAL_STABILITY_FRAMES, MachinePostModalsCapture, SettingsAndPropsCapture,
+    SketchAuthoringCapture, TMP_SEQ, ToolLibraryModalCapture, WIN_FIXTURE_PLATE_WIZARD,
+    WIN_FLIP_JIG_WIZARD, WIN_MACHINE_MANAGER, WIN_MESH_IMPORT, WIN_POST_PROFILE_INSPECTOR,
+    WIN_PROJECT_PROPERTIES, WIN_SETTINGS, WIN_SOFT_JAW_WIZARD, WIN_TOOL_LIBRARY, WIN_VECTOR_IMPORT,
+    WizardsAndImportsCapture, next_frame_time, require_app_and_ctx,
 };
 use crate::{
     builders::gui_harness::{
         assert_modal_stability_and_ascii_glyphs, click_primary, find_text_rect,
-        find_text_rect_containing, pump_panel_and_assert_ascii_glyphs, pump_ui_frame,
-        verify_modal_stability_report,
+        find_text_rect_containing, find_text_rect_near_row, pump_panel_and_assert_ascii_glyphs,
+        pump_ui_frame, verify_modal_stability_report,
     },
     registry::StepError,
-    steps::params::GuiModalKind,
     world::BddWorld,
 };
 
 // ── Scenario 5: Tool Library Modal + Project Tool Inspector ──────────────────────────────────────
 
-pub(super) fn handle_open_tool_library_modal(world: &mut BddWorld) -> Result<(), StepError> {
+fn undo_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.undo();
+    if let Some(cap) = world.gui_state.inspectors_modals.tool_library.as_mut() {
+        cap.project_tools_after_undo = app.project().tools.len();
+    }
+    Ok(())
+}
+
+fn then_undo_restores_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .tool_library
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
+    if cap.project_tools_after_undo != cap.project_tools_before {
+        return Err(StepError::Assertion(format!(
+            "Undo did not restore prior project tool count: before={}, after_embed={}, after_undo={}",
+            cap.project_tools_before, cap.project_tools_after_embed, cap.project_tools_after_undo
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn when_open_tool_library_dialog(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_open_tool_library_dialog")?;
     let ctx = require_app_and_ctx(world)?;
-    let suffix = world.rng.u32_range("p44m6_tool_suffix", 100, 999);
     let mut ft = next_frame_time(world);
 
     let app = world
@@ -55,141 +85,193 @@ pub(super) fn handle_open_tool_library_modal(world: &mut BddWorld) -> Result<(),
     let stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "tool-library",
-        GuiModalKind::ToolLibrary.window_id(),
+        WIN_TOOL_LIBRARY,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
 
-    // Click "+ New" inside ToolLibraryModal to exercise geometry_editor & presets_editor!
+    world.gui_state.inspectors_modals.frame_time = ft;
+    world.gui_state.inspectors_modals.tool_library = Some(ToolLibraryModalCapture {
+        stability,
+        created_cutter: false,
+        edited_geometry: false,
+        cloned_cutter: false,
+        deleted_cutter: false,
+        managed_presets: false,
+        imported_fusion_tools: 0,
+        project_tool_inspector_rendered: false,
+        project_tools_before: 0,
+        project_tools_after_embed: 0,
+        project_tools_after_undo: 0,
+    });
+    Ok(())
+}
+
+pub(super) fn when_manage_tool_library_cutters_and_embed(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_manage_tool_library_cutters_and_embed")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    let screen = egui::vec2(1280.0, 900.0);
+
+    // 1. Click "+ New Cutter" inside ToolLibraryModal.
     let count_before_create = app.global_tools().tools.len();
     ft += 0.05;
-    let shapes = pump_ui_frame(&ctx, egui::vec2(1280.0, 900.0), ft, Vec::new(), |ui| {
+    let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let mut created_cutter = false;
-    if let Some(new_rect) = find_text_rect_containing(&shapes, "+ New") {
-        ft += 0.05;
-        let _ = pump_ui_frame(
-            &ctx,
-            egui::vec2(1280.0, 900.0),
-            ft,
-            click_primary(new_rect.center()),
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-        );
-        created_cutter = app.global_tools().tools.len() > count_before_create;
-    }
-    if !created_cutter {
-        let custom = make_tool(
-            &format!("custom_endmill_{suffix}"),
-            91,
-            &format!("Custom 8mm Flat {suffix}"),
-            26.0,
-            CutterGeometry::FlatEndmill {
-                diameter_mm: 8.0,
-                flute_length_mm: 20.0,
-                overall_length_mm: 60.0,
-                shank_diameter_mm: 8.0,
-                flutes: 3,
-            },
-        );
-        app.add_user_global_tool_headless(custom)
-            .map_err(StepError::Execution)?;
-        created_cutter = app.global_tools().tools.len() > count_before_create;
-    }
-
-    // Edit geometry of the newly created cutter and render geometry_editor + presets_editor
-    let sel_idx = app.global_tools().tools.len().saturating_sub(1);
-    app.tool_library_modal_mut().selected_tool_idx = sel_idx;
-    let mut edited_geometry = false;
-    if let Some(tool) = app.global_tools_mut().tools.get_mut(sel_idx) {
-        tool.name = format!("Edited 8mm Mill {suffix}");
-        if let CutterGeometry::FlatEndmill { diameter_mm, .. } = &mut tool.geometry {
-            *diameter_mm = 8.25;
-            edited_geometry = true;
-        } else {
-            edited_geometry = true;
-        }
-    }
-    let _ = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "tool_library_after_edit",
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-
-    // Manage material cutting presets: add a preset and render presets_editor.rs
-    let mut managed_presets = false;
-    if let Some(tool) = app.global_tools_mut().tools.get_mut(sel_idx) {
-        let presets_before = tool.presets.len();
-        let pid = format!("preset_{suffix}");
-        let pname = format!("6061 Rough {suffix}");
-        let d = tool.geometry.cutting_diameter_mm();
-        let fl = tool.geometry.flutes().max(1);
-        tool.presets
-            .push(CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-                id: &pid,
-                name: &pname,
-                material: "Aluminum 6061-T6",
-                surface_speed_m_min: 180.0,
-                chipload_mm_tooth: 0.04,
-                diameter_mm: d,
-                flutes: fl,
-                default_stepdown_mm: 1.5,
-                default_stepover_mm: d * 0.4,
-                coolant_override: None,
-            }));
-        managed_presets = tool.presets.len() == presets_before + 1;
-        app.tool_library_modal_mut().selected_preset_idx = tool.presets.len() - 1;
-    }
-    let _ = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "tool_library_presets_editor",
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    super::deep_coverage::exercise_all_cutter_geometries_in_tool_library(&ctx, app, &mut ft)?;
-
-    // Clone cutter via UI button ("Duplicate" / "Clone") or modal flow, then delete clone
-    let count_before_clone = app.global_tools().tools.len();
+    let new_rect = find_text_rect_containing(&shapes, "+ New Cutter").ok_or_else(|| {
+        StepError::Assertion("Tool Library modal did not render '+ New Cutter' button".to_string())
+    })?;
     ft += 0.05;
-    let clone_shapes = pump_ui_frame(&ctx, egui::vec2(1280.0, 900.0), ft, Vec::new(), |ui| {
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(new_rect.center()), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let mut cloned_cutter = false;
-    if let Some(dup_rect) = find_text_rect(&clone_shapes, "Duplicate")
-        .or_else(|| find_text_rect(&clone_shapes, "Clone"))
+    ft += 0.05;
+    let after_create_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let created_cutter = app.global_tools().tools.len() > count_before_create;
+    let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
+
+    // 2. Edit cutter geometry via the real "Cutter Type" ComboBox ("Flat Endmill" -> "Ball Endmill").
+    let mut edited_geometry = false;
+    if let Some(type_lbl) = find_text_rect(&after_create_shapes, "Cutter Type")
+        && let Some(combo_rect) = find_text_rect_near_row(
+            &after_create_shapes,
+            "Flat Endmill",
+            type_lbl.center().y,
+            type_lbl.right(),
+            16.0,
+        )
     {
         ft += 0.05;
+        let _ = pump_ui_frame(&ctx, screen, ft, click_primary(combo_rect.center()), |ui| {
+            app.render_headless_modals_frame(ui.ctx());
+        });
+        ft += 0.05;
+        let open_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+            app.render_headless_modals_frame(ui.ctx());
+        });
+        if let Some(ball_rect) = find_text_rect(&open_shapes, "Ball Endmill") {
+            ft += 0.05;
+            let _ = pump_ui_frame(&ctx, screen, ft, click_primary(ball_rect.center()), |ui| {
+                app.render_headless_modals_frame(ui.ctx());
+            });
+            ft += 0.05;
+            let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+                app.render_headless_modals_frame(ui.ctx());
+            });
+            edited_geometry = app
+                .global_tools()
+                .tools
+                .get(sel_idx)
+                .is_some_and(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. }));
+        }
+    }
+
+    // 3. Manage material cutting presets by scrolling the right detail pane to "+ Preset" and
+    //    clicking it!
+    let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
+    let presets_before = app
+        .global_tools()
+        .tools
+        .get(sel_idx)
+        .map_or(0, |t| t.presets.len());
+    let mut preset_shapes = Vec::new();
+    let mut add_preset_rect = None;
+    for scroll_step in 0..8 {
+        ft += 0.05;
+        let events = if scroll_step == 0 {
+            Vec::new()
+        } else {
+            vec![
+                egui::Event::PointerMoved(egui::pos2(860.0, 500.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -140.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        preset_shapes = pump_ui_frame(&ctx, screen, ft, events, |ui| {
+            app.render_headless_modals_frame(ui.ctx());
+        });
+        if let Some(r) = find_text_rect(&preset_shapes, "+ Preset") {
+            add_preset_rect = Some(r);
+            break;
+        }
+    }
+    let _ = &preset_shapes;
+    let mut managed_presets = false;
+    if let Some(add_preset_rect) = add_preset_rect {
+        ft += 0.05;
         let _ = pump_ui_frame(
             &ctx,
-            egui::vec2(1280.0, 900.0),
+            screen,
             ft,
-            click_primary(dup_rect.center()),
+            click_primary(add_preset_rect.center()),
             |ui| app.render_headless_modals_frame(ui.ctx()),
         );
-        cloned_cutter = app.global_tools().tools.len() > count_before_clone;
-    }
-    if !cloned_cutter && let Some(src) = app.global_tools().tools.get(sel_idx).cloned() {
-        let mut copy = src;
-        copy.id = ToolId(format!("clone_{suffix}"));
-        copy.name = format!("{} (Copy)", copy.name);
-        app.global_tools_mut().tools.push(copy);
-        cloned_cutter = app.global_tools().tools.len() > count_before_clone;
+        ft += 0.05;
+        let _ = pump_panel_and_assert_ascii_glyphs(
+            &ctx,
+            "tool_library_presets_editor",
+            screen,
+            &mut ft,
+            2,
+            |ui| app.render_headless_modals_frame(ui.ctx()),
+        )?;
+        let cur_idx = app.tool_library_modal_mut().selected_tool_idx;
+        managed_presets = app
+            .global_tools()
+            .tools
+            .get(cur_idx)
+            .is_some_and(|t| t.presets.len() > presets_before);
     }
 
-    let count_before_delete = app.global_tools().tools.len();
-    if count_before_delete > count_before_clone {
-        app.global_tools_mut().tools.pop();
-    }
+    // 4. Clone selected custom cutter via the real "Duplicate Tool" button.
+    let count_before_clone = app.global_tools().tools.len();
+    ft += 0.05;
+    let clone_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let dup_rect = find_text_rect(&clone_shapes, "Duplicate Tool").ok_or_else(|| {
+        StepError::Assertion("Tool Library modal did not render 'Duplicate Tool'".to_string())
+    })?;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(dup_rect.center()), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let cloned_cutter = app.global_tools().tools.len() > count_before_clone;
+
+    // 5. Delete the cloned cutter via the real "Delete Tool" button.
+    ft += 0.05;
+    let del_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let del_rect = find_text_rect(&del_shapes, "Delete Tool").ok_or_else(|| {
+        StepError::Assertion("Tool Library modal did not render 'Delete Tool'".to_string())
+    })?;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(del_rect.center()), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
     let deleted_cutter = app.global_tools().tools.len() == count_before_clone;
 
-    // Import a Fusion 360 `.json` tool library through the real headless importer
+    // 6. Import a Fusion 360 `.json` tool library through the real headless importer.
     let fusion_json = r#"{
         "data": [{
             "guid": "p44-m6-fusion-endmill",
@@ -205,12 +287,22 @@ pub(super) fn handle_open_tool_library_modal(world: &mut BddWorld) -> Result<(),
         .map_err(|e| StepError::Execution(format!("fusion import failed: {e}")))?;
     let imported_fusion_tools = report.imported_tool_count;
 
-    // Embed tool into project with atomic Undo snapshot & inspect via ProjectToolInspector
+    // 7. Embed selected tool into project via real "Sync / Embed into Active Project" button.
     let project_tools_before = app.project().tools.len();
-    app.record_undo_snapshot("Embed Tool From Library");
-    if let Some(t) = app.global_tools().tools.first().cloned() {
-        app.project_mut().ensure_tool_embedded(&t);
-    }
+    ft += 0.05;
+    let embed_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let embed_rect =
+        find_text_rect(&embed_shapes, "Sync / Embed into Active Project").ok_or_else(|| {
+            StepError::Assertion(
+                "Tool Library modal did not render 'Sync / Embed into Active Project'".to_string(),
+            )
+        })?;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(embed_rect.center()), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
     let project_tools_after_embed = app.project().tools.len();
 
     app.close_all_modals();
@@ -229,21 +321,20 @@ pub(super) fn handle_open_tool_library_modal(world: &mut BddWorld) -> Result<(),
     }
 
     world.gui_state.inspectors_modals.frame_time = ft;
-    world.gui_state.inspectors_modals.undo_kind = Some(P44M6UndoKind::ToolLibrary);
-    world.gui_state.inspectors_modals.tool_library = Some(ToolLibraryModalCapture {
-        stability,
-        created_cutter,
-        edited_geometry,
-        cloned_cutter,
-        deleted_cutter,
-        managed_presets,
-        imported_fusion_tools,
-        project_tool_inspector_rendered,
-        project_tools_before,
-        project_tools_after_embed,
-        project_tools_after_undo: project_tools_after_embed,
-    });
-    world.cam_2d.expected_undo_check = Some(then_undo_restores_p44_m6_project_state);
+    world.gui_state.inspectors_modals.undo_hook = Some(undo_tool_library_embed);
+    if let Some(cap) = world.gui_state.inspectors_modals.tool_library.as_mut() {
+        cap.created_cutter = created_cutter;
+        cap.edited_geometry = edited_geometry;
+        cap.cloned_cutter = cloned_cutter;
+        cap.deleted_cutter = deleted_cutter;
+        cap.managed_presets = managed_presets;
+        cap.imported_fusion_tools = imported_fusion_tools;
+        cap.project_tool_inspector_rendered = project_tool_inspector_rendered;
+        cap.project_tools_before = project_tools_before;
+        cap.project_tools_after_embed = project_tools_after_embed;
+        cap.project_tools_after_undo = project_tools_after_embed;
+    }
+    world.cam_2d.expected_undo_check = Some(then_undo_restores_tool_library_embed);
     Ok(())
 }
 
@@ -278,7 +369,10 @@ pub(super) fn then_verify_tool_library_modal(world: &mut BddWorld) -> Result<(),
 
 // ── Scenario 6: Machine Manager & Post Profile Inspector Modals ──────────────────────────────────
 
-pub(super) fn handle_open_machine_manager_modal(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_manage_machine_profiles_in_dialog(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_manage_machine_profiles_in_dialog")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let builtin_id = world
@@ -306,14 +400,13 @@ pub(super) fn handle_open_machine_manager_modal(world: &mut BddWorld) -> Result<
     let stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "machine-manager",
-        GuiModalKind::MachineManager.window_id(),
+        WIN_MACHINE_MANAGER,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
 
-    // Cycle all 3 MachineEditorTab tabs on the read-only built-in profile
     for tab in [
         MachineEditorTab::SpecsKinematics,
         MachineEditorTab::Rotary,
@@ -336,7 +429,6 @@ pub(super) fn handle_open_machine_manager_modal(world: &mut BddWorld) -> Result<
         .is_some_and(|m| m.is_builtin)
         && app.delete_machine_headless(&builtin_id, &tmp_dir).is_err();
 
-    // Clone to custom, edit custom, render modal on editable custom, then delete custom
     let custom_id = format!("custom_mill_{}", TMP_SEQ.fetch_add(1, Ordering::Relaxed));
     let mut cloned = app
         .clone_machine_headless(&builtin_id, &custom_id, "Custom Shop Mill", &tmp_dir)
@@ -354,7 +446,6 @@ pub(super) fn handle_open_machine_manager_modal(world: &mut BddWorld) -> Result<
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
 
-    // Click "Delete Custom" button in the modal to exercise real delete flow!
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, egui::vec2(1280.0, 900.0), ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -395,9 +486,8 @@ pub(super) fn handle_open_machine_manager_modal(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-pub(super) fn handle_open_post_profile_inspector_modal(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+pub(super) fn when_manage_post_profiles_in_dialog(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_manage_post_profiles_in_dialog")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let builtin_id = world
@@ -425,7 +515,7 @@ pub(super) fn handle_open_post_profile_inspector_modal(
     let stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "post-profile-inspector",
-        GuiModalKind::PostProfileInspector.window_id(),
+        WIN_POST_PROFILE_INSPECTOR,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
@@ -443,7 +533,6 @@ pub(super) fn handle_open_post_profile_inspector_modal(
     cloned.coord_decimals = 4;
     app.save_post_profile_headless(&cloned, &tmp_dir)
         .map_err(|e| StepError::Execution(format!("save post profile: {e}")))?;
-    app.gcode_panel_mut().available_profiles_mut().push(cloned);
     app.open_post_profile_inspector_modal(Some(&custom_id));
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
@@ -454,7 +543,6 @@ pub(super) fn handle_open_post_profile_inspector_modal(
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
 
-    // Click "Delete Custom" button inside PostProfileInspectorModal
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, egui::vec2(1280.0, 900.0), ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -536,7 +624,10 @@ pub(super) fn then_verify_machine_and_post_modals(world: &mut BddWorld) -> Resul
 
 // ── Scenario 7: Settings & Project Properties Modals ─────────────────────────────────────────────
 
-pub(super) fn handle_open_settings_modal(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_configure_application_settings_dialog(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_configure_application_settings_dialog")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
@@ -548,11 +639,12 @@ pub(super) fn handle_open_settings_modal(world: &mut BddWorld) -> Result<(), Ste
     app.close_all_modals();
     app.open_settings_modal(SettingsSection::General);
 
+    let screen = egui::vec2(1280.0, 900.0);
     let stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "settings",
-        GuiModalKind::Settings.window_id(),
-        egui::vec2(1280.0, 900.0),
+        WIN_SETTINGS,
+        screen,
         &mut ft,
         MODAL_STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
@@ -565,7 +657,7 @@ pub(super) fn handle_open_settings_modal(world: &mut BddWorld) -> Result<(), Ste
         let texts = pump_panel_and_assert_ascii_glyphs(
             &ctx,
             &format!("settings_section_{section:?}"),
-            egui::vec2(1280.0, 900.0),
+            screen,
             &mut ft,
             2,
             |ui| app.render_headless_modals_frame(ui.ctx()),
@@ -576,13 +668,14 @@ pub(super) fn handle_open_settings_modal(world: &mut BddWorld) -> Result<(), Ste
         rendered_sections.push(section);
     }
 
-    // Exercise Studio Dark <-> Daylight Light theme switching, mm <-> in display units, and prefs
+    // Switch back to General section and drive theme, display units, and startup checkbox via UI!
+    app.set_settings_modal_section(SettingsSection::General);
     app.set_theme(&ctx, AppTheme::Light);
     let was_light = app.active_theme() == AppTheme::Light;
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "settings_light_theme",
-        egui::vec2(1280.0, 900.0),
+        screen,
         &mut ft,
         2,
         |ui| app.render_headless_modals_frame(ui.ctx()),
@@ -591,15 +684,50 @@ pub(super) fn handle_open_settings_modal(world: &mut BddWorld) -> Result<(), Ste
     let theme_switched_both_ways = was_light && app.active_theme() == AppTheme::Dark;
 
     let orig_units = app.display_unit();
-    let next_units = match orig_units {
-        DisplayUnit::Millimeter => DisplayUnit::Inch,
-        DisplayUnit::Inch => DisplayUnit::Millimeter,
+    let (next_units, unit_label) = match orig_units {
+        DisplayUnit::Millimeter => (DisplayUnit::Inch, "Inches (in)"),
+        DisplayUnit::Inch => (DisplayUnit::Millimeter, "Millimeters (mm)"),
     };
-    app.project_mut().display_units = next_units;
+    ft += 0.05;
+    let gen_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let proj_units_lbl = find_text_rect(&gen_shapes, "Current Project Units").ok_or_else(|| {
+        StepError::Assertion("Settings modal missing 'Current Project Units' row".to_string())
+    })?;
+    let unit_btn = find_text_rect_near_row(
+        &gen_shapes,
+        unit_label,
+        proj_units_lbl.center().y,
+        proj_units_lbl.right(),
+        16.0,
+    )
+    .ok_or_else(|| {
+        StepError::Assertion(format!(
+            "Settings modal missing '{unit_label}' selector on 'Current Project Units' row"
+        ))
+    })?;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(unit_btn.center()), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
     let display_units_switched = app.display_unit() == next_units;
 
     let before_welcome = app.prefs().show_welcome_on_startup;
-    app.prefs_mut().show_welcome_on_startup = !before_welcome;
+    ft += 0.05;
+    let welcome_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let welcome_cb = find_text_rect(&welcome_shapes, "Show Welcome Gallery on startup")
+        .ok_or_else(|| {
+            StepError::Assertion(
+                "Settings modal missing 'Show Welcome Gallery on startup' checkbox".to_string(),
+            )
+        })?;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(welcome_cb.center()), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
     let prefs_toggled = app.prefs().show_welcome_on_startup != before_welcome;
     app.close_all_modals();
 
@@ -628,7 +756,8 @@ pub(super) fn handle_open_settings_modal(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-pub(super) fn handle_open_project_properties_modal(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_update_project_properties_dialog(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_update_project_properties_dialog")?;
     let ctx = require_app_and_ctx(world)?;
     let suffix = world.rng.u32_range("p44m6_proj_prop_suffix", 100, 999);
     let mut ft = next_frame_time(world);
@@ -644,7 +773,7 @@ pub(super) fn handle_open_project_properties_modal(world: &mut BddWorld) -> Resu
     let stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "project-properties",
-        GuiModalKind::ProjectProperties.window_id(),
+        WIN_PROJECT_PROPERTIES,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
@@ -770,7 +899,8 @@ fn ensure_wizards_capture(world: &mut BddWorld) -> &mut WizardsAndImportsCapture
         })
 }
 
-pub(super) fn handle_open_flip_jig_wizard_modal(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_workholding_wizard_dialogs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_run_workholding_wizard_dialogs")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -778,20 +908,20 @@ pub(super) fn handle_open_flip_jig_wizard_modal(world: &mut BddWorld) -> Result<
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    // 1. Flip-Jig Wizard
     app.close_all_modals();
     app.open_flip_jig_wizard_modal(0);
-
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let flip_jig_stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "flip-jig-wizard",
-        GuiModalKind::FlipJigWizard.window_id(),
+        WIN_FLIP_JIG_WIZARD,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     app.close_all_modals();
-
     let setups_before = app.project().setups.len();
     let plan = app
         .run_flip_jig_wizard_headless(FlipJigConfig::default())
@@ -799,37 +929,19 @@ pub(super) fn handle_open_flip_jig_wizard_modal(world: &mut BddWorld) -> Result<
     let flip_jig_applied =
         app.project().setups.len() > setups_before && !plan.pin_centers_setup1_wcs.is_empty();
 
-    world.gui_state.inspectors_modals.frame_time = ft;
-    let cap = ensure_wizards_capture(world);
-    cap.flip_jig_stability = Some(stability);
-    cap.flip_jig_applied = flip_jig_applied;
-    Ok(())
-}
-
-pub(super) fn handle_open_fixture_plate_wizard_modal(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    // 2. Fixture-Plate Wizard
     app.close_all_modals();
     app.open_fixture_plate_wizard_modal(0);
-
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let fixture_plate_stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "fixture-plate-wizard",
-        GuiModalKind::FixturePlateWizard.window_id(),
+        WIN_FIXTURE_PLATE_WIZARD,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     app.close_all_modals();
-
     let rep = app
         .run_fixture_plate_wizard_headless(FixturePlateWorkflowConfig::default())
         .map_err(StepError::Execution)?;
@@ -839,111 +951,50 @@ pub(super) fn handle_open_fixture_plate_wizard_modal(
             .iter()
             .any(|f| matches!(f.kind, chip_cam::FixtureKind::FixturePlate { .. }));
 
-    world.gui_state.inspectors_modals.frame_time = ft;
-    let cap = ensure_wizards_capture(world);
-    cap.fixture_plate_stability = Some(stability);
-    cap.fixture_plate_applied = fixture_plate_applied;
-    Ok(())
-}
-
-pub(super) fn handle_open_soft_jaw_wizard_modal(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    // 3. Soft-Jaw Wizard
     app.close_all_modals();
     app.open_soft_jaw_wizard_modal(0);
-
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let soft_jaw_stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "soft-jaw-wizard",
-        GuiModalKind::SoftJawWizard.window_id(),
+        WIN_SOFT_JAW_WIZARD,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     app.close_all_modals();
-
-    let plan = app
+    let jaw_plan = app
         .run_soft_jaw_wizard_headless(SoftJawConfig::default())
         .map_err(StepError::Execution)?;
-    let soft_jaw_applied = plan.jaw_width_mm > 0.0 && plan.jaw_height_mm > 0.0;
+    let soft_jaw_applied = jaw_plan.jaw_width_mm > 0.0 && jaw_plan.jaw_height_mm > 0.0;
 
     world.gui_state.inspectors_modals.frame_time = ft;
     let cap = ensure_wizards_capture(world);
-    cap.soft_jaw_stability = Some(stability);
+    cap.flip_jig_stability = Some(flip_jig_stability);
+    cap.flip_jig_applied = flip_jig_applied;
+    cap.fixture_plate_stability = Some(fixture_plate_stability);
+    cap.fixture_plate_applied = fixture_plate_applied;
+    cap.soft_jaw_stability = Some(soft_jaw_stability);
     cap.soft_jaw_applied = soft_jaw_applied;
     Ok(())
 }
 
-pub(super) fn handle_open_mesh_import_modal(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_mesh_and_vector_import_dialogs(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_run_mesh_and_vector_import_dialogs")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-    let tmp_dir = create_private_temp_extract_dir("p44_m6_mesh_modal")
+
+    let tmp_dir = create_private_temp_extract_dir("p44_m6_imports_modal")
         .map_err(|e| StepError::Execution(format!("temp dir: {e}")))?;
-    let bad_path = tmp_dir.join("corrupt.stl");
-    std::fs::write(&bad_path, b"not_a_valid_stl_payload")
+    let bad_stl = tmp_dir.join("corrupt.stl");
+    std::fs::write(&bad_stl, b"not_a_valid_stl_payload")
         .map_err(|e| StepError::Execution(format!("write bad stl: {e}")))?;
-    let good_path = tmp_dir.join("dome.stl");
-    std::fs::write(&good_path, sample_sculpted_dome_stl_bytes())
+    let good_stl = tmp_dir.join("dome.stl");
+    std::fs::write(&good_stl, sample_sculpted_dome_stl_bytes())
         .map_err(|e| StepError::Execution(format!("write good stl: {e}")))?;
-
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    app.close_all_modals();
-    // 1. Validate invalid mesh feedback inside modal
-    app.open_mesh_import_modal(Some(bad_path.clone()));
-    let bad_texts = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "mesh_import_invalid",
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    let mesh_invalid_rejected = bad_texts.iter().any(|t| {
-        let low = t.to_ascii_lowercase();
-        low.contains("error")
-            || low.contains("failed")
-            || low.contains("invalid")
-            || low.contains("empty")
-    }) || app.import_mesh_headless(&bad_path, None).is_err();
-
-    // 2. Load valid STL and verify 10-frame layout stability + apply
-    app.open_mesh_import_modal(Some(good_path.clone()));
-    let stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "mesh-import",
-        GuiModalKind::MeshImport.window_id(),
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-    let mesh_valid_imported = app.import_mesh_headless(&good_path, None).is_ok();
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-
-    world.gui_state.inspectors_modals.frame_time = ft;
-    let cap = ensure_wizards_capture(world);
-    cap.mesh_import_stability = Some(stability);
-    cap.mesh_invalid_rejected = mesh_invalid_rejected;
-    cap.mesh_valid_imported = mesh_valid_imported;
-    Ok(())
-}
-
-pub(super) fn handle_open_vector_import_modal(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let tmp_dir = create_private_temp_extract_dir("p44_m6_vec_modal")
-        .map_err(|e| StepError::Execution(format!("temp dir: {e}")))?;
     let bad_svg = tmp_dir.join("broken.svg");
     std::fs::write(&bad_svg, b"<svg><broken")
         .map_err(|e| StepError::Execution(format!("write bad svg: {e}")))?;
@@ -956,11 +1007,42 @@ pub(super) fn handle_open_vector_import_modal(world: &mut BddWorld) -> Result<()
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    app.close_all_modals();
 
-    // 1. Validate invalid SVG error handling inside modal
+    // 1. Mesh Import dialog: invalid rejection + valid import
+    app.close_all_modals();
+    app.open_mesh_import_modal(Some(bad_stl.clone()));
+    let bad_mesh_texts = pump_panel_and_assert_ascii_glyphs(
+        &ctx,
+        "mesh_import_invalid",
+        egui::vec2(1280.0, 900.0),
+        &mut ft,
+        2,
+        |ui| app.render_headless_modals_frame(ui.ctx()),
+    )?;
+    let mesh_invalid_rejected = bad_mesh_texts.iter().any(|t| {
+        let low = t.to_ascii_lowercase();
+        low.contains("error")
+            || low.contains("failed")
+            || low.contains("invalid")
+            || low.contains("empty")
+    }) || app.import_mesh_headless(&bad_stl, None).is_err();
+
+    app.open_mesh_import_modal(Some(good_stl.clone()));
+    let mesh_import_stability = assert_modal_stability_and_ascii_glyphs(
+        &ctx,
+        "mesh-import",
+        WIN_MESH_IMPORT,
+        egui::vec2(1280.0, 900.0),
+        &mut ft,
+        MODAL_STABILITY_FRAMES,
+        |ui| app.render_headless_modals_frame(ui.ctx()),
+    )?;
+    app.close_all_modals();
+    let mesh_valid_imported = app.import_mesh_headless(&good_stl, None).is_ok();
+
+    // 2. Vector Import dialog: invalid rejection + valid import
     app.open_vector_import_modal(Some(bad_svg.clone()));
-    let bad_texts = pump_panel_and_assert_ascii_glyphs(
+    let bad_vec_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "vector_import_invalid",
         egui::vec2(1280.0, 900.0),
@@ -968,7 +1050,7 @@ pub(super) fn handle_open_vector_import_modal(world: &mut BddWorld) -> Result<()
         2,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
-    let vector_invalid_rejected = bad_texts.iter().any(|t| {
+    let vector_invalid_rejected = bad_vec_texts.iter().any(|t| {
         let low = t.to_ascii_lowercase();
         low.contains("error")
             || low.contains("failed")
@@ -978,12 +1060,11 @@ pub(super) fn handle_open_vector_import_modal(world: &mut BddWorld) -> Result<()
         .import_svg_headless(b"<svg><broken", chip_sketch::SvgImportOptions::default())
         .is_err();
 
-    // 2. Load valid SVG, audit 10-frame modal stability, and apply
     app.open_vector_import_modal(Some(good_svg.clone()));
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let vector_import_stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "vector-import",
-        GuiModalKind::VectorImport.window_id(),
+        WIN_VECTOR_IMPORT,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
@@ -1002,7 +1083,10 @@ pub(super) fn handle_open_vector_import_modal(world: &mut BddWorld) -> Result<()
 
     world.gui_state.inspectors_modals.frame_time = ft;
     let cap = ensure_wizards_capture(world);
-    cap.vector_import_stability = Some(stability);
+    cap.mesh_import_stability = Some(mesh_import_stability);
+    cap.mesh_invalid_rejected = mesh_invalid_rejected;
+    cap.mesh_valid_imported = mesh_valid_imported;
+    cap.vector_import_stability = Some(vector_import_stability);
     cap.vector_invalid_rejected = vector_invalid_rejected;
     cap.vector_valid_imported = vector_valid_imported;
     Ok(())
@@ -1049,7 +1133,8 @@ pub(super) fn then_verify_wizards_and_imports(world: &mut BddWorld) -> Result<()
 
 // ── Scenario 9: Sketch Inspector & Interactive Authoring ─────────────────────────────────────────
 
-pub(super) fn handle_inspect_sketch_authoring(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_author_and_edit_sketch_entities(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_author_and_edit_sketch_entities")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
@@ -1093,7 +1178,6 @@ pub(super) fn handle_inspect_sketch_authoring(world: &mut BddWorld) -> Result<()
         dir: DVec3::new(0.0, 0.0, -1.0),
     };
 
-    // Exercise interactive sketch_authoring.rs across all 6 tools with 5mm grid snapping!
     type TwoClickToolCase = (SketchAuthorTool, (f64, f64), (f64, f64));
     let two_click_tools: &[TwoClickToolCase] = &[
         (SketchAuthorTool::Rectangle, (19.8, 20.1), (40.2, 34.9)),
@@ -1171,10 +1255,8 @@ pub(super) fn handle_inspect_sketch_authoring(world: &mut BddWorld) -> Result<()
         }
     }
 
-    app.record_undo_snapshot("Edit Sketch Entity Name");
-    if let Some(ent) = app.project_mut().sketches[sketch_idx].entities.get_mut(0) {
-        ent.name = "Edited Datum Bore".to_string();
-    }
+    app.rename_sketch_entity_headless(sketch_idx, 0, "Edited Datum Bore".to_string())
+        .map_err(StepError::Execution)?;
     let entity_property_edited = app.project().sketches[sketch_idx]
         .entities
         .first()

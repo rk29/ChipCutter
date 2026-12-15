@@ -192,6 +192,16 @@ impl BddWorld {
         Ok(())
     }
 
+    /// Opens an isolated headless desktop GUI session via the active [`BddDriver`].
+    pub fn open_desktop_session(
+        &mut self,
+        theme: Option<chip_gui::theme::AppTheme>,
+    ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
+        let session = self.driver.open_desktop_session(theme)?;
+        self.driver_invoked = true;
+        Ok(session)
+    }
+
     /// Asserts the active driver is `InProcess`, returning [`StepError::UnsupportedByDriver`] otherwise.
     pub fn require_in_process_only(&mut self, action: &str) -> Result<(), StepError> {
         self.driver.require_in_process_only(action)

@@ -13,29 +13,24 @@ use crate::{
         verify_modal_stability_report,
     },
     registry::StepError,
-    steps::{
-        gui::{
-            inspectors_modals::{
-                MachinePostModalsCapture, OpSharedAdvisorCapture, Passes3dRotaryCapture,
-                Passes25dCapture, SettingsAndPropsCapture, SetupAllTabsCapture,
-                SketchAuthoringCapture, ToolLibraryModalCapture, WizardsAndImportsCapture,
-                verify_machine_post_modals_capture, verify_op_shared_advisor_capture,
-                verify_passes_3d_rotary_capture, verify_passes_25d_capture,
-                verify_settings_and_props_capture, verify_setup_all_tabs_capture,
-                verify_sketch_authoring_capture, verify_tool_library_modal_capture,
-                verify_wizards_and_imports_capture,
-            },
-            workspace_gizmos::{
-                BackplotInspectorCapture, BottomPanesCapture, PartGizmoKeepoutCapture,
-                ShortcutsPaletteCapture, ViewportOverlaysCapture, WelcomeModalCapture,
-                verify_backplot_inspector_capture, verify_bottom_panes_capture,
-                verify_part_gizmo_keepout_capture, verify_shortcuts_palette_capture,
-                verify_viewport_overlays_capture, verify_welcome_modal_capture,
-            },
+    steps::gui::{
+        inspectors_modals::{
+            MachinePostModalsCapture, OpSharedAdvisorCapture, Passes3dRotaryCapture,
+            Passes25dCapture, SettingsAndPropsCapture, SetupAllTabsCapture, SketchAuthoringCapture,
+            ToolLibraryModalCapture, WizardsAndImportsCapture, verify_machine_post_modals_capture,
+            verify_op_shared_advisor_capture, verify_passes_3d_rotary_capture,
+            verify_passes_25d_capture, verify_settings_and_props_capture,
+            verify_setup_all_tabs_capture, verify_sketch_authoring_capture,
+            verify_tool_library_modal_capture, verify_wizards_and_imports_capture,
         },
-        params::{GuiModalKind, InspectorTabKind, InspectorTargetKind, WorkspaceShortcutKind},
+        workspace_gizmos::{
+            BackplotInspectorCapture, BottomPanesCapture, PartGizmoKeepoutCapture,
+            ShortcutsPaletteCapture, ViewportOverlaysCapture, WelcomeModalCapture,
+            verify_backplot_inspector_capture, verify_bottom_panes_capture,
+            verify_part_gizmo_keepout_capture, verify_shortcuts_palette_capture,
+            verify_viewport_overlays_capture, verify_welcome_modal_capture,
+        },
     },
-    template::{StepParam, is_valid_kebab_case},
 };
 
 fn ok_stability(window_id: &str) -> ModalStabilityReport {
@@ -47,64 +42,6 @@ fn ok_stability(window_id: &str) -> ModalStabilityReport {
         max_height_drift_px: 0.0,
         exotic_glyph_violations: Vec::new(),
         rendered_texts: vec!["OK".to_string()],
-    }
-}
-
-#[test]
-fn p44_m6_step_param_enums_validate_kebab_case_and_reject_invalid_tokens() {
-    for tok in GuiModalKind::VARIANTS {
-        assert!(is_valid_kebab_case(tok), "bad GuiModalKind token: {tok}");
-        let Some(parsed) = GuiModalKind::parse(tok) else {
-            panic!("GuiModalKind variant '{tok}' must parse");
-        };
-        assert!(!parsed.window_id().is_empty());
-    }
-    for tok in InspectorTabKind::VARIANTS {
-        assert!(
-            is_valid_kebab_case(tok),
-            "bad InspectorTabKind token: {tok}"
-        );
-        assert!(InspectorTabKind::parse(tok).is_some());
-    }
-    for tok in InspectorTargetKind::VARIANTS {
-        assert!(
-            is_valid_kebab_case(tok),
-            "bad InspectorTargetKind token: {tok}"
-        );
-        assert!(InspectorTargetKind::parse(tok).is_some());
-    }
-    for tok in WorkspaceShortcutKind::VARIANTS {
-        assert!(
-            is_valid_kebab_case(tok),
-            "bad WorkspaceShortcutKind token: {tok}"
-        );
-        assert!(WorkspaceShortcutKind::parse(tok).is_some());
-    }
-
-    for bad in [
-        "",
-        "ToolLibrary",
-        "tool_library",
-        "settings-modal",
-        "passes_25d",
-        "unknown-tab",
-        "unknown-target",
-        "unknown-shortcut",
-        "escape_cascade",
-    ] {
-        assert!(GuiModalKind::parse(bad).is_none(), "should reject {bad}");
-        assert!(
-            InspectorTabKind::parse(bad).is_none(),
-            "should reject {bad}"
-        );
-        assert!(
-            InspectorTargetKind::parse(bad).is_none(),
-            "should reject {bad}"
-        );
-        assert!(
-            WorkspaceShortcutKind::parse(bad).is_none(),
-            "should reject {bad}"
-        );
     }
 }
 

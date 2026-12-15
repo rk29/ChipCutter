@@ -476,6 +476,43 @@ pub fn find_text_rect_containing(
     shapes.iter().find_map(|cs| visit(&cs.shape, needle))
 }
 
+/// Finds the visual bounding rect of the first drawn text shape equal to `needle` located to the
+/// right of `min_x` and within `max_dy` vertical pixels of `row_y`.
+#[must_use]
+pub fn find_text_rect_near_row(
+    shapes: &[egui::epaint::ClippedShape],
+    needle: &str,
+    row_y: f32,
+    min_x: f32,
+    max_dy: f32,
+) -> Option<Rect> {
+    fn visit(
+        shape: &egui::Shape,
+        needle: &str,
+        row_y: f32,
+        min_x: f32,
+        max_dy: f32,
+    ) -> Option<Rect> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == needle => {
+                let r = t.visual_bounding_rect();
+                if r.left() >= min_x && (r.center().y - row_y).abs() <= max_dy {
+                    Some(r)
+                } else {
+                    None
+                }
+            }
+            egui::Shape::Vec(v) => v
+                .iter()
+                .find_map(|s| visit(s, needle, row_y, min_x, max_dy)),
+            _ => None,
+        }
+    }
+    shapes
+        .iter()
+        .find_map(|cs| visit(&cs.shape, needle, row_y, min_x, max_dy))
+}
+
 /// Clusters compact trailing icon/checkbox widgets on the row centered at `row_y` strictly to the
 /// right of `min_x`, sorted left-to-right.
 #[must_use]

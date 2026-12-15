@@ -22,10 +22,7 @@ use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
 use egui::{Pos2, Rect};
 
 use crate::{
-    builders::gui_harness::{
-        click_primary, find_text_rect_containing, new_headless_app, new_headless_app_with_theme,
-        pump_ui_frame,
-    },
+    builders::gui_harness::{click_primary, find_text_rect_containing, pump_ui_frame},
     registry::{StepError, StepRegistry},
     steps::params::GalleryFilterAction,
     world::BddWorld,
@@ -171,7 +168,7 @@ fn given_open_desktop_workspace(world: &mut BddWorld) -> Result<(), StepError> {
     } else {
         AppTheme::Dark
     };
-    let (ctx, app) = new_headless_app_with_theme(theme);
+    let (ctx, app) = world.open_desktop_session(Some(theme))?;
     if app.is_mcp_server_running()
         || app.status_bar_snapshot().mcp_state != StatusBarMcpPillState::Off
     {
@@ -253,13 +250,9 @@ fn when_open_project_or_sample_with_model_stock_and_fixtures(
             .temp_guards
             .push(TempExtractGuard::new(tmp_dir));
 
-        let (writer_ctx, mut writer_app) = new_headless_app();
-        writer_app
-            .load_catalog_sample_headless(&writer_ctx, sample_id)
-            .map_err(StepError::Execution)?;
-        writer_app
-            .save_project_headless(&proj_path)
-            .map_err(|e| StepError::Execution(format!("save sample project file: {e}")))?;
+        world
+            .driver
+            .export_catalog_sample_project_file(sample_id, &proj_path)?;
 
         let app = world.gui_state.app.as_mut().ok_or_else(|| {
             StepError::Execution("missing open desktop workspace app".to_string())
@@ -568,22 +561,9 @@ fn then_local_automation_server_starts_and_stops_cleanly(
     Ok(())
 }
 
-fn then_bottom_status_bar_maintains_stable_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = world
-        .gui_state
-        .app_ctx
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
-    let app =
-        world.gui_state.app.as_mut().ok_or_else(|| {
-            StepError::Execution("missing open desktop workspace app".to_string())
-        })?;
-
-    // Also exercise dirty/unsaved project state on the status bar to confirm height stability.
-    app.record_project_rename_edit("Rename Project", "Status Bar Stability Job".to_string());
-    let _ = step_status_bar_frame(&ctx, app, &mut world.gui_state.workspace_polish, Vec::new());
-
-    let heights = &world.gui_state.workspace_polish.status_bar_heights;
+/// Pure Rule 4 verifier proving bottom status bar height stays within `<= 1.0 px` drift across
+/// recorded frames (strictly read-only, zero project mutations).
+pub fn verify_status_bar_stable_height(heights: &[f32]) -> Result<(), StepError> {
     if heights.len() < 3 {
         return Err(StepError::Assertion(format!(
             "expected >= 3 rendered status bar frames, got {}",
@@ -591,12 +571,17 @@ fn then_bottom_status_bar_maintains_stable_height(world: &mut BddWorld) -> Resul
         )));
     }
     let base = heights[1];
-    if (base - STATUS_BAR_HEIGHT).abs() > 2.0 {
+    if !base.is_finite() || (base - STATUS_BAR_HEIGHT).abs() > 2.0 {
         return Err(StepError::Assertion(format!(
             "bottom status bar baseline height {base:.2} px diverged from expected {STATUS_BAR_HEIGHT:.2} px"
         )));
     }
     for (idx, &h) in heights.iter().enumerate().skip(1) {
+        if !h.is_finite() {
+            return Err(StepError::Assertion(format!(
+                "bottom status bar height non-finite on frame {idx}: {h}"
+            )));
+        }
         let dh = (h - base).abs();
         if dh > 1.0 {
             return Err(StepError::Assertion(format!(
@@ -605,6 +590,10 @@ fn then_bottom_status_bar_maintains_stable_height(world: &mut BddWorld) -> Resul
         }
     }
     Ok(())
+}
+
+fn then_bottom_status_bar_maintains_stable_height(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_status_bar_stable_height(&world.gui_state.workspace_polish.status_bar_heights)
 }
 
 fn then_local_automation_server_remains_stopped(world: &mut BddWorld) -> Result<(), StepError> {

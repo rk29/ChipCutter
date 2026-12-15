@@ -15,7 +15,7 @@ use chip_project::{
 
 use super::state::{MissingModelCapture, SessionGuardCapture, ViewportMeasureCapture};
 use crate::{
-    builders::gui_harness::{key_press, new_headless_app, pump_ui_frame},
+    builders::gui_harness::{key_press, pump_ui_frame},
     registry::{StepError, StepRegistry},
     steps::cad::build_parametric_plate_step,
     world::BddWorld,
@@ -118,7 +118,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
 fn given_open_clean_project_in_app(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("given_open_clean_project_in_app")?;
     let suffix = world.rng.u32_range("session_guard_suffix", 100, 999);
-    let (ctx, app) = new_headless_app();
+    let (ctx, app) = world.open_desktop_session(None)?;
     let clean_initially_dirty = app.has_unsaved_changes();
     let clean_initially_intercept = app.should_prompt_on_close();
     world.gui_state.app_ctx = Some(ctx);
@@ -373,7 +373,7 @@ fn given_saved_project_with_missing_step(world: &mut BddWorld) -> Result<(), Ste
     proj.save_to_path(&toml_path)
         .map_err(|e| StepError::Execution(format!("save project failed: {e}")))?;
 
-    let (ctx, app) = new_headless_app();
+    let (ctx, app) = world.open_desktop_session(None)?;
     world.gui_state.app_ctx = Some(ctx);
     world.gui_state.app = Some(app);
     world.gui_state.missing_model = Some(MissingModelCapture {
@@ -510,7 +510,7 @@ fn given_open_project_with_focused_op_in_app(world: &mut BddWorld) -> Result<(),
     let depth_mm = world.rng.f64_step("measure_depth_mm", 4.0, 24.0, 0.5);
     let floor_z_mm = top_z_mm - depth_mm;
 
-    let (ctx, mut app) = new_headless_app();
+    let (ctx, mut app) = world.open_desktop_session(None)?;
     app.add_operation(OperationKind::Pocket2D);
     let initial_focus_matches_op = app.inspector_focus()
         == InspectorFocus::Operation {

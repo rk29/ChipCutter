@@ -46,7 +46,7 @@ use chip_sketch::{DxfImportReport, SketchTextSpec, SvgImportReport, VectorImport
 use chip_tools::{FusionImportError, FusionImportReport, Tool};
 
 use crate::{
-    builders::gui_harness::new_headless_app,
+    builders::gui_harness::{new_headless_app, new_headless_app_with_theme},
     driver::{
         BddDriver, DriverAdvisorFixOutcome, DriverBundleRoundtripOutcome, DriverFeedsCalcRequest,
         DriverFeedsCalcResult, DriverFixturePlateRequest, DriverFixturePlateSummary,
@@ -228,6 +228,30 @@ impl BddDriver for GuiDriver {
 
     fn require_gui(&mut self, _action: &str) -> Result<(), StepError> {
         Ok(())
+    }
+
+    fn open_desktop_session(
+        &mut self,
+        theme: Option<chip_gui::theme::AppTheme>,
+    ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
+        let (ctx, mut app) = match theme {
+            Some(t) => new_headless_app_with_theme(t),
+            None => new_headless_app(),
+        };
+        app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
+        Ok((ctx, app))
+    }
+
+    fn export_catalog_sample_project_file(
+        &mut self,
+        sample_id: chip_demos::SampleId,
+        dest: &Path,
+    ) -> Result<(), StepError> {
+        let (ctx, mut app) = new_headless_app();
+        app.load_catalog_sample_headless(&ctx, sample_id)
+            .map_err(StepError::Execution)?;
+        app.save_project_headless(dest)
+            .map_err(|e| StepError::Execution(format!("save sample project file: {e}")))
     }
 
     fn require_in_process_only(&mut self, action: &str) -> Result<(), StepError> {

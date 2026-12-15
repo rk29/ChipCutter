@@ -1,11 +1,10 @@
 //! Headless setup, operation, undo, and 2D sketch hooks on [`ChipCutterApp`].
 
 use chip_cam::{
-    CamError, GeometrySelectionItem, OperationStatus, ResolvedSetup,
-    extract_selection_features_with_sketches,
+    CamError, FixtureBody, GeometrySelectionItem, HeightReference, Operation, OperationStatus,
+    ResolvedSetup, RotaryConfig, Setup, SetupPartPlacement, SharedAvoidRegion, StockConfig,
+    StrategyParams, WcsConfig, extract_selection_features_with_sketches,
 };
-#[cfg(test)]
-use chip_cam::{RotaryConfig, StockConfig, WcsConfig};
 use chip_math::{ArcPolyline2D, ParamLength};
 use chip_project::{mark_ops_dirty_with_rest, mark_sketch_dependent_ops_dirty};
 use chip_sketch::{
@@ -40,7 +39,6 @@ impl ChipCutterApp {
 
     /// Updates `stock` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
     /// dependent operation/preview caches.
-    #[cfg(test)]
     pub fn set_setup_stock_headless(
         &mut self,
         setup_idx: usize,
@@ -73,7 +71,6 @@ impl ChipCutterApp {
 
     /// Updates `wcs` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
     /// dependent operation/preview caches.
-    #[cfg(test)]
     pub fn set_setup_wcs_headless(
         &mut self,
         setup_idx: usize,
@@ -86,7 +83,6 @@ impl ChipCutterApp {
 
     /// Updates `rotary` configuration on `self.project.setups[setup_idx]` with atomic Undo and
     /// invalidates dependent operation/preview caches.
-    #[cfg(test)]
     pub fn set_setup_rotary_headless(
         &mut self,
         setup_idx: usize,
@@ -95,6 +91,145 @@ impl ChipCutterApp {
         self.mutate_setup_with_undo(setup_idx, "Set Setup Rotary Config", |setup| {
             setup.rotary = rotary;
         })
+    }
+
+    /// Appends a configured [`Setup`] to the project, returning its index.
+    pub fn push_setup_headless(&mut self, setup: Setup) -> usize {
+        self.project.setups.push(setup);
+        self.invalidate_headless_preview_caches();
+        self.project.setups.len().saturating_sub(1)
+    }
+
+    /// Updates the clearance height plane on `self.project.setups[setup_idx]` with atomic Undo.
+    pub fn set_setup_clearance_height_headless(
+        &mut self,
+        setup_idx: usize,
+        reference: HeightReference,
+        offset_mm: f64,
+    ) -> Result<(), String> {
+        self.mutate_setup_with_undo(setup_idx, "Edit Setup Clearance Height", |setup| {
+            setup.heights.clearance.reference = reference;
+            setup.heights.clearance.offset = ParamLength::from_mm(offset_mm);
+        })
+    }
+
+    /// Replaces `fixtures` on `self.project.setups[setup_idx]` with atomic Undo.
+    pub fn set_setup_fixtures_headless(
+        &mut self,
+        setup_idx: usize,
+        fixtures: Vec<FixtureBody>,
+    ) -> Result<(), String> {
+        self.mutate_setup_with_undo(setup_idx, "Set Setup Fixtures", |setup| {
+            setup.fixtures = fixtures;
+        })
+    }
+
+    /// Replaces `part_placements` on `self.project.setups[setup_idx]` with atomic Undo.
+    pub fn set_setup_part_placements_headless(
+        &mut self,
+        setup_idx: usize,
+        placements: Vec<SetupPartPlacement>,
+    ) -> Result<(), String> {
+        self.mutate_setup_with_undo(setup_idx, "Set Setup Part Placements", |setup| {
+            setup.part_placements = placements;
+        })
+    }
+
+    /// Appends a [`SharedAvoidRegion`] to the project with atomic Undo, returning its index.
+    pub fn add_shared_avoid_region_headless(&mut self, region: SharedAvoidRegion) -> usize {
+        self.history
+            .record_before_edit("Add Shared Keep-Out", None, &self.project);
+        self.project.avoid_regions.push(region);
+        self.invalidate_headless_scene_caches();
+        self.project.avoid_regions.len().saturating_sub(1)
+    }
+
+    /// Updates radial and axial clearances on `self.project.avoid_regions[region_idx]` with atomic
+    /// Undo.
+    pub fn set_shared_avoid_clearances_headless(
+        &mut self,
+        region_idx: usize,
+        radial_mm: Option<f64>,
+        axial_mm: Option<f64>,
+    ) -> Result<(), String> {
+        if region_idx >= self.project.avoid_regions.len() {
+            return Err(format!("invalid shared keep-out region index {region_idx}"));
+        }
+        self.history
+            .record_before_edit("Edit Keep-Out Clearances", None, &self.project);
+        if let Some(reg) = self.project.avoid_regions.get_mut(region_idx) {
+            reg.radial_clearance = radial_mm.map(ParamLength::from_mm);
+            reg.axial_clearance = axial_mm.map(ParamLength::from_mm);
+        }
+        self.invalidate_headless_preview_caches();
+        Ok(())
+    }
+
+    /// Appends a configured [`Operation`] to `self.project.setups[setup_idx]` with atomic Undo,
+    /// returning its index.
+    pub fn add_operation_with_config_headless(
+        &mut self,
+        setup_idx: usize,
+        op: Operation,
+    ) -> Result<usize, String> {
+        self.validate_setup_idx(setup_idx)?;
+        self.history
+            .record_before_edit("Add Operation", None, &self.project);
+        let setup = self.setup_mut_checked(setup_idx)?;
+        setup.operations.push(op);
+        let idx = setup.operations.len().saturating_sub(1);
+        self.invalidate_headless_preview_caches();
+        Ok(idx)
+    }
+
+    /// Updates `Parallel3D` stepover on `self.project.setups[setup_idx].operations[op_idx]` with
+    /// atomic Undo and marks dependent operations dirty.
+    pub fn edit_operation_parallel3d_stepover_headless(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        stepover_mm: f64,
+    ) -> Result<(), String> {
+        let _ = self.setup_op_checked(setup_idx, op_idx)?;
+        self.history
+            .record_before_edit("Edit 3D Stepover", None, &self.project);
+        let setup = self.setup_mut_checked(setup_idx)?;
+        let op = &mut setup.operations[op_idx];
+        match op.strategy_mut() {
+            StrategyParams::Parallel3D(p) => {
+                p.use_cusp_height = false;
+                p.stepover = ParamLength::from_mm(stepover_mm);
+            }
+            other => {
+                return Err(format!(
+                    "operation {op_idx} is not Parallel3D (got {other:?})"
+                ));
+            }
+        }
+        mark_ops_dirty_with_rest(setup, &[op_idx]);
+        self.invalidate_headless_preview_caches();
+        Ok(())
+    }
+
+    /// Renames `self.project.sketches[sketch_idx].entities[entity_idx]` with atomic Undo.
+    pub fn rename_sketch_entity_headless(
+        &mut self,
+        sketch_idx: usize,
+        entity_idx: usize,
+        new_name: String,
+    ) -> Result<(), String> {
+        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+            return Err(format!("invalid sketch index {sketch_idx}"));
+        };
+        if entity_idx >= sk.entities.len() {
+            return Err(format!(
+                "invalid sketch entity index {entity_idx} for sketch {sketch_idx}"
+            ));
+        }
+        self.history
+            .record_before_edit("Edit Sketch Entity Name", None, &self.project);
+        self.project.sketches[sketch_idx].entities[entity_idx].name = new_name;
+        Ok(())
     }
 
     /// Suppresses operation `op_id` in `self.project.setups[setup_idx]` with atomic Undo and

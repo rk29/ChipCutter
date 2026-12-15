@@ -287,4 +287,5 @@ pub struct GuiState {
     pub formula_p45: super::formula_functions_p45::FormulaFunctionsP45State,
     pub mcp_bridge_p45: super::mcp_bridge_p45::McpBridgeWorkflowCapture,
     pub viewport_capture_p45: super::viewport_capture_p45::ViewportCaptureStateP45,
+    pub desktop_ux_p45: super::desktop_ux_p45::DesktopUxP45State,
 }

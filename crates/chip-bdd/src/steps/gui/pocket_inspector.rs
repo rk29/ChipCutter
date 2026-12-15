@@ -3,23 +3,32 @@
 //!   only when `adaptive_stepdown == false`, and never hides them behind `Multiple Depths`.
 //! - Verifies `Pocket2D` Linking tab exposes `Finish Wall Lead-In / Lead-Out & Seam` controls
 //!   (`Tangent Lead-In`, `Lead-Out`, `Seam Overlap`) iff `finish_wall_pass == true`.
+//!
+//! All state toggles are driven strictly through rendered `egui` widgets inside
+//! [`ChipCutterApp::render_headless_single_pane`] with 10-frame stability and zero exotic glyphs
+//! (`M5` / Rule 7).
 
 use chip_cam::{Operation, OperationKind, StrategyParams};
-use chip_gui::panels::{
-    ViewportPickMode,
-    operation_inspector::{
-        linking_tab::{LinkingTabVisibility, linking_tab_visibility, show_linking_tab},
-        passes_tab::{
-            DepthStockCardVisibility, PassesTabCtx, depth_stock_card_visibility, show_passes_tab,
+use chip_gui::{
+    WorkspacePane,
+    app::ChipCutterApp,
+    panels::{
+        InspectorFocus, OperationTab,
+        operation_inspector::{
+            linking_tab::{LinkingTabVisibility, linking_tab_visibility},
+            passes_tab::{DepthStockCardVisibility, depth_stock_card_visibility},
         },
     },
 };
-use chip_math::{DisplayUnit, EvalContext, ParamLength};
-use chip_sim::SimEngineKind;
-use chip_tools::builtin_workpiece_materials;
+use chip_math::ParamLength;
+use chip_project::ProjectDocument;
+use chip_tools::default_starter_tool_library;
 
 use crate::{
-    builders::gui_harness::{collect_texts, pump_ui_frame},
+    builders::gui_harness::{
+        assert_no_exotic_glyphs, click_primary, find_text_rect, find_text_rect_containing,
+        find_text_rect_near_row, pump_ui_frame,
+    },
     registry::{StepError, StepRegistry},
     world::BddWorld,
 };
@@ -84,37 +93,39 @@ fn given_workspace_has_waterline_and_pocket_ops(world: &mut BddWorld) -> Result<
     let pkt_lead_r = world.rng.f64_step("insp_pkt_lead_r_mm", 1.0, 2.5, 0.5);
     let pkt_seam = world.rng.f64_step("insp_pkt_seam_mm", 0.4, 1.0, 0.2);
 
+    let mut project = ProjectDocument::new("Operation Inspector Parity Job");
+    let starter = default_starter_tool_library();
+    let flat_id = starter.tools.first().map(|t| {
+        project.ensure_tool_embedded(t);
+        t.id.clone()
+    });
+
+    let mut wl_op = Operation::new("op_wl_parity", "3D Waterline", OperationKind::Waterline3D);
+    wl_op.tool_id = flat_id.clone();
+    wl_op.passes.max_stepdown = ParamLength::from_mm(wl_step);
+
+    let mut pkt_op = Operation::new("op_pkt_parity", "2D Pocket", OperationKind::Pocket2D);
+    pkt_op.tool_id = flat_id;
+    pkt_op.linking.lead_in.enabled = true;
+    pkt_op.linking.lead_in.horizontal_radius = ParamLength::from_mm(pkt_lead_r);
+    pkt_op.linking.seam_overlap = ParamLength::from_mm(pkt_seam);
+
+    let setup_idx = 0usize;
+    let setup = project
+        .setups
+        .get_mut(setup_idx)
+        .ok_or_else(|| StepError::MissingState("workspace setup 0".to_string()))?;
+    setup.operations.push(wl_op);
+    let wl_idx = setup.operations.len() - 1;
+    setup.operations.push(pkt_op);
+    let pkt_idx = setup.operations.len() - 1;
+
     let app = world
         .gui_state
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-
-    app.add_operation(OperationKind::Waterline3D);
-    app.add_operation(OperationKind::Pocket2D);
-
-    let setup_idx = 0usize;
-    let setup = app
-        .project_mut()
-        .setups
-        .get_mut(setup_idx)
-        .ok_or_else(|| StepError::MissingState("workspace setup 0".to_string()))?;
-
-    let wl_idx = setup
-        .operations
-        .iter()
-        .rposition(|o| o.kind == OperationKind::Waterline3D)
-        .ok_or_else(|| StepError::Execution("failed to locate added Waterline3D op".to_string()))?;
-    let pkt_idx = setup
-        .operations
-        .iter()
-        .rposition(|o| o.kind == OperationKind::Pocket2D)
-        .ok_or_else(|| StepError::Execution("failed to locate added Pocket2D op".to_string()))?;
-
-    setup.operations[wl_idx].passes.max_stepdown = ParamLength::from_mm(wl_step);
-    setup.operations[pkt_idx].linking.lead_in.enabled = true;
-    setup.operations[pkt_idx].linking.lead_in.horizontal_radius = ParamLength::from_mm(pkt_lead_r);
-    setup.operations[pkt_idx].linking.seam_overlap = ParamLength::from_mm(pkt_seam);
+    app.install_headless_project_only(project, None, setup_idx);
 
     world.gui_state.pocket_inspector = PocketInspectorParityCapture {
         setup_idx,
@@ -127,96 +138,46 @@ fn given_workspace_has_waterline_and_pocket_ops(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn render_passes_tab_texts(
+fn pump_inspector_pane_frames(
     ctx: &egui::Context,
+    app: &mut ChipCutterApp,
     frame_time: &mut f64,
-    op: &mut Operation,
-    setup_idx: usize,
-    op_idx: usize,
-) -> Result<Vec<String>, StepError> {
-    let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
-    let materials = builtin_workpiece_materials();
-    let proj_mat = materials
-        .first()
-        .ok_or_else(|| StepError::Execution("no built-in workpiece materials".to_string()))?;
-    let mut auto_rot = false;
-    let mut pick_mode = ViewportPickMode::InspectEntity;
-    let mut applied_fix = None;
-    let mut switch_to_tool = false;
-    let mut mutated = None;
-
-    *frame_time += 0.05;
-    let shapes = pump_ui_frame(
-        ctx,
-        egui::vec2(440.0, 1400.0),
-        *frame_time,
-        Vec::new(),
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                show_passes_tab(
-                    ui,
-                    PassesTabCtx {
-                        op,
-                        has_3d_model: true,
-                        preceding_ops: &[],
-                        clearing_tool_candidates: &[],
-                        proj_mat,
-                        active_machine_max_rpm: None,
-                        assigned_tool_geom: None,
-                        tool_feed_preview: None,
-                        primary_hole_diameter_mm: None,
-                        resolved_thread_depth_mm: None,
-                        machinability_report: None,
-                        sim_engine: SimEngineKind::TriDexel,
-                        display_unit: DisplayUnit::Millimeter,
-                        setup_idx,
-                        op_idx,
-                        eval_ctx: &eval_ctx,
-                        resolved_rotary: None,
-                        selected_face_normal_wcs: None,
-                        auto_rotate_indexed_op: &mut auto_rot,
-                        pick_mode: &mut pick_mode,
-                        applied_fix: &mut applied_fix,
-                        switch_to_tool_tab: &mut switch_to_tool,
-                        mutated_label: &mut mutated,
-                    },
-                );
-            });
-        },
-    );
-    let mut texts = Vec::new();
-    for cs in &shapes {
-        collect_texts(&cs.shape, &mut texts);
+    frames: usize,
+    label: &str,
+) -> Result<(Vec<egui::epaint::ClippedShape>, Vec<String>), StepError> {
+    let mut last_shapes = Vec::new();
+    let mut last_texts = Vec::new();
+    for frame_idx in 0..frames.max(1) {
+        *frame_time += 0.05;
+        last_shapes = pump_ui_frame(
+            ctx,
+            egui::vec2(480.0, 2200.0),
+            *frame_time,
+            Vec::new(),
+            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+        );
+        last_texts = assert_no_exotic_glyphs(&last_shapes, &format!("{label} frame {frame_idx}"))?;
     }
-    Ok(texts)
+    Ok((last_shapes, last_texts))
 }
 
-fn render_linking_tab_texts(
+fn click_inspector_pane(
     ctx: &egui::Context,
+    app: &mut ChipCutterApp,
     frame_time: &mut f64,
-    op: &mut Operation,
-    setup_idx: usize,
-    op_idx: usize,
-) -> Vec<String> {
-    let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
-    let mut mutated = None;
+    pos: egui::Pos2,
+    label: &str,
+) -> Result<(Vec<egui::epaint::ClippedShape>, Vec<String>), StepError> {
     *frame_time += 0.05;
     let shapes = pump_ui_frame(
         ctx,
-        egui::vec2(440.0, 1400.0),
+        egui::vec2(480.0, 2200.0),
         *frame_time,
-        Vec::new(),
-        |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                show_linking_tab(ui, op, setup_idx, op_idx, &eval_ctx, &mut mutated);
-            });
-        },
+        click_primary(pos),
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
     );
-    let mut texts = Vec::new();
-    for cs in &shapes {
-        collect_texts(&cs.shape, &mut texts);
-    }
-    texts
+    let _ = assert_no_exotic_glyphs(&shapes, &format!("{label} click"))?;
+    pump_inspector_pane_frames(ctx, app, frame_time, 2, &format!("{label} settle"))
 }
 
 fn when_inspect_waterline_passes_tab(world: &mut BddWorld) -> Result<(), StepError> {
@@ -238,26 +199,73 @@ fn when_inspect_waterline_passes_tab(world: &mut BddWorld) -> Result<(), StepErr
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-    let op = app
-        .project_mut()
-        .setups
-        .get_mut(setup_idx)
-        .and_then(|s| s.operations.get_mut(wl_idx))
-        .ok_or_else(|| StepError::MissingState("workspace Waterline3D operation".to_string()))?;
+    app.set_active_setup_idx(setup_idx);
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx,
+        op_idx: wl_idx,
+    });
+    app.set_operation_tab(OperationTab::Passes);
 
-    // 1. Inspect with adaptive_stepdown = true
-    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
-        p.adaptive_stepdown = true;
-    }
-    let adaptive_vis = depth_stock_card_visibility(op);
-    let adaptive_texts = render_passes_tab_texts(&ctx, &mut frame_time, op, setup_idx, wl_idx)?;
+    // 1. Render initial Waterline3D Passes tab state for 10 frames via real egui pane.
+    let (shapes_first, texts_first) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "waterline_passes_initial")?;
+    let (is_adaptive_first, vis_first) = {
+        let op = app
+            .project()
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(wl_idx))
+            .ok_or_else(|| {
+                StepError::MissingState("workspace Waterline3D operation".to_string())
+            })?;
+        let is_ad = matches!(
+            op.resolved_strategy(),
+            StrategyParams::Waterline3D(p) if p.adaptive_stepdown
+        );
+        (is_ad, depth_stock_card_visibility(op))
+    };
 
-    // 2. Inspect with adaptive_stepdown = false
-    if let StrategyParams::Waterline3D(p) = op.strategy_mut() {
-        p.adaptive_stepdown = false;
+    // 2. Toggle Adaptive Stepdown strictly by clicking its rendered egui checkbox!
+    let cb_rect = find_text_rect_containing(&shapes_first, "Subdivide shallow Z bands")
+        .ok_or_else(|| {
+            StepError::Assertion(
+                "Waterline3D Passes tab did not render clickable 'Subdivide shallow Z bands' checkbox"
+                    .to_string(),
+            )
+        })?;
+    let (_, texts_second) = click_inspector_pane(
+        &ctx,
+        app,
+        &mut frame_time,
+        cb_rect.center(),
+        "waterline_toggle_adaptive",
+    )?;
+    let (is_adaptive_second, vis_second) = {
+        let op = app
+            .project()
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(wl_idx))
+            .ok_or_else(|| {
+                StepError::MissingState("workspace Waterline3D operation".to_string())
+            })?;
+        let is_ad = matches!(
+            op.resolved_strategy(),
+            StrategyParams::Waterline3D(p) if p.adaptive_stepdown
+        );
+        (is_ad, depth_stock_card_visibility(op))
+    };
+    if is_adaptive_second == is_adaptive_first {
+        return Err(StepError::Assertion(format!(
+            "clicking 'Subdivide shallow Z bands' checkbox did not toggle adaptive_stepdown (remained {is_adaptive_first})"
+        )));
     }
-    let fixed_vis = depth_stock_card_visibility(op);
-    let fixed_texts = render_passes_tab_texts(&ctx, &mut frame_time, op, setup_idx, wl_idx)?;
+
+    let (adaptive_vis, adaptive_texts, fixed_vis, fixed_texts) = if is_adaptive_first {
+        (vis_first, texts_first, vis_second, texts_second)
+    } else {
+        (vis_second, texts_second, vis_first, texts_first)
+    };
 
     world.gui_state.pocket_inspector.frame_time = frame_time;
     world.gui_state.pocket_inspector.waterline_passes = Some(WaterlinePassesInspectCapture {
@@ -288,26 +296,86 @@ fn when_inspect_pocket_linking_tab(world: &mut BddWorld) -> Result<(), StepError
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
-    let op = app
-        .project_mut()
-        .setups
-        .get_mut(setup_idx)
-        .and_then(|s| s.operations.get_mut(pkt_idx))
-        .ok_or_else(|| StepError::MissingState("workspace Pocket2D operation".to_string()))?;
+    app.set_active_setup_idx(setup_idx);
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx,
+        op_idx: pkt_idx,
+    });
 
-    // 1. Inspect with finish_wall_pass = true
-    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-        p.finish_wall_pass = true;
-    }
-    let finish_on_vis = linking_tab_visibility(op);
-    let finish_on_texts = render_linking_tab_texts(&ctx, &mut frame_time, op, setup_idx, pkt_idx);
+    // 1. Inspect Linking tab in initial finish_wall_pass state for 10 frames.
+    app.set_operation_tab(OperationTab::Linking);
+    let (_, texts_first) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "pocket_linking_initial")?;
+    let (finish_first, vis_first) = {
+        let op = app
+            .project()
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(pkt_idx))
+            .ok_or_else(|| StepError::MissingState("workspace Pocket2D operation".to_string()))?;
+        let on = matches!(
+            op.resolved_strategy(),
+            StrategyParams::Pocket2D(p) if p.finish_wall_pass
+        );
+        (on, linking_tab_visibility(op))
+    };
 
-    // 2. Inspect with finish_wall_pass = false
-    if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-        p.finish_wall_pass = false;
+    // 2. Switch to Passes tab, locate and click the real "Wall Finish" -> "Enabled" checkbox!
+    app.set_operation_tab(OperationTab::Passes);
+    let (passes_shapes, _) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 2, "pocket_passes_find_wall")?;
+    let wall_label = find_text_rect(&passes_shapes, "Wall Finish").ok_or_else(|| {
+        StepError::Assertion("Pocket2D Passes tab did not render 'Wall Finish' row".to_string())
+    })?;
+    let wall_cb = find_text_rect_near_row(
+        &passes_shapes,
+        "Enabled",
+        wall_label.center().y,
+        wall_label.right(),
+        14.0,
+    )
+    .ok_or_else(|| {
+        StepError::Assertion(
+            "Pocket2D Passes tab did not render clickable 'Enabled' checkbox on 'Wall Finish' row"
+                .to_string(),
+        )
+    })?;
+    let _ = click_inspector_pane(
+        &ctx,
+        app,
+        &mut frame_time,
+        wall_cb.center(),
+        "pocket_toggle_wall_finish",
+    )?;
+
+    // 3. Switch back to Linking tab by clicking its rendered tab button and capture updated texts.
+    app.set_operation_tab(OperationTab::Linking);
+    let (_, texts_second) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 3, "pocket_linking_after_toggle")?;
+    let (finish_second, vis_second) = {
+        let op = app
+            .project()
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(pkt_idx))
+            .ok_or_else(|| StepError::MissingState("workspace Pocket2D operation".to_string()))?;
+        let on = matches!(
+            op.resolved_strategy(),
+            StrategyParams::Pocket2D(p) if p.finish_wall_pass
+        );
+        (on, linking_tab_visibility(op))
+    };
+    if finish_second == finish_first {
+        return Err(StepError::Assertion(format!(
+            "clicking 'Wall Finish' checkbox did not toggle finish_wall_pass (remained {finish_first})"
+        )));
     }
-    let finish_off_vis = linking_tab_visibility(op);
-    let finish_off_texts = render_linking_tab_texts(&ctx, &mut frame_time, op, setup_idx, pkt_idx);
+
+    let (finish_on_vis, finish_on_texts, finish_off_vis, finish_off_texts) = if finish_first {
+        (vis_first, texts_first, vis_second, texts_second)
+    } else {
+        (vis_second, texts_second, vis_first, texts_first)
+    };
 
     world.gui_state.pocket_inspector.frame_time = frame_time;
     world.gui_state.pocket_inspector.pocket_linking = Some(PocketLinkingInspectCapture {

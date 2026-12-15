@@ -4,6 +4,7 @@
 
 mod browser_and_undo;
 mod browser_controls;
+pub mod desktop_ux_p45;
 pub mod formula_functions_p45;
 pub mod inspectors_modals;
 mod mcp_agent_status;
@@ -49,6 +50,8 @@ pub use viewport_and_hover::{
 };
 pub use workspace_gizmos::GuiWorkspaceGizmosCapture;
 pub use workspace_polish::WorkspacePolishCapture;
+#[cfg(test)]
+pub use workspace_polish::verify_status_bar_stable_height;
 
 /// Registers all GUI interaction, Project Browser, session, and viewport BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {
@@ -65,4 +68,5 @@ pub fn register(reg: &mut StepRegistry) {
     pocket_inspector::register(reg);
     inspectors_modals::register(reg);
     workspace_gizmos::register(reg);
+    desktop_ux_p45::register(reg);
 }

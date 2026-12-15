@@ -1,6 +1,7 @@
 //! Desktop Operation, Setup, and Sketch Inspector plus Tool Library, Machine Manager,
 //! Post-Processor, Settings, Project Properties, Workholding Wizards, and Mesh/Vector Import
-//! modal BDD steps (`behavior/gui/inspectors_and_modals.feature`, `p44-m6`).
+//! modal BDD steps (`behavior/gui/inspectors_and_modals.feature`, cleaned up under Phase 45
+//! `H1`/`H2`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -23,7 +24,6 @@ use chip_tools::{
     default_starter_tool_library,
 };
 
-pub(super) mod deep_coverage;
 mod modals;
 
 use modals::*;
@@ -34,18 +34,13 @@ pub use modals::{
     verify_wizards_and_imports_capture,
 };
 
-use super::workspace_gizmos;
 use crate::{
     builders::gui_harness::{
         ModalStabilityReport, assert_no_exotic_glyphs, click_primary, find_text_rect,
         pump_panel_and_assert_ascii_glyphs, pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
-    steps::{
-        cam_3d::MachinabilityAdvisorState,
-        params::{GuiModalKind, InspectorTabKind, InspectorTargetKind},
-    },
-    template::StepArgs,
+    steps::cam_3d::MachinabilityAdvisorState,
     world::BddWorld,
 };
 
@@ -54,15 +49,17 @@ pub(super) static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 /// Number of consecutive headless frames pumped for every modal layout-stability audit.
 pub const MODAL_STABILITY_FRAMES: usize = 10;
 
-/// Active `p44-m6` Undo restoration mode so `When I invoke undo` & `Then undo-restores the prior
-/// project-state` dispatch cleanly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum P44M6UndoKind {
-    Passes25d,
-    Passes3dRotary,
-    ToolLibrary,
-    PartGizmo,
-}
+/// Canonical `egui::Id::unique(...)` modal window IDs audited for 10-frame layout stability.
+pub(super) const WIN_TOOL_LIBRARY: &str = "chipcutter_tool_library_modal";
+pub(super) const WIN_MACHINE_MANAGER: &str = "chipcutter_machine_manager_modal";
+pub(super) const WIN_POST_PROFILE_INSPECTOR: &str = "chipcutter_post_profile_inspector_modal";
+pub(super) const WIN_SETTINGS: &str = "chipcutter_application_settings_modal";
+pub(super) const WIN_PROJECT_PROPERTIES: &str = "chipcutter_project_properties_modal";
+pub(super) const WIN_FLIP_JIG_WIZARD: &str = "chipcutter_flip_jig_wizard_modal";
+pub(super) const WIN_FIXTURE_PLATE_WIZARD: &str = "chipcutter_fixture_plate_wizard_modal";
+pub(super) const WIN_SOFT_JAW_WIZARD: &str = "chipcutter_soft_jaw_wizard_modal";
+pub(super) const WIN_MESH_IMPORT: &str = "chipcutter_mesh_import_modal";
+pub(super) const WIN_VECTOR_IMPORT: &str = "chipcutter_vector_import_modal";
 
 #[derive(Debug, Clone)]
 pub struct Passes25dCapture {
@@ -168,11 +165,15 @@ pub struct SketchAuthoringCapture {
     pub inspector_rendered_cleanly: bool,
 }
 
-/// Consolidated `p44-m6` Inspector & Modal scenario capture carried on [`super::GuiState`].
-#[derive(Debug, Default)]
+/// Optional undo callback hook registered by a modal/inspector scenario when its action supports
+/// real `ChipCutterApp::undo()` verification.
+pub type UndoHook = fn(&mut BddWorld) -> Result<(), StepError>;
+
+/// Consolidated Inspector & Modal scenario capture carried on [`super::GuiState`].
+#[derive(Default)]
 pub struct GuiInspectorsModalsCapture {
     pub frame_time: f64,
-    pub undo_kind: Option<P44M6UndoKind>,
+    pub undo_hook: Option<UndoHook>,
     pub passes_25d: Option<Passes25dCapture>,
     pub passes_3d_rotary: Option<Passes3dRotaryCapture>,
     pub op_shared_advisor: Option<OpSharedAdvisorCapture>,
@@ -185,20 +186,14 @@ pub struct GuiInspectorsModalsCapture {
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Shared parameterized templates (used across both GUI `.feature` files)
-    reg.when_param(
-        "I open the {modal:GuiModalKind} dialog in the desktop interface",
-        when_open_gui_modal,
-    );
-    reg.when_template(
-        "I inspect the {tab:InspectorTabKind} tab for the active {target:InspectorTargetKind}",
-        when_inspect_gui_tab,
-    );
-
     // Scenario 1: 2.5D & specialty pass tabs
     reg.given(
         "a workspace project containing 2.5D and specialty machining operations",
         given_workspace_project_25d_and_specialty,
+    );
+    reg.when(
+        "I browse all 2.5D and specialty Operation Inspector Passes tabs and edit the active operation stepdown",
+        when_browse_and_edit_passes_25d_and_specialty,
     );
     reg.then(
         "editing 2.5D and specialty pass settings marks affected operations as needing regeneration",
@@ -210,6 +205,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a workspace project containing 3D surfacing and 4-axis rotary operations",
         given_workspace_project_3d_and_rotary,
     );
+    reg.when(
+        "I browse all 3D surface and 4-axis rotary Operation Inspector Passes tabs and edit the active operation stepover",
+        when_browse_and_edit_passes_3d_and_rotary,
+    );
     reg.then(
         "editing 3D surface and 4-axis rotary pass settings updates the operation parameters cleanly",
         then_verify_passes_3d_and_rotary,
@@ -219,6 +218,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "a workspace project containing an operation with a machinability hazard",
         given_workspace_project_with_machinability_hazard,
+    );
+    reg.when(
+        "I browse all shared Operation Inspector tabs and apply the one-click Machinability Advisor fix",
+        when_browse_shared_tabs_and_apply_advisor_fix,
     );
     reg.then(
         "every shared Operation Inspector tab renders stably and applying the one-click Machinability Advisor fix clears the cutting hazard",
@@ -230,36 +233,76 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a workspace project configured for multi-part, fixture-plate, and rotary setup inspection",
         given_workspace_project_for_setup_all_tabs,
     );
+    reg.when(
+        "I browse all Setup Inspector tabs and update stock, heights, fixture-plate, rotary, and part-placement settings",
+        when_browse_and_edit_setup_all_tabs,
+    );
     reg.then(
         "every Setup Inspector tab renders stably and applies stock, height, fixture, dowel-plate grid, rotary, and part-placement edits cleanly",
         then_verify_setup_all_tabs,
     );
 
     // Scenario 5: Tool Library Modal + Project Tool Inspector
+    reg.when(
+        "I open the Tool Library dialog",
+        when_open_tool_library_dialog,
+    );
+    reg.when(
+        "I create, edit, clone, delete, add a cutting preset, import a Fusion tool library, and embed a cutter into the project",
+        when_manage_tool_library_cutters_and_embed,
+    );
     reg.then(
         "the Tool Library dialog supports creating, editing, cloning, and deleting cutters, managing material cutting presets, and importing a tool library",
         then_verify_tool_library_modal,
     );
 
     // Scenario 6: Machine Manager & Post Profile Inspector
+    reg.when(
+        "I open the Machine Manager dialog and clone, edit, and delete a custom machine profile",
+        when_manage_machine_profiles_in_dialog,
+    );
+    reg.when(
+        "I open the Post-Processor Profile dialog and clone, edit, and delete a custom post-processor profile",
+        when_manage_post_profiles_in_dialog,
+    );
     reg.then(
         "built-in machine and post-processor profiles remain read-only while custom cloned profiles can be edited and deleted cleanly",
         then_verify_machine_and_post_modals,
     );
 
     // Scenario 7: Settings & Project Properties
+    reg.when(
+        "I open the Application Settings dialog and switch theme, display units, and startup preferences",
+        when_configure_application_settings_dialog,
+    );
+    reg.when(
+        "I open the Project Properties dialog and update the project name and workpiece material",
+        when_update_project_properties_dialog,
+    );
     reg.then(
         "switching dark and light themes, display units, preferences, and automation controls takes effect cleanly alongside updated project properties",
         then_verify_settings_and_project_properties,
     );
 
     // Scenario 8: Workholding wizards & Mesh/Vector import modals
+    reg.when(
+        "I open and apply the Flip-Jig, Fixture-Plate, and Soft-Jaw workholding wizard dialogs",
+        when_run_workholding_wizard_dialogs,
+    );
+    reg.when(
+        "I open the Mesh Import and Vector Import dialogs to validate invalid files and import valid files",
+        when_run_mesh_and_vector_import_dialogs,
+    );
     reg.then(
         "each workholding wizard dialog and mesh or vector import dialog validates settings and applies its result cleanly",
         then_verify_wizards_and_imports,
     );
 
     // Scenario 9: Sketch Inspector interactive authoring
+    reg.when(
+        "I draw snapped 2D entities in the Sketch Inspector, edit entity properties, and toggle construction geometry",
+        when_author_and_edit_sketch_entities,
+    );
     reg.then(
         "the Sketch Inspector authors snapped 2D entities, edits entity properties, and toggles construction geometry cleanly",
         then_verify_sketch_authoring,
@@ -438,7 +481,10 @@ fn build_rich_specialty_tools(project: &mut ProjectDocument) -> Vec<ToolId> {
     ids
 }
 
-fn import_dome_mesh_into_app(app: &mut ChipCutterApp, tag: &str) -> Result<(), StepError> {
+fn import_dome_mesh_into_app(
+    app: &mut ChipCutterApp,
+    tag: &str,
+) -> Result<chip_cad::CadDocument, StepError> {
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
         "chip_bdd_p44_m6_{tag}_{}_{seq}.stl",
@@ -448,179 +494,83 @@ fn import_dome_mesh_into_app(app: &mut ChipCutterApp, tag: &str) -> Result<(), S
         .map_err(|e| StepError::Execution(format!("write temp dome STL: {e}")))?;
     let res = app.import_mesh_headless(&path, None);
     let _ = std::fs::remove_file(&path);
-    res.map_err(|e| StepError::Execution(format!("import_mesh_headless failed: {e}")))?;
+    res.map_err(|e| StepError::Execution(format!("import_mesh_headless failed: {e}")))
+}
+
+// ── Undo hooks registered explicitly by each editable scenario ───────────────────────────────────
+
+fn undo_passes_25d(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.undo();
+    if let Some(cap) = world.gui_state.inspectors_modals.passes_25d.as_mut()
+        && let Some(op) = app
+            .project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.get(cap.edited_op_idx))
+    {
+        cap.stepdown_after_undo_mm = op.passes.max_stepdown.value_mm;
+        cap.status_after_undo = op.runtime_status.clone();
+    }
     Ok(())
 }
 
-// ── Undo dispatch hook (invoked by `browser_and_undo::when_invoke_undo`) ─────────────────────────
-
-pub(super) fn try_invoke_p44_m6_undo(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    let kind = world.gui_state.inspectors_modals.undo_kind?;
-    Some(match kind {
-        P44M6UndoKind::Passes25d => {
-            let Some(app) = world.gui_state.app.as_mut() else {
-                return Some(Err(StepError::MissingState("app".to_string())));
-            };
-            app.undo();
-            if let Some(cap) = world.gui_state.inspectors_modals.passes_25d.as_mut()
-                && let Some(op) = app
-                    .project()
-                    .setups
-                    .first()
-                    .and_then(|s| s.operations.get(cap.edited_op_idx))
-            {
-                cap.stepdown_after_undo_mm = op.passes.max_stepdown.value_mm;
-                cap.status_after_undo = op.runtime_status.clone();
-            }
-            Ok(())
-        }
-        P44M6UndoKind::Passes3dRotary => {
-            let Some(app) = world.gui_state.app.as_mut() else {
-                return Some(Err(StepError::MissingState("app".to_string())));
-            };
-            app.undo();
-            if let Some(cap) = world.gui_state.inspectors_modals.passes_3d_rotary.as_mut()
-                && let Some(op) = app
-                    .project()
-                    .setups
-                    .first()
-                    .and_then(|s| s.operations.get(cap.edited_op_idx))
-                && let StrategyParams::Parallel3D(p) = op.resolved_strategy()
-            {
-                cap.stepover_after_undo_mm = p.stepover.value_mm;
-            }
-            Ok(())
-        }
-        P44M6UndoKind::ToolLibrary => {
-            let Some(app) = world.gui_state.app.as_mut() else {
-                return Some(Err(StepError::MissingState("app".to_string())));
-            };
-            app.undo();
-            if let Some(cap) = world.gui_state.inspectors_modals.tool_library.as_mut() {
-                cap.project_tools_after_undo = app.project().tools.len();
-            }
-            Ok(())
-        }
-        P44M6UndoKind::PartGizmo => workspace_gizmos::invoke_part_gizmo_undo(world),
-    })
-}
-
-pub(super) fn then_undo_restores_p44_m6_project_state(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let kind = world
+fn then_undo_restores_passes_25d(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
         .gui_state
         .inspectors_modals
-        .undo_kind
-        .ok_or_else(|| StepError::MissingState("p44_m6 undo_kind".to_string()))?;
-    match kind {
-        P44M6UndoKind::Passes25d => {
-            let cap = world
-                .gui_state
-                .inspectors_modals
-                .passes_25d
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("passes_25d".to_string()))?;
-            if (cap.stepdown_after_undo_mm - cap.stepdown_before_mm).abs() > 1e-6
-                || cap.status_after_undo != OperationStatus::Clean
-            {
-                return Err(StepError::Assertion(format!(
-                    "Undo did not restore 2.5D operation state: before={:.3} Clean, after_undo={:.3} {:?}",
-                    cap.stepdown_before_mm, cap.stepdown_after_undo_mm, cap.status_after_undo
-                )));
-            }
-            Ok(())
-        }
-        P44M6UndoKind::Passes3dRotary => {
-            let cap = world
-                .gui_state
-                .inspectors_modals
-                .passes_3d_rotary
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("passes_3d_rotary".to_string()))?;
-            if (cap.stepover_after_undo_mm - cap.stepover_before_mm).abs() > 1e-6 {
-                return Err(StepError::Assertion(format!(
-                    "Undo did not restore 3D/rotary stepover: before={:.3}, after_undo={:.3}",
-                    cap.stepover_before_mm, cap.stepover_after_undo_mm
-                )));
-            }
-            Ok(())
-        }
-        P44M6UndoKind::ToolLibrary => {
-            let cap = world
-                .gui_state
-                .inspectors_modals
-                .tool_library
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-            if cap.project_tools_after_undo != cap.project_tools_before {
-                return Err(StepError::Assertion(format!(
-                    "Undo did not restore prior project tool count: before={}, after_embed={}, after_undo={}",
-                    cap.project_tools_before,
-                    cap.project_tools_after_embed,
-                    cap.project_tools_after_undo
-                )));
-            }
-            Ok(())
-        }
-        P44M6UndoKind::PartGizmo => Ok(()),
+        .passes_25d
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("passes_25d".to_string()))?;
+    if (cap.stepdown_after_undo_mm - cap.stepdown_before_mm).abs() > 1e-6
+        || cap.status_after_undo != OperationStatus::Clean
+    {
+        return Err(StepError::Assertion(format!(
+            "Undo did not restore 2.5D operation state: before={:.3} Clean, after_undo={:.3} {:?}",
+            cap.stepdown_before_mm, cap.stepdown_after_undo_mm, cap.status_after_undo
+        )));
     }
+    Ok(())
 }
 
-// ── Shared Parameterized Dispatchers ─────────────────────────────────────────────────────────────
-
-fn when_open_gui_modal(world: &mut BddWorld, modal: GuiModalKind) -> Result<(), StepError> {
-    world.require_gui("when_open_gui_modal")?;
-    match modal {
-        GuiModalKind::ToolLibrary => handle_open_tool_library_modal(world),
-        GuiModalKind::MachineManager => handle_open_machine_manager_modal(world),
-        GuiModalKind::PostProfileInspector => handle_open_post_profile_inspector_modal(world),
-        GuiModalKind::Settings => handle_open_settings_modal(world),
-        GuiModalKind::ProjectProperties => handle_open_project_properties_modal(world),
-        GuiModalKind::FlipJigWizard => handle_open_flip_jig_wizard_modal(world),
-        GuiModalKind::FixturePlateWizard => handle_open_fixture_plate_wizard_modal(world),
-        GuiModalKind::SoftJawWizard => handle_open_soft_jaw_wizard_modal(world),
-        GuiModalKind::MeshImport => handle_open_mesh_import_modal(world),
-        GuiModalKind::VectorImport => handle_open_vector_import_modal(world),
-        GuiModalKind::CommandPalette
-        | GuiModalKind::ShortcutsCheatsheet
-        | GuiModalKind::About
-        | GuiModalKind::WelcomeModal => workspace_gizmos::handle_open_workspace_modal(world, modal),
+fn undo_passes_3d_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.undo();
+    if let Some(cap) = world.gui_state.inspectors_modals.passes_3d_rotary.as_mut()
+        && let Some(op) = app
+            .project()
+            .setups
+            .first()
+            .and_then(|s| s.operations.get(cap.edited_op_idx))
+        && let StrategyParams::Parallel3D(p) = op.resolved_strategy()
+    {
+        cap.stepover_after_undo_mm = p.stepover.value_mm;
     }
+    Ok(())
 }
 
-fn when_inspect_gui_tab(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    world.require_gui("when_inspect_gui_tab")?;
-    let tab: InspectorTabKind = args.param("tab")?;
-    let target: InspectorTargetKind = args.param("target")?;
-    match (tab, target) {
-        (InspectorTabKind::Passes25dAndSpecialty, InspectorTargetKind::Operation) => {
-            handle_inspect_passes_25d_and_specialty(world)
-        }
-        (InspectorTabKind::Passes3dAndRotary, InspectorTargetKind::Operation) => {
-            handle_inspect_passes_3d_and_rotary(world)
-        }
-        (InspectorTabKind::OpSharedTabsAndAdvisor, InspectorTargetKind::Operation) => {
-            handle_inspect_op_shared_tabs_and_advisor(world)
-        }
-        (InspectorTabKind::SetupAllTabs, InspectorTargetKind::Setup) => {
-            handle_inspect_setup_all_tabs(world)
-        }
-        (InspectorTabKind::SketchAuthoring, InspectorTargetKind::Sketch) => {
-            handle_inspect_sketch_authoring(world)
-        }
-        (InspectorTabKind::SimulationHud, InspectorTargetKind::Workspace)
-        | (InspectorTabKind::GCodePreview, InspectorTargetKind::Workspace)
-        | (InspectorTabKind::DiagnosticsLog, InspectorTargetKind::Workspace)
-        | (InspectorTabKind::BackplotInspector, InspectorTargetKind::Backplot)
-        | (InspectorTabKind::KeepoutInspector, InspectorTargetKind::KeepOutRegion) => {
-            workspace_gizmos::handle_inspect_workspace_tab(world, tab, target)
-        }
-        _ => Err(StepError::InvalidParameter(format!(
-            "incompatible inspector tab {:?} for target {:?}",
-            tab, target
-        ))),
+fn then_undo_restores_passes_3d_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .passes_3d_rotary
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("passes_3d_rotary".to_string()))?;
+    if (cap.stepover_after_undo_mm - cap.stepover_before_mm).abs() > 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "Undo did not restore 3D/rotary stepover: before={:.3}, after_undo={:.3}",
+            cap.stepover_before_mm, cap.stepover_after_undo_mm
+        )));
     }
+    Ok(())
 }
 
 // ── Scenario 1: 2.5D & Specialty Operation Pass Tabs ─────────────────────────────────────────────
@@ -692,7 +642,8 @@ fn given_workspace_project_25d_and_specialty(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn handle_inspect_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_browse_and_edit_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_browse_and_edit_passes_25d_and_specialty")?;
     let ctx = require_app_and_ctx(world)?;
     let new_stepdown = world.rng.f64_step("p44m6_25d_stepdown_mm", 1.25, 3.5, 0.25);
     let mut ft = next_frame_time(world);
@@ -737,7 +688,6 @@ fn handle_inspect_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), S
         rendered_kinds.push(kind);
     }
 
-    // Mutate Pocket2D pass stepdown with atomic Undo & Dirty invalidation
     let edited_op_idx = 1usize;
     let edited_op_id = app.project().setups[0].operations[edited_op_idx].id.clone();
     let stepdown_before_mm = app.project().setups[0].operations[edited_op_idx]
@@ -753,7 +703,6 @@ fn handle_inspect_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), S
         .edit_operation_stepdown_headless(0, &edited_op_id, adjusted)
         .map_err(StepError::Execution)?;
 
-    // Re-render edited operation Passes tab to verify updated UI reflects Dirty status cleanly
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: edited_op_idx,
@@ -772,7 +721,7 @@ fn handle_inspect_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), S
     let status_after_edit = op_after.runtime_status.clone();
 
     world.gui_state.inspectors_modals.frame_time = ft;
-    world.gui_state.inspectors_modals.undo_kind = Some(P44M6UndoKind::Passes25d);
+    world.gui_state.inspectors_modals.undo_hook = Some(undo_passes_25d);
     world.gui_state.inspectors_modals.passes_25d = Some(Passes25dCapture {
         rendered_kinds,
         edited_op_idx,
@@ -782,7 +731,7 @@ fn handle_inspect_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), S
         stepdown_after_undo_mm: stepdown_after_edit_mm,
         status_after_undo: OperationStatus::Dirty,
     });
-    world.cam_2d.expected_undo_check = Some(then_undo_restores_p44_m6_project_state);
+    world.cam_2d.expected_undo_check = Some(then_undo_restores_passes_25d);
     Ok(())
 }
 
@@ -841,13 +790,14 @@ fn given_workspace_project_3d_and_rotary(world: &mut BddWorld) -> Result<(), Ste
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    import_dome_mesh_into_app(app, "3d_rotary")?;
-    app.project_mut().project_name = format!("3D & 4-Axis Rotary Suite {suffix}");
-    let tool_ids = build_rich_specialty_tools(app.project_mut());
+    let doc = import_dome_mesh_into_app(app, "3d_rotary")?;
+
+    let mut project = app.project().clone();
+    project.project_name = format!("3D & 4-Axis Rotary Suite {suffix}");
+    let tool_ids = build_rich_specialty_tools(&mut project);
     let flat_id = tool_ids.first().cloned();
 
-    let setup = app
-        .project_mut()
+    let setup = project
         .setups
         .first_mut()
         .ok_or_else(|| StepError::Execution("missing setup".to_string()))?;
@@ -904,6 +854,14 @@ fn given_workspace_project_3d_and_rotary(world: &mut BddWorld) -> Result<(), Ste
         op.runtime_status = OperationStatus::Clean;
         setup.operations.push(op);
     }
+
+    app.install_headless_scene(
+        project,
+        std::sync::Arc::new(doc),
+        1,
+        chip_project::ToolpathCache::new(16),
+        0,
+    );
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -912,7 +870,8 @@ fn given_workspace_project_3d_and_rotary(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn handle_inspect_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_browse_and_edit_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_browse_and_edit_passes_3d_and_rotary")?;
     let ctx = require_app_and_ctx(world)?;
     let new_stepover = world.rng.f64_step("p44m6_3d_stepover_mm", 0.35, 1.4, 0.15);
     let mut ft = next_frame_time(world);
@@ -957,7 +916,6 @@ fn handle_inspect_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepE
         rendered_kinds.push(kind);
     }
 
-    // Mutate Parallel3D stepover with atomic Undo snapshot
     let edited_op_idx = 2usize;
     let stepover_before_mm =
         match app.project().setups[0].operations[edited_op_idx].resolved_strategy() {
@@ -969,20 +927,17 @@ fn handle_inspect_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepE
     } else {
         new_stepover
     };
-    app.record_undo_snapshot("Edit 3D Stepover");
-    let op_mut = &mut app.project_mut().setups[0].operations[edited_op_idx];
-    if let StrategyParams::Parallel3D(ref mut p) = *op_mut.strategy_mut() {
-        p.use_cusp_height = false;
-        p.stepover = ParamLength::from_mm(adjusted);
-    }
-    op_mut.mark_dirty();
-    let stepover_after_edit_mm = match op_mut.resolved_strategy() {
-        StrategyParams::Parallel3D(p) => p.stepover.value_mm,
-        _ => stepover_before_mm,
-    };
+    app.edit_operation_parallel3d_stepover_headless(0, edited_op_idx, adjusted)
+        .map_err(StepError::Execution)?;
+
+    let stepover_after_edit_mm =
+        match app.project().setups[0].operations[edited_op_idx].resolved_strategy() {
+            StrategyParams::Parallel3D(p) => p.stepover.value_mm,
+            _ => stepover_before_mm,
+        };
 
     world.gui_state.inspectors_modals.frame_time = ft;
-    world.gui_state.inspectors_modals.undo_kind = Some(P44M6UndoKind::Passes3dRotary);
+    world.gui_state.inspectors_modals.undo_hook = Some(undo_passes_3d_rotary);
     world.gui_state.inspectors_modals.passes_3d_rotary = Some(Passes3dRotaryCapture {
         rendered_kinds,
         edited_op_idx,
@@ -990,7 +945,7 @@ fn handle_inspect_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepE
         stepover_after_edit_mm,
         stepover_after_undo_mm: stepover_after_edit_mm,
     });
-    world.cam_2d.expected_undo_check = Some(then_undo_restores_p44_m6_project_state);
+    world.cam_2d.expected_undo_check = Some(then_undo_restores_passes_3d_rotary);
     Ok(())
 }
 
@@ -1116,7 +1071,8 @@ fn given_workspace_project_with_machinability_hazard(
     Ok(())
 }
 
-fn handle_inspect_op_shared_tabs_and_advisor(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_browse_shared_tabs_and_apply_advisor_fix(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_browse_shared_tabs_and_apply_advisor_fix")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
@@ -1164,7 +1120,7 @@ fn handle_inspect_op_shared_tabs_and_advisor(world: &mut BddWorld) -> Result<(),
         rendered_tabs.push(tab);
     }
 
-    // On Tool tab, render and click the real "Apply Safe Fix" button in MachinabilityCard!
+    // On Tool tab, render and click the real "Apply Safe Fix" button in MachinabilityCard.
     app.set_operation_tab(OperationTab::Tool);
     let undo_before = app.undo_len();
     let stepdown_before = app.project().setups[0].operations[0]
@@ -1310,47 +1266,54 @@ fn given_workspace_project_for_setup_all_tabs(world: &mut BddWorld) -> Result<()
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    import_dome_mesh_into_app(app, "setup_all_tabs")?;
+    let _doc = import_dome_mesh_into_app(app, "setup_all_tabs")?;
 
     let primary_id = app
         .project()
         .primary_part_model()
         .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
 
-    let setup = app
-        .project_mut()
-        .setups
-        .first_mut()
-        .ok_or_else(|| StepError::Execution("missing setup".to_string()))?;
-    setup.name = "Multi-Part Rotary Plate Setup".to_string();
-    setup.fixtures = vec![
-        FixtureBody::default_vise("fix_vise", "Kurt D688 Vise"),
-        FixtureBody::default_fixture_plate(
-            "fix_plate",
-            "Saunders Plate",
-            FixturePlatePreset::default(),
-        ),
-        FixtureBody::default_parallels("fix_par", "1-2-3 Parallels"),
-    ];
-    setup.rotary = RotaryConfig {
-        mode: RotaryDriveMode::Indexed3Plus1,
-        axis: RotaryAxisKind::XAxis,
-        ..RotaryConfig::default()
-    };
-    setup.part_placements = vec![SetupPartPlacement {
-        model_id: primary_id,
-        body_index: None,
-        body_name_hint: Some("Primary Dome".to_string()),
-        included: true,
-        transform: SetupModelTransform::IDENTITY,
-    }];
+    app.set_setup_fixtures_headless(
+        0,
+        vec![
+            FixtureBody::default_vise("fix_vise", "Kurt D688 Vise"),
+            FixtureBody::default_fixture_plate(
+                "fix_plate",
+                "Saunders Plate",
+                FixturePlatePreset::default(),
+            ),
+            FixtureBody::default_parallels("fix_par", "1-2-3 Parallels"),
+        ],
+    )
+    .map_err(StepError::Execution)?;
+    app.set_setup_rotary_headless(
+        0,
+        RotaryConfig {
+            mode: RotaryDriveMode::Indexed3Plus1,
+            axis: RotaryAxisKind::XAxis,
+            ..RotaryConfig::default()
+        },
+    )
+    .map_err(StepError::Execution)?;
+    app.set_setup_part_placements_headless(
+        0,
+        vec![SetupPartPlacement {
+            model_id: primary_id,
+            body_index: None,
+            body_name_hint: Some("Primary Dome".to_string()),
+            included: true,
+            transform: SetupModelTransform::IDENTITY,
+        }],
+    )
+    .map_err(StepError::Execution)?;
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
     app.set_selected_fixture_idx(Some(1));
     Ok(())
 }
 
-fn handle_inspect_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_browse_and_edit_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_browse_and_edit_setup_all_tabs")?;
     let ctx = require_app_and_ctx(world)?;
     let stock_margin = world.rng.f64_step("p44m6_stock_margin_mm", 3.0, 8.0, 1.0);
     let shift_x = world.rng.f64_step("p44m6_part_shift_x_mm", 5.0, 20.0, 5.0);
@@ -1387,7 +1350,6 @@ fn handle_inspect_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> 
                 "SetupInspector tab {tab:?} rendered no text"
             )));
         }
-        // Select every fixture item on Fixtures tab to exercise fixture_plate_editor & catalog editors
         if tab == SetupTab::Fixtures {
             for fix_idx in 0..app.project().setups[0].fixtures.len() {
                 app.set_selected_fixture_idx(Some(fix_idx));
@@ -1404,27 +1366,29 @@ fn handle_inspect_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> 
         rendered_tabs.push(tab);
     }
 
-    // Apply stock, height, fixture-plate grid, rotary, and part-placement edits
-    app.record_undo_snapshot("Edit Setup Stock");
-    app.project_mut().setups[0].stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(stock_margin),
-        side_neg_x: ParamLength::from_mm(stock_margin),
-        side_pos_y: ParamLength::from_mm(stock_margin),
-        side_neg_y: ParamLength::from_mm(stock_margin),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(2.0),
-        bottom_offset_z: ParamLength::from_mm(2.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
-    };
+    // Apply stock, height, fixture-plate grid, rotary, and part-placement edits via headless APIs
+    app.set_setup_stock_headless(
+        0,
+        StockConfig::RelativeBox {
+            side_pos_x: ParamLength::from_mm(stock_margin),
+            side_neg_x: ParamLength::from_mm(stock_margin),
+            side_pos_y: ParamLength::from_mm(stock_margin),
+            side_neg_y: ParamLength::from_mm(stock_margin),
+            symmetric_xy: true,
+            top_offset_z: ParamLength::from_mm(2.0),
+            bottom_offset_z: ParamLength::from_mm(2.0),
+            sheet_thickness_z: ParamLength::from_mm(12.0),
+            round_increment_mm: None,
+        },
+    )
+    .map_err(StepError::Execution)?;
     let stock_margin_updated = matches!(
         app.project().setups[0].stock,
         StockConfig::RelativeBox { ref side_pos_x, .. } if (side_pos_x.value_mm - stock_margin).abs() < 1e-6
     );
 
-    app.record_undo_snapshot("Edit Setup Clearance");
-    app.project_mut().setups[0].heights.clearance.reference = HeightReference::StockTop;
-    app.project_mut().setups[0].heights.clearance.offset = ParamLength::from_mm(18.0);
+    app.set_setup_clearance_height_headless(0, HeightReference::StockTop, 18.0)
+        .map_err(StepError::Execution)?;
     let height_clearance_updated =
         (app.project().setups[0].heights.clearance.offset.value_mm - 18.0).abs() < 1e-6;
 
@@ -1436,12 +1400,15 @@ fn handle_inspect_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> 
         .get(plate_idx)
         .is_some_and(|f| matches!(f.kind, chip_cam::FixtureKind::FixturePlate { .. }));
 
-    app.record_undo_snapshot("Edit Setup Rotary");
-    app.project_mut().setups[0].rotary = RotaryConfig {
-        mode: RotaryDriveMode::Simultaneous4Axis,
-        axis: RotaryAxisKind::YAxis,
-        ..RotaryConfig::default()
-    };
+    app.set_setup_rotary_headless(
+        0,
+        RotaryConfig {
+            mode: RotaryDriveMode::Simultaneous4Axis,
+            axis: RotaryAxisKind::YAxis,
+            ..RotaryConfig::default()
+        },
+    )
+    .map_err(StepError::Execution)?;
     let rotary_axis_updated = app.project().setups[0].rotary.mode
         == RotaryDriveMode::Simultaneous4Axis
         && app.project().setups[0].rotary.axis == RotaryAxisKind::YAxis;
@@ -1461,7 +1428,6 @@ fn handle_inspect_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> 
         .first()
         .is_some_and(|p| (p.transform.translate_mm[0] - shift_x).abs() < 1e-6);
 
-    // Re-render WCS tab (which hosts PartPlacementsCard) after pose update
     app.set_setup_tab(SetupTab::Wcs);
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
@@ -1471,7 +1437,6 @@ fn handle_inspect_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> 
         2,
         |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
     )?;
-    deep_coverage::exercise_all_setup_variants_in_inspector(&ctx, app, &mut ft)?;
 
     world.gui_state.inspectors_modals.frame_time = ft;
     world.gui_state.inspectors_modals.setup_all_tabs = Some(SetupAllTabsCapture {

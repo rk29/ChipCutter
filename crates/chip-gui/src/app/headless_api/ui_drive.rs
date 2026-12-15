@@ -3,7 +3,10 @@
 //! Lets `chip-bdd` drive real `egui` widgets, modals, workspace panes, menus, toolbar, global
 //! keyboard shortcuts, 3D gizmos, and viewport overlays without duplicating production UI code.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chip_cad::PartKey;
 use chip_cam::{ReachAnalysisResult, TabMarker3D};
@@ -16,18 +19,23 @@ use crate::{
         ChipCutterApp, WorkspaceMode, pane_behavior::PaneBehavior,
         viewport_controller::SketchAuthorInteractionInput,
     },
-    layout::{WorkspacePane, focus_workspace_pane},
+    camera::MousePreset,
+    layout::{
+        WorkspaceLayoutShares, WorkspacePane, create_workspace_tree_with_shares,
+        extract_workspace_shares, focus_workspace_pane,
+    },
     panels::{
-        InspectorFocus, OperationTab, SetupTab, SketchAuthorTool, ViewportPickMode,
-        command_palette::CommandPaletteState, gcode_preview::GCodePreviewPanelState,
-        machine_manager::MachineManagerModalState, mesh_import_modal::MeshImportModalState,
+        FixturePlaceKind, InspectorFocus, OperationTab, SetupTab, SketchAuthorTool,
+        ViewportPickMode, command_palette::CommandPaletteState,
+        gcode_preview::GCodePreviewPanelState, machine_manager::MachineManagerModalState,
+        mesh_import_modal::MeshImportModalState,
         post_profile_inspector::PostProfileInspectorModalState,
         project_properties::ProjectPropertiesModalState, settings::SettingsSection,
         tool_library::ToolLibraryModalState, vector_import_modal::VectorImportModalState,
         welcome_gallery::WelcomeModalState, workholding_wizards::FixturePlateWizardModalState,
         workholding_wizards::FlipJigWizardModalState, workholding_wizards::SoftJawWizardModalState,
     },
-    prefs::UserPreferences,
+    prefs::{UserPreferences, save_prefs_to_path},
     theme::{AppTheme, ThemeTokens},
     viewport::gizmos::{PartGizmoMode, PartTransformGizmoState},
 };
@@ -571,5 +579,61 @@ impl ChipCutterApp {
             primary_click,
             right_click,
         );
+    }
+
+    /// Drives the real interactive fixture placement viewport handler (`placement_modes.rs`).
+    pub fn trigger_fixture_place_click_headless(
+        &mut self,
+        setup_idx: usize,
+        kind: FixturePlaceKind,
+        ray: Ray3,
+        primary_click: bool,
+        right_click: bool,
+    ) {
+        self.handle_fixture_place_viewport_interaction(
+            setup_idx,
+            kind,
+            &ray,
+            primary_click,
+            right_click,
+        );
+    }
+
+    /// Returns the active normalized [`WorkspaceLayoutShares`] extracted from the dock tree.
+    pub fn workspace_layout_shares(&self) -> WorkspaceLayoutShares {
+        extract_workspace_shares(&self.tree)
+    }
+
+    /// Rebuilds the dock tree using `shares` (used by layout-reset tests to perturb proportions).
+    pub fn set_workspace_layout_shares_headless(&mut self, shares: WorkspaceLayoutShares) {
+        self.tree = create_workspace_tree_with_shares(shares);
+    }
+
+    /// Records a file path in the session's recent-files list without writing `$HOME/.config`.
+    pub fn record_recent_file_headless(&mut self, path: &Path) {
+        self.session.prefs.push_recent_file(path);
+    }
+
+    /// Switches the active 3D viewport mouse navigation preset and mirrors it into session prefs.
+    pub fn set_mouse_preset_headless(&mut self, preset: MousePreset) {
+        self.camera.mouse_preset = preset;
+        self.session.prefs.mouse_preset = preset;
+    }
+
+    /// Persists a synced snapshot of current desktop preferences (theme, units, layout shares,
+    /// navigation, and toggles) strictly to caller-supplied `path` (never `$HOME/.config`).
+    pub fn save_prefs_to_path_headless(&self, path: &Path) -> Result<(), String> {
+        let mut snap = self.session.prefs.clone();
+        snap.theme = self.theme;
+        snap.mouse_preset = self.camera.mouse_preset;
+        snap.orbit_mode = self.camera.orbit_mode;
+        snap.orthographic = self.camera.projection.is_orthographic();
+        snap.layout_shares = extract_workspace_shares(&self.tree);
+        save_prefs_to_path(&snap, path)
+    }
+
+    /// Returns the currently highlighted 1-based G-code line in standalone Backplot Mode, if any.
+    pub fn backplot_active_gcode_line(&self) -> Option<usize> {
+        self.backplot.active_line
     }
 }

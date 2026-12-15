@@ -104,9 +104,9 @@ fn frozen_macro_enum_variant_ceilings() {
         ),
         ("CliWorkflowKind", 0, "M7 / H6 (retired in p45-m5)"),
         ("McpToolGroup", 0, "M7 / H3 (retired in p45-m5)"),
-        ("InspectorTabKind", 10, "M7 / H2 (decomposed in p45-m7)"),
-        ("WorkspaceShortcutKind", 3, "M7 / H2 (decomposed in p45-m7)"),
-        ("GuiModalKind", 14, "M7 / H2 (decomposed in p45-m7)"),
+        ("InspectorTabKind", 0, "M7 / H2 (retired in p45-m7)"),
+        ("WorkspaceShortcutKind", 0, "M7 / H2 (retired in p45-m7)"),
+        ("GuiModalKind", 0, "M7 / H2 (retired in p45-m7)"),
         ("SampleCategoryKind", 6, "M7 / H11 (cleaned in p45-m3)"),
         (
             "InvalidAssetFixture",
@@ -139,9 +139,7 @@ fn no_single_variant_step_param_enums_and_enum_hygiene() {
     //   so no new catch-all enum can be introduced in Wave 2.
     const LEGACY_SINGLE_USE_HEAVY_ENUMS: &[&str] = &[
         "BoundaryModifier",    // legacy 8/12 single-use (frozen; never extend)
-        "GuiModalKind",        // p45-m7 (H2) — 14/14 single-use
         "ImportAssetKind",     // p45-m2/p45-m3 — 12/13 single-use
-        "InspectorTabKind",    // p45-m7 (H2) — 10/10 single-use
         "InvalidAssetFault",   // p45-m2/p45-m3 — 14/15 single-use
         "InvalidAssetFixture", // p45-m2/p45-m3 (M2) — 11/11 single-use
         "OpPassModifier",      // p45-m1 (M1) — frozen at <=113 (102/113 single-use)
@@ -249,42 +247,11 @@ fn no_driver_bypass_server_or_docgen_in_steps() {
 
 #[test]
 fn no_direct_gui_internal_mutations_or_secondary_apps_in_steps() {
-    // Rule 9 #2: Forbid `.project_mut()`, `.global_tools_mut()`, `.prefs_mut()`, and secondary
-    // `new_headless_app()` / `::new_headless(` construction in `steps/` outside the strictly
-    // scoped legacy allowlist scheduled for `p45-m5` (H6) and `p45-m7` (H1, H2, M5).
-    const LEGACY_GUI_MUT_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("gui/inspectors_modals/deep_coverage.rs", 23, "p45-m7 (H1)"),
-        ("gui/inspectors_modals/mod.rs", 9, "p45-m7 (H2)"),
-        ("gui/inspectors_modals/modals.rs", 8, "p45-m7 (H2)"),
-        ("gui/model_inspector_scope.rs", 6, "p45-m7 (H2)"),
-        ("gui/pocket_inspector.rs", 3, "p45-m7 (M5)"),
-        ("gui/workspace_gizmos.rs", 6, "p45-m7 (H2)"),
-    ];
-
-    const LEGACY_NEW_HEADLESS_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("gui/inspectors_modals/deep_coverage.rs", 1, "p45-m7 (H1)"),
-        // Pre-existing @gui primary desktop session fixtures:
-        (
-            "gui/browser_and_undo.rs",
-            1,
-            "pre-existing @gui session fixture",
-        ),
-        (
-            "gui/session_and_viewport.rs",
-            3,
-            "pre-existing @gui session fixture",
-        ),
-        (
-            "gui/viewport_and_hover.rs",
-            1,
-            "pre-existing @gui session fixture",
-        ),
-        (
-            "gui/workspace_polish.rs",
-            1,
-            "pre-existing @gui session fixture",
-        ),
-    ];
+    // Rule 9 #2: Zero `.project_mut()`, `.global_tools_mut()`, `.prefs_mut()`, and secondary
+    // `new_headless_app()` / `::new_headless(` construction permitted anywhere in `steps/`.
+    // All legacy GUI allowlist entries retired in `p45-m7` (H1, H2, M5).
+    const LEGACY_GUI_MUT_ALLOWLIST: &[(&str, usize, &str)] = &[];
+    const LEGACY_NEW_HEADLESS_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();
@@ -326,7 +293,7 @@ fn try_interceptor_count_never_regresses() {
     // M8 / Rule 4: Track every `fn try_` function in `steps/` on a strictly shrinking allowlist
     // (total reduced below pre-Phase-45 baseline of 58 in p45-m1 after retiring
     // `post/extended_controls.rs::try_post_extended_controls`).
-    const MAX_TOTAL_TRY_FNS: usize = 53;
+    const MAX_TOTAL_TRY_FNS: usize = 52;
     const LEGACY_TRY_FN_ALLOWLIST: &[(&str, usize, &str)] = &[
         ("cad/mesh_formats_p44.rs", 2, "p45-m2/p45-m3 (H8/H9)"),
         ("cam_2d/mod.rs", 1, "legacy hook (never extend)"),
@@ -353,7 +320,6 @@ fn try_interceptor_count_never_regresses() {
             "contextual enum sub-dispatch",
         ),
         ("fixture_plate.rs", 2, "legacy hook (never extend)"),
-        ("gui/inspectors_modals/mod.rs", 1, "p45-m7 (H2)"),
         ("keepout_reach/mod.rs", 3, "p45-m4 (H13 reduced 7->3)"),
         ("keepout_reach/reach_advisor.rs", 4, "p45-m4 (H13)"),
         (
@@ -420,8 +386,7 @@ fn no_unasserted_envelope_or_fallible_sweeps_in_steps() {
     // 2. Zero unasserted `let _ =` discards over fallible server/driver/CLI/geometry sweeps
     //    outside the strictly scoped legacy files scheduled for cleanup in `p45-m2`, `p45-m5`,
     //    and `p45-m7`.
-    const LEGACY_UNASSERTED_DISCARD_ALLOWLIST: &[(&str, usize, &str)] =
-        &[("gui/inspectors_modals/deep_coverage.rs", 5, "p45-m7 (H1)")];
+    const LEGACY_UNASSERTED_DISCARD_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();

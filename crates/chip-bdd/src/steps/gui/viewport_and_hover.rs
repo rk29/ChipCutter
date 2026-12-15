@@ -20,7 +20,7 @@ use egui::{Pos2, Rect};
 
 use crate::{
     builders::gui_harness::{
-        HeadlessBrowserSession, click_primary, find_text_rect, new_headless_app, pump_ui_frame,
+        HeadlessBrowserSession, click_primary, find_text_rect, pump_ui_frame,
         trailing_widget_clusters,
     },
     registry::{StepError, StepRegistry},
@@ -602,7 +602,7 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
         }
     }
 
-    let (egui_ctx, mut app) = new_headless_app();
+    let (egui_ctx, mut app) = world.open_desktop_session(None)?;
     let cache_clone = world.toolpath_cache.clone();
     let project_for_app = project;
     app.install_headless_scene(

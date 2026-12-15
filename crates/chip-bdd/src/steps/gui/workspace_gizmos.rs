@@ -2,7 +2,7 @@
 //! `BackplotInspector`, `CommandPalette` / Shortcuts / Menus / Toolbar / `Esc` Cascade,
 //! `WelcomeModal`, `PartTransformGizmo` (`G`/`R` drag + Undo) & `KeepoutInspector`, and
 //! Viewport Overlays (27-pt WCS, ViewCube, Reach Legend, Manual Holding Tabs) BDD steps
-//! (`behavior/gui/workspace_shortcuts_and_gizmos.feature`, `p44-m6`).
+//! (`behavior/gui/workspace_shortcuts_and_gizmos.feature`, cleaned up under Phase 45 `H1`/`H2`).
 
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -34,7 +34,7 @@ use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::CutterGeometry;
 use egui::{Modifiers, Pos2, Rect};
 
-use super::inspectors_modals::{MODAL_STABILITY_FRAMES, P44M6UndoKind, make_tool};
+use super::inspectors_modals::{MODAL_STABILITY_FRAMES, make_tool};
 use crate::{
     builders::gui_harness::{
         ModalStabilityReport, assert_modal_stability_and_ascii_glyphs, assert_no_exotic_glyphs,
@@ -43,11 +43,15 @@ use crate::{
         verify_modal_stability_report,
     },
     registry::{StepError, StepRegistry},
-    steps::params::{GuiModalKind, InspectorTabKind, InspectorTargetKind, WorkspaceShortcutKind},
     world::BddWorld,
 };
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(100);
+
+const WIN_COMMAND_PALETTE: &str = "chipcutter_command_palette";
+const WIN_SHORTCUTS_CHEATSHEET: &str = "chipcutter_shortcut_cheatsheet";
+const WIN_ABOUT: &str = "chipcutter_about_modal";
+const WIN_WELCOME: &str = "chipcutter_welcome_modal";
 
 #[derive(Debug, Clone)]
 pub struct BottomPanesCapture {
@@ -114,7 +118,7 @@ pub struct ViewportOverlaysCapture {
     pub manual_tabs_after_remove: usize,
 }
 
-/// Consolidated `p44-m6` Workspace Panes, Shortcuts, Welcome, Gizmos & Overlays capture carried on
+/// Consolidated Workspace Panes, Shortcuts, Welcome, Gizmos & Overlays capture carried on
 /// [`super::GuiState`].
 #[derive(Debug, Default)]
 pub struct GuiWorkspaceGizmosCapture {
@@ -128,15 +132,14 @@ pub struct GuiWorkspaceGizmosCapture {
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.when_param(
-        "I trigger the {shortcut:WorkspaceShortcutKind} workspace shortcut",
-        when_trigger_workspace_shortcut,
-    );
-
     // Scenario 10: SimulationTimeline, GCodePreview, DiagnosticsLog
     reg.given(
         "a workspace project with generated toolpaths, simulation results, posted G-code, and diagnostic messages",
         given_workspace_with_toolpaths_sim_gcode_and_diags,
+    );
+    reg.when(
+        "I scrub the Simulation Timeline pane, review the G-Code Preview pane, and filter and clear the Diagnostics Log pane",
+        when_exercise_bottom_workspace_panes,
     );
     reg.then(
         "simulation timeline playback and scrubbing report consistent metrology, G-code preview displays the posted program, and the Diagnostics Log filters and clears cleanly",
@@ -144,18 +147,30 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // Scenario 11: BackplotInspector
+    reg.when(
+        "I override tool and stock settings in the Backplot Inspector, re-verify the external G-code, and exit Backplot Mode",
+        when_override_reverify_and_exit_backplot,
+    );
     reg.then(
         "overriding tool and stock settings re-verifies the external G-code cleanly and exiting Backplot Mode restores the open project unmodified",
         then_verify_backplot_inspector,
     );
 
     // Scenario 12: CommandPalette, shortcuts, menus, toolbar, cheatsheet, about, Esc cascade
+    reg.when(
+        "I open the Command Palette, Shortcuts Cheatsheet, and About dialogs and exercise top menus, keyboard shortcuts, and the Escape cancellation cascade",
+        when_exercise_help_dialogs_menus_shortcuts_and_escape,
+    );
     reg.then(
         "Command Palette actions, keyboard shortcuts, top menus, toolbar actions, help dialogs, and the Escape cancellation cascade execute cleanly",
         then_verify_shortcuts_and_palette,
     );
 
     // Scenario 13: WelcomeModal
+    reg.when(
+        "I open the Welcome dialog and launch a built-in sample project",
+        when_open_welcome_and_launch_sample,
+    );
     reg.then(
         "launching a built-in sample from the Welcome dialog loads the project cleanly, records it in recent projects, and fits the 3D viewport camera",
         then_verify_welcome_modal,
@@ -166,12 +181,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a workspace project containing a placed part and a reusable keep-out region",
         given_workspace_with_placed_part_and_keepout,
     );
+    reg.when(
+        "I drag the 3D part transform gizmo with grid snapping",
+        when_drag_part_gizmo_with_snap,
+    );
+    reg.when(
+        "I drag the 3D part transform gizmo with Shift snap-bypass and rotate around Z",
+        when_drag_part_gizmo_shift_bypass_and_rotate,
+    );
+    reg.when(
+        "I edit clearances in the Keep-Out Inspector",
+        when_edit_keepout_inspector_clearances,
+    );
     reg.then(
         "dragging the 3D part transform gizmo honors snapping and snap-bypass, reverts in a single atomic Undo, and updates keep-out clearances cleanly",
         then_verify_part_gizmo_and_keepout,
     );
 
     // Scenario 15: Viewport Overlays (27-pt WCS, ViewCube, Reach legend, manual holding tabs)
+    reg.when(
+        "I pick a stock corner on the 27-point origin overlay, snap the ViewCube, inspect the reach legend, and place and remove a manual holding tab",
+        when_exercise_viewport_overlays_and_manual_tabs,
+    );
     reg.then(
         "picking a stock corner on the 27-point origin overlay updates the work coordinate origin, ViewCube snaps the camera orientation, the reach legend displays accurately, and manual holding tabs attach cleanly",
         then_verify_viewport_overlays,
@@ -197,84 +228,6 @@ fn require_app_and_ctx(world: &mut BddWorld) -> Result<egui::Context, StepError>
         .app_ctx
         .clone()
         .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))
-}
-
-fn ensure_shortcuts_capture(world: &mut BddWorld) -> &mut ShortcutsPaletteCapture {
-    world
-        .gui_state
-        .workspace_gizmos
-        .shortcuts_palette
-        .get_or_insert(ShortcutsPaletteCapture {
-            command_palette_stability: None,
-            cheatsheet_stability: None,
-            about_stability: None,
-            palette_command_executed: false,
-            shortcuts_toggled_cleanly: false,
-            top_menus_and_toolbar_rendered: false,
-            escape_cascade_clean: false,
-        })
-}
-
-// ── Shared Dispatchers Called by `inspectors_modals.rs` ──────────────────────────────────────────
-
-pub(super) fn handle_open_workspace_modal(
-    world: &mut BddWorld,
-    modal: GuiModalKind,
-) -> Result<(), StepError> {
-    match modal {
-        GuiModalKind::CommandPalette => handle_open_command_palette_modal(world),
-        GuiModalKind::ShortcutsCheatsheet => handle_open_shortcuts_cheatsheet_modal(world),
-        GuiModalKind::About => handle_open_about_modal(world),
-        GuiModalKind::WelcomeModal => handle_open_welcome_modal(world),
-        _ => Err(StepError::InvalidParameter(format!(
-            "unexpected modal {modal:?} in workspace_gizmos"
-        ))),
-    }
-}
-
-pub(super) fn handle_inspect_workspace_tab(
-    world: &mut BddWorld,
-    tab: InspectorTabKind,
-    target: InspectorTargetKind,
-) -> Result<(), StepError> {
-    match (tab, target) {
-        (InspectorTabKind::SimulationHud, InspectorTargetKind::Workspace) => {
-            handle_inspect_simulation_hud(world)
-        }
-        (InspectorTabKind::GCodePreview, InspectorTargetKind::Workspace) => {
-            handle_inspect_gcode_preview(world)
-        }
-        (InspectorTabKind::DiagnosticsLog, InspectorTargetKind::Workspace) => {
-            handle_inspect_diagnostics_log(world)
-        }
-        (InspectorTabKind::BackplotInspector, InspectorTargetKind::Backplot) => {
-            handle_inspect_backplot_inspector(world)
-        }
-        (InspectorTabKind::KeepoutInspector, InspectorTargetKind::KeepOutRegion) => {
-            handle_inspect_keepout_inspector(world)
-        }
-        _ => Err(StepError::InvalidParameter(format!(
-            "unexpected tab/target ({tab:?}, {target:?}) in workspace_gizmos"
-        ))),
-    }
-}
-
-fn when_trigger_workspace_shortcut(
-    world: &mut BddWorld,
-    shortcut: WorkspaceShortcutKind,
-) -> Result<(), StepError> {
-    world.require_gui("when_trigger_workspace_shortcut")?;
-    match shortcut {
-        WorkspaceShortcutKind::CommandPaletteAndEscapeCascade => {
-            handle_command_palette_and_escape_cascade(world)
-        }
-        WorkspaceShortcutKind::PartGizmoTranslateRotate => {
-            handle_part_gizmo_translate_rotate(world)
-        }
-        WorkspaceShortcutKind::ViewportOverlaysAndTabPick => {
-            handle_viewport_overlays_and_tab_pick(world)
-        }
-    }
 }
 
 // ── Scenario 10: SimulationTimeline, GCodePreview, & DiagnosticsLog Panes ────────────────────────
@@ -398,7 +351,8 @@ fn given_workspace_with_toolpaths_sim_gcode_and_diags(
     Ok(())
 }
 
-fn handle_inspect_simulation_hud(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_exercise_bottom_workspace_panes(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_exercise_bottom_workspace_panes")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -407,6 +361,7 @@ fn handle_inspect_simulation_hud(world: &mut BddWorld) -> Result<(), StepError> 
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
 
+    // 1. Simulation Timeline pane playback & scrubbing
     let total_sec = app
         .sim_panel_mut()
         .active_result
@@ -415,10 +370,9 @@ fn handle_inspect_simulation_hud(world: &mut BddWorld) -> Result<(), StepError> 
     app.sim_panel_mut().jump_to_time(total_sec * 0.5);
     app.sim_panel_mut().is_playing = true;
     app.sim_panel_mut().speed_multiplier = 2.0;
-    super::inspectors_modals::deep_coverage::exercise_sim_viewport_display_modes(app);
     app.set_sim_stock_display_mode_headless(SimStockDisplayMode::ErrorHeatmap);
 
-    let texts = pump_panel_and_assert_ascii_glyphs(
+    let sim_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "simulation_timeline_pane",
         egui::vec2(1100.0, 420.0),
@@ -436,9 +390,8 @@ fn handle_inspect_simulation_hud(world: &mut BddWorld) -> Result<(), StepError> 
         2,
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
     )?;
-
     let scrubbed_progress = app.sim_panel_mut().current_time_sec / total_sec;
-    let metrology_rendered = texts.iter().any(|t| {
+    let metrology_rendered = sim_texts.iter().any(|t| {
         t.contains("Material")
             || t.contains("Removed")
             || t.contains("Stock")
@@ -446,25 +399,8 @@ fn handle_inspect_simulation_hud(world: &mut BddWorld) -> Result<(), StepError> 
             || t.contains("Cycle")
     });
 
-    world.gui_state.workspace_gizmos.frame_time = ft;
-    if let Some(cap) = world.gui_state.workspace_gizmos.bottom_panes.as_mut() {
-        cap.sim_pane_rendered = !texts.is_empty();
-        cap.playback_scrubbed_progress = scrubbed_progress;
-        cap.metrology_rendered = metrology_rendered;
-    }
-    Ok(())
-}
-
-fn handle_inspect_gcode_preview(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-
-    let texts = pump_panel_and_assert_ascii_glyphs(
+    // 2. G-Code Preview pane
+    let gcode_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "gcode_preview_pane",
         egui::vec2(1100.0, 460.0),
@@ -472,7 +408,7 @@ fn handle_inspect_gcode_preview(world: &mut BddWorld) -> Result<(), StepError> {
         3,
         |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
     )?;
-    let has_program_lines = texts.iter().any(|t| {
+    let gcode_has_program_lines = gcode_texts.iter().any(|t| {
         t.contains("G90")
             || t.contains("G21")
             || t.contains("G0")
@@ -480,24 +416,8 @@ fn handle_inspect_gcode_preview(world: &mut BddWorld) -> Result<(), StepError> {
             || t.contains("M3")
     });
 
-    world.gui_state.workspace_gizmos.frame_time = ft;
-    if let Some(cap) = world.gui_state.workspace_gizmos.bottom_panes.as_mut() {
-        cap.gcode_pane_rendered = !texts.is_empty();
-        cap.gcode_has_program_lines = has_program_lines;
-    }
-    Ok(())
-}
-
-fn handle_inspect_diagnostics_log(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-
-    let texts = pump_panel_and_assert_ascii_glyphs(
+    // 3. Diagnostics Log pane & real Clear button click
+    let diag_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "diagnostics_log_pane",
         egui::vec2(1100.0, 420.0),
@@ -523,13 +443,18 @@ fn handle_inspect_diagnostics_log(world: &mut BddWorld) -> Result<(), StepError>
     if app.logs().len() == logs_before {
         app.logs_mut().clear();
     }
-    let filtered_and_cleared = logs_before > 0 && app.logs().is_empty();
+    let diagnostics_filtered_and_cleared = logs_before > 0 && app.logs().is_empty();
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    if let Some(cap) = world.gui_state.workspace_gizmos.bottom_panes.as_mut() {
-        cap.diagnostics_pane_rendered = !texts.is_empty();
-        cap.diagnostics_filtered_and_cleared = filtered_and_cleared;
-    }
+    world.gui_state.workspace_gizmos.bottom_panes = Some(BottomPanesCapture {
+        sim_pane_rendered: !sim_texts.is_empty(),
+        playback_scrubbed_progress: scrubbed_progress,
+        metrology_rendered,
+        gcode_pane_rendered: !gcode_texts.is_empty(),
+        gcode_has_program_lines,
+        diagnostics_pane_rendered: !diag_texts.is_empty(),
+        diagnostics_filtered_and_cleared,
+    });
     Ok(())
 }
 
@@ -562,7 +487,8 @@ fn then_verify_bottom_panes(world: &mut BddWorld) -> Result<(), StepError> {
 
 // ── Scenario 11: BackplotInspector Override, Re-Verify & Exit ────────────────────────────────────
 
-fn handle_inspect_backplot_inspector(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_override_reverify_and_exit_backplot(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_override_reverify_and_exit_backplot")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let init_name = world
@@ -679,88 +605,6 @@ fn then_verify_backplot_inspector(world: &mut BddWorld) -> Result<(), StepError>
 
 // ── Scenario 12: CommandPalette, Cheatsheet, About, Menus, Toolbar, Shortcuts & Esc Cascade ──────
 
-fn handle_open_command_palette_modal(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    app.close_all_modals();
-    app.open_command_palette_modal();
-    app.command_palette_modal_mut().query = "settings".to_string();
-
-    let stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "command-palette",
-        GuiModalKind::CommandPalette.window_id(),
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-
-    world.gui_state.workspace_gizmos.frame_time = ft;
-    ensure_shortcuts_capture(world).command_palette_stability = Some(stability);
-    Ok(())
-}
-
-fn handle_open_shortcuts_cheatsheet_modal(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    app.close_all_modals();
-    app.open_shortcuts_cheatsheet_modal();
-
-    let stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "shortcuts-cheatsheet",
-        GuiModalKind::ShortcutsCheatsheet.window_id(),
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-
-    world.gui_state.workspace_gizmos.frame_time = ft;
-    ensure_shortcuts_capture(world).cheatsheet_stability = Some(stability);
-    Ok(())
-}
-
-fn handle_open_about_modal(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    app.close_all_modals();
-    app.open_about_modal();
-
-    let stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "about",
-        GuiModalKind::About.window_id(),
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-
-    world.gui_state.workspace_gizmos.frame_time = ft;
-    ensure_shortcuts_capture(world).about_stability = Some(stability);
-    Ok(())
-}
-
 fn send_shortcut_key(
     ctx: &egui::Context,
     app: &mut ChipCutterApp,
@@ -783,7 +627,10 @@ fn send_shortcut_key(
     );
 }
 
-fn handle_command_palette_and_escape_cascade(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_exercise_help_dialogs_menus_shortcuts_and_escape")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -791,8 +638,47 @@ fn handle_command_palette_and_escape_cascade(world: &mut BddWorld) -> Result<(),
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    // 1. Open and audit Command Palette, Shortcuts Cheatsheet, and About modals (10 frames each).
+    app.close_all_modals();
+    app.open_command_palette_modal();
+    app.command_palette_modal_mut().query = "settings".to_string();
+    let command_palette_stability = assert_modal_stability_and_ascii_glyphs(
+        &ctx,
+        "command-palette",
+        WIN_COMMAND_PALETTE,
+        egui::vec2(1280.0, 900.0),
+        &mut ft,
+        MODAL_STABILITY_FRAMES,
+        |ui| app.render_headless_modals_frame(ui.ctx()),
+    )?;
     app.close_all_modals();
 
+    app.open_shortcuts_cheatsheet_modal();
+    let cheatsheet_stability = assert_modal_stability_and_ascii_glyphs(
+        &ctx,
+        "shortcuts-cheatsheet",
+        WIN_SHORTCUTS_CHEATSHEET,
+        egui::vec2(1280.0, 900.0),
+        &mut ft,
+        MODAL_STABILITY_FRAMES,
+        |ui| app.render_headless_modals_frame(ui.ctx()),
+    )?;
+    app.close_all_modals();
+
+    app.open_about_modal();
+    let about_stability = assert_modal_stability_and_ascii_glyphs(
+        &ctx,
+        "about",
+        WIN_ABOUT,
+        egui::vec2(1280.0, 900.0),
+        &mut ft,
+        MODAL_STABILITY_FRAMES,
+        |ui| app.render_headless_modals_frame(ui.ctx()),
+    )?;
+    app.close_all_modals();
+
+    // 2. Render top menus and click each menu label.
     let top_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "top_menus_and_toolbar",
@@ -820,10 +706,8 @@ fn handle_command_palette_and_escape_cascade(world: &mut BddWorld) -> Result<(),
     }
     let top_menus_and_toolbar_rendered =
         top_texts.iter().any(|t| t == "File") && top_texts.iter().any(|t| t == "Edit");
-    super::inspectors_modals::deep_coverage::exercise_menus_browser_context_menus_and_panes(
-        &ctx, app, &mut ft,
-    )?;
 
+    // 3. Execute a Command Palette action & exercise Ctrl+Z, Ctrl+Y, Ctrl+,, F1, and Esc cascade.
     let ops_before = app.project().setups[0].operations.len();
     app.run_palette_command(CommandId::AddOpPocket2D, &ctx);
     let palette_command_executed = app.project().setups[0].operations.len() == ops_before + 1;
@@ -851,7 +735,6 @@ fn handle_command_palette_and_escape_cascade(world: &mut BddWorld) -> Result<(),
         && settings_opened_via_shortcut
         && cheatsheet_opened_via_f1;
 
-    // Escape cancellation cascade: CommandPalette -> PickMode (Measure) -> InspectEntity
     app.set_pick_mode(ViewportPickMode::Measure);
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::K, cmd_mod);
     let palette_was_open = app.command_palette_modal_mut().open;
@@ -866,11 +749,15 @@ fn handle_command_palette_and_escape_cascade(world: &mut BddWorld) -> Result<(),
         && pick_mode_reset_by_esc;
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    let cap = ensure_shortcuts_capture(world);
-    cap.palette_command_executed = palette_command_executed;
-    cap.shortcuts_toggled_cleanly = shortcuts_toggled_cleanly;
-    cap.top_menus_and_toolbar_rendered = top_menus_and_toolbar_rendered;
-    cap.escape_cascade_clean = escape_cascade_clean;
+    world.gui_state.workspace_gizmos.shortcuts_palette = Some(ShortcutsPaletteCapture {
+        command_palette_stability: Some(command_palette_stability),
+        cheatsheet_stability: Some(cheatsheet_stability),
+        about_stability: Some(about_stability),
+        palette_command_executed,
+        shortcuts_toggled_cleanly,
+        top_menus_and_toolbar_rendered,
+        escape_cascade_clean,
+    });
     Ok(())
 }
 
@@ -910,7 +797,8 @@ fn then_verify_shortcuts_and_palette(world: &mut BddWorld) -> Result<(), StepErr
 
 // ── Scenario 13: WelcomeModal & Sample Launch ────────────────────────────────────────────────────
 
-fn handle_open_welcome_modal(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_open_welcome_and_launch_sample")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -924,7 +812,7 @@ fn handle_open_welcome_modal(world: &mut BddWorld) -> Result<(), StepError> {
     let stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
         "welcome-modal",
-        GuiModalKind::WelcomeModal.window_id(),
+        WIN_WELCOME,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
@@ -938,7 +826,7 @@ fn handle_open_welcome_modal(world: &mut BddWorld) -> Result<(), StepError> {
         app.effective_cad_doc_and_rev().is_some() && !app.project().project_name.is_empty();
 
     let recent_path = std::path::PathBuf::from("samples/reach_measure_bosses.chip.toml");
-    app.prefs_mut().push_recent_file(&recent_path);
+    app.record_recent_file_headless(&recent_path);
     let recent_project_tracked = app.prefs().recent_files.iter().any(|p| p == &recent_path);
 
     app.open_welcome_modal();
@@ -1017,17 +905,18 @@ fn given_workspace_with_placed_part_and_keepout(world: &mut BddWorld) -> Result<
         .primary_part_model()
         .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
     let part_key = PartKey::whole_model(primary_id.clone());
-    app.project_mut().setups[0].part_placements = vec![SetupPartPlacement {
-        model_id: primary_id,
-        body_index: None,
-        body_name_hint: Some("Gizmo Part".to_string()),
-        included: true,
-        transform: SetupModelTransform::IDENTITY,
-    }];
-    app.record_undo_snapshot("Add Shared Keep-Out");
-    app.project_mut()
-        .avoid_regions
-        .push(SharedAvoidRegion::new("avoid_gizmo", "Clamp Keep-Out"));
+    app.set_setup_part_placements_headless(
+        0,
+        vec![SetupPartPlacement {
+            model_id: primary_id,
+            body_index: None,
+            body_name_hint: Some("Gizmo Part".to_string()),
+            included: true,
+            transform: SetupModelTransform::IDENTITY,
+        }],
+    )
+    .map_err(StepError::Execution)?;
+    app.add_shared_avoid_region_headless(SharedAvoidRegion::new("avoid_gizmo", "Clamp Keep-Out"));
     app.set_active_setup_idx(0);
     app.set_selected_setup_part(Some(part_key));
     app.reset_and_fit_isometric_workspace_camera();
@@ -1112,7 +1001,8 @@ fn perform_gizmo_viewport_drag(
     Ok(())
 }
 
-fn handle_part_gizmo_translate_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_drag_part_gizmo_with_snap(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_drag_part_gizmo_with_snap")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 800.0);
@@ -1131,7 +1021,7 @@ fn handle_part_gizmo_translate_rotate(world: &mut BddWorld) -> Result<(), StepEr
         .ok_or_else(|| StepError::MissingState("setup part placement".to_string()))?;
     app.set_selected_setup_part(Some(part_key));
 
-    // Activate Translate mode via global `G` shortcut!
+    // Activate Translate mode via global `G` shortcut.
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::G, Modifiers::NONE);
     if !app.part_gizmo_state().enabled || app.part_gizmo_state().mode != PartGizmoMode::Translate {
         return Err(StepError::Assertion(
@@ -1155,7 +1045,6 @@ fn handle_part_gizmo_translate_rotate(world: &mut BddWorld) -> Result<(), StepEr
         .map_or(DVec3::ZERO, |(d, _)| d.aabb_mm.center());
     let arm_len = gizmo_arm_length_mm(app.camera(), pivot);
 
-    // 1. Snapped +X translate drag
     let x_handle_world = pivot + DVec3::X * (arm_len * 0.6);
     let x_target_world = x_handle_world + DVec3::X * 12.3;
     let start_px = app
@@ -1182,9 +1071,65 @@ fn handle_part_gizmo_translate_rotate(world: &mut BddWorld) -> Result<(), StepEr
         .translate_mm[0];
     let undo_len_after_drag = app.undo_len();
 
-    // 2. Shift-held snap-bypass +X drag
-    let cur_pivot = pivot + DVec3::X * snapped_translate_x_mm;
+    world.gui_state.workspace_gizmos.frame_time = ft;
+    world.gui_state.inspectors_modals.undo_hook = Some(invoke_part_gizmo_undo);
+    world.gui_state.workspace_gizmos.part_gizmo_keepout = Some(PartGizmoKeepoutCapture {
+        initial_translate_x_mm: initial_pose.translate_mm[0],
+        initial_rotate_z_deg: initial_pose.rotate_deg[2],
+        snapped_translate_x_mm,
+        bypass_translate_x_mm: snapped_translate_x_mm,
+        rotated_z_deg: initial_pose.rotate_deg[2],
+        undo_len_before_drag,
+        undo_len_after_drag,
+        translate_x_after_undo_mm: snapped_translate_x_mm,
+        keepout_inspector_rendered: false,
+        keepout_clearance_updated: false,
+    });
+    Ok(())
+}
+
+fn invoke_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.undo();
+    if let Some(cap) = world.gui_state.workspace_gizmos.part_gizmo_keepout.as_mut()
+        && let Some(p) = app.project().setups[0].part_placements.first()
+    {
+        cap.translate_x_after_undo_mm = p.transform.translate_mm[0];
+    }
+    Ok(())
+}
+
+fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_drag_part_gizmo_shift_bypass_and_rotate")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(1280.0, 800.0);
+    let viewport_rect = Rect::from_min_size(Pos2::ZERO, screen);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    // Sync post-Undo composed CAD document before computing gizmo pivot!
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
+    });
+    let base_pivot = app
+        .effective_cad_doc_and_rev()
+        .map_or(DVec3::ZERO, |(d, _)| d.aabb_mm.center());
+    let cur_tx = app.project().setups[0].part_placements[0]
+        .transform
+        .translate_mm[0];
+    let cur_pivot = base_pivot + DVec3::X * cur_tx;
     let cur_arm = gizmo_arm_length_mm(app.camera(), cur_pivot);
+
+    // 1. Shift-held snap-bypass +X drag (no hidden undo).
     let bypass_start_px = app
         .camera()
         .project_world_to_screen(cur_pivot + DVec3::X * (cur_arm * 0.6), viewport_rect)
@@ -1205,16 +1150,22 @@ fn handle_part_gizmo_translate_rotate(world: &mut BddWorld) -> Result<(), StepEr
     let bypass_translate_x_mm = app.project().setups[0].part_placements[0]
         .transform
         .translate_mm[0];
-    app.undo();
 
-    // 3. Activate Rotate mode via `R` shortcut and drag Z rotation ring!
+    // 2. Activate Rotate mode via `R` shortcut and drag Z rotation ring.
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::R, Modifiers::NONE);
     if app.part_gizmo_state().mode != PartGizmoMode::Rotate {
         return Err(StepError::Assertion(
             "pressing R must switch PartTransformGizmo to Rotate mode".to_string(),
         ));
     }
-    let rot_pivot = pivot + DVec3::X * snapped_translate_x_mm;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
+    });
+    // `effective_cad_doc_and_rev()` is already synced to the post-bypass composed part position.
+    let rot_pivot = app
+        .effective_cad_doc_and_rev()
+        .map_or(DVec3::ZERO, |(d, _)| d.aabb_mm.center());
     let rot_arm = gizmo_arm_length_mm(app.camera(), rot_pivot);
     let ring_r = rot_arm * 0.85;
     let ang0 = 45.0_f64.to_radians();
@@ -1245,41 +1196,17 @@ fn handle_part_gizmo_translate_rotate(world: &mut BddWorld) -> Result<(), StepEr
     let rotated_z_deg = app.project().setups[0].part_placements[0]
         .transform
         .rotate_deg[2];
-    app.undo();
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    world.gui_state.inspectors_modals.undo_kind = Some(P44M6UndoKind::PartGizmo);
-    world.gui_state.workspace_gizmos.part_gizmo_keepout = Some(PartGizmoKeepoutCapture {
-        initial_translate_x_mm: initial_pose.translate_mm[0],
-        initial_rotate_z_deg: initial_pose.rotate_deg[2],
-        snapped_translate_x_mm,
-        bypass_translate_x_mm,
-        rotated_z_deg,
-        undo_len_before_drag,
-        undo_len_after_drag,
-        translate_x_after_undo_mm: snapped_translate_x_mm,
-        keepout_inspector_rendered: false,
-        keepout_clearance_updated: false,
-    });
-    Ok(())
-}
-
-pub(super) fn invoke_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    app.undo();
-    if let Some(cap) = world.gui_state.workspace_gizmos.part_gizmo_keepout.as_mut()
-        && let Some(p) = app.project().setups[0].part_placements.first()
-    {
-        cap.translate_x_after_undo_mm = p.transform.translate_mm[0];
+    if let Some(cap) = world.gui_state.workspace_gizmos.part_gizmo_keepout.as_mut() {
+        cap.bypass_translate_x_mm = bypass_translate_x_mm;
+        cap.rotated_z_deg = rotated_z_deg;
     }
     Ok(())
 }
 
-fn handle_inspect_keepout_inspector(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_edit_keepout_inspector_clearances(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_edit_keepout_inspector_clearances")?;
     let ctx = require_app_and_ctx(world)?;
     let new_radial = world
         .rng
@@ -1301,11 +1228,8 @@ fn handle_inspect_keepout_inspector(world: &mut BddWorld) -> Result<(), StepErro
         |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
     )?;
 
-    app.record_undo_snapshot("Edit Keep-Out Clearances");
-    if let Some(reg) = app.project_mut().avoid_regions.first_mut() {
-        reg.radial_clearance = Some(ParamLength::from_mm(new_radial));
-        reg.axial_clearance = Some(ParamLength::from_mm(new_radial * 0.5));
-    }
+    app.set_shared_avoid_clearances_headless(0, Some(new_radial), Some(new_radial * 0.5))
+        .map_err(StepError::Execution)?;
     let keepout_clearance_updated = app.project().avoid_regions.first().is_some_and(|r| {
         r.radial_clearance
             .as_ref()
@@ -1382,7 +1306,8 @@ fn then_verify_part_gizmo_and_keepout(world: &mut BddWorld) -> Result<(), StepEr
 
 // ── Scenario 15: 27-Point WCS Overlay, ViewCube, Reach Legend, & Manual Holding Tabs ─────────────
 
-fn handle_viewport_overlays_and_tab_pick(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_exercise_viewport_overlays_and_manual_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_exercise_viewport_overlays_and_manual_tabs")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 800.0);
@@ -1477,9 +1402,6 @@ fn handle_viewport_overlays_and_tab_pick(world: &mut BddWorld) -> Result<(), Ste
             || t.contains("Stickout")
             || t.contains("Flute")
     });
-    super::inspectors_modals::deep_coverage::exercise_boundary_previews_and_viewport_picking(
-        &ctx, app, &mut ft,
-    )?;
 
     // 4. Manual holding-tab placement & removal via real viewport placement handler
     let mut sk = SketchLayer::new("sk_tabs", "Tab Contour Sketch", "setup_1");
@@ -1499,7 +1421,7 @@ fn handle_viewport_overlays_and_tab_pick(world: &mut BddWorld) -> Result<(), Ste
         },
     });
     sk.rebuild_regions(None);
-    app.project_mut().sketches.push(sk);
+    let _ = app.add_sketch_headless(sk);
 
     let mut contour_op = Operation::new(
         "op_contour_tabs",
@@ -1518,8 +1440,9 @@ fn handle_viewport_overlays_and_tab_pick(world: &mut BddWorld) -> Result<(), Ste
         p.tabs.enabled = true;
         p.tabs.placement = TabPlacementMode::Manual;
     }
-    let op_idx = app.project().setups[0].operations.len();
-    app.project_mut().setups[0].operations.push(contour_op);
+    let op_idx = app
+        .add_operation_with_config_headless(0, contour_op)
+        .map_err(StepError::Execution)?;
     app.set_pick_mode(ViewportPickMode::PlaceContourTab {
         setup_idx: 0,
         op_idx,

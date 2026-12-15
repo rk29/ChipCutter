@@ -38,7 +38,7 @@ use super::state::{BrowserGeneratedNames, BrowserSelectObservation, DragReorderO
 use crate::{
     builders::gui_harness::{
         HeadlessBrowserSession, click_primary, find_text_rect, find_text_rect_containing,
-        new_headless_app, pump_ui_frame,
+        pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
     steps::{
@@ -730,8 +730,8 @@ fn when_invoke_history_action(
 }
 
 fn when_invoke_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = super::inspectors_modals::try_invoke_p44_m6_undo(world) {
-        return res;
+    if let Some(hook) = world.gui_state.inspectors_modals.undo_hook {
+        return hook(world);
     }
     if world.gui_state.rename_capture.is_some() || world.gui_state.menu_capture.is_some() {
         return super::browser_controls::when_invoke_undo_in_browser(world);
@@ -1624,7 +1624,7 @@ fn given_open_cad_model_in_3d_viewport(world: &mut BddWorld) -> Result<(), StepE
         Operation::new("op_drill", "Drill Target", OperationKind::DrillBore),
     ];
 
-    let (_egui_ctx, mut app) = new_headless_app();
+    let (_egui_ctx, mut app) = world.open_desktop_session(None)?;
     app.install_headless_scene(project, Arc::clone(&doc), 1, ToolpathCache::new(16), 0);
     app.sync_viewport_scene_state();
 
