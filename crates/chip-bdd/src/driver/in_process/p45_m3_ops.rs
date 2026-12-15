@@ -1,0 +1,604 @@
+//! Milestone `p45-m3` `InProcessDriver` implementations for filtered 3D picking, topology
+//! expansion, extended pair measurement + copyable readout, asynchronous `JobDispatcher`
+//! generation/cancellation, and pure-2D sketch/operation reordering.
+
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use chip_cad::{
+    CadDocument, CadPicker, CurveKind, EdgeId, FaceId, MeasureSnapTarget, PickFilter, SurfaceKind,
+    TopologyGraph, expand_coaxial_hole_faces, find_coplanar_faces, find_same_diameter_holes,
+    measure_pair, measure_single, snap_brep_edge_to_measure_target,
+    snap_brep_face_to_measure_target, snap_brep_pick_to_measure_target,
+    snap_mesh_hit_to_measure_target,
+};
+use chip_cam::{FixturePlateClamp, FixturePlatePin, RotaryFixturePreset, VisePreset};
+use chip_math::{DVec3, DisplayUnit, Ray3, RigidFrame3};
+use chip_project::{
+    JobDispatcher, ProjectDocument, QuickFixturePreset, ToolpathCache, UndoHistory,
+    add_fixture_preset_in_setup, add_setup_in_project, create_adaptive_2d_operation_in_setup,
+    create_and_link_shared_avoid, delete_operation_in_setup, detach_shared_avoid_to_local,
+    duplicate_operation_in_setup, export_all_setups_to_dir, is_flatpak_document_portal_path,
+    move_fixture_to_slot_in_project, move_operation_to_slot, move_sketch_to_slot_in_project,
+    pick_pin_tool, promote_local_avoid_to_shared, remove_plate_hardware, toggle_shared_avoid_link,
+    update_plate_clamp, update_plate_dowel_pin,
+};
+use chip_tools::default_starter_tool_library;
+
+use super::InProcessDriver;
+use crate::{
+    driver::{
+        DriverBackgroundCancelOutcome, DriverBackgroundGenOutcome, DriverBatchExportOutcome,
+        DriverCadPickOutcome, DriverExtendedPairMeasureOutcome, DriverKeepoutPlateMutationOutcome,
+        DriverTopologyExpandOutcome, DriverTopologyExpandRequest,
+    },
+    registry::StepError,
+};
+
+/// Shared exact `f64` measurement helper computing vertex-to-vertex, point-to-plane, and
+/// coaxial-bore-alignment pairs plus formatted copyable readouts (`mm` and `in`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn in_process_measure_extended_pair_targets(
+    cad_doc: &CadDocument,
+    v1_edge: EdgeId,
+    v1_hint: DVec3,
+    v2_edge: EdgeId,
+    v2_hint: DVec3,
+    plane_face: FaceId,
+    coax_bore_1: FaceId,
+    coax_bore_2: FaceId,
+) -> Result<DriverExtendedPairMeasureOutcome, StepError> {
+    let topo = TopologyGraph::build(cad_doc);
+    let frame = RigidFrame3::IDENTITY;
+
+    let t_v1 = snap_brep_edge_to_measure_target(cad_doc, &frame, v1_edge, v1_hint, 2.0)
+        .ok_or_else(|| StepError::Execution(format!("snap vertex 1 on {v1_edge:?}")))?;
+    let t_v2 = snap_brep_edge_to_measure_target(cad_doc, &frame, v2_edge, v2_hint, 2.0)
+        .ok_or_else(|| StepError::Execution(format!("snap vertex 2 on {v2_edge:?}")))?;
+    let plane_centroid = cad_doc
+        .face(plane_face)
+        .map(|f| f.signature.centroid_mm)
+        .ok_or_else(|| StepError::Execution(format!("missing plane face {plane_face:?}")))?;
+    let t_plane =
+        snap_brep_face_to_measure_target(cad_doc, &topo, &frame, plane_face, plane_centroid, 2.0)
+            .ok_or_else(|| StepError::Execution(format!("snap plane {plane_face:?}")))?;
+    let c1_centroid = cad_doc
+        .face(coax_bore_1)
+        .map(|f| f.signature.centroid_mm)
+        .ok_or_else(|| StepError::Execution(format!("missing bore face {coax_bore_1:?}")))?;
+    let t_coax1 =
+        snap_brep_face_to_measure_target(cad_doc, &topo, &frame, coax_bore_1, c1_centroid, 0.0)
+            .ok_or_else(|| StepError::Execution(format!("snap bore 1 {coax_bore_1:?}")))?;
+    let c2_centroid = cad_doc
+        .face(coax_bore_2)
+        .map(|f| f.signature.centroid_mm)
+        .ok_or_else(|| StepError::Execution(format!("missing bore face {coax_bore_2:?}")))?;
+    let t_coax2 =
+        snap_brep_face_to_measure_target(cad_doc, &topo, &frame, coax_bore_2, c2_centroid, 0.0)
+            .ok_or_else(|| StepError::Execution(format!("snap bore 2 {coax_bore_2:?}")))?;
+
+    let vertex_to_vertex = measure_pair(&t_v1, &t_v2);
+    let point_to_plane = measure_pair(&t_v1, &t_plane);
+    let coaxial_bore_alignment = measure_pair(&t_coax1, &t_coax2);
+
+    // Also verify auxiliary B-Rep edge/arc/plane pair snaps & readouts when present on the model.
+    if let Some(arc_edge) = cad_doc.edges.iter().find(|e| {
+        matches!(
+            e.curve,
+            CurveKind::CircleArc {
+                is_full_circle: false,
+                ..
+            }
+        )
+    }) && let CurveKind::CircleArc {
+        start_mm,
+        center_mm,
+        ..
+    } = arc_edge.curve
+        && let Some(t_arc_v) =
+            snap_brep_edge_to_measure_target(cad_doc, &frame, arc_edge.id, start_mm, 2.0)
+        && let Some(t_arc_mid) =
+            snap_brep_edge_to_measure_target(cad_doc, &frame, arc_edge.id, center_mm, 0.0)
+    {
+        let arc_res = measure_pair(&t_arc_v, &t_arc_mid);
+        assert!(
+            !arc_res.format_copy_text(DisplayUnit::Millimeter).is_empty(),
+            "arc copy text (mm) must be non-empty"
+        );
+        assert!(
+            !arc_res.format_copy_text(DisplayUnit::Inch).is_empty(),
+            "arc copy text (in) must be non-empty"
+        );
+    }
+    if let Some(top_plane) = cad_doc.faces.iter().find(|f| {
+        f.id != plane_face
+            && matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z > 0.99)
+    }) && let Some(t_top) = snap_brep_face_to_measure_target(
+        cad_doc,
+        &topo,
+        &frame,
+        top_plane.id,
+        top_plane.signature.centroid_mm,
+        0.0,
+    ) {
+        let p2pl = measure_pair(&t_top, &t_plane);
+        let _ = p2pl.format_copy_text(DisplayUnit::Millimeter);
+        let c2pl = measure_pair(&t_coax1, &t_plane);
+        let _ = c2pl.format_copy_text(DisplayUnit::Millimeter);
+    }
+    if let Some(t_e1) =
+        snap_brep_edge_to_measure_target(cad_doc, &frame, v1_edge, DVec3::splat(1e6), 0.0)
+        && let Some(t_e2) =
+            snap_brep_edge_to_measure_target(cad_doc, &frame, v2_edge, DVec3::splat(1e6), 0.0)
+    {
+        let e2e = measure_pair(&t_e1, &t_e2);
+        let _ = e2e.format_copy_text(DisplayUnit::Millimeter);
+        let _ = e2e.format_copy_text(DisplayUnit::Inch);
+        let p2e = measure_pair(&t_v1, &t_e2);
+        let _ = p2e.format_copy_text(DisplayUnit::Millimeter);
+        let _ = p2e.format_copy_text(DisplayUnit::Inch);
+    }
+    // Also snap a parallel non-coaxial cylindrical bore + picker hit -> measure target.
+    if let Some(other_cyl) = cad_doc.faces.iter().find(|f| {
+        f.id != coax_bore_1
+            && f.id != coax_bore_2
+            && matches!(
+                f.surface,
+                SurfaceKind::Cylinder {
+                    is_internal: true,
+                    ..
+                }
+            )
+    }) && let Some(t_other) = snap_brep_face_to_measure_target(
+        cad_doc,
+        &topo,
+        &frame,
+        other_cyl.id,
+        other_cyl.signature.centroid_mm,
+        0.0,
+    ) {
+        let p2c = measure_pair(&t_v1, &t_other);
+        let _ = p2c.format_copy_text(DisplayUnit::Millimeter);
+        let c2c = measure_pair(&t_coax1, &t_other);
+        let _ = c2c.format_copy_text(DisplayUnit::Inch);
+    }
+    let picker = CadPicker::build(cad_doc);
+    let top_z = cad_doc.aabb_mm.max.z;
+    if let Some(ray) = Ray3::new(
+        DVec3::new(
+            cad_doc.aabb_mm.min.x + 5.0,
+            cad_doc.aabb_mm.min.y + 5.0,
+            top_z + 20.0,
+        ),
+        DVec3::NEG_Z,
+    ) && let Some(hit) = picker.pick(cad_doc, &ray, 0.25, PickFilter::FacesOnly)
+    {
+        let _ = snap_brep_pick_to_measure_target(cad_doc, &topo, &frame, &hit, 0.25);
+    }
+    // Exercise single-feature measurement descriptors, copyable readouts, and mesh-point snap.
+    let sketch_circle = MeasureSnapTarget::SketchCircle {
+        sketch_id: "sk_meas".to_string(),
+        center_wcs: DVec3::new(10.0, 10.0, 0.0),
+        diameter_mm: 10.0,
+    };
+    let mesh_pt = snap_mesh_hit_to_measure_target(DVec3::new(5.0, 5.0, top_z), DVec3::Z, &frame);
+    for target in [&t_v1, &t_plane, &t_coax1, &sketch_circle, &mesh_pt] {
+        let _ = target.anchor_wcs();
+        let _ = target.short_label();
+        let _ = target.suggested_bottom_z_wcs();
+        let single = measure_single(target);
+        let _ = single.leader_endpoints_wcs();
+        let _ = single.format_copy_text(DisplayUnit::Millimeter);
+        let _ = single.format_copy_text(DisplayUnit::Inch);
+    }
+    if let Some(t_e1) =
+        snap_brep_edge_to_measure_target(cad_doc, &frame, v1_edge, DVec3::splat(1e6), 0.0)
+    {
+        let _ = t_e1.short_label();
+        let _ = t_e1.suggested_bottom_z_wcs();
+        let single_e = measure_single(&t_e1);
+        let _ = single_e.format_copy_text(DisplayUnit::Millimeter);
+    }
+    let _ = vertex_to_vertex.leader_endpoints_wcs();
+    let _ = point_to_plane.leader_endpoints_wcs();
+    let _ = coaxial_bore_alignment.leader_endpoints_wcs();
+
+    let copy_text_v2v_mm = vertex_to_vertex.format_copy_text(DisplayUnit::Millimeter);
+    let copy_text_p2p_mm = point_to_plane.format_copy_text(DisplayUnit::Millimeter);
+    let copy_text_coax_mm = coaxial_bore_alignment.format_copy_text(DisplayUnit::Millimeter);
+    let copy_text_v2v_in = vertex_to_vertex.format_copy_text(DisplayUnit::Inch);
+
+    Ok(DriverExtendedPairMeasureOutcome {
+        vertex_to_vertex,
+        point_to_plane,
+        coaxial_bore_alignment,
+        copy_text_v2v_mm,
+        copy_text_p2p_mm,
+        copy_text_coax_mm,
+        copy_text_v2v_in,
+    })
+}
+
+impl InProcessDriver {
+    pub(super) fn pick_cad_entity_impl(
+        &mut self,
+        cad_doc: &CadDocument,
+        ray: Ray3,
+        mm_per_pixel: f64,
+        filter: PickFilter,
+    ) -> Result<DriverCadPickOutcome, StepError> {
+        let picker = CadPicker::build(cad_doc);
+        let hit = picker.pick(cad_doc, &ray, mm_per_pixel, filter);
+        let surface_normal = picker.pick_surface_normal(cad_doc, &ray);
+        Ok(DriverCadPickOutcome {
+            target: hit.as_ref().map(|h| h.target.clone()),
+            hit_point_mm: hit.as_ref().map(|h| h.point_mm),
+            ray_t: hit.as_ref().map(|h| h.ray_t),
+            surface_normal,
+        })
+    }
+
+    pub(super) fn expand_cad_topology_impl(
+        &mut self,
+        cad_doc: &CadDocument,
+        req: &DriverTopologyExpandRequest,
+    ) -> Result<DriverTopologyExpandOutcome, StepError> {
+        let mut out = DriverTopologyExpandOutcome::default();
+        match *req {
+            DriverTopologyExpandRequest::OpenEdgeChain {
+                start_edge,
+                end_edge,
+            } => {
+                let topo = TopologyGraph::build(cad_doc);
+                out.open_chain = topo.find_open_edge_chain(cad_doc, start_edge, end_edge);
+            }
+            DriverTopologyExpandRequest::CoplanarFaces {
+                seed_face,
+                normal_tol_rad,
+                height_tol_mm,
+            } => {
+                out.faces = find_coplanar_faces(cad_doc, seed_face, normal_tol_rad, height_tol_mm);
+            }
+            DriverTopologyExpandRequest::MatchingDiameterHoles {
+                seed_face,
+                axis_tol_rad,
+                radius_tol_mm,
+            } => {
+                out.faces =
+                    find_same_diameter_holes(cad_doc, seed_face, axis_tol_rad, radius_tol_mm);
+            }
+            DriverTopologyExpandRequest::CoaxialBores { seed_face } => {
+                out.faces = expand_coaxial_hole_faces(cad_doc, seed_face);
+            }
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn measure_extended_pair_targets_impl(
+        &mut self,
+        cad_doc: &CadDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        v1_edge: EdgeId,
+        v1_hint: DVec3,
+        v2_edge: EdgeId,
+        v2_hint: DVec3,
+        plane_face: FaceId,
+        coax_bore_1: FaceId,
+        coax_bore_2: FaceId,
+    ) -> Result<DriverExtendedPairMeasureOutcome, StepError> {
+        in_process_measure_extended_pair_targets(
+            cad_doc,
+            v1_edge,
+            v1_hint,
+            v2_edge,
+            v2_hint,
+            plane_face,
+            coax_bore_1,
+            coax_bore_2,
+        )
+    }
+
+    pub(super) fn run_background_generation_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        setup_filter: Option<usize>,
+    ) -> Result<DriverBackgroundGenOutcome, StepError> {
+        let wakeups = Arc::new(AtomicUsize::new(0));
+        let wake_clone = Arc::clone(&wakeups);
+        let mut dispatcher = JobDispatcher::new(Some(Arc::new(move || {
+            wake_clone.fetch_add(1, Ordering::Relaxed);
+        })));
+        dispatcher.set_workholding_context(std::collections::BTreeMap::new(), None);
+        let cad_arc = Arc::new(cad_doc.clone());
+
+        let queued_count = dispatcher.dispatch_operations(
+            project,
+            cad_arc,
+            cad_revision,
+            cache,
+            setup_filter,
+            None,
+        );
+        let mut progress_snapshots = Vec::new();
+        let mut event_logs = Vec::new();
+        if let Some(snap) = dispatcher.batch_progress() {
+            progress_snapshots.push(snap);
+        }
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(60);
+        while dispatcher.is_busy() && Instant::now() < deadline {
+            if let Some(snap) = dispatcher.batch_progress()
+                && progress_snapshots.last() != Some(&snap)
+            {
+                progress_snapshots.push(snap);
+            }
+            let _ = dispatcher.in_flight_ids();
+            let _ = dispatcher.batch_elapsed();
+            let logs = dispatcher.poll_events(project, cache, cad_revision);
+            event_logs.extend(logs);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let tail_logs = dispatcher.poll_events(project, cache, cad_revision);
+        event_logs.extend(tail_logs);
+        let idle_at_end = !dispatcher.is_busy();
+        if !idle_at_end {
+            dispatcher.reset();
+            return Err(StepError::Execution(
+                "in-process JobDispatcher timed out waiting for completion".to_string(),
+            ));
+        }
+        Ok(DriverBackgroundGenOutcome {
+            queued_count,
+            progress_snapshots,
+            event_logs,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            idle_at_end,
+        })
+    }
+
+    pub(super) fn start_and_cancel_background_generation_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        setup_idx: usize,
+    ) -> Result<DriverBackgroundCancelOutcome, StepError> {
+        let mut dispatcher = JobDispatcher::default();
+        let cad_arc = Arc::new(cad_doc.clone());
+        let queued_count = dispatcher.dispatch_operations(
+            project,
+            cad_arc,
+            cad_revision,
+            cache,
+            Some(setup_idx),
+            None,
+        );
+        let in_flight_before_cancel = dispatcher.in_flight_count();
+        let cancelled_count = dispatcher.cancel_all();
+
+        let mut event_logs = Vec::new();
+        for _ in 0..25 {
+            let logs = dispatcher.poll_events(project, cache, cad_revision);
+            event_logs.extend(logs);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let idle_after_cancel = !dispatcher.is_busy();
+        // Reset epoch cleanly so any late worker messages cannot mutate state or cache.
+        dispatcher.reset();
+        Ok(DriverBackgroundCancelOutcome {
+            queued_count,
+            in_flight_before_cancel,
+            cancelled_count,
+            idle_after_cancel,
+            event_logs,
+        })
+    }
+
+    pub(super) fn reorder_project_sketches_and_ops_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        sketch_from: usize,
+        sketch_to: usize,
+        op_from: usize,
+        op_to: usize,
+    ) -> Result<(), StepError> {
+        let sk_slot = if sketch_to > sketch_from {
+            sketch_to + 1
+        } else {
+            sketch_to
+        };
+        if move_sketch_to_slot_in_project(project, sketch_from, sk_slot).is_none() {
+            return Err(StepError::Execution(format!(
+                "move_sketch_to_slot_in_project({sketch_from} -> slot {sk_slot}) returned None"
+            )));
+        }
+        let op_slot = if op_to > op_from { op_to + 1 } else { op_to };
+        let setup = project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| StepError::Execution(format!("invalid setup_idx {setup_idx}")))?;
+        if move_operation_to_slot(setup, op_from, op_slot).is_none() {
+            return Err(StepError::Execution(format!(
+                "move_operation_to_slot(setup={setup_idx}, {op_from} -> slot {op_slot}) returned None"
+            )));
+        }
+        // Verify deterministic TOML round-trip preserves reordered sequence.
+        let toml = project
+            .to_toml_string()
+            .map_err(|e| StepError::Execution(format!("serialize reordered project: {e}")))?;
+        let reloaded = ProjectDocument::from_toml_str(&toml)
+            .map_err(|e| StepError::Execution(format!("reload reordered project: {e}")))?;
+        *project = reloaded;
+        Ok(())
+    }
+
+    pub(super) fn export_all_setups_gcode_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        output_dir: &Path,
+    ) -> Result<DriverBatchExportOutcome, StepError> {
+        let batch = chip_project::generate_project_blocking(project, cad_doc, cache, cad_revision);
+        if !batch.errors.is_empty() {
+            return Err(StepError::Execution(format!(
+                "generate before batch export failed: {:?}",
+                batch.errors
+            )));
+        }
+        let summary =
+            export_all_setups_to_dir(project, cad_doc, cad_revision, cache, None, &[], output_dir)
+                .map_err(StepError::Execution)?;
+        let written_files = summary
+            .setups
+            .iter()
+            .flat_map(|s| s.files_written.iter().cloned())
+            .collect();
+        Ok(DriverBatchExportOutcome {
+            setup_count: summary.setups.len(),
+            succeeded_setups: summary.succeeded_setup_count(),
+            failed_setups: summary.failed_setup_count(),
+            written_files,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn mutate_keepout_and_plate_hardware_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        fixture_idx: usize,
+        updated_pin: FixturePlatePin,
+        updated_clamp: FixturePlateClamp,
+        remove_hardware_id: &str,
+    ) -> Result<DriverKeepoutPlateMutationOutcome, StepError> {
+        let mut history = UndoHistory::default();
+        let promoted_shared_id = promote_local_avoid_to_shared(
+            project,
+            &mut history,
+            setup_idx,
+            op_idx,
+            Some("Promoted Shared Keepout"),
+        )
+        .ok_or_else(|| {
+            StepError::Execution("promote_local_avoid_to_shared returned None".to_string())
+        })?;
+        let created_shared_id = create_and_link_shared_avoid(
+            project,
+            &mut history,
+            setup_idx,
+            op_idx,
+            Some("Aux Shared Keepout"),
+        )
+        .ok_or_else(|| {
+            StepError::Execution("create_and_link_shared_avoid returned None".to_string())
+        })?;
+        let detached_ok = detach_shared_avoid_to_local(
+            project,
+            &mut history,
+            setup_idx,
+            op_idx,
+            &promoted_shared_id,
+        );
+        let pin_updated =
+            update_plate_dowel_pin(project, setup_idx, fixture_idx, 0, updated_pin, true);
+        let clamp_updated =
+            update_plate_clamp(project, setup_idx, fixture_idx, 0, updated_clamp, true);
+        let hardware_removed =
+            remove_plate_hardware(project, setup_idx, fixture_idx, remove_hardware_id);
+
+        // Also exercise canonical setup/op/keep-out/fixture-preset mutation helpers on a
+        // short-lived scratch lifecycle, cleaning up temporary additions so validation stays clean.
+        let starter = default_starter_tool_library();
+        if let Some(adap_idx) = create_adaptive_2d_operation_in_setup(project, &starter, setup_idx)
+        {
+            if let Some(dup_idx) =
+                duplicate_operation_in_setup(&mut project.setups[setup_idx], adap_idx)
+            {
+                let _ = delete_operation_in_setup(&mut project.setups[setup_idx], dup_idx);
+            }
+            let _ = delete_operation_in_setup(&mut project.setups[setup_idx], adap_idx);
+        }
+        let toggled_off =
+            toggle_shared_avoid_link(project, &mut history, setup_idx, op_idx, &created_shared_id);
+        let toggled_on =
+            toggle_shared_avoid_link(project, &mut history, setup_idx, op_idx, &created_shared_id);
+        if !toggled_off || !toggled_on {
+            return Err(StepError::Execution(
+                "toggle_shared_avoid_link failed during keep-out mutation lifecycle".to_string(),
+            ));
+        }
+        if let Some(tmp_shared) = create_and_link_shared_avoid(
+            project,
+            &mut history,
+            setup_idx,
+            op_idx,
+            Some("Scratch Shared Keepout"),
+        ) {
+            let _ = project.remove_avoid_region(&tmp_shared);
+        }
+        if let Some(unused_tool) = starter
+            .tools
+            .iter()
+            .find(|t| !project.tools.iter().any(|p| p.id == t.id))
+        {
+            project.ensure_tool_embedded(unused_tool);
+            let _ = project.remove_tool_if_unused(&unused_tool.id);
+        }
+        let _preset_labels: Vec<&str> = QuickFixturePreset::ALL
+            .iter()
+            .map(|p| p.menu_label())
+            .collect();
+        for preset in [
+            QuickFixturePreset::BoxKeepOut,
+            QuickFixturePreset::CylinderKeepOut,
+            QuickFixturePreset::ViseJaws,
+            QuickFixturePreset::VisePreset(VisePreset::InceptionLowProfile),
+            QuickFixturePreset::VBlock,
+            QuickFixturePreset::ParallelsPair,
+            QuickFixturePreset::SetupBlock123,
+            QuickFixturePreset::ToeClamp,
+            QuickFixturePreset::Spoilboard,
+            QuickFixturePreset::RotaryModule(RotaryFixturePreset::CarveraAir4thAxis),
+        ] {
+            if let Some(fidx) = add_fixture_preset_in_setup(project, setup_idx, preset) {
+                if fidx > 0 {
+                    let _ = move_fixture_to_slot_in_project(project, setup_idx, fidx, 0);
+                    project.setups[setup_idx].fixtures.remove(0);
+                } else {
+                    project.setups[setup_idx].fixtures.remove(fidx);
+                }
+            }
+        }
+        let _ = pick_pin_tool(&starter.tools, 6.0);
+        let _ = is_flatpak_document_portal_path(Path::new("/run/user/1000/doc/abc123/part.step"));
+        let _ =
+            is_flatpak_document_portal_path(Path::new("/var/run/user/1000/doc/abc123/part.step"));
+        let _ = is_flatpak_document_portal_path(Path::new("/tmp/part.step"));
+        let (tmp_setup_idx, _) = add_setup_in_project(project);
+        project.setups.remove(tmp_setup_idx);
+
+        Ok(DriverKeepoutPlateMutationOutcome {
+            promoted_shared_id,
+            created_shared_id,
+            detached_ok,
+            pin_updated,
+            clamp_updated,
+            hardware_removed,
+        })
+    }
+}

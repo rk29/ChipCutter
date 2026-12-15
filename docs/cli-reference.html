@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.44.0 · Auto-Generated from clap · 130 Commands · 1144 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.44.0 · Auto-Generated from clap · 130 Commands · 1145 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -8813,12 +8813,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-transform-model" data-cmd-slug="cmd-transform-model" data-category="analysis-import" data-search="chipcutter transform-model cmd-transform-model analysis &amp; import non-destructively rotate, scale, or translate the primary 3d model (step or stl/obj/3mf) in a `.chip.toml` project path to `.chip.toml` project file --model optional target model id to transform (defaults to the project&#39;s primary part model when omitted) --setup optional target setup (0-based index, id, or name). when set, updates that setup&#39;s rigid `setup.model_transform` instead of the project-wide `modelentry.transform` --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --rot-x set x rotation angle (degrees) --rot-y set y rotation angle (degrees) --rot-z set z rotation angle (degrees) --scale set uniform scale factor across x, y, and z --scale-x set x scale factor --scale-y set y scale factor --scale-z set z scale factor --fit-size-x uniformly scale so transformed x span equals `&lt;mm&gt;` --fit-size-y uniformly scale so transformed y span equals `&lt;mm&gt;` --fit-size-z uniformly scale so transformed z span equals `&lt;mm&gt;` --move-x set x translation (`mm`) --move-y set y translation (`mm`) --move-z set z translation (`mm`) --y-up-to-z-up apply `+90° x` (`y-up -&gt; z-up`) world rotation around model center --center-xy center transformed xy bounds on `(0, 0)` --drop-z0 drop bottom (`min z`) to `z = 0` --align-top-z0 align top (`max z`) to `z = 0` --reset reset transform to identity before applying any other flags">
+        <article class="cmd-card cmd-depth-0" id="cmd-transform-model" data-cmd-slug="cmd-transform-model" data-category="analysis-import" data-search="chipcutter transform-model cmd-transform-model analysis &amp; import non-destructively rotate, scale, or translate the primary 3d model (step or stl/obj/3mf) in a `.chip.toml` project path to `.chip.toml` project file --model optional target model id to transform (defaults to the project&#39;s primary part model when omitted) --setup optional target setup (0-based index, id, or name). when set, updates that setup&#39;s rigid `setup.model_transform` instead of the project-wide `modelentry.transform` --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --rot-x set x rotation angle (degrees) --rot-y set y rotation angle (degrees) --rot-z set z rotation angle (degrees) --scale set uniform scale factor across x, y, and z --scale-x set x scale factor --scale-y set y scale factor --scale-z set z scale factor --fit-size-x uniformly scale so transformed x span equals `&lt;mm&gt;` --fit-size-y uniformly scale so transformed y span equals `&lt;mm&gt;` --fit-size-z uniformly scale so transformed z span equals `&lt;mm&gt;` --move-x set x translation (`mm`) --move-y set y translation (`mm`) --move-z set z translation (`mm`) --y-up-to-z-up apply `+90° x` (`y-up -&gt; z-up`) world rotation around model center --mirror-x mirror model geometry across the yz plane (`x -&gt; -x`) while preserving outward surface normals --center-xy center transformed xy bounds on `(0, 0)` --drop-z0 drop bottom (`min z`) to `z = 0` --align-top-z0 align top (`max z`) to `z = 0` --reset reset transform to identity before applying any other flags">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter transform-model</code>
-                <span class="badge badge-muted">22 args</span>
+                <span class="badge badge-muted">23 args</span>
                 <span class="badge badge-cat">Analysis &amp; Import</span>
               </div>
               <div class="cmd-summary-actions">
@@ -8951,6 +8951,12 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Apply <code>+90° X</code> (<code>Y-Up -&gt; Z-Up</code>) world rotation around model center</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--mirror-x</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Mirror model geometry across the YZ plane (<code>x -&gt; -x</code>) while preserving outward surface normals</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--center-xy</code></td>

@@ -66,6 +66,9 @@ pub struct TransformModelArgs {
     /// Apply `+90° X` (`Y-Up -> Z-Up`) world rotation around model center.
     #[arg(long)]
     pub y_up_to_z_up: bool,
+    /// Mirror model geometry across the YZ plane (`x -> -x`) while preserving outward surface normals.
+    #[arg(long)]
+    pub mirror_x: bool,
     /// Center transformed XY bounds on `(0, 0)`.
     #[arg(long)]
     pub center_xy: bool,
@@ -113,6 +116,9 @@ pub fn run_transform_model(
     if args.y_up_to_z_up {
         let cur_center = raw_doc.transformed(&xf).aabb_mm.center();
         xf = xf.rotated_world_axis_deg(chip_math::DVec3::X, 90.0, cur_center);
+    }
+    if args.mirror_x {
+        xf.mirror_x = true;
     }
     if let Some(rx) = args.rot_x {
         xf.rotate_deg[0] = rx;
@@ -220,6 +226,7 @@ fn run_transform_setup_model(
         || args.fit_size_x.is_some()
         || args.fit_size_y.is_some()
         || args.fit_size_z.is_some()
+        || args.mirror_x
     {
         return Err(
             "non-rigid scaling flags (--scale / --scale-* / --fit-size-*) cannot be combined with --setup; per-Setup model transforms are rigid SE(3) poses (omit --setup to scale project-wide ModelEntry.transform)"

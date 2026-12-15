@@ -20,7 +20,7 @@ use crate::{
         DriverUnsafeBundleError,
     },
     registry::{StepError, StepRegistry},
-    steps::params::SampleCategoryKind,
+    steps::params::{ChipzPackFault, ChipzUnpackFault, SampleCategoryKind},
     world::BddWorld,
 };
 
@@ -41,23 +41,16 @@ pub struct ProjectP44State {
     pub fusion_json_expected_rpm: f64,
     pub fusion_json_report: Option<FusionImportReport>,
 
-    // Scenario 3.2: All 5 missing BundleError variants + explicit external-asset opt-in
-    pub security_matrix_ready: bool,
-    pub oversized_chipz_path: Option<PathBuf>,
-    pub external_proj_path: Option<PathBuf>,
-    pub missing_manifest_chipz_path: Option<PathBuf>,
-    pub missing_model_proj_path: Option<PathBuf>,
-    pub checksum_mismatch_chipz_path: Option<PathBuf>,
-    pub err_oversized: Option<DriverUnsafeBundleError>,
-    pub err_external: Option<DriverUnsafeBundleError>,
-    pub err_missing_manifest: Option<DriverUnsafeBundleError>,
-    pub err_missing_model: Option<DriverUnsafeBundleError>,
-    pub err_checksum_mismatch: Option<DriverUnsafeBundleError>,
+    // Single-fault `.chipz` unpack & pack security scenarios (`M2`)
+    pub pending_unpack_fault: Option<(ChipzUnpackFault, PathBuf)>,
+    pub unpack_fault_err: Option<DriverUnsafeBundleError>,
+    pub pending_pack_fault: Option<(ChipzPackFault, PathBuf)>,
+    pub pack_fault_err: Option<DriverUnsafeBundleError>,
     pub external_optin_loaded_project: Option<ProjectDocument>,
 
-    // Scenario 6.1 & 6.2: Built-in sample & tutorial catalog coverage
+    // Built-in sample & tutorial catalog coverage (`H11`)
     pub catalog_active: bool,
-    pub opened_samples: Vec<(SampleCategoryKind, SampleId, DriverLoadedSample)>,
+    pub opened_samples: Vec<(SampleId, DriverLoadedSample)>,
     pub sample_validation_reports: Vec<(String, ProjectValidationReport)>,
     pub sample_generated_op_counts: Vec<(String, usize)>,
 }
@@ -76,23 +69,67 @@ pub(crate) fn register(reg: &mut StepRegistry) {
         "the imported plain JSON tool library preserves cutter dimensions, cutting presets, and holder geometry",
         then_fusion_json_preserves_dimensions_presets_holder,
     );
+    reg.given_param(
+        "an invalid {fault:ChipzUnpackFault} portable bundle on disk",
+        given_invalid_chipz_unpack_bundle,
+    );
     reg.when(
-        "I unpack the external-asset portable bundle with explicit external-asset permission",
-        when_unpack_external_asset_with_permission,
+        "I attempt to unpack the portable bundle",
+        when_attempt_unpack_single_portable_bundle,
+    );
+    reg.then_param(
+        "unpacking rejects the {fault:ChipzUnpackFault} bundle with a clear error",
+        then_unpack_rejects_chipz_fault,
+    );
+    reg.given_param(
+        "a project on disk with the {fault:ChipzPackFault} packing fault",
+        given_invalid_chipz_pack_project,
+    );
+    reg.when(
+        "I attempt to pack the project into a portable bundle",
+        when_attempt_pack_single_portable_bundle,
+    );
+    reg.then_param(
+        "packing rejects the {fault:ChipzPackFault} project with a clear error",
+        then_pack_rejects_chipz_fault,
+    );
+    reg.when(
+        "I pack and unpack the external-asset project with explicit external-asset permission",
+        when_pack_and_unpack_external_asset_with_permission,
     );
     reg.then(
-        "unpacking with explicit external-asset permission loads the referenced project cleanly",
+        "packing and unpacking with explicit external-asset permission loads the referenced project cleanly",
         then_external_asset_optin_loads_cleanly,
     );
 
-    // ── builtin_sample_catalog_coverage.feature ──────────────────────────────────────────────
+    // ── builtin_sample_catalog_coverage.feature (`H11`) ──────────────────────────────────────
     reg.given(
         "the built-in sample project catalog is available",
         given_builtin_sample_catalog_available,
     );
     reg.when_param(
-        "I open the {category:SampleCategoryKind} built-in sample project",
-        when_open_builtin_sample_category,
+        "I open all {category:SampleCategoryKind} built-in sample projects",
+        when_open_all_builtin_samples_in_category,
+    );
+    reg.when_param(
+        "I open a representative {category:SampleCategoryKind} built-in sample project",
+        when_open_representative_builtin_sample_in_category,
+    );
+    reg.when(
+        "I open all built-in 2D and 3D tutorial projects",
+        when_open_all_builtin_tutorials,
+    );
+    reg.when(
+        "I validate the opened built-in sample projects",
+        when_validate_opened_builtin_samples,
+    );
+    reg.when(
+        "I generate toolpaths for the opened built-in sample projects",
+        when_generate_opened_builtin_samples,
+    );
+    reg.then(
+        "every opened built-in sample project validates with zero errors",
+        then_every_opened_sample_validates_zero_errors,
     );
     reg.then(
         "every opened built-in sample project generates valid toolpaths cleanly",
@@ -489,25 +526,112 @@ fn then_fusion_json_preserves_dimensions_presets_holder(
     Ok(())
 }
 
-// ── Scenario 3.2: All 5 missing BundleError variants + explicit external-asset opt-in ────────────
+// ── Single-fault `.chipz` pack & unpack security scenarios (`M2`) ───────────────────────────────
 
-pub(crate) fn given_chipz_security_matrix_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let root = alloc_p44_temp_dir(world, "p44_chipz_security")?;
+fn given_invalid_chipz_unpack_bundle(
+    world: &mut BddWorld,
+    fault: ChipzUnpackFault,
+) -> Result<(), StepError> {
+    let root = alloc_p44_temp_dir(world, "p45_chipz_unpack_fault")?;
+    let bundle_path = match fault {
+        ChipzUnpackFault::OversizedArchive => {
+            let mut entries: Vec<(String, &'static [u8])> = Vec::with_capacity(1_030);
+            for idx in 0..1_030 {
+                entries.push((format!("pad/entry_{idx:04}.txt"), b"x"));
+            }
+            let refs: Vec<(&str, &[u8])> = entries.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+            let path = root.join("oversized.chipz");
+            fs::write(&path, build_stored_zip_bytes(&refs))
+                .map_err(|e| StepError::Execution(format!("write oversized.chipz: {e}")))?;
+            path
+        }
+        ChipzUnpackFault::MissingManifest => {
+            let path = root.join("missing_manifest.chipz");
+            fs::write(
+                &path,
+                build_stored_zip_bytes(&[("README.txt", b"no manifest here")]),
+            )
+            .map_err(|e| StepError::Execution(format!("write missing_manifest.chipz: {e}")))?;
+            path
+        }
+        ChipzUnpackFault::ChecksumMismatch => {
+            let step_text =
+                build_parametric_plate_step("part.step", [60.0, 40.0, 12.0], 0.0, &[], &[], false)?;
+            let step_sha = compute_sha256_hex(step_text.as_bytes());
+            let mut tampered_proj = ProjectDocument::new("Tampered Checksum Job");
+            tampered_proj.models.push(chip_project::ModelEntry::new(
+                "model_tampered",
+                "assets/part.step",
+                &step_sha,
+            ));
+            let manifest_toml = tampered_proj
+                .to_toml_string()
+                .map_err(|e| StepError::Execution(format!("serialize tampered manifest: {e}")))?;
+            let path = root.join("tampered_checksum.chipz");
+            fs::write(
+                &path,
+                build_stored_zip_bytes(&[
+                    ("project.chip.toml", manifest_toml.as_bytes()),
+                    ("assets/part.step", b"TAMPERED_STEP_BYTES_INVALID_SHA256"),
+                ]),
+            )
+            .map_err(|e| StepError::Execution(format!("write tampered_checksum.chipz: {e}")))?;
+            path
+        }
+    };
 
-    // 1. Oversized `.chipz` archive (> 1,024 entries -> ArchiveTooLarge)
-    let mut oversized_entries: Vec<(String, &'static [u8])> = Vec::with_capacity(1_030);
-    for idx in 0..1_030 {
-        oversized_entries.push((format!("pad/entry_{idx:04}.txt"), b"x"));
-    }
-    let oversized_refs: Vec<(&str, &[u8])> = oversized_entries
-        .iter()
-        .map(|(n, b)| (n.as_str(), *b))
-        .collect();
-    let oversized_path = root.join("oversized.chipz");
-    fs::write(&oversized_path, build_stored_zip_bytes(&oversized_refs))
-        .map_err(|e| StepError::Execution(format!("write oversized.chipz: {e}")))?;
+    let st = &mut world.project_state.p44_m4;
+    st.pending_unpack_fault = Some((fault, bundle_path));
+    st.unpack_fault_err = None;
+    Ok(())
+}
 
-    // 2. External-asset project (`proj_sub/job.chip.toml` referencing `../outside_part.step`)
+fn when_attempt_unpack_single_portable_bundle(world: &mut BddWorld) -> Result<(), StepError> {
+    let (_, bundle_path) = world
+        .project_state
+        .p44_m4
+        .pending_unpack_fault
+        .clone()
+        .ok_or_else(|| StepError::MissingState("pending_unpack_fault".to_string()))?;
+    let out_dir = alloc_p44_temp_dir(world, "p45_chipz_unpack_out")?;
+    let res = world
+        .driver
+        .attempt_unpack_bundle(&bundle_path, &out_dir.join("extracted"))?;
+    world.mark_driver_exercised();
+    world.project_state.p44_m4.unpack_fault_err = res.err();
+    Ok(())
+}
+
+fn then_unpack_rejects_chipz_fault(
+    world: &mut BddWorld,
+    fault: ChipzUnpackFault,
+) -> Result<(), StepError> {
+    let (expected_kind, label) = match fault {
+        ChipzUnpackFault::OversizedArchive => (
+            DriverBundleErrorKind::ArchiveTooLarge,
+            "chipz-oversized-archive",
+        ),
+        ChipzUnpackFault::MissingManifest => (
+            DriverBundleErrorKind::MissingProjectToml,
+            "chipz-missing-manifest",
+        ),
+        ChipzUnpackFault::ChecksumMismatch => (
+            DriverBundleErrorKind::ModelHashMismatch,
+            "chipz-checksum-mismatch",
+        ),
+    };
+    verify_bundle_security_rejection(
+        world.project_state.p44_m4.unpack_fault_err.as_ref(),
+        expected_kind,
+        label,
+    )
+}
+
+fn given_invalid_chipz_pack_project(
+    world: &mut BddWorld,
+    fault: ChipzPackFault,
+) -> Result<(), StepError> {
+    let root = alloc_p44_temp_dir(world, "p45_chipz_pack_fault")?;
     let step_text = build_parametric_plate_step(
         "outside_part.step",
         [60.0, 40.0, 12.0],
@@ -518,155 +642,86 @@ pub(crate) fn given_chipz_security_matrix_on_disk(world: &mut BddWorld) -> Resul
     )?;
     let step_bytes = step_text.as_bytes();
     let step_sha = compute_sha256_hex(step_bytes);
-    fs::write(root.join("outside_part.step"), step_bytes)
-        .map_err(|e| StepError::Execution(format!("write outside_part.step: {e}")))?;
 
-    let proj_sub = root.join("proj_sub");
-    fs::create_dir_all(&proj_sub)
-        .map_err(|e| StepError::Execution(format!("mkdir proj_sub: {e}")))?;
-    let mut ext_proj = ProjectDocument::new("External Asset Job");
-    ext_proj.models.push(chip_project::ModelEntry::new(
-        "model_ext",
-        "../outside_part.step",
-        &step_sha,
-    ));
-    let ext_proj_path = proj_sub.join("external_job.chip.toml");
-    ext_proj
-        .save_to_path(&ext_proj_path)
-        .map_err(|e| StepError::Execution(format!("save external_job.chip.toml: {e}")))?;
-
-    // 3. Missing manifest `.chipz` (valid ZIP without `project.chip.toml` -> MissingProjectToml)
-    let missing_manifest_path = root.join("missing_manifest.chipz");
-    fs::write(
-        &missing_manifest_path,
-        build_stored_zip_bytes(&[("README.txt", b"no manifest here")]),
-    )
-    .map_err(|e| StepError::Execution(format!("write missing_manifest.chipz: {e}")))?;
-
-    // 4. Missing model bytes project (`missing_model.chip.toml` referencing non-existent local STEP -> MissingModelBytes)
-    let missing_dir = root.join("missing_model_dir");
-    fs::create_dir_all(&missing_dir)
-        .map_err(|e| StepError::Execution(format!("mkdir missing_model_dir: {e}")))?;
-    let mut miss_proj = ProjectDocument::new("Missing Model Job");
-    miss_proj.models.push(chip_project::ModelEntry::new(
-        "model_missing",
-        "ghost_part.step",
-        &step_sha,
-    ));
-    let missing_model_proj_path = missing_dir.join("missing_model.chip.toml");
-    miss_proj
-        .save_to_path(&missing_model_proj_path)
-        .map_err(|e| StepError::Execution(format!("save missing_model.chip.toml: {e}")))?;
-
-    // 5. Checksum mismatch `.chipz` (valid manifest claiming `step_sha`, tampered model bytes -> ModelHashMismatch)
-    let mut tampered_proj = ProjectDocument::new("Tampered Checksum Job");
-    tampered_proj.models.push(chip_project::ModelEntry::new(
-        "model_tampered",
-        "assets/part.step",
-        &step_sha,
-    ));
-    let manifest_toml = tampered_proj
-        .to_toml_string()
-        .map_err(|e| StepError::Execution(format!("serialize tampered manifest: {e}")))?;
-    let checksum_mismatch_path = root.join("tampered_checksum.chipz");
-    fs::write(
-        &checksum_mismatch_path,
-        build_stored_zip_bytes(&[
-            ("project.chip.toml", manifest_toml.as_bytes()),
-            ("assets/part.step", b"TAMPERED_STEP_BYTES_INVALID_SHA256"),
-        ]),
-    )
-    .map_err(|e| StepError::Execution(format!("write tampered_checksum.chipz: {e}")))?;
+    let proj_path = match fault {
+        ChipzPackFault::ExternalAsset => {
+            fs::write(root.join("outside_part.step"), step_bytes)
+                .map_err(|e| StepError::Execution(format!("write outside_part.step: {e}")))?;
+            let proj_sub = root.join("proj_sub");
+            fs::create_dir_all(&proj_sub)
+                .map_err(|e| StepError::Execution(format!("mkdir proj_sub: {e}")))?;
+            let mut ext_proj = ProjectDocument::new("External Asset Job");
+            ext_proj.models.push(chip_project::ModelEntry::new(
+                "model_ext",
+                "../outside_part.step",
+                &step_sha,
+            ));
+            let path = proj_sub.join("external_job.chip.toml");
+            ext_proj
+                .save_to_path(&path)
+                .map_err(|e| StepError::Execution(format!("save external_job.chip.toml: {e}")))?;
+            path
+        }
+        ChipzPackFault::MissingModel => {
+            let missing_dir = root.join("missing_model_dir");
+            fs::create_dir_all(&missing_dir)
+                .map_err(|e| StepError::Execution(format!("mkdir missing_model_dir: {e}")))?;
+            let mut miss_proj = ProjectDocument::new("Missing Model Job");
+            miss_proj.models.push(chip_project::ModelEntry::new(
+                "model_missing",
+                "ghost_part.step",
+                &step_sha,
+            ));
+            let path = missing_dir.join("missing_model.chip.toml");
+            miss_proj
+                .save_to_path(&path)
+                .map_err(|e| StepError::Execution(format!("save missing_model.chip.toml: {e}")))?;
+            path
+        }
+    };
 
     let st = &mut world.project_state.p44_m4;
-    st.security_matrix_ready = true;
-    st.oversized_chipz_path = Some(oversized_path);
-    st.external_proj_path = Some(ext_proj_path);
-    st.missing_manifest_chipz_path = Some(missing_manifest_path);
-    st.missing_model_proj_path = Some(missing_model_proj_path);
-    st.checksum_mismatch_chipz_path = Some(checksum_mismatch_path);
-    st.err_oversized = None;
-    st.err_external = None;
-    st.err_missing_manifest = None;
-    st.err_missing_model = None;
-    st.err_checksum_mismatch = None;
+    st.pending_pack_fault = Some((fault, proj_path));
+    st.pack_fault_err = None;
     st.external_optin_loaded_project = None;
     Ok(())
 }
 
-pub(crate) fn try_attempt_unpack_security_matrix(
+fn when_attempt_pack_single_portable_bundle(world: &mut BddWorld) -> Result<(), StepError> {
+    let (_, proj_path) = world
+        .project_state
+        .p44_m4
+        .pending_pack_fault
+        .clone()
+        .ok_or_else(|| StepError::MissingState("pending_pack_fault".to_string()))?;
+    let out_dir = alloc_p44_temp_dir(world, "p45_chipz_pack_out")?;
+    let res = world
+        .driver
+        .attempt_pack_bundle(&proj_path, &out_dir.join("packed.chipz"), false)?;
+    world.mark_driver_exercised();
+    world.project_state.p44_m4.pack_fault_err = res.err();
+    Ok(())
+}
+
+fn then_pack_rejects_chipz_fault(
     world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if !world.project_state.p44_m4.security_matrix_ready {
-        return None;
-    }
-    Some((|| {
-        let out_dir = alloc_p44_temp_dir(world, "p44_chipz_sec_out")?;
-        let oversized = world
-            .project_state
-            .p44_m4
-            .oversized_chipz_path
-            .clone()
-            .ok_or_else(|| StepError::MissingState("oversized_chipz_path".to_string()))?;
-        let external_proj = world
-            .project_state
-            .p44_m4
-            .external_proj_path
-            .clone()
-            .ok_or_else(|| StepError::MissingState("external_proj_path".to_string()))?;
-        let missing_manifest = world
-            .project_state
-            .p44_m4
-            .missing_manifest_chipz_path
-            .clone()
-            .ok_or_else(|| StepError::MissingState("missing_manifest_chipz_path".to_string()))?;
-        let missing_model_proj = world
-            .project_state
-            .p44_m4
-            .missing_model_proj_path
-            .clone()
-            .ok_or_else(|| StepError::MissingState("missing_model_proj_path".to_string()))?;
-        let checksum_mismatch = world
-            .project_state
-            .p44_m4
-            .checksum_mismatch_chipz_path
-            .clone()
-            .ok_or_else(|| StepError::MissingState("checksum_mismatch_chipz_path".to_string()))?;
-
-        // 1. Oversized archive unpack
-        let res_over = world
-            .driver
-            .attempt_unpack_bundle(&oversized, &out_dir.join("out_over"))?;
-        // 2. External-asset pack WITHOUT opt-in (allow_external_assets = false)
-        let res_ext = world.driver.attempt_pack_bundle(
-            &external_proj,
-            &out_dir.join("blocked_external.chipz"),
-            false,
-        )?;
-        // 3. Missing manifest unpack
-        let res_manifest = world
-            .driver
-            .attempt_unpack_bundle(&missing_manifest, &out_dir.join("out_manifest"))?;
-        // 4. Missing model bytes pack
-        let res_model = world.driver.attempt_pack_bundle(
-            &missing_model_proj,
-            &out_dir.join("missing_model.chipz"),
-            false,
-        )?;
-        // 5. Tampered model checksum mismatch unpack
-        let res_hash = world
-            .driver
-            .attempt_unpack_bundle(&checksum_mismatch, &out_dir.join("out_hash"))?;
-        world.mark_driver_exercised();
-
-        let st = &mut world.project_state.p44_m4;
-        st.err_oversized = res_over.err();
-        st.err_external = res_ext.err();
-        st.err_missing_manifest = res_manifest.err();
-        st.err_missing_model = res_model.err();
-        st.err_checksum_mismatch = res_hash.err();
-        Ok(())
-    })())
+    fault: ChipzPackFault,
+) -> Result<(), StepError> {
+    let (expected_kind, label) = match fault {
+        ChipzPackFault::ExternalAsset => (
+            DriverBundleErrorKind::ExternalAssetBlocked,
+            "chipz-external-asset",
+        ),
+        ChipzPackFault::MissingModel => (
+            DriverBundleErrorKind::MissingModelBytes,
+            "chipz-missing-model",
+        ),
+    };
+    verify_bundle_security_rejection(
+        world.project_state.p44_m4.pack_fault_err.as_ref(),
+        expected_kind,
+        label,
+    )
 }
 
 /// Verifies `err` is `Some` with the expected [`DriverBundleErrorKind`] and non-empty message.
@@ -694,54 +749,21 @@ pub fn verify_bundle_security_rejection(
     Ok(())
 }
 
-pub(crate) fn then_rejects_chipz_oversized(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_bundle_security_rejection(
-        world.project_state.p44_m4.err_oversized.as_ref(),
-        DriverBundleErrorKind::ArchiveTooLarge,
-        "chipz-oversized-archive",
-    )
-}
-
-pub(crate) fn then_rejects_chipz_external_asset(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_bundle_security_rejection(
-        world.project_state.p44_m4.err_external.as_ref(),
-        DriverBundleErrorKind::ExternalAssetBlocked,
-        "chipz-external-asset",
-    )
-}
-
-pub(crate) fn then_rejects_chipz_missing_manifest(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_bundle_security_rejection(
-        world.project_state.p44_m4.err_missing_manifest.as_ref(),
-        DriverBundleErrorKind::MissingProjectToml,
-        "chipz-missing-manifest",
-    )
-}
-
-pub(crate) fn then_rejects_chipz_missing_model(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_bundle_security_rejection(
-        world.project_state.p44_m4.err_missing_model.as_ref(),
-        DriverBundleErrorKind::MissingModelBytes,
-        "chipz-missing-model",
-    )
-}
-
-pub(crate) fn then_rejects_chipz_checksum_mismatch(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_bundle_security_rejection(
-        world.project_state.p44_m4.err_checksum_mismatch.as_ref(),
-        DriverBundleErrorKind::ModelHashMismatch,
-        "chipz-checksum-mismatch",
-    )
-}
-
-fn when_unpack_external_asset_with_permission(world: &mut BddWorld) -> Result<(), StepError> {
-    let external_proj = world
+fn when_pack_and_unpack_external_asset_with_permission(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let (fault, external_proj) = world
         .project_state
         .p44_m4
-        .external_proj_path
+        .pending_pack_fault
         .clone()
-        .ok_or_else(|| StepError::MissingState("external_proj_path".to_string()))?;
-    let dir = alloc_p44_temp_dir(world, "p44_chipz_optin")?;
+        .ok_or_else(|| StepError::MissingState("pending_pack_fault".to_string()))?;
+    if fault != ChipzPackFault::ExternalAsset {
+        return Err(StepError::Assertion(format!(
+            "expected ExternalAsset pack fault for opt-in test, got {fault:?}"
+        )));
+    }
+    let dir = alloc_p44_temp_dir(world, "p45_chipz_optin")?;
     let archive_path = dir.join("allowed_external.chipz");
     let extract_dir = dir.join("unpacked");
 
@@ -795,7 +817,7 @@ fn then_external_asset_optin_loads_cleanly(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── Scenario 6.1 & 6.2: Built-in sample & tutorial catalog coverage ──────────────────────────────
+// ── Built-in sample & tutorial catalog coverage (`H11` — 100% honest, zero silent skips) ─────────
 
 fn sample_ids_for_category(category: SampleCategoryKind) -> &'static [SampleId] {
     match category {
@@ -841,39 +863,39 @@ fn sample_ids_for_category(category: SampleCategoryKind) -> &'static [SampleId] 
             SampleId::FixturePlateDowelFlip,
             SampleId::MultiSetupOrientedStock,
         ],
-        SampleCategoryKind::Tutorials2dAnd3d => &[
-            SampleId::TutorialVCarveMedial,
-            SampleId::TutorialVCarveInlay,
-            SampleId::TutorialFacing,
-            SampleId::TutorialContour,
-            SampleId::TutorialPocket,
-            SampleId::TutorialDrillBore,
-            SampleId::TutorialAdaptiveRest,
-            SampleId::TutorialChamferTrace,
-            SampleId::Tutorial3dAdaptiveWaterline,
-            SampleId::Tutorial3dSurfaceFinishing,
-            SampleId::TutorialRotaryAxialParallel,
-            SampleId::TutorialIndexedStep,
-            SampleId::TutorialRotary4AxisFlowline,
-            SampleId::TutorialReloadV2,
-            SampleId::TutorialOrientStl,
-            SampleId::TutorialOrientStep,
-            SampleId::TutorialDeburrBoss,
-            SampleId::TutorialDeburrFlange,
-        ],
     }
 }
 
-fn is_primary_generate_sample(sid: SampleId) -> bool {
-    matches!(
-        sid,
-        SampleId::Pure2dRouterPanel
-            | SampleId::SculptedMeshDome
-            | SampleId::RotaryIndexedShaft
-            | SampleId::VCarveSignAndInlay
-            | SampleId::TwoSidedViseWorkholding
-    )
+fn representative_sample_for_category(category: SampleCategoryKind) -> SampleId {
+    match category {
+        SampleCategoryKind::Milling2d => SampleId::Pure2dRouterPanel,
+        SampleCategoryKind::Surfacing3d => SampleId::SculptedMeshDome,
+        SampleCategoryKind::Rotary4Axis => SampleId::RotaryIndexedShaft,
+        SampleCategoryKind::VcarveInlay => SampleId::VCarveSignAndInlay,
+        SampleCategoryKind::WorkholdingWizards => SampleId::TwoSidedViseWorkholding,
+    }
 }
+
+const ALL_TUTORIAL_SAMPLES: &[SampleId] = &[
+    SampleId::TutorialVCarveMedial,
+    SampleId::TutorialVCarveInlay,
+    SampleId::TutorialFacing,
+    SampleId::TutorialContour,
+    SampleId::TutorialPocket,
+    SampleId::TutorialDrillBore,
+    SampleId::TutorialAdaptiveRest,
+    SampleId::TutorialChamferTrace,
+    SampleId::Tutorial3dAdaptiveWaterline,
+    SampleId::Tutorial3dSurfaceFinishing,
+    SampleId::TutorialRotaryAxialParallel,
+    SampleId::TutorialIndexedStep,
+    SampleId::TutorialRotary4AxisFlowline,
+    SampleId::TutorialReloadV2,
+    SampleId::TutorialOrientStl,
+    SampleId::TutorialOrientStep,
+    SampleId::TutorialDeburrBoss,
+    SampleId::TutorialDeburrFlange,
+];
 
 fn given_builtin_sample_catalog_available(world: &mut BddWorld) -> Result<(), StepError> {
     if chip_demos::SAMPLE_CATALOG.is_empty() {
@@ -889,7 +911,7 @@ fn given_builtin_sample_catalog_available(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn when_open_builtin_sample_category(
+fn when_open_all_builtin_samples_in_category(
     world: &mut BddWorld,
     category: SampleCategoryKind,
 ) -> Result<(), StepError> {
@@ -900,144 +922,198 @@ fn when_open_builtin_sample_category(
             .project_state
             .p44_m4
             .opened_samples
-            .push((category, sample_id, loaded));
+            .push((sample_id, loaded));
     }
     Ok(())
 }
 
-pub(crate) fn try_validate_opened_builtin_samples(
+fn when_open_representative_builtin_sample_in_category(
     world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if !world.project_state.p44_m4.catalog_active
-        || world.project_state.p44_m4.opened_samples.is_empty()
-    {
-        return None;
-    }
-    Some((|| {
-        let count = world.project_state.p44_m4.opened_samples.len();
-        let mut combined = ProjectValidationReport::default();
-        let mut per_sample = Vec::with_capacity(count);
-
-        for idx in 0..count {
-            let (slug, project, proj_dir, cad_doc, model_bytes) = {
-                let (_, sid, loaded) = &world.project_state.p44_m4.opened_samples[idx];
-                (
-                    sid.spec().canonical_slug.to_string(),
-                    loaded.project.clone(),
-                    loaded.project_dir.clone(),
-                    loaded.cad_doc.clone(),
-                    loaded.model_bytes.clone(),
-                )
-            };
-            let model_ref = model_bytes
-                .as_ref()
-                .map(|(n, b)| (n.as_str(), b.as_slice()));
-            let cad_opt = cad_doc.has_3d_geometry().then_some(&cad_doc);
-            let report = world.driver.validate_project(
-                &project,
-                proj_dir.as_deref(),
-                cad_opt,
-                model_ref,
-                None,
-            )?;
-            world.mark_driver_exercised();
-            for d in &report.diagnostics {
-                combined.diagnostics.push(d.clone());
-            }
-            per_sample.push((slug, report));
-        }
-
-        world.project_state.p44_m4.sample_validation_reports = per_sample;
-        world.cam_2d.validation_report = Some(combined);
-        Ok(())
-    })())
-}
-
-pub(crate) fn try_generate_opened_builtin_samples(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if !world.project_state.p44_m4.catalog_active
-        || world.project_state.p44_m4.opened_samples.is_empty()
-    {
-        return None;
-    }
-    Some((|| {
-        let count = world.project_state.p44_m4.opened_samples.len();
-        let mut gen_counts = Vec::with_capacity(count);
-
-        for idx in 0..count {
-            let (sid, slug, mut project, cad_doc, model_bytes, extra_files) = {
-                let (_, sid, loaded) = &world.project_state.p44_m4.opened_samples[idx];
-                (
-                    *sid,
-                    sid.spec().canonical_slug.to_string(),
-                    loaded.project.clone(),
-                    loaded.cad_doc.clone(),
-                    loaded.model_bytes.clone(),
-                    loaded.extra_model_files.clone(),
-                )
-            };
-            if !is_primary_generate_sample(sid) {
-                continue;
-            }
-            let model_ref = model_bytes
-                .as_ref()
-                .map(|(n, b)| (n.as_str(), b.as_slice()));
-            let extra_ref = (!extra_files.is_empty()).then_some(&extra_files);
-            let mut local_cache = chip_project::ToolpathCache::new(64);
-            let outcome = world.driver.generate_project(DriverGenerateRequest {
-                project: &mut project,
-                cad_doc: &cad_doc,
-                cad_revision: 1,
-                cache: &mut local_cache,
-                model_bytes: model_ref,
-                extra_model_files: extra_ref,
-                setup_filter: None,
-                op_filter: None,
-            })?;
-            world.mark_driver_exercised();
-
-            if !outcome.is_ok() {
-                return Err(StepError::Assertion(format!(
-                    "built-in sample '{slug}' failed toolpath generation: {:?}",
-                    outcome.errors
-                )));
-            }
-            let non_empty_count = outcome
-                .generated
-                .iter()
-                .filter(|(_, _, tp)| !tp.segments_wcs.is_empty())
-                .count();
-            if non_empty_count == 0 {
-                return Err(StepError::Assertion(format!(
-                    "built-in sample '{slug}' generated 0 non-empty toolpaths"
-                )));
-            }
-            gen_counts.push((slug, non_empty_count));
-        }
-
-        world.project_state.p44_m4.sample_generated_op_counts = gen_counts;
-        Ok(())
-    })())
-}
-
-fn then_every_opened_sample_generates_valid_toolpaths(
-    world: &mut BddWorld,
+    category: SampleCategoryKind,
 ) -> Result<(), StepError> {
+    let sample_id = representative_sample_for_category(category);
+    let loaded = world.driver.load_builtin_sample(sample_id)?;
+    world.mark_driver_exercised();
+    world
+        .project_state
+        .p44_m4
+        .opened_samples
+        .push((sample_id, loaded));
+    Ok(())
+}
+
+fn when_open_all_builtin_tutorials(world: &mut BddWorld) -> Result<(), StepError> {
+    for &sample_id in ALL_TUTORIAL_SAMPLES {
+        let loaded = world.driver.load_builtin_sample(sample_id)?;
+        world.mark_driver_exercised();
+        world
+            .project_state
+            .p44_m4
+            .opened_samples
+            .push((sample_id, loaded));
+    }
+    Ok(())
+}
+
+fn when_validate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), StepError> {
+    let count = world.project_state.p44_m4.opened_samples.len();
+    if count == 0 {
+        return Err(StepError::MissingState(
+            "opened built-in sample projects".to_string(),
+        ));
+    }
+    let mut combined = ProjectValidationReport::default();
+    let mut per_sample = Vec::with_capacity(count);
+
+    for idx in 0..count {
+        let (slug, project, proj_dir, cad_doc, model_bytes) = {
+            let (sid, loaded) = &world.project_state.p44_m4.opened_samples[idx];
+            (
+                sid.spec().canonical_slug.to_string(),
+                loaded.project.clone(),
+                loaded.project_dir.clone(),
+                loaded.cad_doc.clone(),
+                loaded.model_bytes.clone(),
+            )
+        };
+        let model_ref = model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let cad_opt = cad_doc.has_3d_geometry().then_some(&cad_doc);
+        let report = world.driver.validate_project(
+            &project,
+            proj_dir.as_deref(),
+            cad_opt,
+            model_ref,
+            None,
+        )?;
+        world.mark_driver_exercised();
+        for d in &report.diagnostics {
+            combined.diagnostics.push(d.clone());
+        }
+        per_sample.push((slug, report));
+    }
+
+    world.project_state.p44_m4.sample_validation_reports = per_sample;
+    world.cam_2d.validation_report = Some(combined);
+    Ok(())
+}
+
+fn when_generate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), StepError> {
+    let count = world.project_state.p44_m4.opened_samples.len();
+    if count == 0 {
+        return Err(StepError::MissingState(
+            "opened built-in sample projects".to_string(),
+        ));
+    }
+    let mut gen_counts = Vec::with_capacity(count);
+
+    // Generate 100% of opened samples with ZERO silent skipping (`H11`).
+    for idx in 0..count {
+        let (slug, mut project, cad_doc, model_bytes, extra_files) = {
+            let (sid, loaded) = &world.project_state.p44_m4.opened_samples[idx];
+            (
+                sid.spec().canonical_slug.to_string(),
+                loaded.project.clone(),
+                loaded.cad_doc.clone(),
+                loaded.model_bytes.clone(),
+                loaded.extra_model_files.clone(),
+            )
+        };
+        let model_ref = model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let extra_ref = (!extra_files.is_empty()).then_some(&extra_files);
+        let mut local_cache = chip_project::ToolpathCache::new(64);
+        let outcome = world.driver.generate_project(DriverGenerateRequest {
+            project: &mut project,
+            cad_doc: &cad_doc,
+            cad_revision: 1,
+            cache: &mut local_cache,
+            model_bytes: model_ref,
+            extra_model_files: extra_ref,
+            setup_filter: None,
+            op_filter: None,
+        })?;
+        world.mark_driver_exercised();
+
+        if !outcome.is_ok() {
+            return Err(StepError::Assertion(format!(
+                "built-in sample '{slug}' failed toolpath generation: {:?}",
+                outcome.errors
+            )));
+        }
+        let non_empty_count = outcome
+            .generated
+            .iter()
+            .filter(|(_, _, tp)| !tp.segments_wcs.is_empty())
+            .count();
+        if non_empty_count == 0 {
+            return Err(StepError::Assertion(format!(
+                "built-in sample '{slug}' generated 0 non-empty toolpaths"
+            )));
+        }
+        gen_counts.push((slug, non_empty_count));
+    }
+
+    world.project_state.p44_m4.sample_generated_op_counts = gen_counts;
+    Ok(())
+}
+
+/// Verifies every opened built-in sample project has a validation report with zero errors (`H11`).
+pub fn verify_all_opened_samples_validated_zero_errors(
+    opened_count: usize,
+    reports: &[(String, ProjectValidationReport)],
+) -> Result<(), StepError> {
+    if opened_count == 0 {
+        return Err(StepError::Assertion(
+            "expected >= 1 opened built-in sample project, got 0".to_string(),
+        ));
+    }
+    if reports.len() != opened_count {
+        return Err(StepError::Assertion(format!(
+            "H11 integrity failure: opened {opened_count} built-in sample(s), but only {} were validated",
+            reports.len()
+        )));
+    }
+    for (slug, report) in reports {
+        if !report.is_valid() {
+            return Err(StepError::Assertion(format!(
+                "built-in sample '{slug}' failed validation with {} error(s): {:?}",
+                report.error_count(),
+                report.diagnostics
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_every_opened_sample_validates_zero_errors(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.project_state.p44_m4;
-    if st.opened_samples.len() < 5 {
+    verify_all_opened_samples_validated_zero_errors(
+        st.opened_samples.len(),
+        &st.sample_validation_reports,
+    )
+}
+
+/// Verifies every single opened built-in sample project was generated (ZERO silent skips) and
+/// produced `>= 1` non-empty toolpath (`H11`).
+pub fn verify_all_opened_samples_generated(
+    opened_count: usize,
+    generated_counts: &[(String, usize)],
+) -> Result<(), StepError> {
+    if opened_count == 0 {
+        return Err(StepError::Assertion(
+            "expected >= 1 opened built-in sample project, got 0".to_string(),
+        ));
+    }
+    if generated_counts.len() != opened_count {
         return Err(StepError::Assertion(format!(
-            "expected >= 5 representative sample categories opened, got {}",
-            st.opened_samples.len()
+            "H11 integrity failure: opened {opened_count} built-in sample(s), but only {} were generated (silent skipping is forbidden)",
+            generated_counts.len()
         )));
     }
-    if st.sample_generated_op_counts.len() < 5 {
-        return Err(StepError::Assertion(format!(
-            "expected toolpath generation results for all >= 5 primary category samples, got {}",
-            st.sample_generated_op_counts.len()
-        )));
-    }
-    for (slug, op_cnt) in &st.sample_generated_op_counts {
+    for (slug, op_cnt) in generated_counts {
         if *op_cnt == 0 {
             return Err(StepError::Assertion(format!(
                 "built-in sample '{slug}' produced 0 valid toolpaths"
@@ -1045,6 +1121,13 @@ fn then_every_opened_sample_generates_valid_toolpaths(
         }
     }
     Ok(())
+}
+
+fn then_every_opened_sample_generates_valid_toolpaths(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let st = &world.project_state.p44_m4;
+    verify_all_opened_samples_generated(st.opened_samples.len(), &st.sample_generated_op_counts)
 }
 
 fn then_every_opened_tutorial_preserves_config(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1057,7 +1140,7 @@ fn then_every_opened_tutorial_preserves_config(world: &mut BddWorld) -> Result<(
     }
     let mut saw_2d = false;
     let mut saw_3d = false;
-    for (_, sid, loaded) in &st.opened_samples {
+    for (sid, loaded) in &st.opened_samples {
         let slug = sid.spec().canonical_slug;
         if loaded.project.setups.is_empty() {
             return Err(StepError::Assertion(format!(

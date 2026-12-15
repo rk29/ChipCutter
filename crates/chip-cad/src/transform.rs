@@ -30,7 +30,11 @@ fn is_unit_scale(v: &[f64; 3]) -> bool {
     v.iter().all(|x| (*x - 1.0).abs() <= 1e-9)
 }
 
-/// Non-destructive per-model affine transform (`Scale -> Rotate -> Translate`) stored on
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// Non-destructive per-model affine transform (`Scale/Mirror -> Rotate -> Translate`) stored on
 /// `ModelEntry` in `.chip.toml` (`p' = Rz(rz) * Ry(ry) * Rx(rx) * (S * p) + t`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ModelTransform {
@@ -40,6 +44,10 @@ pub struct ModelTransform {
     pub rotate_deg: [f64; 3],
     #[serde(default = "default_unit_scale", skip_serializing_if = "is_unit_scale")]
     pub scale: [f64; 3],
+    /// Reflect model X coordinates across the YZ plane (`x -> -x`) while preserving outward
+    /// surface normals and triangle winding.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mirror_x: bool,
 }
 
 impl Default for ModelTransform {
@@ -53,13 +61,36 @@ impl ModelTransform {
         translate_mm: [0.0, 0.0, 0.0],
         rotate_deg: [0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
+        mirror_x: false,
     };
 
-    /// Returns `true` when translation is zero, rotation is zero, and scale is `[1, 1, 1]`.
+    /// Returns `true` when translation is zero, rotation is zero, scale is `[1, 1, 1]`, and
+    /// mirroring is disabled.
     pub fn is_identity(&self) -> bool {
-        is_zero_vec3(&self.translate_mm)
+        !self.mirror_x
+            && is_zero_vec3(&self.translate_mm)
             && is_zero_vec3(&self.rotate_deg)
             && is_unit_scale(&self.scale)
+    }
+
+    /// Returns `true` when this transform includes a reflection (negative determinant).
+    #[inline]
+    pub const fn is_reflection(&self) -> bool {
+        self.mirror_x
+    }
+
+    /// Effective signed per-axis scale factors (`[-sx, sy, sz]` when `mirror_x` is enabled).
+    #[inline]
+    pub const fn signed_scale(&self) -> [f64; 3] {
+        [
+            if self.mirror_x {
+                -self.scale[0]
+            } else {
+                self.scale[0]
+            },
+            self.scale[1],
+            self.scale[2],
+        ]
     }
 
     /// Validates that all transform components are finite and scale factors lie within
@@ -103,18 +134,19 @@ impl ModelTransform {
         euler_xyz_deg_to_rotation_matrix(self.rotate_deg)
     }
 
-    /// Linear part `L = R * diag(sx, sy, sz)`.
+    /// Linear part `L = R * diag(±sx, sy, sz)`.
     pub fn linear_matrix(&self) -> DMat3 {
         let r = self.rotation_matrix();
-        let s = DMat3::from_diagonal(DVec3::from_array(self.scale));
+        let s = DMat3::from_diagonal(DVec3::from_array(self.signed_scale()));
         r * s
     }
 
-    /// Inverse-transpose linear matrix `(R * S)^(-T) = R * diag(1/sx, 1/sy, 1/sz)` for normals.
+    /// Inverse-transpose linear matrix `(R * S)^(-T) = R * diag(±1/sx, 1/sy, 1/sz)` for normals.
     pub fn normal_matrix(&self) -> DMat3 {
         let r = self.rotation_matrix();
+        let inv_sx = 1.0 / self.scale[0].max(MIN_MODEL_SCALE);
         let inv_s = DMat3::from_diagonal(DVec3::new(
-            1.0 / self.scale[0].max(MIN_MODEL_SCALE),
+            if self.mirror_x { -inv_sx } else { inv_sx },
             1.0 / self.scale[1].max(MIN_MODEL_SCALE),
             1.0 / self.scale[2].max(MIN_MODEL_SCALE),
         ));
@@ -124,11 +156,8 @@ impl ModelTransform {
     /// Applies `p' = R * (S * p) + t` to a 3D point in canonical millimeters.
     #[inline]
     pub fn transform_point(&self, p: DVec3) -> DVec3 {
-        let scaled = DVec3::new(
-            p.x * self.scale[0],
-            p.y * self.scale[1],
-            p.z * self.scale[2],
-        );
+        let s = self.signed_scale();
+        let scaled = DVec3::new(p.x * s[0], p.y * s[1], p.z * s[2]);
         self.rotation_matrix() * scaled + DVec3::from_array(self.translate_mm)
     }
 
@@ -160,6 +189,17 @@ impl ModelTransform {
             translate_mm: [0.0, 0.0, 0.0],
             rotate_deg: [90.0, 0.0, 0.0],
             scale: [1.0, 1.0, 1.0],
+            mirror_x: false,
+        }
+    }
+
+    /// Preset mirroring geometry across the YZ plane (`x -> -x`) while preserving outward normals.
+    pub const fn mirror_across_yz() -> Self {
+        Self {
+            translate_mm: [0.0, 0.0, 0.0],
+            rotate_deg: [0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+            mirror_x: true,
         }
     }
 
@@ -182,6 +222,7 @@ impl ModelTransform {
                 rotate_deg[2],
             ],
             scale: [uniform_scale; 3],
+            mirror_x: false,
         };
         let mut aabb = Aabb3::EMPTY;
         for v in vertices_mm {
@@ -216,6 +257,7 @@ impl ModelTransform {
             translate_mm: clean_vec3_array(new_t),
             rotate_deg: rotation_matrix_to_xyz_euler_deg(new_r),
             scale: self.scale,
+            mirror_x: self.mirror_x,
         }
     }
 
@@ -515,8 +557,14 @@ impl TriangleMeshBody {
 
         let mut triangles = Vec::with_capacity(self.triangles.len());
         let mut signed_volume_6x = 0.0_f64;
+        let flip_winding = xf.is_reflection();
         for tri in &self.triangles {
-            let [i0, i1, i2] = tri.indices;
+            let indices = if flip_winding {
+                [tri.indices[0], tri.indices[2], tri.indices[1]]
+            } else {
+                tri.indices
+            };
+            let [i0, i1, i2] = indices;
             let v0 = vertices_mm[i0 as usize];
             let v1 = vertices_mm[i1 as usize];
             let v2 = vertices_mm[i2 as usize];
@@ -532,7 +580,7 @@ impl TriangleMeshBody {
             taabb.extend_point(v2);
             signed_volume_6x += v0.dot(v1.cross(v2));
             triangles.push(MeshTriangle {
-                indices: tri.indices,
+                indices,
                 normal,
                 aabb: taabb,
             });
@@ -611,17 +659,41 @@ impl CadDocument {
                     }
                 })
                 .collect();
+            let flip_winding = xf.is_reflection();
             let pick_triangles: Vec<FaceTriangle> = self
                 .render_mesh
                 .pick_triangles
                 .iter()
-                .map(|t| FaceTriangle {
-                    face_id: t.face_id,
-                    v0_mm: xf.transform_point(t.v0_mm),
-                    v1_mm: xf.transform_point(t.v1_mm),
-                    v2_mm: xf.transform_point(t.v2_mm),
+                .map(|t| {
+                    let p0 = xf.transform_point(t.v0_mm);
+                    let p1 = xf.transform_point(t.v1_mm);
+                    let p2 = xf.transform_point(t.v2_mm);
+                    if flip_winding {
+                        FaceTriangle {
+                            face_id: t.face_id,
+                            v0_mm: p0,
+                            v1_mm: p2,
+                            v2_mm: p1,
+                        }
+                    } else {
+                        FaceTriangle {
+                            face_id: t.face_id,
+                            v0_mm: p0,
+                            v1_mm: p1,
+                            v2_mm: p2,
+                        }
+                    }
                 })
                 .collect();
+            let indices = if flip_winding {
+                let mut flipped = self.render_mesh.indices.clone();
+                for tri in flipped.as_chunks_mut::<3>().0 {
+                    tri.swap(1, 2);
+                }
+                flipped
+            } else {
+                self.render_mesh.indices.clone()
+            };
             let edge_polylines: Vec<EdgePolyline> = self
                 .render_mesh
                 .edge_polylines
@@ -637,7 +709,7 @@ impl CadDocument {
                 .collect();
             RenderMesh {
                 vertices,
-                indices: self.render_mesh.indices.clone(),
+                indices,
                 pick_triangles,
                 edge_polylines,
             }
@@ -1125,6 +1197,7 @@ mod tests {
             translate_mm: [0.0, 0.0, 0.0],
             rotate_deg: [90.0, 0.0, 0.0],
             scale: [2.0, 2.0, 2.0],
+            mirror_x: false,
         };
         let t_step = raw_step.transformed(&xf);
         let xf_drop = xf
@@ -1160,6 +1233,7 @@ mod tests {
             translate_mm: [15.0, -10.0, 5.0],
             rotate_deg: [90.0, 0.0, 45.0],
             scale: [1.5, 2.0, 0.5],
+            mirror_x: false,
         });
         assert!(t_mesh.meshes[0].diagnostics.is_watertight);
         assert!(approx_eq(

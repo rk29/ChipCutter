@@ -21,7 +21,10 @@ use chip_cad::CadDocument;
 use chip_cam::{Operation, Setup};
 use chip_project::{ProjectDocument, UndoHistory};
 
-pub use pipeline::{HeadlessGenerateOutcome, HeadlessSimOptions};
+pub use pipeline::{
+    HeadlessBackgroundCancelObservation, HeadlessBackgroundGenObservation, HeadlessGenerateOutcome,
+    HeadlessSimOptions,
+};
 pub use profiles_tools::HeadlessFeedsEval;
 
 use crate::app::{ChipCutterApp, modals::ModalStates};

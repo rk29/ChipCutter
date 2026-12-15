@@ -7,6 +7,8 @@ pub mod mesh_edge_cases_p45;
 pub mod mesh_formats_p44;
 pub mod multi_body_step;
 mod state;
+pub mod step_surfaces_extra_p45;
+pub mod step_topology_p45;
 mod units_measure;
 
 use crate::registry::StepRegistry;
@@ -29,5 +31,7 @@ pub fn register(reg: &mut StepRegistry) {
     mesh_edge_cases_p45::register(reg);
     mesh_formats_p44::register(reg);
     multi_body_step::register(reg);
+    step_surfaces_extra_p45::register(reg);
+    step_topology_p45::register(reg);
     units_measure::register(reg);
 }

@@ -22,9 +22,10 @@ use crate::{
             verify_oversized_3mf_rejection, verify_periodic_housing_surfaces_and_bounds,
         },
         params::{
-            CadMeasurementMetric, ImportAssetKind, InvalidAssetFault, InvalidAssetFixture,
-            SampleCategoryKind, SimDiagnosticKind, SketchEntityEdit, SketchPrimitiveKind,
-            StepRevisionChange, StockSimMode, TimelineScrubPoint,
+            CadMeasurementMetric, ChipzPackFault, ChipzUnpackFault, ImportAssetKind,
+            InvalidAssetFault, InvalidAssetFixture, SampleCategoryKind, SimDiagnosticKind,
+            SketchEntityEdit, SketchPrimitiveKind, StepRevisionChange, StockSimMode,
+            TimelineScrubPoint,
         },
         project_p44::verify_bundle_security_rejection,
         simulation::gpu_and_scrub::{
@@ -90,17 +91,14 @@ fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
     assert_param_strict_kebab::<InvalidAssetFixture>(&[
         "3mf-oversized-archive",
         "corrupt-font-file",
-        "chipz-security-matrix",
     ]);
-    assert_param_strict_kebab::<InvalidAssetFault>(&[
-        "3mf-oversized-archive",
-        "corrupt-font-file",
+    assert_param_strict_kebab::<InvalidAssetFault>(&["3mf-oversized-archive", "corrupt-font-file"]);
+    assert_param_strict_kebab::<ChipzUnpackFault>(&[
         "chipz-oversized-archive",
-        "chipz-external-asset",
         "chipz-missing-manifest",
-        "chipz-missing-model",
         "chipz-checksum-mismatch",
     ]);
+    assert_param_strict_kebab::<ChipzPackFault>(&["chipz-external-asset", "chipz-missing-model"]);
     assert_param_strict_kebab::<StepRevisionChange>(&["shifted-loop-edge"]);
     assert_param_strict_kebab::<CadMeasurementMetric>(&[
         "edge-length",
@@ -120,7 +118,6 @@ fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
         "4-axis-rotary",
         "vcarve-inlay",
         "workholding-wizards",
-        "2d-and-3d-tutorials",
     ]);
     assert_param_strict_kebab::<StockSimMode>(&["gpu-volumetric-3d", "gpu-rotary-4-axis"]);
     assert_param_strict_kebab::<SimDiagnosticKind>(&["shank-collision"]);

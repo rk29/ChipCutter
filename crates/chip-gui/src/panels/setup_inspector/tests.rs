@@ -2102,6 +2102,7 @@ fn p42_m1_setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stabilit
         rotate_deg: [0.0; 3],
         translate_mm: [0.0; 3],
         scale: [2.0, 2.0, 2.0],
+        mirror_x: false,
     };
     proj.models.push(entry);
     let mut op1 = Operation::new("op_1", "Face 1", OperationKind::Facing);

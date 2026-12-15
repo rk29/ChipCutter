@@ -10,8 +10,11 @@ use std::{
 use chip_cam::ResolvedStockGeometry;
 use chip_gcode::{ParseDiagnosticKind, ParseSeverity, UnitsFallback};
 use chip_math::DVec3;
-use chip_project::{BackplotReport, BackplotStockSource, BackplotToolBinding, BackplotToolSource};
+use chip_project::{
+    BackplotReport, BackplotStockSource, BackplotStockSpec, BackplotToolBinding, BackplotToolSource,
+};
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution, SimSeverity};
+use chip_tools::ToolLibrary;
 use serde_json::Value;
 
 use crate::registry::StepError;
@@ -56,12 +59,14 @@ pub struct BackplotRunObservation {
     pub stock_rotary_axis: Option<char>,
     pub header_tool_numbers: Vec<u32>,
     pub header_tool_diameters_mm: BTreeMap<u32, f64>,
+    pub resolved_tools: BTreeMap<u32, (BackplotToolSource, f64)>,
     pub total_time_sec: f64,
     pub cutting_distance_mm: f64,
     pub rapid_distance_mm: f64,
     pub removed_volume_mm3: f64,
     pub critical_error_count: usize,
     pub warning_count: usize,
+    pub machine_warnings: Vec<String>,
     pub parse_diagnostics: Vec<BackplotParseDiagObs>,
     pub sim_diagnostics: Vec<BackplotSimDiagObs>,
 }
@@ -72,6 +77,9 @@ pub struct DriverBackplotRequest<'a> {
     pub gcode_text: &'a str,
     pub tool_overrides: &'a BTreeMap<u32, BackplotToolBinding>,
     pub cli_tool_specs: &'a [String],
+    pub tool_library: Option<&'a ToolLibrary>,
+    pub stock: BackplotStockSpec,
+    pub machine_id: Option<&'a str>,
     pub target_stl_bytes: Option<&'a [u8]>,
     pub engine: SimEngineKind,
     pub backend_choice: SimComputeBackendChoice,
@@ -189,6 +197,16 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
         .filter(|r| r.source == BackplotToolSource::HeaderComment)
         .map(|r| (r.tool_number, r.tool.geometry.cutting_diameter_mm()))
         .collect();
+    let resolved_tools: BTreeMap<u32, (BackplotToolSource, f64)> = rep
+        .resolved_tools
+        .values()
+        .map(|r| {
+            (
+                r.tool_number,
+                (r.source, r.tool.geometry.cutting_diameter_mm()),
+            )
+        })
+        .collect();
     let stock_aabb = rep.resolved_stock.geometry.aabb_wcs();
     let stock_sz = stock_aabb.max - stock_aabb.min;
     let stock_kind = match rep.resolved_stock.geometry {
@@ -211,6 +229,7 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
         stock_rotary_axis,
         header_tool_numbers,
         header_tool_diameters_mm,
+        resolved_tools,
         total_time_sec,
         cutting_distance_mm,
         rapid_distance_mm,
@@ -222,6 +241,7 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
             + rep.machine_warnings.len()
             + fallback_warns
             + sim_warn,
+        machine_warnings: rep.machine_warnings.clone(),
         parse_diagnostics,
         sim_diagnostics,
     }
@@ -319,6 +339,20 @@ pub(crate) fn parse_cli_json_observation(
                 .collect()
         })
         .unwrap_or_default();
+    let resolved_tools: BTreeMap<u32, (BackplotToolSource, f64)> = json["resolved_tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let src: BackplotToolSource =
+                        serde_json::from_value(item["source"].clone()).ok()?;
+                    let tn = item["tool_number"].as_u64()? as u32;
+                    let dia = item["diameter_mm"].as_f64()?;
+                    Some((tn, (src, dia)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let total_time_sec = json["timeline"]["total_time_sec"].as_f64().unwrap_or(0.0);
     let cutting_distance_mm = json["timeline"]["cutting_distance_mm"]
         .as_f64()
@@ -329,6 +363,15 @@ pub(crate) fn parse_cli_json_observation(
     let removed_volume_mm3 = json["removed_volume_mm3"].as_f64().unwrap_or(0.0);
     let critical_error_count = json["critical_error_count"].as_u64().unwrap_or(0) as usize;
     let warning_count = json["warning_count"].as_u64().unwrap_or(0) as usize;
+    let machine_warnings: Vec<String> = json["machine_warnings"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
 
     let mut parse_diagnostics = Vec::new();
     if let Some(arr) = json["parse_diagnostics"].as_array() {
@@ -376,12 +419,14 @@ pub(crate) fn parse_cli_json_observation(
         stock_rotary_axis,
         header_tool_numbers,
         header_tool_diameters_mm,
+        resolved_tools,
         total_time_sec,
         cutting_distance_mm,
         rapid_distance_mm,
         removed_volume_mm3,
         critical_error_count,
         warning_count,
+        machine_warnings,
         parse_diagnostics,
         sim_diagnostics,
     })

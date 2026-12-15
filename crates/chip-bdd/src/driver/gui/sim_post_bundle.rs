@@ -315,10 +315,21 @@ impl GuiDriver {
         app.backplot_mut().engine = req.engine;
         app.backplot_mut().backend_choice = req.backend_choice;
         app.backplot_mut().resolution = req.resolution;
+        if let Some(lib) = req.tool_library {
+            *app.global_tools_mut() = lib.clone();
+        }
         app.open_gcode_backplot_file(&nc_path, &ctx)
             .map_err(StepError::Execution)?;
 
-        if !req.tool_overrides.is_empty() || req.target_stl_bytes.is_some() {
+        let has_explicit_stock =
+            !matches!(req.stock, chip_project::BackplotStockSpec::AutoFit { .. });
+        if !req.tool_overrides.is_empty()
+            || req.target_stl_bytes.is_some()
+            || has_explicit_stock
+            || req.machine_id.is_some()
+        {
+            app.backplot_mut().stock_spec = req.stock;
+            app.backplot_mut().selected_machine_id = req.machine_id.map(str::to_string);
             app.backplot_mut().tool_overrides = req.tool_overrides.clone();
             if let Some(bytes) = req.target_stl_bytes {
                 let stl_p = tmp.0.join("ref_target.stl");

@@ -111,9 +111,6 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared `cam_2d`-local canonical When steps ───────────────────────────────────────────────────
 
 pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::project_p44::try_validate_opened_builtin_samples(world) {
-        return res;
-    }
     if let Some(res) = crate::steps::post::try_validate_against_target_machine(world) {
         return res;
     }

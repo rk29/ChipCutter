@@ -151,4 +151,8 @@ pub struct CadState {
 
     // Mesh format edge cases & malformed mesh rejection (`p45-m2`)
     pub p45_m2: super::mesh_edge_cases_p45::MeshEdgeCasesP45State,
+
+    // STEP surfaces, filtered 3D picking, topology expansion & reload warnings (`p45-m3`)
+    pub p45_m3: super::step_topology_p45::StepTopologyP45State,
+    pub p45_m3_extra: super::step_surfaces_extra_p45::StepSurfacesExtraP45State,
 }

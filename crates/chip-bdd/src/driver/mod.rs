@@ -26,7 +26,8 @@ use std::{
 };
 
 use chip_cad::{
-    CadDocument, CadError, EdgeId, FaceId, MeasurementResult, MeshUnitKind, ModelTransform, PartKey,
+    CadDocument, CadError, EdgeId, FaceId, MeasurementResult, MeshUnitKind, ModelTransform,
+    OrientedEdgeUse, PartKey, PickFilter, PickTarget,
 };
 use chip_cam::{
     CamError, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixturePlateSlotIssue,
@@ -38,12 +39,13 @@ use chip_cam::{
 use chip_cli::CliRunOutput;
 use chip_demos::SampleId;
 use chip_machines::MachineDefinition;
-use chip_math::{ArcPolyline2D, DVec2, DVec3};
+use chip_math::{ArcPolyline2D, DVec2, DVec3, Ray3};
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
-    CadReloadReport, FixturePlateWorkflowConfig, FlipJigConfig, FlipJigPlan, ProjectDocument,
-    ProjectMachinabilityReport, ProjectValidationReport, SoftJawConfig, SoftJawPlan,
-    TempExtractGuard, ToolpathCache, create_private_temp_extract_dir,
+    CadReloadReport, FixturePlateWorkflowConfig, FlipJigConfig, FlipJigPlan,
+    GenerationProgressSnapshot, ProjectDocument, ProjectMachinabilityReport,
+    ProjectValidationReport, SoftJawConfig, SoftJawPlan, TempExtractGuard, ToolpathCache,
+    create_private_temp_extract_dir,
 };
 use chip_sim::{
     SetupSimulationResult, SimComputeBackendChoice, SimDiagnostic, SimDiagnosticCounts,
@@ -799,6 +801,97 @@ pub struct DriverExtendedMeasurements {
     pub edge_result: MeasurementResult,
     pub bore_to_face_result: MeasurementResult,
     pub mesh_hit_result: MeasurementResult,
+}
+
+/// Outcome of filtered 3D viewport ray-picking (`CadPicker::pick` + `pick_surface_normal`).
+#[derive(Debug, Clone)]
+pub struct DriverCadPickOutcome {
+    pub target: Option<PickTarget>,
+    pub hit_point_mm: Option<DVec3>,
+    pub ray_t: Option<f64>,
+    pub surface_normal: Option<(DVec3, DVec3)>,
+}
+
+/// Request for interactive 3D topology selection expansion (`chip-cad::topology`).
+#[derive(Debug, Clone)]
+pub enum DriverTopologyExpandRequest {
+    OpenEdgeChain {
+        start_edge: EdgeId,
+        end_edge: EdgeId,
+    },
+    CoplanarFaces {
+        seed_face: FaceId,
+        normal_tol_rad: f64,
+        height_tol_mm: f64,
+    },
+    MatchingDiameterHoles {
+        seed_face: FaceId,
+        axis_tol_rad: f64,
+        radius_tol_mm: f64,
+    },
+    CoaxialBores {
+        seed_face: FaceId,
+    },
+}
+
+/// Outcome of interactive 3D topology selection expansion.
+#[derive(Debug, Clone, Default)]
+pub struct DriverTopologyExpandOutcome {
+    pub open_chain: Option<Vec<OrientedEdgeUse>>,
+    pub faces: Vec<FaceId>,
+}
+
+/// Outcome of measuring vertex-to-vertex, point-to-plane, and coaxial-bore-alignment pairs plus
+/// formatted copyable readouts (`p45-m3`).
+#[derive(Debug, Clone)]
+pub struct DriverExtendedPairMeasureOutcome {
+    pub vertex_to_vertex: MeasurementResult,
+    pub point_to_plane: MeasurementResult,
+    pub coaxial_bore_alignment: MeasurementResult,
+    pub copy_text_v2v_mm: String,
+    pub copy_text_p2p_mm: String,
+    pub copy_text_coax_mm: String,
+    pub copy_text_v2v_in: String,
+}
+
+/// Observation of asynchronous background `JobDispatcher` generation (`p45-m3`).
+#[derive(Debug, Clone, Default)]
+pub struct DriverBackgroundGenOutcome {
+    pub queued_count: usize,
+    pub progress_snapshots: Vec<GenerationProgressSnapshot>,
+    pub event_logs: Vec<String>,
+    pub elapsed_ms: u64,
+    pub idle_at_end: bool,
+}
+
+/// Observation of cancelling an in-flight asynchronous `JobDispatcher` batch (`p45-m3`).
+#[derive(Debug, Clone, Default)]
+pub struct DriverBackgroundCancelOutcome {
+    pub queued_count: usize,
+    pub in_flight_before_cancel: usize,
+    pub cancelled_count: usize,
+    pub idle_after_cancel: bool,
+    pub event_logs: Vec<String>,
+}
+
+/// Outcome of batch-exporting G-code across all setups in a project (`p45-m3`).
+#[derive(Debug, Clone, Default)]
+pub struct DriverBatchExportOutcome {
+    pub setup_count: usize,
+    pub succeeded_setups: usize,
+    pub failed_setups: usize,
+    pub written_files: Vec<PathBuf>,
+}
+
+/// Outcome of undoable keep-out promotion/detachment and fixture-plate hardware mutations (`p45-m3`).
+#[derive(Debug, Clone, Default)]
+pub struct DriverKeepoutPlateMutationOutcome {
+    pub promoted_shared_id: String,
+    pub created_shared_id: String,
+    pub detached_ok: bool,
+    pub pin_updated: bool,
+    pub clamp_updated: bool,
+    pub hardware_removed: bool,
 }
 
 /// Single scrubbed checkpoint sample along a simulation timeline.
@@ -1699,6 +1792,125 @@ pub trait BddDriver {
         edge_tol_mm: f64,
         prefer_regions: bool,
     ) -> Result<Option<SketchPickHit>, StepError>;
+
+    /// Performs filtered 3D viewport ray-picking (`CadPicker::pick` + `pick_surface_normal`).
+    /// Applicable to `InProcess` and `Gui`; returns `NotApplicableToDriver` on `Cli` and `Mcp`.
+    fn pick_cad_entity(
+        &mut self,
+        _cad_doc: &CadDocument,
+        _ray: Ray3,
+        _mm_per_pixel: f64,
+        _filter: PickFilter,
+    ) -> Result<DriverCadPickOutcome, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "interactive 3D viewport picking",
+        ))
+    }
+
+    /// Expands a 3D CAD selection along connected edges, coplanar faces, matching-diameter holes,
+    /// or coaxial bores. Applicable to `InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`.
+    fn expand_cad_topology(
+        &mut self,
+        _cad_doc: &CadDocument,
+        _req: &DriverTopologyExpandRequest,
+    ) -> Result<DriverTopologyExpandOutcome, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "interactive 3D topology selection expansion",
+        ))
+    }
+
+    /// Measures vertex-to-vertex, point-to-plane, and coaxial-bore-alignment pairs plus formatted
+    /// copyable readouts across all 4 drivers (`p45-m3`).
+    #[allow(clippy::too_many_arguments)]
+    fn measure_extended_pair_targets(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        v1_edge: EdgeId,
+        v1_hint: DVec3,
+        v2_edge: EdgeId,
+        v2_hint: DVec3,
+        plane_face: FaceId,
+        coax_bore_1: FaceId,
+        coax_bore_2: FaceId,
+    ) -> Result<DriverExtendedPairMeasureOutcome, StepError>;
+
+    /// Runs asynchronous background `JobDispatcher` generation for `setup_idx` and observes staged
+    /// progress until completion (`InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`).
+    fn run_background_generation(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _cad_doc: &CadDocument,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        _setup_filter: Option<usize>,
+    ) -> Result<DriverBackgroundGenOutcome, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "asynchronous background JobDispatcher progress polling",
+        ))
+    }
+
+    /// Starts asynchronous background `JobDispatcher` generation for `setup_idx` and cancels it
+    /// mid-flight (`InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`).
+    fn start_and_cancel_background_generation(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _cad_doc: &CadDocument,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        _setup_idx: usize,
+    ) -> Result<DriverBackgroundCancelOutcome, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "asynchronous background JobDispatcher cancellation",
+        ))
+    }
+
+    /// Reorders sketches and operations in `project` and verifies deterministic persistence across
+    /// all 4 drivers (`p45-m3`).
+    fn reorder_project_sketches_and_ops(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        sketch_from: usize,
+        sketch_to: usize,
+        op_from: usize,
+        op_to: usize,
+    ) -> Result<(), StepError>;
+
+    /// Batch-exports G-code files for every setup in `project` into `output_dir` across all 4
+    /// drivers (`p45-m3`).
+    fn export_all_setups_gcode(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        model_bytes: Option<(&str, &[u8])>,
+        output_dir: &Path,
+    ) -> Result<DriverBatchExportOutcome, StepError>;
+
+    /// Exercises undoable shared keep-out promotion/creation/detachment and modular fixture-plate
+    /// pin/clamp update & removal (`InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`).
+    #[allow(clippy::too_many_arguments)]
+    fn mutate_keepout_and_plate_hardware(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _op_idx: usize,
+        _fixture_idx: usize,
+        _updated_pin: chip_cam::FixturePlatePin,
+        _updated_clamp: chip_cam::FixturePlateClamp,
+        _remove_hardware_id: &str,
+    ) -> Result<DriverKeepoutPlateMutationOutcome, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "interactive keep-out promotion/detachment and fixture-plate hardware mutations",
+        ))
+    }
 
     /// Generates all dirty setups in `project` through this driver's native `generate_project`
     /// implementation, updating `cache` and operation statuses cleanly.

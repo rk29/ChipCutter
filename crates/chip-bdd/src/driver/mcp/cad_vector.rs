@@ -289,6 +289,7 @@ impl McpDriver {
                 "rot_xyz_deg": xf.rotate_deg,
                 "scale_xyz": xf.scale,
                 "translate_mm": xf.translate_mm,
+                "mirror_x": xf.mirror_x,
             }),
         )?;
         if is_err {

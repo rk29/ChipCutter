@@ -10,7 +10,7 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Binary | `chipcutter` (`v0.44.0`) |
 | Top-Level Commands | 26 |
 | Total Commands & Subcommands | 130 (118 executable leaves) |
-| Documented Arguments & Flags | 1144 |
+| Documented Arguments & Flags | 1145 |
 
 ## Quick Reference
 
@@ -2662,6 +2662,7 @@ chipcutter transform-model [OPTIONS] <PROJECT>
 | `--move-y <MOVE_Y>` | value | — | Set Y translation (`mm`) |
 | `--move-z <MOVE_Z>` | value | — | Set Z translation (`mm`) |
 | `--y-up-to-z-up` | flag | — | Apply `+90° X` (`Y-Up -> Z-Up`) world rotation around model center |
+| `--mirror-x` | flag | — | Mirror model geometry across the YZ plane (`x -> -x`) while preserving outward surface normals |
 | `--center-xy` | flag | — | Center transformed XY bounds on `(0, 0)` |
 | `--drop-z0` | flag | — | Drop bottom (`min Z`) to `Z = 0` |
 | `--align-top-z0` | flag | — | Align top (`max Z`) to `Z = 0` |

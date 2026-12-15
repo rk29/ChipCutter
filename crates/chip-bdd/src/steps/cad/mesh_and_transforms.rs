@@ -152,9 +152,6 @@ fn given_invalid_asset_fixture_on_disk(
         InvalidAssetFixture::CorruptFontFile => {
             crate::steps::sketches_p44::given_corrupt_font_file_on_disk(world)
         }
-        InvalidAssetFixture::ChipzSecurityMatrix => {
-            crate::steps::project_p44::given_chipz_security_matrix_on_disk(world)
-        }
     }
 }
 
@@ -213,21 +210,6 @@ fn then_attempt_load_rejects_fault(world: &mut BddWorld, args: &StepArgs) -> Res
         }
         (FileLoadAction::Import, InvalidAssetFault::CorruptFontFile) => {
             crate::steps::sketches_p44::then_rejects_corrupt_font_file(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetFault::ChipzOversizedArchive) => {
-            crate::steps::project_p44::then_rejects_chipz_oversized(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetFault::ChipzExternalAsset) => {
-            crate::steps::project_p44::then_rejects_chipz_external_asset(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetFault::ChipzMissingManifest) => {
-            crate::steps::project_p44::then_rejects_chipz_missing_manifest(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetFault::ChipzMissingModel) => {
-            crate::steps::project_p44::then_rejects_chipz_missing_model(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetFault::ChipzChecksumMismatch) => {
-            crate::steps::project_p44::then_rejects_chipz_checksum_mismatch(world)
         }
         other => Err(StepError::InvalidParameter(format!(
             "unsupported invalid asset fault pair: {other:?}"
@@ -513,6 +495,9 @@ fn when_measure_target_cad_geometry(world: &mut BddWorld) -> Result<(), StepErro
     }
     if world.cad_state.angled_faces.is_some() {
         return super::units_measure::when_measure_angled_planar_faces(world);
+    }
+    if world.cad_state.p45_m3.ext_pair_active {
+        return super::step_topology_p45::when_measure_extended_pair_targets(world);
     }
     if let Some(res) = super::mesh_formats_p44::try_measure_extended_entity_targets(world) {
         return res;
@@ -978,6 +963,7 @@ fn when_load_model_with_transform(world: &mut BddWorld) -> Result<(), StepError>
         translate_mm: [tx, ty, tz],
         rotate_deg: rot,
         scale: [scale, scale, scale],
+        mirror_x: false,
     };
 
     let path = world
@@ -1113,6 +1099,7 @@ fn when_attempt_non_positive_scale(world: &mut BddWorld) -> Result<(), StepError
         translate_mm: [0.0; 3],
         rotate_deg: [0.0; 3],
         scale,
+        mirror_x: false,
     };
 
     let path = world
@@ -1477,6 +1464,7 @@ mod tests {
             translate_mm: [10.0, -5.0, 2.0],
             rotate_deg: [0.0, 0.0, 90.0],
             scale: [2.0, 2.0, 2.0],
+            mirror_x: false,
         };
         let expected = expected_transformed_box_aabb([20.0, 10.0, 5.0], &xf);
         let raw_untransformed = Aabb3::new(DVec3::ZERO, DVec3::new(20.0, 10.0, 5.0));

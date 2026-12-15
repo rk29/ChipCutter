@@ -12,6 +12,7 @@ mod json_dto;
 mod mcp_automation;
 mod orientation_workholding;
 mod p44_m4_ops;
+mod p45_m3_ops;
 mod parity_surface;
 mod sim_post_bundle;
 mod workholding;
@@ -1163,6 +1164,50 @@ impl BddDriver for CliDriver {
         self.probe_standalone_mcp_readonly_mode_impl(config_dir)
     }
 
+    fn measure_extended_pair_targets(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        v1_edge: chip_cad::EdgeId,
+        v1_hint: chip_math::DVec3,
+        v2_edge: chip_cad::EdgeId,
+        v2_hint: chip_math::DVec3,
+        plane_face: FaceId,
+        coax_bore_1: FaceId,
+        coax_bore_2: FaceId,
+    ) -> Result<crate::driver::DriverExtendedPairMeasureOutcome, StepError> {
+        self.measure_extended_pair_targets_impl(
+            cad_doc,
+            model_bytes,
+            v1_edge,
+            v1_hint,
+            v2_edge,
+            v2_hint,
+            plane_face,
+            coax_bore_1,
+            coax_bore_2,
+        )
+    }
+
+    fn reorder_project_sketches_and_ops(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        sketch_from: usize,
+        sketch_to: usize,
+        op_from: usize,
+        op_to: usize,
+    ) -> Result<(), StepError> {
+        self.reorder_project_sketches_and_ops_impl(
+            project,
+            setup_idx,
+            sketch_from,
+            sketch_to,
+            op_from,
+            op_to,
+        )
+    }
+
     fn cli_run_project_and_setup_crud(
         &mut self,
         project: &ProjectDocument,
@@ -1336,5 +1381,24 @@ impl BddDriver for CliDriver {
         _prefer_regions: bool,
     ) -> Result<Option<chip_sketch::SketchPickHit>, StepError> {
         Err(not_applicable(DriverKind::Cli, "pick_sketch_entity_2d"))
+    }
+
+    fn export_all_setups_gcode(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        model_bytes: Option<(&str, &[u8])>,
+        output_dir: &Path,
+    ) -> Result<crate::driver::DriverBatchExportOutcome, StepError> {
+        self.export_all_setups_gcode_impl(
+            project,
+            cad_doc,
+            cad_revision,
+            cache,
+            model_bytes,
+            output_dir,
+        )
     }
 }

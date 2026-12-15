@@ -22,6 +22,8 @@ pub mod orientation_workholding;
 pub mod params;
 pub mod post;
 pub mod project;
+pub mod project_coverage_p45;
+pub mod project_dispatch_cache_p45;
 pub mod project_p44;
 pub mod setups;
 pub mod simulation;
@@ -53,6 +55,8 @@ pub fn build_default_registry() -> StepRegistry {
     simulation::register(&mut reg);
     post::register(&mut reg);
     project::register(&mut reg);
+    project_coverage_p45::register(&mut reg);
+    project_dispatch_cache_p45::register(&mut reg);
     project_p44::register(&mut reg);
     gui::register(&mut reg);
     global_tools_derived_presets::register(&mut reg);

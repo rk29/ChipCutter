@@ -107,11 +107,11 @@ fn frozen_macro_enum_variant_ceilings() {
         ("InspectorTabKind", 0, "M7 / H2 (retired in p45-m7)"),
         ("WorkspaceShortcutKind", 0, "M7 / H2 (retired in p45-m7)"),
         ("GuiModalKind", 0, "M7 / H2 (retired in p45-m7)"),
-        ("SampleCategoryKind", 6, "M7 / H11 (cleaned in p45-m3)"),
+        ("SampleCategoryKind", 5, "M7 / H11 (shrunk 6->5 in p45-m3)"),
         (
             "InvalidAssetFixture",
-            11,
-            "M7 / M2 (decomposed in p45-m2/p45-m3)",
+            10,
+            "M7 / M2 (shrunk 11->10 in p45-m3)",
         ),
     ];
 
@@ -293,7 +293,7 @@ fn try_interceptor_count_never_regresses() {
     // M8 / Rule 4: Track every `fn try_` function in `steps/` on a strictly shrinking allowlist
     // (total reduced below pre-Phase-45 baseline of 58 in p45-m1 after retiring
     // `post/extended_controls.rs::try_post_extended_controls`).
-    const MAX_TOTAL_TRY_FNS: usize = 52;
+    const MAX_TOTAL_TRY_FNS: usize = 49;
     const LEGACY_TRY_FN_ALLOWLIST: &[(&str, usize, &str)] = &[
         ("cad/mesh_formats_p44.rs", 2, "p45-m2/p45-m3 (H8/H9)"),
         ("cam_2d/mod.rs", 1, "legacy hook (never extend)"),
@@ -336,7 +336,7 @@ fn try_interceptor_count_never_regresses() {
         ("post/profile_guards.rs", 1, "legacy hook (never extend)"),
         ("post/thread_mill.rs", 1, "legacy hook (never extend)"),
         ("project.rs", 1, "legacy hook (never extend)"),
-        ("project_p44.rs", 4, "p45-m3 (H11/M2)"),
+        ("project_p44.rs", 1, "p45-m3 (H11/M2 reduced 4->1)"),
         (
             "setups/expanded_workholding.rs",
             1,

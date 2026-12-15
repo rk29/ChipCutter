@@ -61,6 +61,7 @@ fn baseline_migration_capture() -> LegacyPoseMigrationCapture {
             rotate_deg: [0.0; 3],
             translate_mm: [0.0; 3],
             scale: [1.5, 1.5, 1.5],
+            mirror_x: false,
         },
         setup_1_pose_after: SetupModelTransform::with_euler_deg(
             [45.0, -15.0, 30.0],
@@ -259,12 +260,14 @@ fn p42_m5_negative_backplot_verifiers_reject_defective_observations() {
         stock_rotary_axis: None,
         header_tool_numbers: Vec::new(),
         header_tool_diameters_mm: std::collections::BTreeMap::new(),
+        resolved_tools: std::collections::BTreeMap::new(),
         total_time_sec: 12.0,
         cutting_distance_mm: 100.0,
         rapid_distance_mm: 50.0,
         removed_volume_mm3: 450.0,
         critical_error_count: 0,
         warning_count: 0,
+        machine_warnings: Vec::new(),
         parse_diagnostics: Vec::new(),
         sim_diagnostics: Vec::new(),
     };

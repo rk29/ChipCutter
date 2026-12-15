@@ -148,6 +148,7 @@ fn given_workspace_contains_imported_model_and_setup(
         rotate_deg: [0.0; 3],
         translate_mm: [0.0; 3],
         scale: [scale, scale, scale],
+        mirror_x: false,
     };
     let doc = app
         .apply_model_transform_headless(0, xf)
@@ -193,6 +194,7 @@ fn given_workspace_contains_legacy_project_with_pose_and_two_setups(
         rotate_deg: [rot_x, rot_y, rot_z],
         translate_mm: [tx, ty, tz],
         scale: [scale, scale, scale],
+        mirror_x: false,
     };
     let doc = app
         .apply_model_transform_headless(0, legacy_xf)

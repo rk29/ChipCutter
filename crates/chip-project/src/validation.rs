@@ -368,6 +368,12 @@ fn validate_project_inner(
         // Validate explicit per-part placements when configured
         if !setup.part_placements.is_empty() {
             let setup_scope = format!("Setup '{}'", setup.name);
+            if !setup.part_placements.iter().any(|p| p.included) {
+                report.push_error(
+                    &setup_scope,
+                    "all target bodies in part_placements are excluded; include at least one target part body.",
+                );
+            }
             for placement in &setup.part_placements {
                 if !project
                     .models
@@ -1033,7 +1039,15 @@ fn validate_project_inner(
                                 Some(resolved_machine.spindle.max_rpm),
                             );
                             let sp = &resolved_machine.spindle;
-                            if eff.spindle_rpm < sp.min_rpm - 0.5
+                            if !eff.spindle_rpm.is_finite() || eff.spindle_rpm <= 0.0 {
+                                report.push_error(
+                                    &op_scope,
+                                    format!(
+                                        "spindle speed ({:.0} RPM) must be finite and greater than 0.",
+                                        eff.spindle_rpm
+                                    ),
+                                );
+                            } else if eff.spindle_rpm < sp.min_rpm - 0.5
                                 || eff.spindle_rpm > sp.max_rpm + 0.5
                             {
                                 report.push_warning(

@@ -340,6 +340,7 @@ fn headless_step_rebind_mesh_transform_wizards_and_reach() {
                 translate_mm: [10.0, 0.0, 0.0],
                 rotate_deg: [0.0, 0.0, 0.0],
                 scale: [2.0, 2.0, 2.0],
+                mirror_x: false,
             },
         )
         .expect("model transform should succeed");

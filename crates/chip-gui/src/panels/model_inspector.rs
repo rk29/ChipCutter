@@ -688,6 +688,7 @@ mod tests {
             rotate_deg: [90.0, 0.0, 0.0],
             translate_mm: [5.0, -3.0, 2.0],
             scale: [1.0, 1.0, 1.0],
+            mirror_x: false,
         };
         project.models.push(entry);
         let mut op = Operation::new("op_1", "Surface", OperationKind::Parallel3D);

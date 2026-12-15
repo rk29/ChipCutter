@@ -163,6 +163,7 @@ impl McpDriver {
                             o_idx,
                             req.cad_revision,
                         )
+                        && req.cache.get(&op.id, hash).is_none()
                     {
                         req.cache.insert(op.id.clone(), hash, Arc::clone(tp_arc));
                     }

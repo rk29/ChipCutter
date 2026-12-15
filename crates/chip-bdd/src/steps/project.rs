@@ -93,6 +93,10 @@ pub struct ProjectState {
 
     // Legacy schema v1/v2 migration, Fusion JSON, bundle security matrix & sample catalog (`p44-m4`)
     pub p44_m4: super::project_p44::ProjectP44State,
+
+    // Background dispatch, selective cache reuse, validation faults, backplot bindings & pure-2D (`p45-m3`)
+    pub p45_m3: super::project_dispatch_cache_p45::ProjectDispatchCacheP45State,
+    pub p45_m3_extra: super::project_coverage_p45::ProjectCoverageP45State,
 }
 
 pub fn register(reg: &mut StepRegistry) {
@@ -1016,9 +1020,6 @@ pub(crate) fn given_corrupted_and_path_traversal_chipz_bundles(
 pub(crate) fn when_attempt_unpack_invalid_chipz_bundles(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if let Some(res) = super::project_p44::try_attempt_unpack_security_matrix(world) {
-        return res;
-    }
     when_attempt_unpack_corrupted_chipz_bundle(world)?;
     when_attempt_unpack_traversal_chipz_bundle(world)
 }

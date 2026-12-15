@@ -183,6 +183,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm for 'transform'." },
                 "scale": { "type": "number", "description": "Uniform scale factor for 'transform' (default 1.0)." },
                 "scale_xyz": { "type": "array", "items": { "type": "number" }, "description": "Non-uniform scale factors [sx, sy, sz] for 'transform'." },
+                "mirror_x": { "type": "boolean", "description": "Mirror model across the YZ plane (x -> -x) while preserving outward surface normals for 'transform'." },
                 "reset": { "type": "boolean", "description": "Reset transform to identity for 'transform'." },
                 "allow_needs_repick": { "type": "boolean", "description": "Allow 'reload' to succeed when one or more operations require geometry re-picking (default false)." }
             }),
@@ -891,6 +892,10 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "gcode_text": { "type": "string", "description": "Inline G-code program text; mutually exclusive with gcode_path." },
                 "tools": {
                     "description": "Optional per-T# cutter geometry overrides (array of {tool_number, diameter_mm, type, flute_length_mm, stickout_length_mm, shank_diameter_mm, corner_radius_mm, name} or map keyed by T#)."
+                },
+                "tool_library_path": {
+                    "type": "string",
+                    "description": "Optional workspace-scoped path to a ChipCutter TOML tool library (.tools.toml) used to resolve unhinted T# tool numbers."
                 },
                 "stock": {
                     "description": "Optional raw stock spec: 'auto' or {mode: 'auto'|'box'|'box_centered'|'cylinder', ...}."

@@ -342,7 +342,7 @@ impl CliDriver {
         let move_y = xf.translate_mm[1].to_string();
         let move_z = xf.translate_mm[2].to_string();
 
-        let out = run_cli(&[
+        let mut cli_args: Vec<&str> = vec![
             "transform-model",
             &proj_arg,
             "--rot-x",
@@ -360,7 +360,11 @@ impl CliDriver {
             &move_y,
             "--move-z",
             &move_z,
-        ]);
+        ];
+        if xf.mirror_x {
+            cli_args.push("--mirror-x");
+        }
+        let out = run_cli(&cli_args);
 
         if !out.success() {
             return Ok(Err(CadError::InvalidTransform(cli_error_text(&out))));

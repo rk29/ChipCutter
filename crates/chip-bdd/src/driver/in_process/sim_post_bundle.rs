@@ -769,7 +769,14 @@ impl InProcessDriver {
         let mut bp_req = chip_project::BackplotRequest::new(req.gcode_text.to_string());
         bp_req.source_name = Some(req.label.to_string());
         bp_req.tool_overrides = req.tool_overrides.clone();
-        bp_req.stock = chip_project::BackplotStockSpec::default();
+        bp_req.tool_library = req.tool_library.cloned();
+        bp_req.stock = req.stock;
+        if let Some(mid) = req.machine_id {
+            let machine = chip_machines::resolve_machine_definition(mid, None).map_err(|e| {
+                StepError::Execution(format!("resolve backplot machine '{mid}': {e}"))
+            })?;
+            bp_req.machine = Some(machine);
+        }
         bp_req.engine = req.engine;
         bp_req.backend_choice = req.backend_choice;
         bp_req.resolution = req.resolution;

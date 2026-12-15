@@ -15,6 +15,7 @@ use chip_sim::{
     SimComputeBackendChoice, SimEngineKind, SimMeshOptions, SimResolution, SimStockColorMode,
     SimVerificationConfig, format_cycle_time_hms,
 };
+use chip_tools::ToolLibrary;
 use serde_json::{Value, json};
 
 use crate::executor::{McpSessionContext, arg_bool, arg_f64, arg_str, resolve_machine_for_session};
@@ -664,6 +665,40 @@ pub(crate) fn tool_verify_gcode(
 
     let tool_overrides = parse_backplot_tools_json(args.get("tools"))?;
     let stock = parse_backplot_stock_json(args.get("stock"))?;
+    let tool_library: Option<ToolLibrary> = match arg_str(args, "tool_library_path")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw_lib) => {
+            let scoped = resolve_workspace_scoped_input_path(ctx, raw_lib, "tool_library_path")?;
+            let text = std::fs::read_to_string(&scoped).map_err(|e| {
+                format!(
+                    "failed to read tool_library_path '{}': {e}",
+                    scoped.display()
+                )
+            })?;
+            if let Ok(lib) = ToolLibrary::from_toml_str(&text) {
+                Some(lib)
+            } else if let Ok(doc) = ProjectDocument::from_toml_str(&text) {
+                Some(ToolLibrary {
+                    schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+                    name: doc.project_name,
+                    tools: doc.tools,
+                })
+            } else {
+                return Err(format!(
+                    "failed to parse '{}' as a ToolLibrary or ProjectDocument TOML",
+                    scoped.display()
+                ));
+            }
+        }
+        None if !project.tools.is_empty() => Some(ToolLibrary {
+            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+            name: project.project_name.clone(),
+            tools: project.tools.clone(),
+        }),
+        None => None,
+    };
 
     let target_cad = match arg_str(args, "target_path")
         .map(str::trim)
@@ -736,6 +771,7 @@ pub(crate) fn tool_verify_gcode(
         ..ParseOptions::default()
     };
     req.tool_overrides = tool_overrides;
+    req.tool_library = tool_library;
     req.stock = stock;
     req.target_cad = target_cad;
     req.machine = machine;

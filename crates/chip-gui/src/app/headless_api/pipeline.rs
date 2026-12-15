@@ -5,12 +5,16 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    GeneratedToolpath, OperationStatus, ResolvedSetup, Setup, resolve_setup_fixtures_parametric,
+    FixturePlateClamp, FixturePlatePin, GeneratedToolpath, OperationStatus, ResolvedSetup, Setup,
+    resolve_setup_fixtures_parametric,
 };
 use chip_post::{PostError, PostOutputFile, PostProfile};
 use chip_project::{
-    ToolpathCache, collect_ready_setup_operations, resolve_setup_kinematics,
-    setup_requires_volumetric_sim,
+    BatchExportSummary, GenerationProgressSnapshot, ToolpathCache, collect_ready_setup_operations,
+    create_and_link_shared_avoid, detach_shared_avoid_to_local, export_all_setups_to_dir,
+    move_operation_to_slot, move_sketch_to_slot_in_project, promote_local_avoid_to_shared,
+    remove_plate_hardware, resolve_setup_kinematics, setup_requires_volumetric_sim,
+    update_plate_clamp, update_plate_dowel_pin,
 };
 use chip_sim::{
     SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
@@ -33,6 +37,26 @@ use crate::{
 pub struct HeadlessGenerateOutcome {
     pub generated: Vec<(String, String, Arc<GeneratedToolpath>)>,
     pub errors: Vec<(String, String)>,
+}
+
+/// Observation of asynchronous background toolpath generation through [`ChipCutterApp::workers.dispatcher`].
+#[derive(Debug, Default)]
+pub struct HeadlessBackgroundGenObservation {
+    pub queued_count: usize,
+    pub progress_snapshots: Vec<GenerationProgressSnapshot>,
+    pub event_logs: Vec<String>,
+    pub elapsed_ms: u64,
+    pub idle_at_end: bool,
+}
+
+/// Observation of cancelling an in-flight background generation batch through [`ChipCutterApp::workers.dispatcher`].
+#[derive(Debug, Default)]
+pub struct HeadlessBackgroundCancelObservation {
+    pub queued_count: usize,
+    pub in_flight_before_cancel: usize,
+    pub cancelled_count: usize,
+    pub idle_after_cancel: bool,
+    pub event_logs: Vec<String>,
 }
 
 /// Options for [`ChipCutterApp::simulate_setup_with_options_headless`].
@@ -616,5 +640,234 @@ impl ChipCutterApp {
             profile_override,
             file_stem,
         )
+    }
+
+    /// Runs asynchronous background toolpath generation for `setup_idx` through the live GUI
+    /// [`chip_project::JobDispatcher`], polling [`GenerationProgressSnapshot`] updates until idle.
+    pub fn run_background_generation_with_progress_headless(
+        &mut self,
+        setup_filter: Option<usize>,
+        timeout: Duration,
+    ) -> Result<HeadlessBackgroundGenObservation, String> {
+        let (cad_doc, cad_rev) = self
+            .effective_cad_arc()
+            .ok_or_else(|| "no loaded CAD document for background generation".to_string())?;
+        self.overlay_prefs.auto_sim_after_gen = false;
+        self.workers.dispatcher.reset();
+        let queued_count = self.workers.dispatcher.dispatch_operations(
+            &mut self.project,
+            cad_doc,
+            cad_rev,
+            &self.toolpath_cache,
+            setup_filter,
+            None,
+        );
+        let mut progress_snapshots = Vec::new();
+        let mut event_logs = Vec::new();
+        if let Some(snap) = self.workers.dispatcher.batch_progress() {
+            progress_snapshots.push(snap);
+        }
+        let started = std::time::Instant::now();
+        let deadline = started + timeout;
+        while self.workers.dispatcher.is_busy() && std::time::Instant::now() < deadline {
+            if let Some(snap) = self.workers.dispatcher.batch_progress()
+                && progress_snapshots.last() != Some(&snap)
+            {
+                progress_snapshots.push(snap);
+            }
+            let logs = self.workers.dispatcher.poll_events(
+                &mut self.project,
+                &mut self.toolpath_cache,
+                cad_rev,
+            );
+            event_logs.extend(logs);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let final_logs = self.workers.dispatcher.poll_events(
+            &mut self.project,
+            &mut self.toolpath_cache,
+            cad_rev,
+        );
+        event_logs.extend(final_logs);
+        let idle_at_end = !self.workers.dispatcher.is_busy();
+        if !idle_at_end {
+            self.workers.dispatcher.reset();
+            return Err(format!(
+                "GUI background generation timed out after {} ms",
+                timeout.as_millis()
+            ));
+        }
+        Ok(HeadlessBackgroundGenObservation {
+            queued_count,
+            progress_snapshots,
+            event_logs,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            idle_at_end,
+        })
+    }
+
+    /// Starts asynchronous background toolpath generation for `setup_idx` and immediately cancels
+    /// all in-flight jobs via [`chip_project::JobDispatcher::cancel_all`], draining events cleanly.
+    pub fn start_and_cancel_background_generation_headless(
+        &mut self,
+        setup_idx: usize,
+    ) -> Result<HeadlessBackgroundCancelObservation, String> {
+        let (cad_doc, cad_rev) = self
+            .effective_cad_arc()
+            .ok_or_else(|| "no loaded CAD document for background cancellation".to_string())?;
+        self.overlay_prefs.auto_sim_after_gen = false;
+        self.workers.dispatcher.reset();
+        let queued_count = self.workers.dispatcher.dispatch_operations(
+            &mut self.project,
+            cad_doc,
+            cad_rev,
+            &self.toolpath_cache,
+            Some(setup_idx),
+            None,
+        );
+        let in_flight_before_cancel = self.workers.dispatcher.in_flight_count();
+        let cancelled_count = self.workers.dispatcher.cancel_all();
+        // Give cancelled rayon workers a brief moment to emit `DispatcherEvent::Cancelled`
+        let mut event_logs = Vec::new();
+        for _ in 0..25 {
+            let logs = self.workers.dispatcher.poll_events(
+                &mut self.project,
+                &mut self.toolpath_cache,
+                cad_rev,
+            );
+            event_logs.extend(logs);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let idle_after_cancel = !self.workers.dispatcher.is_busy();
+        // Reset epoch cleanly so any late worker completions from cancelled tasks are discarded.
+        self.workers.dispatcher.reset();
+        Ok(HeadlessBackgroundCancelObservation {
+            queued_count,
+            in_flight_before_cancel,
+            cancelled_count,
+            idle_after_cancel,
+            event_logs,
+        })
+    }
+
+    /// Reorders a sketch and an operation in `self.project` via canonical `chip-project` mutation
+    /// helpers, recording an Undo snapshot and invalidating preview caches.
+    pub fn reorder_sketches_and_ops_headless(
+        &mut self,
+        setup_idx: usize,
+        sketch_from: usize,
+        sketch_to: usize,
+        op_from: usize,
+        op_to: usize,
+    ) -> Result<(), String> {
+        self.validate_setup_idx(setup_idx)?;
+        self.history
+            .record_before_edit("Reorder sketches & operations", None, &self.project);
+        let sk_slot = if sketch_to > sketch_from {
+            sketch_to + 1
+        } else {
+            sketch_to
+        };
+        if move_sketch_to_slot_in_project(&mut self.project, sketch_from, sk_slot).is_none() {
+            return Err(format!(
+                "move_sketch_to_slot_in_project({sketch_from} -> slot {sk_slot}) did not move sketch"
+            ));
+        }
+        let op_slot = if op_to > op_from { op_to + 1 } else { op_to };
+        if move_operation_to_slot(&mut self.project.setups[setup_idx], op_from, op_slot).is_none() {
+            return Err(format!(
+                "move_operation_to_slot(setup={setup_idx}, {op_from} -> slot {op_slot}) did not move operation"
+            ));
+        }
+        self.invalidate_headless_preview_caches();
+        Ok(())
+    }
+
+    /// Batch-exports G-code for every setup in `self.project` into `output_dir` via
+    /// [`chip_project::export_all_setups_to_dir`].
+    pub fn export_all_setups_headless(
+        &self,
+        output_dir: &Path,
+    ) -> Result<BatchExportSummary, String> {
+        let Some((cad_arc, cad_rev)) = self.effective_cad_arc() else {
+            return Err("No CAD document loaded for batch G-code export.".to_string());
+        };
+        export_all_setups_to_dir(
+            &self.project,
+            cad_arc.as_ref(),
+            cad_rev,
+            &self.toolpath_cache,
+            self.active_project_dir(),
+            &[],
+            output_dir,
+        )
+    }
+
+    /// Exercises undoable shared keep-out promotion/creation/detachment and modular fixture-plate
+    /// pin/clamp update & removal mutations through `self.history`.
+    pub fn mutate_keepout_and_plate_hardware_headless(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        fixture_idx: usize,
+        updated_pin: FixturePlatePin,
+        updated_clamp: FixturePlateClamp,
+        remove_hardware_id: &str,
+    ) -> Result<(String, String, bool, bool, bool, bool), String> {
+        self.validate_setup_idx(setup_idx)?;
+        let promoted_id = promote_local_avoid_to_shared(
+            &mut self.project,
+            &mut self.history,
+            setup_idx,
+            op_idx,
+            Some("Promoted Shared Keepout"),
+        )
+        .ok_or_else(|| "promote_local_avoid_to_shared returned None".to_string())?;
+        let created_id = create_and_link_shared_avoid(
+            &mut self.project,
+            &mut self.history,
+            setup_idx,
+            op_idx,
+            Some("Aux Shared Keepout"),
+        )
+        .ok_or_else(|| "create_and_link_shared_avoid returned None".to_string())?;
+        let detached_ok = detach_shared_avoid_to_local(
+            &mut self.project,
+            &mut self.history,
+            setup_idx,
+            op_idx,
+            &promoted_id,
+        );
+        let pin_updated = update_plate_dowel_pin(
+            &mut self.project,
+            setup_idx,
+            fixture_idx,
+            0,
+            updated_pin,
+            true,
+        );
+        let clamp_updated = update_plate_clamp(
+            &mut self.project,
+            setup_idx,
+            fixture_idx,
+            0,
+            updated_clamp,
+            true,
+        );
+        let hardware_removed = remove_plate_hardware(
+            &mut self.project,
+            setup_idx,
+            fixture_idx,
+            remove_hardware_id,
+        );
+        self.invalidate_headless_preview_caches();
+        Ok((
+            promoted_id,
+            created_id,
+            detached_ok,
+            pin_updated,
+            clamp_updated,
+            hardware_removed,
+        ))
     }
 }

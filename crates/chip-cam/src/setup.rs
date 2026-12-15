@@ -1549,6 +1549,7 @@ mod tests {
             translate_mm: move_mm,
             rotate_deg: rot_deg,
             scale: [1.0, 1.0, 1.0],
+            mirror_x: false,
         });
 
         // 1. ModelOrientation + StockBoxPoint

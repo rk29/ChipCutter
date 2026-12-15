@@ -605,6 +605,63 @@ impl McpDriver {
                     .collect();
                 obj.insert("tools".to_string(), Value::Array(tools_arr));
             }
+            if let Some(lib) = req.tool_library {
+                let lib_name = "backplot_tools.toml";
+                let lib_path = tmp.0.join(lib_name);
+                let lib_toml = toml::to_string_pretty(lib)
+                    .map_err(|e| StepError::Execution(format!("serialize tool library: {e}")))?;
+                fs::write(&lib_path, lib_toml)
+                    .map_err(|e| StepError::Execution(format!("write tool library: {e}")))?;
+                obj.insert("tool_library_path".to_string(), json!(lib_name));
+            }
+            if let Some(mid) = req.machine_id {
+                obj.insert("machine".to_string(), json!(mid));
+            }
+            match req.stock {
+                chip_project::BackplotStockSpec::AutoFit { .. } => {}
+                chip_project::BackplotStockSpec::Box { min_wcs, max_wcs } => {
+                    obj.insert(
+                        "stock".to_string(),
+                        json!({
+                            "mode": "box",
+                            "min_wcs": [min_wcs.x, min_wcs.y, min_wcs.z],
+                            "max_wcs": [max_wcs.x, max_wcs.y, max_wcs.z],
+                        }),
+                    );
+                }
+                chip_project::BackplotStockSpec::BoxCentered { size_mm, z_top_mm } => {
+                    obj.insert(
+                        "stock".to_string(),
+                        json!({
+                            "mode": "box_centered",
+                            "size_mm": [size_mm.x, size_mm.y, size_mm.z],
+                            "z_top_mm": z_top_mm,
+                        }),
+                    );
+                }
+                chip_project::BackplotStockSpec::Cylinder {
+                    axis,
+                    diameter_mm,
+                    length_mm,
+                    center_wcs,
+                } => {
+                    let ax = match axis {
+                        chip_cam::StockAxis::X => "x",
+                        chip_cam::StockAxis::Y => "y",
+                        chip_cam::StockAxis::Z => "z",
+                    };
+                    obj.insert(
+                        "stock".to_string(),
+                        json!({
+                            "mode": "cylinder",
+                            "axis": ax,
+                            "diameter_mm": diameter_mm,
+                            "length_mm": length_mm,
+                            "center_wcs": [center_wcs.x, center_wcs.y, center_wcs.z],
+                        }),
+                    );
+                }
+            }
             if let Some(bytes) = req.target_stl_bytes {
                 let target_name = "ref_target.stl";
                 let p = tmp.0.join(target_name);

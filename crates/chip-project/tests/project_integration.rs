@@ -2156,6 +2156,7 @@ fn milestone_35_model_transform_toml_omission_chipz_roundtrip_and_reload_preserv
         translate_mm: [12.5, -4.0, 2.0],
         rotate_deg: [90.0, 0.0, 45.0],
         scale: [1.5, 1.5, 1.5],
+        mirror_x: false,
     };
     proj.models[0].transform = xf;
     let toml_xf = proj.to_toml_string().unwrap();

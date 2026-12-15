@@ -104,6 +104,12 @@ fn when_reload_revised_step_model(
         StepRevisionChange::ShiftedLoopEdge => {
             super::mesh_formats_p44::when_reload_revised_step_with_shifted_loop_edge(world)
         }
+        StepRevisionChange::RemovedEdgeLoop => {
+            super::step_topology_p45::when_reload_revised_step_removed_edge_loop(world)
+        }
+        StepRevisionChange::AmbiguousFaceRematch => {
+            super::step_topology_p45::when_reload_revised_step_ambiguous_face_rematch(world)
+        }
     }
 }
 

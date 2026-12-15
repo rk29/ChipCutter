@@ -546,6 +546,9 @@ pub(crate) fn tool_project_models(
             if let Some(scale_xyz) = arg_vec3(args, "scale_xyz")? {
                 xform.scale = scale_xyz;
             }
+            if let Some(mirror_x) = arg_bool(args, "mirror_x") {
+                xform.mirror_x = mirror_x;
+            }
             xform
                 .validate()
                 .map_err(|e| format!("invalid model transform: {e}"))?;

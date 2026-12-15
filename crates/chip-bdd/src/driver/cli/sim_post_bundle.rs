@@ -574,6 +574,51 @@ impl CliDriver {
             argv.push("--tool".to_string());
             argv.push(spec.clone());
         }
+        if let Some(lib) = req.tool_library {
+            let lib_path = tmp.0.join("backplot_tools.toml");
+            let lib_toml = toml::to_string_pretty(lib)
+                .map_err(|e| StepError::Execution(format!("serialize tool library: {e}")))?;
+            fs::write(&lib_path, lib_toml)
+                .map_err(|e| StepError::Execution(format!("write tool library: {e}")))?;
+            argv.push("--tool-library".to_string());
+            argv.push(lib_path.display().to_string());
+        }
+        match req.stock {
+            chip_project::BackplotStockSpec::AutoFit { .. } => {}
+            chip_project::BackplotStockSpec::BoxCentered { size_mm, z_top_mm } => {
+                argv.push("--stock-box".to_string());
+                argv.push(format!(
+                    "{:.4},{:.4},{:.4},{:.4}",
+                    size_mm.x, size_mm.y, size_mm.z, z_top_mm
+                ));
+            }
+            chip_project::BackplotStockSpec::Box { min_wcs, max_wcs } => {
+                let sz = max_wcs - min_wcs;
+                argv.push("--stock-box".to_string());
+                argv.push(format!(
+                    "{:.4},{:.4},{:.4},{:.4}",
+                    sz.x, sz.y, sz.z, max_wcs.z
+                ));
+            }
+            chip_project::BackplotStockSpec::Cylinder {
+                axis,
+                diameter_mm,
+                length_mm,
+                ..
+            } => {
+                let ax = match axis {
+                    chip_cam::StockAxis::X => "x",
+                    chip_cam::StockAxis::Y => "y",
+                    chip_cam::StockAxis::Z => "z",
+                };
+                argv.push("--stock-cyl".to_string());
+                argv.push(format!("{diameter_mm:.4},{length_mm:.4},{ax}"));
+            }
+        }
+        if let Some(mid) = req.machine_id {
+            argv.push("--machine".to_string());
+            argv.push(mid.to_string());
+        }
         if let Some(bytes) = req.target_stl_bytes {
             let p = tmp.0.join("ref_target.stl");
             fs::write(&p, bytes)

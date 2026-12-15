@@ -3,13 +3,17 @@
 
 use std::{path::Path, sync::Arc};
 
-use chip_cad::{FaceId, MeasureSnapTarget, MeasurementResult, snap_brep_face_to_measure_target};
+use chip_cad::{
+    CadDocument, CadPicker, EdgeId, FaceId, MeasureSnapTarget, MeasurementResult, OrientedEdgeUse,
+    PickFilter, PickTarget, TopologyGraph, expand_coaxial_hole_faces, find_coplanar_faces,
+    find_same_diameter_holes, snap_brep_face_to_measure_target,
+};
 use chip_cam::{
     CamError, MachinabilityFix, ReachAnalysisResult, analyze_machinability_reach,
     apply_machinability_fix, compute_reach_cache_key,
 };
 use chip_machines::{MachineDefinition, builtin_generic_machine};
-use chip_math::RigidFrame3;
+use chip_math::{DVec3, Ray3, RigidFrame3};
 use chip_project::{
     ProjectMachinabilityReport, ProjectValidationReport, analyze_project_machinability,
     mark_ops_dirty_with_rest, validate_project_with_machine,
@@ -18,6 +22,9 @@ use chip_project::{
 use chip_tools::Tool;
 
 use crate::{app::ChipCutterApp, panels::ViewportPickMode, viewport::MeasureToolState};
+
+/// Return type of [`ChipCutterApp::pick_cad_entity_headless`]: `(picked_target, outward_surface_normal)`.
+pub type HeadlessCadPickHit = (Option<(PickTarget, DVec3, f64)>, Option<(DVec3, DVec3)>);
 
 impl ChipCutterApp {
     fn snap_brep_face_target(&self, face_id: FaceId) -> Result<MeasureSnapTarget, String> {
@@ -109,6 +116,65 @@ impl ChipCutterApp {
         self.selection.measure_state.reset_all();
         self.selection.pick_mode = ViewportPickMode::InspectEntity;
         self.sync_viewport_scene_state();
+    }
+
+    /// Performs filtered 3D viewport ray-picking (`CadPicker::pick` + `pick_surface_normal`)
+    /// against `cad_doc` in canonical `f64` millimeters.
+    pub fn pick_cad_entity_headless(
+        &self,
+        cad_doc: &CadDocument,
+        ray: Ray3,
+        mm_per_pixel: f64,
+        filter: PickFilter,
+    ) -> HeadlessCadPickHit {
+        let picker = CadPicker::build(cad_doc);
+        let hit = picker
+            .pick(cad_doc, &ray, mm_per_pixel, filter)
+            .map(|h| (h.target, h.point_mm, h.ray_t));
+        let surface_normal = picker.pick_surface_normal(cad_doc, &ray);
+        (hit, surface_normal)
+    }
+
+    /// Expands a 3D selection along a connected open edge chain via `TopologyGraph`.
+    pub fn expand_open_edge_chain_headless(
+        &self,
+        cad_doc: &CadDocument,
+        start_edge: EdgeId,
+        end_edge: EdgeId,
+    ) -> Option<Vec<OrientedEdgeUse>> {
+        let topo = TopologyGraph::build(cad_doc);
+        topo.find_open_edge_chain(cad_doc, start_edge, end_edge)
+    }
+
+    /// Expands a planar face selection to all coplanar faces on the same body.
+    pub fn expand_coplanar_faces_headless(
+        &self,
+        cad_doc: &CadDocument,
+        seed_face: FaceId,
+        normal_tol_rad: f64,
+        height_tol_mm: f64,
+    ) -> Vec<FaceId> {
+        find_coplanar_faces(cad_doc, seed_face, normal_tol_rad, height_tol_mm)
+    }
+
+    /// Expands an internal cylindrical bore face to all matching-diameter holes on the same body.
+    pub fn expand_same_diameter_holes_headless(
+        &self,
+        cad_doc: &CadDocument,
+        seed_face: FaceId,
+        axis_tol_rad: f64,
+        radius_tol_mm: f64,
+    ) -> Vec<FaceId> {
+        find_same_diameter_holes(cad_doc, seed_face, axis_tol_rad, radius_tol_mm)
+    }
+
+    /// Expands an internal cylindrical bore face to all coaxial split/stepped bore faces.
+    pub fn expand_coaxial_bores_headless(
+        &self,
+        cad_doc: &CadDocument,
+        seed_face: FaceId,
+    ) -> Vec<FaceId> {
+        expand_coaxial_hole_faces(cad_doc, seed_face)
     }
 
     /// Runs Minimum-Radius & Reach analysis for `setup_idx` and `tool`, caching the result on the

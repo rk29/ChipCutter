@@ -6,6 +6,7 @@ mod cam_ops;
 mod mcp_automation;
 mod orientation_workholding;
 pub(crate) mod p44_m4_ops;
+pub(crate) mod p45_m3_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1040,6 +1041,130 @@ impl BddDriver for InProcessDriver {
     ) -> Result<crate::driver::GuiViewportCaptureAudit, StepError> {
         crate::driver::gui::mcp_bridge_viewport_p45::gui_viewport_capture_scene_impl(
             app, ctx, scene,
+        )
+    }
+
+    fn pick_cad_entity(
+        &mut self,
+        cad_doc: &CadDocument,
+        ray: chip_math::Ray3,
+        mm_per_pixel: f64,
+        filter: chip_cad::PickFilter,
+    ) -> Result<crate::driver::DriverCadPickOutcome, StepError> {
+        self.pick_cad_entity_impl(cad_doc, ray, mm_per_pixel, filter)
+    }
+
+    fn expand_cad_topology(
+        &mut self,
+        cad_doc: &CadDocument,
+        req: &crate::driver::DriverTopologyExpandRequest,
+    ) -> Result<crate::driver::DriverTopologyExpandOutcome, StepError> {
+        self.expand_cad_topology_impl(cad_doc, req)
+    }
+
+    fn measure_extended_pair_targets(
+        &mut self,
+        cad_doc: &CadDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        v1_edge: chip_cad::EdgeId,
+        v1_hint: chip_math::DVec3,
+        v2_edge: chip_cad::EdgeId,
+        v2_hint: chip_math::DVec3,
+        plane_face: FaceId,
+        coax_bore_1: FaceId,
+        coax_bore_2: FaceId,
+    ) -> Result<crate::driver::DriverExtendedPairMeasureOutcome, StepError> {
+        self.measure_extended_pair_targets_impl(
+            cad_doc,
+            model_bytes,
+            v1_edge,
+            v1_hint,
+            v2_edge,
+            v2_hint,
+            plane_face,
+            coax_bore_1,
+            coax_bore_2,
+        )
+    }
+
+    fn run_background_generation(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        setup_filter: Option<usize>,
+    ) -> Result<crate::driver::DriverBackgroundGenOutcome, StepError> {
+        self.run_background_generation_impl(project, cad_doc, cad_revision, cache, setup_filter)
+    }
+
+    fn start_and_cancel_background_generation(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        setup_idx: usize,
+    ) -> Result<crate::driver::DriverBackgroundCancelOutcome, StepError> {
+        self.start_and_cancel_background_generation_impl(
+            project,
+            cad_doc,
+            cad_revision,
+            cache,
+            setup_idx,
+        )
+    }
+
+    fn reorder_project_sketches_and_ops(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        sketch_from: usize,
+        sketch_to: usize,
+        op_from: usize,
+        op_to: usize,
+    ) -> Result<(), StepError> {
+        self.reorder_project_sketches_and_ops_impl(
+            project,
+            setup_idx,
+            sketch_from,
+            sketch_to,
+            op_from,
+            op_to,
+        )
+    }
+
+    fn export_all_setups_gcode(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        _model_bytes: Option<(&str, &[u8])>,
+        output_dir: &Path,
+    ) -> Result<crate::driver::DriverBatchExportOutcome, StepError> {
+        self.export_all_setups_gcode_impl(project, cad_doc, cad_revision, cache, output_dir)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mutate_keepout_and_plate_hardware(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        fixture_idx: usize,
+        updated_pin: chip_cam::FixturePlatePin,
+        updated_clamp: chip_cam::FixturePlateClamp,
+        remove_hardware_id: &str,
+    ) -> Result<crate::driver::DriverKeepoutPlateMutationOutcome, StepError> {
+        self.mutate_keepout_and_plate_hardware_impl(
+            project,
+            setup_idx,
+            op_idx,
+            fixture_idx,
+            updated_pin,
+            updated_clamp,
+            remove_hardware_id,
         )
     }
 }

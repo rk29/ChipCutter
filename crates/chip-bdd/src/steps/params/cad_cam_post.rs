@@ -41,6 +41,14 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<SketchPickEntityKind>();
     reg.register_param::<VectorErrorFixture>();
     reg.register_param::<UndercutPresetKind>();
+    reg.register_param::<ChipzUnpackFault>();
+    reg.register_param::<ChipzPackFault>();
+    reg.register_param::<StepSurfaceAssetKind>();
+    reg.register_param::<CadPickFilter>();
+    reg.register_param::<TopologyExpansionRule>();
+    reg.register_param::<ExtendedCadMeasureMetric>();
+    reg.register_param::<ModelTransformAction>();
+    reg.register_param::<ProjectValidationFault>();
 }
 
 // ── ValidationOutcome ────────────────────────────────────────────────────────────────────────────
@@ -430,7 +438,6 @@ pub enum InvalidAssetFixture {
     GCodeOversizedFile,
     ThreeMfOversizedArchive,
     CorruptFontFile,
-    ChipzSecurityMatrix,
 }
 
 impl StepParam for InvalidAssetFixture {
@@ -446,7 +453,6 @@ impl StepParam for InvalidAssetFixture {
         "gcode-oversized-file",
         "3mf-oversized-archive",
         "corrupt-font-file",
-        "chipz-security-matrix",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -461,7 +467,6 @@ impl StepParam for InvalidAssetFixture {
             "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
             "3mf-oversized-archive" => Some(Self::ThreeMfOversizedArchive),
             "corrupt-font-file" => Some(Self::CorruptFontFile),
-            "chipz-security-matrix" => Some(Self::ChipzSecurityMatrix),
             _ => None,
         }
     }
@@ -530,11 +535,6 @@ pub enum InvalidAssetFault {
     GCodeOversizedFile,
     ThreeMfOversizedArchive,
     CorruptFontFile,
-    ChipzOversizedArchive,
-    ChipzExternalAsset,
-    ChipzMissingManifest,
-    ChipzMissingModel,
-    ChipzChecksumMismatch,
 }
 
 impl StepParam for InvalidAssetFault {
@@ -550,11 +550,6 @@ impl StepParam for InvalidAssetFault {
         "gcode-oversized-file",
         "3mf-oversized-archive",
         "corrupt-font-file",
-        "chipz-oversized-archive",
-        "chipz-external-asset",
-        "chipz-missing-manifest",
-        "chipz-missing-model",
-        "chipz-checksum-mismatch",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -569,11 +564,6 @@ impl StepParam for InvalidAssetFault {
             "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
             "3mf-oversized-archive" => Some(Self::ThreeMfOversizedArchive),
             "corrupt-font-file" => Some(Self::CorruptFontFile),
-            "chipz-oversized-archive" => Some(Self::ChipzOversizedArchive),
-            "chipz-external-asset" => Some(Self::ChipzExternalAsset),
-            "chipz-missing-manifest" => Some(Self::ChipzMissingManifest),
-            "chipz-missing-model" => Some(Self::ChipzMissingModel),
-            "chipz-checksum-mismatch" => Some(Self::ChipzChecksumMismatch),
             _ => None,
         }
     }
@@ -588,6 +578,8 @@ pub enum StepRevisionChange {
     RemovedBore,
     ShiftedTopPlanarFaceHeight,
     ShiftedLoopEdge,
+    RemovedEdgeLoop,
+    AmbiguousFaceRematch,
 }
 
 impl StepParam for StepRevisionChange {
@@ -597,6 +589,8 @@ impl StepParam for StepRevisionChange {
         "removed-cylindrical-bore",
         "shifted-top-planar-face-height",
         "shifted-loop-edge",
+        "removed-edge-loop",
+        "ambiguous-face-rematch",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -605,6 +599,8 @@ impl StepParam for StepRevisionChange {
             "removed-cylindrical-bore" => Some(Self::RemovedBore),
             "shifted-top-planar-face-height" => Some(Self::ShiftedTopPlanarFaceHeight),
             "shifted-loop-edge" => Some(Self::ShiftedLoopEdge),
+            "removed-edge-loop" => Some(Self::RemovedEdgeLoop),
+            "ambiguous-face-rematch" => Some(Self::AmbiguousFaceRematch),
             _ => None,
         }
     }
@@ -894,7 +890,7 @@ impl StepParam for SketchEntityEdit {
 
 // ── SampleCategoryKind ───────────────────────────────────────────────────────────────────────────
 
-/// Built-in sample and tutorial catalog family opened in sample-coverage scenarios.
+/// Built-in sample catalog family opened in sample-coverage scenarios (`H11`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SampleCategoryKind {
     Milling2d,
@@ -902,7 +898,6 @@ pub enum SampleCategoryKind {
     Rotary4Axis,
     VcarveInlay,
     WorkholdingWizards,
-    Tutorials2dAnd3d,
 }
 
 impl StepParam for SampleCategoryKind {
@@ -913,7 +908,6 @@ impl StepParam for SampleCategoryKind {
         "4-axis-rotary",
         "vcarve-inlay",
         "workholding-wizards",
-        "2d-and-3d-tutorials",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -923,7 +917,6 @@ impl StepParam for SampleCategoryKind {
             "4-axis-rotary" => Some(Self::Rotary4Axis),
             "vcarve-inlay" => Some(Self::VcarveInlay),
             "workholding-wizards" => Some(Self::WorkholdingWizards),
-            "2d-and-3d-tutorials" => Some(Self::Tutorials2dAnd3d),
             _ => None,
         }
     }
@@ -1205,6 +1198,249 @@ impl StepParam for UndercutPresetKind {
         match token {
             "standard-metric-t-slot" => Some(Self::StandardMetricTSlot),
             "standard-metric-keyway" => Some(Self::StandardMetricKeyway),
+            _ => None,
+        }
+    }
+}
+
+// ── ChipzUnpackFault (M2) ────────────────────────────────────────────────────────────────────────
+
+/// Single invalid portable `.chipz` archive fault rejected during bundle unpacking (`M2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipzUnpackFault {
+    OversizedArchive,
+    MissingManifest,
+    ChecksumMismatch,
+}
+
+impl StepParam for ChipzUnpackFault {
+    const TYPE_NAME: &'static str = "ChipzUnpackFault";
+    const VARIANTS: &'static [&'static str] = &[
+        "chipz-oversized-archive",
+        "chipz-missing-manifest",
+        "chipz-checksum-mismatch",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "chipz-oversized-archive" => Some(Self::OversizedArchive),
+            "chipz-missing-manifest" => Some(Self::MissingManifest),
+            "chipz-checksum-mismatch" => Some(Self::ChecksumMismatch),
+            _ => None,
+        }
+    }
+}
+
+// ── ChipzPackFault (M2) ──────────────────────────────────────────────────────────────────────────
+
+/// Single unsafe or incomplete project fault rejected during `.chipz` bundle packing (`M2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipzPackFault {
+    ExternalAsset,
+    MissingModel,
+}
+
+impl StepParam for ChipzPackFault {
+    const TYPE_NAME: &'static str = "ChipzPackFault";
+    const VARIANTS: &'static [&'static str] = &["chipz-external-asset", "chipz-missing-model"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "chipz-external-asset" => Some(Self::ExternalAsset),
+            "chipz-missing-model" => Some(Self::MissingModel),
+            _ => None,
+        }
+    }
+}
+
+// ── StepSurfaceAssetKind (p45-m3) ────────────────────────────────────────────────────────────────
+
+/// Curved surface, multi-hole planar, stepped holed cylinder, and nested assembly STEP assets (`p45-m3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepSurfaceAssetKind {
+    FreeformCurvedStep,
+    SphericalDomeStep,
+    MultiHolePlateStep,
+    NestedTransformedStepAssembly,
+    SteppedHoledCylinderStep,
+    HighKnotBsplineStep,
+}
+
+impl StepParam for StepSurfaceAssetKind {
+    const TYPE_NAME: &'static str = "StepSurfaceAssetKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "freeform-curved-step",
+        "spherical-dome-step",
+        "multi-hole-plate-step",
+        "nested-transformed-step-assembly",
+        "stepped-holed-cylinder-step",
+        "high-knot-bspline-step",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "freeform-curved-step" => Some(Self::FreeformCurvedStep),
+            "spherical-dome-step" => Some(Self::SphericalDomeStep),
+            "multi-hole-plate-step" => Some(Self::MultiHolePlateStep),
+            "nested-transformed-step-assembly" => Some(Self::NestedTransformedStepAssembly),
+            "stepped-holed-cylinder-step" => Some(Self::SteppedHoledCylinderStep),
+            "high-knot-bspline-step" => Some(Self::HighKnotBsplineStep),
+            _ => None,
+        }
+    }
+}
+
+// ── CadPickFilter (p45-m3) ───────────────────────────────────────────────────────────────────────
+
+/// Filtered 3D viewport picking mode corresponding to [`chip_cad::PickFilter`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CadPickFilter {
+    FacesOnly,
+    EdgesOnly,
+    EdgeLoops,
+    CylindricalHolesOnly,
+}
+
+impl StepParam for CadPickFilter {
+    const TYPE_NAME: &'static str = "CadPickFilter";
+    const VARIANTS: &'static [&'static str] = &[
+        "faces-only",
+        "edges-only",
+        "edge-loops",
+        "cylindrical-holes-only",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "faces-only" => Some(Self::FacesOnly),
+            "edges-only" => Some(Self::EdgesOnly),
+            "edge-loops" => Some(Self::EdgeLoops),
+            "cylindrical-holes-only" => Some(Self::CylindricalHolesOnly),
+            _ => None,
+        }
+    }
+}
+
+impl CadPickFilter {
+    /// Converts this step token into [`chip_cad::PickFilter`].
+    #[must_use]
+    pub const fn to_pick_filter(self) -> chip_cad::PickFilter {
+        match self {
+            Self::FacesOnly => chip_cad::PickFilter::FacesOnly,
+            Self::EdgesOnly => chip_cad::PickFilter::EdgesOnly,
+            Self::EdgeLoops => chip_cad::PickFilter::EdgeLoops,
+            Self::CylindricalHolesOnly => chip_cad::PickFilter::CylindricalHolesOnly,
+        }
+    }
+}
+
+// ── TopologyExpansionRule (p45-m3) ───────────────────────────────────────────────────────────────
+
+/// Connected-feature selection expansion rule in [`chip_cad::topology`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TopologyExpansionRule {
+    OpenEdgeChain,
+    CoplanarFaces,
+    MatchingDiameterHoles,
+    CoaxialBores,
+}
+
+impl StepParam for TopologyExpansionRule {
+    const TYPE_NAME: &'static str = "TopologyExpansionRule";
+    const VARIANTS: &'static [&'static str] = &[
+        "open-edge-chain",
+        "coplanar-faces",
+        "matching-diameter-holes",
+        "coaxial-bores",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "open-edge-chain" => Some(Self::OpenEdgeChain),
+            "coplanar-faces" => Some(Self::CoplanarFaces),
+            "matching-diameter-holes" => Some(Self::MatchingDiameterHoles),
+            "coaxial-bores" => Some(Self::CoaxialBores),
+            _ => None,
+        }
+    }
+}
+
+// ── ExtendedCadMeasureMetric (p45-m3) ────────────────────────────────────────────────────────────
+
+/// Extended two-entity measurement metric verified alongside copyable readout (`p45-m3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtendedCadMeasureMetric {
+    VertexToVertexDistance,
+    PointToPlaneDistance,
+    CoaxialBoreAlignment,
+}
+
+impl StepParam for ExtendedCadMeasureMetric {
+    const TYPE_NAME: &'static str = "ExtendedCadMeasureMetric";
+    const VARIANTS: &'static [&'static str] = &[
+        "vertex-to-vertex-distance",
+        "point-to-plane-distance",
+        "coaxial-bore-alignment",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "vertex-to-vertex-distance" => Some(Self::VertexToVertexDistance),
+            "point-to-plane-distance" => Some(Self::PointToPlaneDistance),
+            "coaxial-bore-alignment" => Some(Self::CoaxialBoreAlignment),
+            _ => None,
+        }
+    }
+}
+
+// ── ModelTransformAction (p45-m3) ────────────────────────────────────────────────────────────────
+
+/// Non-destructive orientation or reflection preset applied to a CAD model (`p45-m3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelTransformAction {
+    ConvertYUpToZUp,
+    MirrorAcrossYzPlane,
+}
+
+impl StepParam for ModelTransformAction {
+    const TYPE_NAME: &'static str = "ModelTransformAction";
+    const VARIANTS: &'static [&'static str] = &["convert-y-up-to-z-up", "mirror-across-yz-plane"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "convert-y-up-to-z-up" => Some(Self::ConvertYUpToZUp),
+            "mirror-across-yz-plane" => Some(Self::MirrorAcrossYzPlane),
+            _ => None,
+        }
+    }
+}
+
+// ── ProjectValidationFault (p45-m3) ──────────────────────────────────────────────────────────────
+
+/// Individual invalid project configuration rule verified by project validation (`p45-m3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ProjectValidationFault {
+    MissingToolReference,
+    ZeroSpindleSpeed,
+    ExcludedTargetBody,
+    RotaryOpOn3AxisMachine,
+}
+
+impl StepParam for ProjectValidationFault {
+    const TYPE_NAME: &'static str = "ProjectValidationFault";
+    const VARIANTS: &'static [&'static str] = &[
+        "missing-tool-reference",
+        "zero-spindle-speed",
+        "excluded-target-body",
+        "rotary-op-on-3-axis-machine",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "missing-tool-reference" => Some(Self::MissingToolReference),
+            "zero-spindle-speed" => Some(Self::ZeroSpindleSpeed),
+            "excluded-target-body" => Some(Self::ExcludedTargetBody),
+            "rotary-op-on-3-axis-machine" => Some(Self::RotaryOpOn3AxisMachine),
             _ => None,
         }
     }
