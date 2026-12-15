@@ -564,6 +564,12 @@ impl SimulationPanelState {
         self.gpu_ctx = gpu_ctx;
     }
 
+    #[cfg(feature = "gpu-compute")]
+    #[must_use]
+    pub(crate) fn gpu_context(&self) -> Option<&Arc<GpuSimContext>> {
+        self.gpu_ctx.as_ref()
+    }
+
     #[inline]
     pub fn has_gpu_context(&self) -> bool {
         #[cfg(feature = "gpu-compute")]

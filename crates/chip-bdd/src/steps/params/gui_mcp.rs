@@ -75,18 +75,24 @@ impl StepParam for BrowserDupTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomationServerMode {
     Local,
+    LocalReadOnly,
     AuthenticatedNetwork,
     UnauthenticatedNetwork,
 }
 
 impl StepParam for AutomationServerMode {
     const TYPE_NAME: &'static str = "AutomationServerMode";
-    const VARIANTS: &'static [&'static str] =
-        &["local", "authenticated-network", "unauthenticated-network"];
+    const VARIANTS: &'static [&'static str] = &[
+        "local",
+        "local-read-only",
+        "authenticated-network",
+        "unauthenticated-network",
+    ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "local" => Some(Self::Local),
+            "local-read-only" => Some(Self::LocalReadOnly),
             "authenticated-network" => Some(Self::AuthenticatedNetwork),
             "unauthenticated-network" => Some(Self::UnauthenticatedNetwork),
             _ => None,

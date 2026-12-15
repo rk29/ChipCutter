@@ -285,4 +285,6 @@ pub struct GuiState {
     pub inspectors_modals: super::GuiInspectorsModalsCapture,
     pub workspace_gizmos: super::GuiWorkspaceGizmosCapture,
     pub formula_p45: super::formula_functions_p45::FormulaFunctionsP45State,
+    pub mcp_bridge_p45: super::mcp_bridge_p45::McpBridgeWorkflowCapture,
+    pub viewport_capture_p45: super::viewport_capture_p45::ViewportCaptureStateP45,
 }

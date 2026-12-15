@@ -865,6 +865,16 @@ fn show_mcp_server_section(
                                     .small()
                                     .color(tok.text_muted),
                             );
+                            ui.add_space(10.0);
+                            if ui
+                                .checkbox(&mut sctx.prefs.mcp_read_only, "Read-Only Mode")
+                                .on_hover_text(
+                                    "When enabled, connected MCP agents can inspect the workspace and capture viewports, while modifying edits, undo/redo, generation, and simulation are refused.",
+                                )
+                                .changed()
+                            {
+                                state.mcp_saved_settings = false;
+                            }
                         });
                     },
                 );

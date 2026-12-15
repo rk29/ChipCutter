@@ -70,6 +70,18 @@ impl ChipCutterApp {
         args: Value,
         reply_tx: Sender<GuiMcpResponse>,
     ) {
+        if self.session.prefs.mcp_read_only
+            && matches!(
+                name,
+                "gui_undo_redo" | "gui_open_gcode_backplot" | "generate" | "simulate"
+            )
+        {
+            let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(format!(
+                "Read-only mode: tool '{name}' modifies workspace or project state and is disabled while the desktop MCP server is in read-only mode. Disable Read-Only Mode in Application Settings -> MCP Server to enable modifying requests."
+            )))));
+            return;
+        }
+
         // 1. Live Desktop GUI Extension Tools (7 tools)
         match name {
             "gui_get_session_state" => {
@@ -409,7 +421,7 @@ impl ChipCutterApp {
             project_path: self.session.project_file_path.clone(),
             project_dir,
             config_dir: None,
-            allow_write: true,
+            allow_write: !self.session.prefs.mcp_read_only,
         }
     }
 }

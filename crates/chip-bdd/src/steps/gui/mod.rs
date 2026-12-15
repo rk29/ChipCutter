@@ -7,11 +7,13 @@ mod browser_controls;
 pub mod formula_functions_p45;
 pub mod inspectors_modals;
 mod mcp_agent_status;
+pub mod mcp_bridge_p45;
 mod model_inspector_scope;
 mod pocket_inspector;
 mod session_and_viewport;
 mod state;
 mod viewport_and_hover;
+pub mod viewport_capture_p45;
 pub mod workspace_gizmos;
 mod workspace_polish;
 
@@ -57,6 +59,8 @@ pub fn register(reg: &mut StepRegistry) {
     session_and_viewport::register(reg);
     workspace_polish::register(reg);
     mcp_agent_status::register(reg);
+    mcp_bridge_p45::register(reg);
+    viewport_capture_p45::register(reg);
     model_inspector_scope::register(reg);
     pocket_inspector::register(reg);
     inspectors_modals::register(reg);

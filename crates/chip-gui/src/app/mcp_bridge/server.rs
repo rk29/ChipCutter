@@ -1,6 +1,9 @@
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -29,6 +32,7 @@ pub struct GuiMcpBackend {
     req_tx: Sender<GuiMcpEnvelope>,
     egui_ctx: egui::Context,
     telemetry: Arc<Mutex<GuiMcpTelemetry>>,
+    read_only: Arc<AtomicBool>,
 }
 
 impl GuiMcpBackend {
@@ -36,11 +40,13 @@ impl GuiMcpBackend {
         req_tx: Sender<GuiMcpEnvelope>,
         egui_ctx: egui::Context,
         telemetry: Arc<Mutex<GuiMcpTelemetry>>,
+        read_only: Arc<AtomicBool>,
     ) -> Self {
         Self {
             req_tx,
             egui_ctx,
             telemetry,
+            read_only,
         }
     }
 
@@ -95,7 +101,7 @@ impl McpBackend for GuiMcpBackend {
             tools: true,
             resources: true,
             prompts: true,
-            allow_write: true,
+            allow_write: !self.read_only.load(Ordering::Acquire),
             embedded_gui: true,
         }
     }
@@ -202,6 +208,7 @@ impl GuiMcpHandle {
 pub(crate) struct GuiMcpRuntime {
     pub handle: Option<GuiMcpHandle>,
     pub telemetry: Arc<Mutex<GuiMcpTelemetry>>,
+    pub read_only: Arc<AtomicBool>,
     pub launch_override: Option<McpLaunchOverride>,
     pub pending_jobs: Vec<PendingMcpJob>,
     pub temp_extract_guard: Option<TempExtractGuard>,
@@ -213,6 +220,7 @@ impl Default for GuiMcpRuntime {
         Self {
             handle: None,
             telemetry: Arc::new(Mutex::new(GuiMcpTelemetry::default())),
+            read_only: Arc::new(AtomicBool::new(false)),
             launch_override: None,
             pending_jobs: Vec::new(),
             temp_extract_guard: None,
@@ -310,8 +318,14 @@ impl ChipCutterApp {
 
         self.stop_embedded_mcp_server();
 
+        self.sync_mcp_read_only_flag();
         let (req_tx, req_rx) = bounded(MCP_REQUEST_QUEUE_CAPACITY);
-        let backend = GuiMcpBackend::new(req_tx, ctx.clone(), Arc::clone(&self.mcp.telemetry));
+        let backend = GuiMcpBackend::new(
+            req_tx,
+            ctx.clone(),
+            Arc::clone(&self.mcp.telemetry),
+            Arc::clone(&self.mcp.read_only),
+        );
         let server = McpServer::new(backend);
         let repaint_ctx = ctx.clone();
         let on_session_change: chip_mcp::SessionChangeCallback =
@@ -419,6 +433,27 @@ impl ChipCutterApp {
             return Ok(existing.bound_addr());
         }
         self.start_embedded_mcp_server(ctx, cfg)
+    }
+
+    /// Synchronizes the shared atomic read-only policy flag used by [`GuiMcpBackend`] with
+    /// `self.session.prefs.mcp_read_only`.
+    pub fn sync_mcp_read_only_flag(&self) {
+        self.mcp
+            .read_only
+            .store(self.session.prefs.mcp_read_only, Ordering::Release);
+    }
+
+    /// Configures read-only write-policy protection for the embedded MCP server in headless or
+    /// BDD sessions without mutating persisted disk preferences.
+    pub fn set_mcp_read_only_headless(&mut self, read_only: bool) {
+        self.session.prefs.mcp_read_only = read_only;
+        self.sync_mcp_read_only_flag();
+    }
+
+    /// Returns `true` when the embedded desktop MCP server is configured for read-only mode.
+    #[must_use]
+    pub fn is_mcp_read_only(&self) -> bool {
+        self.session.prefs.mcp_read_only
     }
 
     /// Headless test helper that advances background workers, drains pending MCP requests, and

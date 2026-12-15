@@ -2079,6 +2079,125 @@ pub trait BddDriver {
             "MCP-only structured executor/resource/prompt negative errors",
         ))
     }
+
+    // ── Live Desktop GUI–MCP Bridge & Offscreen Viewport Capture (`p45-m6`) ──────────────────────
+
+    /// Seeds the open desktop workspace with an imported 3D model, a setup, and a cutting operation
+    /// via `ChipCutterApp`'s headless sample-loading API.
+    fn gui_mcp_seed_model_setup_and_op(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only desktop workspace seeding for live MCP bridge",
+        ))
+    }
+
+    /// Queries live desktop workspace state, resources, project details, camera/visibility/focus
+    /// tools, and viewport capture over loopback HTTP MCP while pumping UI frames and auditing
+    /// 10-frame layout stability and ASCII glyph hygiene.
+    fn gui_mcp_query_live_state_and_project(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _session_id: &str,
+        _auth_token: Option<&str>,
+    ) -> Result<GuiMcpInspectionCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only live desktop MCP bridge state & project query",
+        ))
+    }
+
+    /// Adds a setup operation, fixture, and keep-out region on the live desktop workspace over
+    /// loopback HTTP MCP (`op_add`, `workholding_add`, `keepout_manage`).
+    fn gui_mcp_add_op_fixture_keepout(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _session_id: &str,
+        _auth_token: Option<&str>,
+    ) -> Result<GuiMcpAuthorUndoCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only live desktop MCP bridge authoring",
+        ))
+    }
+
+    /// Invokes live desktop workspace `gui_undo_redo` (`undo` then `redo`) over loopback HTTP MCP
+    /// and records restored item counts in `cap`.
+    fn gui_mcp_invoke_undo_and_redo(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _session_id: &str,
+        _auth_token: Option<&str>,
+        _cap: &mut GuiMcpAuthorUndoCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only live desktop MCP bridge undo/redo",
+        ))
+    }
+
+    /// Dispatches live async `generate` and `simulate` over loopback HTTP MCP while pumping
+    /// headless frames through `poll_pending_mcp_jobs` until both complete.
+    fn gui_mcp_run_live_generate_and_simulate(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _session_id: &str,
+        _auth_token: Option<&str>,
+    ) -> Result<GuiMcpAsyncPipelineCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only live desktop MCP async generate & simulate",
+        ))
+    }
+
+    /// Probes read-only inspection and modifying edit refusal against a desktop MCP server in
+    /// `local-read-only` mode, also auditing bottom status bar layout stability.
+    fn gui_mcp_probe_read_only_guard(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _session_id: &str,
+        _auth_token: Option<&str>,
+    ) -> Result<GuiMcpReadOnlyGuardCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only live desktop MCP read-only guard",
+        ))
+    }
+
+    /// Prepares the open desktop workspace scene for one [`ViewportCaptureScene`] variant.
+    fn gui_viewport_prepare_scene(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _scene: crate::steps::params::ViewportCaptureScene,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only 3D viewport scene preparation",
+        ))
+    }
+
+    /// Captures real offscreen `wgpu` PNG snapshot(s) for `scene`, decodes the PNG output, and
+    /// computes foreground coverage, color diversity, and pixel delta against a baseline render.
+    fn gui_viewport_capture_scene(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _scene: crate::steps::params::ViewportCaptureScene,
+    ) -> Result<GuiViewportCaptureAudit, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only offscreen wgpu 3D viewport capture",
+        ))
+    }
 }
 
 /// Outcome of [`BddDriver::probe_standalone_mcp_readonly_mode`].

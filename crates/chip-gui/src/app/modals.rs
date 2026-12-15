@@ -437,6 +437,7 @@ impl ChipCutterApp {
                 mcp_launch_override: mcp_override_owned.as_ref(),
             },
         );
+        self.sync_mcp_read_only_flag();
         if let Some(new_theme) = settings_actions.theme_changed {
             self.set_theme(ctx, new_theme);
         }

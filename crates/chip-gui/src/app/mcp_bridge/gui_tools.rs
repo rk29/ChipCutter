@@ -640,6 +640,83 @@ impl ChipCutterApp {
         }))
     }
 
+    /// Renders the active live 3D CAD/CAM viewport offscreen via `wgpu` (reusing `wgpu_render_state`
+    /// or `sim_panel`'s shared `GpuSimContext` device when present so zero-readback `GpuGrid`
+    /// handles stay on their owning device, otherwise falling back to a headless `wgpu` device)
+    /// and returns `(rgba_pixels, png_bytes)`.
+    pub fn capture_viewport_offscreen_headless(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let width = width.clamp(64, 1920);
+        let height = height.clamp(64, 1080);
+
+        self.sync_viewport_scene_state();
+        if self.workspace_mode == WorkspaceMode::CamProject
+            && self.sim_panel.show_simulation
+            && self.sim_panel.active_result.is_some()
+        {
+            let vis = self
+                .sim_panel
+                .resolve_viewport_visuals_sync(&self.project, self.selection.active_setup_idx);
+            self.highlight.sim_active = vis.sim_active;
+            self.highlight.sim_stock_source = vis.stock;
+            self.highlight.sim_tool_mesh = vis.cutter;
+            self.highlight.sim_trail_limit = vis.trail_limit;
+            self.highlight.sim_rotary_deg = vis.rotary_deg;
+        }
+        let doc_opt = self.assets.model.as_ref().map(|m| m.doc.as_ref());
+
+        let pixels = if let Some(rs) = &self.wgpu_render_state {
+            render_offscreen_rgba_on_device(
+                &rs.device,
+                &rs.queue,
+                doc_opt,
+                &self.camera,
+                &self.highlight,
+                width,
+                height,
+            )?
+        } else {
+            #[cfg(feature = "gpu-compute")]
+            let shared_gpu = self.sim_panel.gpu_context().cloned();
+            #[cfg(feature = "gpu-compute")]
+            if let Some(gpu_ctx) = shared_gpu {
+                render_offscreen_rgba_on_device(
+                    gpu_ctx.device(),
+                    gpu_ctx.queue(),
+                    doc_opt,
+                    &self.camera,
+                    &self.highlight,
+                    width,
+                    height,
+                )?
+            } else {
+                render_offscreen_rgba_headless(
+                    doc_opt,
+                    &self.camera,
+                    &self.highlight,
+                    width,
+                    height,
+                )?
+            }
+            #[cfg(not(feature = "gpu-compute"))]
+            {
+                render_offscreen_rgba_headless(
+                    doc_opt,
+                    &self.camera,
+                    &self.highlight,
+                    width,
+                    height,
+                )?
+            }
+        };
+
+        let png_bytes = encode_rgba_to_png(&pixels, width, height)?;
+        Ok((pixels, png_bytes))
+    }
+
     pub(super) fn exec_gui_capture_viewport(
         &mut self,
         args: &Value,
@@ -657,36 +734,11 @@ impl ChipCutterApp {
             .unwrap_or(600)
             .clamp(64, 1080);
 
-        self.sync_viewport_scene_state();
-        let doc_opt = self.assets.model.as_ref().map(|m| m.doc.as_ref());
-
-        let rgba_res = if let Some(rs) = &self.wgpu_render_state {
-            render_offscreen_rgba_on_device(
-                &rs.device,
-                &rs.queue,
-                doc_opt,
-                &self.camera,
-                &self.highlight,
-                width,
-                height,
-            )
-        } else {
-            render_offscreen_rgba_headless(doc_opt, &self.camera, &self.highlight, width, height)
-        };
-
-        let pixels = match rgba_res {
-            Ok(px) => px,
+        let (_pixels, png_bytes) = match self.capture_viewport_offscreen_headless(width, height) {
+            Ok(out) => out,
             Err(err) => {
                 return Ok(CallToolResult::error(format!(
                     "viewport offscreen capture failed: {err}"
-                )));
-            }
-        };
-        let png_bytes = match encode_rgba_to_png(&pixels, width, height) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                return Ok(CallToolResult::error(format!(
-                    "viewport PNG encode failed: {err}"
                 )));
             }
         };

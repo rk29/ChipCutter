@@ -83,6 +83,10 @@ pub struct UserPreferences {
     /// Optional bearer token for loopback binds; mandatory for non-loopback network binds.
     #[serde(default)]
     pub mcp_auth_token: Option<String>,
+    /// When true, the embedded desktop MCP server refuses modifying tool calls while keeping
+    /// read-only inspection, resources, and viewport capture enabled.
+    #[serde(default)]
+    pub mcp_read_only: bool,
 }
 
 impl Default for UserPreferences {
@@ -111,6 +115,7 @@ impl Default for UserPreferences {
             mcp_bind_host: default_mcp_bind_host(),
             mcp_port: default_mcp_port(),
             mcp_auth_token: None,
+            mcp_read_only: false,
         }
     }
 }
@@ -361,6 +366,7 @@ mod tests {
         assert_eq!(decoded.mcp_bind_host, "127.0.0.1");
         assert_eq!(decoded.mcp_port, 7843);
         assert_eq!(decoded.mcp_auth_token, None);
+        assert!(!decoded.mcp_read_only);
 
         // Legacy prefs.toml that still carries `mcp_enabled = true` must load cleanly without
         // error while preserving host/port/token and dropping the obsolete auto-start flag.
@@ -390,6 +396,7 @@ mod tests {
             mcp_bind_host: "0.0.0.0".to_string(),
             mcp_port: 7901,
             mcp_auth_token: Some("test-bearer-token-0123456789abcdef".to_string()),
+            mcp_read_only: true,
             ..UserPreferences::default()
         };
         let toml_text = custom.to_toml_string().unwrap();

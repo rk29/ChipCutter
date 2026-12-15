@@ -274,15 +274,23 @@ fn given_mcp_configured_for_mode(
     match mode {
         AutomationServerMode::Local => {
             app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
+            app.set_mcp_read_only_headless(false);
+            world.gui_state.mcp_agent_status.auth_token = None;
+        }
+        AutomationServerMode::LocalReadOnly => {
+            app.configure_mcp_prefs_headless("127.0.0.1", 0, None);
+            app.set_mcp_read_only_headless(true);
             world.gui_state.mcp_agent_status.auth_token = None;
         }
         AutomationServerMode::AuthenticatedNetwork => {
             let token = generate_bearer_token();
             app.configure_mcp_prefs_headless("0.0.0.0", 0, Some(token.clone()));
+            app.set_mcp_read_only_headless(false);
             world.gui_state.mcp_agent_status.auth_token = Some(token);
         }
         AutomationServerMode::UnauthenticatedNetwork => {
             app.configure_mcp_prefs_headless("0.0.0.0", 0, None);
+            app.set_mcp_read_only_headless(false);
             world.gui_state.mcp_agent_status.auth_token = None;
         }
     }

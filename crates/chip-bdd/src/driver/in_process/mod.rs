@@ -927,4 +927,95 @@ impl BddDriver for InProcessDriver {
             prefer_regions,
         ))
     }
+
+    fn gui_mcp_seed_model_setup_and_op(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+    ) -> Result<(), StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_mcp_seed_model_setup_and_op_impl(app, ctx)
+    }
+
+    fn gui_mcp_query_live_state_and_project(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        session_id: &str,
+        auth_token: Option<&str>,
+    ) -> Result<crate::driver::GuiMcpInspectionCapture, StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_mcp_query_live_state_and_project_impl(
+            app, ctx, session_id, auth_token,
+        )
+    }
+
+    fn gui_mcp_add_op_fixture_keepout(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        session_id: &str,
+        auth_token: Option<&str>,
+    ) -> Result<crate::driver::GuiMcpAuthorUndoCapture, StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_mcp_add_op_fixture_keepout_impl(
+            app, ctx, session_id, auth_token,
+        )
+    }
+
+    fn gui_mcp_invoke_undo_and_redo(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        session_id: &str,
+        auth_token: Option<&str>,
+        cap: &mut crate::driver::GuiMcpAuthorUndoCapture,
+    ) -> Result<(), StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_mcp_invoke_undo_and_redo_impl(
+            app, ctx, session_id, auth_token, cap,
+        )
+    }
+
+    fn gui_mcp_run_live_generate_and_simulate(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        session_id: &str,
+        auth_token: Option<&str>,
+    ) -> Result<crate::driver::GuiMcpAsyncPipelineCapture, StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_mcp_run_live_generate_and_simulate_impl(
+            app, ctx, session_id, auth_token,
+        )
+    }
+
+    fn gui_mcp_probe_read_only_guard(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        session_id: &str,
+        auth_token: Option<&str>,
+    ) -> Result<crate::driver::GuiMcpReadOnlyGuardCapture, StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_mcp_probe_read_only_guard_impl(
+            app, ctx, session_id, auth_token,
+        )
+    }
+
+    fn gui_viewport_prepare_scene(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        scene: crate::steps::params::ViewportCaptureScene,
+    ) -> Result<(), StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_viewport_prepare_scene_impl(
+            app, ctx, scene,
+        )
+    }
+
+    fn gui_viewport_capture_scene(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        scene: crate::steps::params::ViewportCaptureScene,
+    ) -> Result<crate::driver::GuiViewportCaptureAudit, StepError> {
+        crate::driver::gui::mcp_bridge_viewport_p45::gui_viewport_capture_scene_impl(
+            app, ctx, scene,
+        )
+    }
 }

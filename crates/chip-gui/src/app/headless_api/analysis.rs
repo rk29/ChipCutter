@@ -17,7 +17,7 @@ use chip_project::{
 };
 use chip_tools::Tool;
 
-use crate::{app::ChipCutterApp, viewport::MeasureToolState};
+use crate::{app::ChipCutterApp, panels::ViewportPickMode, viewport::MeasureToolState};
 
 impl ChipCutterApp {
     fn snap_brep_face_target(&self, face_id: FaceId) -> Result<MeasureSnapTarget, String> {
@@ -78,6 +78,37 @@ impl ChipCutterApp {
         let tb = self.snap_brep_face_target(face_b)?;
         self.measure_pair_headless(ta, tb)
             .ok_or_else(|| "MeasureToolState returned no pair-target result".to_string())
+    }
+
+    /// Activates interactive viewport Measure mode (`ViewportPickMode::Measure`), snaps the pair
+    /// of B-Rep faces into `self.selection.measure_state`, synchronizes viewport highlight state,
+    /// and returns the resulting [`MeasurementResult`].
+    pub fn activate_measure_face_pair_headless(
+        &mut self,
+        face_a: FaceId,
+        face_b: FaceId,
+    ) -> Result<MeasurementResult, String> {
+        let ta = self.snap_brep_face_target(face_a)?;
+        let tb = self.snap_brep_face_target(face_b)?;
+        self.selection.pick_mode = ViewportPickMode::Measure;
+        self.selection.measure_state.reset_all();
+        self.selection.measure_state.on_click_target(ta);
+        self.selection.measure_state.on_click_target(tb);
+        let result = self
+            .selection
+            .measure_state
+            .result
+            .clone()
+            .ok_or_else(|| "MeasureToolState returned no pair-target result".to_string())?;
+        self.sync_viewport_scene_state();
+        Ok(result)
+    }
+
+    /// Exits interactive Measure mode and clears active measurement anchors.
+    pub fn clear_measure_mode_headless(&mut self) {
+        self.selection.measure_state.reset_all();
+        self.selection.pick_mode = ViewportPickMode::InspectEntity;
+        self.sync_viewport_scene_state();
     }
 
     /// Runs Minimum-Radius & Reach analysis for `setup_idx` and `tool`, caching the result on the

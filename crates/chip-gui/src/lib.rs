@@ -11,6 +11,6 @@ pub(crate) mod viewport;
 pub(crate) mod widgets;
 
 pub use layout::WorkspacePane;
-pub use viewport::ViewportRenderer;
 pub use viewport::gizmos::{PartGizmoMode, PartTransformGizmoState, gizmo_arm_length_mm};
+pub use viewport::{ViewportRenderer, encode_rgba_to_png};
 pub use widgets::ExpressionInput;

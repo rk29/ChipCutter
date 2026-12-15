@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::steps::params::{
     CliErrorCase, CliHumanCatalogCmd, CliHumanInspectCmd, CliHumanPipelineCmd,
-    McpExecutorErrorCase, McpHttpRejectCase,
+    McpExecutorErrorCase, McpHttpRejectCase, ViewportCaptureScene,
 };
 
 // ── CLI Full-Parity Captures (`cli_full_subcommand_parity.feature`) ──────────────────────────────
@@ -320,4 +320,159 @@ pub struct McpExecutorErrorRecord {
 #[derive(Debug, Clone, Default)]
 pub struct McpExecutorErrorsCapture {
     pub records: BTreeMap<McpExecutorErrorCase, McpExecutorErrorRecord>,
+}
+
+// ── Live Desktop GUI–MCP Bridge & Offscreen Viewport Capture (`p45-m6`) ──────────────────────────
+
+/// Captured outcome of Lever A Scenario 1 (live desktop GUI–MCP inspection, resources, camera/
+/// visibility/focus tools, and 10-frame workspace layout stability).
+#[derive(Debug, Clone, Default)]
+pub struct GuiMcpInspectionCapture {
+    pub tools_count: usize,
+    pub has_gui_tools: bool,
+    pub has_gui_state_resource: bool,
+    pub expected_project_name: String,
+    pub expected_setup_id: String,
+    pub expected_op_id: String,
+    pub gui_state_resource_project_name: String,
+    pub summary_resource_project_name: String,
+    pub session_state_setup_id: Option<String>,
+    pub project_info_has_setup_and_op: bool,
+    pub camera_set_ok: bool,
+    pub visibility_set_ok: bool,
+    pub focus_item_ok: bool,
+    pub focused_op_matches: bool,
+    pub select_model_ok: bool,
+    pub focus_setup_part_ok: bool,
+    pub capture_viewport_png_ok: bool,
+    pub telemetry_total_calls: u64,
+    pub telemetry_recent_count: usize,
+    pub layout_frame_count: usize,
+    pub layout_max_height_drift_px: f32,
+    pub layout_exotic_glyph_violations: Vec<String>,
+}
+
+/// Captured outcome of Lever A Scenario 2 (live HTTP authoring of operation, fixture, and keep-out
+/// region plus atomic `gui_undo_redo`).
+#[derive(Debug, Clone, Default)]
+pub struct GuiMcpAuthorUndoCapture {
+    pub ops_before: usize,
+    pub fixtures_before: usize,
+    pub keepouts_before: usize,
+    pub ops_after_add: usize,
+    pub fixtures_after_add: usize,
+    pub keepouts_after_add: usize,
+    pub undo_len_after_add: usize,
+    pub ops_after_undo: usize,
+    pub fixtures_after_undo: usize,
+    pub keepouts_after_undo: usize,
+    pub ops_after_redo: usize,
+    pub fixtures_after_redo: usize,
+    pub keepouts_after_redo: usize,
+    pub all_add_calls_ok: bool,
+    pub undo_calls_applied: usize,
+    pub redo_calls_applied: usize,
+}
+
+/// Captured outcome of Lever A Scenario 3 (non-blocking live HTTP `generate` and `simulate`
+/// dispatched via `PendingMcpJob` and polled across headless UI frames).
+#[derive(Debug, Clone, Default)]
+pub struct GuiMcpAsyncPipelineCapture {
+    pub generate_http_status: u16,
+    pub generate_is_error: bool,
+    pub generate_passed: bool,
+    pub generated_op_count: usize,
+    pub total_segment_count: usize,
+    pub simulate_http_status: u16,
+    pub simulate_is_error: bool,
+    pub simulate_passed: bool,
+    pub sim_total_time_sec: f64,
+    pub sim_initial_volume_mm3: f64,
+    pub sim_remaining_volume_mm3: f64,
+    pub app_has_active_sim_result: bool,
+}
+
+/// Captured outcome of Lever A Scenario 4 (desktop `local-read-only` write-policy guard and status
+/// bar telemetry stability).
+#[derive(Debug, Clone, Default)]
+pub struct GuiMcpReadOnlyGuardCapture {
+    pub read_only_enabled: bool,
+    pub session_state_ok: bool,
+    pub project_info_ok: bool,
+    pub gui_state_resource_ok: bool,
+    pub write_op_add_rejected: bool,
+    pub write_op_add_mentions_read_only: bool,
+    pub write_undo_redo_rejected: bool,
+    pub write_undo_redo_mentions_read_only: bool,
+    pub write_generate_rejected: bool,
+    pub project_unchanged: bool,
+    pub undo_len_unchanged: bool,
+    pub status_bar_frame_count: usize,
+    pub status_bar_max_height_drift_px: f32,
+    pub status_bar_exotic_glyph_violations: Vec<String>,
+}
+
+/// Decoded RGBA/PNG render diagnostics for a single headless offscreen `wgpu` viewport capture.
+#[derive(Debug, Clone, Default)]
+pub struct GuiViewportRenderStats {
+    pub width: u32,
+    pub height: u32,
+    pub png_byte_len: usize,
+    pub decoded_width: u32,
+    pub decoded_height: u32,
+    pub total_pixels: usize,
+    pub non_background_pixels: usize,
+    pub distinct_quantized_colors: usize,
+    pub diff_pixels_vs_baseline: usize,
+    pub mean_abs_rgb_delta_vs_baseline: f64,
+}
+
+/// Aggregated offscreen `wgpu` viewport & gizmo capture audit for Lever B (`p45-m6`).
+#[derive(Debug, Clone)]
+pub struct GuiViewportCaptureAudit {
+    pub scene: ViewportCaptureScene,
+    pub primary: GuiViewportRenderStats,
+    pub secondary: Option<GuiViewportRenderStats>,
+    pub has_stock_visual: bool,
+    pub fixture_count: usize,
+    pub fixture_triangle_count: usize,
+    pub has_probed_pin_datum: bool,
+    pub toolpath_entry_count: usize,
+    pub has_sim_stock_source: bool,
+    pub used_gpu_direct_stock: bool,
+    pub has_sim_cutter_mesh: bool,
+    pub has_boundary_preview: bool,
+    pub has_keepout_regions: bool,
+    pub has_reach_analysis: bool,
+    pub has_measure_state: bool,
+    pub has_tab_marker: bool,
+    pub has_part_transform_gizmo: bool,
+    pub has_rotary_gizmo: bool,
+    pub sketch_visual_count: usize,
+}
+
+impl Default for GuiViewportCaptureAudit {
+    fn default() -> Self {
+        Self {
+            scene: ViewportCaptureScene::PartStockAndFixtures,
+            primary: GuiViewportRenderStats::default(),
+            secondary: None,
+            has_stock_visual: false,
+            fixture_count: 0,
+            fixture_triangle_count: 0,
+            has_probed_pin_datum: false,
+            toolpath_entry_count: 0,
+            has_sim_stock_source: false,
+            used_gpu_direct_stock: false,
+            has_sim_cutter_mesh: false,
+            has_boundary_preview: false,
+            has_keepout_regions: false,
+            has_reach_analysis: false,
+            has_measure_state: false,
+            has_tab_marker: false,
+            has_part_transform_gizmo: false,
+            has_rotary_gizmo: false,
+            sketch_visual_count: 0,
+        }
+    }
 }

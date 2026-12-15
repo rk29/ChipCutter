@@ -6,7 +6,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use chip_cad::PartKey;
-use chip_cam::ReachAnalysisResult;
+use chip_cam::{ReachAnalysisResult, TabMarker3D};
 use chip_machines::MachineDefinition;
 use chip_math::Ray3;
 use chip_tools::ToolLibrary;
@@ -29,7 +29,7 @@ use crate::{
     },
     prefs::UserPreferences,
     theme::{AppTheme, ThemeTokens},
-    viewport::gizmos::PartTransformGizmoState,
+    viewport::gizmos::{PartGizmoMode, PartTransformGizmoState},
 };
 
 impl ChipCutterApp {
@@ -189,6 +189,118 @@ impl ChipCutterApp {
 
     pub fn set_show_reach_heatmap(&mut self, show: bool) {
         self.highlight.show_reach_heatmap = show;
+    }
+
+    /// Selectively updates viewport layer visibility toggles (matching viewport HUD checkboxes).
+    pub fn set_viewport_visibility_headless(
+        &mut self,
+        show_stock: Option<bool>,
+        show_fixtures: Option<bool>,
+        show_toolpaths: Option<bool>,
+        show_rapids: Option<bool>,
+        show_z_planes: Option<bool>,
+    ) {
+        if let Some(v) = show_stock {
+            self.highlight.show_stock = v;
+        }
+        if let Some(v) = show_fixtures {
+            self.highlight.show_fixtures = v;
+        }
+        if let Some(v) = show_toolpaths {
+            self.highlight.show_toolpaths = v;
+        }
+        if let Some(v) = show_rapids {
+            self.highlight.show_rapids = v;
+        }
+        if let Some(v) = show_z_planes {
+            self.overlay_prefs.show_z_planes = v;
+        }
+        self.sync_viewport_scene_state();
+    }
+
+    /// Sets or clears the live interactive holding-tab marker preview shown in the 3D viewport.
+    pub fn set_preview_tab_marker_headless(&mut self, marker: Option<TabMarker3D>) {
+        self.highlight.preview_tab_marker_wcs = marker;
+    }
+
+    /// Sets the visibility of `self.project.sketches[sketch_idx]` and refreshes viewport state.
+    pub fn set_sketch_visibility_headless(
+        &mut self,
+        sketch_idx: usize,
+        visible: bool,
+    ) -> Result<(), String> {
+        let Some(sk) = self.project.sketches.get_mut(sketch_idx) else {
+            return Err(format!("invalid sketch index {sketch_idx}"));
+        };
+        sk.visible = visible;
+        self.workers.cached_frame_geo = None;
+        self.sync_viewport_scene_state();
+        Ok(())
+    }
+
+    /// Enables/disables the 3D Part Transform Gizmo and sets its active handle mode (`Translate` /
+    /// `Rotate`), refreshing viewport scene state.
+    pub fn set_part_gizmo_mode_headless(&mut self, enabled: bool, mode: PartGizmoMode) {
+        self.selection.part_gizmo.enabled = enabled;
+        self.selection.part_gizmo.mode = mode;
+        self.sync_viewport_scene_state();
+    }
+
+    /// Scrubs active stock simulation playback to normalized progress (`0.0..=1.0`) and resolves
+    /// synchronous viewport stock/cutter visuals.
+    pub fn scrub_sim_progress_headless(&mut self, progress_01: f64) -> bool {
+        let Some(total_sec) = self
+            .sim_panel
+            .active_result
+            .as_ref()
+            .map(|r| r.timeline.total_time_sec)
+        else {
+            return false;
+        };
+        self.sim_panel.show_simulation = true;
+        self.sim_panel.show_machined_stock = true;
+        self.sim_panel.show_cutter_assembly = true;
+        self.sim_panel.current_time_sec = total_sec * progress_01.clamp(0.0, 1.0);
+        let setup_idx = self.selection.active_setup_idx;
+        let vis = self
+            .sim_panel
+            .resolve_viewport_visuals_sync(&self.project, setup_idx);
+        self.highlight.sim_active = vis.sim_active;
+        self.highlight.sim_stock_source = vis.stock;
+        self.highlight.sim_tool_mesh = vis.cutter;
+        self.highlight.sim_trail_limit = vis.trail_limit;
+        self.highlight.sim_rotary_deg = vis.rotary_deg;
+        true
+    }
+
+    /// Attaches a shared headless [`chip_sim::GpuSimContext`] to the simulation panel when
+    /// `gpu-compute` is compiled and a `wgpu` adapter is available. Returns `true` if attached.
+    pub fn attach_shared_headless_gpu_sim_ctx(&mut self) -> bool {
+        #[cfg(feature = "gpu-compute")]
+        {
+            if let Some(gpu_ctx) = chip_sim::GpuSimContext::shared_headless() {
+                self.sim_panel.set_gpu_context(Some(gpu_ctx));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns `true` when the active viewport highlight state is rendering a direct GPU-resident
+    /// simulated stock grid (`SimStockRenderSource::GpuGrid`).
+    #[must_use]
+    pub fn is_gpu_direct_stock_active(&self) -> bool {
+        #[cfg(feature = "gpu-compute")]
+        {
+            matches!(
+                self.highlight.sim_stock_source,
+                Some(crate::viewport::SimStockRenderSource::GpuGrid { .. })
+            )
+        }
+        #[cfg(not(feature = "gpu-compute"))]
+        {
+            false
+        }
     }
 
     pub fn install_reach_result_headless(&mut self, result: ReachAnalysisResult) {
