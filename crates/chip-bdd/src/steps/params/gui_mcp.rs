@@ -18,13 +18,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<InlineRenameOutcome>();
     reg.register_param::<HistoryAction>();
     reg.register_param::<HistoryRestoreAction>();
-    reg.register_param::<McpToolGroup>();
     reg.register_param::<McpResourceKind>();
     reg.register_param::<GuiModalKind>();
     reg.register_param::<InspectorTabKind>();
     reg.register_param::<InspectorTargetKind>();
     reg.register_param::<WorkspaceShortcutKind>();
-    reg.register_param::<CliWorkflowKind>();
 }
 
 // ── ViewportPickRole ─────────────────────────────────────────────────────────────────────────────
@@ -388,37 +386,6 @@ impl StepParam for HistoryRestoreAction {
     }
 }
 
-// ── McpToolGroup ─────────────────────────────────────────────────────────────────────────────────
-
-/// Grouped MCP automation tool workflow families exercised end-to-end (`p44-m1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpToolGroup {
-    ProjectCadReach,
-    SetupsWorkholdingKeepouts,
-    ToolsOpsAdvisorBackplot,
-    GuiFocusAndBackplot,
-}
-
-impl StepParam for McpToolGroup {
-    const TYPE_NAME: &'static str = "McpToolGroup";
-    const VARIANTS: &'static [&'static str] = &[
-        "project-cad-reach",
-        "setups-workholding-keepouts",
-        "tools-ops-advisor-backplot",
-        "gui-focus-and-backplot",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "project-cad-reach" => Some(Self::ProjectCadReach),
-            "setups-workholding-keepouts" => Some(Self::SetupsWorkholdingKeepouts),
-            "tools-ops-advisor-backplot" => Some(Self::ToolsOpsAdvisorBackplot),
-            "gui-focus-and-backplot" => Some(Self::GuiFocusAndBackplot),
-            _ => None,
-        }
-    }
-}
-
 // ── McpResourceKind ──────────────────────────────────────────────────────────────────────────────
 
 /// MCP resource catalog groups (`project-and-catalog` static vs `setup-and-operation` templates).
@@ -635,43 +602,6 @@ impl StepParam for WorkspaceShortcutKind {
             "command-palette-and-escape-cascade" => Some(Self::CommandPaletteAndEscapeCascade),
             "part-gizmo-translate-rotate" => Some(Self::PartGizmoTranslateRotate),
             "viewport-overlays-and-tab-pick" => Some(Self::ViewportOverlaysAndTabPick),
-            _ => None,
-        }
-    }
-}
-
-// ── CliWorkflowKind ──────────────────────────────────────────────────────────────────────────────
-
-/// End-to-end command-line subcommand and flag parity workflows exercised in `p44-m5`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CliWorkflowKind {
-    ProjectAndSetupCrud,
-    OpAndKeepoutCrud,
-    ToolsFullCrud,
-    WorkholdingAndSamples,
-    VerifyGcodeFlags,
-    ValidateSimMeasureFlags,
-}
-
-impl StepParam for CliWorkflowKind {
-    const TYPE_NAME: &'static str = "CliWorkflowKind";
-    const VARIANTS: &'static [&'static str] = &[
-        "project-and-setup-crud",
-        "op-and-keepout-crud",
-        "tools-full-crud",
-        "workholding-and-samples",
-        "verify-gcode-flags",
-        "validate-sim-measure-flags",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "project-and-setup-crud" => Some(Self::ProjectAndSetupCrud),
-            "op-and-keepout-crud" => Some(Self::OpAndKeepoutCrud),
-            "tools-full-crud" => Some(Self::ToolsFullCrud),
-            "workholding-and-samples" => Some(Self::WorkholdingAndSamples),
-            "verify-gcode-flags" => Some(Self::VerifyGcodeFlags),
-            "validate-sim-measure-flags" => Some(Self::ValidateSimMeasureFlags),
             _ => None,
         }
     }

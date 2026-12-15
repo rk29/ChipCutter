@@ -1,0 +1,896 @@
+//! Cleaned-up MCP full-surface implementations on [`McpDriver`] for
+//! `behavior/automation/mcp_full_surface_and_resources.feature` (`H3` resolved):
+//! - Executes natively inside `McpDriver` (zero driver bypasses in `steps/`).
+//! - Zero unasserted `let _ =` JSON-RPC probes (migrated to `crates/chip-mcp/src/server.rs`).
+
+use std::{io::Cursor, path::Path};
+
+use chip_mcp::{
+    HeadlessMcpBackend, HeadlessMcpConfig, McpServer,
+    catalog::resources::{
+        URI_MACHINES, URI_MATERIALS, URI_POSTS, URI_PROJECT_MANIFEST, URI_PROJECT_SUMMARY,
+        URI_SAMPLES, URI_TOOLS_GLOBAL,
+    },
+    serve_stdio_with_io,
+};
+use chip_project::{ProjectDocument, ProjectValidationReport};
+use serde_json::{Value, json};
+
+use crate::{
+    driver::{
+        McpDomainToolsCapture, McpPromptsCapture, McpReadOnlySecurityCapture, McpResourcesCapture,
+        McpStdioTransportCapture, TempWorkspacePool,
+        mcp::{McpDriver, McpSession},
+    },
+    registry::StepError,
+    steps::params::McpResourceKind,
+};
+
+impl McpDriver {
+    fn prepare_surface_workspace(
+        &mut self,
+        prefix: &str,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<
+        (
+            std::path::PathBuf,
+            std::path::PathBuf,
+            std::path::PathBuf,
+            std::path::PathBuf,
+        ),
+        StepError,
+    > {
+        let dir = self.alloc_workspace(prefix)?;
+        let cfg_dir = dir.join("_cfg");
+        std::fs::create_dir_all(&cfg_dir)
+            .map_err(|e| StepError::Execution(format!("create MCP cfg_dir: {e}")))?;
+
+        let mut proj_copy = project.clone();
+        let step_rel = proj_copy
+            .primary_part_model()
+            .map(|m| m.path.clone())
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(|| "part.step".to_string());
+        let step_bytes = match model_bytes {
+            Some((_, b)) => b.to_vec(),
+            None => chip_fixtures::sample_machined_plate_step()
+                .map_err(|e| StepError::Execution(format!("generate fallback STEP: {e}")))?
+                .into_bytes(),
+        };
+        let step_path = TempWorkspacePool::write_file(&dir, &step_rel, &step_bytes)?;
+        if let Some(m) = proj_copy.models.iter_mut().find(|m| m.role.is_part()) {
+            m.path = step_rel;
+            m.sha256 = chip_project::compute_sha256_hex(&step_bytes);
+        }
+        let proj_path = dir.join("job.chip.toml");
+        proj_copy
+            .save_to_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("save MCP surface project: {e}")))?;
+        Ok((dir, cfg_dir, proj_path, step_path))
+    }
+
+    pub(super) fn mcp_run_project_cad_reach_tools_impl(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpDomainToolsCapture, StepError> {
+        let (dir, cfg_dir, proj_path, step_path) =
+            self.prepare_surface_workspace("bdd_mcp_p1_proj_cad", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut cap = McpDomainToolsCapture::default();
+
+        // 1. project_info
+        let info = sess.call_tool_ok("project_info", json!({}))?;
+        if info["setups"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!(
+                "project_info reported 0 setups: {info}"
+            )));
+        }
+        cap.completed_tools.insert("project_info".to_string());
+
+        // 2. project_new (scratch) + project_open (restore main project)
+        let scratch_path = dir.join("scratch_new.chip.toml");
+        let _ = sess.call_tool_ok(
+            "project_new",
+            json!({
+                "output_path": scratch_path.display().to_string(),
+                "name": "Scratch New Job",
+                "pure_2d": true,
+                "stock_x": 80.0,
+                "stock_y": 50.0,
+                "stock_z": 8.0,
+            }),
+        )?;
+        cap.completed_tools.insert("project_new".to_string());
+
+        let _ = sess.call_tool_ok(
+            "project_open",
+            json!({ "path": proj_path.display().to_string() }),
+        )?;
+        cap.completed_tools.insert("project_open".to_string());
+
+        // 3. project_save
+        let saved = sess.call_tool_ok(
+            "project_save",
+            json!({ "output_path": proj_path.display().to_string() }),
+        )?;
+        if saved["saved"].as_bool() != Some(true) {
+            return Err(StepError::Assertion(format!(
+                "project_save did not confirm saved=true: {saved}"
+            )));
+        }
+        cap.completed_tools.insert("project_save".to_string());
+
+        // 4. project_models (list)
+        let models = sess.call_tool_ok("project_models", json!({ "action": "list" }))?;
+        if models["models"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!(
+                "project_models(list) returned no models: {models}"
+            )));
+        }
+        cap.completed_tools.insert("project_models".to_string());
+
+        // 5. project_swap_machine (dry_run + apply)
+        let swap_dry = sess.call_tool_ok(
+            "project_swap_machine",
+            json!({ "machine": "carvera", "dry_run": true }),
+        )?;
+        if swap_dry["dry_run"].as_bool() != Some(true) {
+            return Err(StepError::Assertion(format!(
+                "project_swap_machine(dry_run) expected dry_run=true: {swap_dry}"
+            )));
+        }
+        let swap_apply = sess.call_tool_ok(
+            "project_swap_machine",
+            json!({ "machine": "milo-1.5", "dry_run": false, "sync_setups": true }),
+        )?;
+        if swap_apply["target_machine_id"].as_str() != Some("milo-1.5") {
+            return Err(StepError::Assertion(format!(
+                "project_swap_machine apply failed: {swap_apply}"
+            )));
+        }
+        cap.completed_tools
+            .insert("project_swap_machine".to_string());
+
+        // 6. cad_inspect
+        let cad = sess.call_tool_ok(
+            "cad_inspect",
+            json!({ "path": step_path.display().to_string() }),
+        )?;
+        if cad["face_count"].as_u64().unwrap_or(0) == 0 {
+            return Err(StepError::Assertion(format!(
+                "cad_inspect reported 0 faces: {cad}"
+            )));
+        }
+        cap.completed_tools.insert("cad_inspect".to_string());
+
+        // 7. measure
+        let meas = sess.call_tool_ok("measure", json!({ "mode": "entities" }))?;
+        if meas["face_count"].as_u64().unwrap_or(0) == 0 {
+            return Err(StepError::Assertion(format!(
+                "measure(entities) returned empty geometry summary: {meas}"
+            )));
+        }
+        cap.completed_tools.insert("measure".to_string());
+
+        // 8. reach_analyze
+        let tools_proj = sess.call_tool_ok("tools_list", json!({ "scope": "project" }))?;
+        let first_tool_id = if let Some(id) = tools_proj["tools"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|t| t["id"].as_str())
+        {
+            id.to_string()
+        } else {
+            let added = sess.call_tool_ok(
+                "tools_manage",
+                json!({
+                    "action": "add",
+                    "scope": "project",
+                    "name": "Reach Check 6mm Flat",
+                    "kind": "flat",
+                    "diameter_mm": 6.0,
+                    "flute_length_mm": 18.0,
+                    "overall_length_mm": 50.0,
+                    "flutes": 3,
+                }),
+            )?;
+            added["added_tool_id"]
+                .as_str()
+                .or_else(|| added["tool_id"].as_str())
+                .or_else(|| added["id"].as_str())
+                .ok_or_else(|| {
+                    StepError::Execution(format!("tools_manage(add) missing id: {added}"))
+                })?
+                .to_string()
+        };
+        let reach = sess.call_tool_ok("reach_analyze", json!({ "tool": first_tool_id }))?;
+        if reach["tool_diameter_mm"].as_f64().unwrap_or(0.0) <= 0.0 {
+            return Err(StepError::Assertion(format!(
+                "reach_analyze returned invalid tool_diameter_mm: {reach}"
+            )));
+        }
+        cap.completed_tools.insert("reach_analyze".to_string());
+
+        // 9. samples_manage (list)
+        let samples = sess.call_tool_ok("samples_manage", json!({ "action": "list" }))?;
+        if samples["count"].as_u64().unwrap_or(0) == 0 {
+            return Err(StepError::Assertion(format!(
+                "samples_manage(list) returned 0 samples: {samples}"
+            )));
+        }
+        cap.completed_tools.insert("samples_manage".to_string());
+
+        let val = sess.call_tool_ok("validate", json!({}))?;
+        cap.project_valid = val["passed"].as_bool().unwrap_or(false);
+        Ok(cap)
+    }
+
+    pub(super) fn mcp_run_setups_workholding_keepouts_tools_impl(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpDomainToolsCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_p1_setups_wh", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpDomainToolsCapture::default();
+
+        // 1. setup_list & setup_inspect
+        let s_list = sess.call_tool_ok("setup_list", json!({}))?;
+        let setup_id = s_list["setups"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|s| s["id"].as_str())
+            .ok_or_else(|| StepError::Assertion(format!("setup_list empty: {s_list}")))?
+            .to_string();
+        cap.completed_tools.insert("setup_list".to_string());
+
+        let s_insp = sess.call_tool_ok("setup_inspect", json!({ "setup": setup_id }))?;
+        if s_insp.get("wcs_frame").is_none() {
+            return Err(StepError::Assertion(format!(
+                "setup_inspect missing wcs_frame: {s_insp}"
+            )));
+        }
+        cap.completed_tools.insert("setup_inspect".to_string());
+
+        // 2. setup_manage (duplicate -> rename -> remove)
+        let dup = sess.call_tool_ok(
+            "setup_manage",
+            json!({ "action": "duplicate", "setup": setup_id }),
+        )?;
+        let dup_id = dup["setup_id"]
+            .as_str()
+            .or_else(|| dup["duplicated_setup_id"].as_str())
+            .or_else(|| dup["id"].as_str())
+            .ok_or_else(|| {
+                StepError::Assertion(format!("setup_manage(duplicate) missing id: {dup}"))
+            })?
+            .to_string();
+        let _ = sess.call_tool_ok(
+            "setup_manage",
+            json!({ "action": "rename", "setup": dup_id, "name": "Temp Setup 2" }),
+        )?;
+        let _ = sess.call_tool_ok(
+            "setup_manage",
+            json!({ "action": "remove", "setup": dup_id }),
+        )?;
+        cap.completed_tools.insert("setup_manage".to_string());
+
+        // 3. sketch_manage + sketch_list
+        let sk = sess.call_tool_ok(
+            "sketch_manage",
+            json!({ "action": "create", "setup": setup_id, "name": "Workflow Sketch" }),
+        )?;
+        let sk_id = sk["created_sketch_id"]
+            .as_str()
+            .ok_or_else(|| StepError::Assertion(format!("sketch_manage(create) missing id: {sk}")))?
+            .to_string();
+        let _ = sess.call_tool_ok(
+            "sketch_manage",
+            json!({
+                "action": "add_rect",
+                "sketch": sk_id,
+                "width": "stock_x * 0.5",
+                "height": "stock_y * 0.5",
+            }),
+        )?;
+        cap.completed_tools.insert("sketch_manage".to_string());
+
+        let sk_list = sess.call_tool_ok("sketch_list", json!({}))?;
+        if sk_list["sketches"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!(
+                "sketch_list returned 0 sketches after create: {sk_list}"
+            )));
+        }
+        cap.completed_tools.insert("sketch_list".to_string());
+
+        // 4. workholding_add -> workholding_list -> workholding_remove
+        let wh_add = sess.call_tool_ok(
+            "workholding_add",
+            json!({ "kind": "vise", "setup": setup_id, "name": "Workflow Vise" }),
+        )?;
+        let fix_id = wh_add["fixture_id"]
+            .as_str()
+            .ok_or_else(|| {
+                StepError::Assertion(format!("workholding_add missing fixture_id: {wh_add}"))
+            })?
+            .to_string();
+        cap.completed_tools.insert("workholding_add".to_string());
+
+        let wh_list = sess.call_tool_ok("workholding_list", json!({ "setup": setup_id }))?;
+        if wh_list["setups"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!(
+                "workholding_list missing setups: {wh_list}"
+            )));
+        }
+        cap.completed_tools.insert("workholding_list".to_string());
+
+        let wh_rem = sess.call_tool_ok(
+            "workholding_remove",
+            json!({ "setup": setup_id, "fixture": fix_id }),
+        )?;
+        if wh_rem["removed_fixture_id"].as_str() != Some(fix_id.as_str()) {
+            return Err(StepError::Assertion(format!(
+                "workholding_remove mismatch: {wh_rem}"
+            )));
+        }
+        cap.completed_tools.insert("workholding_remove".to_string());
+
+        // 5. keepout_manage (add -> list -> remove)
+        let ko_add = sess.call_tool_ok(
+            "keepout_manage",
+            json!({ "action": "add", "name": "Workflow Clamp Zone", "clearance_mm": 2.0 }),
+        )?;
+        let ko_id = ko_add["id"]
+            .as_str()
+            .or_else(|| ko_add["keepout_id"].as_str())
+            .ok_or_else(|| {
+                StepError::Assertion(format!("keepout_manage(add) missing id: {ko_add}"))
+            })?
+            .to_string();
+        let ko_list = sess.call_tool_ok("keepout_manage", json!({ "action": "list" }))?;
+        if ko_list["keepouts"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!(
+                "keepout_manage(list) empty after add: {ko_list}"
+            )));
+        }
+        let _ = sess.call_tool_ok("keepout_manage", json!({ "action": "remove", "id": ko_id }))?;
+        cap.completed_tools.insert("keepout_manage".to_string());
+
+        let val = sess.call_tool_ok("validate", json!({}))?;
+        cap.project_valid = val["passed"].as_bool().unwrap_or(false);
+        Ok(cap)
+    }
+
+    pub(super) fn mcp_run_tools_ops_advisor_backplot_tools_impl(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<
+        (
+            McpDomainToolsCapture,
+            ProjectDocument,
+            ProjectValidationReport,
+        ),
+        StepError,
+    > {
+        let (dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_p1_tools_ops", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut cap = McpDomainToolsCapture::default();
+
+        let s_list = sess.call_tool_ok("setup_list", json!({}))?;
+        let setup_id = s_list["setups"][0]["id"]
+            .as_str()
+            .ok_or_else(|| StepError::Execution("missing primary setup id".to_string()))?
+            .to_string();
+
+        // 1. materials_list, machines_manage(list), posts_manage(list), tools_list
+        let mats = sess.call_tool_ok("materials_list", json!({}))?;
+        if mats["materials"].as_array().is_none_or(|a| a.len() < 13) {
+            return Err(StepError::Assertion(format!(
+                "materials_list expected >= 13 built-ins: {mats}"
+            )));
+        }
+        cap.completed_tools.insert("materials_list".to_string());
+
+        let machines = sess.call_tool_ok("machines_manage", json!({ "action": "list" }))?;
+        if machines["machines"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!(
+                "machines_manage(list) empty: {machines}"
+            )));
+        }
+        cap.completed_tools.insert("machines_manage".to_string());
+
+        let posts = sess.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
+        if posts["posts"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!(
+                "posts_manage(list) empty: {posts}"
+            )));
+        }
+        cap.completed_tools.insert("posts_manage".to_string());
+
+        let _ = sess.call_tool_ok("tools_list", json!({ "scope": "project" }))?;
+        let _ = sess.call_tool_ok("tools_list", json!({ "scope": "global" }))?;
+        cap.completed_tools.insert("tools_list".to_string());
+
+        // 2. tools_manage (add -> remove)
+        let added_tool = sess.call_tool_ok(
+            "tools_manage",
+            json!({
+                "action": "add",
+                "scope": "project",
+                "name": "Workflow Temp 6mm Flat",
+                "kind": "flat",
+                "diameter_mm": 6.0,
+                "flute_length_mm": 18.0,
+                "overall_length_mm": 50.0,
+                "flutes": 3,
+            }),
+        )?;
+        let temp_tool_id = added_tool["added_tool_id"]
+            .as_str()
+            .or_else(|| added_tool["tool_id"].as_str())
+            .or_else(|| added_tool["id"].as_str())
+            .ok_or_else(|| {
+                StepError::Assertion(format!("tools_manage(add) missing tool_id: {added_tool}"))
+            })?
+            .to_string();
+        let _ = sess.call_tool_ok(
+            "tools_manage",
+            json!({ "action": "remove", "scope": "project", "tool": temp_tool_id }),
+        )?;
+        cap.completed_tools.insert("tools_manage".to_string());
+
+        // 3. op_add -> op_list -> op_inspect -> op_edit -> op_select -> op_manage
+        let op_added = sess.call_tool_ok(
+            "op_add",
+            json!({
+                "setup": setup_id,
+                "strategy": "facing",
+                "name": "Workflow Facing",
+            }),
+        )?;
+        let op_id = op_added["op_id"]
+            .as_str()
+            .ok_or_else(|| StepError::Assertion(format!("op_add missing op_id: {op_added}")))?
+            .to_string();
+        cap.completed_tools.insert("op_add".to_string());
+
+        let op_l = sess.call_tool_ok("op_list", json!({ "setup": setup_id }))?;
+        if op_l["operations"].as_array().is_none_or(Vec::is_empty) {
+            return Err(StepError::Assertion(format!("op_list empty: {op_l}")));
+        }
+        cap.completed_tools.insert("op_list".to_string());
+
+        let op_insp = sess.call_tool_ok("op_inspect", json!({ "setup": setup_id, "op": op_id }))?;
+        if op_insp["operation"]["id"].as_str() != Some(op_id.as_str()) {
+            return Err(StepError::Assertion(format!(
+                "op_inspect mismatch: {op_insp}"
+            )));
+        }
+        cap.completed_tools.insert("op_inspect".to_string());
+
+        let _ = sess.call_tool_ok(
+            "op_edit",
+            json!({ "setup": setup_id, "op": op_id, "name": "Workflow Facing Edited" }),
+        )?;
+        cap.completed_tools.insert("op_edit".to_string());
+
+        let _ = sess.call_tool_ok(
+            "op_select",
+            json!({ "setup": setup_id, "op": op_id, "clear": true }),
+        )?;
+        cap.completed_tools.insert("op_select".to_string());
+
+        let op_dup = sess.call_tool_ok(
+            "op_manage",
+            json!({ "action": "duplicate", "setup": setup_id, "op": op_id }),
+        )?;
+        let dup_op_id = op_dup["duplicated_op_id"]
+            .as_str()
+            .ok_or_else(|| {
+                StepError::Assertion(format!("op_manage(duplicate) missing id: {op_dup}"))
+            })?
+            .to_string();
+        let _ = sess.call_tool_ok(
+            "op_manage",
+            json!({ "action": "suppress", "setup": setup_id, "op": dup_op_id }),
+        )?;
+        let _ = sess.call_tool_ok(
+            "op_manage",
+            json!({ "action": "remove", "setup": setup_id, "op": dup_op_id }),
+        )?;
+        cap.completed_tools.insert("op_manage".to_string());
+
+        // 4. advisor_check
+        let _ = sess.call_tool_ok("advisor_check", json!({ "setup": setup_id }))?;
+        cap.completed_tools.insert("advisor_check".to_string());
+
+        // 5. verify_gcode
+        let gcode = "\
+(T1 D=6.0 CR=0. - flat end mill)
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X0 Y0 Z15
+G1 Z-1.0 F300
+G1 X20 Y0 F800
+G0 Z15
+M5
+M30
+";
+        let bp = sess.call_tool_ok(
+            "verify_gcode",
+            json!({
+                "gcode_text": gcode,
+                "engine": "tri-dexel",
+                "backend": "cpu",
+            }),
+        )?;
+        cap.verify_gcode_passed = bp["passed"].as_bool().unwrap_or(false);
+        cap.completed_tools.insert("verify_gcode".to_string());
+
+        // 6. project_save + bundle_manage (pack & unpack)
+        let chipz_path = dir.join("workflow_bundle.chipz");
+        let unpack_dir = dir.join("workflow_unpacked");
+        let _ = sess.call_tool_ok(
+            "project_save",
+            json!({ "output_path": proj_path.display().to_string() }),
+        )?;
+        let _ = sess.call_tool_ok(
+            "bundle_manage",
+            json!({
+                "action": "pack",
+                "output_path": chipz_path.display().to_string(),
+            }),
+        )?;
+        let unpacked = sess.call_tool_ok(
+            "bundle_manage",
+            json!({
+                "action": "unpack",
+                "source_path": chipz_path.display().to_string(),
+                "output_path": unpack_dir.display().to_string(),
+            }),
+        )?;
+        let unpacked_toml = unpacked["project_toml_path"].as_str().unwrap_or("");
+        cap.bundle_unpacked_exists =
+            !unpacked_toml.is_empty() && Path::new(unpacked_toml).is_file();
+        cap.completed_tools.insert("bundle_manage".to_string());
+
+        // 7. validate + sync project
+        let val = sess.call_tool_ok("validate", json!({}))?;
+        let diagnostics = serde_json::from_value(val["diagnostics"].clone()).unwrap_or_default();
+        let val_report = ProjectValidationReport { diagnostics };
+        cap.project_valid = val["passed"].as_bool().unwrap_or(false) && val_report.is_valid();
+        cap.completed_tools.insert("validate".to_string());
+
+        let synced_proj = sess.read_project_manifest()?;
+        Ok((cap, synced_proj, val_report))
+    }
+
+    pub(super) fn mcp_read_resources_impl(
+        &mut self,
+        kind: McpResourceKind,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        acc: &mut McpResourcesCapture,
+    ) -> Result<(), StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_p2_resources", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+
+        match kind {
+            McpResourceKind::ProjectAndCatalog => {
+                let listed = sess.rpc_ok("resources/list", json!({}))?;
+                if let Some(arr) = listed["resources"].as_array() {
+                    for r in arr {
+                        if let Some(u) = r["uri"].as_str() {
+                            acc.listed_static_uris.insert(u.to_string());
+                        }
+                    }
+                }
+
+                let manifest = sess.read_resource_text(URI_PROJECT_MANIFEST)?;
+                acc.manifest_parsed_ok = ProjectDocument::from_toml_str(&manifest).is_ok();
+                acc.read_static_uris
+                    .insert(URI_PROJECT_MANIFEST.to_string());
+
+                let summary: Value =
+                    serde_json::from_str(&sess.read_resource_text(URI_PROJECT_SUMMARY)?)
+                        .map_err(|e| StepError::Execution(format!("parse summary JSON: {e}")))?;
+                acc.summary_has_project_name = summary["project_name"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty());
+                acc.read_static_uris.insert(URI_PROJECT_SUMMARY.to_string());
+
+                let mats: Value = serde_json::from_str(&sess.read_resource_text(URI_MATERIALS)?)
+                    .map_err(|e| StepError::Execution(format!("parse materials JSON: {e}")))?;
+                acc.material_count = mats.as_array().map_or(0, Vec::len);
+                acc.read_static_uris.insert(URI_MATERIALS.to_string());
+
+                let machs: Value = serde_json::from_str(&sess.read_resource_text(URI_MACHINES)?)
+                    .map_err(|e| StepError::Execution(format!("parse machines JSON: {e}")))?;
+                acc.machine_count = machs.as_array().map_or(0, Vec::len);
+                acc.read_static_uris.insert(URI_MACHINES.to_string());
+
+                let posts: Value = serde_json::from_str(&sess.read_resource_text(URI_POSTS)?)
+                    .map_err(|e| StepError::Execution(format!("parse posts JSON: {e}")))?;
+                acc.post_count = posts.as_array().map_or(0, Vec::len);
+                acc.read_static_uris.insert(URI_POSTS.to_string());
+
+                let tools: Value =
+                    serde_json::from_str(&sess.read_resource_text(URI_TOOLS_GLOBAL)?)
+                        .map_err(|e| StepError::Execution(format!("parse tools JSON: {e}")))?;
+                acc.global_tool_count = tools.as_array().map_or(0, Vec::len);
+                acc.read_static_uris.insert(URI_TOOLS_GLOBAL.to_string());
+
+                let samples: Value =
+                    serde_json::from_str(&sess.read_resource_text(URI_SAMPLES)?)
+                        .map_err(|e| StepError::Execution(format!("parse samples JSON: {e}")))?;
+                acc.sample_count = samples.as_array().map_or(0, Vec::len);
+                acc.read_static_uris.insert(URI_SAMPLES.to_string());
+            }
+            McpResourceKind::SetupAndOperation => {
+                let tpls = sess.rpc_ok("resources/templates/list", json!({}))?;
+                if let Some(arr) = tpls["resourceTemplates"].as_array() {
+                    for t in arr {
+                        if let Some(u) = t["uriTemplate"].as_str() {
+                            acc.listed_template_uris.insert(u.to_string());
+                        }
+                    }
+                }
+
+                let setup = project
+                    .setups
+                    .first()
+                    .ok_or_else(|| StepError::Execution("project has no setup".to_string()))?;
+                let op = setup
+                    .operations
+                    .first()
+                    .ok_or_else(|| StepError::Execution("setup has no operation".to_string()))?;
+
+                let setup_uri = format!("chipcutter://setup/{}", setup.id);
+                let setup_val: Value = serde_json::from_str(&sess.read_resource_text(&setup_uri)?)
+                    .map_err(|e| StepError::Execution(format!("parse setup resource JSON: {e}")))?;
+                acc.setup_resource_id_matched = setup_val["id"].as_str() == Some(setup.id.as_str())
+                    || setup_val["setup_id"].as_str() == Some(setup.id.as_str());
+
+                let op_uri = format!("chipcutter://operation/{}/{}", setup.id, op.id);
+                let op_val: Value = serde_json::from_str(&sess.read_resource_text(&op_uri)?)
+                    .map_err(|e| {
+                        StepError::Execution(format!("parse operation resource JSON: {e}"))
+                    })?;
+                acc.operation_resource_id_matched = op_val["operation"]["id"].as_str()
+                    == Some(op.id.as_str())
+                    || op_val["op_id"].as_str() == Some(op.id.as_str());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn mcp_get_guided_prompts_impl(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpPromptsCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_p2_prompts", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut cap = McpPromptsCapture::default();
+
+        let listed = sess.rpc_ok("prompts/list", json!({}))?;
+        if let Some(arr) = listed["prompts"].as_array() {
+            for p in arr {
+                if let Some(name) = p["name"].as_str() {
+                    cap.listed_prompt_names.insert(name.to_string());
+                }
+            }
+        }
+
+        let targets: &[(&str, Value, &str)] = &[
+            (
+                "setup-new-part",
+                json!({ "model_path": "part.step", "machine": "milo-1.5", "material": "aluminum-6061-t6" }),
+                "milo-1.5",
+            ),
+            (
+                "diagnose-machinability",
+                json!({ "setup": "setup_1", "op": "op_1" }),
+                "setup_1",
+            ),
+            (
+                "verify-and-post",
+                json!({ "output_dir": "verified_gcode", "post": "grbl" }),
+                "verified_gcode",
+            ),
+            (
+                "two-sided-flip-setup",
+                json!({ "method": "plate-flip-wizard", "flip_axis": "y" }),
+                "plate-flip-wizard",
+            ),
+        ];
+
+        let mut all_echo_ok = true;
+        for (name, args, expected_needle) in targets {
+            let res = sess.rpc_ok("prompts/get", json!({ "name": name, "arguments": args }))?;
+            let msg_text = res["messages"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(|m| m["content"]["text"].as_str())
+                .unwrap_or("")
+                .to_string();
+            if !msg_text.contains(expected_needle) {
+                all_echo_ok = false;
+            }
+            cap.rendered_prompt_messages
+                .push(((*name).to_string(), msg_text));
+        }
+        cap.parameter_echo_checks_passed = all_echo_ok;
+        Ok(cap)
+    }
+
+    pub(super) fn mcp_probe_readonly_security_and_escapes_impl(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpReadOnlySecurityCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_p3_readonly", project, model_bytes)?;
+        let outside_dir = self.alloc_workspace("bdd_mcp_outside_ws")?;
+        let outside_nc = TempWorkspacePool::write_file(
+            &outside_dir,
+            "outside_secret.nc",
+            b"G90 G21\nG0 X0 Y0 Z10\nM30\n",
+        )?;
+
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let original_manifest = sess.read_resource_text(URI_PROJECT_MANIFEST)?;
+
+        let (edit_err, edit_payload) = sess.call_tool(
+            "project_set_properties",
+            json!({ "name": "Unauthorized Rename" }),
+        )?;
+        let (setup_err, setup_payload) = sess.call_tool(
+            "setup_manage",
+            json!({ "action": "add", "name": "Unauthorized Setup" }),
+        )?;
+        let edit_txt = edit_payload.to_string().to_ascii_lowercase();
+        let setup_txt = setup_payload.to_string().to_ascii_lowercase();
+
+        let (trav_err, _) = sess.call_tool(
+            "verify_gcode",
+            json!({ "gcode_path": "../../outside_traversal.nc" }),
+        )?;
+        let (escape_err, _) = sess.call_tool(
+            "verify_gcode",
+            json!({ "gcode_path": outside_nc.display().to_string() }),
+        )?;
+
+        let manifest_after = sess.read_resource_text(URI_PROJECT_MANIFEST)?;
+
+        Ok(McpReadOnlySecurityCapture {
+            mutating_calls_refused: edit_err && setup_err,
+            refused_with_write_guidance: (edit_txt.contains("allow-write")
+                || edit_txt.contains("read-only")
+                || edit_txt.contains("write"))
+                && (setup_txt.contains("allow-write")
+                    || setup_txt.contains("read-only")
+                    || setup_txt.contains("write")),
+            traversal_path_refused: trav_err,
+            sibling_escape_path_refused: escape_err,
+            project_unmodified: manifest_after == original_manifest,
+        })
+    }
+
+    pub(super) fn mcp_run_readonly_stdio_queries_impl(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpStdioTransportCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_p3_stdio", project, model_bytes)?;
+        let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+            initial_project: Some(proj_path),
+            config_dir: Some(cfg_dir),
+            allow_write: false,
+        })
+        .map_err(|e| StepError::Execution(format!("init stdio HeadlessMcpBackend: {e}")))?;
+        let mut server = McpServer::new(backend);
+
+        let frames = [
+            json!({
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": { "name": "stdio-bdd-client", "version": "1.0" }
+                }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            }),
+            json!({ "jsonrpc": "2.0", "id": 102, "method": "tools/list" }),
+            json!({ "jsonrpc": "2.0", "id": 103, "method": "resources/list" }),
+            json!({ "jsonrpc": "2.0", "id": 104, "method": "prompts/list" }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 105,
+                "method": "tools/call",
+                "params": { "name": "project_info", "arguments": {} }
+            }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 106,
+                "method": "resources/read",
+                "params": { "uri": URI_PROJECT_SUMMARY }
+            }),
+        ];
+        let mut input_wire = String::new();
+        for frame in &frames {
+            input_wire.push_str(&frame.to_string());
+            input_wire.push('\n');
+        }
+
+        let mut out_bytes = Vec::new();
+        serve_stdio_with_io(
+            &mut server,
+            Cursor::new(input_wire.as_bytes()),
+            &mut out_bytes,
+        )
+        .map_err(|e| StepError::Execution(format!("serve_stdio_with_io failed: {e}")))?;
+
+        let out_text = String::from_utf8(out_bytes)
+            .map_err(|e| StepError::Execution(format!("stdio output not UTF-8: {e}")))?;
+
+        let mut cap = McpStdioTransportCapture {
+            expected_project_name: project.project_name.clone(),
+            ..McpStdioTransportCapture::default()
+        };
+
+        for line in out_text.lines().filter(|l| !l.trim().is_empty()) {
+            let v: Value = serde_json::from_str(line)
+                .map_err(|e| StepError::Execution(format!("parse stdio JSON line: {e}\n{line}")))?;
+            let id = v["id"].as_i64().unwrap_or(0);
+            if !v["error"].is_null() {
+                return Err(StepError::Execution(format!(
+                    "stdio JSON-RPC error for id={id}: {}",
+                    v["error"]
+                )));
+            }
+            let res = &v["result"];
+            match id {
+                101 => {
+                    cap.initialize_ok = res["serverInfo"]["name"].as_str().is_some()
+                        && res["protocolVersion"].as_str().is_some();
+                }
+                102 => cap.tools_count = res["tools"].as_array().map_or(0, Vec::len),
+                103 => cap.resources_count = res["resources"].as_array().map_or(0, Vec::len),
+                104 => cap.prompts_count = res["prompts"].as_array().map_or(0, Vec::len),
+                105 => {
+                    if let Some(txt) = res["content"][0]["text"].as_str()
+                        && let Ok(info) = serde_json::from_str::<Value>(txt)
+                    {
+                        cap.project_info_name =
+                            info["project_name"].as_str().unwrap_or("").to_string();
+                    }
+                }
+                106 => {
+                    if let Some(txt) = res["contents"][0]["text"].as_str()
+                        && let Ok(summary) = serde_json::from_str::<Value>(txt)
+                    {
+                        cap.summary_resource_name =
+                            summary["project_name"].as_str().unwrap_or("").to_string();
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(cap)
+    }
+}

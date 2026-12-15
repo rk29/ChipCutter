@@ -7,26 +7,20 @@ use std::collections::BTreeSet;
 use crate::{
     registry::StepError,
     steps::mcp_full_surface::{
-        McpGuiBackplotCapture, McpGuiFocusCapture, McpPromptsCapture, McpReadOnlySecurityCapture,
-        McpResourcesCapture, McpStdioTransportCapture, McpToolWorkflowsCapture,
-        REQUIRED_CORE_WORKFLOW_TOOLS, REQUIRED_GUIDED_PROMPT_NAMES,
+        McpDomainToolsCapture, McpGuiBackplotCapture, McpGuiFocusCapture, McpPromptsCapture,
+        McpReadOnlySecurityCapture, McpResourcesCapture, McpStdioTransportCapture,
+        REQUIRED_GUIDED_PROMPT_NAMES, REQUIRED_PROJECT_CAD_REACH_TOOLS,
         REQUIRED_RESOURCE_TEMPLATE_URIS, REQUIRED_STATIC_RESOURCE_URIS,
-        verify_core_tool_workflows_outcome, verify_gui_backplot_capture,
-        verify_gui_focus_and_model_capture, verify_mcp_prompts_capture,
-        verify_mcp_resources_capture, verify_readonly_security_capture,
+        REQUIRED_TOOLS_OPS_ADVISOR_BACKPLOT_TOOLS, verify_domain_tools_capture,
+        verify_gui_backplot_capture, verify_gui_focus_and_model_capture,
+        verify_mcp_prompts_capture, verify_mcp_resources_capture, verify_readonly_security_capture,
         verify_stdio_transport_capture,
     },
 };
 
-fn baseline_tool_workflows() -> McpToolWorkflowsCapture {
-    McpToolWorkflowsCapture {
-        project_cad_reach_ok: true,
-        setups_workholding_keepouts_ok: true,
-        tools_ops_advisor_backplot_ok: true,
-        completed_tools: REQUIRED_CORE_WORKFLOW_TOOLS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
+fn baseline_domain_tools(tools: &[&str]) -> McpDomainToolsCapture {
+    McpDomainToolsCapture {
+        completed_tools: tools.iter().map(|s| (*s).to_string()).collect(),
         bundle_unpacked_exists: true,
         verify_gcode_passed: true,
         project_valid: true,
@@ -115,26 +109,46 @@ fn baseline_gui_backplot() -> McpGuiBackplotCapture {
 
 #[test]
 fn p44_m1_negative_core_tool_workflows_rejects_missing_tool_or_failed_gate() {
-    assert!(verify_core_tool_workflows_outcome(&baseline_tool_workflows()).is_ok());
+    let base_ops = baseline_domain_tools(REQUIRED_TOOLS_OPS_ADVISOR_BACKPLOT_TOOLS);
+    assert!(
+        verify_domain_tools_capture(&base_ops, REQUIRED_TOOLS_OPS_ADVISOR_BACKPLOT_TOOLS, true)
+            .is_ok()
+    );
+    let base_proj = baseline_domain_tools(REQUIRED_PROJECT_CAD_REACH_TOOLS);
+    assert!(
+        verify_domain_tools_capture(&base_proj, REQUIRED_PROJECT_CAD_REACH_TOOLS, false).is_ok()
+    );
 
-    let mut missing_bundle = baseline_tool_workflows();
+    let mut missing_bundle = base_ops.clone();
     missing_bundle.completed_tools.remove("bundle_manage");
     assert!(matches!(
-        verify_core_tool_workflows_outcome(&missing_bundle),
+        verify_domain_tools_capture(
+            &missing_bundle,
+            REQUIRED_TOOLS_OPS_ADVISOR_BACKPLOT_TOOLS,
+            true
+        ),
         Err(StepError::Assertion(_))
     ));
 
-    let mut bad_backplot = baseline_tool_workflows();
+    let mut bad_backplot = base_ops.clone();
     bad_backplot.verify_gcode_passed = false;
     assert!(matches!(
-        verify_core_tool_workflows_outcome(&bad_backplot),
+        verify_domain_tools_capture(
+            &bad_backplot,
+            REQUIRED_TOOLS_OPS_ADVISOR_BACKPLOT_TOOLS,
+            true
+        ),
         Err(StepError::Assertion(_))
     ));
 
-    let mut invalid_project = baseline_tool_workflows();
+    let mut invalid_project = base_ops;
     invalid_project.project_valid = false;
     assert!(matches!(
-        verify_core_tool_workflows_outcome(&invalid_project),
+        verify_domain_tools_capture(
+            &invalid_project,
+            REQUIRED_TOOLS_OPS_ADVISOR_BACKPLOT_TOOLS,
+            true
+        ),
         Err(StepError::Assertion(_))
     ));
 }

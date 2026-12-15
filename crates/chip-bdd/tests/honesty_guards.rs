@@ -102,8 +102,8 @@ fn frozen_macro_enum_variant_ceilings() {
             113, // Ratcheted down from 118 in p45-m1 (retired 5 compound post/CAM macros)
             "M1 (frozen in p45-m1; never extend)",
         ),
-        ("CliWorkflowKind", 6, "M7 / H6 (decomposed in p45-m5)"),
-        ("McpToolGroup", 4, "M7 / H3 (decomposed in p45-m5)"),
+        ("CliWorkflowKind", 0, "M7 / H6 (retired in p45-m5)"),
+        ("McpToolGroup", 0, "M7 / H3 (retired in p45-m5)"),
         ("InspectorTabKind", 10, "M7 / H2 (decomposed in p45-m7)"),
         ("WorkspaceShortcutKind", 3, "M7 / H2 (decomposed in p45-m7)"),
         ("GuiModalKind", 14, "M7 / H2 (decomposed in p45-m7)"),
@@ -184,13 +184,9 @@ fn no_direct_generate_project_blocking_in_steps() {
 
 #[test]
 fn no_hand_rolled_driver_kind_match_in_steps() {
-    // M3 / Rule 9 #3: Zero hand-rolled `match world.driver_kind` blocks outside the legacy
-    // `cli_full_parity/*` files scheduled for H6 removal in `p45-m5`.
-    const LEGACY_DRIVER_KIND_MATCH_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cli_full_parity/op_keepout_crud.rs", 1, "p45-m5 (H6)"),
-        ("cli_full_parity/project_setup_crud.rs", 1, "p45-m5 (H6)"),
-        ("cli_full_parity/tools_crud.rs", 1, "p45-m5 (H6)"),
-    ];
+    // M3 / Rule 9 #3: Zero hand-rolled `match world.driver_kind` blocks permitted anywhere in `steps/`.
+    // Legacy `cli_full_parity/*` entries retired in `p45-m5` (H6).
+    const LEGACY_DRIVER_KIND_MATCH_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();
@@ -214,17 +210,10 @@ fn no_hand_rolled_driver_kind_match_in_steps() {
 
 #[test]
 fn no_driver_bypass_server_or_docgen_in_steps() {
-    // Rule 9 #3: Forbid direct `McpServer::new` and `chip_cli::docgen` calls in `steps/` outside
-    // the strictly scoped legacy files scheduled for cleanup in `p45-m5` (H3, H4, H6).
-    const LEGACY_MCP_SERVER_NEW_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cli_full_parity/mod.rs", 1, "p45-m5 (H6)"),
-        ("mcp_full_surface.rs", 1, "p45-m5 (H3)"),
-    ];
-    const LEGACY_DOCGEN_ALLOWLIST: &[(&str, usize, &str)] = &[(
-        "cli_full_parity/workholding_verify_sim.rs",
-        4,
-        "p45-m5 (H4)",
-    )];
+    // Rule 9 #3: Zero direct `McpServer::new` and `chip_cli::docgen` calls permitted in `steps/`.
+    // Legacy `cli_full_parity/*` & `mcp_full_surface.rs` entries retired in `p45-m5` (H3, H4, H6).
+    const LEGACY_MCP_SERVER_NEW_ALLOWLIST: &[(&str, usize, &str)] = &[];
+    const LEGACY_DOCGEN_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();
@@ -264,9 +253,6 @@ fn no_direct_gui_internal_mutations_or_secondary_apps_in_steps() {
     // `new_headless_app()` / `::new_headless(` construction in `steps/` outside the strictly
     // scoped legacy allowlist scheduled for `p45-m5` (H6) and `p45-m7` (H1, H2, M5).
     const LEGACY_GUI_MUT_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cli_full_parity/op_keepout_crud.rs", 14, "p45-m5 (H6)"),
-        ("cli_full_parity/project_setup_crud.rs", 8, "p45-m5 (H6)"),
-        ("cli_full_parity/tools_crud.rs", 9, "p45-m5 (H6)"),
         ("gui/inspectors_modals/deep_coverage.rs", 23, "p45-m7 (H1)"),
         ("gui/inspectors_modals/mod.rs", 9, "p45-m7 (H2)"),
         ("gui/inspectors_modals/modals.rs", 8, "p45-m7 (H2)"),
@@ -276,9 +262,6 @@ fn no_direct_gui_internal_mutations_or_secondary_apps_in_steps() {
     ];
 
     const LEGACY_NEW_HEADLESS_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cli_full_parity/op_keepout_crud.rs", 1, "p45-m5 (H6)"),
-        ("cli_full_parity/project_setup_crud.rs", 1, "p45-m5 (H6)"),
-        ("cli_full_parity/tools_crud.rs", 1, "p45-m5 (H6)"),
         ("gui/inspectors_modals/deep_coverage.rs", 1, "p45-m7 (H1)"),
         // Pre-existing @gui primary desktop session fixtures:
         (
@@ -439,14 +422,7 @@ fn no_unasserted_envelope_or_fallible_sweeps_in_steps() {
     //    and `p45-m7`.
     const LEGACY_UNASSERTED_DISCARD_ALLOWLIST: &[(&str, usize, &str)] = &[
         ("cad/mesh_formats_p44.rs", 3, "p45-m2 (H8)"),
-        ("cli_full_parity/mod.rs", 1, "p45-m5 (H6)"),
-        (
-            "cli_full_parity/workholding_verify_sim.rs",
-            19,
-            "p45-m5 (H4/H5)",
-        ),
         ("gui/inspectors_modals/deep_coverage.rs", 5, "p45-m7 (H1)"),
-        ("mcp_full_surface.rs", 5, "p45-m5 (H3)"),
     ];
 
     let root = steps_root();

@@ -10,18 +10,14 @@ use chip_project::{ProjectDocument, TempExtractGuard, create_private_temp_extrac
 
 use crate::{
     registry::StepError,
-    steps::{
-        cli_full_parity::{
-            OpKeepoutCrudCapture, ProjectSetupCrudCapture, ToolsFullCrudCapture,
-            ValidateSimMeasureCapture, VerifyGcodeFlagsCapture, WorkholdingSamplesCapture,
-            verify_gcode_strict_crash_failure_capture, verify_gcode_valid_report_and_mesh_capture,
-            verify_op_keepout_crud_capture, verify_project_setup_crud_capture,
-            verify_tools_full_crud_capture, verify_validate_sim_measure_capture,
-            verify_workholding_samples_capture,
-        },
-        params::CliWorkflowKind,
+    steps::cli_full_parity::{
+        OpKeepoutCrudCapture, ProjectSetupCrudCapture, ToolsFullCrudCapture,
+        ValidateSimMeasureCapture, VerifyGcodeFlagsCapture, WorkholdingSamplesCapture,
+        verify_gcode_strict_crash_failure_capture, verify_gcode_valid_report_and_mesh_capture,
+        verify_op_keepout_crud_capture, verify_project_setup_crud_capture,
+        verify_tools_full_crud_capture, verify_validate_sim_measure_capture,
+        verify_workholding_samples_capture,
     },
-    template::{StepParam, is_valid_kebab_case},
 };
 
 fn ok_project_setup() -> ProjectSetupCrudCapture {
@@ -115,33 +111,6 @@ fn ok_validate_sim_measure() -> ValidateSimMeasureCapture {
         expected_bore2_dia_mm: 8.0,
         measured_spacing_mm: 32.0,
         expected_spacing_mm: 32.0,
-        sketch_cli_crud_passed: true,
-    }
-}
-
-#[test]
-fn p44_m5_cli_workflow_kind_validates_kebab_case_and_rejects_invalid_tokens() {
-    assert_eq!(CliWorkflowKind::VARIANTS.len(), 6);
-    for tok in CliWorkflowKind::VARIANTS {
-        assert!(is_valid_kebab_case(tok), "bad CliWorkflowKind token: {tok}");
-        assert!(
-            CliWorkflowKind::parse(tok).is_some(),
-            "CliWorkflowKind variant '{tok}' must parse"
-        );
-    }
-    for bad in [
-        "",
-        "ProjectAndSetupCrud",
-        "project_and_setup_crud",
-        "op_and_keepout_crud",
-        "tools_full_crud",
-        "unknown-workflow",
-        "verify-gcode",
-    ] {
-        assert!(
-            CliWorkflowKind::parse(bad).is_none(),
-            "CliWorkflowKind must reject invalid token '{bad}'"
-        );
     }
 }
 
@@ -325,7 +294,6 @@ fn p44_m5_negative_validate_sim_measure_verifier() {
         |c| c.measured_bore1_dia_mm = 11.5,
         |c| c.measured_bore2_dia_mm = 6.5,
         |c| c.measured_spacing_mm = 35.0,
-        |c| c.sketch_cli_crud_passed = false,
     ];
     for mutate in cases {
         let mut bad = base.clone();

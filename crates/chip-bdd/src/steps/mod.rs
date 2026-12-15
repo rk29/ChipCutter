@@ -7,6 +7,7 @@ pub mod cam_3d;
 pub mod cam_boundaries;
 pub mod cam_rotary;
 pub mod cli_full_parity;
+pub mod cli_human_errors_p45;
 pub(crate) mod common;
 pub mod contextual;
 pub mod fixture_plate;
@@ -16,6 +17,7 @@ pub mod keepout_reach;
 pub mod materials;
 pub mod mcp_automation;
 pub mod mcp_full_surface;
+pub mod mcp_http_sessions_p45;
 pub mod orientation_workholding;
 pub mod params;
 pub mod post;
@@ -54,6 +56,8 @@ pub fn build_default_registry() -> StepRegistry {
     global_tools_derived_presets::register(&mut reg);
     orientation_workholding::register(&mut reg);
     mcp_automation::register(&mut reg);
+    mcp_http_sessions_p45::register(&mut reg);
     cli_full_parity::register(&mut reg);
+    cli_human_errors_p45::register(&mut reg);
     reg
 }

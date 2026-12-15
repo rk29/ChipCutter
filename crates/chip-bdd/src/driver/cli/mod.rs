@@ -7,10 +7,12 @@
 mod analysis_guards;
 mod cad_vector;
 mod cam_ops;
+mod human_surface;
 mod json_dto;
 mod mcp_automation;
 mod orientation_workholding;
 mod p44_m4_ops;
+mod parity_surface;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1159,5 +1161,158 @@ impl BddDriver for CliDriver {
         config_dir: &Path,
     ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
         self.probe_standalone_mcp_readonly_mode_impl(config_dir)
+    }
+
+    fn cli_run_project_and_setup_crud(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        secondary_step_bytes: &[u8],
+    ) -> Result<(crate::driver::ProjectSetupCrudCapture, ProjectDocument), StepError> {
+        self.cli_run_project_and_setup_crud_impl(
+            project,
+            model_bytes,
+            extra_model_files,
+            secondary_step_bytes,
+        )
+    }
+
+    fn cli_run_op_and_keepout_crud(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        face_id: u32,
+    ) -> Result<(crate::driver::OpKeepoutCrudCapture, ProjectDocument), StepError> {
+        self.cli_run_op_and_keepout_crud_impl(project, model_bytes, extra_model_files, face_id)
+    }
+
+    fn cli_run_tools_full_crud(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(crate::driver::ToolsFullCrudCapture, ProjectDocument), StepError> {
+        self.cli_run_tools_full_crud_impl(project, model_bytes, extra_model_files)
+    }
+
+    fn cli_run_workholding_and_samples(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        fixture_step_bytes: &[u8],
+    ) -> Result<(crate::driver::WorkholdingSamplesCapture, ProjectDocument), StepError> {
+        self.cli_run_workholding_and_samples_impl(
+            project,
+            model_bytes,
+            extra_model_files,
+            fixture_step_bytes,
+        )
+    }
+
+    fn cli_run_verify_gcode_flags(
+        &mut self,
+        req: &crate::driver::CliVerifyGcodeFlagsRequest,
+    ) -> Result<crate::driver::VerifyGcodeFlagsCapture, StepError> {
+        self.cli_run_verify_gcode_flags_impl(req)
+    }
+
+    fn cli_run_validate_sim_measure_flags(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        expected_d1: f64,
+        expected_d2: f64,
+        expected_spacing: f64,
+    ) -> Result<
+        (
+            crate::driver::ValidateSimMeasureCapture,
+            ProjectValidationReport,
+        ),
+        StepError,
+    > {
+        self.cli_run_validate_sim_measure_flags_impl(
+            project,
+            model_bytes,
+            extra_model_files,
+            expected_d1,
+            expected_d2,
+            expected_spacing,
+        )
+    }
+
+    fn cli_run_human_inspect_cmd(
+        &mut self,
+        cmd: crate::steps::params::CliHumanInspectCmd,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<crate::driver::CliHumanOutputRecord, StepError> {
+        self.cli_run_human_inspect_cmd_impl(cmd, project, model_bytes, extra_model_files)
+    }
+
+    fn cli_run_human_catalog_cmd(
+        &mut self,
+        cmd: crate::steps::params::CliHumanCatalogCmd,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<crate::driver::CliHumanOutputRecord, StepError> {
+        self.cli_run_human_catalog_cmd_impl(cmd, project, model_bytes, extra_model_files)
+    }
+
+    fn cli_run_human_pipeline_cmd(
+        &mut self,
+        cmd: crate::steps::params::CliHumanPipelineCmd,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        gcode_text: Option<&str>,
+    ) -> Result<crate::driver::CliHumanOutputRecord, StepError> {
+        self.cli_run_human_pipeline_cmd_impl(
+            cmd,
+            project,
+            model_bytes,
+            extra_model_files,
+            gcode_text,
+        )
+    }
+
+    fn cli_run_error_case(
+        &mut self,
+        case: crate::steps::params::CliErrorCase,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<crate::driver::CliErrorExitRecord, StepError> {
+        self.cli_run_error_case_impl(case, project, model_bytes, extra_model_files)
+    }
+
+    fn cli_add_custom_fixture_model(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        fixture_path: &Path,
+    ) -> Result<crate::driver::CliCustomFixtureLifecycleCapture, StepError> {
+        self.cli_add_custom_fixture_model_impl(
+            project,
+            model_bytes,
+            extra_model_files,
+            fixture_path,
+        )
+    }
+
+    fn cli_remove_workholding_fixture(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        capture: &mut crate::driver::CliCustomFixtureLifecycleCapture,
+    ) -> Result<(), StepError> {
+        self.cli_remove_workholding_fixture_impl(project, model_bytes, extra_model_files, capture)
     }
 }

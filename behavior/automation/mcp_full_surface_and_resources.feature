@@ -4,13 +4,23 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   I want local automation tools, resource catalogs, guided machining prompts, read-only security boundaries, and live desktop viewport controls to work reliably end to end
   So that automated workflows and assistants can inspect, configure, verify, and preview machining jobs safely
 
-  Scenario: Core automation tool workflows manage projects, machines, samples, setups, sketches, workholding, keep-outs, tools, advisor, backplot, and bundles
+  Scenario: Core automation project, CAD inspection, measurement, reach, and sample catalog tools succeed cleanly
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I invoke the project-cad-reach automation tool workflow
-    And I invoke the setups-workholding-keepouts automation tool workflow
-    And I invoke the tools-ops-advisor-backplot automation tool workflow
-    Then every core automation tool workflow succeeds and preserves valid project state
+    When I exercise project lifecycle, CAD inspection, measurement, reach analysis, and sample catalog automation tools
+    Then the project, CAD inspection, measurement, reach analysis, and sample catalog automation tools succeed and preserve valid project state
+
+  Scenario: Core automation setup, sketch, workholding, and keep-out tools manage machining job structure cleanly
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I exercise setup, sketch, workholding, and keep-out automation tools
+    Then the setup, sketch, workholding, and keep-out automation tools succeed and preserve valid project state
+
+  Scenario: Core automation tool library, operation, advisor, backplot, bundle, and validation tools succeed cleanly
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I exercise catalog, tool library, operation, advisor, backplot, bundle, and validation automation tools
+    Then the catalog, tool library, operation, advisor, backplot, bundle, and validation automation tools succeed cleanly
     And project validation reports zero-errors
 
   Scenario: Automation resource catalog and guided machining prompt templates are discoverable and readable
@@ -36,6 +46,6 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   Scenario: Live desktop automation focuses browser items, selects models, focuses setup parts, and opens external G-code in backplot mode
     Given a desktop session with an open machining project and the embedded local automation server enabled
     And an external G-code file containing a valid multi-pass cutting program
-    When I invoke the gui-focus-and-backplot automation tool workflow
+    When I focus the browser item, select the target model, frame the setup part, and open the external G-code in backplot mode through the live desktop automation server
     Then the desktop workspace focuses the requested browser item, selects the target model, and frames the setup part
     And the desktop workspace opens the external G-code program in standalone backplot mode

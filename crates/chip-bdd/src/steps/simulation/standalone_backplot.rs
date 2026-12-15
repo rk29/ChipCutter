@@ -285,7 +285,6 @@ M30
 }
 
 fn given_rapid_crash_gcode(world: &mut BddWorld) -> Result<(), StepError> {
-    world.simulation.backplot = StandaloneBackplotBddState::default();
     let crash_x = world.rng.f64_step("bp_crash_x", 24.0, 38.0, 2.0);
     let crash_y = world.rng.f64_step("bp_crash_y", 8.0, 18.0, 2.0);
     let crash_z = -world.rng.f64_step("bp_crash_z", 3.5, 6.0, 0.5);

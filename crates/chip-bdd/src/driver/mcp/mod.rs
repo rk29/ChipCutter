@@ -5,6 +5,8 @@
 mod analysis_guards;
 mod cad_vector;
 mod cam_ops;
+mod full_surface;
+mod http_sessions;
 mod json_dto;
 mod mcp_automation;
 mod orientation_workholding;
@@ -60,6 +62,7 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct McpDriver {
     workspaces: TempWorkspacePool,
+    active_http: Option<http_sessions::LiveLoopbackMcpHttp>,
 }
 
 /// Active JSON-RPC 2.0 `McpServer<HeadlessMcpBackend>` session initialized with handshake.
@@ -1140,5 +1143,142 @@ impl BddDriver for McpDriver {
         config_dir: &Path,
     ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
         self.probe_standalone_mcp_readonly_mode_impl(config_dir)
+    }
+
+    fn mcp_run_project_cad_reach_tools(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<crate::driver::McpDomainToolsCapture, StepError> {
+        self.mcp_run_project_cad_reach_tools_impl(project, model_bytes)
+    }
+
+    fn mcp_run_setups_workholding_keepouts_tools(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<crate::driver::McpDomainToolsCapture, StepError> {
+        self.mcp_run_setups_workholding_keepouts_tools_impl(project, model_bytes)
+    }
+
+    fn mcp_run_tools_ops_advisor_backplot_tools(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<
+        (
+            crate::driver::McpDomainToolsCapture,
+            ProjectDocument,
+            ProjectValidationReport,
+        ),
+        StepError,
+    > {
+        self.mcp_run_tools_ops_advisor_backplot_tools_impl(project, model_bytes)
+    }
+
+    fn mcp_read_resources(
+        &mut self,
+        kind: crate::steps::params::McpResourceKind,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        acc: &mut crate::driver::McpResourcesCapture,
+    ) -> Result<(), StepError> {
+        self.mcp_read_resources_impl(kind, project, model_bytes, acc)
+    }
+
+    fn mcp_get_guided_prompts(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<crate::driver::McpPromptsCapture, StepError> {
+        self.mcp_get_guided_prompts_impl(project, model_bytes)
+    }
+
+    fn mcp_probe_readonly_security_and_escapes(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<crate::driver::McpReadOnlySecurityCapture, StepError> {
+        self.mcp_probe_readonly_security_and_escapes_impl(project, model_bytes)
+    }
+
+    fn mcp_run_readonly_stdio_queries(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<crate::driver::McpStdioTransportCapture, StepError> {
+        self.mcp_run_readonly_stdio_queries_impl(project, model_bytes)
+    }
+
+    fn mcp_http_start_server(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        idle_ttl_ms: u64,
+    ) -> Result<(), StepError> {
+        self.mcp_http_start_server_impl(project, model_bytes, idle_ttl_ms)
+    }
+
+    fn mcp_http_connect_clients(
+        &mut self,
+        identities: &[(&str, Option<&str>, Option<&str>)],
+    ) -> Result<crate::driver::McpHttpMultiSessionCapture, StepError> {
+        self.mcp_http_connect_clients_impl(identities)
+    }
+
+    fn mcp_http_disconnect_session(
+        &mut self,
+        session_id: &str,
+        capture: &mut crate::driver::McpHttpMultiSessionCapture,
+    ) -> Result<(), StepError> {
+        self.mcp_http_disconnect_session_impl(session_id, capture)
+    }
+
+    fn mcp_http_expire_and_followup(
+        &mut self,
+        session_id: &str,
+        original_client_name: &str,
+        original_client_version: Option<&str>,
+        wait_ms: u64,
+    ) -> Result<crate::driver::McpHttpIdleExpiryCapture, StepError> {
+        self.mcp_http_expire_and_followup_impl(
+            session_id,
+            original_client_name,
+            original_client_version,
+            wait_ms,
+        )
+    }
+
+    fn mcp_http_send_chunked_message(
+        &mut self,
+        expected_project_name: &str,
+        capture: &mut crate::driver::McpHttpChunkedPingCapture,
+    ) -> Result<(), StepError> {
+        self.mcp_http_send_chunked_message_impl(expected_project_name, capture)
+    }
+
+    fn mcp_http_send_health_ping_and_initialized(
+        &mut self,
+        capture: &mut crate::driver::McpHttpChunkedPingCapture,
+    ) -> Result<(), StepError> {
+        self.mcp_http_send_health_ping_and_initialized_impl(capture)
+    }
+
+    fn mcp_http_send_reject_probe(
+        &mut self,
+        case: crate::steps::params::McpHttpRejectCase,
+    ) -> Result<crate::driver::McpHttpRejectRecord, StepError> {
+        self.mcp_http_send_reject_probe_impl(case)
+    }
+
+    fn mcp_http_manifest_unchanged(&mut self) -> Result<bool, StepError> {
+        self.mcp_http_manifest_unchanged_impl()
+    }
+
+    fn mcp_trigger_executor_error(
+        &mut self,
+        case: crate::steps::params::McpExecutorErrorCase,
+    ) -> Result<crate::driver::McpExecutorErrorRecord, StepError> {
+        self.mcp_trigger_executor_error_impl(case)
     }
 }

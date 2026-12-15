@@ -15,6 +15,7 @@ pub mod gui;
 pub mod in_process;
 pub mod mcp;
 pub(crate) mod mcp_shared;
+pub mod surface_types;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -63,6 +64,7 @@ pub use cli::CliDriver;
 pub use gui::GuiDriver;
 pub use in_process::InProcessDriver;
 pub use mcp::McpDriver;
+pub use surface_types::*;
 
 /// Supported user-interface drivers for executing `behavior/**/*.feature` scenarios.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1674,6 +1676,384 @@ pub trait BddDriver {
             setup_filter: None,
             op_filter: None,
         })
+    }
+
+    // ── CLI-Surface-Scoped Operations (default: NotApplicableToDriver; implemented on CliDriver) ──
+
+    /// Executes CLI project & setup CRUD commands (`project swap-machine/add-model/remove-model`,
+    /// `setup add/duplicate/reorder/set-rotary/set-post/set-target-bodies/set-stock/set-wcs/remove`).
+    fn cli_run_project_and_setup_crud(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+        _secondary_step_bytes: &[u8],
+    ) -> Result<(ProjectSetupCrudCapture, ProjectDocument), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only project and setup CRUD commands",
+        ))
+    }
+
+    /// Executes CLI operation & keep-out CRUD commands (`op list/inspect/select/suppress/duplicate/
+    /// edit/reorder/remove`, `keepout add/list/edit/link/unlink/apply-to-setup/remove`).
+    fn cli_run_op_and_keepout_crud(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+        _face_id: u32,
+    ) -> Result<(OpKeepoutCrudCapture, ProjectDocument), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only operation and keep-out CRUD commands",
+        ))
+    }
+
+    /// Executes CLI tool library & cutting preset CRUD commands (`tools materials/list/inspect/
+    /// edit/duplicate/preset/remove/sync-from-machine/prune-unused/remove --force`).
+    fn cli_run_tools_full_crud(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(ToolsFullCrudCapture, ProjectDocument), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only tool library and preset CRUD commands",
+        ))
+    }
+
+    /// Executes CLI custom fixture model attach/remove, post-processor catalog listing/inspect,
+    /// and sample STEP generation.
+    fn cli_run_workholding_and_samples(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+        _fixture_step_bytes: &[u8],
+    ) -> Result<(WorkholdingSamplesCapture, ProjectDocument), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only workholding model, post listing, and sample STEP generation",
+        ))
+    }
+
+    /// Executes standalone CLI `verify-gcode` across explicitly declared G-code inputs and flags.
+    fn cli_run_verify_gcode_flags(
+        &mut self,
+        _req: &CliVerifyGcodeFlagsRequest,
+    ) -> Result<VerifyGcodeFlagsCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only verify-gcode flag verification",
+        ))
+    }
+
+    /// Executes CLI `validate --generate`, `simulate --benchmark --export-stock-stl`, and
+    /// `measure --entities --bores`.
+    #[allow(clippy::too_many_arguments)]
+    fn cli_run_validate_sim_measure_flags(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+        _expected_d1: f64,
+        _expected_d2: f64,
+        _expected_spacing: f64,
+    ) -> Result<(ValidateSimMeasureCapture, ProjectValidationReport), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only validate/simulate benchmark/measure commands",
+        ))
+    }
+
+    /// Runs one human-readable (non-`--json`) CLI inspection command (`inspect`, `setup-inspect`,
+    /// `op-inspect`, `measure`, or `validate`).
+    fn cli_run_human_inspect_cmd(
+        &mut self,
+        _cmd: crate::steps::params::CliHumanInspectCmd,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliHumanOutputRecord, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only human-readable inspection terminal output",
+        ))
+    }
+
+    /// Runs one human-readable (non-`--json`) CLI shop-catalog command (`tools-list`,
+    /// `machines-list`, `posts-list`, `materials-list`, or `samples-list`).
+    fn cli_run_human_catalog_cmd(
+        &mut self,
+        _cmd: crate::steps::params::CliHumanCatalogCmd,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliHumanOutputRecord, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only human-readable catalog terminal output",
+        ))
+    }
+
+    /// Runs one human-readable (non-`--json`) CLI execution command (`generate`, `sim`,
+    /// `advisor`, `verify-gcode`, or `post`).
+    fn cli_run_human_pipeline_cmd(
+        &mut self,
+        _cmd: crate::steps::params::CliHumanPipelineCmd,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+        _gcode_text: Option<&str>,
+    ) -> Result<CliHumanOutputRecord, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only human-readable execution terminal output",
+        ))
+    }
+
+    /// Runs one negative CLI error-exit case and returns its non-zero status and stdout/stderr.
+    fn cli_run_error_case(
+        &mut self,
+        _case: crate::steps::params::CliErrorCase,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliErrorExitRecord, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only negative error exit verification",
+        ))
+    }
+
+    /// Runs `workholding add-model` + `workholding list` in human-readable mode and updates `project`.
+    fn cli_add_custom_fixture_model(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+        _fixture_path: &Path,
+    ) -> Result<CliCustomFixtureLifecycleCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only workholding add-model command",
+        ))
+    }
+
+    /// Runs `workholding remove` in human-readable mode and updates `project` + `capture`.
+    fn cli_remove_workholding_fixture(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+        _capture: &mut CliCustomFixtureLifecycleCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "CLI-only workholding remove command",
+        ))
+    }
+
+    // ── MCP-Surface-Scoped Operations (default: NotApplicableToDriver; implemented on McpDriver) ──
+
+    /// Exercises project lifecycle, CAD inspect, measurement, reach, and sample catalog MCP tools.
+    fn mcp_run_project_cad_reach_tools(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpDomainToolsCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only project/CAD/reach/sample tool surface",
+        ))
+    }
+
+    /// Exercises setup, sketch, workholding, and keep-out MCP tools.
+    fn mcp_run_setups_workholding_keepouts_tools(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpDomainToolsCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only setup/sketch/workholding/keep-out tool surface",
+        ))
+    }
+
+    /// Exercises catalog, tool library, operation, advisor, backplot, bundle, and validate MCP tools.
+    fn mcp_run_tools_ops_advisor_backplot_tools(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<
+        (
+            McpDomainToolsCapture,
+            ProjectDocument,
+            ProjectValidationReport,
+        ),
+        StepError,
+    > {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only catalog/tool/operation/advisor/backplot/bundle/validate tool surface",
+        ))
+    }
+
+    /// Reads MCP static or parameterized setup/operation resources via `resources/list` + `resources/read`.
+    fn mcp_read_resources(
+        &mut self,
+        _kind: crate::steps::params::McpResourceKind,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _acc: &mut McpResourcesCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only resource catalog surface",
+        ))
+    }
+
+    /// Lists and resolves all 4 guided machining MCP prompts via `prompts/list` + `prompts/get`.
+    fn mcp_get_guided_prompts(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpPromptsCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only guided prompt surface",
+        ))
+    }
+
+    /// Probes read-only write-gate refusal and workspace path-confinement rejections.
+    fn mcp_probe_readonly_security_and_escapes(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpReadOnlySecurityCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only read-only security and workspace confinement surface",
+        ))
+    }
+
+    /// Sends read-only inspection queries over `serve_stdio_with_io` newline-delimited JSON-RPC.
+    fn mcp_run_readonly_stdio_queries(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpStdioTransportCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only stdio JSON-RPC transport surface",
+        ))
+    }
+
+    /// Starts a live loopback HTTP MCP server (`start_http_server_with_hooks`) backed by `project`.
+    fn mcp_http_start_server(
+        &mut self,
+        _project: &ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _idle_ttl_ms: u64,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only loopback HTTP server session lifecycle",
+        ))
+    }
+
+    /// Connects multiple HTTP MCP clients with distinct identities (including `User-Agent` hint)
+    /// and captures the active `McpSessionsSnapshot`.
+    fn mcp_http_connect_clients(
+        &mut self,
+        _identities: &[(&str, Option<&str>, Option<&str>)],
+    ) -> Result<McpHttpMultiSessionCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP multi-session tracking",
+        ))
+    }
+
+    /// Explicitly terminates `session_id` via `DELETE /mcp` and updates `capture`.
+    fn mcp_http_disconnect_session(
+        &mut self,
+        _session_id: &str,
+        _capture: &mut McpHttpMultiSessionCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP DELETE session teardown",
+        ))
+    }
+
+    /// Waits past `session_idle_ttl`, observes idle expiry, and sends a follow-up request with
+    /// the expired `Mcp-Session-Id` to verify clean revival.
+    fn mcp_http_expire_and_followup(
+        &mut self,
+        _session_id: &str,
+        _original_client_name: &str,
+        _original_client_version: Option<&str>,
+        _wait_ms: u64,
+    ) -> Result<McpHttpIdleExpiryCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP idle session expiry",
+        ))
+    }
+
+    /// Sends a `Transfer-Encoding: chunked` JSON-RPC request over loopback HTTP.
+    fn mcp_http_send_chunked_message(
+        &mut self,
+        _expected_project_name: &str,
+        _capture: &mut McpHttpChunkedPingCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP chunked transfer framing",
+        ))
+    }
+
+    /// Sends `GET /health`, stateless JSON-RPC `ping`, `initialize`, and `notifications/initialized`.
+    fn mcp_http_send_health_ping_and_initialized(
+        &mut self,
+        _capture: &mut McpHttpChunkedPingCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP health ping and initialized notification",
+        ))
+    }
+
+    /// Sends one negative HTTP/protocol rejection probe (`McpHttpRejectCase`) over loopback TCP.
+    fn mcp_http_send_reject_probe(
+        &mut self,
+        _case: crate::steps::params::McpHttpRejectCase,
+    ) -> Result<McpHttpRejectRecord, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP security/protocol rejection probes",
+        ))
+    }
+
+    /// Verifies the active loopback HTTP server's `chipcutter://project/manifest` is unchanged.
+    fn mcp_http_manifest_unchanged(&mut self) -> Result<bool, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP manifest integrity check",
+        ))
+    }
+
+    /// Triggers one structured MCP executor/resource/prompt negative error class in read-only mode.
+    fn mcp_trigger_executor_error(
+        &mut self,
+        _case: crate::steps::params::McpExecutorErrorCase,
+    ) -> Result<McpExecutorErrorRecord, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only structured executor/resource/prompt negative errors",
+        ))
     }
 }
 

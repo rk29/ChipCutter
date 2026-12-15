@@ -824,3 +824,45 @@ chipcutter bundle unpack "$WORK/part_v2.chipz" -o "$WORK/unpacked""#,
         },
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_cli_schema_covers_all_categories_and_renders_markdown_and_html() {
+        let schema = extract_cli_schema();
+        assert_eq!(schema.binary_name, "chipcutter");
+        assert!(schema.total_top_level_commands >= 20);
+        assert!(schema.total_leaf_commands >= 50);
+        assert!(schema.total_options > 0);
+        assert_eq!(schema.categories.len(), CategoryId::ALL.len());
+        for cat in &schema.categories {
+            assert!(
+                cat.top_level_count > 0 && cat.total_command_count >= cat.top_level_count,
+                "category '{}' must contain at least one CLI command",
+                cat.title
+            );
+        }
+
+        let md = render_cli_reference_markdown(&schema);
+        let html = render_cli_reference_html(&schema);
+        assert!(!md.trim().is_empty(), "rendered Markdown must be non-empty");
+        assert!(!html.trim().is_empty(), "rendered HTML must be non-empty");
+        assert!(md.contains("chipcutter"));
+        assert!(html.contains("chipcutter"));
+
+        for cmd in schema.all_commands_preorder() {
+            assert!(
+                md.contains(&cmd.invocation),
+                "Markdown reference missing invocation '{}'",
+                cmd.invocation
+            );
+            assert!(
+                html.contains(&cmd.slug),
+                "HTML reference missing anchor slug '{}'",
+                cmd.slug
+            );
+        }
+    }
+}

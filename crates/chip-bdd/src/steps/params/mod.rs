@@ -6,6 +6,7 @@
 //! extract and validate every token deterministically.
 
 mod cad_cam_post;
+mod cli_mcp_p45;
 mod contextual;
 mod gui_mcp;
 mod setups_sim;
@@ -13,6 +14,7 @@ mod setups_sim;
 use crate::registry::StepRegistry;
 
 pub use cad_cam_post::*;
+pub use cli_mcp_p45::*;
 pub use contextual::*;
 pub use gui_mcp::*;
 pub use setups_sim::*;
@@ -20,6 +22,7 @@ pub use setups_sim::*;
 /// Registers every closed-set [`StepParam`] domain enum on `reg`.
 pub fn register_all(reg: &mut StepRegistry) {
     gui_mcp::register(reg);
+    cli_mcp_p45::register(reg);
     setups_sim::register(reg);
     cad_cam_post::register(reg);
     contextual::register(reg);

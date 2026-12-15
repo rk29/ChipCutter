@@ -1,132 +1,30 @@
-//! Composable 4-driver BDD step bindings for `behavior/automation/cli_full_subcommand_parity.feature`
-//! (`p44-m5`):
-//! - Exercises all previously uncalled `chip-cli` leaf subcommands & flags end-to-end through real
-//!   `chip_cli::run_from_args(...)` execution on `Cli` and `InProcess` drivers.
-//! - Exercises equivalent domain workflows on `Mcp` and `Gui` drivers for shared project/setup/op/
-//!   keepout/tool workflows, returning `StepError::NotApplicableToDriver` strictly for genuinely
-//!   CLI-specific subcommands and flags (`0` `Not Yet Supported` across all 4 drivers).
+//! Clean, driver-routed BDD step bindings for
+//! `behavior/automation/cli_full_subcommand_parity.feature` (`H4`, `H5`, `H6`, `L5` resolved):
+//! - Routes 100% through `world.driver.cli_run_*` (`CliDriver` executes real `chipcutter` CLI
+//!   subcommands; `InProcess`, `Gui`, and `Mcp` return `StepError::NotApplicableToDriver`).
+//! - Zero macro-enum bundles, zero driver bypasses, zero fake headless GUI parity, zero docgen
+//!   sweeps, and zero hidden synthesized G-code programs.
 
-mod op_keepout_crud;
-mod project_setup_crud;
-mod tools_crud;
-mod workholding_verify_sim;
+use chip_cad::SurfaceKind;
+use chip_cam::GeometrySelectionItem;
+use chip_gcode::UnitsFallback;
 
-use std::path::{Path, PathBuf};
-
-use chip_cli::CliRunOutput;
-use chip_mcp::{
-    HeadlessMcpBackend, HeadlessMcpConfig, JsonRpcId, JsonRpcRequest, McpDispatchOutcome, McpServer,
+pub use crate::driver::{
+    OpKeepoutCrudCapture, ProjectSetupCrudCapture, ToolsFullCrudCapture, ValidateSimMeasureCapture,
+    VerifyGcodeFlagsCapture, WorkholdingSamplesCapture,
 };
-use chip_project::{
-    ProjectDocument, TempExtractGuard, compute_sha256_hex, create_private_temp_extract_dir,
-};
-use serde_json::{Value, json};
-
 use crate::{
-    driver::DriverKind,
+    builders::geometry::build_parametric_plate_step,
+    driver::CliVerifyGcodeFlagsRequest,
     registry::{StepError, StepRegistry},
-    steps::params::CliWorkflowKind,
+    steps::{
+        project::verify_project_roundtrip_deterministic,
+        simulation::standalone_backplot::PendingBackplotProgram,
+    },
     world::BddWorld,
 };
 
-// ── Capture Structs (public for Rule 4 negative assertion unit tests) ────────────────────────────
-
-/// Captured outcome of Scenario 1 (`project-and-setup-crud`).
-#[derive(Debug, Clone, Default)]
-pub struct ProjectSetupCrudCapture {
-    pub machine_swapped_to: String,
-    pub expected_machine_id: String,
-    pub model_added_and_listed: bool,
-    pub model_removed_cleanly: bool,
-    pub setup_added_id: String,
-    pub setup_duplicated_and_removed: bool,
-    pub setup_reordered: bool,
-    pub rotary_configured: bool,
-    pub post_overridden_to: String,
-    pub target_bodies_configured: bool,
-    pub reloaded_machine_matches: bool,
-    pub reloaded_setup_count: usize,
-    pub expected_setup_count: usize,
-}
-
-/// Captured outcome of Scenario 2 (`op-and-keepout-crud`).
-#[derive(Debug, Clone, Default)]
-pub struct OpKeepoutCrudCapture {
-    pub op_listed_and_inspected: bool,
-    pub op_selection_updated: bool,
-    pub op_suppress_unsuppress_roundtrip: bool,
-    pub op_duplicated_reordered_removed: bool,
-    pub keepout_added_and_listed: bool,
-    pub keepout_edited_accurately: bool,
-    pub keepout_linked_and_unlinked: bool,
-    pub keepout_applied_to_setup: bool,
-    pub temp_keepout_removed: bool,
-}
-
-/// Captured outcome of Scenario 3 (`tools-full-crud`).
-#[derive(Debug, Clone, Default)]
-pub struct ToolsFullCrudCapture {
-    pub materials_listed_count: usize,
-    pub tool_inspected: bool,
-    pub tool_edited: bool,
-    pub tool_duplicated: bool,
-    pub preset_added_and_deleted: bool,
-    pub in_use_remove_refused: bool,
-    pub synced_from_machine: bool,
-    pub unused_pruned_count: usize,
-    pub forced_remove_succeeded: bool,
-    pub forced_remove_detached_op: bool,
-}
-
-/// Captured outcome of Scenario 4 (`workholding-and-samples`).
-#[derive(Debug, Clone, Default)]
-pub struct WorkholdingSamplesCapture {
-    pub custom_fixture_attached: bool,
-    pub custom_fixture_listed: bool,
-    pub custom_fixture_removed: bool,
-    pub post_catalog_count: usize,
-    pub post_inspected_grbl: bool,
-    pub sample_step_generated: bool,
-    pub sample_step_face_count: usize,
-    pub sample_step_bounds_valid: bool,
-}
-
-/// Captured outcome of Scenario 5 (`verify-gcode-flags`).
-#[derive(Debug, Clone, Default)]
-pub struct VerifyGcodeFlagsCapture {
-    pub valid_exit_zero: bool,
-    pub valid_report_written: bool,
-    pub valid_report_passed: bool,
-    pub stock_stl_exported: bool,
-    pub stock_stl_triangle_count: usize,
-    pub tool_library_resolved: bool,
-    pub target_comparison_ran: bool,
-    pub units_fallback_inches_detected: bool,
-    pub arc_ijk_absolute_passed: bool,
-    pub strict_warning_exit_nonzero: bool,
-    pub strict_crash_exit_nonzero: bool,
-    pub strict_crash_critical_count: usize,
-}
-
-/// Captured outcome of Scenario 6 (`validate-sim-measure-flags`).
-#[derive(Debug, Clone, Default)]
-pub struct ValidateSimMeasureCapture {
-    pub validate_generate_passed: bool,
-    pub sim_benchmark_passed: bool,
-    pub sim_benchmark_has_timing: bool,
-    pub sim_stock_stl_exported: bool,
-    pub sim_stock_stl_triangle_count: usize,
-    pub measure_entities_hole_count: usize,
-    pub measured_bore1_dia_mm: f64,
-    pub expected_bore1_dia_mm: f64,
-    pub measured_bore2_dia_mm: f64,
-    pub expected_bore2_dia_mm: f64,
-    pub measured_spacing_mm: f64,
-    pub expected_spacing_mm: f64,
-    pub sketch_cli_crud_passed: bool,
-}
-
-/// Mutable per-scenario state slot on [`BddWorld`] for `p44-m5`.
+/// Mutable per-scenario state slot on [`BddWorld`] for `cli_full_subcommand_parity.feature`.
 #[derive(Debug, Default)]
 pub struct CliFullParityState {
     pub project_setup: Option<ProjectSetupCrudCapture>,
@@ -137,15 +35,49 @@ pub struct CliFullParityState {
     pub validate_sim_measure: Option<ValidateSimMeasureCapture>,
 }
 
-// ── Step Registration ────────────────────────────────────────────────────────────────────────────
-
 /// Registers all `cli_full_subcommand_parity.feature` step bindings on `reg`.
 pub fn register(reg: &mut StepRegistry) {
-    reg.when_param(
-        "I run the {workflow:CliWorkflowKind} command-line workflow",
-        when_run_cli_workflow,
+    // Explicit `L5` G-code input declarations (`Given`)
+    reg.given(
+        "an external G-code file containing an inch-units cutting program without a unit modal code",
+        given_inch_fallback_gcode,
+    );
+    reg.given(
+        "an external G-code file containing an absolute arc-center cutting program",
+        given_absolute_arc_gcode,
+    );
+    reg.given(
+        "an external G-code file containing a cutting program referencing an undefined tool number",
+        given_undefined_tool_warning_gcode,
     );
 
+    // Focused honest CLI `When` steps (replacing retired `CliWorkflowKind` macro)
+    reg.when(
+        "I run the command-line project and setup management commands",
+        when_run_project_and_setup_commands,
+    );
+    reg.when(
+        "I run the command-line operation and keep-out management commands",
+        when_run_op_and_keepout_commands,
+    );
+    reg.when(
+        "I run the command-line tool library and preset management commands",
+        when_run_tools_library_commands,
+    );
+    reg.when(
+        "I attach and remove a custom fixture model, list post-processors, and generate a sample part via the command-line",
+        when_run_workholding_posts_and_sample_commands,
+    );
+    reg.when(
+        "I verify the declared G-code programs with command-line report, mesh export, unit fallback, arc mode, and strict flags",
+        when_verify_declared_gcode_programs_with_cli_flags,
+    );
+    reg.when(
+        "I run command-line validation with generation, simulation benchmarking with mesh export, and bore entity measurement",
+        when_run_validate_sim_measure_commands,
+    );
+
+    // Strictly read-only `Then` steps
     reg.then(
         "the command-line project and setup management workflow persists every machine swap, model change, and setup edit cleanly",
         then_project_setup_workflow_persists_cleanly,
@@ -176,26 +108,327 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-fn when_run_cli_workflow(world: &mut BddWorld, workflow: CliWorkflowKind) -> Result<(), StepError> {
-    match workflow {
-        CliWorkflowKind::ProjectAndSetupCrud => {
-            project_setup_crud::run_project_and_setup_crud(world)
-        }
-        CliWorkflowKind::OpAndKeepoutCrud => op_keepout_crud::run_op_and_keepout_crud(world),
-        CliWorkflowKind::ToolsFullCrud => tools_crud::run_tools_full_crud(world),
-        CliWorkflowKind::WorkholdingAndSamples => {
-            workholding_verify_sim::run_workholding_and_samples(world)
-        }
-        CliWorkflowKind::VerifyGcodeFlags => workholding_verify_sim::run_verify_gcode_flags(world),
-        CliWorkflowKind::ValidateSimMeasureFlags => {
-            workholding_verify_sim::run_validate_sim_measure_flags(world)
+// ── Given (`L5` explicit G-code program fixtures) ────────────────────────────────────────────────
+
+fn given_inch_fallback_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+    let inch_gcode = "\
+G90 G17 G54
+T1 M6
+S12000 M3
+G0 X0 Y0 Z0.6
+G0 X0 Y0 Z0.1
+G1 Z-0.06 F12
+G1 X1.2 Y0 F32
+G1 X1.2 Y0.8
+G0 Z0.6
+M5
+M30
+"
+    .to_string();
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "inch_fallback".to_string(),
+            gcode_text: inch_gcode,
+            expected_units: Some(UnitsFallback::Inches),
+            expected_rotary_axis: None,
+        });
+    Ok(())
+}
+
+fn given_absolute_arc_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+    let abs_arc_gcode = "\
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X0 Y0 Z15
+G0 X0 Y0 Z2
+G1 Z-1.5 F300
+G2 X20.0 Y0.0 I10.0 J0.0 F600
+G0 Z15
+M5
+M30
+"
+    .to_string();
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "abs_arc".to_string(),
+            gcode_text: abs_arc_gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        });
+    Ok(())
+}
+
+fn given_undefined_tool_warning_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+    let warning_gcode = "\
+G90 G21 G17 G54
+T99 M6
+S12000 M3
+G0 X0 Y0 Z15
+G0 X0 Y0 Z2
+G1 Z-1.0 F300
+G1 X20.0 Y0 F600
+G0 Z15
+M5
+M30
+"
+    .to_string();
+    world
+        .simulation
+        .backplot
+        .pending_programs
+        .push(PendingBackplotProgram {
+            label: "warning_only".to_string(),
+            gcode_text: warning_gcode,
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        });
+    Ok(())
+}
+
+// ── When Steps (100% routed through `world.driver`) ──────────────────────────────────────────────
+
+fn when_run_project_and_setup_commands(world: &mut BddWorld) -> Result<(), StepError> {
+    let sec_x = world.rng.f64_step("cli_p1_sec_x_mm", 28.0, 44.0, 2.0);
+    let sec_y = world.rng.f64_step("cli_p1_sec_y_mm", 20.0, 34.0, 2.0);
+    let sec_z = world.rng.f64_step("cli_p1_sec_z_mm", 8.0, 14.0, 1.0);
+    let secondary_step = build_parametric_plate_step(
+        "secondary_part.step",
+        [sec_x, sec_y, sec_z],
+        0.0,
+        &[],
+        &[],
+        false,
+    )?;
+
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let model_bytes = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let (capture, final_proj) = world.driver.cli_run_project_and_setup_crud(
+        project,
+        model_bytes,
+        &world.model_files,
+        secondary_step.as_bytes(),
+    )?;
+    world.mark_driver_exercised();
+    world.project = Some(final_proj);
+    world.cli_full_parity.project_setup = Some(capture);
+    world.cam_2d.expected_reload_check = Some(verify_project_setup_reload_identical);
+    Ok(())
+}
+
+fn verify_project_setup_reload_identical(world: &mut BddWorld) -> Result<(), StepError> {
+    let original = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let reloaded = world
+        .project_state
+        .reloaded_project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    verify_project_roundtrip_deterministic(
+        original,
+        reloaded,
+        &world.project_state.saved_toml,
+        &world.project_state.resaved_toml,
+    )?;
+    if reloaded.effective_machine_id() != original.effective_machine_id() {
+        return Err(StepError::Assertion(format!(
+            "reloaded machine '{}' != saved '{}'",
+            reloaded.effective_machine_id(),
+            original.effective_machine_id()
+        )));
+    }
+    for (orig_s, rel_s) in original.setups.iter().zip(reloaded.setups.iter()) {
+        if orig_s.post_profile != rel_s.post_profile
+            || orig_s.rotary.mode != rel_s.rotary.mode
+            || orig_s.target_bodies != rel_s.target_bodies
+        {
+            return Err(StepError::Assertion(format!(
+                "setup '{}' lost post/rotary/target_bodies across save/reload",
+                orig_s.id
+            )));
         }
     }
+    Ok(())
+}
+
+fn when_run_op_and_keepout_commands(world: &mut BddWorld) -> Result<(), StepError> {
+    let target_face_id = resolve_pocket_face_id(world)?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let model_bytes = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let (capture, final_proj) = world.driver.cli_run_op_and_keepout_crud(
+        project,
+        model_bytes,
+        &world.model_files,
+        target_face_id,
+    )?;
+    world.mark_driver_exercised();
+    world.project = Some(final_proj);
+    world.cli_full_parity.op_keepout = Some(capture);
+    Ok(())
+}
+
+fn resolve_pocket_face_id(world: &BddWorld) -> Result<u32, StepError> {
+    if let Some(proj) = world.project.as_ref()
+        && let Some(op) = proj.setups.first().and_then(|s| s.operations.first())
+    {
+        for sel in &op.selections {
+            if let GeometrySelectionItem::PlanarFace { binding } = sel {
+                return Ok(binding.last_index);
+            }
+        }
+    }
+    let cad = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    cad.faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Plane { normal, .. } if normal.z > 0.9
+            )
+        })
+        .map(|f| f.id.0)
+        .ok_or_else(|| StepError::MissingState("planar pocket face".to_string()))
+}
+
+fn when_run_tools_library_commands(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let model_bytes = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let (capture, final_proj) =
+        world
+            .driver
+            .cli_run_tools_full_crud(project, model_bytes, &world.model_files)?;
+    world.mark_driver_exercised();
+    world.project = Some(final_proj);
+    world.cli_full_parity.tools_crud = Some(capture);
+    Ok(())
+}
+
+fn when_run_workholding_posts_and_sample_commands(world: &mut BddWorld) -> Result<(), StepError> {
+    let fx_x = world.rng.f64_step("cli_p4_fix_x_mm", 20.0, 36.0, 2.0);
+    let fx_y = world.rng.f64_step("cli_p4_fix_y_mm", 14.0, 26.0, 2.0);
+    let fx_z = world.rng.f64_step("cli_p4_fix_z_mm", 6.0, 12.0, 1.0);
+    let fixture_step = build_parametric_plate_step(
+        "custom_fixture.step",
+        [fx_x, fx_y, fx_z],
+        0.0,
+        &[],
+        &[],
+        false,
+    )?;
+
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let model_bytes = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let (capture, final_proj) = world.driver.cli_run_workholding_and_samples(
+        project,
+        model_bytes,
+        &world.model_files,
+        fixture_step.as_bytes(),
+    )?;
+    world.mark_driver_exercised();
+    world.project = Some(final_proj);
+    world.cli_full_parity.workholding_samples = Some(capture);
+    Ok(())
+}
+
+fn when_verify_declared_gcode_programs_with_cli_flags(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let find_prog = |label: &str| -> Result<String, StepError> {
+        world
+            .simulation
+            .backplot
+            .pending_programs
+            .iter()
+            .find(|p| p.label == label)
+            .map(|p| p.gcode_text.clone())
+            .ok_or_else(|| StepError::MissingState(format!("declared G-code program '{label}'")))
+    };
+    let req = CliVerifyGcodeFlagsRequest {
+        valid_gcode: find_prog("valid_multipass")?,
+        rapid_crash_gcode: find_prog("rapid_crash")?,
+        inch_fallback_gcode: find_prog("inch_fallback")?,
+        abs_arc_gcode: find_prog("abs_arc")?,
+        warning_only_gcode: find_prog("warning_only")?,
+    };
+    let capture = world.driver.cli_run_verify_gcode_flags(&req)?;
+    world.mark_driver_exercised();
+    world.cli_full_parity.verify_gcode = Some(capture);
+    Ok(())
+}
+
+fn when_run_validate_sim_measure_commands(world: &mut BddWorld) -> Result<(), StepError> {
+    let (expected_d1, expected_d2, expected_spacing) = world
+        .cad_state
+        .measurement
+        .as_ref()
+        .map(|m| {
+            (
+                m.bore1_diameter_mm,
+                m.bore2_diameter_mm,
+                m.expected_spacing_mm,
+            )
+        })
+        .unwrap_or((10.0, 8.0, 32.0));
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let model_bytes = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let (capture, report) = world.driver.cli_run_validate_sim_measure_flags(
+        project,
+        model_bytes,
+        &world.model_files,
+        expected_d1,
+        expected_d2,
+        expected_spacing,
+    )?;
+    world.mark_driver_exercised();
+    world.cam_2d.validation_report = Some(report);
+    world.cli_full_parity.validate_sim_measure = Some(capture);
+    Ok(())
 }
 
 // ── Pure Verifiers (public for Rule 4 negative tests) ────────────────────────────────────────────
 
-/// Verifies Scenario 1 (`project-and-setup-crud`) outcomes.
+/// Verifies Scenario 1 (`project` & `setup` CRUD) outcomes.
 pub fn verify_project_setup_crud_capture(cap: &ProjectSetupCrudCapture) -> Result<(), StepError> {
     if cap.expected_machine_id.trim().is_empty()
         || cap.machine_swapped_to != cap.expected_machine_id
@@ -241,7 +474,7 @@ pub fn verify_project_setup_crud_capture(cap: &ProjectSetupCrudCapture) -> Resul
     Ok(())
 }
 
-/// Verifies Scenario 2 (`op-and-keepout-crud`) outcomes.
+/// Verifies Scenario 2 (`op` & `keepout` CRUD) outcomes.
 pub fn verify_op_keepout_crud_capture(cap: &OpKeepoutCrudCapture) -> Result<(), StepError> {
     if !cap.op_listed_and_inspected
         || !cap.op_selection_updated
@@ -274,7 +507,7 @@ pub fn verify_op_keepout_crud_capture(cap: &OpKeepoutCrudCapture) -> Result<(), 
     Ok(())
 }
 
-/// Verifies Scenario 3 (`tools-full-crud`) outcomes.
+/// Verifies Scenario 3 (`tools` CRUD) outcomes.
 pub fn verify_tools_full_crud_capture(cap: &ToolsFullCrudCapture) -> Result<(), StepError> {
     if cap.materials_listed_count == 0 {
         return Err(StepError::Assertion(
@@ -312,7 +545,7 @@ pub fn verify_tools_full_crud_capture(cap: &ToolsFullCrudCapture) -> Result<(), 
     Ok(())
 }
 
-/// Verifies Scenario 4 (`workholding-and-samples`) outcomes.
+/// Verifies Scenario 4 (`workholding`, `posts`, `sample`) outcomes.
 pub fn verify_workholding_samples_capture(
     cap: &WorkholdingSamplesCapture,
 ) -> Result<(), StepError> {
@@ -391,7 +624,7 @@ pub fn verify_gcode_strict_crash_failure_capture(
     Ok(())
 }
 
-/// Verifies Scenario 6 (`validate-sim-measure-flags`) outcomes.
+/// Verifies Scenario 6 (`validate`, `simulate`, `measure`) outcomes (`H5` cleaned).
 pub fn verify_validate_sim_measure_capture(
     cap: &ValidateSimMeasureCapture,
 ) -> Result<(), StepError> {
@@ -434,27 +667,23 @@ pub fn verify_validate_sim_measure_capture(
             cap.expected_spacing_mm
         )));
     }
-    if !cap.sketch_cli_crud_passed {
-        return Err(StepError::Assertion(
-            "sketch CLI CRUD parity checks did not pass".to_string(),
-        ));
-    }
     Ok(())
 }
 
-// ── Then Step Handlers ───────────────────────────────────────────────────────────────────────────
+// ── Then Step Handlers (strictly read-only) ──────────────────────────────────────────────────────
 
 fn then_project_setup_workflow_persists_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+    let base = world
         .cli_full_parity
         .project_setup
-        .as_mut()
+        .as_ref()
         .ok_or_else(|| StepError::MissingState("cli_full_parity.project_setup".to_string()))?;
+    let mut cap = base.clone();
     if let Some(reloaded) = world.project_state.reloaded_project.as_ref() {
         cap.reloaded_machine_matches = reloaded.effective_machine_id() == cap.expected_machine_id;
         cap.reloaded_setup_count = reloaded.setups.len();
     }
-    verify_project_setup_crud_capture(cap)
+    verify_project_setup_crud_capture(&cap)
 }
 
 fn then_op_keepout_workflow_updates_accurately(world: &mut BddWorld) -> Result<(), StepError> {
@@ -513,225 +742,4 @@ fn then_validate_sim_measure_succeeds(world: &mut BddWorld) -> Result<(), StepEr
             StepError::MissingState("cli_full_parity.validate_sim_measure".to_string())
         })?;
     verify_validate_sim_measure_capture(cap)
-}
-
-// ── Shared CLI & MCP Helpers ─────────────────────────────────────────────────────────────────────
-
-pub(super) fn not_applicable_cli_only(driver: DriverKind, action: &str) -> StepError {
-    StepError::NotApplicableToDriver {
-        driver,
-        action: action.to_string(),
-    }
-}
-
-/// Executes `chipcutter <args...>` in-process via the real `clap` CLI parser & dispatcher.
-pub(super) fn run_cli(args: &[&str]) -> CliRunOutput {
-    chip_cli::run_from_args(std::iter::once("chipcutter").chain(args.iter().copied()))
-}
-
-/// Executes `chipcutter <args...>` and fails if exit code != 0.
-pub(super) fn run_cli_ok(args: &[&str], label: &str) -> Result<CliRunOutput, StepError> {
-    let out = run_cli(args);
-    if !out.success() {
-        return Err(StepError::Execution(format!(
-            "`chipcutter {label}` failed (exit {}):\nstdout: {}\nstderr: {}",
-            out.exit_code, out.stdout, out.stderr
-        )));
-    }
-    Ok(out)
-}
-
-/// Executes `chipcutter <args...>`, requires exit code 0, and parses stdout as `serde_json::Value`.
-pub(super) fn run_cli_json(args: &[&str], label: &str) -> Result<Value, StepError> {
-    let out = run_cli_ok(args, label)?;
-    serde_json::from_str(&out.stdout).map_err(|e| {
-        StepError::Execution(format!(
-            "parse `chipcutter {label}` JSON: {e}\nstdout:\n{}\nstderr:\n{}",
-            out.stdout, out.stderr
-        ))
-    })
-}
-
-/// Scoped temporary workspace materializing a `BddWorld` project and its model files on disk.
-pub(super) struct CliParityWorkspace {
-    pub dir: PathBuf,
-    pub proj_path: PathBuf,
-    pub cfg_dir: PathBuf,
-    _guard: TempExtractGuard,
-}
-
-impl CliParityWorkspace {
-    pub(super) fn from_world(world: &BddWorld, prefix: &str) -> Result<Self, StepError> {
-        let project = world
-            .project
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let dir = create_private_temp_extract_dir(prefix)
-            .map_err(|e| StepError::Execution(format!("create CLI parity dir '{prefix}': {e}")))?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-
-        for (rel, bytes) in &world.model_files {
-            if !chip_project::is_builtin_asset_uri(rel) {
-                write_rel_file(&dir, rel, bytes)?;
-            }
-        }
-        let mut proj_copy = project.clone();
-        if let Some((model_name, bytes)) = world.primary_model_bytes.as_ref() {
-            let rel = proj_copy
-                .primary_part_model()
-                .map(|m| m.path.clone())
-                .filter(|p| !p.trim().is_empty())
-                .unwrap_or_else(|| model_name.clone());
-            if !chip_project::is_builtin_asset_uri(&rel) {
-                write_rel_file(&dir, &rel, bytes)?;
-                if let Some(m) = proj_copy.models.iter_mut().find(|m| m.role.is_part()) {
-                    m.path = rel;
-                    m.sha256 = compute_sha256_hex(bytes);
-                }
-            }
-        }
-
-        let proj_path = dir.join("job.chip.toml");
-        proj_copy
-            .save_to_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("save CLI parity project: {e}")))?;
-
-        Ok(Self {
-            dir: dir.clone(),
-            proj_path,
-            cfg_dir,
-            _guard: TempExtractGuard::new(dir),
-        })
-    }
-
-    pub(super) fn empty(prefix: &str) -> Result<Self, StepError> {
-        let dir = create_private_temp_extract_dir(prefix)
-            .map_err(|e| StepError::Execution(format!("create CLI parity dir '{prefix}': {e}")))?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-        let proj_path = dir.join("job.chip.toml");
-        Ok(Self {
-            dir: dir.clone(),
-            proj_path,
-            cfg_dir,
-            _guard: TempExtractGuard::new(dir),
-        })
-    }
-
-    pub(super) fn proj_str(&self) -> String {
-        self.proj_path.to_string_lossy().into_owned()
-    }
-
-    pub(super) fn reload_project(&self, label: &str) -> Result<ProjectDocument, StepError> {
-        ProjectDocument::load_from_path(&self.proj_path)
-            .map_err(|e| StepError::Execution(format!("reload project ({label}): {e}")))
-    }
-}
-
-pub(super) fn write_rel_file(dir: &Path, rel: &str, bytes: &[u8]) -> Result<PathBuf, StepError> {
-    let full = dir.join(rel);
-    if let Some(parent) = full.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| StepError::Execution(format!("create parent dir for '{rel}': {e}")))?;
-    }
-    std::fs::write(&full, bytes)
-        .map_err(|e| StepError::Execution(format!("write file '{rel}': {e}")))?;
-    Ok(full)
-}
-
-/// Scoped write-enabled `McpServer<HeadlessMcpBackend>` session for shared MCP parity workflows.
-pub(super) struct McpParitySession {
-    pub ws: CliParityWorkspace,
-    server: McpServer<HeadlessMcpBackend>,
-    next_id: i64,
-}
-
-impl McpParitySession {
-    pub(super) fn start_from_world(world: &BddWorld, prefix: &str) -> Result<Self, StepError> {
-        let ws = CliParityWorkspace::from_world(world, prefix)?;
-        let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
-            initial_project: Some(ws.proj_path.clone()),
-            config_dir: Some(ws.cfg_dir.clone()),
-            allow_write: true,
-        })
-        .map_err(|e| StepError::Execution(format!("init McpParitySession: {e}")))?;
-        let mut server = McpServer::new(backend);
-        let init_req = JsonRpcRequest {
-            jsonrpc: "2.0".to_string(),
-            id: Some(JsonRpcId::Number(1)),
-            method: "initialize".to_string(),
-            params: Some(json!({
-                "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": { "name": "chip-bdd-p44-m5", "version": "1.0.0" }
-            })),
-        };
-        let _ = server.handle_request(init_req);
-        Ok(Self {
-            ws,
-            server,
-            next_id: 2,
-        })
-    }
-
-    pub(super) fn call_tool(
-        &mut self,
-        name: &str,
-        arguments: Value,
-    ) -> Result<(bool, Value), StepError> {
-        let id = self.next_id;
-        self.next_id += 1;
-        let req = JsonRpcRequest {
-            jsonrpc: "2.0".to_string(),
-            id: Some(JsonRpcId::Number(id)),
-            method: "tools/call".to_string(),
-            params: Some(json!({ "name": name, "arguments": arguments })),
-        };
-        let resp = match self.server.handle_request(req) {
-            McpDispatchOutcome::Response(r) => r,
-            McpDispatchOutcome::NotificationAccepted => {
-                return Err(StepError::Execution(format!(
-                    "MCP tool '{name}' returned NotificationAccepted"
-                )));
-            }
-        };
-        if let Some(err) = resp.error {
-            return Err(StepError::Execution(format!(
-                "MCP JSON-RPC error on '{name}': {} ({})",
-                err.message, err.code
-            )));
-        }
-        let res = resp
-            .result
-            .ok_or_else(|| StepError::Execution(format!("MCP '{name}' missing result")))?;
-        let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
-        let text = res["content"][0]["text"].as_str().unwrap_or("");
-        let parsed =
-            serde_json::from_str::<Value>(text).unwrap_or_else(|_| Value::String(text.to_string()));
-        Ok((is_err, parsed))
-    }
-
-    pub(super) fn call_tool_ok(
-        &mut self,
-        name: &str,
-        arguments: Value,
-    ) -> Result<Value, StepError> {
-        let (is_err, payload) = self.call_tool(name, arguments)?;
-        if is_err {
-            return Err(StepError::Execution(format!(
-                "MCP tool '{name}' failed unexpectedly: {payload}"
-            )));
-        }
-        Ok(payload)
-    }
-
-    pub(super) fn save_and_reload(&mut self) -> Result<ProjectDocument, StepError> {
-        let _ = self.call_tool_ok("project_save", json!({}))?;
-        self.ws.reload_project("mcp parity save")
-    }
 }

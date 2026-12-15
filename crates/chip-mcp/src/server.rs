@@ -427,3 +427,141 @@ impl<B: McpBackend> McpServer<B> {
         }))
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::{
+        HeadlessMcpBackend, HeadlessMcpConfig,
+        protocol::{
+            JSONRPC_INVALID_PARAMS, JSONRPC_INVALID_REQUEST, JSONRPC_METHOD_NOT_FOUND,
+            JSONRPC_PARSE_ERROR,
+        },
+    };
+
+    fn make_headless_server() -> McpServer<HeadlessMcpBackend> {
+        let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+            initial_project: None,
+            config_dir: None,
+            allow_write: false,
+        })
+        .expect("init read-only headless MCP backend");
+        McpServer::new(backend)
+    }
+
+    fn expect_rpc_error(outcome: McpDispatchOutcome, expected_code: i64, needle: &str) {
+        let resp = match outcome {
+            McpDispatchOutcome::Response(r) => r,
+            McpDispatchOutcome::NotificationAccepted => {
+                panic!(
+                    "expected JSON-RPC error response ({expected_code}), got NotificationAccepted"
+                )
+            }
+        };
+        assert!(resp.result.is_none(), "error response must omit result");
+        let err = resp
+            .error
+            .unwrap_or_else(|| panic!("expected JSON-RPC error {expected_code}, got None"));
+        assert_eq!(
+            err.code, expected_code,
+            "unexpected error code for '{}'",
+            err.message
+        );
+        assert!(
+            err.message
+                .to_ascii_lowercase()
+                .contains(&needle.to_ascii_lowercase()),
+            "expected error message '{}' to contain '{needle}'",
+            err.message
+        );
+    }
+
+    #[test]
+    fn jsonrpc_parse_method_tool_resource_and_prompt_errors_return_expected_codes() {
+        let mut server = make_headless_server();
+
+        // 1. Malformed JSON -> -32700 Parse Error
+        expect_rpc_error(
+            server.handle_raw_message("{not-valid-json"),
+            JSONRPC_PARSE_ERROR,
+            "parse",
+        );
+
+        // 2. Wrong JSON-RPC version -> -32600 Invalid Request
+        expect_rpc_error(
+            server.handle_request(JsonRpcRequest {
+                jsonrpc: "1.0".to_string(),
+                id: Some(JsonRpcId::Number(900)),
+                method: "ping".to_string(),
+                params: None,
+            }),
+            JSONRPC_INVALID_REQUEST,
+            "2.0",
+        );
+
+        // 3. Unknown method -> -32601 Method Not Found
+        expect_rpc_error(
+            server.handle_request(JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: Some(JsonRpcId::Number(901)),
+                method: "nonexistent/method".to_string(),
+                params: None,
+            }),
+            JSONRPC_METHOD_NOT_FOUND,
+            "nonexistent/method",
+        );
+
+        // 4. Nonexistent tool -> structured CallToolResult { isError: true } OR JSON-RPC -32602
+        match server.handle_request(JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(JsonRpcId::Number(902)),
+            method: "tools/call".to_string(),
+            params: Some(json!({ "name": "nonexistent_tool", "arguments": {} })),
+        }) {
+            McpDispatchOutcome::Response(resp) => {
+                if let Some(err) = resp.error {
+                    assert_eq!(err.code, JSONRPC_INVALID_PARAMS);
+                    assert!(err.message.contains("nonexistent_tool"));
+                } else {
+                    let res = resp.result.expect("tool error response must carry result");
+                    assert_eq!(res.get("isError").and_then(Value::as_bool), Some(true));
+                    let text = res["content"][0]["text"].as_str().unwrap_or("");
+                    assert!(
+                        text.contains("nonexistent_tool"),
+                        "expected unknown tool text, got '{text}'"
+                    );
+                }
+            }
+            McpDispatchOutcome::NotificationAccepted => {
+                panic!("tools/call must not return NotificationAccepted");
+            }
+        }
+
+        // 5. Nonexistent resource URI -> -32602 Invalid Params (ResourceNotFound)
+        expect_rpc_error(
+            server.handle_request(JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: Some(JsonRpcId::Number(903)),
+                method: "resources/read".to_string(),
+                params: Some(json!({ "uri": "chipcutter://nonexistent/uri" })),
+            }),
+            JSONRPC_INVALID_PARAMS,
+            "nonexistent",
+        );
+
+        // 6. Nonexistent prompt -> -32602 Invalid Params (PromptNotFound)
+        expect_rpc_error(
+            server.handle_request(JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: Some(JsonRpcId::Number(904)),
+                method: "prompts/get".to_string(),
+                params: Some(json!({ "name": "nonexistent-prompt", "arguments": {} })),
+            }),
+            JSONRPC_INVALID_PARAMS,
+            "nonexistent-prompt",
+        );
+    }
+}

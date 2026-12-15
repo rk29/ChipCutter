@@ -17,11 +17,12 @@ use crate::{
     steps::{
         cad::CadState, cam_2d::Cam2dState, cam_3d::Cam3dState, cam_boundaries::CamBoundariesState,
         cam_rotary::CamRotaryState, cli_full_parity::CliFullParityState,
-        fixture_plate::FixturePlateBddState,
+        cli_human_errors_p45::CliHumanErrorsState, fixture_plate::FixturePlateBddState,
         global_tools_derived_presets::GlobalToolsDerivedPresetsState, gui::GuiState,
         keepout_reach::KeepoutReachState, materials::MaterialsState,
-        mcp_automation::McpAutomationState, orientation_workholding::OrientationWorkholdingState,
-        post::PostState, project::ProjectState, setups::SetupsState, simulation::SimulationState,
+        mcp_automation::McpAutomationState, mcp_http_sessions_p45::McpHttpSessionsState,
+        orientation_workholding::OrientationWorkholdingState, post::PostState,
+        project::ProjectState, setups::SetupsState, simulation::SimulationState,
         sketches::SketchesState,
     },
 };
@@ -122,6 +123,8 @@ pub struct BddWorld {
     pub cam_rotary: CamRotaryState,
     pub keepout_reach: KeepoutReachState,
     pub cli_full_parity: CliFullParityState,
+    pub cli_human_errors: CliHumanErrorsState,
+    pub mcp_http_sessions: McpHttpSessionsState,
 }
 
 impl BddWorld {
@@ -172,6 +175,8 @@ impl BddWorld {
             cam_rotary: CamRotaryState::default(),
             keepout_reach: KeepoutReachState::default(),
             cli_full_parity: CliFullParityState::default(),
+            cli_human_errors: CliHumanErrorsState::default(),
+            mcp_http_sessions: McpHttpSessionsState::default(),
         }
     }
 
