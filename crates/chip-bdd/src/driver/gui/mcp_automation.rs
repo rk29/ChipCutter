@@ -81,4 +81,17 @@ impl GuiDriver {
             authorized_op_name,
         )
     }
+
+    pub(super) fn probe_standalone_mcp_readonly_mode_impl(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
+        let (allowed_reads, blocked_writes, guided_allow_write) =
+            mcp_shared::check_standalone_readonly_gate(Some(config_dir.to_path_buf()))?;
+        Ok(crate::driver::DriverMcpReadonlyProbeOutcome {
+            allowed_reads,
+            blocked_writes,
+            guided_allow_write,
+        })
+    }
 }

@@ -907,3 +907,85 @@ fn normalize_step_text_collapses_internal_whitespace() {
         "hello world foo"
     );
 }
+
+#[test]
+fn audit_enum_hygiene_rejects_single_variant_and_unallowlisted_single_use_heavy_enums() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum SingleVariantParam {
+        OnlyOne,
+    }
+    impl StepParam for SingleVariantParam {
+        const TYPE_NAME: &'static str = "SingleVariantParam";
+        const VARIANTS: &'static [&'static str] = &["only-one"];
+        fn parse(token: &str) -> Option<Self> {
+            (token == "only-one").then_some(Self::OnlyOne)
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum NineVariantHeavyParam {
+        V1,
+    }
+    impl StepParam for NineVariantHeavyParam {
+        const TYPE_NAME: &'static str = "NineVariantHeavyParam";
+        const VARIANTS: &'static [&'static str] = &[
+            "v-1", "v-2", "v-3", "v-4", "v-5", "v-6", "v-7", "v-8", "v-9",
+        ];
+        fn parse(token: &str) -> Option<Self> {
+            Self::VARIANTS.contains(&token).then_some(Self::V1)
+        }
+    }
+
+    // 1. Single-variant enum must always be rejected (L1).
+    let mut reg_single = StepRegistry::new();
+    reg_single.register_param::<SingleVariantParam>();
+    let Err(err_single) = reg_single.audit_enum_hygiene(&[], &[]) else {
+        panic!("1-variant StepParam must be rejected");
+    };
+    assert!(
+        err_single
+            .iter()
+            .any(|m| m.contains("SingleVariantParam") && m.contains("only 1 variant")),
+        "unexpected error: {err_single:?}"
+    );
+
+    // 2. >8-variant enum with >50% single-use variants must be rejected unless allowlisted.
+    let mut reg_heavy = StepRegistry::new();
+    reg_heavy.register_param::<NineVariantHeavyParam>();
+    reg_heavy.given_template("use {v:NineVariantHeavyParam}", |_, _| Ok(()));
+
+    let scenarios = [ScenarioSpec {
+        id: "t::heavy",
+        file_path: "behavior/t.feature",
+        feature_name: "T",
+        feature_description: "As a CNC Machinist",
+        scenario_name: "Heavy",
+        tags: &[],
+        execution_mode: ExecutionMode::Active,
+        steps: &[
+            StepSpec {
+                kind: StepKind::Given,
+                text: "use v-1",
+            },
+            StepSpec {
+                kind: StepKind::Given,
+                text: "use v-2",
+            },
+        ],
+    }];
+    let Err(err_heavy) = reg_heavy.audit_enum_hygiene(&scenarios, &[]) else {
+        panic!("unallowlisted >8-variant >50%-single-use enum must fail");
+    };
+    assert!(
+        err_heavy
+            .iter()
+            .any(|m| m.contains("NineVariantHeavyParam") && m.contains("9/9")),
+        "unexpected error: {err_heavy:?}"
+    );
+    assert!(
+        reg_heavy
+            .audit_enum_hygiene(&scenarios, &["NineVariantHeavyParam"])
+            .is_ok(),
+        "explicitly allowlisted legacy enum should pass"
+    );
+}

@@ -297,4 +297,78 @@ impl GuiDriver {
             })),
         }
     }
+
+    pub(super) fn run_standalone_backplot_impl(
+        &mut self,
+        req: &crate::driver::DriverBackplotRequest<'_>,
+    ) -> Result<crate::driver::BackplotRunObservation, StepError> {
+        let tmp = crate::driver::backplot_shared::ScopedBackplotTempDir::new("gui")?;
+        let nc_path = tmp.0.join(format!("{}.nc", req.label.replace(' ', "_")));
+        std::fs::write(&nc_path, req.gcode_text)
+            .map_err(|e| StepError::Execution(format!("write temp G-code: {e}")))?;
+
+        let ctx = egui::Context::default();
+        let mut app = chip_gui::app::ChipCutterApp::new_headless(&ctx);
+        let initial_name = app.project().project_name.clone();
+        let initial_dirty = app.is_project_dirty();
+
+        app.backplot_mut().engine = req.engine;
+        app.backplot_mut().backend_choice = req.backend_choice;
+        app.backplot_mut().resolution = req.resolution;
+        app.open_gcode_backplot_file(&nc_path, &ctx)
+            .map_err(StepError::Execution)?;
+
+        if !req.tool_overrides.is_empty() || req.target_stl_bytes.is_some() {
+            app.backplot_mut().tool_overrides = req.tool_overrides.clone();
+            if let Some(bytes) = req.target_stl_bytes {
+                let stl_p = tmp.0.join("ref_target.stl");
+                std::fs::write(&stl_p, bytes)
+                    .map_err(|e| StepError::Execution(format!("write temp STL: {e}")))?;
+                app.load_backplot_target_cad_file(&stl_p)
+                    .map_err(StepError::Execution)?;
+            }
+            app.trigger_backplot_reverify(&ctx);
+        }
+
+        if !app.wait_for_backplot_idle(&ctx, std::time::Duration::from_secs(30)) {
+            return Err(StepError::Execution(
+                "GUI backplot worker timed out".to_string(),
+            ));
+        }
+        if app.workspace_mode() != chip_gui::app::WorkspaceMode::GCodeBackplot {
+            return Err(StepError::Assertion(
+                "GUI must be in WorkspaceMode::GCodeBackplot".to_string(),
+            ));
+        }
+        if app.project().project_name != initial_name || app.is_project_dirty() != initial_dirty {
+            return Err(StepError::Assertion(
+                "GUI backplot mode must never mutate or dirty the active CAM project".to_string(),
+            ));
+        }
+        let rep = app.backplot().last_report.as_ref().ok_or_else(|| {
+            StepError::Execution("GUI backplot produced no BackplotReport".to_string())
+        })?;
+        Ok(crate::driver::backplot_shared::observe_backplot_report(
+            req.label, rep,
+        ))
+    }
+
+    pub(super) fn attempt_open_invalid_gcode_file_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<Option<String>, StepError> {
+        let ctx = egui::Context::default();
+        let mut app = chip_gui::app::ChipCutterApp::new_headless(&ctx);
+        match app.open_gcode_backplot_file(path, &ctx) {
+            Err(err) => Ok(Some(err)),
+            Ok(()) => {
+                if !app.wait_for_backplot_idle(&ctx, std::time::Duration::from_secs(30)) {
+                    return Err(StepError::Execution(
+                        "GUI invalid backplot worker timed out".to_string(),
+                    ));
+                }
+                Ok(app.backplot().last_error.clone())
+            }
+        }
+    }
 }

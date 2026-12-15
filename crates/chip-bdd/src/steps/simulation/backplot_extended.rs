@@ -2,22 +2,13 @@
 //! diagnostics, and `GCodeError::LimitExceeded` DoS boundary BDD steps
 //! (`behavior/simulation/backplot_dialects_and_faults.feature`, `p44-m3`).
 
-use std::time::Duration;
-
-use chip_cli::run_from_args;
 use chip_gcode::{DEFAULT_MAX_INPUT_BYTES, ParseDiagnosticKind, UnitsFallback};
-use chip_gui::app::ChipCutterApp;
-use chip_mcp::{
-    HeadlessMcpBackend, HeadlessMcpConfig, JsonRpcId, JsonRpcRequest, McpDispatchOutcome, McpServer,
-};
-use chip_project::{BackplotRequest, BackplotStockSource, run_gcode_backplot};
-use serde_json::{Value, json};
+use chip_project::BackplotStockSource;
 
 use super::standalone_backplot::{
     BackplotRunObservation, PendingBackplotProgram, StandaloneBackplotBddState,
 };
 use crate::{
-    driver::DriverKind,
     registry::{StepError, StepRegistry},
     steps::cad::TempDiskFile,
     world::BddWorld,
@@ -333,103 +324,8 @@ pub(crate) fn when_attempt_open_invalid_gcode_file(world: &mut BddWorld) -> Resu
         .path
         .clone();
 
+    let open_err = world.driver.attempt_open_invalid_gcode_file(&path)?;
     world.mark_driver_exercised();
-    let open_err: Option<String> = match world.driver_kind {
-        DriverKind::InProcess => {
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| StepError::Execution(format!("read oversized gcode: {e}")))?;
-            let req = BackplotRequest::new(text);
-            match run_gcode_backplot(&req) {
-                Ok(_) => None,
-                Err(err) => Some(err.to_string()),
-            }
-        }
-        DriverKind::Cli => {
-            let out = run_from_args(vec![
-                "chipcutter".to_string(),
-                "verify-gcode".to_string(),
-                path.display().to_string(),
-                "--json".to_string(),
-            ]);
-            if out.exit_code == 0 {
-                None
-            } else {
-                let msg = if !out.stderr.trim().is_empty() {
-                    out.stderr
-                } else {
-                    out.stdout
-                };
-                Some(msg)
-            }
-        }
-        DriverKind::Gui => {
-            let ctx = egui::Context::default();
-            let mut app = ChipCutterApp::new_headless(&ctx);
-            match app.open_gcode_backplot_file(&path, &ctx) {
-                Err(err) => Some(err),
-                Ok(()) => {
-                    if !app.wait_for_backplot_idle(&ctx, Duration::from_secs(30)) {
-                        return Err(StepError::Execution(
-                            "GUI oversized backplot worker timed out".to_string(),
-                        ));
-                    }
-                    app.backplot().last_error.clone()
-                }
-            }
-        }
-        DriverKind::Mcp => {
-            let parent = path
-                .parent()
-                .ok_or_else(|| StepError::Execution("oversized path has no parent".to_string()))?
-                .to_path_buf();
-            let file_name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| StepError::Execution("invalid oversized filename".to_string()))?
-                .to_string();
-            let cfg_dir = parent.join(format!("_chipbdd_mcp_cfg_{}", std::process::id()));
-            let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
-                initial_project: None,
-                config_dir: Some(cfg_dir.clone()),
-                allow_write: false,
-            })
-            .map_err(|e| StepError::Execution(format!("init MCP backend: {e}")))?;
-            backend.state_mut().context.project_dir = Some(parent);
-            let mut server = McpServer::new(backend);
-            let req = JsonRpcRequest {
-                jsonrpc: "2.0".to_string(),
-                id: Some(JsonRpcId::Number(1)),
-                method: "tools/call".to_string(),
-                params: Some(json!({
-                    "name": "verify_gcode",
-                    "arguments": { "gcode_path": file_name },
-                })),
-            };
-            let outcome = server.handle_request(req);
-            let _ = std::fs::remove_dir_all(&cfg_dir);
-            match outcome {
-                McpDispatchOutcome::Response(resp) => {
-                    if let Some(err) = resp.error {
-                        Some(err.message)
-                    } else if let Some(res) = resp.result {
-                        let is_err = res.get("isError").and_then(Value::as_bool).unwrap_or(false);
-                        let text = res["content"]
-                            .as_array()
-                            .and_then(|a| a.first())
-                            .and_then(|c| c.get("text"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        if is_err { Some(text) } else { None }
-                    } else {
-                        None
-                    }
-                }
-                McpDispatchOutcome::NotificationAccepted => None,
-            }
-        }
-    };
-
     world.simulation.backplot.oversized_open_err = open_err;
     Ok(())
 }

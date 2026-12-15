@@ -25,8 +25,9 @@ use super::extended_strategies_suite::{
     apply_advisor_all_four_hazards, apply_angled_one_way_climb_facing,
     apply_cusp_driven_undercut_leadout, apply_modeled_chamfer_and_spiral_contour,
     apply_multi_pass_spring_deburr, apply_spot_dwell_simple_and_auto_drill,
-    then_advisor_detects_all_four_hazards, then_advisor_fixes_resolve_all_four_hazards,
-    then_deburr_spring_and_undercut_cusp_clean, then_multi_strategy_suite_emits_configured_passes,
+    given_beveled_edge_plate_model, then_advisor_detects_all_four_hazards,
+    then_advisor_fixes_resolve_all_four_hazards, then_deburr_spring_and_undercut_cusp_clean,
+    then_multi_strategy_suite_emits_configured_passes,
 };
 use crate::{
     builders::{
@@ -157,8 +158,24 @@ pub struct ExtendedCamState {
     pub deburr_undercut: Option<ExtendedDeburrUndercutState>,
 }
 
-/// Registers all `Then` step bindings for `behavior/cam/untested_strategies_and_advisor.feature`.
+/// Registers `Given` and `Then` step bindings for `behavior/cam/untested_strategies_and_advisor.feature`.
 pub(super) fn register(reg: &mut StepRegistry) {
+    reg.given(
+        "a beveled-edge prismatic plate 3D model",
+        given_beveled_edge_plate_model,
+    );
+    reg.given(
+        "the facing operation uses angled one-way climb passes",
+        apply_angled_one_way_climb_facing,
+    );
+    reg.given(
+        "the spot drill targets margin holes paired with simple drill, decreasing peck, and auto-by-tool helical bore operations",
+        apply_spot_dwell_simple_and_auto_drill,
+    );
+    reg.given(
+        "the modeled-face chamfer is paired with compensated curve trace and spiral-ramp wear-compensated contour operations",
+        apply_modeled_chamfer_and_spiral_contour,
+    );
     reg.then(
         "the 3D pencil valley cleanup toolpath traces concave fillet valleys cleanly",
         then_pencil_valley_traces_cleanly,
@@ -197,7 +214,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-/// Dispatches all 14 extended CAM [`OpPassModifier`] variants for `p44-m3`.
+/// Dispatches extended CAM [`OpPassModifier`] variants for `p44-m3`.
 pub(crate) fn apply_extended_cam_modifier(
     world: &mut BddWorld,
     modifier: OpPassModifier,
@@ -211,13 +228,6 @@ pub(crate) fn apply_extended_cam_modifier(
         OpPassModifier::SideGrooveUndercut => apply_side_groove_undercut(world),
         OpPassModifier::ExternalDovetailRail => apply_external_dovetail_rail(world),
         OpPassModifier::LeftHandMultiPassSpringMetricThread => apply_left_hand_metric_thread(world),
-        OpPassModifier::AngledOneWayClimbFacing => apply_angled_one_way_climb_facing(world),
-        OpPassModifier::SpotDwellSimpleAndAutoDrill => {
-            apply_spot_dwell_simple_and_auto_drill(world)
-        }
-        OpPassModifier::ModeledFaceChamferAndSpiralWearContour => {
-            apply_modeled_chamfer_and_spiral_contour(world)
-        }
         OpPassModifier::DeflectionRubbingChiploadAndPlungeHazards => {
             apply_advisor_all_four_hazards(world)
         }

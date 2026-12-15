@@ -271,4 +271,43 @@ impl CliDriver {
             undo_restored_prior_state,
         })
     }
+
+    pub(super) fn probe_standalone_mcp_readonly_mode_impl(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
+        let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+            initial_project: None,
+            config_dir: Some(config_dir.to_path_buf()),
+            allow_write: false,
+        })
+        .map_err(|e| StepError::Execution(format!("init ro HeadlessMcpBackend: {e}")))?;
+        let mut handle = start_http_server(McpServer::new(backend), HttpServerConfig::loopback(0))
+            .map_err(|e| StepError::Execution(format!("start CLI ro MCP HTTP server: {e}")))?;
+        let addr = handle.bound_addr();
+        let host = format!("127.0.0.1:{}", addr.port());
+
+        let read_res = http_call_tool(addr, &host, None, 1, "materials_list", json!({}));
+        let write_res = http_call_tool(
+            addr,
+            &host,
+            None,
+            2,
+            "project_new",
+            json!({ "name": "Blocked" }),
+        );
+        handle.shutdown();
+
+        let (read_is_err, _) = read_res?;
+        let (write_is_err, write_payload) = write_res?;
+        let write_txt = write_payload.as_str().unwrap_or("");
+        let write_serialized = write_payload.to_string();
+        let guided_allow_write =
+            write_txt.contains("--allow-write") || write_serialized.contains("--allow-write");
+        Ok(crate::driver::DriverMcpReadonlyProbeOutcome {
+            allowed_reads: !read_is_err,
+            blocked_writes: write_is_err,
+            guided_allow_write,
+        })
+    }
 }

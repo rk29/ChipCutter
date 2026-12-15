@@ -697,14 +697,9 @@ pub enum OpPassModifier {
     SideGrooveUndercut,
     ExternalDovetailRail,
     LeftHandMultiPassSpringMetricThread,
-    AngledOneWayClimbFacing,
-    SpotDwellSimpleAndAutoDrill,
-    ModeledFaceChamferAndSpiralWearContour,
     DeflectionRubbingChiploadAndPlungeHazards,
     MultiPassSpringDeburrExtensions,
     CuspDrivenUndercutLeadoutClearance,
-    CarveraRotaryUnwindPost,
-    PostCompCoolantCyclesBlendAndArcs,
 }
 
 impl StepParam for OpPassModifier {
@@ -820,14 +815,9 @@ impl StepParam for OpPassModifier {
         "side-groove-undercut",
         "external-dovetail-rail",
         "left-hand-multi-pass-spring-metric-thread",
-        "angled-one-way-climb-facing",
-        "spot-dwell-simple-and-auto-drill",
-        "modeled-face-chamfer-and-spiral-wear-contour",
         "deflection-rubbing-chipload-and-plunge-hazards",
         "multi-pass-spring-deburr-extensions",
         "cusp-driven-undercut-leadout-clearance",
-        "carvera-rotary-unwind-post",
-        "post-comp-coolant-cycles-blend-and-arcs",
     ];
 
     fn parse(token: &str) -> Option<Self> {
@@ -966,21 +956,12 @@ impl StepParam for OpPassModifier {
             "left-hand-multi-pass-spring-metric-thread" => {
                 Some(Self::LeftHandMultiPassSpringMetricThread)
             }
-            "angled-one-way-climb-facing" => Some(Self::AngledOneWayClimbFacing),
-            "spot-dwell-simple-and-auto-drill" => Some(Self::SpotDwellSimpleAndAutoDrill),
-            "modeled-face-chamfer-and-spiral-wear-contour" => {
-                Some(Self::ModeledFaceChamferAndSpiralWearContour)
-            }
             "deflection-rubbing-chipload-and-plunge-hazards" => {
                 Some(Self::DeflectionRubbingChiploadAndPlungeHazards)
             }
             "multi-pass-spring-deburr-extensions" => Some(Self::MultiPassSpringDeburrExtensions),
             "cusp-driven-undercut-leadout-clearance" => {
                 Some(Self::CuspDrivenUndercutLeadoutClearance)
-            }
-            "carvera-rotary-unwind-post" => Some(Self::CarveraRotaryUnwindPost),
-            "post-comp-coolant-cycles-blend-and-arcs" => {
-                Some(Self::PostCompCoolantCyclesBlendAndArcs)
             }
             _ => None,
         }

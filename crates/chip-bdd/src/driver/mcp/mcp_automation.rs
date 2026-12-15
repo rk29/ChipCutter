@@ -247,4 +247,23 @@ impl McpDriver {
             undo_restored_prior_state,
         })
     }
+
+    pub(super) fn probe_standalone_mcp_readonly_mode_impl(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
+        let mut session = McpSession::start(None, Some(config_dir.to_path_buf()), false)?;
+        let (read_is_err, _) = session.call_tool("materials_list", json!({}))?;
+        let (write_is_err, write_payload) =
+            session.call_tool("project_new", json!({ "name": "Blocked" }))?;
+        let write_txt = write_payload.as_str().unwrap_or("");
+        let write_serialized = write_payload.to_string();
+        let guided_allow_write =
+            write_txt.contains("--allow-write") || write_serialized.contains("--allow-write");
+        Ok(crate::driver::DriverMcpReadonlyProbeOutcome {
+            allowed_reads: !read_is_err,
+            blocked_writes: write_is_err,
+            guided_allow_write,
+        })
+    }
 }

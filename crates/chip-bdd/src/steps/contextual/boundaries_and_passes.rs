@@ -648,17 +648,10 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::SideGrooveUndercut
         | OpPassModifier::ExternalDovetailRail
         | OpPassModifier::LeftHandMultiPassSpringMetricThread
-        | OpPassModifier::AngledOneWayClimbFacing
-        | OpPassModifier::SpotDwellSimpleAndAutoDrill
-        | OpPassModifier::ModeledFaceChamferAndSpiralWearContour
         | OpPassModifier::DeflectionRubbingChiploadAndPlungeHazards
         | OpPassModifier::MultiPassSpringDeburrExtensions
         | OpPassModifier::CuspDrivenUndercutLeadoutClearance => {
             crate::steps::cam_3d::apply_extended_cam_modifier(world, modifier)
-        }
-        OpPassModifier::CarveraRotaryUnwindPost
-        | OpPassModifier::PostCompCoolantCyclesBlendAndArcs => {
-            crate::steps::post::apply_extended_post_modifier(world, modifier)
         }
         other => super::passes_2d::apply_2d_pass_modifier(world, other),
     }

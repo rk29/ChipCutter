@@ -38,13 +38,8 @@ use crate::{
 
 // ── Scenario 6: Facing + Spot/Simple/Auto Drill + Modeled-Face Chamfer + Spiral Wear Contour ────
 
-pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<(), StepError> {
-    let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let pass_angle = world.rng.f64_step("face_angled_deg", 15.0, 45.0, 15.0);
-
-    // Replace the plate model with a beveled-edge prismatic plate (`ModeledChamfer` 45° top bevel)
-    // so Facing, Spot/Simple/Auto Drill, ModeledFace Chamfer, Trace, and Spiral Wear Contour ALL
-    // machine cleanly with zero gouges against the real B-Rep solid!
+pub(super) fn given_beveled_edge_plate_model(world: &mut BddWorld) -> Result<(), StepError> {
+    world.reset_contextual_project();
     let lx = 64.0;
     let ly = 48.0;
     let lz = 12.0;
@@ -62,19 +57,30 @@ pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<
         .load_step_bytes(file_name, step_text.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
         .map_err(|e| StepError::Execution(format!("load beveled plate STEP: {e}")))?;
     let sha = compute_sha256_hex(step_text.as_bytes());
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.models = vec![ModelEntry::new("model_bevel_plate", file_name, &sha)];
-    }
+    let project = world.ensure_contextual_project();
+    project
+        .models
+        .push(ModelEntry::new("model_bevel_plate", file_name, &sha));
     world.set_primary_model_bytes(file_name, step_text.into_bytes());
     world.cad_doc = Some(doc);
-    if let Some(feats) = world.cursor.model_features.as_mut() {
-        feats.boss_top_z_mm = Some(lz);
-        feats.deck_z_mm = Some(lz);
-    }
+    world.cursor.active_model_id = Some("model_bevel_plate".to_string());
+    world.cursor.model_features = Some(crate::context::ModelFeatures {
+        archetype: Some(crate::context::ModelArchetype::SteppedBossPlate),
+        file_name: file_name.to_string(),
+        size_mm: chip_math::DVec3::new(lx, ly, lz),
+        min_mm: chip_math::DVec3::new(-0.5 * lx, -0.5 * ly, 0.0),
+        max_mm: chip_math::DVec3::new(0.5 * lx, 0.5 * ly, lz),
+        boss_top_z_mm: Some(lz),
+        deck_z_mm: Some(lz),
+        ..crate::context::ModelFeatures::default()
+    });
+    Ok(())
+}
+
+pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<(), StepError> {
+    let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let pass_angle = world.rng.f64_step("face_angled_deg", 15.0, 45.0, 15.0);
+    let lz = world.cursor.require_model_features()?.size_mm.z;
     {
         let setup = active_setup_mut(world)?;
         setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
@@ -1299,33 +1305,6 @@ pub(super) fn then_deburr_spring_and_undercut_cusp_clean(
         .ok_or_else(|| StepError::MissingState("undercut_op_idx".to_string()))?;
     let deb_tp = cached_toolpath(world, world.active_setup_idx, deb_idx, "3D Deburr")?;
     let u3d_tp = cached_toolpath(world, world.active_setup_idx, u3d_idx, "3D Undercut")?;
-
-    // Also exercise material cutting-preset derivation and analytic cutter envelope math across
-    // all built-in workpiece materials and cutter geometries for physics safety coverage.
-    let mats = chip_tools::builtin_workpiece_materials();
-    let starter = chip_tools::default_starter_tool_library();
-    for mat in &mats {
-        for tool in starter.tools.iter().take(6) {
-            let _ = chip_tools::derive_preset_for_material(tool, mat, Some(24_000.0));
-            let env = chip_tools::AnalyticCutterEnvelope::from_geometry(&tool.geometry);
-            let _ = env.with_stock_allowance(0.2, 0.1);
-            let _ = env.with_radial_shrink(0.1);
-            let _ = env.tip_profile_height_mm();
-            let _ = env.conical_slope_cot();
-            for dz in [0.0, 1.0, 5.0, 18.0, 45.0] {
-                let _ = env.radius_at_dz(dz);
-                let _ = env.cutting_radius_at_dz(dz);
-                let _ = env.assembly_radius_at_dz(dz);
-            }
-            for r in [0.0, 1.0, 2.5, 10.0] {
-                let _ = env.profile_dz_at_radius(r);
-                let _ = env.cutting_z_interval_at_radius(r);
-            }
-            let asm = chip_tools::ToolAssemblyEnvelope::from_tool(tool);
-            let _ = asm.radius_at_dz(25.0);
-            let _ = asm.min_dz_and_part_for_radius(2.0);
-        }
-    }
 
     verify_deburr_spring_and_undercut_cusp(
         &deb_tp,

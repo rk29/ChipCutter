@@ -1,0 +1,273 @@
+//! Shared standalone G-code backplot observation DTOs and report normalizers used uniformly
+//! across `InProcessDriver`, `CliDriver`, `GuiDriver`, and `McpDriver` (`M3`).
+
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use chip_gcode::{ParseDiagnosticKind, ParseSeverity, UnitsFallback};
+use chip_math::DVec3;
+use chip_project::{BackplotReport, BackplotStockSource, BackplotToolBinding, BackplotToolSource};
+use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimIssueKind, SimResolution, SimSeverity};
+use serde_json::Value;
+
+use crate::registry::StepError;
+
+static BACKPLOT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Normalized parse diagnostic record returned uniformly across all four [`crate::driver::BddDriver`] backends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackplotParseDiagObs {
+    pub line: usize,
+    pub severity: ParseSeverity,
+    pub kind: ParseDiagnosticKind,
+    pub message: String,
+    pub raw_line: String,
+}
+
+/// Normalized simulation diagnostic record returned uniformly across all four [`crate::driver::BddDriver`] backends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackplotSimDiagObs {
+    pub severity: SimSeverity,
+    pub kind: SimIssueKind,
+    pub source_line: Option<usize>,
+    pub source_gcode: Option<String>,
+    pub location_wcs: DVec3,
+    pub message: String,
+}
+
+/// Unified outcome of running standalone external G-code backplot across any [`crate::driver::DriverKind`].
+#[derive(Debug, Clone)]
+pub struct BackplotRunObservation {
+    pub label: String,
+    pub passed: bool,
+    pub initial_units: UnitsFallback,
+    pub detected_rotary_axis: Option<char>,
+    pub total_segments: usize,
+    pub section_count: usize,
+    pub tool_numbers_used: Vec<u32>,
+    pub stock_source: BackplotStockSource,
+    pub header_tool_numbers: Vec<u32>,
+    pub removed_volume_mm3: f64,
+    pub critical_error_count: usize,
+    pub warning_count: usize,
+    pub parse_diagnostics: Vec<BackplotParseDiagObs>,
+    pub sim_diagnostics: Vec<BackplotSimDiagObs>,
+}
+
+/// Parameters for [`crate::driver::BddDriver::run_standalone_backplot`].
+pub struct DriverBackplotRequest<'a> {
+    pub label: &'a str,
+    pub gcode_text: &'a str,
+    pub tool_overrides: &'a BTreeMap<u32, BackplotToolBinding>,
+    pub cli_tool_specs: &'a [String],
+    pub target_stl_bytes: Option<&'a [u8]>,
+    pub engine: SimEngineKind,
+    pub backend_choice: SimComputeBackendChoice,
+    pub resolution: SimResolution,
+}
+
+/// Scoped temporary workspace directory for driver-level standalone backplot files.
+pub(crate) struct ScopedBackplotTempDir(pub(crate) PathBuf);
+
+impl ScopedBackplotTempDir {
+    pub(crate) fn new(tag: &str) -> Result<Self, StepError> {
+        let id = BACKPLOT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "chipbdd_backplot_{tag}_{}_{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| StepError::Execution(format!("failed to create temp dir: {e}")))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for ScopedBackplotTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Converts a domain [`BackplotReport`] into a normalized [`BackplotRunObservation`].
+pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> BackplotRunObservation {
+    let parse_diagnostics: Vec<BackplotParseDiagObs> = rep
+        .parse_diagnostics
+        .iter()
+        .map(|d| BackplotParseDiagObs {
+            line: d.line,
+            severity: d.severity,
+            kind: d.kind,
+            message: d.message.clone(),
+            raw_line: d.raw_line.clone(),
+        })
+        .collect();
+    let (removed_volume_mm3, sim_crit, sim_warn, sim_diagnostics) =
+        if let Some(sim) = &rep.sim_result {
+            let counts = sim.diagnostic_counts();
+            let diags = sim
+                .diagnostics
+                .iter()
+                .map(|d| BackplotSimDiagObs {
+                    severity: d.severity,
+                    kind: d.kind,
+                    source_line: d.source_line,
+                    source_gcode: d.source_gcode.clone(),
+                    location_wcs: d.location_wcs,
+                    message: d.message.clone(),
+                })
+                .collect();
+            (
+                (sim.initial_stock_volume_mm3 - sim.remaining_stock_volume_mm3).max(0.0),
+                counts.critical_errors,
+                counts.warnings,
+                diags,
+            )
+        } else {
+            (0.0, 0, 0, Vec::new())
+        };
+    let fallback_warns = rep
+        .resolved_tools
+        .values()
+        .filter(|r| r.warning.is_some())
+        .count();
+    let header_tool_numbers: Vec<u32> = rep
+        .resolved_tools
+        .values()
+        .filter(|r| r.source == BackplotToolSource::HeaderComment)
+        .map(|r| r.tool_number)
+        .collect();
+    BackplotRunObservation {
+        label: label.to_string(),
+        passed: rep.passed,
+        initial_units: rep.parsed.initial_units,
+        detected_rotary_axis: rep.parsed.detected_rotary_axis,
+        total_segments: rep.parsed.total_segments,
+        section_count: rep.parsed.sections.len(),
+        tool_numbers_used: rep.parsed.tool_numbers_used.clone(),
+        stock_source: rep.resolved_stock.source,
+        header_tool_numbers,
+        removed_volume_mm3,
+        critical_error_count: rep.parsed.error_count()
+            + sim_crit
+            + usize::from(rep.sim_error.is_some()),
+        warning_count: rep.parsed.warning_count()
+            + rep.machine_warnings.len()
+            + fallback_warns
+            + sim_warn,
+        parse_diagnostics,
+        sim_diagnostics,
+    }
+}
+
+/// Converts a `verify-gcode --json` / MCP `verify_gcode` JSON payload into a normalized
+/// [`BackplotRunObservation`].
+pub(crate) fn parse_cli_json_observation(
+    label: &str,
+    json: &Value,
+    exit_code: u8,
+) -> Result<BackplotRunObservation, StepError> {
+    let passed = json["passed"]
+        .as_bool()
+        .ok_or_else(|| StepError::Execution("missing 'passed' bool in CLI JSON".to_string()))?;
+    if passed && exit_code != 0 {
+        return Err(StepError::Assertion(format!(
+            "CLI verify-gcode reported passed=true but exited {exit_code}"
+        )));
+    }
+    if !passed && exit_code == 0 {
+        return Err(StepError::Assertion(
+            "CLI verify-gcode reported passed=false but exited 0".to_string(),
+        ));
+    }
+
+    let initial_units = match json["parse_summary"]["initial_units"].as_str() {
+        Some("in") => UnitsFallback::Inches,
+        _ => UnitsFallback::Millimeters,
+    };
+    let detected_rotary_axis = json["parse_summary"]["detected_rotary_axis"]
+        .as_str()
+        .and_then(|s| s.chars().next());
+    let total_segments = json["parse_summary"]["total_segments"]
+        .as_u64()
+        .unwrap_or(0) as usize;
+    let section_count = json["parse_summary"]["section_count"].as_u64().unwrap_or(0) as usize;
+    let tool_numbers_used: Vec<u32> = json["parse_summary"]["tool_numbers_used"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as u32))
+                .collect()
+        })
+        .unwrap_or_default();
+    let stock_source: BackplotStockSource =
+        serde_json::from_value(json["resolved_stock"]["source"].clone())
+            .unwrap_or(BackplotStockSource::AutoFitFromToolpath);
+    let header_tool_numbers: Vec<u32> = json["resolved_tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let src: BackplotToolSource =
+                        serde_json::from_value(item["source"].clone()).ok()?;
+                    (src == BackplotToolSource::HeaderComment)
+                        .then(|| item["tool_number"].as_u64().map(|n| n as u32))
+                        .flatten()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let removed_volume_mm3 = json["removed_volume_mm3"].as_f64().unwrap_or(0.0);
+    let critical_error_count = json["critical_error_count"].as_u64().unwrap_or(0) as usize;
+    let warning_count = json["warning_count"].as_u64().unwrap_or(0) as usize;
+
+    let mut parse_diagnostics = Vec::new();
+    if let Some(arr) = json["parse_diagnostics"].as_array() {
+        for item in arr {
+            let diag: chip_gcode::ParseDiagnostic = serde_json::from_value(item.clone())
+                .map_err(|e| StepError::Execution(format!("invalid ParseDiagnostic JSON: {e}")))?;
+            parse_diagnostics.push(BackplotParseDiagObs {
+                line: diag.line,
+                severity: diag.severity,
+                kind: diag.kind,
+                message: diag.message,
+                raw_line: diag.raw_line,
+            });
+        }
+    }
+
+    let mut sim_diagnostics = Vec::new();
+    if let Some(arr) = json["diagnostics"].as_array() {
+        for item in arr {
+            let diag: chip_sim::SimDiagnostic = serde_json::from_value(item.clone())
+                .map_err(|e| StepError::Execution(format!("invalid SimDiagnostic JSON: {e}")))?;
+            sim_diagnostics.push(BackplotSimDiagObs {
+                severity: diag.severity,
+                kind: diag.kind,
+                source_line: diag.source_line,
+                source_gcode: diag.source_gcode,
+                location_wcs: diag.location_wcs,
+                message: diag.message,
+            });
+        }
+    }
+
+    Ok(BackplotRunObservation {
+        label: label.to_string(),
+        passed,
+        initial_units,
+        detected_rotary_axis,
+        total_segments,
+        section_count,
+        tool_numbers_used,
+        stock_source,
+        header_tool_numbers,
+        removed_volume_mm3,
+        critical_error_count,
+        warning_count,
+        parse_diagnostics,
+        sim_diagnostics,
+    })
+}

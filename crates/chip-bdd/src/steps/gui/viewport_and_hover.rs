@@ -9,8 +9,7 @@ use chip_cam::{
 use chip_gui::ViewportRenderer;
 use chip_math::ParamLength;
 use chip_project::{
-    AllSetupsSimRequest, ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex,
-    generate_project_blocking, simulate_all_setups,
+    AllSetupsSimRequest, ModelEntry, ProjectDocument, compute_sha256_hex, simulate_all_setups,
 };
 use chip_sim::{
     ActiveSimBackendInfo, GpuSimContext, SimComputeBackendChoice, SimEngineKind, SimResolution,
@@ -483,19 +482,24 @@ fn given_open_carryover_project_with_sketches_toolpaths_and_sim(
         project.sketches.push(sk);
     }
 
-    // Generate all toolpaths and run real multi-setup Tri-Dexel carryover simulation
-    let batch = generate_project_blocking(
+    // Generate all toolpaths through the active driver and run real multi-setup Tri-Dexel carryover simulation
+    let step_bytes = step.into_bytes();
+    let batch = world.driver.generate_project_all_setups(
         &mut project,
         &doc,
         &mut world.toolpath_cache,
         world.cad_revision,
-    );
-    if !batch.is_ok() {
+        Some(("bdd_vp_part.step", step_bytes.as_slice())),
+        None,
+    )?;
+    world.mark_driver_exercised();
+    if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "viewport scenario toolpath generation errors: {:?}",
             batch.errors
         )));
     }
+    world.primary_model_bytes = Some(("bdd_vp_part.step".to_string(), step_bytes));
     let sims = simulate_all_setups(&AllSetupsSimRequest {
         project: &project,
         cad_doc: &doc,
@@ -599,14 +603,8 @@ fn when_continuously_orbit_pan_zoom_viewport(world: &mut BddWorld) -> Result<(),
     }
 
     let (egui_ctx, mut app) = new_headless_app();
-    let mut cache_clone = ToolpathCache::new(64);
-    let mut project_for_app = project;
-    let _ = generate_project_blocking(
-        &mut project_for_app,
-        &cad_doc,
-        &mut cache_clone,
-        world.cad_revision,
-    );
+    let cache_clone = world.toolpath_cache.clone();
+    let project_for_app = project;
     app.install_headless_scene(
         project_for_app,
         Arc::clone(&cad_doc),

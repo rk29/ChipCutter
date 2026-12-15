@@ -25,6 +25,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<StepRevisionChange>();
     reg.register_param::<OperationFlagStatus>();
     reg.register_param::<PostDialect>();
+    reg.register_param::<RotaryUnwindChoice>();
     reg.register_param::<ThreadMillArcMode>();
     reg.register_param::<InchDrillMode>();
     reg.register_param::<InchDrillOutput>();
@@ -646,6 +647,56 @@ impl StepParam for PostDialect {
             "carvera" => Some(Self::Carvera),
             "carvera-4-axis" => Some(Self::Carvera4Axis),
             _ => None,
+        }
+    }
+}
+
+impl PostDialect {
+    /// Returns the built-in post-processor profile ID corresponding to this dialect.
+    #[must_use]
+    pub const fn profile_id(self) -> &'static str {
+        match self {
+            Self::Grbl => "grbl",
+            Self::LinuxCnc => "linuxcnc",
+            Self::Carvera => "carvera",
+            Self::Carvera4Axis => "carvera_4axis",
+        }
+    }
+}
+
+// ── RotaryUnwindChoice ───────────────────────────────────────────────────────────────────────────
+
+/// Explicit 4-axis rotary unwind mode configured on a rotary setup (`M9`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotaryUnwindChoice {
+    Continuous,
+    Modulo0To360,
+    WrapShortestPath,
+}
+
+impl StepParam for RotaryUnwindChoice {
+    const TYPE_NAME: &'static str = "RotaryUnwindChoice";
+    const VARIANTS: &'static [&'static str] =
+        &["continuous", "modulo-0-to-360", "wrap-shortest-path"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "continuous" => Some(Self::Continuous),
+            "modulo-0-to-360" => Some(Self::Modulo0To360),
+            "wrap-shortest-path" => Some(Self::WrapShortestPath),
+            _ => None,
+        }
+    }
+}
+
+impl RotaryUnwindChoice {
+    /// Maps this step parameter to the domain [`chip_cam::RotaryUnwindMode`].
+    #[must_use]
+    pub const fn to_unwind_mode(self) -> chip_cam::RotaryUnwindMode {
+        match self {
+            Self::Continuous => chip_cam::RotaryUnwindMode::ContinuousMultiTurn,
+            Self::Modulo0To360 => chip_cam::RotaryUnwindMode::Modulo0To360,
+            Self::WrapShortestPath => chip_cam::RotaryUnwindMode::WrapShortestPath,
         }
     }
 }

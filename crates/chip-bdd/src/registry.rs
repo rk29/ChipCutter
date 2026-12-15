@@ -791,6 +791,63 @@ impl StepRegistry {
         unused
     }
 
+    /// Audits closed-set [`StepParam`] enum hygiene across `scenarios` (`behavior/RULES.md`
+    /// Rules 4 & 9):
+    /// 1. Rejects any registered `StepParam` enum with fewer than `2` variants (`L1`).
+    /// 2. Flags any `StepParam` enum with `> 8` variants where strictly more than `50%` of its
+    ///    variants are matched at most once across `scenarios` (`single_use * 2 > total_variants`),
+    ///    unless explicitly listed on `single_use_heavy_allowlist`.
+    pub fn audit_enum_hygiene(
+        &self,
+        scenarios: &[ScenarioSpec],
+        single_use_heavy_allowlist: &[&str],
+    ) -> Result<(), Vec<String>> {
+        let mut usage: BTreeMap<(String, &'static str), usize> = BTreeMap::new();
+        for sc in scenarios {
+            for step in sc.steps {
+                for entry in &self.entries {
+                    if let StepMatcher::Template(compiled) = &entry.matcher
+                        && entry.kind == step.kind
+                        && let Some(args) = compiled.match_text(step.text, &self.param_types)
+                    {
+                        for (type_name, variant) in args.enum_matches() {
+                            *usage.entry((type_name.to_string(), variant)).or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        let allow: BTreeSet<&str> = single_use_heavy_allowlist.iter().copied().collect();
+        let mut violations = Vec::new();
+        for (type_name, spec) in &self.param_types {
+            let total = spec.variants.len();
+            if total < 2 {
+                violations.push(format!(
+                    "StepParam enum `{type_name}` has only {total} variant(s); Rule 4/L1 requires >= 2 distinct variants"
+                ));
+                continue;
+            }
+            if total > 8 {
+                let single_use = spec
+                    .variants
+                    .iter()
+                    .filter(|&&v| usage.get(&(type_name.clone(), v)).copied().unwrap_or(0) <= 1)
+                    .count();
+                if single_use * 2 > total && !allow.contains(type_name.as_str()) {
+                    violations.push(format!(
+                        "StepParam enum `{type_name}` has {single_use}/{total} single-use variants (> 50% on > 8 variants) and is not on the legacy cleanup allowlist"
+                    ));
+                }
+            }
+        }
+        if violations.is_empty() {
+            Ok(())
+        } else {
+            Err(violations)
+        }
+    }
+
     /// Computes deterministic exact-string and template-aware step reuse statistics across
     /// `scenarios`, matching `scripts/update_progression.py`'s canonicalization semantics.
     #[must_use]

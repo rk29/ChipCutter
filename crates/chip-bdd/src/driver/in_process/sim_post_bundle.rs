@@ -760,3 +760,41 @@ pub(crate) fn in_process_verify_tabs(
         checks,
     }
 }
+
+impl InProcessDriver {
+    pub(super) fn run_standalone_backplot_impl(
+        &mut self,
+        req: &crate::driver::DriverBackplotRequest<'_>,
+    ) -> Result<crate::driver::BackplotRunObservation, StepError> {
+        let mut bp_req = chip_project::BackplotRequest::new(req.gcode_text.to_string());
+        bp_req.source_name = Some(req.label.to_string());
+        bp_req.tool_overrides = req.tool_overrides.clone();
+        bp_req.stock = chip_project::BackplotStockSpec::default();
+        bp_req.engine = req.engine;
+        bp_req.backend_choice = req.backend_choice;
+        bp_req.resolution = req.resolution;
+        if let Some(bytes) = req.target_stl_bytes {
+            let doc = chip_cad::load_model_bytes_cad_doc("ref_target.stl", bytes, None)
+                .map_err(|e| StepError::Execution(format!("load ref STL: {e}")))?;
+            bp_req.target_cad = Some(std::sync::Arc::new(doc));
+        }
+        let rep = chip_project::run_gcode_backplot(&bp_req)
+            .map_err(|e| StepError::Execution(format!("in-process backplot failed: {e}")))?;
+        Ok(crate::driver::backplot_shared::observe_backplot_report(
+            req.label, &rep,
+        ))
+    }
+
+    pub(super) fn attempt_open_invalid_gcode_file_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<Option<String>, StepError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| StepError::Execution(format!("read invalid gcode: {e}")))?;
+        let req = chip_project::BackplotRequest::new(text);
+        match chip_project::run_gcode_backplot(&req) {
+            Ok(_) => Ok(None),
+            Err(err) => Ok(Some(err.to_string())),
+        }
+    }
+}

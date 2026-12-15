@@ -9,6 +9,7 @@
 //! - [`DriverKind::Mcp`]: real `chip-mcp` JSON-RPC 2.0 `McpServer<HeadlessMcpBackend>` tool,
 //!   resource, and prompt dispatch over isolated on-disk workspaces.
 
+pub(crate) mod backplot_shared;
 pub mod cli;
 pub mod gui;
 pub mod in_process;
@@ -55,6 +56,9 @@ use chip_tools::{ChipThinningHint, CuttingPreset, FusionImportError, FusionImpor
 
 use crate::registry::StepError;
 
+#[cfg(test)]
+pub use backplot_shared::BackplotParseDiagObs;
+pub use backplot_shared::{BackplotRunObservation, BackplotSimDiagObs, DriverBackplotRequest};
 pub use cli::CliDriver;
 pub use gui::GuiDriver;
 pub use in_process::InProcessDriver;
@@ -1626,4 +1630,57 @@ pub trait BddDriver {
         scrub_fractions: &[(&str, f64)],
         crash_req: Option<DriverSimSetupRequest<'_>>,
     ) -> Result<DriverTimelineScrubReport, StepError>;
+
+    /// Executes standalone G-code backplot verification through this driver's native surface
+    /// (`InProcess`: `run_gcode_backplot`, `Cli`: `chipcutter verify-gcode --json`,
+    /// `Gui`: `ChipCutterApp::open_gcode_backplot_file`, `Mcp`: `verify_gcode` tool).
+    fn run_standalone_backplot(
+        &mut self,
+        req: &DriverBackplotRequest<'_>,
+    ) -> Result<BackplotRunObservation, StepError>;
+
+    /// Attempts to open or verify an invalid/oversized G-code file on disk through this driver,
+    /// returning `Some(error_message)` when rejected or `None` if accepted.
+    fn attempt_open_invalid_gcode_file(&mut self, path: &Path)
+    -> Result<Option<String>, StepError>;
+
+    /// Probes default standalone read-only MCP write-gating through this driver, returning whether
+    /// read-only catalog inspection succeeded, mutating writes were blocked, and `--allow-write`
+    /// guidance was surfaced.
+    fn probe_standalone_mcp_readonly_mode(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<DriverMcpReadonlyProbeOutcome, StepError>;
+
+    /// Generates all dirty setups in `project` through this driver's native `generate_project`
+    /// implementation, updating `cache` and operation statuses cleanly.
+    #[allow(clippy::too_many_arguments)]
+    fn generate_project_all_setups(
+        &mut self,
+        project: &mut ProjectDocument,
+        cad_doc: &CadDocument,
+        cache: &mut ToolpathCache,
+        cad_revision: u64,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
+    ) -> Result<DriverGenerateOutcome, StepError> {
+        self.generate_project(DriverGenerateRequest {
+            project,
+            cad_doc,
+            cad_revision,
+            cache,
+            model_bytes,
+            extra_model_files,
+            setup_filter: None,
+            op_filter: None,
+        })
+    }
+}
+
+/// Outcome of [`BddDriver::probe_standalone_mcp_readonly_mode`].
+#[derive(Debug, Clone, Copy)]
+pub struct DriverMcpReadonlyProbeOutcome {
+    pub allowed_reads: bool,
+    pub blocked_writes: bool,
+    pub guided_allow_write: bool,
 }

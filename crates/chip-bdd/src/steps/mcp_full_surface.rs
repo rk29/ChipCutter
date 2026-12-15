@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::params::{McpPromptKind, McpResourceKind, McpToolGroup, McpWritePolicy},
+    steps::params::{McpResourceKind, McpToolGroup},
     world::BddWorld,
 };
 
@@ -371,12 +371,9 @@ pub struct McpFullSurfaceState {
 
 /// Registers step templates and verifiers for `mcp_full_surface_and_resources.feature`.
 pub fn register(reg: &mut StepRegistry) {
-    reg.given_template(
-        "the local automation server is running in {policy:McpWritePolicy} mode",
-        |world, args| {
-            let policy: McpWritePolicy = args.param("policy")?;
-            given_local_automation_server_in_mode(world, policy)
-        },
+    reg.given(
+        "the local automation server is running in read-only mode",
+        given_local_automation_server_readonly_mode,
     );
     reg.when_template(
         "I invoke the {group:McpToolGroup} automation tool workflow",
@@ -392,12 +389,9 @@ pub fn register(reg: &mut StepRegistry) {
             when_read_automation_resource(world, kind)
         },
     );
-    reg.when_template(
-        "I request the {kind:McpPromptKind} automation prompt",
-        |world, args| {
-            let kind: McpPromptKind = args.param("kind")?;
-            when_request_automation_prompt(world, kind)
-        },
+    reg.when(
+        "I request the guided-machining-templates automation prompt",
+        when_request_guided_machining_templates_prompt,
     );
     reg.when(
         "I attempt a mutating tool call and an out-of-workspace path request against the read-only automation server",
@@ -440,23 +434,15 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── Given ────────────────────────────────────────────────────────────────────────────────────────
 
-fn given_local_automation_server_in_mode(
-    world: &mut BddWorld,
-    policy: McpWritePolicy,
-) -> Result<(), StepError> {
-    let allow_write = match policy {
-        McpWritePolicy::ReadOnly => false,
-    };
-    let mut sess = LiveHeadlessMcp::start_from_world(world, allow_write)?;
-    if !allow_write {
-        let outside_dir = create_private_temp_extract_dir("bdd_mcp_outside_ws")
-            .map_err(|e| StepError::Execution(format!("create outside temp dir: {e}")))?;
-        let outside_nc = outside_dir.join("outside_secret.nc");
-        std::fs::write(&outside_nc, "G90 G21\nG0 X0 Y0 Z10\nM30\n")
-            .map_err(|e| StepError::Execution(format!("write outside G-code: {e}")))?;
-        sess.outside_gcode_path = Some(outside_nc);
-        sess._outside_guard = Some(TempExtractGuard::new(outside_dir));
-    }
+fn given_local_automation_server_readonly_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    let mut sess = LiveHeadlessMcp::start_from_world(world, false)?;
+    let outside_dir = create_private_temp_extract_dir("bdd_mcp_outside_ws")
+        .map_err(|e| StepError::Execution(format!("create outside temp dir: {e}")))?;
+    let outside_nc = outside_dir.join("outside_secret.nc");
+    std::fs::write(&outside_nc, "G90 G21\nG0 X0 Y0 Z10\nM30\n")
+        .map_err(|e| StepError::Execution(format!("write outside G-code: {e}")))?;
+    sess.outside_gcode_path = Some(outside_nc);
+    sess._outside_guard = Some(TempExtractGuard::new(outside_dir));
     world.mcp_automation.full_surface.session = Some(sess);
     Ok(())
 }
@@ -1230,10 +1216,7 @@ fn when_read_automation_resource(
     Ok(())
 }
 
-fn when_request_automation_prompt(
-    world: &mut BddWorld,
-    kind: McpPromptKind,
-) -> Result<(), StepError> {
+fn when_request_guided_machining_templates_prompt(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_write_session(world)?;
     let fs_state = &mut world.mcp_automation.full_surface;
     let sess = fs_state
@@ -1253,30 +1236,28 @@ fn when_request_automation_prompt(
         }
     }
 
-    let targets: &[(&str, Value, &str)] = match kind {
-        McpPromptKind::GuidedMachiningTemplates => &[
-            (
-                "setup-new-part",
-                json!({ "model_path": "part.step", "machine": "milo-1.5", "material": "aluminum-6061-t6" }),
-                "milo-1.5",
-            ),
-            (
-                "diagnose-machinability",
-                json!({ "setup": "setup_1", "op": "op_1" }),
-                "setup_1",
-            ),
-            (
-                "verify-and-post",
-                json!({ "output_dir": "verified_gcode", "post": "grbl" }),
-                "verified_gcode",
-            ),
-            (
-                "two-sided-flip-setup",
-                json!({ "method": "plate-flip-wizard", "flip_axis": "y" }),
-                "plate-flip-wizard",
-            ),
-        ],
-    };
+    let targets: &[(&str, Value, &str)] = &[
+        (
+            "setup-new-part",
+            json!({ "model_path": "part.step", "machine": "milo-1.5", "material": "aluminum-6061-t6" }),
+            "milo-1.5",
+        ),
+        (
+            "diagnose-machinability",
+            json!({ "setup": "setup_1", "op": "op_1" }),
+            "setup_1",
+        ),
+        (
+            "verify-and-post",
+            json!({ "output_dir": "verified_gcode", "post": "grbl" }),
+            "verified_gcode",
+        ),
+        (
+            "two-sided-flip-setup",
+            json!({ "method": "plate-flip-wizard", "flip_axis": "y" }),
+            "plate-flip-wizard",
+        ),
+    ];
 
     let mut all_echo_ok = true;
     for (name, args, expected_needle) in targets {

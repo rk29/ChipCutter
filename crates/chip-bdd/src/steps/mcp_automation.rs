@@ -183,11 +183,11 @@ fn when_probe_automation_readonly_mode(world: &mut BddWorld) -> Result<(), StepE
         .workflow_cfg_dir
         .clone()
         .ok_or_else(|| StepError::MissingState("workflow_cfg_dir".to_string()))?;
-    let (allowed_reads, blocked_writes, guided_allow_write) =
-        mcp_shared::check_standalone_readonly_gate(Some(cfg_dir))?;
-    world.mcp_automation.readonly_allowed_reads = Some(allowed_reads);
-    world.mcp_automation.readonly_blocked_writes = Some(blocked_writes);
-    world.mcp_automation.readonly_guided_allow_write = Some(guided_allow_write);
+    let outcome = world.driver.probe_standalone_mcp_readonly_mode(&cfg_dir)?;
+    world.mark_driver_exercised();
+    world.mcp_automation.readonly_allowed_reads = Some(outcome.allowed_reads);
+    world.mcp_automation.readonly_blocked_writes = Some(outcome.blocked_writes);
+    world.mcp_automation.readonly_guided_allow_write = Some(outcome.guided_allow_write);
     Ok(())
 }
 

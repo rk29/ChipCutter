@@ -60,14 +60,14 @@ Feature: Extended CAM Strategies, Undercut Presets, Thread Milling Options, and 
     And the native-helical thread milling G-code emits valid helical passes within line-length limits
 
   Scenario: Spot drilling with dwell, simple drilling, auto-by-tool hole dispatch, modeled-face chamfering, angled face-mill facing, and spiral-ramp wear-compensated contour generate valid toolpaths
-    Given a stepped-boss-plate 3D model
+    Given a beveled-edge prismatic plate 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a face-mill cutter
-    And the operation uses angled-one-way-climb-facing
+    And the facing operation uses angled one-way climb passes
     And a drilling operation with a spot-drill cutter
-    And the operation uses spot-dwell-simple-and-auto-drill
+    And the spot drill targets margin holes paired with simple drill, decreasing peck, and auto-by-tool helical bore operations
     And a edge-chamfer operation with a chamfer-mill cutter
-    And the operation uses modeled-face-chamfer-and-spiral-wear-contour
+    And the modeled-face chamfer is paired with compensated curve trace and spiral-ramp wear-compensated contour operations
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then the facing, drilling, modeled-face chamfer, and spiral-ramp wear-compensated contour operations emit their configured cutting passes

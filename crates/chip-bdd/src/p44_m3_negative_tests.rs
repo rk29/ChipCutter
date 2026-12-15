@@ -29,7 +29,7 @@ use crate::{
             verify_wrapped_rotary_toolpath,
         },
         post::{
-            verify_carvera_3axis_gcode, verify_carvera_4axis_unwind_gcode,
+            verify_carvera_3axis_gcode, verify_carvera_4axis_unwind_mode_gcode,
             verify_extended_wcs_rejected, verify_machine_limit_validation_report,
             verify_post_emits_all_controls, verify_reimported_profiles_match,
         },
@@ -333,25 +333,31 @@ fn neg_verify_carvera_3axis_rejects_g53_and_long_lines() {
 
 #[test]
 fn neg_verify_carvera_4axis_rejects_missing_g93_and_unbounded_modulo() {
+    use crate::steps::params::RotaryUnwindChoice;
+
     let missing_g93 = [post_file(
         "c4.nc",
         "G90 G94 G17 G21\nT1 M6\nG1 A420 F500\nG28\nM2\n",
     )];
     assert_is_assertion_err(
-        verify_carvera_4axis_unwind_gcode(&missing_g93, &missing_g93, &missing_g93),
+        verify_carvera_4axis_unwind_mode_gcode(&missing_g93, RotaryUnwindChoice::Continuous),
         "carvera_4axis missing G93 inverse-time feed",
     );
-    let cont = [post_file(
-        "c.nc",
-        "G90 G94 G17 G21\nT1 M6\nG93\nG1 X10 A420 F5\nG94\nG28\nM2\n",
-    )];
     let bad_mod = [post_file(
         "m.nc",
-        "G90 G94 G17 G21\nT1 M6\nG93\nG1 X10 A450 F5\nG94\nG28\nM2\n",
+        "G90 G94 G17 G21\nT1 M6\nG93\nG1 X10 A10 F5\nG1 X12 A180 F5\nG1 X14 A450 F5\nG94\nG28\nM2\n",
     )];
     assert_is_assertion_err(
-        verify_carvera_4axis_unwind_gcode(&cont, &bad_mod, &cont),
+        verify_carvera_4axis_unwind_mode_gcode(&bad_mod, RotaryUnwindChoice::Modulo0To360),
         "carvera_4axis modulo mode angle outside [0, 360]",
+    );
+    let no_a_moves = [post_file(
+        "s.nc",
+        "G90 G94 G17 G21\nT1 M6\nG93\nG1 X10 F5\nG94\nG28\nM2\n",
+    )];
+    assert_is_assertion_err(
+        verify_carvera_4axis_unwind_mode_gcode(&no_a_moves, RotaryUnwindChoice::WrapShortestPath),
+        "carvera_4axis shortest-path mode with zero A moves",
     );
 }
 

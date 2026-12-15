@@ -1120,4 +1120,25 @@ impl BddDriver for McpDriver {
     ) -> Result<crate::driver::DriverTimelineScrubReport, StepError> {
         self.scrub_simulation_timeline_impl(req, scrub_fractions, crash_req)
     }
+
+    fn run_standalone_backplot(
+        &mut self,
+        req: &crate::driver::DriverBackplotRequest<'_>,
+    ) -> Result<crate::driver::BackplotRunObservation, StepError> {
+        self.run_standalone_backplot_impl(req)
+    }
+
+    fn attempt_open_invalid_gcode_file(
+        &mut self,
+        path: &Path,
+    ) -> Result<Option<String>, StepError> {
+        self.attempt_open_invalid_gcode_file_impl(path)
+    }
+
+    fn probe_standalone_mcp_readonly_mode(
+        &mut self,
+        config_dir: &Path,
+    ) -> Result<crate::driver::DriverMcpReadonlyProbeOutcome, StepError> {
+        self.probe_standalone_mcp_readonly_mode_impl(config_dir)
+    }
 }

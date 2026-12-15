@@ -7,10 +7,10 @@ use std::path::PathBuf;
 
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoxAnchor27, ContourCompensation, DrillCycleKind, FixedBoxXyAlign, FixedBoxZAlign,
-    GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode, Operation,
-    OperationKind, Rotary4AxisPattern, RotaryAxisKind, RotaryDriveMode, RotaryTiltMode,
-    RotaryUnwindMode, Setup, StockAxis, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
+    BoxAnchor27, ContourCompensation, DrillCycleKind, GeometrySelectionItem, HeightReference,
+    HeightSpec, HoleMachiningMode, Operation, OperationKind, Rotary4AxisPattern, RotaryAxisKind,
+    RotaryDriveMode, RotaryTiltMode, Setup, StockAxis, StockConfig, StrategyParams, WcsOriginMode,
+    WorkOffsetSlot,
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{DVec2, ParamLength};
@@ -19,7 +19,7 @@ use chip_post::{
 };
 use chip_project::{
     DiagnosticSeverity, ProjectDocument, ProjectValidationReport, TempExtractGuard,
-    create_private_temp_extract_dir, generate_project_blocking,
+    create_private_temp_extract_dir,
 };
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::CoolantMode;
@@ -32,46 +32,61 @@ use crate::{
     },
     driver::{DriverMachineProfileAction, DriverPostProfileAction, DriverPostRequest},
     registry::{StepError, StepRegistry},
-    steps::params::{OpPassModifier, PostDialect, ProfileKind},
+    steps::params::{PostDialect, ProfileKind, RotaryUnwindChoice},
     world::BddWorld,
 };
 
 /// State for `behavior/post/post_dialects_and_controls.feature` attached to [`super::PostState`].
 #[derive(Default)]
 pub struct ExtendedPostState {
-    // Scenario 9: Carvera 3-axis + Carvera 4-axis rotary unwind
-    pub carvera_mode_active: bool,
-    pub carvera_3axis_files: Vec<PostOutputFile>,
-    pub carvera_4axis_files: Vec<PostOutputFile>,
-    pub carvera_4axis_modulo_files: Vec<PostOutputFile>,
-    pub carvera_4axis_shortest_files: Vec<PostOutputFile>,
-
-    // Scenario 10: Cutter comp, coolant, canned cycles + dwell, line numbers, G64, G18/G19, extended WCS
-    pub controls_mode_active: bool,
+    // Formatting controls + extended WCS rejection
     pub controls_posted_files: Vec<PostOutputFile>,
     pub extended_wcs_reject_err: Option<String>,
 
-    // Scenario 11: Export & re-import portability + machine limit validation
+    // Profile export & re-import portability
     pub reimport_temp_guards: Vec<TempExtractGuard>,
     pub exported_machine: Option<MachineDefinition>,
     pub reimported_machine: Option<MachineDefinition>,
     pub exported_post: Option<PostProfile>,
     pub reimported_post: Option<PostProfile>,
-    pub machine_limit_report: Option<ProjectValidationReport>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Scenario 9
+    // Carvera 3-axis & 4-axis explicit rotary unwind setup + assertions (M9)
+    reg.given_param(
+        "the setup uses the {dialect:PostDialect} post-processor profile",
+        given_setup_uses_post_profile,
+    );
+    reg.given_template(
+        "the setup uses the {dialect:PostDialect} post-processor profile with {mode:RotaryUnwindChoice} rotary unwind",
+        |world, args| {
+            let dialect: PostDialect = args.param("dialect")?;
+            let mode: RotaryUnwindChoice = args.param("mode")?;
+            given_setup_uses_rotary_post_profile_with_unwind(world, dialect, mode)
+        },
+    );
     reg.then_param(
         "posted {dialect:PostDialect} G-code emits valid 3-axis program headers and safe machine home retracts",
         then_posted_carvera_3axis_headers_and_retracts,
     );
-    reg.then_param(
-        "posted {dialect:PostDialect} G-code unwinds the rotary axis safely before retracting",
-        then_posted_carvera_4axis_unwinds_before_retract,
+    reg.then_template(
+        "posted {dialect:PostDialect} G-code satisfies {mode:RotaryUnwindChoice} rotary unwind rules",
+        |world, args| {
+            let dialect: PostDialect = args.param("dialect")?;
+            let mode: RotaryUnwindChoice = args.param("mode")?;
+            then_posted_carvera_4axis_satisfies_unwind_mode(world, dialect, mode)
+        },
     );
 
-    // Scenario 10
+    // Formatting controls + extended WCS rejection (M1, M8)
+    reg.given(
+        "the setup includes flood and mist canned cycles paired with wear-compensated vertical-arc contour operations",
+        given_setup_controls_operations,
+    );
+    reg.when(
+        "I post G-code for the setup with custom formatting controls",
+        when_post_extended_controls_profile,
+    );
     reg.when(
         "I attempt to post G-code for the setup with an unsupported extended work offset",
         when_attempt_post_unsupported_extended_wcs,
@@ -81,14 +96,14 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_posted_gcode_emits_all_controls,
     );
 
-    // Scenario 11
+    // Profile export/import portability + machine limit validation (L3)
+    reg.given(
+        "a 3-axis machine project with operations exceeding spindle, feedrate, and rotary limits",
+        given_3axis_machine_limit_exceeding_project,
+    );
     reg.when_param(
         "I export and re-import the custom {kind:ProfileKind} profile",
         when_export_and_reimport_custom_profile,
-    );
-    reg.when(
-        "I validate operations exceeding spindle speed, feedrate, and rotary-axis machine limits",
-        when_validate_machine_limit_exceeding_ops,
     );
     reg.then(
         "the re-imported custom machine and post-processor profiles match their exported settings identically",
@@ -96,36 +111,22 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-/// Dispatches `p44-m3` post-processor [`OpPassModifier`] variants.
-pub(crate) fn apply_extended_post_modifier(
+// ── Carvera 3-Axis & Carvera 4-Axis Explicit Rotary Unwind (`M9`) ────────────────────────────────
+
+fn given_setup_uses_post_profile(
     world: &mut BddWorld,
-    modifier: OpPassModifier,
+    dialect: PostDialect,
 ) -> Result<(), StepError> {
-    match modifier {
-        OpPassModifier::CarveraRotaryUnwindPost => apply_carvera_rotary_unwind_setup(world),
-        OpPassModifier::PostCompCoolantCyclesBlendAndArcs => {
-            apply_post_comp_coolant_cycles_blend_arcs(world)
-        }
-        other => Err(StepError::InvalidParameter(format!(
-            "unsupported extended post modifier `{other:?}`"
-        ))),
-    }
+    let setup = active_setup_mut(world)?;
+    setup.post_profile = dialect.profile_id().to_string();
+    Ok(())
 }
 
-/// Hook called by `posting::when_post_gcode_for_each_configured_post` for Scenarios 9 & 10.
-pub(super) fn try_post_extended_controls(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.post_state.extended.carvera_mode_active {
-        return Some(when_post_carvera_3axis_and_4axis(world));
-    }
-    if world.post_state.extended.controls_mode_active {
-        return Some(when_post_extended_controls_profile(world));
-    }
-    None
-}
-
-// ── Scenario 9: Carvera 3-Axis & Carvera 4-Axis Rotary Unwind ────────────────────────────────────
-
-fn apply_carvera_rotary_unwind_setup(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_setup_uses_rotary_post_profile_with_unwind(
+    world: &mut BddWorld,
+    dialect: PostDialect,
+    mode: RotaryUnwindChoice,
+) -> Result<(), StepError> {
     let ball = ball_endmill("ctx_carvera_ball", 1, 6.0)
         .flute_length(20.0)
         .stickout(30.0)
@@ -133,21 +134,22 @@ fn apply_carvera_rotary_unwind_setup(world: &mut BddWorld) -> Result<(), StepErr
     let ball_id = ball.id.clone();
     let ball_preset = ball.presets.first().map(|p| p.id.clone());
 
-    let flat = flat_endmill("ctx_carvera_flat", 2, 6.0)
-        .flute_length(18.0)
-        .stickout(28.0)
-        .build();
-    let flat_id = flat.id.clone();
-    let flat_preset = flat.presets.first().map(|p| p.id.clone());
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&ball);
+    }
 
     {
         let setup = active_setup_mut(world)?;
         setup.name = "Setup 1 - Carvera 4-Axis".to_string();
-        setup.post_profile = "carvera_4axis".to_string();
+        setup.post_profile = dialect.profile_id().to_string();
         setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
         setup.rotary.axis = RotaryAxisKind::XAxis;
         setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
-        setup.rotary.unwind_mode = RotaryUnwindMode::ContinuousMultiTurn;
+        setup.rotary.unwind_mode = mode.to_unwind_mode();
     }
 
     {
@@ -165,194 +167,6 @@ fn apply_carvera_rotary_unwind_setup(world: &mut BddWorld) -> Result<(), StepErr
             p.axial_boundary.axial_margin_end = ParamLength::from_mm(16.0);
         }
     }
-
-    // Companion Setup 2: pure 3-axis facing setup posted through built-in `carvera`!
-    let mut setup_3ax = Setup::new(
-        "setup_carvera_3ax",
-        "Setup 2 - Carvera 3-Axis",
-        WorkOffsetSlot::G54,
-    );
-    setup_3ax.post_profile = "carvera".to_string();
-    setup_3ax.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup_3ax.stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(100.0),
-        depth_y: ParamLength::from_mm(60.0),
-        height_z: ParamLength::from_mm(48.0),
-        xy_align: FixedBoxXyAlign::CenterXy,
-        z_align: FixedBoxZAlign::CenterZ,
-    };
-    let mut op_face = Operation::new(
-        "op_carvera_face",
-        "Carvera 3-Axis Face",
-        OperationKind::Facing,
-    );
-    op_face.tool_id = Some(flat_id);
-    op_face.preset_id = flat_preset;
-    op_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_face.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
-    op_face.passes.multiple_depths = false;
-    setup_3ax.operations.push(op_face);
-
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.ensure_tool_embedded(&ball);
-        project.ensure_tool_embedded(&flat);
-        project.setups.push(setup_3ax);
-    }
-
-    // Pre-generate both setups cleanly so posting works across InProcess, CLI, GUI, and MCP.
-    let mut project = world
-        .project
-        .take()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let batch = generate_project_blocking(
-        &mut project,
-        cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    world.project = Some(project);
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "Carvera setup generation errors: {:?}",
-            batch.errors
-        )));
-    }
-
-    world.post_state.extended.carvera_mode_active = true;
-    Ok(())
-}
-
-fn when_post_carvera_3axis_and_4axis(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let model_bytes = world.primary_model_bytes.clone();
-    let model_ref = model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-
-    let carvera3 = resolve_post_profile("carvera", None)
-        .map_err(|e| StepError::Execution(format!("resolve carvera: {e}")))?;
-    let carvera4 = resolve_post_profile("carvera_4axis", None)
-        .map_err(|e| StepError::Execution(format!("resolve carvera_4axis: {e}")))?;
-
-    let files_3ax = world
-        .driver
-        .post_project_setup(DriverPostRequest {
-            project,
-            setup_idx: 1,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &world.toolpath_cache,
-            model_bytes: model_ref,
-            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
-            post_profile: &carvera3,
-            program_stem: "bdd_carvera_3ax",
-        })?
-        .map_err(|e| StepError::Execution(format!("carvera 3-axis post failed: {e}")))?;
-
-    let files_4ax = world
-        .driver
-        .post_project_setup(DriverPostRequest {
-            project,
-            setup_idx: 0,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &world.toolpath_cache,
-            model_bytes: model_ref,
-            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
-            post_profile: &carvera4,
-            program_stem: "bdd_carvera_4ax",
-        })?
-        .map_err(|e| StepError::Execution(format!("carvera_4axis post failed: {e}")))?;
-
-    // Exercise `Modulo0To360` and `WrapShortestPath` unwind modes on `carvera_4axis`!
-    let mut project_mod = project.clone();
-    project_mod.setups[0].rotary.unwind_mode = RotaryUnwindMode::Modulo0To360;
-    let mut cache_mod = chip_project::ToolpathCache::default();
-    let batch_mod = generate_project_blocking(
-        &mut project_mod,
-        cad_doc,
-        &mut cache_mod,
-        world.cad_revision,
-    );
-    if !batch_mod.errors.is_empty() {
-        return Err(StepError::Execution(format!(
-            "carvera_4axis modulo unwind generation errors: {:?}",
-            batch_mod.errors
-        )));
-    }
-    let files_mod = world
-        .driver
-        .post_project_setup(DriverPostRequest {
-            project: &project_mod,
-            setup_idx: 0,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &cache_mod,
-            model_bytes: model_ref,
-            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
-            post_profile: &carvera4,
-            program_stem: "bdd_carvera_4ax_mod",
-        })?
-        .map_err(|e| {
-            StepError::Execution(format!("carvera_4axis modulo unwind post failed: {e}"))
-        })?;
-
-    let mut project_short = project.clone();
-    project_short.setups[0].rotary.unwind_mode = RotaryUnwindMode::WrapShortestPath;
-    let mut cache_short = chip_project::ToolpathCache::default();
-    let batch_short = generate_project_blocking(
-        &mut project_short,
-        cad_doc,
-        &mut cache_short,
-        world.cad_revision,
-    );
-    if !batch_short.errors.is_empty() {
-        return Err(StepError::Execution(format!(
-            "carvera_4axis shortest-path unwind generation errors: {:?}",
-            batch_short.errors
-        )));
-    }
-    let files_short = world
-        .driver
-        .post_project_setup(DriverPostRequest {
-            project: &project_short,
-            setup_idx: 0,
-            cad_doc,
-            cad_revision: world.cad_revision,
-            cache: &cache_short,
-            model_bytes: model_ref,
-            extra_model_files: (!world.model_files.is_empty()).then_some(&world.model_files),
-            post_profile: &carvera4,
-            program_stem: "bdd_carvera_4ax_short",
-        })?
-        .map_err(|e| {
-            StepError::Execution(format!(
-                "carvera_4axis shortest-path unwind post failed: {e}"
-            ))
-        })?;
-
-    world.mark_driver_exercised();
-    world.post_state.extended.carvera_3axis_files = files_3ax;
-    world.post_state.extended.carvera_4axis_files = files_4ax;
-    world.post_state.extended.carvera_4axis_modulo_files = files_mod;
-    world.post_state.extended.carvera_4axis_shortest_files = files_short;
     Ok(())
 }
 
@@ -388,23 +202,20 @@ pub fn verify_carvera_3axis_gcode(files: &[PostOutputFile]) -> Result<(), StepEr
     Ok(())
 }
 
-/// Verifies built-in `carvera_4axis` G-code emits valid 4-axis headers, `G93` inverse-time rotary
-/// moves, restores `G94` before `G28`/`M2` park without `G53`, and bounds rotary angles under
-/// `Modulo0To360` and `WrapShortestPath`.
-pub fn verify_carvera_4axis_unwind_gcode(
-    continuous_files: &[PostOutputFile],
-    modulo_files: &[PostOutputFile],
-    shortest_files: &[PostOutputFile],
+/// Verifies built-in `carvera_4axis` G-code satisfies the safety and rotary-angle contract for the
+/// explicitly configured [`RotaryUnwindChoice`] (`continuous`, `modulo-0-to-360`, or
+/// `wrap-shortest-path`).
+pub fn verify_carvera_4axis_unwind_mode_gcode(
+    files: &[PostOutputFile],
+    mode: RotaryUnwindChoice,
 ) -> Result<(), StepError> {
-    if continuous_files.len() != 1 || modulo_files.len() != 1 || shortest_files.len() != 1 {
+    if files.len() != 1 {
         return Err(StepError::Assertion(format!(
-            "carvera_4axis expected 1 file per unwind mode, got ({}, {}, {})",
-            continuous_files.len(),
-            modulo_files.len(),
-            shortest_files.len()
+            "carvera_4axis expected 1 posted file for {mode:?}, got {}",
+            files.len()
         )));
     }
-    let f4 = &continuous_files[0];
+    let f4 = &files[0];
     if f4.max_line_chars > 80 {
         return Err(StepError::Assertion(format!(
             "carvera_4axis line length {} exceeds 80 chars",
@@ -432,9 +243,8 @@ pub fn verify_carvera_4axis_unwind_gcode(
         )));
     }
 
-    // Verify Modulo0To360 keeps every emitted A-axis word strictly within [0.0, 360.0).
-    let mut mod_a_count = 0usize;
-    for raw in modulo_files[0].content.lines() {
+    let mut a_angles = Vec::new();
+    for raw in nc.lines() {
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.starts_with('(') {
             continue;
@@ -443,30 +253,41 @@ pub fn verify_carvera_4axis_unwind_gcode(
             if let Some(rest) = tok.strip_prefix('A')
                 && let Ok(a_val) = rest.parse::<f64>()
             {
-                mod_a_count += 1;
+                a_angles.push((a_val, raw));
+            }
+        }
+    }
+
+    match mode {
+        RotaryUnwindChoice::Continuous => {
+            if a_angles.is_empty() {
+                return Err(StepError::Assertion(
+                    "continuous carvera_4axis emitted zero rotary A moves".to_string(),
+                ));
+            }
+        }
+        RotaryUnwindChoice::Modulo0To360 => {
+            if a_angles.len() < 3 {
+                return Err(StepError::Assertion(format!(
+                    "modulo-0-to-360 carvera_4axis expected >= 3 rotary A moves, got {}",
+                    a_angles.len()
+                )));
+            }
+            for &(a_val, raw) in &a_angles {
                 if !(-1e-6..360.0 + 1e-6).contains(&a_val) {
                     return Err(StepError::Assertion(format!(
-                        "Modulo0To360 carvera_4axis emitted out-of-range angle A{a_val:.3} on `{raw}`"
+                        "modulo-0-to-360 carvera_4axis emitted out-of-range angle A{a_val:.3} on `{raw}`"
                     )));
                 }
             }
         }
-    }
-    if mod_a_count < 3 {
-        return Err(StepError::Assertion(format!(
-            "Modulo0To360 carvera_4axis expected >= 3 rotary A moves, got {mod_a_count}"
-        )));
-    }
-
-    // Verify WrapShortestPath produced valid A moves without G53.
-    let short_has_a = shortest_files[0]
-        .content
-        .lines()
-        .any(|l| !l.trim().starts_with('(') && l.contains(" A"));
-    if !short_has_a {
-        return Err(StepError::Assertion(
-            "WrapShortestPath carvera_4axis emitted zero rotary A moves".to_string(),
-        ));
+        RotaryUnwindChoice::WrapShortestPath => {
+            if a_angles.is_empty() {
+                return Err(StepError::Assertion(
+                    "wrap-shortest-path carvera_4axis emitted zero rotary A moves".to_string(),
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -480,28 +301,25 @@ fn then_posted_carvera_3axis_headers_and_retracts(
             "expected PostDialect::Carvera, got {dialect:?}"
         )));
     }
-    verify_carvera_3axis_gcode(&world.post_state.extended.carvera_3axis_files)
+    verify_carvera_3axis_gcode(&world.posted_files)
 }
 
-fn then_posted_carvera_4axis_unwinds_before_retract(
+fn then_posted_carvera_4axis_satisfies_unwind_mode(
     world: &mut BddWorld,
     dialect: PostDialect,
+    mode: RotaryUnwindChoice,
 ) -> Result<(), StepError> {
     if dialect != PostDialect::Carvera4Axis {
         return Err(StepError::InvalidParameter(format!(
             "expected PostDialect::Carvera4Axis, got {dialect:?}"
         )));
     }
-    verify_carvera_4axis_unwind_gcode(
-        &world.post_state.extended.carvera_4axis_files,
-        &world.post_state.extended.carvera_4axis_modulo_files,
-        &world.post_state.extended.carvera_4axis_shortest_files,
-    )
+    verify_carvera_4axis_unwind_mode_gcode(&world.posted_files, mode)
 }
 
-// ── Scenario 10: Cutter Comp, Coolant, Canned Cycles + Dwell, Line Numbers, G64, G18/G19 & WCS ───
+// ── Cutter Comp, Coolant, Canned Cycles + Dwell, Line Numbers, G64, G18/G19 & WCS ───────────────
 
-fn apply_post_comp_coolant_cycles_blend_arcs(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_setup_controls_operations(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let features = world.cursor.require_model_features()?.clone();
     let hole_d = features
@@ -689,29 +507,6 @@ fn apply_post_comp_coolant_cycles_blend_arcs(world: &mut BddWorld) -> Result<(),
         setup.operations.push(op_g42_g19);
     }
 
-    let mut project = world
-        .project
-        .take()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let batch = generate_project_blocking(
-        &mut project,
-        cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    world.project = Some(project);
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "post controls generation errors: {:?}",
-            batch.errors
-        )));
-    }
-
-    world.post_state.extended.controls_mode_active = true;
     Ok(())
 }
 
@@ -1033,9 +828,9 @@ fn export_and_reimport_post_profile(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn when_validate_machine_limit_exceeding_ops(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_3axis_machine_limit_exceeding_project(world: &mut BddWorld) -> Result<(), StepError> {
     // Pick a built-in 3-axis machine so rotary-axis limits + spindle RPM + XY/Z feedrate limits
-    // are ALL evaluated cleanly in a single project validation pass!
+    // are ALL evaluated cleanly when the canonical `When I validate the project` step runs (`L3`).
     let machine = builtin_machine_definitions()
         .into_iter()
         .find(|m| m.rotary.is_none())
@@ -1083,17 +878,9 @@ fn when_validate_machine_limit_exceeding_ops(world: &mut BddWorld) -> Result<(),
     setup.operations.push(op);
     project.setups = vec![setup];
 
-    let cad_doc = CadDocument::empty();
-    let report =
-        world
-            .driver
-            .validate_project(&project, None, Some(&cad_doc), None, Some(&machine))?;
-    world.mark_driver_exercised();
-
     world.project = Some(project);
-    world.cad_doc = Some(cad_doc);
-    world.post_state.extended.machine_limit_report = Some(report.clone());
-    world.cam_2d.validation_report = Some(report);
+    world.cad_doc = Some(CadDocument::empty());
+    world.primary_model_bytes = None;
     world.cam_2d.expected_validation_error = Some(then_verify_machine_limit_validation_report);
     Ok(())
 }
@@ -1202,10 +989,9 @@ fn then_reimported_profiles_match_exported(world: &mut BddWorld) -> Result<(), S
 
 fn then_verify_machine_limit_validation_report(world: &mut BddWorld) -> Result<(), StepError> {
     let report = world
-        .post_state
-        .extended
-        .machine_limit_report
+        .cam_2d
+        .validation_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("machine_limit_report".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_machine_limit_validation_report(report)
 }

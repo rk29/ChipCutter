@@ -6,7 +6,6 @@ use chip_cam::{
     OperationKind, PocketStrategyKind, StrategyParams, ToolpathBuilder,
 };
 use chip_math::{DVec2, DVec3, ParamLength};
-use chip_project::generate_project_blocking;
 #[cfg(test)]
 use chip_sim::SetupSimulationResult;
 use chip_sim::{
@@ -274,14 +273,19 @@ fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
     setup.operations.push(op_clamp);
 
     let mut cache_clamp = chip_project::ToolpathCache::new(16);
-    if world.driver_kind == crate::driver::DriverKind::InProcess {
-        let batch_clamp = generate_project_blocking(&mut proj_clamp, doc, &mut cache_clamp, 1);
-        if !batch_clamp.is_ok() {
-            return Err(StepError::Execution(format!(
-                "clamp strike op generation failed: {:?}",
-                batch_clamp.errors
-            )));
-        }
+    let batch_clamp = world.driver.generate_project_all_setups(
+        &mut proj_clamp,
+        doc,
+        &mut cache_clamp,
+        1,
+        model_ref,
+        None,
+    )?;
+    if !batch_clamp.errors.is_empty() {
+        return Err(StepError::Execution(format!(
+            "clamp strike op generation failed: {:?}",
+            batch_clamp.errors
+        )));
     }
     let sim_clamp = world.driver.simulate_setup(DriverSimSetupRequest::new(
         &proj_clamp,
@@ -387,14 +391,19 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
     }
 
     let mut cache_spoil = chip_project::ToolpathCache::new(16);
-    if world.driver_kind == crate::driver::DriverKind::InProcess {
-        let batch_spoil = generate_project_blocking(&mut proj_spoil, doc, &mut cache_spoil, 1);
-        if !batch_spoil.is_ok() {
-            return Err(StepError::Execution(format!(
-                "spoilboard overcut op generation failed: {:?}",
-                batch_spoil.errors
-            )));
-        }
+    let batch_spoil = world.driver.generate_project_all_setups(
+        &mut proj_spoil,
+        doc,
+        &mut cache_spoil,
+        1,
+        model_ref,
+        None,
+    )?;
+    if !batch_spoil.errors.is_empty() {
+        return Err(StepError::Execution(format!(
+            "spoilboard overcut op generation failed: {:?}",
+            batch_spoil.errors
+        )));
     }
     let sim_spoil = world.driver.simulate_setup(DriverSimSetupRequest::new(
         &proj_spoil,
@@ -645,20 +654,27 @@ fn when_run_valid_rotary_stock_sim(world: &mut BddWorld) -> Result<(), StepError
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    if world.driver_kind == crate::driver::DriverKind::InProcess {
-        let batch = generate_project_blocking(
-            &mut project,
-            doc,
-            &mut world.toolpath_cache,
-            world.cad_revision,
-        );
-        if !batch.is_ok() {
+    let batch = world.driver.generate_project_all_setups(
+        &mut project,
+        doc,
+        &mut world.toolpath_cache,
+        world.cad_revision,
+        model_ref,
+        None,
+    );
+    let batch = match batch {
+        Ok(b) => b,
+        Err(e) => {
             world.project = Some(project);
-            return Err(StepError::Execution(format!(
-                "valid rotary toolpath generation failed: {:?}",
-                batch.errors
-            )));
+            return Err(e);
         }
+    };
+    if !batch.errors.is_empty() {
+        world.project = Some(project);
+        return Err(StepError::Execution(format!(
+            "valid rotary toolpath generation failed: {:?}",
+            batch.errors
+        )));
     }
     let valid_sim = world.driver.simulate_setup(DriverSimSetupRequest::new(
         &project,

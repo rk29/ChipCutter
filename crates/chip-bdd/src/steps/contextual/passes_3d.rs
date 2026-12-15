@@ -11,7 +11,6 @@ use chip_cam::{
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, DisplayUnit, ParamLength};
-use chip_project::generate_project_blocking;
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
     ALUMINUM_6061_T6_ID, CutterGeometry, MILD_STEEL_1018_ID, ProjectMaterialSelection,
@@ -498,22 +497,8 @@ fn apply_lifecycle_pregenerated_extra(world: &mut BddWorld) -> Result<(), StepEr
         rough_op.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
     }
 
-    let mut project = world
-        .project
-        .take()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let init_batch = generate_project_blocking(
-        &mut project,
-        cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    world.project = Some(project);
-    if !init_batch.is_ok() {
+    let init_batch = crate::steps::common::generate_project_for_world(world, None, None)?;
+    if !init_batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "initial lifecycle generation errors: {:?}",
             init_batch.errors

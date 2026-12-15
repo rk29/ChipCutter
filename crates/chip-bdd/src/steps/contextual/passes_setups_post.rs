@@ -15,7 +15,7 @@ use chip_cl::ClEvent;
 use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
 use chip_math::{Aabb2, DVec2, DVec3, ParamLength};
 use chip_post::{ToolChangeMode, builtin_post_profiles, clone_post_profile, resolve_post_profile};
-use chip_project::{ToolpathCache, generate_project_blocking};
+use chip_project::ToolpathCache;
 use chip_sim::{SimEngineKind, SimResolution};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 
@@ -473,17 +473,32 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
     }
 
     let longest_rapid = {
-        let project = world
+        let mut project = world
             .project
-            .as_mut()
+            .take()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let cad_doc = world
             .cad_doc
             .as_ref()
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let model_ref = world
+            .primary_model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
         let mut base_cache = ToolpathCache::new(16);
-        let base_batch = generate_project_blocking(project, cad_doc, &mut base_cache, 1);
-        if !base_batch.is_ok() || base_batch.generated.is_empty() {
+        let base_batch = world.driver.generate_project_all_setups(
+            &mut project,
+            cad_doc,
+            &mut base_cache,
+            1,
+            model_ref,
+            extra_model_files,
+        );
+        world.project = Some(project);
+        let base_batch = base_batch?;
+        world.mark_driver_exercised();
+        if !base_batch.errors.is_empty() || base_batch.generated.is_empty() {
             return Err(StepError::Execution(format!(
                 "baseline drill generation failed: {:?}",
                 base_batch.errors
@@ -1117,22 +1132,17 @@ fn apply_generated_inch_peck_drilling(world: &mut BddWorld) -> Result<(), StepEr
         }
     }
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let batch =
-        generate_project_blocking(project, doc, &mut world.toolpath_cache, world.cad_revision);
-    if !batch.is_ok() {
+    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
+    if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "peck drill generation errors: {:?}",
             batch.errors
         )));
     }
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let (_, tp) = world
         .toolpath_cache
         .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
@@ -1194,17 +1204,8 @@ fn apply_generated_rotary_post_spiral(world: &mut BddWorld) -> Result<(), StepEr
         }
     }
 
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let batch =
-        generate_project_blocking(project, doc, &mut world.toolpath_cache, world.cad_revision);
-    if !batch.is_ok() {
+    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
+    if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "4-axis rotary generation errors: {:?}",
             batch.errors
@@ -1224,22 +1225,17 @@ fn apply_empty_setup_and_unsafe_post_pair(world: &mut BddWorld) -> Result<(), St
             .project
             .as_mut()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         // Insert an empty Setup 0 before the valid facing Setup 1 so Setup 0 tests empty-setup
         // rejection and Setup 1 tests control-character injection.
         let setup_empty = Setup::new("setup_empty", "Empty Setup", WorkOffsetSlot::G54);
         project.setups.insert(0, setup_empty);
-        let batch =
-            generate_project_blocking(project, doc, &mut world.toolpath_cache, world.cad_revision);
-        if !batch.is_ok() {
-            return Err(StepError::Execution(format!(
-                "valid setup generation errors: {:?}",
-                batch.errors
-            )));
-        }
+    }
+    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
+    if !batch.errors.is_empty() {
+        return Err(StepError::Execution(format!(
+            "valid setup generation errors: {:?}",
+            batch.errors
+        )));
     }
 
     let base = resolve_post_profile("grbl", None)

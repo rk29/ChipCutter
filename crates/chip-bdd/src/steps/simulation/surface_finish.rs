@@ -9,8 +9,7 @@ use chip_cam::{
 use chip_gui::panels::simulation::SimStockDisplayMode;
 use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{
-    SetupSimRequest, ToolpathCache, generate_project_blocking, resolve_setup_kinematics,
-    simulate_project_setup,
+    SetupSimRequest, ToolpathCache, resolve_setup_kinematics, simulate_project_setup,
 };
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
 
@@ -440,9 +439,22 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
         .cad_doc
         .clone()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_ref = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
     let mut cache = ToolpathCache::new(16);
-    let batch = generate_project_blocking(&mut project, &cad_doc, &mut cache, world.cad_revision);
-    if !batch.is_ok() {
+    let batch = world.driver.generate_project_all_setups(
+        &mut project,
+        &cad_doc,
+        &mut cache,
+        world.cad_revision,
+        model_ref,
+        extra_model_files,
+    )?;
+    world.mark_driver_exercised();
+    if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "viewport heatmap setup generation failed: {:?}",
             batch.errors

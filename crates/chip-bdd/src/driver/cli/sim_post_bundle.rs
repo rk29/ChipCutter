@@ -533,4 +533,84 @@ impl CliDriver {
             message: msg,
         }))
     }
+
+    pub(super) fn run_standalone_backplot_impl(
+        &mut self,
+        req: &crate::driver::DriverBackplotRequest<'_>,
+    ) -> Result<crate::driver::BackplotRunObservation, StepError> {
+        let tmp = crate::driver::backplot_shared::ScopedBackplotTempDir::new("cli")?;
+        let nc_path = tmp.0.join(format!("{}.nc", req.label.replace(' ', "_")));
+        fs::write(&nc_path, req.gcode_text)
+            .map_err(|e| StepError::Execution(format!("write temp G-code: {e}")))?;
+
+        let engine_arg = match req.engine {
+            chip_sim::SimEngineKind::Heightmap => "heightmap",
+            chip_sim::SimEngineKind::TriDexel => "tri-dexel",
+        };
+        let backend_arg = match req.backend_choice {
+            chip_sim::SimComputeBackendChoice::Cpu => "cpu",
+            chip_sim::SimComputeBackendChoice::Auto => "auto",
+            chip_sim::SimComputeBackendChoice::Gpu => "gpu",
+        };
+        let res_arg = match req.resolution {
+            chip_sim::SimResolution::Standard => "standard",
+            chip_sim::SimResolution::Fine => "fine",
+            chip_sim::SimResolution::Ultra => "ultra",
+        };
+
+        let mut argv: Vec<String> = vec![
+            "chipcutter".to_string(),
+            "verify-gcode".to_string(),
+            nc_path.display().to_string(),
+            "--engine".to_string(),
+            engine_arg.to_string(),
+            "--backend".to_string(),
+            backend_arg.to_string(),
+            "--resolution".to_string(),
+            res_arg.to_string(),
+            "--json".to_string(),
+        ];
+        for spec in req.cli_tool_specs {
+            argv.push("--tool".to_string());
+            argv.push(spec.clone());
+        }
+        if let Some(bytes) = req.target_stl_bytes {
+            let p = tmp.0.join("ref_target.stl");
+            fs::write(&p, bytes)
+                .map_err(|e| StepError::Execution(format!("write temp STL: {e}")))?;
+            argv.push("--target".to_string());
+            argv.push(p.display().to_string());
+        }
+
+        let out = chip_cli::run_from_args(argv);
+        let json: serde_json::Value = serde_json::from_str(&out.stdout).map_err(|e| {
+            StepError::Execution(format!(
+                "verify-gcode --json returned non-JSON (exit={}): {e}\nstdout={}\nstderr={}",
+                out.exit_code, out.stdout, out.stderr
+            ))
+        })?;
+        crate::driver::backplot_shared::parse_cli_json_observation(req.label, &json, out.exit_code)
+    }
+
+    pub(super) fn attempt_open_invalid_gcode_file_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<Option<String>, StepError> {
+        let out = chip_cli::run_from_args(vec![
+            "chipcutter".to_string(),
+            "verify-gcode".to_string(),
+            path.display().to_string(),
+            "--json".to_string(),
+        ]);
+        if out.exit_code == 0 {
+            Ok(None)
+        } else {
+            let msg = if !out.stderr.trim().is_empty() {
+                out.stderr
+            } else {
+                out.stdout
+            };
+            Ok(Some(msg))
+        }
+    }
 }

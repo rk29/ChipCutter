@@ -13,12 +13,11 @@ use crate::{
     world::BddWorld,
 };
 
-pub(crate) use extended_controls::apply_extended_post_modifier;
 #[cfg(test)]
 pub use extended_controls::{
-    verify_carvera_3axis_gcode, verify_carvera_4axis_unwind_gcode, verify_extended_wcs_rejected,
-    verify_machine_limit_validation_report, verify_post_emits_all_controls,
-    verify_reimported_profiles_match,
+    verify_carvera_3axis_gcode, verify_carvera_4axis_unwind_mode_gcode,
+    verify_extended_wcs_rejected, verify_machine_limit_validation_report,
+    verify_post_emits_all_controls, verify_reimported_profiles_match,
 };
 #[cfg(test)]
 pub use posting::verify_atc_tool_change_sequences;

@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use chip_cam::{HeightReference, HeightSpec, Operation, OperationKind};
 use chip_post::{PostOutputFile, resolve_post_profile};
-use chip_project::generate_project_blocking;
 use chip_tools::{CoolantMode, CuttingPreset, SurfaceSpeedPresetSpec, Tool};
 
 use crate::{
@@ -79,10 +78,6 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
         .project
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
 
     let mut ops = Vec::with_capacity(op_count);
     for (idx, &tnum) in tool_numbers.iter().enumerate() {
@@ -111,14 +106,9 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
     setup.operations = ops;
 
-    // Generate all toolpaths cleanly so the setup is ready to post
-    let batch = generate_project_blocking(
-        project,
-        cad_doc,
-        &mut world.toolpath_cache,
-        world.cad_revision,
-    );
-    if !batch.is_ok() {
+    // Generate all toolpaths cleanly through the active driver so the setup is ready to post.
+    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
+    if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "ATC toolpath generation errors: {:?}",
             batch.errors
@@ -128,9 +118,6 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
 }
 
 fn when_post_gcode_for_each_configured_post(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = super::extended_controls::try_post_extended_controls(world) {
-        return res;
-    }
     if let Some(res) = crate::steps::fixture_plate::try_post_grbl_and_linuxcnc(world) {
         return res;
     }

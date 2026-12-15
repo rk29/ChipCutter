@@ -20,8 +20,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<HistoryRestoreAction>();
     reg.register_param::<McpToolGroup>();
     reg.register_param::<McpResourceKind>();
-    reg.register_param::<McpPromptKind>();
-    reg.register_param::<McpWritePolicy>();
     reg.register_param::<GuiModalKind>();
     reg.register_param::<InspectorTabKind>();
     reg.register_param::<InspectorTargetKind>();
@@ -438,46 +436,6 @@ impl StepParam for McpResourceKind {
         match token {
             "project-and-catalog" => Some(Self::ProjectAndCatalog),
             "setup-and-operation" => Some(Self::SetupAndOperation),
-            _ => None,
-        }
-    }
-}
-
-// ── McpPromptKind ────────────────────────────────────────────────────────────────────────────────
-
-/// MCP guided machinist prompt template selector (`p44-m1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpPromptKind {
-    GuidedMachiningTemplates,
-}
-
-impl StepParam for McpPromptKind {
-    const TYPE_NAME: &'static str = "McpPromptKind";
-    const VARIANTS: &'static [&'static str] = &["guided-machining-templates"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "guided-machining-templates" => Some(Self::GuidedMachiningTemplates),
-            _ => None,
-        }
-    }
-}
-
-// ── McpWritePolicy ───────────────────────────────────────────────────────────────────────────────
-
-/// MCP server write-gating policy (`read-only` default).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpWritePolicy {
-    ReadOnly,
-}
-
-impl StepParam for McpWritePolicy {
-    const TYPE_NAME: &'static str = "McpWritePolicy";
-    const VARIANTS: &'static [&'static str] = &["read-only"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "read-only" => Some(Self::ReadOnly),
             _ => None,
         }
     }
