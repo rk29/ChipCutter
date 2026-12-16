@@ -1044,6 +1044,15 @@ impl BddDriver for InProcessDriver {
         )
     }
 
+    fn gui_r4_execute(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        req: crate::driver::GuiR4Request,
+    ) -> Result<crate::driver::GuiR4Outcome, StepError> {
+        crate::driver::gui::remediation_r4::execute(app, ctx, req)
+    }
+
     fn pick_cad_entity(
         &mut self,
         cad_doc: &CadDocument,

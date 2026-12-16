@@ -15,6 +15,7 @@ pub mod gui;
 pub mod in_process;
 pub mod mcp;
 pub(crate) mod mcp_shared;
+pub mod remediation_r4_types;
 pub mod surface_types;
 
 use std::{
@@ -67,6 +68,7 @@ pub use cli::CliDriver;
 pub use gui::GuiDriver;
 pub use in_process::InProcessDriver;
 pub use mcp::McpDriver;
+pub use remediation_r4_types::*;
 pub use surface_types::*;
 
 /// Supported user-interface drivers for executing `behavior/**/*.feature` scenarios.
@@ -2431,6 +2433,14 @@ pub trait BddDriver {
             self.kind(),
             "GUI-only offscreen wgpu 3D viewport capture",
         ))
+    }
+    fn gui_r4_execute(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _req: GuiR4Request,
+    ) -> Result<GuiR4Outcome, StepError> {
+        Err(not_applicable(self.kind(), "GUI-only desktop r4"))
     }
 }
 

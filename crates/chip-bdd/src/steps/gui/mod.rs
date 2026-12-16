@@ -12,6 +12,7 @@ pub mod mcp_bridge_p45;
 mod model_inspector_scope;
 mod pocket_inspector;
 mod session_and_viewport;
+pub mod shell_panels_r4_p45;
 mod state;
 mod viewport_and_hover;
 pub mod viewport_capture_p45;
@@ -69,4 +70,5 @@ pub fn register(reg: &mut StepRegistry) {
     inspectors_modals::register(reg);
     workspace_gizmos::register(reg);
     desktop_ux_p45::register(reg);
+    shell_panels_r4_p45::register(reg);
 }

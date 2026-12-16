@@ -10,6 +10,7 @@ mod cli_mcp_p45;
 mod contextual;
 mod gui_bridge_viewport_p45;
 mod gui_mcp;
+mod remediation_r4_p45;
 mod setups_sim;
 
 use crate::registry::StepRegistry;
@@ -19,12 +20,14 @@ pub use cli_mcp_p45::*;
 pub use contextual::*;
 pub use gui_bridge_viewport_p45::*;
 pub use gui_mcp::*;
+pub use remediation_r4_p45::*;
 pub use setups_sim::*;
 
 /// Registers every closed-set [`StepParam`] domain enum on `reg`.
 pub fn register_all(reg: &mut StepRegistry) {
     gui_mcp::register(reg);
     gui_bridge_viewport_p45::register(reg);
+    remediation_r4_p45::register(reg);
     cli_mcp_p45::register(reg);
     setups_sim::register(reg);
     cad_cam_post::register(reg);

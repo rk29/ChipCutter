@@ -9,6 +9,7 @@ mod fixture_plate;
 mod io;
 mod pipeline;
 mod profiles_tools;
+mod remediation_r4;
 mod setup_sketch;
 #[cfg(test)]
 mod tests;
