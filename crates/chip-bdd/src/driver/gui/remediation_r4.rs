@@ -28,6 +28,8 @@ use crate::{
     registry::StepError,
 };
 
+pub(super) use super::HEADLESS_GUI_TIMEOUT;
+
 pub(crate) const WORKSPACE_SCREEN: Vec2 = egui::vec2(1440.0, 960.0);
 pub(crate) const MODAL_SCREEN: Vec2 = egui::vec2(1280.0, 900.0);
 pub(crate) const STABILITY_FRAMES: usize = 10;

@@ -2,8 +2,6 @@
 //! interactive Dowel Flip, Soft Jaw, and Fixture Plate Workholding Wizards, full 2D Sketch
 //! Inspector primitive/typography/layer/quick-op editor, and Vector/Mesh import preview modals.
 
-use std::time::Duration;
-
 use chip_demos::SampleId;
 use chip_gui::{WorkspacePane, app::ChipCutterApp, panels::InspectorFocus};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, ParamLength};
@@ -25,7 +23,8 @@ use crate::{
 };
 
 use super::{
-    MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label, pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
+    pump_checked_frame,
 };
 
 // ── Scenarios 1–3: Interactive Workholding Wizards (Dowel Flip / Soft Jaw / Fixture Plate) ────
@@ -536,7 +535,7 @@ pub(super) fn run_import_modals_preview(
         |ui| app.render_headless_modals_frame(ui.ctx()),
         &mut violations,
     );
-    let _ = app.wait_for_model_load_settled(ctx, Duration::from_secs(30));
+    let _ = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
     cap.mesh_imported_triangle_count = app
         .effective_cad_doc_and_rev()
         .and_then(|(d, _)| d.meshes.first())

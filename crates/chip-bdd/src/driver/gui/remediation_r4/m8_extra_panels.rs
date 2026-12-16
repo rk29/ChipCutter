@@ -5,7 +5,7 @@
 //! - Interactive Soft Jaw (`soft_jaws.rs`), Fixture Plate (`fixture_plate.rs`), & Vector Import
 //!   (`vector_import_modal.rs`) wizard option toggles.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use chip_cad::PartKey;
 use chip_demos::SampleId;
@@ -36,8 +36,8 @@ use crate::{
 };
 
 use super::{
-    MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label, make_temp_dir,
-    pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
+    make_temp_dir, pump_checked_frame,
 };
 
 // ── Scenario 8: Single-Part & Multi-Part Viewport Lay Flat & Align Edge Picks ─────────────────
@@ -80,7 +80,7 @@ pub(super) fn run_m8_picking_orientation(
     std::fs::write(&step_path, step_txt)
         .map_err(|e| StepError::Execution(format!("write multi-body STEP: {e}")))?;
     app.spawn_step_file_load_headless(step_path, ctx);
-    if !app.wait_for_model_load_settled(ctx, Duration::from_secs(60)) {
+    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
         return Err(StepError::Execution(
             "timed out loading multi-body STEP for orientation picks".to_string(),
         ));
@@ -197,7 +197,7 @@ pub(super) fn run_m8_palette_status_diagnostics(
     // Run fast simulation and attach mixed Critical / Warning diagnostics to exercise DiagnosticsLog filters.
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
-    app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30))
+    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     let mut sim_res = app
         .simulate_setup_with_options_headless(
@@ -213,7 +213,7 @@ pub(super) fn run_m8_palette_status_diagnostics(
                 cl_override: None,
                 auto_generate_if_needed: true,
             },
-            Duration::from_secs(30),
+            HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?;
     sim_res.diagnostics.push(SimDiagnostic {

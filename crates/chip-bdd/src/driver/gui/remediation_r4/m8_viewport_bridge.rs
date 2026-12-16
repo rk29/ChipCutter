@@ -43,7 +43,7 @@ use crate::{
     registry::StepError,
 };
 
-use super::{WORKSPACE_SCREEN, make_temp_dir, pump_checked_frame};
+use super::{HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, make_temp_dir, pump_checked_frame};
 
 const OFFSCREEN_W: u32 = 320;
 const OFFSCREEN_H: u32 = 240;
@@ -71,7 +71,7 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
         .map_err(StepError::Execution)?;
 
     // 1. GPU Heightfield stock simulation & direct GPU stock rendering (`prepare_heightfield`).
-    app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30))
+    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     let _ = app
         .simulate_setup_with_options_headless(
@@ -87,7 +87,7 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
                 cl_override: None,
                 auto_generate_if_needed: true,
             },
-            Duration::from_secs(30),
+            HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?;
     app.sim_panel_mut().show_simulation = true;
@@ -276,7 +276,7 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
     )?;
 
     // Run GPU Cylindrical stock simulation & capture direct GPU cylindrical stock render!
-    app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30))
+    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     let _ = app
         .simulate_setup_with_options_headless(
@@ -292,7 +292,7 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
                 cl_override: None,
                 auto_generate_if_needed: true,
             },
-            Duration::from_secs(30),
+            HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?;
     app.sim_panel_mut().show_simulation = true;

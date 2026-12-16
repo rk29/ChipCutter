@@ -51,8 +51,8 @@ use crate::{
 };
 
 use super::{
-    MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label, make_temp_dir,
-    pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
+    make_temp_dir, pump_checked_frame,
 };
 
 // ── Scenario 1: Top Menus, Toolbar, Global Shortcuts, Palette Commands & Project Properties ─────
@@ -399,7 +399,7 @@ pub(super) fn run_dock_panes_and_diagnostics(
         op.feed_overrides.spindle_rpm = Some(1200.0);
         op.feed_overrides.cutting_feed_mm_min = Some(6500.0);
     }
-    let _ = app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30));
+    let _ = app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT);
 
     // Render every WorkspacePane via real PaneBehavior and switch focus across them.
     let panes = [
@@ -481,7 +481,7 @@ pub(super) fn run_dock_panes_and_diagnostics(
     // Enter standalone G-Code Backplot Mode and render Inspector, Diagnostics, and G-Code panes.
     let sample_nc = "G21 G90 G17\nT1 M6\nS12000 M3\nG0 Z15.0\nG0 X0.0 Y0.0\nG1 Z-2.0 F300\nG1 X30.0 F800\nG0 Z15.0\nM5\nM30\n";
     app.open_gcode_backplot_text_headless("verify_pane.nc".to_string(), sample_nc.to_string(), ctx);
-    app.wait_for_backplot_settled(ctx, Duration::from_secs(30))
+    app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     let mut bp_ok = app.is_gcode_backplot_mode();
     for bp_pane in [
@@ -539,7 +539,7 @@ pub(super) fn run_async_loader_and_errors(
         .map_err(|e| StepError::Execution(format!("write STEP: {e}")))?;
 
     app.spawn_step_file_load_headless(step_path.clone(), ctx);
-    let settled = app.wait_for_model_load_settled(ctx, Duration::from_secs(30));
+    let settled = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
     if settled && let Some((doc, _)) = app.effective_cad_doc_and_rev() {
         cap.step_disk_loaded = !doc.faces.is_empty();
         cap.step_face_count = doc.faces.len();
@@ -551,12 +551,12 @@ pub(super) fn run_async_loader_and_errors(
         .map_err(|e| StepError::Execution(format!("write second STEP: {e}")))?;
     let models_before = app.project().models.len();
     app.spawn_add_part_model_file_load_headless(step2_path, ctx);
-    let settled2 = app.wait_for_model_load_settled(ctx, Duration::from_secs(30));
+    let settled2 = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
     cap.second_part_added = settled2 && app.project().models.len() > models_before;
 
     // 3. Reload the active on-disk STEP model associatively.
     app.reload_active_step_headless(ctx);
-    cap.step_reloaded_associatively = app.wait_for_model_load_settled(ctx, Duration::from_secs(30))
+    cap.step_reloaded_associatively = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT)
         && app.last_load_error().is_none();
 
     // 4. Save `.chip.toml` project to disk & reopen asynchronously via `open_project_file`.
@@ -564,7 +564,7 @@ pub(super) fn run_async_loader_and_errors(
     app.save_project_file(&proj_path);
     app.open_project_file(&proj_path, ctx.clone());
     cap.project_saved_and_reloaded = proj_path.is_file()
-        && app.wait_for_model_load_settled(ctx, Duration::from_secs(30))
+        && app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT)
         && app.effective_cad_doc_and_rev().is_some();
 
     // 5. Pack `.chipz` bundle and unpack it via `open_chipz_async_headless`.
@@ -572,7 +572,7 @@ pub(super) fn run_async_loader_and_errors(
     app.export_chipz_summary_headless(&chipz_path, true)
         .map_err(|e| StepError::Execution(format!("export .chipz: {e}")))?;
     app.open_chipz_async_headless(&chipz_path, ctx);
-    cap.chipz_bundle_unpacked = app.wait_for_model_load_settled(ctx, Duration::from_secs(30))
+    cap.chipz_bundle_unpacked = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT)
         && app.effective_cad_doc_and_rev().is_some();
 
     // 6. Load a valid ASCII STL mesh via `spawn_mesh_bytes_load_headless` and reload units via
@@ -589,7 +589,7 @@ pub(super) fn run_async_loader_and_errors(
         ModelTransform::IDENTITY,
         ctx,
     );
-    cap.mesh_bytes_loaded = app.wait_for_model_load_settled(ctx, Duration::from_secs(30))
+    cap.mesh_bytes_loaded = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT)
         && app
             .effective_cad_doc_and_rev()
             .is_some_and(|(d, _)| !d.meshes.is_empty());
@@ -601,7 +601,7 @@ pub(super) fn run_async_loader_and_errors(
         Some(MeshUnitKind::Inch),
         ctx,
     );
-    cap.mesh_unit_reloaded = app.wait_for_model_load_settled(ctx, Duration::from_secs(30))
+    cap.mesh_unit_reloaded = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT)
         && app.last_load_error().is_none();
 
     // 7. Negative async error paths: missing STEP path, corrupt mesh bytes, malformed project,
@@ -1851,7 +1851,7 @@ pub(super) fn run_welcome_and_sample_gallery(
             click_primary(btn_rect.center()),
             |ui| app.render_headless_modals_frame(ui.ctx()),
         );
-        let settled = app.wait_for_model_load_settled(ctx, Duration::from_secs(30));
+        let settled = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
         cap.sample_loaded_into_workspace = settled && app.effective_cad_doc_and_rev().is_some();
         cap.loaded_sample_setup_count = app.project().setups.len();
     }

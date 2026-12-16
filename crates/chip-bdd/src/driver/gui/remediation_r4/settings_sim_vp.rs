@@ -3,7 +3,7 @@
 //! Simulation UI transport/scrub/tolerances/metrology, Simulation Stock Heatmaps, and extended
 //! offscreen `wgpu` viewport rendering modes.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use chip_cad::PartKey;
 use chip_cam::{
@@ -40,8 +40,8 @@ use crate::{
 };
 
 use super::{
-    MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label, make_temp_dir,
-    pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
+    make_temp_dir, pump_checked_frame,
 };
 
 const OFFSCREEN_W: u32 = 320;
@@ -408,7 +408,7 @@ pub(super) fn run_gcode_preview_and_safety_gates(
         app.project_mut().setups[0].operations[1].tool_id = Some(tools[1].id.clone());
     }
     app.project_mut().setups[0].post_profile = "grbl".to_string();
-    app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30))
+    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
 
     // Render GCodePreview pane cleanly (unverified simulation state).
@@ -494,7 +494,7 @@ pub(super) fn run_gcode_preview_and_safety_gates(
                 cl_override: None,
                 auto_generate_if_needed: true,
             },
-            Duration::from_secs(30),
+            HEADLESS_GUI_TIMEOUT,
         )
         .map_err(StepError::Execution)?;
     sim_res.diagnostics.push(SimDiagnostic {
@@ -569,7 +569,7 @@ pub(super) fn run_gcode_preview_and_safety_gates(
     let nc =
         "G21 G90 G17\nT1 M6\nS10000 M3\nG0 Z15\nG0 X0 Y0\nG1 Z-1 F200\nG1 X20 F600\nG0 Z15\nM30\n";
     app.open_gcode_backplot_text_headless("preview_bp.nc".to_string(), nc.to_string(), ctx);
-    app.wait_for_backplot_settled(ctx, Duration::from_secs(30))
+    app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     let (_, bp_texts, v_bp) =
         pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
@@ -605,7 +605,7 @@ pub(super) fn run_simulation_ui_controls(
             app.project_mut().setups[0].operations[0].tool_id = Some(tools[0].id.clone());
             app.project_mut().setups[0].operations[1].tool_id = Some(tools[1].id.clone());
         }
-        app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30))
+        app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
             .map_err(StepError::Execution)?;
         let _ = app
             .simulate_setup_with_options_headless(
@@ -621,7 +621,7 @@ pub(super) fn run_simulation_ui_controls(
                     cl_override: None,
                     auto_generate_if_needed: true,
                 },
-                Duration::from_secs(30),
+                HEADLESS_GUI_TIMEOUT,
             )
             .map_err(StepError::Execution)?;
     }
@@ -790,7 +790,7 @@ pub(super) fn run_simulation_ui_controls(
     cap.metrology_and_finish_cards_rendered = !err_texts.is_empty() && !fin_texts.is_empty();
 
     // Also run Simulate All Setups so multi-setup summary card renders inside SimulationTimeline.
-    let _ = app.simulate_all_setups_and_wait_headless(ctx, Duration::from_secs(30));
+    let _ = app.simulate_all_setups_and_wait_headless(ctx, HEADLESS_GUI_TIMEOUT);
     let (_, sum_texts, v_s) =
         pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
             app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline);
@@ -821,7 +821,7 @@ pub(super) fn run_sim_heatmap_visual(
     if app.sim_panel_mut().active_result.is_none() {
         app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
             .map_err(StepError::Execution)?;
-        app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30))
+        app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
             .map_err(StepError::Execution)?;
         let _ = app
             .simulate_setup_with_options_headless(
@@ -837,7 +837,7 @@ pub(super) fn run_sim_heatmap_visual(
                     cl_override: None,
                     auto_generate_if_needed: true,
                 },
-                Duration::from_secs(30),
+                HEADLESS_GUI_TIMEOUT,
             )
             .map_err(StepError::Execution)?;
     }

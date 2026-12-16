@@ -3,8 +3,6 @@
 //! Settings MCP / Project Properties custom materials / Post Profile tabs, and
 //! standalone Backplot stock modes & G-Code Preview.
 
-use std::time::Duration;
-
 use chip_cam::{
     OperationKind, OperationRotaryMode, RotaryAxisKind, RotaryConfig, RotaryDriveMode, StockAxis,
     StrategyParams,
@@ -36,8 +34,8 @@ use crate::{
 };
 
 use super::{
-    MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label, make_temp_dir,
-    pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
+    make_temp_dir, pump_checked_frame,
 };
 
 // ── Scenario 1: Quick Toolbar, Revision Reload Banner & Built-In Sample Loaders ─────────────────
@@ -154,7 +152,7 @@ pub(super) fn run_m8_toolbar_and_sample_loaders(
         (SampleId::SculptedMeshDome, true),
     ] {
         app.spawn_catalog_sample_load_headless(sample_id, seed_ops, ctx);
-        if !app.wait_for_model_load_settled(ctx, Duration::from_secs(90)) {
+        if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
             return Err(StepError::Execution(format!(
                 "timed out loading catalog sample {sample_id:?}"
             )));
@@ -168,14 +166,14 @@ pub(super) fn run_m8_toolbar_and_sample_loaders(
     // Exercise built-in Revision Demo v1 -> v2 rebind (`spawn_revision_demo_load`) so the
     // real associative reload summary banner (`chip_reload_summary_banner`) renders in top bars.
     app.spawn_revision_demo_load_headless(false, ctx);
-    if !app.wait_for_model_load_settled(ctx, Duration::from_secs(90)) {
+    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
         return Err(StepError::Execution(
             "timed out loading revision v1 demo".to_string(),
         ));
     }
     app.cancel_generation_with_log_headless();
     app.spawn_revision_demo_load_headless(true, ctx);
-    if !app.wait_for_model_load_settled(ctx, Duration::from_secs(90)) {
+    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
         return Err(StepError::Execution(
             "timed out loading revision v2 demo".to_string(),
         ));
@@ -366,7 +364,7 @@ pub(super) fn run_m8_browser_models_and_tools(
     std::fs::write(&step_path, step_txt)
         .map_err(|e| StepError::Execution(format!("write two-body STEP: {e}")))?;
     app.spawn_step_file_load_headless(step_path.clone(), ctx);
-    if !app.wait_for_model_load_settled(ctx, Duration::from_secs(30)) {
+    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
         return Err(StepError::Execution(
             "timed out loading two-body assembly STEP".to_string(),
         ));
@@ -620,7 +618,7 @@ pub(super) fn run_m8_backplot_stock_modes_and_gcode(
     // `R` arc) so backplot warning banner + `gcode_preview.rs` `ParseSeverity::Error` render.
     let nc = "G21 G90 G17\nT1 M6\nS12000 M3\nG0 Z15\nG0 X0 Y0\nG1 Z-2 F200\nG1 X30 F800\nG2 X100 Y0 R1.0\nG76 X10 Y10\nG0 Z15\nM30\n";
     app.open_gcode_backplot_text_headless("m8_stock_modes.nc".to_string(), nc.to_string(), ctx);
-    app.wait_for_backplot_settled(ctx, Duration::from_secs(30))
+    app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
 
     // Render GCodePreview while in backplot mode to cover parse-error diagnostic badges.
@@ -683,7 +681,7 @@ pub(super) fn run_m8_backplot_stock_modes_and_gcode(
         app.add_operation(OperationKind::Facing);
         app.add_operation(OperationKind::Contour2D);
     }
-    app.generate_filtered_and_wait_headless(ctx, None, None, Duration::from_secs(30))
+    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     app.gcode_panel_mut().invalidate_preview();
     let (_, gc_texts, v_gc) =
