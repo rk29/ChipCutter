@@ -31,3 +31,13 @@ ChipCutter's unscheduled backlog captures candidate capabilities for future phas
 8. **Modular Plug-in System & Extension Interfaces:**
    - **8.1 Plugin Interfaces, Registry, & Module Lifecycle:** Design and implement a plug-in system so new functionality can be added as discrete modules—defining stable, versioned plugin interfaces/extension points (e.g., for toolpath strategies, post-processors, CAD/tool-library importers, and UI extensions) along with module discovery, registration, and lifecycle management.
    - **8.2 Migrate Existing Functionality into First-Party Modules:** Refactor selected existing built-in capabilities into modules built against the new plugin interfaces to validate the abstractions, decouple core subsystems, and establish reference examples for future extensions.
+9. **Expanded Fixture & Workholding Library:**
+   - **9.1 Makera Vise Models:** Add the Makera vise models to the available set of fixtures so users can select and simulate them directly in workholding setups.
+10. **Internationalization & Localization:**
+   - **10.1 Full UI & Text Translations:** Add translations for all user-facing text across ChipCutter's GUI, CLI, and documentation/messages so the application can be localized into multiple languages.
+11. **Multi-Project Tabbed Workspace:**
+   - **11.1 Tabbed Open Projects & Tab Management:** Support having multiple open projects simultaneously as tabs in the GUI, with the ability to close tabs individually as well as close all open tabs at once.
+12. **Improved 2D Sketching Support:**
+   - **12.1 Geometric Sketch Constraints:** Enhance 2D sketching with simple geometric constraints such as coincident, concentricity, parallelism, perpendicularity, and related sketch relations.
+13. **Improved Model Placement & Multi-Model Positioning:**
+   - **13.1 Viewport Transform Gizmo & Multi-Model Placement:** Improve model placement workflows—especially when working with multiple models—including an interactive movement/rotation gadget (transform gizmo) directly on the 3D viewport.
