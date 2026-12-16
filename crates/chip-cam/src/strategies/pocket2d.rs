@@ -1932,8 +1932,9 @@ fn emit_pocket_cavity_entry(
             );
         }
         EntryStrategy::HelicalRamp => {
-            let min_helix_r = 0.5 * ctx.linking.min_ramp_diameter.value_mm.max(0.2);
-            let max_helix_r = 0.42 * tool_d;
+            let max_helix_r = (0.42 * tool_d).max(0.05);
+            let min_helix_r =
+                (0.5 * ctx.linking.min_ramp_diameter.value_mm.max(0.2)).min(max_helix_r);
             if let Some(resolved) = resolve_helical_entry_in_cavity(
                 entry_region,
                 cavity_region,

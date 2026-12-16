@@ -736,3 +736,20 @@ fn negative_validation_backplot_binding_pure2d_and_h11_verifiers_reject_defects(
         Err(StepError::Assertion(_))
     ));
 }
+
+#[test]
+fn periodic_bspline_sleeve_verifier_rejects_missing_nurbs_and_nonfinite_normals() {
+    use crate::steps::cad::step_surfaces_extra_p45::{
+        verify_periodic_bspline_sleeve_doc, verify_slanted_periodic_tube_doc,
+    };
+
+    let empty = chip_cad::CadDocument::empty();
+    assert!(matches!(
+        verify_periodic_bspline_sleeve_doc(&empty, [40.0, 24.0, 24.0]),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_slanted_periodic_tube_doc(&empty, [24.0, 24.0, 28.0]),
+        Err(StepError::Assertion(_))
+    ));
+}

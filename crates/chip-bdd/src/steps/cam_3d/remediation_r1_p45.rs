@@ -1841,14 +1841,31 @@ fn given_setup_y_axis_relative_cylindrical_stock(world: &mut BddWorld) -> Result
 
 fn given_rotary2linear_coarse_single_depth_spiral(world: &mut BddWorld) -> Result<(), StepError> {
     let (_, op_idx) = world.cursor.require_op_coords()?;
-    let op = active_op_mut(world)?;
-    op.passes.multiple_depths = false;
-    if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
-        p.pattern = RotaryPatternMode::ContinuousSpiral;
-        p.stepover = ParamLength::from_mm(6.0);
-        p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::StockBounds;
-        p.axial_boundary.start_angle_deg = 0.0;
-        p.axial_boundary.end_angle_deg = 360.0;
+    let tool_id = {
+        let op = active_op_mut(world)?;
+        op.passes.multiple_depths = false;
+        if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
+            p.pattern = RotaryPatternMode::ContinuousSpiral;
+            p.stepover = ParamLength::from_mm(6.0);
+            p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::StockBounds;
+            p.axial_boundary.start_angle_deg = 0.0;
+            p.axial_boundary.end_angle_deg = 360.0;
+        }
+        op.tool_id.clone()
+    };
+    if let Some(ref tid) = tool_id
+        && let Some(project) = world.project.as_mut()
+        && let Some(tool) = project.tools.iter_mut().find(|t| &t.id == tid)
+    {
+        // Circumscribed Y-axis relative cylindrical stock around a randomized prismatic block
+        // can have a radial depth exceeding the default 30 mm stickout; use long-reach clearance.
+        tool.stickout_length_mm = tool.stickout_length_mm.max(60.0);
+        if let CutterGeometry::FlatEndmill {
+            overall_length_mm, ..
+        } = &mut tool.geometry
+        {
+            *overall_length_mm = overall_length_mm.max(90.0);
+        }
     }
     world.cam_r1.y_rotary_op_idx = Some(op_idx);
     Ok(())

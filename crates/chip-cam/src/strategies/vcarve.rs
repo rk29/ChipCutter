@@ -489,6 +489,12 @@ fn try_generate_flat_clearing_stage(
     stage1_passes.max_stepdown = ParamLength::from_mm(clear_cutting.stepdown_mm.max(0.25));
     stage1_passes.rest_machining = crate::params::RestMachiningConfig::default();
 
+    let mut stage1_linking = ctx.linking.clone();
+    let clear_eval_ctx = chip_math::EvalContext::new(ctx.display_unit)
+        .with_var("tool_d", clear_d)
+        .with_var("tool_r", 0.5 * clear_d);
+    stage1_linking.reevaluate(&clear_eval_ctx);
+
     let stage1_ctx = StrategyExecContext {
         doc: ctx.doc,
         sketches: ctx.sketches,
@@ -499,7 +505,7 @@ fn try_generate_flat_clearing_stage(
         cutting: clear_cutting,
         heights: stage1_heights,
         passes: stage1_passes,
-        linking: ctx.linking.clone(),
+        linking: stage1_linking,
         selection: ExtractedSelectionSummary {
             features,
             highlight_faces: Vec::new(),

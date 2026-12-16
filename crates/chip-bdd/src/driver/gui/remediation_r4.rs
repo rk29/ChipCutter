@@ -9,6 +9,9 @@
 //! - `settings_sim_vp`: Application Settings (5 sections), Machine Manager CRUD, G-Code Preview &
 //!   Safety Gates, Simulation Timeline controls & heatmaps, and extended offscreen viewport modes.
 
+mod m8_extra_panels;
+mod m8_panels;
+mod m8_viewport_bridge;
 mod settings_sim_vp;
 mod shell_picking;
 mod wizards_sketch;
@@ -70,6 +73,34 @@ pub(crate) fn execute(
         }
         GuiR4Request::ViewportExtendedModes => {
             settings_sim_vp::run_viewport_extended_modes(app, ctx)
+        }
+        GuiR4Request::M8ToolbarAndSampleLoaders => {
+            m8_panels::run_m8_toolbar_and_sample_loaders(app, ctx)
+        }
+        GuiR4Request::M8ViewportRotaryGpuCuttersMeasure => {
+            m8_viewport_bridge::run_m8_viewport_rotary_gpu_cutters_measure(app, ctx)
+        }
+        GuiR4Request::M8SpecialtyInspectorCards => {
+            m8_panels::run_m8_specialty_inspector_cards(app, ctx)
+        }
+        GuiR4Request::M8BrowserModelsAndTools => {
+            m8_panels::run_m8_browser_models_and_tools(app, ctx)
+        }
+        GuiR4Request::M8SettingsMcpPropsPostTabs => {
+            m8_panels::run_m8_settings_mcp_props_post_tabs(app, ctx)
+        }
+        GuiR4Request::M8BackplotStockModesAndGcode => {
+            m8_panels::run_m8_backplot_stock_modes_and_gcode(app, ctx)
+        }
+        GuiR4Request::M8BridgeFocusAndJobs => {
+            m8_viewport_bridge::run_m8_bridge_focus_and_jobs(app, ctx)
+        }
+        GuiR4Request::M8PickingOrientation => m8_extra_panels::run_m8_picking_orientation(app, ctx),
+        GuiR4Request::M8CommandPaletteStatusDiagnostics => {
+            m8_extra_panels::run_m8_palette_status_diagnostics(app, ctx)
+        }
+        GuiR4Request::M8WizardsVectorOptions => {
+            m8_extra_panels::run_m8_wizards_vector_options(app, ctx)
         }
     }
 }

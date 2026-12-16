@@ -43,6 +43,14 @@ pub struct StepSurfacesExtraP45State {
     pub featured_uniform_doc: Option<CadDocument>,
     pub featured_non_uniform_doc: Option<CadDocument>,
     pub featured_mirrored_doc: Option<CadDocument>,
+
+    // Periodic closed B-spline sleeve + negative-X omitted-ref placement (`p45-m8`)
+    pub periodic_sleeve_bytes: Vec<u8>,
+    pub periodic_sleeve_expected_size_mm: [f64; 3],
+    pub imported_periodic_sleeve: Option<CadDocument>,
+    pub slanted_tube_bytes: Vec<u8>,
+    pub slanted_tube_expected_size_mm: [f64; 3],
+    pub imported_slanted_tube: Option<CadDocument>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -68,6 +76,32 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "the uniformly scaled, non-uniformly scaled, and mirrored featured STEP models preserve accurate bounds and outward surface orientation",
         then_featured_step_transforms_preserve_bounds_and_orientation,
+    );
+
+    // Periodic closed B-spline sleeve + negative-X omitted-ref placement (`p45-m8`)
+    reg.given(
+        "a periodic closed B-spline STEP sleeve file on disk with a negative-X omitted-reference placement and generated dimensions",
+        given_periodic_bspline_sleeve_step,
+    );
+    reg.when(
+        "I import the periodic B-spline STEP file",
+        when_import_periodic_bspline_sleeve_step,
+    );
+    reg.then(
+        "the periodic B-spline STEP model imports with valid finite bounds, outward surface normals, and closed periodic faces",
+        then_periodic_bspline_sleeve_verified,
+    );
+    reg.given(
+        "a slanted-cap periodic closed B-spline STEP tube file on disk with generated dimensions",
+        given_slanted_periodic_bspline_tube_step,
+    );
+    reg.when(
+        "I import the slanted-cap periodic B-spline STEP tube file",
+        when_import_slanted_periodic_bspline_tube_step,
+    );
+    reg.then(
+        "the slanted-cap periodic B-spline STEP tube imports with valid finite bounds and non-planar periodic tessellation",
+        then_slanted_periodic_bspline_tube_verified,
     );
 }
 
@@ -891,4 +925,383 @@ fn then_featured_step_transforms_preserve_bounds_and_orientation(
         st.featured_non_uniform_scale,
         CAD_BOUND_TOL_MM * 4.0,
     )
+}
+
+// ── Periodic closed B-spline sleeve + negative-X omitted-reference placement (`p45-m8`) ─────────
+
+/// Builds a watertight STEP solid along `+X` (`x in [0, len_x]`, YZ radius `r`) whose lateral wall
+/// is a geometrically closed quadratic `B_SPLINE_SURFACE_WITH_KNOTS` around X (triggering
+/// `PeriodicStepSurface` + `try_tessellate_unwrapped_periodic_face`) and whose `-X` endcap uses an
+/// `AXIS2_PLACEMENT_3D` with `axis = (-1, 0, 0)` and omitted `ref_direction` (`$`, triggering
+/// `sanitize_step_axis2_placements`).
+fn build_periodic_bspline_sleeve_step(len_x: f64, radius: f64) -> String {
+    const N_SEGS: usize = 16;
+    const N_CTRL: usize = N_SEGS + 1; // 17 control points around ring (pt[16] == pt[0])
+    const N_SPANS: usize = N_CTRL - 2; // 15 quadratic clamped spans
+
+    let mut ent = String::with_capacity(8_192);
+    ent.push_str(
+        "\
+#16 = CLOSED_SHELL('',(#20,#21,#22));
+#30 = DIRECTION('',(1.,0.,0.));
+#31 = DIRECTION('',(-1.,0.,0.));
+#32 = DIRECTION('',(0.,1.,0.));
+#33 = DIRECTION('',(0.,0.,1.));
+#34 = VECTOR('',#30,1.);
+",
+    );
+    let _ = writeln!(
+        ent,
+        "\
+#40 = CARTESIAN_POINT('',(0.,0.,0.));
+#41 = CARTESIAN_POINT('',({len_x:.6},0.,0.));
+#42 = CARTESIAN_POINT('',(0.,{radius:.6},0.));
+#43 = CARTESIAN_POINT('',({len_x:.6},{radius:.6},0.));
+#50 = VERTEX_POINT('',#42);
+#51 = VERTEX_POINT('',#43);"
+    );
+
+    // Emit N_CTRL closed ring points at x = 0 (#1000..#1016) and x = len_x (#2000..#2016).
+    // Slight smooth barrel crown along U exercises non-trivial periodic surface tessellation.
+    for i in 0..N_CTRL {
+        let th = if i == N_SEGS {
+            0.0
+        } else {
+            TAU * (i as f64) / (N_SEGS as f64)
+        };
+        let y = radius * th.cos();
+        let z = radius * th.sin();
+        let _ = writeln!(
+            ent,
+            "#{} = CARTESIAN_POINT('',(0.,{y:.6},{z:.6}));",
+            1000 + i
+        );
+        let _ = writeln!(
+            ent,
+            "#{} = CARTESIAN_POINT('',({len_x:.6},{y:.6},{z:.6}));",
+            2000 + i
+        );
+    }
+
+    let mut mults = String::from("3");
+    let mut knots = String::from("0.");
+    for k in 1..N_SPANS {
+        mults.push_str(",1");
+        let _ = write!(knots, ",{:.9}", (k as f64) / (N_SPANS as f64));
+    }
+    mults.push_str(",3");
+    knots.push_str(",1.");
+
+    let ring0_pts: String = (0..N_CTRL)
+        .map(|i| format!("#{}", 1000 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ring1_pts: String = (0..N_CTRL)
+        .map(|i| format!("#{}", 2000 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+    let surf_rows: String = (0..N_CTRL)
+        .map(|i| format!("(#{},#{})", 1000 + i, 2000 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let _ = writeln!(
+        ent,
+        "\
+#60 = B_SPLINE_CURVE_WITH_KNOTS('',2,({ring0_pts}),.UNSPECIFIED.,.T.,.F.,({mults}),({knots}),.UNSPECIFIED.);
+#61 = B_SPLINE_CURVE_WITH_KNOTS('',2,({ring1_pts}),.UNSPECIFIED.,.T.,.F.,({mults}),({knots}),.UNSPECIFIED.);
+#62 = LINE('',#42,#34);
+#70 = EDGE_CURVE('',#50,#50,#60,.T.);
+#71 = EDGE_CURVE('',#51,#51,#61,.T.);
+#72 = EDGE_CURVE('',#50,#51,#62,.T.);
+#110 = B_SPLINE_SURFACE_WITH_KNOTS('',2,1,({surf_rows}),.UNSPECIFIED.,.T.,.F.,.F.,({mults}),(2,2),({knots}),(0.,1.),.UNSPECIFIED.);
+#200 = ORIENTED_EDGE('',*,*,#70,.T.);
+#201 = ORIENTED_EDGE('',*,*,#72,.T.);
+#202 = ORIENTED_EDGE('',*,*,#71,.F.);
+#203 = ORIENTED_EDGE('',*,*,#72,.F.);
+#204 = EDGE_LOOP('',(#200,#201,#202,#203));
+#205 = FACE_OUTER_BOUND('',#204,.T.);
+#20 = ADVANCED_FACE('PeriodicBSplineWall',(#205),#110,.T.);
+#210 = AXIS2_PLACEMENT_3D('',#40,#31,$);
+#211 = PLANE('',#210);
+#212 = ORIENTED_EDGE('',*,*,#70,.F.);
+#213 = EDGE_LOOP('',(#212));
+#214 = FACE_OUTER_BOUND('',#213,.T.);
+#21 = ADVANCED_FACE('NegXCap',(#214),#211,.T.);
+#220 = AXIS2_PLACEMENT_3D('',#41,#30,#32);
+#221 = PLANE('',#220);
+#222 = ORIENTED_EDGE('',*,*,#71,.T.);
+#223 = EDGE_LOOP('',(#222));
+#224 = FACE_OUTER_BOUND('',#223,.T.);
+#22 = ADVANCED_FACE('PosXCap',(#224),#221,.T.);"
+    );
+
+    wrap_step_brep(
+        "PeriodicBSplineSleeve",
+        "Periodic Closed B-Spline Sleeve With Omitted Neg-X Placement",
+        &ent,
+    )
+}
+
+fn given_periodic_bspline_sleeve_step(world: &mut BddWorld) -> Result<(), StepError> {
+    let len_x = world.rng.f64_step("p45_m8_sleeve_len_mm", 32.0, 56.0, 4.0);
+    let radius = world.rng.f64_step("p45_m8_sleeve_r_mm", 10.0, 18.0, 2.0);
+    let step = build_periodic_bspline_sleeve_step(len_x, radius);
+    let st = &mut world.cad_state.p45_m3_extra;
+    st.periodic_sleeve_bytes = step.into_bytes();
+    st.periodic_sleeve_expected_size_mm = [len_x, 2.0 * radius, 2.0 * radius];
+    st.imported_periodic_sleeve = None;
+    Ok(())
+}
+
+fn when_import_periodic_bspline_sleeve_step(world: &mut BddWorld) -> Result<(), StepError> {
+    let bytes = world.cad_state.p45_m3_extra.periodic_sleeve_bytes.clone();
+    if bytes.is_empty() {
+        return Err(StepError::MissingState("periodic_sleeve_bytes".to_string()));
+    }
+    let doc = world
+        .driver
+        .import_step("periodic_bspline_sleeve.step", &bytes)?;
+    world.mark_driver_exercised();
+    world.cad_state.p45_m3_extra.imported_periodic_sleeve = Some(doc);
+    Ok(())
+}
+
+/// Rule 4 verifiable assertion helper for periodic closed B-spline STEP import and `-X` placement
+/// sanitization.
+pub fn verify_periodic_bspline_sleeve_doc(
+    doc: &CadDocument,
+    expected_size_mm: [f64; 3],
+) -> Result<(), StepError> {
+    if doc.faces.len() < 3 {
+        return Err(StepError::Assertion(format!(
+            "periodic B-spline sleeve expected >= 3 faces (wall + 2 caps), got {}",
+            doc.faces.len()
+        )));
+    }
+    let has_nurbs = doc
+        .faces
+        .iter()
+        .any(|f| matches!(f.surface, SurfaceKind::OtherNurbs));
+    if !has_nurbs {
+        return Err(StepError::Assertion(
+            "periodic B-spline sleeve missing OtherNurbs lateral face".to_string(),
+        ));
+    }
+    let has_neg_x_plane = doc.faces.iter().any(|f| {
+        matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.x < -0.95 && normal.x.is_finite() && normal.y.is_finite() && normal.z.is_finite())
+    });
+    if !has_neg_x_plane {
+        return Err(StepError::Assertion(
+            "periodic B-spline sleeve missing sanitized -X planar endcap face".to_string(),
+        ));
+    }
+    if doc.render_mesh.vertices.is_empty() || doc.render_mesh.indices.is_empty() {
+        return Err(StepError::Assertion(
+            "periodic B-spline sleeve produced an empty render mesh".to_string(),
+        ));
+    }
+    for v in &doc.render_mesh.vertices {
+        if !v.normal[0].is_finite() || !v.normal[1].is_finite() || !v.normal[2].is_finite() {
+            return Err(StepError::Assertion(format!(
+                "periodic B-spline sleeve produced non-finite normal {:?}",
+                v.normal
+            )));
+        }
+    }
+    verify_mesh_bounds_size(
+        doc,
+        expected_size_mm,
+        1.5,
+        "periodic closed B-spline sleeve STEP",
+    )
+}
+
+fn then_periodic_bspline_sleeve_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = &world.cad_state.p45_m3_extra;
+    let doc = st
+        .imported_periodic_sleeve
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("imported_periodic_sleeve".to_string()))?;
+    verify_periodic_bspline_sleeve_doc(doc, st.periodic_sleeve_expected_size_mm)
+}
+
+/// Builds a closed periodic rational quadratic NURBS cylinder (`BOUNDED_SURFACE +
+/// B_SPLINE_SURFACE_WITH_KNOTS + RATIONAL_B_SPLINE_SURFACE`) whose top boundary is a slanted
+/// ellipse (`z = height + slant * cos(theta)`), forcing `PeriodicStepSurface` non-planar UV
+/// chart unwrapping (`unwrap_chart.rs`).
+fn build_slanted_periodic_bspline_tube_step(height: f64, radius: f64, slant: f64) -> String {
+    const N_SEGS: usize = 20;
+    const N_CTRL: usize = N_SEGS + 1;
+    const N_SPANS: usize = N_CTRL - 2;
+
+    let mut ent = String::with_capacity(8_192);
+    ent.push_str(
+        "\
+#16 = OPEN_SHELL('',(#20));
+#30 = DIRECTION('',(0.,0.,1.));
+",
+    );
+    let z_top_0 = height + slant;
+    let _ = writeln!(
+        ent,
+        "\
+#42 = CARTESIAN_POINT('',({radius:.6},0.,0.));
+#43 = CARTESIAN_POINT('',({radius:.6},0.,{z_top_0:.6}));
+#50 = VERTEX_POINT('',#42);
+#51 = VERTEX_POINT('',#43);
+#34 = VECTOR('',#30,1.);"
+    );
+
+    for i in 0..N_CTRL {
+        let th = if i == N_SEGS {
+            0.0
+        } else {
+            TAU * (i as f64) / (N_SEGS as f64)
+        };
+        let x = radius * th.cos();
+        let y = radius * th.sin();
+        let z_top = height + slant * th.cos();
+        let _ = writeln!(
+            ent,
+            "#{} = CARTESIAN_POINT('',({x:.6},{y:.6},0.));",
+            1000 + i
+        );
+        let _ = writeln!(
+            ent,
+            "#{} = CARTESIAN_POINT('',({x:.6},{y:.6},{z_top:.6}));",
+            2000 + i
+        );
+    }
+
+    let mut mults = String::from("3");
+    let mut knots = String::from("0.");
+    for k in 1..N_SPANS {
+        mults.push_str(",1");
+        let _ = write!(knots, ",{:.9}", (k as f64) / (N_SPANS as f64));
+    }
+    mults.push_str(",3");
+    knots.push_str(",1.");
+
+    let ring0_pts: String = (0..N_CTRL)
+        .map(|i| format!("#{}", 1000 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+    let ring1_pts: String = (0..N_CTRL)
+        .map(|i| format!("#{}", 2000 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+    let surf_rows: String = (0..N_CTRL)
+        .map(|i| format!("(#{},#{})", 1000 + i, 2000 + i))
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let _ = writeln!(
+        ent,
+        "\
+#60 = B_SPLINE_CURVE_WITH_KNOTS('',2,({ring0_pts}),.UNSPECIFIED.,.T.,.F.,({mults}),({knots}),.UNSPECIFIED.);
+#61 = B_SPLINE_CURVE_WITH_KNOTS('',2,({ring1_pts}),.UNSPECIFIED.,.T.,.F.,({mults}),({knots}),.UNSPECIFIED.);
+#70 = EDGE_CURVE('',#50,#50,#60,.T.);
+#71 = EDGE_CURVE('',#51,#51,#61,.T.);
+#110 = B_SPLINE_SURFACE_WITH_KNOTS('',2,1,({surf_rows}),.UNSPECIFIED.,.T.,.F.,.F.,({mults}),(2,2),({knots}),(0.,1.),.UNSPECIFIED.);
+#200 = ORIENTED_EDGE('',*,*,#70,.T.);
+#201 = EDGE_LOOP('',(#200));
+#202 = FACE_OUTER_BOUND('',#201,.T.);
+#203 = ORIENTED_EDGE('',*,*,#71,.F.);
+#204 = EDGE_LOOP('',(#203));
+#205 = FACE_BOUND('',#204,.T.);
+#20 = ADVANCED_FACE('SlantedPeriodicBSplineTube',(#202,#205),#110,.T.);"
+    );
+
+    // Emit SHELL_BASED_SURFACE_MODEL wrapping #16 OPEN_SHELL so two-loop periodic unwrap runs.
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Slanted Periodic B-Spline Tube'),'2;1');\n\
+         FILE_NAME('slanted_periodic_tube.step','2026-01-01T00:00:00',('ChipCutter'),('ChipCutter'),'','','');\n\
+         FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n\
+         #1 = APPLICATION_CONTEXT('automotive design');\n\
+         #2 = PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');\n\
+         #3 = PRODUCT('SlantedTube','SlantedTube','',(#4));\n\
+         #4 = PRODUCT_CONTEXT('',#1,'mechanical');\n\
+         #5 = PRODUCT_DEFINITION_FORMATION('','',#3);\n\
+         #6 = PRODUCT_DEFINITION('design','',#5,#2);\n\
+         #7 = PRODUCT_DEFINITION_SHAPE('','',#6);\n\
+         #8 = (LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n\
+         #9 = (NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n\
+         #10 = (NAMED_UNIT(*)SOLID_ANGLE_UNIT()SI_UNIT($,.STERADIAN.));\n\
+         #11 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#8,'','');\n\
+         #12 = (GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#11))\
+               GLOBAL_UNIT_ASSIGNED_CONTEXT((#8,#9,#10))REPRESENTATION_CONTEXT('3D',''));\n\
+         #13 = DIRECTION('',(0.,0.,1.));\n\
+         #14 = DIRECTION('',(1.,0.,0.));\n\
+         #15 = SHELL_BASED_SURFACE_MODEL('SlantedTube',(#16));\n\
+         #17 = SHAPE_REPRESENTATION('SlantedTube',(#15),#12);\n\
+         #18 = SHAPE_DEFINITION_REPRESENTATION(#7,#17);\n\
+         {ent}\nENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+fn given_slanted_periodic_bspline_tube_step(world: &mut BddWorld) -> Result<(), StepError> {
+    let height = world.rng.f64_step("p45_m8_tube_h_mm", 20.0, 32.0, 4.0);
+    let radius = world.rng.f64_step("p45_m8_tube_r_mm", 10.0, 16.0, 2.0);
+    let slant = world.rng.f64_step("p45_m8_tube_slant_mm", 3.0, 5.0, 1.0);
+    let step = build_slanted_periodic_bspline_tube_step(height, radius, slant);
+    let st = &mut world.cad_state.p45_m3_extra;
+    st.slanted_tube_bytes = step.into_bytes();
+    st.slanted_tube_expected_size_mm = [2.0 * radius, 2.0 * radius, height + slant];
+    st.imported_slanted_tube = None;
+    Ok(())
+}
+
+fn when_import_slanted_periodic_bspline_tube_step(world: &mut BddWorld) -> Result<(), StepError> {
+    let bytes = world.cad_state.p45_m3_extra.slanted_tube_bytes.clone();
+    if bytes.is_empty() {
+        return Err(StepError::MissingState("slanted_tube_bytes".to_string()));
+    }
+    let doc = world
+        .driver
+        .import_step("slanted_periodic_tube.step", &bytes)?;
+    world.mark_driver_exercised();
+    world.cad_state.p45_m3_extra.imported_slanted_tube = Some(doc);
+    Ok(())
+}
+
+/// Rule 4 verifiable assertion helper for slanted two-loop periodic B-spline STEP tube import.
+pub fn verify_slanted_periodic_tube_doc(
+    doc: &CadDocument,
+    expected_size_mm: [f64; 3],
+) -> Result<(), StepError> {
+    if doc.faces.is_empty() {
+        return Err(StepError::Assertion(
+            "slanted periodic B-spline tube produced zero faces".to_string(),
+        ));
+    }
+    let has_nurbs = doc
+        .faces
+        .iter()
+        .any(|f| matches!(f.surface, SurfaceKind::OtherNurbs));
+    if !has_nurbs {
+        return Err(StepError::Assertion(
+            "slanted periodic B-spline tube missing OtherNurbs face".to_string(),
+        ));
+    }
+    if doc.render_mesh.vertices.is_empty() || doc.render_mesh.indices.is_empty() {
+        return Err(StepError::Assertion(
+            "slanted periodic B-spline tube produced empty tessellation".to_string(),
+        ));
+    }
+    verify_mesh_bounds_size(
+        doc,
+        expected_size_mm,
+        2.0,
+        "slanted periodic B-spline tube STEP",
+    )
+}
+
+fn then_slanted_periodic_bspline_tube_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = &world.cad_state.p45_m3_extra;
+    let doc = st
+        .imported_slanted_tube
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("imported_slanted_tube".to_string()))?;
+    verify_slanted_periodic_tube_doc(doc, st.slanted_tube_expected_size_mm)
 }

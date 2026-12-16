@@ -9,12 +9,13 @@ use std::{
     time::Duration,
 };
 
-use chip_cad::{MeshUnitKind, ModelTransform};
+use chip_cad::{MeasureSnapTarget, MeasurementResult, MeshUnitKind, ModelTransform};
+use chip_demos::SampleId;
 use chip_math::{ArcPolyline2D, DVec2, DVec3, RigidFrame3};
 
 use crate::{
     app::{ChipCutterApp, WorkspaceMode, loader::LoadPurpose},
-    panels::GeometryPickTarget,
+    panels::{AlignEdgeTarget, GeometryPickTarget},
     viewport::gizmos::{PartGizmoMode, part_transform::GizmoHandle},
 };
 
@@ -193,5 +194,68 @@ impl ChipCutterApp {
     pub fn set_show_all_setup_toolpaths_headless(&mut self, show_all: bool) {
         self.overlay_prefs.show_all_setup_toolpaths = show_all;
         self.sync_viewport_scene_state();
+    }
+
+    /// Spawns a background load for a catalog 3D STEP/Mesh sample using the production loader.
+    pub fn spawn_catalog_sample_load_headless(
+        &mut self,
+        sample_id: SampleId,
+        seed_demo_ops: bool,
+        ctx: &egui::Context,
+    ) {
+        self.spawn_catalog_sample_load(sample_id, seed_demo_ops, ctx.clone());
+    }
+
+    /// Spawns the built-in CAD Revision v1/v2 demo load via the production loader (exercising
+    /// associative reload & reload summary banner when `load_v2_rebind == true`).
+    pub fn spawn_revision_demo_load_headless(&mut self, load_v2_rebind: bool, ctx: &egui::Context) {
+        self.spawn_revision_demo_load(load_v2_rebind, ctx.clone());
+    }
+
+    /// Installs an exact-`f64` measurement result in `selection.measure_state` (and mirrors it to
+    /// `highlight.measure_state`) so the floating viewport Measurement Readout Card renders in
+    /// `Viewport3D`.
+    pub fn set_measure_result_headless(
+        &mut self,
+        anchor1: Option<MeasureSnapTarget>,
+        anchor2: Option<MeasureSnapTarget>,
+        result: Option<MeasurementResult>,
+    ) {
+        if anchor1.is_none() && anchor2.is_none() && result.is_none() {
+            self.selection.measure_state.reset_all();
+            self.highlight.measure_state = None;
+        } else {
+            let st = crate::viewport::MeasureToolState {
+                hovered_snap: None,
+                anchor1,
+                anchor2,
+                result,
+            };
+            self.selection.measure_state = st.clone();
+            self.highlight.measure_state = Some(st);
+        }
+    }
+
+    /// Triggers an asynchronous background generation batch and cancels it immediately via the
+    /// production `cancel_generation_with_log` toolbar path.
+    pub fn cancel_generation_with_log_headless(&mut self) {
+        self.cancel_generation_with_log();
+    }
+
+    /// Applies interactive viewport face-pick "Lay Flat" orientation to `setup_idx` (both
+    /// single-part and multi-part placement paths in `app/viewport_controller/picking.rs`).
+    pub fn apply_lay_flat_face_headless(&mut self, setup_idx: usize, normal_cad: DVec3) {
+        self.apply_setup_lay_flat_face_normal(setup_idx, normal_cad);
+    }
+
+    /// Applies interactive viewport edge-pick "Align Edge" orientation to `setup_idx` (both
+    /// single-part and multi-part placement paths in `app/viewport_controller/picking.rs`).
+    pub fn apply_align_edge_headless(
+        &mut self,
+        setup_idx: usize,
+        edge_dir_cad: DVec3,
+        target_axis: AlignEdgeTarget,
+    ) {
+        self.apply_setup_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
     }
 }

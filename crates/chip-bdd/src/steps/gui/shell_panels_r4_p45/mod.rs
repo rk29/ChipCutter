@@ -6,18 +6,22 @@
 //! 100% routed through `world.driver.gui_r4_execute(...)` with zero direct GUI state mutations,
 //! zero secondary app creation, and strict Rule 4 public verifiers for every `Then` step.
 
+pub mod m8_steps;
 pub mod settings_sim_vp;
 pub mod shell_picking;
 pub mod wizards_sketch;
 
 use crate::{
     driver::{
-        GuiR4AsyncLoaderCapture, GuiR4DockPanesCapture, GuiR4ExtendedMcpCapture,
-        GuiR4GcodePreviewCapture, GuiR4ImportModalsCapture, GuiR4MachineManagerCapture,
-        GuiR4MenusCommandsCapture, GuiR4Outcome, GuiR4Request, GuiR4SettingsCapture,
-        GuiR4SimHeatmapCapture, GuiR4SimulationUiCapture, GuiR4SketchEditorCapture,
-        GuiR4ViewportExtendedCapture, GuiR4ViewportPickingCapture, GuiR4WelcomeGalleryCapture,
-        GuiR4WorkholdingWizardCapture,
+        GuiM8BackplotGcodeCapture, GuiM8BridgeFocusJobsCapture, GuiM8BrowserSectionsCapture,
+        GuiM8PaletteStatusDiagCapture, GuiM8PickingOrientationCapture,
+        GuiM8SettingsPropsPostCapture, GuiM8SpecialtyCardsCapture, GuiM8ToolbarSamplesCapture,
+        GuiM8ViewportOverlayCapture, GuiM8WizardsVectorCapture, GuiR4AsyncLoaderCapture,
+        GuiR4DockPanesCapture, GuiR4ExtendedMcpCapture, GuiR4GcodePreviewCapture,
+        GuiR4ImportModalsCapture, GuiR4MachineManagerCapture, GuiR4MenusCommandsCapture,
+        GuiR4Outcome, GuiR4Request, GuiR4SettingsCapture, GuiR4SimHeatmapCapture,
+        GuiR4SimulationUiCapture, GuiR4SketchEditorCapture, GuiR4ViewportExtendedCapture,
+        GuiR4ViewportPickingCapture, GuiR4WelcomeGalleryCapture, GuiR4WorkholdingWizardCapture,
     },
     registry::{StepError, StepRegistry},
     world::BddWorld,
@@ -41,12 +45,23 @@ pub struct ShellPanelsR4State {
     pub simulation_ui: Option<GuiR4SimulationUiCapture>,
     pub sim_heatmap: Option<GuiR4SimHeatmapCapture>,
     pub viewport_extended: Option<GuiR4ViewportExtendedCapture>,
+    pub m8_toolbar_samples: Option<GuiM8ToolbarSamplesCapture>,
+    pub m8_viewport_overlays: Option<GuiM8ViewportOverlayCapture>,
+    pub m8_specialty_cards: Option<GuiM8SpecialtyCardsCapture>,
+    pub m8_browser_sections: Option<GuiM8BrowserSectionsCapture>,
+    pub m8_settings_props_post: Option<GuiM8SettingsPropsPostCapture>,
+    pub m8_backplot_gcode: Option<GuiM8BackplotGcodeCapture>,
+    pub m8_bridge_focus_jobs: Option<GuiM8BridgeFocusJobsCapture>,
+    pub m8_picking_orientation: Option<GuiM8PickingOrientationCapture>,
+    pub m8_palette_status_diag: Option<GuiM8PaletteStatusDiagCapture>,
+    pub m8_wizards_vector: Option<GuiM8WizardsVectorCapture>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
     shell_picking::register(reg);
     wizards_sketch::register(reg);
     settings_sim_vp::register(reg);
+    m8_steps::register(reg);
 }
 
 pub(super) fn dispatch_r4(

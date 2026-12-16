@@ -884,13 +884,21 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             180: "p44-m5",
             181: "p44-m6",
             182: "p44-m7",
+            183: "p45-m1",
+            184: "p45-m2",
+            185: "p45-m3",
+            186: "p45-m4",
+            187: "p45-m5",
+            188: "p45-m6",
+            189: "p45-m7",
+            190: "p45-m8",
             145: "M145",
-            183: "M183",
+            191: "M191",
         }
         for ms_num, label in expected.items():
             self.assertEqual(up.fmt_ms_id(ms_num), label)
 
-        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..183
+        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..191
         m = re.search(r"const fmtMs = m => \{([\s\S]*?)\n\s*\};", self.html_text)
         self.assertIsNotNone(m, "Expected inline `const fmtMs = m => { ... };` in docs/progression.html")
         assert m is not None
@@ -903,6 +911,7 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             "m >= 166 && m <= 171",
             "m >= 172 && m <= 175",
             "m >= 176 && m <= 182",
+            "m >= 183 && m <= 190",
         ):
             self.assertIn(phrase, js_body)
 

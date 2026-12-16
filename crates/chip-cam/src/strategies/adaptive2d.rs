@@ -299,7 +299,8 @@ fn emit_closed_cavity_seed(
 ) -> RegionSet2D {
     let ramp_top_z = (prev_level_z + 0.5).min(ctx.heights.feed_z_wcs);
     let angle_rad = ctx.linking.ramp_angle_deg.clamp(0.5, 20.0).to_radians();
-    let min_helix_r = 0.5 * ctx.linking.min_ramp_diameter.value_mm.max(0.2);
+    let max_helix_r = (0.42 * tool_d).max(0.05);
+    let min_helix_r = (0.5 * ctx.linking.min_ramp_diameter.value_mm.max(0.2)).min(max_helix_r);
 
     if !matches!(
         ctx.linking.entry_mode,
@@ -307,7 +308,7 @@ fn emit_closed_cavity_seed(
     ) && let Some(pole) = find_medial_inscribed_pole(region)
         && pole.max_helix_radius_mm >= min_helix_r
     {
-        let r_helix = (pole.max_helix_radius_mm - 0.01).clamp(min_helix_r, 0.42 * tool_d);
+        let r_helix = (pole.max_helix_radius_mm - 0.01).clamp(min_helix_r, max_helix_r);
         let c = pole.center_xy;
         let h_start = c + DVec2::new(r_helix, 0.0);
         let h_opp = c - DVec2::new(r_helix, 0.0);

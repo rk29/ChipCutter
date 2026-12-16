@@ -32,6 +32,17 @@ pub enum GuiR4Request {
     SimulationUiControls,
     SimHeatmapVisual(SimHeatmapVisualMode),
     ViewportExtendedModes,
+    // Feature 4 (`p45-m8` closing coverage): desktop_toolbar_overlays_and_panels_p45.feature
+    M8ToolbarAndSampleLoaders,
+    M8ViewportRotaryGpuCuttersMeasure,
+    M8SpecialtyInspectorCards,
+    M8BrowserModelsAndTools,
+    M8SettingsMcpPropsPostTabs,
+    M8BackplotStockModesAndGcode,
+    M8BridgeFocusAndJobs,
+    M8PickingOrientation,
+    M8CommandPaletteStatusDiagnostics,
+    M8WizardsVectorOptions,
 }
 
 /// Strongly-typed observation outcome returned by [`crate::driver::BddDriver::gui_r4_execute`].
@@ -52,6 +63,16 @@ pub enum GuiR4Outcome {
     SimulationUiControls(GuiR4SimulationUiCapture),
     SimHeatmapVisual(GuiR4SimHeatmapCapture),
     ViewportExtendedModes(GuiR4ViewportExtendedCapture),
+    M8ToolbarAndSampleLoaders(GuiM8ToolbarSamplesCapture),
+    M8ViewportRotaryGpuCuttersMeasure(GuiM8ViewportOverlayCapture),
+    M8SpecialtyInspectorCards(GuiM8SpecialtyCardsCapture),
+    M8BrowserModelsAndTools(GuiM8BrowserSectionsCapture),
+    M8SettingsMcpPropsPostTabs(GuiM8SettingsPropsPostCapture),
+    M8BackplotStockModesAndGcode(GuiM8BackplotGcodeCapture),
+    M8BridgeFocusAndJobs(GuiM8BridgeFocusJobsCapture),
+    M8PickingOrientation(GuiM8PickingOrientationCapture),
+    M8CommandPaletteStatusDiagnostics(GuiM8PaletteStatusDiagCapture),
+    M8WizardsVectorOptions(GuiM8WizardsVectorCapture),
 }
 
 // ── Feature 1 Captures ───────────────────────────────────────────────────────────────────────────
@@ -290,5 +311,111 @@ pub struct GuiR4ViewportExtendedCapture {
     pub gizmo_hover_drag_sketch_stats: GuiViewportRenderStats,
     pub probed_pin_callout_rendered: bool,
     pub sketch_snap_badge_rendered: bool,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+// ── Feature 4 (`p45-m8` closing desktop coverage) Captures ───────────────────────────────────────
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8ToolbarSamplesCapture {
+    pub toolbar_ops_created: usize,
+    pub sketch_created_from_toolbar: bool,
+    pub pure2d_samples_loaded: usize,
+    pub catalog_3d_samples_loaded: usize,
+    pub revision_v2_rebind_completed: bool,
+    pub reload_banner_rendered: bool,
+    pub cancel_generation_logged: bool,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8ViewportOverlayCapture {
+    pub rotary_sector_stats: GuiViewportRenderStats,
+    pub gpu_heightfield_stats: GuiViewportRenderStats,
+    pub gpu_cylindrical_stats: GuiViewportRenderStats,
+    pub specialty_cutters_rendered: usize,
+    pub measure_cards_rendered: usize,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8SpecialtyCardsCapture {
+    pub indexed_rotary_card_rendered: bool,
+    pub feed_optimization_controls_rendered: bool,
+    pub slot_undercut_card_rendered: bool,
+    pub dovetail_card_rendered: bool,
+    pub deburr3d_card_rendered: bool,
+    pub avoid_card_rendered: bool,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8BrowserSectionsCapture {
+    pub multi_body_rows_rendered: bool,
+    pub fixture_badge_rendered: bool,
+    pub transform_badge_rendered: bool,
+    pub models_add_menu_opened: bool,
+    pub tools_sections_rendered: bool,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8SettingsPropsPostCapture {
+    pub mcp_section_guides_rendered: bool,
+    pub mcp_token_generated: bool,
+    pub custom_material_rendered: bool,
+    pub post_tabs_visited: usize,
+    pub post_profile_cloned: bool,
+    pub settings_stability: Option<ModalStabilityReport>,
+    pub post_stability: Option<ModalStabilityReport>,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8BackplotGcodeCapture {
+    pub backplot_stock_modes_rendered: usize,
+    pub backplot_banner_rendered: bool,
+    pub gcode_preview_split_tabs_rendered: bool,
+    pub gcode_export_gate_triggered: bool,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8BridgeFocusJobsCapture {
+    pub focus_targets_succeeded: usize,
+    pub bridge_generate_ok: bool,
+    pub bridge_simulate_ok: bool,
+    pub bridge_export_gcode_ok: bool,
+    pub sim_finish_breakdown_rendered: bool,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8PickingOrientationCapture {
+    pub single_part_lay_flat_applied: bool,
+    pub single_part_align_edge_applied: bool,
+    pub multi_part_lay_flat_applied: bool,
+    pub multi_part_align_edge_applied: bool,
+    pub undo_count_after_picks: usize,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8PaletteStatusDiagCapture {
+    pub palette_commands_executed: usize,
+    pub ops_created_via_palette: usize,
+    pub status_bar_rendered: bool,
+    pub diagnostics_filters_exercised: usize,
+    pub workspace_modes_rendered: usize,
+    pub exotic_glyph_violations: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GuiM8WizardsVectorCapture {
+    pub soft_jaw_options_rendered: bool,
+    pub fixture_plate_options_rendered: bool,
+    pub vector_import_options_rendered: bool,
+    pub soft_jaw_stability: Option<ModalStabilityReport>,
+    pub fixture_plate_stability: Option<ModalStabilityReport>,
     pub exotic_glyph_violations: Vec<String>,
 }
