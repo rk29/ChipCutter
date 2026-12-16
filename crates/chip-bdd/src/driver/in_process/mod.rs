@@ -1176,4 +1176,13 @@ impl BddDriver for InProcessDriver {
             remove_hardware_id,
         )
     }
+
+    fn drive_gui_r3(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        req: crate::driver::GuiR3Request,
+    ) -> Result<crate::driver::GuiR3Outcome, StepError> {
+        crate::driver::gui::remediation_r3::drive_gui_r3_impl(app, ctx, req)
+    }
 }

@@ -7,6 +7,7 @@ mod browser_controls;
 pub mod desktop_ux_p45;
 pub mod formula_functions_p45;
 pub mod inspectors_modals;
+pub mod inspectors_r3_p45;
 mod mcp_agent_status;
 pub mod mcp_bridge_p45;
 mod model_inspector_scope;
@@ -68,6 +69,7 @@ pub fn register(reg: &mut StepRegistry) {
     model_inspector_scope::register(reg);
     pocket_inspector::register(reg);
     inspectors_modals::register(reg);
+    inspectors_r3_p45::register(reg);
     workspace_gizmos::register(reg);
     desktop_ux_p45::register(reg);
     shell_panels_r4_p45::register(reg);

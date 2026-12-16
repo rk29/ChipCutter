@@ -15,6 +15,7 @@ pub(crate) mod mcp_bridge_viewport_p45;
 mod orientation_workholding;
 mod p44_m4_ops;
 mod p45_m3_ops;
+pub(crate) mod remediation_r3;
 pub(crate) mod remediation_r4;
 mod sim_post_bundle;
 mod workholding;
@@ -1321,6 +1322,15 @@ impl BddDriver for GuiDriver {
             updated_clamp,
             remove_hardware_id,
         )
+    }
+
+    fn drive_gui_r3(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        req: crate::driver::GuiR3Request,
+    ) -> Result<crate::driver::GuiR3Outcome, StepError> {
+        remediation_r3::drive_gui_r3_impl(app, ctx, req)
     }
 
     fn gui_r4_execute(

@@ -288,5 +288,6 @@ pub struct GuiState {
     pub mcp_bridge_p45: super::mcp_bridge_p45::McpBridgeWorkflowCapture,
     pub viewport_capture_p45: super::viewport_capture_p45::ViewportCaptureStateP45,
     pub desktop_ux_p45: super::desktop_ux_p45::DesktopUxP45State,
+    pub inspectors_r3_p45: super::inspectors_r3_p45::InspectorsR3P45State,
     pub shell_panels_r4: super::shell_panels_r4_p45::ShellPanelsR4State,
 }

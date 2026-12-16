@@ -15,8 +15,10 @@ pub mod gui;
 pub mod in_process;
 pub mod mcp;
 pub(crate) mod mcp_shared;
+pub mod remediation_r3_types;
 pub mod remediation_r4_types;
 pub mod surface_types;
+pub use remediation_r3_types::*;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -2433,6 +2435,14 @@ pub trait BddDriver {
             self.kind(),
             "GUI-only offscreen wgpu 3D viewport capture",
         ))
+    }
+    fn drive_gui_r3(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _req: GuiR3Request,
+    ) -> Result<GuiR3Outcome, StepError> {
+        Err(not_applicable(self.kind(), "GUI-only desktop r3"))
     }
     fn gui_r4_execute(
         &mut self,
