@@ -266,6 +266,14 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+31,199 Rust SLOC (+42 #[test] + +52 BDD -> 1,360 distinct tests: 1,068 #[test] + 292 Active BDD across 96 features, 1,063/1,063 4-driver parity, 0 NYS, 0 @ignore), "
         "60/60 Python tests, 0 new Rust deps, template-aware reuse 141/613 (23.00%, 3.27x across 2,007 inv, 84 templates matching 1,154 inv, 76.5% inv reused), avg_fn_cx 4.70 (-0.07), 0 files >2.5k"
     ),
+    "v0.45.0": (
+        "Phase 45 (p45-m1\u2013p45-m8): Honest BDD Cleanup & 80%+ Line Coverage Across All 20 Workspace Crates \u2014 "
+        "eliminated all 27/27 audited stretched-step BDD anti-patterns (H1\u2013H13, M1\u2013M9, L1\u2013L5), deleted deep_coverage.rs, removed unasserted sweeps/fake 0-frame GUI parity/Rule 7 bypasses/docgen padding, & locked Rules 8\u20139 ceilings behind mechanical static guardrails (crates/chip-bdd/tests/honesty_guards.rs, 8/8 passing) (p45-m1\u2013p45-m8), "
+        "added live desktop GUI-MCP bridge & headless offscreen wgpu viewport/gizmo BDD (p45-m6), atomic desktop UX/inspector/shell/wizard/sketch scenarios (p45-m7/r3/r4/m8), honest CLI/MCP surface scenarios (p45-m5/r1/r2), and domain CAD/project/stock/CAM/mesh/math/gcode/sketch coverage (p45-m2\u2013p45-m4), "
+        "and captured live verified 4-backend LLVM 23.1.5 coverage achieving 20/20 workspace crates >= 80.0% lines (80.27%\u201397.59%, chip-gui 80.59% [+17.06pp], chip-cli 81.58% [0% docgen]; Core 18: 82.51% lines [151,362/183,448, +9.42pp] / 62.57% branches [24,155/38,602, +9.22pp]; All 20: 83.10% lines [160,374/192,996, +8.95pp] / 62.58% branches [24,880/39,760, +8.96pp]; 5/5 exact deduplication proofs, 0 double-counting); "
+        "+50,946 Rust SLOC (+111 #[test] + +177 BDD -> 1,648 distinct tests: 1,179 #[test] + 469 Active BDD across 122 features, 1,512/1,512 4-driver parity, 0 NYS, 0 @ignore), "
+        "60/60 Python tests, 0 new Rust deps, template-aware reuse 198/1,025 (19.32%, 2.86x across 2,935 inv, 124 templates), avg_fn_cx 4.62 (-0.08), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -342,6 +350,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "46f29eb": [187],  # p45-m5
     "7977c12": [188],  # p45-m6
     "782d983": [189],  # p45-m7
+    "07c2993": [190],  # p45-m8
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -439,6 +448,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1797226272,
         "label": "Phase 44 \u00b7 v0.44.0 4-Backend BDD & +20pp",
         "detail": "p44-m1\u2013p44-m7: DriverKind::Mcp 4th BDD backend + 28 chip-mcp parity fixes, N-backend schema_version=2 coverage engine & weighted inclusion-exclusion proofs, +52 BDD scenarios across 13 new .feature files (0 edits to 83 existing); Core 18 lines 51.64% -> 73.09% (+21.45pp), All 20 lines 49.88% -> 74.15% (+24.27pp), chip-mcp 25.92% -> 75.27% (+49.35pp), branches 53.35% / 53.62% (0 double-counting); +31,199 SLOC, 292 Active BDD across 96 features (1,063/1,063 4-driver parity, 0 NYS, 0 @ignore), 1,360 tests + 60 Py, reuse 141/613 (23.00%, 3.27x across 2,007 inv), Cx 4.70 (-0.07), 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1797405662,
+        "label": "Phase 45 \u00b7 v0.45.0 Honest BDD & 20/20 >=80%",
+        "detail": "p45-m1\u2013p45-m8: Closed 27/27 stretched-step BDD anti-patterns (deleted deep_coverage.rs, locked Rules 8\u20139 honesty_guards.rs 8/8), added live GUI-MCP bridge & headless wgpu viewport BDD, +177 BDD scenarios across +26 .feature files -> 469 Active across 122 features (1,512/1,512 4-driver parity, 0 NYS, 0 @ignore); ALL 20/20 crates >= 80.0% lines (80.27%\u201397.59%, chip-gui 80.59% [+17.06pp], chip-cli 81.58% [0% docgen]), Core 18 82.51% L (+9.42pp) / 62.57% B (+9.22pp), All 20 83.10% L (+8.95pp) / 62.58% B (+8.96pp) (5/5 proofs, 0 double-counting); +50,946 SLOC, 1,648 tests + 60 Py, 124 templates (198/1,025 = 19.32%, 2.86x across 2,935 inv), Cx 4.62 (-0.08), 0 >2.5k",
         "kind": "milestone",
     },
 ]

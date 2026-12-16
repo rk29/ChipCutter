@@ -334,7 +334,11 @@
     "2026-12-16T00": {"calls": 66, "input_tokens": 1376953, "cache_read_tokens": 13285114, "output_tokens": 30752},
     "2026-12-16T01": {"calls": 54, "input_tokens": 300579, "cache_read_tokens": 8232969, "output_tokens": 24633},
     "2026-12-16T02": {"calls": 163, "input_tokens": 1904662, "cache_read_tokens": 51467699, "output_tokens": 162913},
-    "2026-12-16T03": {"calls": 10, "input_tokens": 512417, "cache_read_tokens": 4392681, "output_tokens": 7425}
+    "2026-12-16T03": {"calls": 22, "input_tokens": 572092, "cache_read_tokens": 7546105, "output_tokens": 34635},
+    "2026-12-16T04": {"calls": 35, "input_tokens": 135210, "cache_read_tokens": 1824906, "output_tokens": 11034},
+    "2026-12-16T05": {"calls": 21, "input_tokens": 56254, "cache_read_tokens": 1740816, "output_tokens": 6452},
+    "2026-12-16T06": {"calls": 2, "input_tokens": 5350, "cache_read_tokens": 187095, "output_tokens": 1023},
+    "2026-12-16T07": {"calls": 44, "input_tokens": 848670, "cache_read_tokens": 3907567, "output_tokens": 45381}
   },
   "daily_by_model": {
     "2026-11-17": {
@@ -444,8 +448,8 @@
       "unspecified": {"calls": 11, "input_tokens": 96308, "cache_read_tokens": 5590854, "output_tokens": 75445}
     },
     "2026-12-16": {
-      "gemini-4-neon-high": {"calls": 292, "input_tokens": 3989118, "cache_read_tokens": 76969422, "output_tokens": 220331},
-      "unspecified": {"calls": 1, "input_tokens": 105493, "cache_read_tokens": 409041, "output_tokens": 5392}
+      "gemini-4-neon-high": {"calls": 405, "input_tokens": 5091438, "cache_read_tokens": 87264305, "output_tokens": 304086},
+      "unspecified": {"calls": 2, "input_tokens": 108332, "cache_read_tokens": 927966, "output_tokens": 12737}
     }
   },
   "by_model": {
@@ -453,7 +457,7 @@
     "gemini-4-carbon-medium": {"calls": 1523, "input_tokens": 17110475, "cache_read_tokens": 362804504, "output_tokens": 2278265},
     "gemini-4-hydrogen-medium": {"calls": 11, "input_tokens": 47356, "cache_read_tokens": 95544, "output_tokens": 2605},
     "gemini-4-hydrogen-tiered-high": {"calls": 9, "input_tokens": 26690, "cache_read_tokens": 19367, "output_tokens": 7688},
-    "gemini-4-neon-high": {"calls": 28660, "input_tokens": 248767471, "cache_read_tokens": 6241485020, "output_tokens": 40268638},
-    "unspecified": {"calls": 315, "input_tokens": 8404082, "cache_read_tokens": 69996143, "output_tokens": 847592}
+    "gemini-4-neon-high": {"calls": 28773, "input_tokens": 249869791, "cache_read_tokens": 6251779903, "output_tokens": 40352393},
+    "unspecified": {"calls": 316, "input_tokens": 8406921, "cache_read_tokens": 70515068, "output_tokens": 854937}
   }
 }

@@ -1,13 +1,29 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `2fec6f3` · `v0.44.0`)
+# ChipCutter Project Progression Analysis (`6441f7e` → `8c8ce79` · `v0.45.0`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All **540** first-parent mainline commits (`6441f7e` → `2fec6f3`, covering **Phase 44 (`p44-m1–p44-m7`, `v0.44.0`)**: 4th MCP BDD Backend, N-Backend Coverage Pipeline, & `+20pp` Behavioral Coverage Expansion through tagged **`v0.44.0`** (`2fec6f3`) — 10 commits since `v0.43.0` `026c0a7`, 18 commits since `v0.42.0` `6d84e03`), **6,128** unique blobs (`4,705` `.rs`, `51` `.wgsl`, `357` `.feature`, `1,015` `.md`)  
-> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 14, 2026 05:31 UTC** (**27.2 days**)  
-> **Delivery milestones:** **182 / 182** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7`), **56** tagged releases (`v0.7.0`–`v0.44.0`: `38` minor, `18` patch), **33** gallery cards (**33** embedded `320×198` JPEG thumbnails, `607.5 KB`; **34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`), **58** MCP tools (`49` core headless + `9` live GUI)
+> **Scope analyzed:** All **557** first-parent mainline commits (`6441f7e` → `8c8ce79`, covering **Phase 45 (`p45-m1–p45-m8`, `v0.45.0`)**: Honest BDD Cleanup & `80%+` Line Coverage Across All 20 Workspace Crates through tagged **`v0.45.0`** (`8c8ce79`) — 17 commits since `v0.44.0` `2fec6f3`, 27 commits since `v0.43.0` `026c0a7`), **6,529** unique blobs (`5,035` `.rs`, `51` `.wgsl`, `407` `.feature`, `1,036` `.md`)  
+> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 16, 2026 07:21 UTC** (**29.3 days**)  
+> **Delivery milestones:** **190 / 190** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8`), **57** tagged releases (`v0.7.0`–`v0.45.0`: `39` minor, `18` patch), **33** gallery cards (**33** embedded `320×198` JPEG thumbnails, `607.5 KB`; **34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`), **58** MCP tools (`49` core headless + `9` live GUI)
 
 ---
 
-## 1. Snapshot Summary at `v0.44.0` (`2fec6f3`)
+## 0. Latest Tagged Release Summary — `v0.45.0` (`8c8ce79` · Phase 45 `p45-m1`–`p45-m8`)
+
+| Metric | `8c8ce79` (`v0.45.0`) | `Δ` vs `v0.44.0` (`2fec6f3`) | Notes |
+|---|---:|---:|---|
+| **Total Rust SLOC** | **`507,628`** | `+50,946` (`+11.2%`) | `564,006` physical `.rs` lines (`345,933` shipped 20 crates [`+1,840`] + `161,695` `chip-bdd` [`+49,106`]); `96.4%` of Phase 45 growth is honest `chip-bdd` drivers/steps/Rule 4 negative tests |
+| **Gherkin `.feature` Specs** | **`4,044` SLOC** | `+1,247` (`+44.6%`) | **`122`** `.feature` files (`+26` new) · **`469`** Active scenarios (`+177`), **`0` `@ignore`**, `0` `@disabled` (`6.26` avg steps/scen, `1.86` active scen/kLOC) |
+| **Automated Tests** | **`1,179` `#[test]` + `469` BDD + `60` Py** | **`+111`** / **`+177`** / `±0` | **`1,648`** distinct Rust/BDD tests (`888` shipped + `291` `chip-bdd` meta/honesty tests + `469` Active BDD) + **`60/60`** Python telemetry/coverage tests |
+| **4-Driver BDD Parity** | **`1,512 / 1,512`** (`0` NYS · `0` `@ignore`) | **`+449` runs** | `429/429` in-process · `331/331` CLI · `428/428` GUI · `324/324` MCP across `CHIP_BDD_SEEDS=3` |
+| **BDD Code Coverage (`Core 18` · LLVM)** | **`82.51%` L · `62.57%` B** | **`+9.42 pp` L · `+9.22 pp` B** | **`151,362 / 183,448` lines** & **`24,155 / 38,602` branches** (`All 20`: **`83.10%` L** [`+8.95 pp`, `160,374/192,996`] / **`62.58%` B** [`+8.96 pp`, `24,880/39,760`]); **ALL `20 / 20` crates `>= 80.0%` lines** (`80.27%`–`97.59%`), `5/5` exact proofs (`0` double-counting), `4` history entries |
+| **Cyclomatic Complexity** | `52,223` total · **`4.62`** avg/fn | `+4,791` · **`-0.08`** | Further reduced workspace average complexity (`4.70 → 4.62`, well below `4.75` watch ceiling) |
+| **Modularity (`2,500` LOC Ceiling)** | **`0` shipped / `0` `chip-bdd` `> 2.5k`** | `p95` `1,771 → 1,758` (`-13`) | Max shipped `app/mod.rs` (`2,424` LOC, untouched), max `chip-bdd` `driver/mod.rs` (`2,481` LOC) |
+| **BDD Step Reuse (Template-Aware)** | **`198 / 1,025` (`19.32%`)** · `2,935` steps · **`2.86×`** | `+57` reused · `+40` templates (`124`) | Honest Rules 8–9 split replaced coarse Phase 44 macros with literal atomic single-behavior scenarios (exact Rust↔Python parity verified) |
+| **LLM Token Usage** | **`7.00B`** @HEAD · **`7.00B`** ledger · **`96.0%`** hit | `+702.3M` (`+2.92M` out) | `30,611` calls @HEAD (`43.47M` out); full ledger `7,003,466,005` total / `43.48M` out (`30,635` calls, **`85.7` out tok/SLOC** vs `88.8` at `v0.44.0`) across `27` active UTC days |
+
+---
+
+## 1. Prior Baseline Reference — Snapshot Summary at `v0.44.0` (`2fec6f3`)
 
 | Metric | `2fec6f3` (`v0.44.0`) | `Δ` vs `v0.43.0` (`026c0a7`) | `Δ` vs `v0.42.0` (`6d84e03`) | Notes |
 |---|---:|---:|---:|---|
@@ -336,14 +352,14 @@ Tracked deterministically in the privacy-safe aggregate ledger [`docs/token-usag
 
 ---
 
-## 6. Phase 45 (`p45-m1`–`p45-m8`) Honest BDD Cleanup & `20/20 >= 80%` Live Convergence Snapshot
+## 6. Phase 45 (`p45-m1`–`p45-m8` · Tagged `v0.45.0` `8c8ce79`) Honest BDD Cleanup & `20/20 >= 80%` Live Convergence
 
-Completed on `phase-45-m8` (pre-tag `v0.45.0`; `docs/bdd-coverage.json` refreshed live under `rustc 1.100.1` / `LLVM 23.1.5` with `RAYON_NUM_THREADS=1 WGPU_BACKEND=vulkan`, `schema_version = 2`, `5/5` deduplication proofs `true`, preserving `v0.43.0` and `v0.44.0` history monotonically):
+Released as **`v0.45.0`** (`8c8ce79`, `2026-12-16T07:21:02Z`; `docs/bdd-coverage.json` refreshed live on the tagged release commit under `rustc 1.100.1` / `LLVM 23.1.5` with `RAYON_NUM_THREADS=1 WGPU_BACKEND=vulkan`, `schema_version = 2`, `5/5` deduplication proofs `true`, `4` history entries preserving `v0.43.0` and `v0.44.0` monotonically):
 
 - **Honest BDD Cleanup (`27 / 27` Closed + Mechanical Guardrails):** Deleted `crates/chip-bdd/src/steps/gui/inspectors_modals/deep_coverage.rs` (`H1`), removed all unasserted `let _ =` sweeps, fake `0`-frame GUI parity, Rule 7 direct state mutations, `chip_cli::docgen` padding, and `world.driver` bypasses across `H1`–`H13`, `M1`–`M9`, and `L1`–`L5`, and locked all ceilings permanently inside `crates/chip-bdd/tests/honesty_guards.rs` (`8/8` passing).
 - **Behavioral Catalog & 4-Driver Parity (`292` → `469` Active Scenarios across `122` `.feature` Files):** Promoted `26` new focused `.feature` files (plus User-Approved Rule 5 honest splits) with **`1,512 / 1,512`** 4-driver executions (`in-process 429/429`, `cli 331/331`, `gui 428/428`, `mcp 324/324`; **`0` failed**, **`0` `@ignore`**, **`0` `@disabled`**, **`0` `Not Yet Supported`** across `CHIP_BDD_SEEDS=3`), **`124`** parameterized templates (`198 / 1,025` = `19.32%`, `2.86×` across `2,935` invocations, `0` unused bindings/variants, exact Rust↔Python parity), and `60/60` Python unit tests green.
-- **Live 4-Backend LLVM Coverage (`9/20` → `20/20` Workspace Crates `>= 80.0%` Combined Lines):**
-  - **`Core (18)`:** **`82.54%` lines** (`151,412 / 183,442`, **`+9.45 pp`** vs `v0.44.0`) / **`62.59%` branches** (`24,162 / 38,602`, **`+9.24 pp`**); unique lines: `IP 79` / `CLI 11,431` / `GUI 1,483` / `MCP 4,436`; shared: `2-way 53,515` / `3-way 2,629` / `All 4 77,839`.
-  - **`All (20)`:** **`83.13%` lines** (`160,424 / 192,990`, **`+8.98 pp`** vs `v0.44.0`) / **`62.59%` branches** (`24,887 / 39,760`, **`+8.97 pp`**).
-  - **All `20 / 20` Crates `>= 80.0%`:** `chip-cad` **`80.27%`** (`+9.30 pp`), `chip-gcode` **`80.55%`** (`+5.89 pp`), **`chip-gui` `80.59%`** (**`+17.06 pp`** even after deleting `deep_coverage.rs`!), `chip-mcp` **`81.47%`** (`+6.20 pp`), `chip-post` **`81.51%`** (`+0.58 pp`), `chip-cli` **`81.58%`** (`+9.60 pp`, `0%` `docgen`), `chip-cam` **`82.82%`** (`+3.29 pp`), `chip-bvh` **`83.61%`**, `chip-sketch` **`83.95%`** (`+7.57 pp`), `chip-stock` **`83.97%`** (`+4.73 pp`), `chip-project` **`84.57%`** (`+9.71 pp`), `chip-tools` **`84.83%`** (`+4.40 pp` post-`H7`), `chip-mesh-io` **`85.08%`** (`+21.25 pp`), `chip-geom2d` **`85.41%`**, `chip-cl` **`86.68%`**, `chip-sim` **`87.03%`**, `chip-math` **`88.75%`** (`+14.99 pp`), `chip-demos` **`94.20%`**, `chip-fixtures` **`94.95%`**, and `chip-machines` **`97.59%`**.
-- **Modularity & Dependency Hygiene:** Zero new external Rust crate dependencies (`cargo deny check` green across default + `flatpak-portal`) and zero touched/new production `.rs` or `.py` files above `2,500` LOC (`crates/chip-bdd/src/driver/mod.rs` held at `2,481` LOC).
+- **Live 4-Backend LLVM Coverage on Tagged `v0.45.0` (`8c8ce79`, `9/20` → `20/20` Workspace Crates `>= 80.0%` Combined Lines):**
+  - **`Core (18)`:** **`82.51%` lines** (`151,362 / 183,448`, **`+9.42 pp`** vs `v0.44.0`) / **`62.57%` branches** (`24,155 / 38,602`, **`+9.22 pp`**).
+  - **`All (20)`:** **`83.10%` lines** (`160,374 / 192,996`, **`+8.95 pp`** vs `v0.44.0`) / **`62.58%` branches** (`24,880 / 39,760`, **`+8.96 pp`**).
+  - **All `20 / 20` Crates `>= 80.0%`:** `chip-cad` **`80.27%`** (`+9.30 pp`), `chip-gcode` **`80.55%`** (`+5.89 pp`), **`chip-gui` `80.59%`** (**`+17.06 pp`** even after deleting `deep_coverage.rs`!), `chip-mcp` **`81.47%`** (`+6.20 pp`), `chip-post` **`81.51%`** (`+0.58 pp`), `chip-cli` **`81.58%`** (`+9.60 pp`, `0%` `docgen`), `chip-cam` **`82.66%`** (`+3.13 pp`), `chip-bvh` **`83.61%`**, `chip-sketch` **`83.95%`** (`+7.57 pp`), `chip-stock` **`83.97%`** (`+4.73 pp`), `chip-project` **`84.57%`** (`+9.71 pp`), `chip-tools` **`84.83%`** (`+4.40 pp` post-`H7`), `chip-mesh-io` **`85.08%`** (`+21.25 pp`), `chip-geom2d` **`85.41%`**, `chip-cl` **`86.68%`**, `chip-sim` **`87.10%`**, `chip-math` **`88.75%`** (`+14.99 pp`), `chip-demos` **`94.20%`**, `chip-fixtures` **`94.95%`**, and `chip-machines` **`97.59%`**.
+- **Modularity & Dependency Hygiene:** Zero new external Rust crate dependencies (`cargo deny check` green across default + `flatpak-portal`) and zero touched/new production `.rs` or `.py` files above `2,500` LOC (`crates/chip-gui/src/app/mod.rs` held at `2,424` LOC, `crates/chip-bdd/src/driver/mod.rs` held at `2,481` LOC, workspace `avg_fn_cx` dropped `4.70 → 4.62`).
