@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.45.0" date="2026-12-16">
+      <description>
+        <p>Feature release completing Phase 45 Honest BDD Cleanup &amp; 80%+ Line Coverage Across All 20 Workspace Crates (p45-m1–p45-m8):</p>
+        <ul>
+          <li>Eliminated all 27 audited stretched-step BDD anti-patterns (H1–H13, M1–M9, L1–L5), removing deep_coverage.rs, unasserted sweeps, fake 0-frame GUI parity, Rule 7 direct state bypasses, and driver bypasses while permanently locking Rules 8–9 honesty ceilings behind mechanical static guardrails (crates/chip-bdd/tests/honesty_guards.rs).</li>
+          <li>Added live desktop GUI–MCP bridge and headless offscreen wgpu viewport/gizmo behavioral verification alongside atomic desktop UX, CAD/project, stock/CAM, CLI, and MCP scenarios—reaching 469 Active BDD scenarios across 122 feature files (1,512/1,512 4-driver parity, 0 @ignore, 0 unsupported).</li>
+          <li>Lifted live verified 4-backend LLVM 23.1.5 behavior-test-only line coverage to 80%+ across all 20/20 workspace crates (Core 18: 82.54% lines / 62.59% branches; All 20: 83.13% lines / 62.59% branches; chip-gui: 80.59%; chip-cli: 81.58% with 0% docgen; 5/5 exact deduplication proofs, 0 double-counting).</li>
+          <li>Fixed a 3-seed helical ramp radius clamp bug in Adaptive2D, Pocket2D, and VCarve strategies and refined B-axis rotary stickout reach handling with zero new external Rust crate dependencies.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.44.0" date="2026-12-14">
       <description>
         <p>Feature release completing Phase 44 4th MCP BDD Backend, N-Backend Coverage Pipeline, &amp; +20pp Behavioral Coverage Expansion (p44-m1–p44-m7):</p>
