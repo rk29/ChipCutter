@@ -14,6 +14,7 @@ mod orientation_workholding;
 mod p44_m4_ops;
 mod p45_m3_ops;
 mod parity_surface;
+mod remediation_r2;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1400,5 +1401,15 @@ impl BddDriver for CliDriver {
             model_bytes,
             output_dir,
         )
+    }
+
+    fn cli_run_r2_action(
+        &mut self,
+        action: crate::driver::remediation_r2_types::CliR2Action,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<crate::driver::remediation_r2_types::CliR2Outcome, StepError> {
+        self.cli_run_r2_action_impl(action, project, model_bytes, extra_model_files)
     }
 }

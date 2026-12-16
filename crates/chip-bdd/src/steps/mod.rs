@@ -8,6 +8,7 @@ pub mod cam_boundaries;
 pub mod cam_rotary;
 pub mod cli_full_parity;
 pub mod cli_human_errors_p45;
+pub mod cli_remediation_r2_p45;
 pub(crate) mod common;
 pub mod contextual;
 pub mod fixture_plate;
@@ -67,5 +68,6 @@ pub fn build_default_registry() -> StepRegistry {
     mcp_remediation_r1_p45::register(&mut reg);
     cli_full_parity::register(&mut reg);
     cli_human_errors_p45::register(&mut reg);
+    cli_remediation_r2_p45::register(&mut reg);
     reg
 }

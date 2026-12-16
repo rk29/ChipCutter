@@ -16,6 +16,7 @@ pub mod in_process;
 pub mod mcp;
 pub(crate) mod mcp_shared;
 pub mod remediation_r1_types;
+pub mod remediation_r2_types;
 pub mod remediation_r3_types;
 pub mod remediation_r4_types;
 pub mod surface_types;
@@ -2459,6 +2460,15 @@ pub trait BddDriver {
         _req: McpEdgeWorkflowRequest<'_>,
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
         Err(not_applicable(self.kind(), "MCP-only executor workflow"))
+    }
+    fn cli_run_r2_action(
+        &mut self,
+        _action: remediation_r2_types::CliR2Action,
+        _project: &mut ProjectDocument,
+        _model_bytes: Option<(&str, &[u8])>,
+        _extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<remediation_r2_types::CliR2Outcome, StepError> {
+        Err(not_applicable(self.kind(), "CLI-only subcommand workflow"))
     }
 }
 
