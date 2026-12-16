@@ -15,14 +15,26 @@ use crate::{
     gen_ctx::GenCtx,
     registry::StepError,
     steps::{
-        cad::CadState, cam_2d::Cam2dState, cam_3d::Cam3dState, cam_boundaries::CamBoundariesState,
-        cam_rotary::CamRotaryState, cli_full_parity::CliFullParityState,
-        cli_human_errors_p45::CliHumanErrorsState, fixture_plate::FixturePlateBddState,
-        global_tools_derived_presets::GlobalToolsDerivedPresetsState, gui::GuiState,
-        keepout_reach::KeepoutReachState, materials::MaterialsState,
-        mcp_automation::McpAutomationState, mcp_http_sessions_p45::McpHttpSessionsState,
-        orientation_workholding::OrientationWorkholdingState, post::PostState,
-        project::ProjectState, setups::SetupsState, simulation::SimulationState,
+        cad::CadState,
+        cam_2d::Cam2dState,
+        cam_3d::{Cam3dState, CamRemediationR1State},
+        cam_boundaries::CamBoundariesState,
+        cam_rotary::CamRotaryState,
+        cli_full_parity::CliFullParityState,
+        cli_human_errors_p45::CliHumanErrorsState,
+        fixture_plate::FixturePlateBddState,
+        global_tools_derived_presets::GlobalToolsDerivedPresetsState,
+        gui::GuiState,
+        keepout_reach::KeepoutReachState,
+        materials::MaterialsState,
+        mcp_automation::McpAutomationState,
+        mcp_http_sessions_p45::McpHttpSessionsState,
+        mcp_remediation_r1_p45::McpRemediationR1State,
+        orientation_workholding::OrientationWorkholdingState,
+        post::PostState,
+        project::ProjectState,
+        setups::SetupsState,
+        simulation::SimulationState,
         sketches::SketchesState,
     },
 };
@@ -125,6 +137,8 @@ pub struct BddWorld {
     pub cli_full_parity: CliFullParityState,
     pub cli_human_errors: CliHumanErrorsState,
     pub mcp_http_sessions: McpHttpSessionsState,
+    pub mcp_remediation_r1: McpRemediationR1State,
+    pub cam_r1: CamRemediationR1State,
 }
 
 impl BddWorld {
@@ -177,6 +191,8 @@ impl BddWorld {
             cli_full_parity: CliFullParityState::default(),
             cli_human_errors: CliHumanErrorsState::default(),
             mcp_http_sessions: McpHttpSessionsState::default(),
+            mcp_remediation_r1: McpRemediationR1State::default(),
+            cam_r1: CamRemediationR1State::default(),
         }
     }
 

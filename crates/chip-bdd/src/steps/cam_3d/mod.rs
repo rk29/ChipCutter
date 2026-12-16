@@ -8,6 +8,7 @@ mod extended_strategies;
 mod extended_strategies_suite;
 mod finishing_advisor_p45;
 mod lifecycle_advisor;
+mod remediation_r1_p45;
 mod rotary;
 mod state;
 mod surfacing;
@@ -57,6 +58,16 @@ pub use lifecycle_advisor::{
     verify_feed_opt_slows_corners_and_concave_arcs, verify_initial_advisor_critical_hazard,
     verify_suppressed_excluded_from_gen_and_post, verify_upstream_edit_flags_downstream_rest_dirty,
 };
+pub use remediation_r1_p45::CamRemediationR1State;
+#[cfg(test)]
+pub use remediation_r1_p45::{
+    verify_b_axis_y_cylinder_rotary, verify_blind_slot_entry_bore_and_multipass,
+    verify_composed_multipart_toolpath_spans_both, verify_explicit_deburr_bore_and_open_chain,
+    verify_facing_covers_aligned_fixed_box_stock, verify_full_turn_box_spiral_multi_radial_passes,
+    verify_parallel_3d_clears_cad_face_avoid_region, verify_partial_sector_spiral_window,
+    verify_rapid_fixture_routing_lifted_over_clamp, verify_rotary2linear_step_window,
+    verify_specialty_fusion_import,
+};
 pub(crate) use rotary::{
     then_validation_fails_for_inverted_rotary_span, then_validation_warns_wrapped_chuck_intrusion,
 };
@@ -88,4 +99,5 @@ pub fn register(reg: &mut StepRegistry) {
     lifecycle_advisor::register(reg);
     extended_strategies::register(reg);
     finishing_advisor_p45::register(reg);
+    remediation_r1_p45::register(reg);
 }

@@ -18,6 +18,7 @@ pub mod materials;
 pub mod mcp_automation;
 pub mod mcp_full_surface;
 pub mod mcp_http_sessions_p45;
+pub mod mcp_remediation_r1_p45;
 pub mod orientation_workholding;
 pub mod params;
 pub mod post;
@@ -63,6 +64,7 @@ pub fn build_default_registry() -> StepRegistry {
     orientation_workholding::register(&mut reg);
     mcp_automation::register(&mut reg);
     mcp_http_sessions_p45::register(&mut reg);
+    mcp_remediation_r1_p45::register(&mut reg);
     cli_full_parity::register(&mut reg);
     cli_human_errors_p45::register(&mut reg);
     reg

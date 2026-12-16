@@ -12,6 +12,7 @@ mod mcp_automation;
 mod orientation_workholding;
 mod p44_m4_ops;
 mod p45_m3_ops;
+mod remediation_r1;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1366,5 +1367,12 @@ impl BddDriver for McpDriver {
             model_bytes,
             output_dir,
         )
+    }
+
+    fn mcp_execute_edge_workflow(
+        &mut self,
+        req: crate::driver::McpEdgeWorkflowRequest<'_>,
+    ) -> Result<crate::driver::McpEdgeWorkflowOutcome, StepError> {
+        self.mcp_execute_edge_workflow_impl(req)
     }
 }

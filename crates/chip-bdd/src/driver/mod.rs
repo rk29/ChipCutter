@@ -15,9 +15,11 @@ pub mod gui;
 pub mod in_process;
 pub mod mcp;
 pub(crate) mod mcp_shared;
+pub mod remediation_r1_types;
 pub mod remediation_r3_types;
 pub mod remediation_r4_types;
 pub mod surface_types;
+pub use remediation_r1_types::*;
 pub use remediation_r3_types::*;
 
 use std::{
@@ -2451,6 +2453,12 @@ pub trait BddDriver {
         _req: GuiR4Request,
     ) -> Result<GuiR4Outcome, StepError> {
         Err(not_applicable(self.kind(), "GUI-only desktop r4"))
+    }
+    fn mcp_execute_edge_workflow(
+        &mut self,
+        _req: McpEdgeWorkflowRequest<'_>,
+    ) -> Result<McpEdgeWorkflowOutcome, StepError> {
+        Err(not_applicable(self.kind(), "MCP-only executor workflow"))
     }
 }
 
