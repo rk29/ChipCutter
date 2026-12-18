@@ -39,15 +39,11 @@ ChipCutter's unscheduled backlog captures candidate capabilities for future phas
    - **11.1 Tabbed Open Projects & Tab Management:** Support having multiple open projects simultaneously as tabs in the GUI, with the ability to close tabs individually as well as close all open tabs at once.
 12. **Improved 2D Sketching Support:**
    - **12.1 Geometric Sketch Constraints:** Enhance 2D sketching with simple geometric constraints such as coincident, concentricity, parallelism, perpendicularity, and related sketch relations.
-13. **Improved Model Placement & Multi-Model Positioning:**
-   - **13.1 Viewport Transform Gizmo & Multi-Model Placement:** Improve model placement workflows—especially when working with multiple models—including an interactive movement/rotation gadget (transform gizmo) directly on the 3D viewport.
-14. **V-Carve Toolpath & Post-Processing Investigation:**
-   - **14.1 Unexpected Circles on Real Machine:** Investigate V-Carve machining issues causing unexpected circles to be cut on a physical machine (e.g., arc/G2/G3 generation, radius/center encoding, or toolpath corner artifacts).
-15. **Sample Project Cleanup & Warning Fixes:**
-   - **15.1 Resolve GUI Sample Warnings:** Fix warnings shown by the GUI for existing sample projects (for example, the preset material mismatch in the V-Carve sample).
-16. **Operation UI Clarity & Visual Hierarchy:**
-   - **16.1 Friendly Operation Inspector Layout:** Make the UI more approachable and "friendly" for operations by clearly and graphically representing the most important parameters and status up front, while tucking less important or advanced details "below the fold".
-17. **Open-Boundary & Single-Face Pocket Operations:**
-   - **17.1 Open-Pocket from Single Vertical Face:** Support a pocket operation where the user selects a single vertical face (which may be non-planar, such as cylindrical, rather than strictly planar) and the remaining bounds of the pocket are open against the stock (for example, rounding off the end of a bar). Unlike current tools that require a planar face or a full closed XY loop, the operation should infer the open outer boundary from the stock—or optionally allow selecting stock edges as part of a closed loop if the added UX complexity is warranted.
-18. **2D Drawing Import & Group Scaling:**
-   - **18.1 Scale Imported 2D Drawings as a Single Object:** When importing a 2D drawing containing multiple disjoint shapes, allow scaling (and transforming) the entire drawing together as a single object/group rather than only scaling individual shapes independently.
+13. **V-Carve Toolpath & Post-Processing Investigation:**
+   - **13.1 Unexpected Circles on Real Machine:** Investigate V-Carve machining issues causing unexpected circles to be cut on a physical machine (e.g., arc/G2/G3 generation, radius/center encoding, or toolpath corner artifacts).
+14. **Sample Project Cleanup & Warning Fixes:**
+   - **14.1 Resolve GUI Sample Warnings:** Fix warnings shown by the GUI for existing sample projects (for example, the preset material mismatch in the V-Carve sample).
+15. **Operation UI Clarity & Visual Hierarchy:**
+   - **15.1 Friendly Operation Inspector Layout:** Make the UI more approachable and "friendly" for operations by clearly and graphically representing the most important parameters and status up front, while tucking less important or advanced details "below the fold".
+16. **Open-Boundary & Single-Face Pocket Operations:**
+   - **16.1 Open-Pocket from Single Vertical Face:** Support a pocket operation where the user selects a single vertical face (which may be non-planar, such as cylindrical, rather than strictly planar) and the remaining bounds of the pocket are open against the stock (for example, rounding off the end of a bar). Unlike current tools that require a planar face or a full closed XY loop, the operation should infer the open outer boundary from the stock—or optionally allow selecting stock edges as part of a closed loop if the added UX complexity is warranted.
