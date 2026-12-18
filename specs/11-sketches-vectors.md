@@ -94,3 +94,10 @@ Raw CAD/illustration exports frequently contain disconnected segments, tiny endp
 When creating or editing a `SketchLayer` in `chip-gui`:
 - Camera offers a 1-click **Look At Sketch Plane** orthographic view (while remaining fully viewable and pickable in 3D orbit alongside stock and STEP bodies).
 - **2D Snapping Engine:** Cursor snaps to Grid increments, Sketch Origin (`X0 Y0`), Entity Endpoints/Midpoints/Arc Centers, Stock Corners/Center, and projected STEP B-Rep vertices/hole centers, with live numeric dimension HUD badges.
+
+---
+
+## Whole-Drawing 2D Group Scaling & Layer Transforms (`chip-sketch`, `p46-m2`)
+- `SketchLayer::bounding_box_2d()` computes the combined exact `f64` 2D bounding box across all active entities on a sketch layer.
+- `SketchLayer::transform_entities(&SketchTransform2D, custom_fonts)` scales (uniformly, non-uniformly, or via `fit_width_mm` / `fit_height_mm`), rotates, translates, and optionally centers the entire drawing at `(0, 0)` around `SketchTransformAnchor::{GroupCenter, Origin, Custom(x, y)}` across all seven `SketchEntity` variants (`Polyline`, `Circle`, `Rectangle`, `Slot`, `RegularPolygon`, `PointPattern`, `Text`), clearing stale parametric expressions when baked, calling `rebuild_regions`, and returning structured `SketchError` on `scale <= 0.0`, non-finite inputs, or empty layers.
+- Exposed with full parity across `chip-cli` (`sketch transform`, `sketch import-2d --scale/--fit-width/--fit-height/--center-origin/--rotate`), `chip-mcp` (`cad_import_2d`, `sketch_manage`), and `chip-gui` (`VectorImportModalState`, `SketchInspector` Layer / Group Transform card).

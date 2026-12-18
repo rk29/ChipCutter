@@ -679,6 +679,34 @@ impl ChipCutterApp {
         self.assets.part_cads.get(model_id).map(|m| m.doc.as_ref())
     }
 
+    /// Returns a map of all loaded part [`CadDocument`]s keyed by `model_id`.
+    #[must_use]
+    pub fn part_cad_docs_headless(&self) -> std::collections::BTreeMap<String, CadDocument> {
+        self.assets
+            .part_cad_docs(&self.project)
+            .into_iter()
+            .map(|(k, v)| (k, v.clone()))
+            .collect()
+    }
+
+    /// Arranges included parts in `self.project.setups[setup_idx]` with atomic Undo,
+    /// cache invalidation, and viewport sync.
+    pub fn arrange_setup_parts_headless(
+        &mut self,
+        setup_idx: usize,
+        options: &chip_project::ArrangePartsOptions,
+    ) -> Result<chip_project::ArrangePartsReport, String> {
+        let part_cads = self.part_cad_docs_headless();
+        self.history
+            .record_before_edit("Arrange Setup Parts", None, &self.project);
+        let report =
+            chip_project::arrange_setup_parts(&mut self.project, setup_idx, &part_cads, options)
+                .map_err(|e| e.to_string())?;
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(report)
+    }
+
     /// Composes and returns the Setup-space [`CadDocument`] for `setup_idx` from loaded `part_cads`.
     pub fn composed_setup_cad_headless(&mut self, setup_idx: usize) -> Result<CadDocument, String> {
         let part_cads = self.assets.part_cad_docs(&self.project);

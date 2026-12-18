@@ -149,7 +149,7 @@ fn render_sketch_scroll_body(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     section_card(ui, c1, t1, true, |ui| render_anchor_card(ui, st));
     let c_grp = ("sk_grp_xform", idx);
     let t_grp = "Layer / Group Transform";
-    section_card(ui, c_grp, t_grp, true, |ui| {
+    section_card(ui, c_grp, t_grp, false, |ui| {
         render_group_transform_card(ui, st);
     });
     let c2 = ("sk_auth", idx);

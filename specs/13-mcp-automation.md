@@ -236,3 +236,10 @@ sequenceDiagram
 2. **4th Behavioral Verification Driver (`DriverKind::Mcp` in `crates/chip-bdd/src/driver/mcp/`):**
    - Executes all applicable non-GUI behavioral scenarios (`0` `Not Yet Supported`, `100%` passing) directly in-process via real JSON-RPC 2.0 `McpServer::handle_request` over `HeadlessMcpBackend` with isolated `TempWorkspacePool` project/config roots (zero subprocess spawns, `cfg(test) = false`).
    - Verified alongside `in-process`, `cli`, and `gui` in `.github/workflows/ci.yml`'s 4-driver `bdd-suite` matrix and `scripts/bdd_coverage.py`'s 4-backend `schema_version = 2` LLVM line & branch coverage pipeline, plus dedicated full-surface scenarios in [`behavior/automation/mcp_full_surface_and_resources.feature`](../behavior/automation/mcp_full_surface_and_resources.feature) covering core tool workflows, all static/template resources and guided prompts, default read-only + workspace-escape + `stdio` transport guarantees, and live desktop GUI MCP tools.
+
+---
+
+## 12. Phase 46 Extensions — Multi-Model Arrangement/Alignment & 2D Group Transform Parity (`51` Core / `60` GUI Tools, `p46-m1`–`p46-m2`)
+
+- **New Core Tools (`+2` -> `51` Core / `60` GUI Tools):** `setup_arrange_parts` (`linear_x` / `grid_xy`, `gap_mm`, `max_row_width_mm`, `ground_z`, optional `parts[]`) and `setup_align_parts` (`bottoms` / `tops` / `center_x` / `center_y`, `reference`, optional `parts[]`).
+- **Pose & 2D Group Transform Parity:** Extends `setup_set_model_pose` (`center_xy`, `drop_z0`, `align_top_z0`), `setup_set_part_pose` (`rot_axis`, `rot_angle_deg`, `y_up_to_z_up`, `lay_flat_face`), `cad_import_2d` (`scale`, `fit_width_mm`, `fit_height_mm`, `center_origin`, `rotation_deg`), and `sketch_manage` (`action: "transform"` and `bounding_box_2d` in `action: "inspect"`).

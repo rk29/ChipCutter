@@ -144,6 +144,18 @@ To verify the **exact same `behavior/**/*.feature` scenarios** across every user
 #### Decomposed Atomic `BddDriver` Trait Surface
 `BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes atomic domain primitives across CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/timeline-scrub/posting/bundles, standalone G-code backplot, built-in samples, and MCP automation across all four drivers (`in-process`, `cli`, `gui`, `mcp`).
 
+#### Multi-Driver Parity Scoreboard (Phase 46 — Completed)
+Every applicable scenario across the full **485-scenario** catalog (`126` `.feature` files) runs and passes across all four drivers (**1,555 / 1,555** total executions) with **0 failed**, **0 `@ignore`**, and **0 `Not Yet Supported`** (`CHIP_BDD_SEEDS=3 bdd-report --driver all --fail-on-unsupported --fail-on-ignored`):
+
+| Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `in-process` | 485 | 438 | 438 | 438 | 0 | **0** | 0 | **0** | 47 |
+| `cli` | 485 | 340 | 340 | 340 | 0 | **0** | 0 | **0** | 145 |
+| `gui` | 485 | 444 | 444 | 444 | 0 | **0** | 0 | **0** | 41 |
+| `mcp` | 485 | 333 | 333 | 333 | 0 | **0** | 0 | **0** | 152 |
+
+- **Phase 46 Promotion (`469` → `485` Active Scenarios; `p46-m5`):** Untagged and promoted all `16` incoming scenarios across `4` new `.feature` files (`behavior/setups/multi_model_arrangement_and_pose_parity.feature`, `behavior/sketches/drawing_group_scaling_and_transform.feature`, `behavior/gui/viewport_transform_gizmo_and_placement.feature`, `behavior/gui/drawing_group_scaling_ui.feature`) with `0` edits to the `122` pre-existing `.feature` files, paired with Rule 4 negative unit tests in `crates/chip-bdd/src/p46_negative_tests.rs` and `8/8` `honesty_guards.rs` passing.
+
 #### Multi-Driver Parity Scoreboard (Phase 45 — Completed)
 Every applicable scenario across the full **469-scenario** catalog (`122` `.feature` files) runs and passes across all four drivers (**1,512 / 1,512** total executions) with **0 failed**, **0 `@ignore`**, and **0 `Not Yet Supported`** (`CHIP_BDD_SEEDS=3 bdd-report --driver all --fail-on-unsupported --fail-on-ignored`):
 

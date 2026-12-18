@@ -141,6 +141,7 @@ pub struct BddWorld {
     pub mcp_http_sessions: McpHttpSessionsState,
     pub mcp_remediation_r1: McpRemediationR1State,
     pub cam_r1: CamRemediationR1State,
+    pub p46: crate::driver::p46_types::P46BddState,
 }
 
 impl BddWorld {
@@ -196,6 +197,7 @@ impl BddWorld {
             mcp_http_sessions: McpHttpSessionsState::default(),
             mcp_remediation_r1: McpRemediationR1State::default(),
             cam_r1: CamRemediationR1State::default(),
+            p46: Default::default(),
         }
     }
 

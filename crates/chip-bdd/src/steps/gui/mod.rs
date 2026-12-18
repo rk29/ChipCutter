@@ -11,6 +11,7 @@ pub mod inspectors_r3_p45;
 mod mcp_agent_status;
 pub mod mcp_bridge_p45;
 mod model_inspector_scope;
+pub(crate) mod p46_gizmo_and_scaling;
 mod pocket_inspector;
 mod session_and_viewport;
 pub mod shell_panels_r4_p45;
@@ -73,4 +74,5 @@ pub fn register(reg: &mut StepRegistry) {
     workspace_gizmos::register(reg);
     desktop_ux_p45::register(reg);
     shell_panels_r4_p45::register(reg);
+    p46_gizmo_and_scaling::register(reg);
 }

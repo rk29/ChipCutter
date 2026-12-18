@@ -169,3 +169,12 @@ Extends `Setup.fixtures` (`schema_version = 3` backward-compatible) with waterti
    - Multi-body STEP files preserve their original STEP assembly relative positions by default on import while allowing any individual solid body to be excluded or independently translated/rotated per Setup.
 3. **Multi-Part Volumetric Stock Carryover Divergence Warning (`chip-project/src/validation.rs`):**
    - When a downstream Setup configures `carryover_from_setup_id` on a multi-part job, `detect_carryover_inter_part_divergence` compares pairwise relative rigid transforms between shared included parts across the upstream and downstream Setups and emits a clear non-blocking validation warning whenever two parts moved independently relative to one another (preventing silent rigid-stock misalignment on multi-part Op-2 flips).
+
+---
+
+## Phase 46 (Completed — p46-m1) — Multi-Model Arrangement, Alignment, & CLI/MCP Pose Parity
+
+1. **Deterministic Arrangement & Alignment Engine (`chip-project/src/placement.rs`):**
+   - Adds `SetupArrangeMode` (`LinearX`, `GridXY { max_row_width_mm }`), `PartAlignMode` (`Bottoms`, `Tops`, `CenterX`, `CenterY`), `ZGroundMode` (`Zero`, `StockBottom`, `CustomZ(f64)`), `arrange_setup_parts`, and `align_setup_parts` with deterministic part ordering, dirty-op + carryover + composed-CAD cache invalidation, and structured `PlacementError` validation (negative gap, non-positive row width, unknown part selectors).
+2. **CLI & MCP Pose Parity (`chip-cli`, `chip-mcp`):**
+   - Adds `chipcutter setup arrange-parts` and `chipcutter setup align-parts` CLI subcommands, adds `setup_arrange_parts` and `setup_align_parts` MCP tools, and extends `setup_set_model_pose` (`center_xy`, `drop_z0`, `align_top_z0`) and `setup_set_part_pose` (`rot_axis`, `rot_angle_deg`, `y_up_to_z_up`, `lay_flat_face`) for full core/CLI/MCP parity.

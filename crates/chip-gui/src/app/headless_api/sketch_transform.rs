@@ -92,4 +92,40 @@ impl ChipCutterApp {
         let sz = post_bbox.size();
         Ok((sz.x, sz.y))
     }
+
+    /// Opens the 2D vector import modal for `path` in headless tests.
+    pub fn open_vector_import_modal_headless(&mut self, path: std::path::PathBuf) {
+        self.modals.vector_import.open = true;
+        self.modals.vector_import.load_from_disk_path(path);
+    }
+
+    /// Closes the 2D vector import modal in headless tests.
+    pub fn close_vector_import_modal_headless(&mut self) {
+        self.modals.vector_import.open = false;
+    }
+
+    /// Returns the 2D center `(x, y)` of the current vector import preview sketch's bounding box.
+    #[must_use]
+    pub fn vector_import_preview_center_headless(&self) -> [f64; 2] {
+        self.modals
+            .vector_import
+            .preview_sketch()
+            .and_then(|s| s.bounding_box_2d())
+            .map_or([0.0, 0.0], |bb| {
+                let c = bb.center();
+                [c.x, c.y]
+            })
+    }
+
+    /// Focuses the first sketch in the Inspector for headless UI stability checks.
+    pub fn focus_first_sketch_inspector_headless(&mut self) {
+        if !self.project.sketches.is_empty() {
+            self.selection.inspector_focus = crate::app::InspectorFocus::Sketch { sketch_idx: 0 };
+        }
+    }
+
+    /// Renders the Inspector pane in a headless `egui::Ui` frame.
+    pub fn render_headless_inspector_pane(&mut self, ui: &mut egui::Ui) {
+        self.render_headless_single_pane(ui, crate::app::WorkspacePane::Inspector);
+    }
 }

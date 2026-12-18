@@ -255,3 +255,14 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
 3. **Isolated Standalone G-Code Backplot Workspace Mode (`WorkspaceMode::GCodeBackplot`, `app/backplot.rs`, `p42-m5`):**
    - Adds an isolated `WorkspaceMode::{CamProject, GCodeBackplot}` mode (reachable from `File -> Backplot / Verify G-Code (.nc / .ngc)...`, Welcome Overlay, and `Ctrl+K`) that never creates or mutates any open `ProjectDocument` and executes `chip-project::backplot::run_gcode_backplot` asynchronously on a non-blocking worker thread.
    - Provides a **Backplot Configuration** right-panel inspector (loaded `.nc`/`.ngc` file, explicit/auto stock configuration, per-`T#` tool table overrides, optional reference target CAD/mesh solid, optional machine limits, Tri-Dexel/Heightmap engine selector, and `Re-Run Backplot`), live scrubber-to-line synchronization in **`[G-Code Preview]`** with **click-line-to-scrub** support, and clickable **`[Diagnostics]`** rows displaying 1-based G-code line numbers + raw source blocks that jump both the 3D camera/timeline cursor and highlighted G-code line—passing 10-frame headless `egui` layout-stability checks (`<= 1.0 px`) in Studio Dark & Daylight Light themes.
+
+---
+
+## Phase 46 Extensions — 3D Gizmo Planar Handles, Pivot Modes, & 2D Group Scaling UI (`p46-m3`–`p46-m4`)
+
+1. **Upgraded 3D Viewport Transform Gizmo (`part_transform.rs`, `viewport/overlays.rs`, `shortcuts.rs`, `p46-m3`):**
+   - Adds `GizmoHandle::TranslateXZ` and `GizmoHandle::TranslateYZ` planar handles alongside `TranslateXY` and axial/rotation handles, `PartGizmoPivotMode` (`PartCenter`, `BottomCenter`, `WcsOrigin`), a live numeric drag delta HUD overlay (ASCII-clean), and single-model `G` / `R` / `Esc` discoverability (auto-selecting the sole part on `G`/`R` and dismissing on `Esc`).
+   - Upgrades `setup_inspector/part_placements_card.rs` with `+X Row` / `2D Grid` arrangement, gap & Z-grounding controls, and `Bottoms`/`Tops`/`CenterX`/`CenterY` alignment buttons backed by `chip_project::{arrange_setup_parts, align_setup_parts}`.
+2. **2D Vector Import Scaling & Sketch Inspector Group Transform (`vector_import_modal.rs`, `sketch_inspector/group_transform_card.rs`, `p46-m4`):**
+   - Extends `VectorImportModalState` with uniform scale, `fit_width_mm`/`fit_height_mm`, `center_at_origin`, `rotation_deg`, and live scaled `W x H mm` preview before Commit.
+   - Adds the collapsible **Layer / Group Transform** card in `SketchInspector` showing live group bounds (`W x H mm`, entity & region counts), scale/fit/move/rotate/center controls, single atomic `UndoHistory` snapshot (`"Transform Sketch Layer"`), and `mark_sketch_dependent_ops_dirty`.

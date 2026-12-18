@@ -15,6 +15,7 @@ pub mod gui;
 pub mod in_process;
 pub mod mcp;
 pub(crate) mod mcp_shared;
+pub mod p46_types;
 pub mod remediation_r1_types;
 pub mod remediation_r2_types;
 pub mod remediation_r3_types;
@@ -2469,6 +2470,22 @@ pub trait BddDriver {
         _extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<remediation_r2_types::CliR2Outcome, StepError> {
         Err(not_applicable(self.kind(), "CLI-only subcommand workflow"))
+    }
+    fn p46_execute(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+        _req: p46_types::P46CoreRequest,
+    ) -> Result<p46_types::P46CoreOutcome, StepError> {
+        Err(not_applicable(self.kind(), "Phase 46 core workflow"))
+    }
+    fn p46_gui_execute(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _req: p46_types::P46GuiRequest,
+    ) -> Result<p46_types::P46GuiOutcome, StepError> {
+        Err(not_applicable(self.kind(), "Phase 46 GUI workflow"))
     }
 }
 

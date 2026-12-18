@@ -7,6 +7,7 @@ mod fixtures_keepout;
 mod heights;
 mod helpers;
 pub mod multi_model;
+pub(crate) mod p46_multimodel;
 mod rotary;
 mod state;
 mod stock;
@@ -41,6 +42,7 @@ pub fn register(reg: &mut StepRegistry) {
     wizards::register(reg);
     rotary::register(reg);
     multi_model::register(reg);
+    p46_multimodel::register(reg);
 }
 
 pub(crate) fn when_run_stock_simulation_across_all_setups(

@@ -273,6 +273,157 @@ impl ChipCutterApp {
             .map(|v| v.pivot_world)
     }
 
+    /// Evaluates snapped axial (`TranslateX`) and planar (`TranslateXZ`, `TranslateYZ`) gizmo
+    /// handle drags on the active setup part, records a single atomic Undo snapshot, and applies
+    /// the final pose. Returns `(pre, post_axial, post_xz, post_yz)`.
+    pub fn p46_drag_gizmo_handles_headless(
+        &mut self,
+        snap_step_mm: f64,
+    ) -> Result<[[f64; 3]; 4], String> {
+        use crate::GizmoHandle;
+        use crate::viewport::gizmos::evaluate_gizmo_drag_with_delta;
+        use chip_cad::PartKey;
+        use chip_cam::SetupModelTransform;
+        use chip_math::{DVec3, Ray3};
+
+        self.set_part_gizmo_mode_headless(true, PartGizmoMode::Translate);
+        self.selection.part_gizmo.snap_enabled = true;
+        self.selection.part_gizmo.snap_linear_mm = snap_step_mm;
+
+        let setup_idx = self.selection.active_setup_idx;
+        let part_key = self
+            .selection
+            .selected_setup_part
+            .clone()
+            .or_else(|| {
+                self.project
+                    .models
+                    .first()
+                    .map(|m| PartKey::whole_model(m.id.clone()))
+            })
+            .ok_or_else(|| "no part model in project".to_string())?;
+        let start_pose = self
+            .project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| {
+                s.part_placements
+                    .iter()
+                    .find(|p| p.matches_key(&part_key.model_id, part_key.body_index))
+                    .map(|p| p.transform)
+            })
+            .unwrap_or(SetupModelTransform::IDENTITY);
+        let pre = start_pose.translate_mm;
+        let pivot = self
+            .part_gizmo_pivot_world_headless()
+            .unwrap_or(DVec3::ZERO);
+
+        self.record_undo_snapshot("Move Part with 3D Gizmo");
+
+        let mk_ray = |o: DVec3, d: DVec3| Ray3::new(o, d).ok_or_else(|| "invalid ray".to_string());
+        let start_ray = mk_ray(pivot + DVec3::new(0.0, 0.0, 50.0), DVec3::NEG_Z)?;
+        let axial_ray = mk_ray(
+            pivot + DVec3::new(snap_step_mm * 2.3, 0.0, 50.0),
+            DVec3::NEG_Z,
+        )?;
+        let (axial_pose, _) = evaluate_gizmo_drag_with_delta(
+            start_pose,
+            pivot,
+            GizmoHandle::TranslateX,
+            &start_ray,
+            &axial_ray,
+            Some(snap_step_mm),
+            None,
+        );
+
+        let xz_start = mk_ray(pivot + DVec3::new(0.0, 50.0, 0.0), DVec3::NEG_Y)?;
+        let xz_end = mk_ray(
+            pivot + DVec3::new(snap_step_mm * 1.4, 50.0, snap_step_mm * 1.7),
+            DVec3::NEG_Y,
+        )?;
+        let (xz_pose, _) = evaluate_gizmo_drag_with_delta(
+            axial_pose,
+            pivot,
+            GizmoHandle::TranslateXZ,
+            &xz_start,
+            &xz_end,
+            Some(snap_step_mm),
+            None,
+        );
+
+        let yz_start = mk_ray(pivot + DVec3::new(50.0, 0.0, 0.0), DVec3::NEG_X)?;
+        let yz_end = mk_ray(
+            pivot + DVec3::new(50.0, snap_step_mm * 1.8, snap_step_mm * 0.9),
+            DVec3::NEG_X,
+        )?;
+        let (yz_pose, _) = evaluate_gizmo_drag_with_delta(
+            xz_pose,
+            pivot,
+            GizmoHandle::TranslateYZ,
+            &yz_start,
+            &yz_end,
+            Some(snap_step_mm),
+            None,
+        );
+
+        self.set_setup_part_pose_headless(
+            setup_idx,
+            &part_key.model_id,
+            part_key.body_index,
+            None,
+            Some(yz_pose),
+        )?;
+        Ok([
+            pre,
+            axial_pose.translate_mm,
+            xz_pose.translate_mm,
+            yz_pose.translate_mm,
+        ])
+    }
+
+    /// Activates the 3D gizmo with a live planar `TranslateXZ` drag state so offscreen capture
+    /// renders axial, planar, and rotation handles alongside the live HUD delta readout.
+    /// Returns the formatted HUD readout string.
+    pub fn p46_prepare_gizmo_hud_capture_headless(&mut self) -> String {
+        use crate::GizmoHandle;
+        use crate::viewport::gizmos::PartGizmoDrag;
+        use crate::viewport::overlays::format_part_gizmo_drag_hud_text;
+        use chip_cad::PartKey;
+        use chip_cam::SetupModelTransform;
+        use chip_math::{DVec3, DisplayUnit, Ray3};
+
+        self.set_part_gizmo_mode_headless(true, PartGizmoMode::Translate);
+        let pivot = self
+            .part_gizmo_pivot_world_headless()
+            .unwrap_or(DVec3::ZERO);
+        let setup_idx = self.selection.active_setup_idx;
+        if let (Some(part_key), Some(start_ray)) = (
+            self.selection.selected_setup_part.clone().or_else(|| {
+                self.project
+                    .models
+                    .first()
+                    .map(|m| PartKey::whole_model(m.id.clone()))
+            }),
+            Ray3::new(DVec3::ZERO, DVec3::NEG_Z),
+        ) {
+            self.selection.part_gizmo.active_drag = Some(PartGizmoDrag {
+                setup_idx,
+                part_key,
+                handle: GizmoHandle::TranslateXZ,
+                pivot_world: pivot,
+                start_pose: SetupModelTransform::IDENTITY,
+                start_ray,
+                current_pose: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [5.0, 0.0, 3.0]),
+                drag_angle_deg: 0.0,
+            });
+        }
+        self.selection
+            .part_gizmo
+            .active_drag_delta()
+            .map(|d| format_part_gizmo_drag_hud_text(&d, DisplayUnit::Millimeter))
+            .unwrap_or_default()
+    }
+
     /// Scrubs active stock simulation playback to normalized progress (`0.0..=1.0`) and resolves
     /// synchronous viewport stock/cutter visuals.
     pub fn scrub_sim_progress_headless(&mut self, progress_01: f64) -> bool {

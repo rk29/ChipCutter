@@ -15,12 +15,14 @@ pub(crate) mod mcp_bridge_viewport_p45;
 mod orientation_workholding;
 mod p44_m4_ops;
 mod p45_m3_ops;
+mod p46_ops;
 pub(crate) mod remediation_r3;
 pub(crate) mod remediation_r4;
 mod sim_post_bundle;
 mod workholding;
 
 use std::{
+    collections::BTreeMap,
     fmt,
     path::Path,
     sync::{Arc, Condvar, Mutex, OnceLock},
@@ -1340,5 +1342,23 @@ impl BddDriver for GuiDriver {
         req: crate::driver::GuiR4Request,
     ) -> Result<crate::driver::GuiR4Outcome, StepError> {
         remediation_r4::execute(app, ctx, req)
+    }
+
+    fn p46_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        req: crate::driver::p46_types::P46CoreRequest,
+    ) -> Result<crate::driver::p46_types::P46CoreOutcome, StepError> {
+        self.p46_execute_impl(project, model_files, req)
+    }
+
+    fn p46_gui_execute(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        req: crate::driver::p46_types::P46GuiRequest,
+    ) -> Result<crate::driver::p46_types::P46GuiOutcome, StepError> {
+        self.p46_gui_execute_impl(app, ctx, req)
     }
 }

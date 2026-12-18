@@ -7,6 +7,7 @@ mod mcp_automation;
 mod orientation_workholding;
 pub(crate) mod p44_m4_ops;
 pub(crate) mod p45_m3_ops;
+pub(crate) mod p46_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1184,5 +1185,14 @@ impl BddDriver for InProcessDriver {
         req: crate::driver::GuiR3Request,
     ) -> Result<crate::driver::GuiR3Outcome, StepError> {
         crate::driver::gui::remediation_r3::drive_gui_r3_impl(app, ctx, req)
+    }
+
+    fn p46_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        req: crate::driver::p46_types::P46CoreRequest,
+    ) -> Result<crate::driver::p46_types::P46CoreOutcome, StepError> {
+        self.p46_execute_impl(project, model_files, req)
     }
 }
