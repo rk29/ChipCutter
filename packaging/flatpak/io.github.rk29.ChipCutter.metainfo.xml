@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.46.0" date="2026-12-18">
+      <description>
+        <p>Feature release completing Phase 46 Viewport Transform Gizmo, Multi-Model Placement, &amp; 2D Drawing Group Scaling (p46-m1–p46-m5):</p>
+        <ul>
+          <li>Added multi-model placement arrangement (LinearX row, LinearY column, and GridXY 2D grid with auto-wrap row width), part-to-part alignment (Bottoms, Tops, CenterX, CenterY), and idempotent Z grounding (Zero, StockBottom, CustomZ) in chip-project with full CLI (setup arrange-parts, setup align-parts) and MCP (setup_arrange_parts, setup_align_parts, setup_set_model_pose, setup_set_part_pose) parity.</li>
+          <li>Upgraded the 3D viewport transform gizmo with always-on-top rendering, TranslateXZ and TranslateYZ planar handles (with grazing-angle safety clamp), selectable pivot modes (PartCenter, BottomCenter, WcsOrigin), live numeric drag delta HUD readout, single-model G/R/Esc discoverability, and a compact two-row gizmo &amp; placement toolbar in Setup Inspector.</li>
+          <li>Added whole-drawing 2D group scaling and transformation in chip-sketch across all seven SketchEntity variants (uniform scale, fit-to-width, fit-to-height, translate, center-at-origin, and rotate around group center, origin, or custom anchor) with expression baking, PlanarVectorRegion regeneration, dependent-op invalidation, CLI/MCP parity (sketch transform, sketch import-2d, cad_import_2d, sketch_manage), live Vector Import Modal W x H preview, and a collapsible Sketch Inspector Layer / Group Transform card with single atomic Undo.</li>
+          <li>Promoted 17 new Phase 46 contextual BDD scenarios across 4 new .feature files (zero edits to all 122 pre-existing .feature files)—reaching 486 Active BDD scenarios across 126 feature files (1,559/1,559 4-driver parity, 0 @ignore, 0 unsupported, 8/8 honesty_guards passing) while preserving zero new external Rust dependencies and 20/20 crates at 80%+ line coverage.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.45.0" date="2026-12-16">
       <description>
         <p>Feature release completing Phase 45 Honest BDD Cleanup &amp; 80%+ Line Coverage Across All 20 Workspace Crates (p45-m1–p45-m8):</p>
