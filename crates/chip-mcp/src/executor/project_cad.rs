@@ -23,8 +23,8 @@ use chip_project::{
 use chip_sketch::{
     DxfImportOptions, HersheyFontKind, PointPatternSpec, PolygonSizingMode, RectAnchorMode,
     SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer, SketchPlaneRef,
-    SketchTextSpec, SlotLengthMode, SvgImportOptions, TextHAlign, TextVAlign, VectorImportUnits,
-    import_dxf_path, import_svg_path,
+    SketchTextSpec, SketchTransform2D, SketchTransformAnchor, SlotLengthMode, SvgImportOptions,
+    TextHAlign, TextVAlign, VectorImportUnits, import_dxf_path, import_svg_path,
 };
 use chip_tools::{default_starter_tool_library, starter_undercut_tools};
 use serde_json::{Value, json};
@@ -984,6 +984,34 @@ pub(crate) fn tool_cad_import_2d(
         z_offset: ParamLength::from_mm(0.0),
     };
     sketch.cut_depth_default = ParamLength::from_mm(thickness);
+
+    let scale_opt = arg_f64(args, "scale");
+    let fit_w_opt = arg_f64(args, "fit_width_mm");
+    let fit_h_opt = arg_f64(args, "fit_height_mm");
+    let center_origin = arg_bool(args, "center_origin").unwrap_or(false);
+    let rotation_deg = arg_f64(args, "rotation_deg").unwrap_or(0.0);
+    if scale_opt.is_some()
+        || fit_w_opt.is_some()
+        || fit_h_opt.is_some()
+        || center_origin
+        || rotation_deg.abs() > 1e-9
+    {
+        let s = scale_opt.unwrap_or(1.0);
+        let xform = SketchTransform2D {
+            scale_xy: (s, s),
+            fit_width_mm: fit_w_opt,
+            fit_height_mm: fit_h_opt,
+            rotation_deg,
+            translate_mm: (0.0, 0.0),
+            center_at_origin: center_origin,
+            anchor: SketchTransformAnchor::GroupCenter,
+        };
+        sketch
+            .transform_entities(&xform, None)
+            .map_err(|e| format!("failed to transform imported 2D drawing: {e}"))?;
+    }
+
+    let bbox_json = bbox_2d_to_json(sketch.bounding_box_2d());
     let source_path = sketch.source_asset.as_ref().map(|a| a.path.clone());
     let mut summary = json!({
         "sketch_id": sketch.id,
@@ -991,6 +1019,7 @@ pub(crate) fn tool_cad_import_2d(
         "source_path": source_path,
         "entity_count": sketch.entities.len(),
         "region_count": sketch.regions.len(),
+        "bounding_box_2d": bbox_json,
     });
     if let Some(map) = summary.as_object_mut() {
         if let Some(layers) = available_layers {
@@ -1365,6 +1394,20 @@ fn finalize_sketch_mutation(
     sk_id
 }
 
+fn bbox_2d_to_json(bbox: Option<chip_math::Aabb2>) -> Value {
+    match bbox {
+        Some(b) if b.is_valid() => json!({
+            "min_x": b.min.x,
+            "min_y": b.min.y,
+            "max_x": b.max.x,
+            "max_y": b.max.y,
+            "width_mm": b.size().x,
+            "height_mm": b.size().y,
+        }),
+        _ => Value::Null,
+    }
+}
+
 pub(crate) fn tool_sketch_manage(
     project: &mut ProjectDocument,
     assets: &LoadedCadAssets,
@@ -1391,6 +1434,7 @@ pub(crate) fn tool_sketch_manage(
                 "name": sk.name,
                 "anchor": sk.anchor,
                 "cut_depth_mm": sk.cut_depth_default.value_mm,
+                "bounding_box_2d": bbox_2d_to_json(sk.bounding_box_2d()),
                 "entities": sk.entities.iter().map(|e| json!({
                     "id": e.id,
                     "name": e.name,
@@ -1401,6 +1445,51 @@ pub(crate) fn tool_sketch_manage(
                     "id": r.id,
                     "island_count": r.islands_cw.len(),
                 })).collect::<Vec<_>>(),
+            }))
+        }
+        "transform" => {
+            let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let base_scale = arg_f64(args, "scale").unwrap_or(1.0);
+            let sx = arg_f64(args, "scale_x").unwrap_or(base_scale);
+            let sy = arg_f64(args, "scale_y").unwrap_or(base_scale);
+            let anchor = match arg_str(args, "anchor")
+                .unwrap_or("group_center")
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "group_center" | "group-center" | "center" => SketchTransformAnchor::GroupCenter,
+                "origin" | "wcs_origin" | "wcs-origin" => SketchTransformAnchor::Origin,
+                other => {
+                    return Err(format!(
+                        "invalid anchor '{other}'; expected 'group_center' or 'origin'"
+                    ));
+                }
+            };
+            let xform = SketchTransform2D {
+                scale_xy: (sx, sy),
+                fit_width_mm: arg_f64(args, "fit_width_mm"),
+                fit_height_mm: arg_f64(args, "fit_height_mm"),
+                rotation_deg: arg_f64(args, "rotation_deg").unwrap_or(0.0),
+                translate_mm: (
+                    arg_f64(args, "dx_mm").unwrap_or(0.0),
+                    arg_f64(args, "dy_mm").unwrap_or(0.0),
+                ),
+                center_at_origin: arg_bool(args, "center_origin").unwrap_or(false),
+                anchor,
+            };
+            let sk_id = project.sketches[si].id.clone();
+            let bbox = project.sketches[si]
+                .transform_entities(&xform, None)
+                .map_err(|e| format!("sketch transform failed: {e}"))?;
+            let entity_count = project.sketches[si].entities.len();
+            let region_count = project.sketches[si].regions.len();
+            mark_sketch_dependent_ops_dirty(project, &sk_id);
+            Ok(json!({
+                "sketch_id": sk_id,
+                "bounding_box_2d": bbox_2d_to_json(Some(bbox)),
+                "entity_count": entity_count,
+                "region_count": region_count,
             }))
         }
         "create" => {

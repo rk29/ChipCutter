@@ -1197,3 +1197,77 @@ fn m102_all_18_operation_strategies_and_params_json() {
     let doc = ProjectDocument::load_from_path(&proj_path).unwrap();
     assert_eq!(doc.setups[0].operations.len(), strategies.len());
 }
+
+#[test]
+fn p46_m2_sketch_transform_and_import_2d_cli() {
+    let dir = fresh_temp_dir("p46_m2_sketch_cli");
+    let proj_path = dir.join("plate.chip.toml");
+    let p = proj_path.to_str().unwrap();
+
+    run_json(&["project", "new", p, "--name", "P46 M2 Sketch", "--json"]);
+
+    let svg_path = dir.join("badge.svg");
+    std::fs::write(
+        &svg_path,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50"><rect x="10" y="10" width="80" height="30"/><circle cx="50" cy="25" r="5"/></svg>"#,
+    )
+    .unwrap();
+
+    // 1. sketch import-2d with --scale 2.0 --center-origin --rotate 90
+    let imp = run_json(&[
+        "sketch",
+        "import-2d",
+        p,
+        "--input",
+        svg_path.to_str().unwrap(),
+        "--name",
+        "Scaled Badge",
+        "--scale",
+        "2.0",
+        "--center-origin",
+        "--rotate",
+        "90",
+        "--json",
+    ]);
+    let sk_id = imp["sketch_id"].as_str().unwrap().to_string();
+    assert!((imp["width_mm"].as_f64().unwrap() - 60.0).abs() < 0.5);
+    assert!((imp["height_mm"].as_f64().unwrap() - 160.0).abs() < 0.5);
+    assert!(imp["region_count"].as_u64().unwrap() >= 1);
+
+    // 2. sketch transform with --fit-width 120 --dx 10 --dy -5 --anchor origin
+    let xform = run_json(&[
+        "sketch",
+        "transform",
+        p,
+        "--sketch",
+        &sk_id,
+        "--fit-width",
+        "120",
+        "--dx",
+        "10",
+        "--dy",
+        "-5",
+        "--anchor",
+        "origin",
+        "--json",
+    ]);
+    assert!((xform["width_mm"].as_f64().unwrap() - 120.0).abs() < 0.5);
+    assert!((xform["height_mm"].as_f64().unwrap() - 320.0).abs() < 0.5);
+    let min_x = xform["min_xy"][0].as_f64().unwrap();
+    let max_x = xform["max_xy"][0].as_f64().unwrap();
+    assert!(((min_x + max_x) * 0.5 - 10.0).abs() < 0.1);
+
+    // 3. Invalid scale must fail cleanly
+    let bad = run_from_args([
+        "chipcutter",
+        "sketch",
+        "transform",
+        p,
+        "--sketch",
+        &sk_id,
+        "--scale",
+        "-1.0",
+        "--json",
+    ]);
+    assert_ne!(bad.exit_code, 0);
+}

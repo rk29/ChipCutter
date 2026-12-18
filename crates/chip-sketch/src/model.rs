@@ -726,6 +726,21 @@ impl SketchLayer {
         self.regions = classify_planar_regions_from_candidates(candidates);
     }
 
+    /// Computes the tight 2D bounding box (`mm`) across entities on this layer.
+    pub fn bounding_box_2d(&self) -> Option<Aabb2> {
+        crate::transform::compute_layer_bounding_box_2d(self)
+    }
+
+    /// Transforms all entities on this layer as a single cohesive 2D group,
+    /// rebuilds `PlanarVectorRegion`s, and returns the updated group bounding box.
+    pub fn transform_entities(
+        &mut self,
+        transform: &crate::transform::SketchTransform2D,
+        custom_fonts: Option<&CustomFontMap>,
+    ) -> Result<Aabb2, crate::transform::SketchError> {
+        crate::transform::apply_group_transform_2d(self, transform, custom_fonts)
+    }
+
     /// Computes the tight 2D bounding box (`mm`) of all non-construction entities and regions on this layer.
     pub fn exact_aabb(&self) -> Aabb2 {
         let mut aabb = Aabb2::EMPTY;

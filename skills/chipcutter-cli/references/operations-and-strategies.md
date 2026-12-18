@@ -134,6 +134,8 @@ chipcutter sketch move-entity <project> --sketch <sel> --entity <id|name|idx> \
 
 chipcutter sketch set-construction <project> --sketch <sel> --entity <sel> --value true|false [-o <out>] [--json]
 chipcutter sketch remove-entity <project> --sketch <sel> --entity <sel> [-o <out>] [--json]
+chipcutter sketch transform <project> --sketch <sel> [--scale <f64>] [--fit-width <mm>] [--fit-height <mm>] [--dx <mm>] [--dy <mm>] [--rotate <deg>] [--anchor group-center|origin] [--center-origin] [-o <out>] [--json]
+chipcutter sketch import-2d <project> --input <file.dxf|svg> [--setup <sel>] [--name <str>] [--units auto|auto_in|mm|in|cm] [--scale <f64>] [--fit-width <mm>] [--fit-height <mm>] [--center-origin] [--rotate <deg>] [-o <out>] [--json]
 chipcutter sketch rebuild <project> [--sketch <sel>] [-o <out>] [--json]
 chipcutter sketch extract-features <project_or_chipz> --sketch <sel> [--setup <sel>] [--sub-layer <name>] [--json]
 ```

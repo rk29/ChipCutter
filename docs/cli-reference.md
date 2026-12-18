@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.45.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 132 (120 executable leaves) |
-| Documented Arguments & Flags | 1161 |
+| Total Commands & Subcommands | 134 (122 executable leaves) |
+| Documented Arguments & Flags | 1187 |
 
 ## Quick Reference
 
@@ -36,7 +36,7 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 78 total)
+### Authoring (6 top-level · 80 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
@@ -82,6 +82,8 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter sketch remove-entity`](#cmd-sketch-remove-entity) — Remove an entity from a Sketch Layer
   - [`chipcutter sketch rebuild`](#cmd-sketch-rebuild) — Re-evaluate parametric expressions and rebuild planar regions across one or all sketches
   - [`chipcutter sketch extract-features`](#cmd-sketch-extract-features) — Extract 2.5D CAM features from a sketch against a Setup (validating spindle-axis alignment)
+  - [`chipcutter sketch transform`](#cmd-sketch-transform) — Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group
+  - [`chipcutter sketch import-2d`](#cmd-sketch-import-2d) — Import a 2D DXF or SVG drawing into a Sketch Layer with optional group scale/fit/center/rotate
 - [`chipcutter op`](#cmd-op) — CAM operation authoring (`list`, `inspect`, `add`, `edit`, `select`, `suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`)
   - [`chipcutter op list`](#cmd-op-list) — List operations in a project (optionally filtered to one Setup)
   - [`chipcutter op inspect`](#cmd-op-inspect) — Inspect full operation details, selections, heights, passes, and strategy parameters
@@ -962,6 +964,8 @@ chipcutter sketch <COMMAND>
 | [`remove-entity`](#cmd-sketch-remove-entity) | Remove an entity from a Sketch Layer |
 | [`rebuild`](#cmd-sketch-rebuild) | Re-evaluate parametric expressions and rebuild planar regions across one or all sketches |
 | [`extract-features`](#cmd-sketch-extract-features) | Extract 2.5D CAM features from a sketch against a Setup (validating spindle-axis alignment) |
+| [`transform`](#cmd-sketch-transform) | Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group |
+| [`import-2d`](#cmd-sketch-import-2d) | Import a 2D DXF or SVG drawing into a Sketch Layer with optional group scale/fit/center/rotate |
 
 <a id="cmd-sketch-list"></a>
 ##### `chipcutter sketch list`
@@ -1397,6 +1401,70 @@ chipcutter sketch extract-features [OPTIONS] <PROJECT>
 | `--sketch <SKETCH>` | required, value | — | Target Sketch (ID, name, or 0-based index) |
 | `--setup <SETUP>` | value | — | Target Setup (ID, name, or 0-based index; defaults to sketch's anchored Setup) |
 | `--sub-layer <SUB_LAYER>` | value | — | Optional sub-layer filter within the sketch |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-sketch-transform"></a>
+##### `chipcutter sketch transform`
+
+Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group
+
+```bash
+chipcutter sketch transform [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--sketch <SKETCH>` | required, value | — | Target Sketch (ID, name, or 0-based index) |
+| `--scale <SCALE>` | value | — | Uniform scale factor (> 0.0) |
+| `--fit-width <FIT_WIDTH>` | value | — | Fit group bounding box width to target millimeters (> 0.0) |
+| `--fit-height <FIT_HEIGHT>` | value | — | Fit group bounding box height to target millimeters (> 0.0) |
+| `--dx <DX>` | value | Default: `0` | X translation delta in millimeters |
+| `--dy <DY>` | value | Default: `0` | Y translation delta in millimeters |
+| `--rotate <ROTATE>` | value | Default: `0` | Counter-clockwise group rotation in degrees |
+| `--anchor <ANCHOR>` | value | Default: `group-center` | Scale/rotation pivot anchor (`group-center` or `origin`) |
+| `--center-origin` | flag | — | Center post-scale/rotate group bounding box at `(0, 0)` before applying `--dx`/`--dy` |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (defaults to overwriting `<project>`) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-sketch-import-2d"></a>
+##### `chipcutter sketch import-2d`
+
+Import a 2D DXF or SVG drawing into a Sketch Layer with optional group scale/fit/center/rotate
+
+```bash
+chipcutter sketch import-2d [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--input <INPUT>` | required, value | — | Input `.dxf` or `.svg` 2D vector file |
+| `--setup <SETUP>` | value | — | Associated Setup (ID, name, or 0-based index; defaults to first setup) |
+| `--name <NAME>` | value | — | Optional display name for the imported Sketch Layer |
+| `--units <UNITS>` | value | Default: `auto` | Vector unit override (`auto`, `auto_in`, `mm`, `in`, `cm`) |
+| `--svg-dpi <SVG_DPI>` | value | Default: `96` | SVG unitless pixel DPI (`96` CSS/Inkscape, `72` Illustrator, `90` legacy Inkscape) |
+| `--join-tol <JOIN_TOL>` | value | Default: `0.05` | Endpoint gap-healing join tolerance in millimeters (`0.05` default) |
+| `--scale <SCALE>` | value | — | Optional uniform scale factor (> 0.0) applied immediately after import |
+| `--fit-width <FIT_WIDTH>` | value | — | Optional target width in millimeters (> 0.0) applied immediately after import |
+| `--fit-height <FIT_HEIGHT>` | value | — | Optional target height in millimeters (> 0.0) applied immediately after import |
+| `--center-origin` | flag | — | Center imported drawing bounding box at `(0, 0)` after scaling/rotation |
+| `--rotate <ROTATE>` | value | Default: `0` | Counter-clockwise rotation in degrees applied immediately after import |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (defaults to overwriting `<project>`) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
 <a id="cmd-op"></a>

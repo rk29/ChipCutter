@@ -377,3 +377,75 @@ fn p44_parity_simulate_build_gcode_and_cad_import_2d() {
     assert!(f0["max_line_chars"].is_u64());
     assert!(f0["warnings"].is_array());
 }
+
+#[test]
+fn p46_m2_cad_import_2d_and_sketch_manage_transform() {
+    let tmp = TempDirGuard::new("p46_m2_sketch_mcp");
+    let mut srv = new_rw_server(tmp.0.join("cfg"));
+
+    let svg_path = tmp.0.join("group.svg");
+    std::fs::write(
+        &svg_path,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50"><rect x="10" y="10" width="80" height="30"/><circle cx="50" cy="25" r="5"/></svg>"#,
+    )
+    .unwrap();
+
+    // 1. cad_import_2d with fit_width_mm + center_origin + rotation_deg
+    let (err, imp) = call_tool(
+        &mut srv,
+        "cad_import_2d",
+        json!({
+            "path": svg_path.display().to_string(),
+            "new_project": true,
+            "fit_width_mm": 160.0,
+            "center_origin": true,
+            "rotation_deg": 90.0
+        }),
+    );
+    assert!(!err, "cad_import_2d group transform failed: {imp}");
+    let sk_id = imp["sketch_id"].as_str().unwrap().to_string();
+    assert!((imp["bounding_box_2d"]["width_mm"].as_f64().unwrap() - 60.0).abs() < 0.5);
+    assert!((imp["bounding_box_2d"]["height_mm"].as_f64().unwrap() - 160.0).abs() < 0.5);
+
+    // 2. sketch_manage(action: "inspect") includes bounding_box_2d
+    let (err, insp) = call_tool(
+        &mut srv,
+        "sketch_manage",
+        json!({ "action": "inspect", "sketch": sk_id }),
+    );
+    assert!(!err, "sketch inspect failed: {insp}");
+    assert!(insp["bounding_box_2d"]["width_mm"].as_f64().is_some());
+
+    // 3. sketch_manage(action: "transform") scales, translates, and rebuilds regions
+    let (err, xf) = call_tool(
+        &mut srv,
+        "sketch_manage",
+        json!({
+            "action": "transform",
+            "sketch": sk_id,
+            "scale": 0.5,
+            "dx_mm": 12.0,
+            "dy_mm": -4.0,
+            "anchor": "group_center",
+            "center_origin": true
+        }),
+    );
+    assert!(!err, "sketch transform failed: {xf}");
+    assert!((xf["bounding_box_2d"]["width_mm"].as_f64().unwrap() - 30.0).abs() < 0.5);
+    assert!((xf["bounding_box_2d"]["height_mm"].as_f64().unwrap() - 80.0).abs() < 0.5);
+
+    // 4. Invalid scale rejections
+    let (err_zero, _) = call_tool(
+        &mut srv,
+        "sketch_manage",
+        json!({ "action": "transform", "sketch": sk_id, "scale": 0.0 }),
+    );
+    assert!(err_zero, "scale=0.0 must be rejected");
+
+    let (err_neg, _) = call_tool(
+        &mut srv,
+        "sketch_manage",
+        json!({ "action": "transform", "sketch": sk_id, "scale": -2.0 }),
+    );
+    assert!(err_neg, "scale=-2.0 must be rejected");
+}

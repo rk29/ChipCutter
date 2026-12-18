@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.45.0 · Auto-Generated from clap · 132 Commands · 1161 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.45.0 · Auto-Generated from clap · 134 Commands · 1187 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -702,14 +702,14 @@ layout: null
         </div>
         <div class="cli-filter-row">
           <div class="cli-pills" role="group" aria-label="Filter by category">
-            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">132</span></button>
-            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">78</span></button>
+            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">134</span></button>
+            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">80</span></button>
             <button type="button" class="cli-pill" data-filter="analysis-import" aria-pressed="false">Analysis &amp; Import <span class="pill-count">9</span></button>
             <button type="button" class="cli-pill" data-filter="pipeline" aria-pressed="false">Pipeline <span class="pill-count">5</span></button>
             <button type="button" class="cli-pill" data-filter="libraries-profiles" aria-pressed="false">Libraries &amp; Profiles <span class="pill-count">34</span></button>
             <button type="button" class="cli-pill" data-filter="automation" aria-pressed="false">Automation <span class="pill-count">6</span></button>
           </div>
-          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 132 of 132 commands</div>
+          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 134 of 134 commands</div>
         </div>
       </div>
     </div>
@@ -772,6 +772,8 @@ layout: null
           <li class="toc-d1" data-toc-cmd="cmd-sketch-remove-entity" data-toc-cat="authoring"><a href="#cmd-sketch-remove-entity"><code>remove-entity</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-sketch-rebuild" data-toc-cat="authoring"><a href="#cmd-sketch-rebuild"><code>rebuild</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-sketch-extract-features" data-toc-cat="authoring"><a href="#cmd-sketch-extract-features"><code>extract-features</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-sketch-transform" data-toc-cat="authoring"><a href="#cmd-sketch-transform"><code>transform</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-sketch-import-2d" data-toc-cat="authoring"><a href="#cmd-sketch-import-2d"><code>import-2d</code></a></li>
           <li class="toc-d0" data-toc-cmd="cmd-op" data-toc-cat="authoring"><a href="#cmd-op"><code>op</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-op-list" data-toc-cat="authoring"><a href="#cmd-op-list"><code>list</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-op-inspect" data-toc-cat="authoring"><a href="#cmd-op-inspect"><code>inspect</code></a></li>
@@ -915,7 +917,7 @@ chipcutter --version</code></pre>
 
       <section class="cli-cat-section" id="cat-authoring" data-category-section="authoring">
         <div class="cli-cat-head">
-          <h2>Authoring <span class="cat-count">78 commands</span></h2>
+          <h2>Authoring <span class="cat-count">80 commands</span></h2>
           <p>Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.</p>
         </div>
         <article class="cmd-card cmd-depth-0" id="cmd-project" data-cmd-slug="cmd-project" data-category="authoring" data-search="chipcutter project cmd-project authoring project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`) new info set-properties swap-machine add-model list-models remove-model save">
@@ -3166,12 +3168,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-sketch" data-cmd-slug="cmd-sketch" data-category="authoring" data-search="chipcutter sketch cmd-sketch authoring 2d sketch layer authoring &amp; feature extraction (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`) list inspect create add-rect add-circle add-slot add-polygon add-polyline add-bolt-circle add-text move-entity set-construction remove-entity rebuild extract-features">
+        <article class="cmd-card cmd-depth-0" id="cmd-sketch" data-cmd-slug="cmd-sketch" data-category="authoring" data-search="chipcutter sketch cmd-sketch authoring 2d sketch layer authoring &amp; feature extraction (`list`, `inspect`, `create`, `add-rect`, `add-circle`, `add-slot`, `add-polygon`, `add-polyline`, `add-bolt-circle`, `add-text`, `move-entity`, `set-construction`, `remove-entity`, `rebuild`, `extract-features`) list inspect create add-rect add-circle add-slot add-polygon add-polyline add-bolt-circle add-text move-entity set-construction remove-entity rebuild extract-features transform import-2d">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter sketch</code>
-                <span class="badge badge-group">15 subcommands</span>
+                <span class="badge badge-group">17 subcommands</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -3202,6 +3204,8 @@ chipcutter --version</code></pre>
                   <a class="cmd-subchip" href="#cmd-sketch-remove-entity"><code>remove-entity</code></a>
                   <a class="cmd-subchip" href="#cmd-sketch-rebuild"><code>rebuild</code></a>
                   <a class="cmd-subchip" href="#cmd-sketch-extract-features"><code>extract-features</code></a>
+                  <a class="cmd-subchip" href="#cmd-sketch-transform"><code>transform</code></a>
+                  <a class="cmd-subchip" href="#cmd-sketch-import-2d"><code>import-2d</code></a>
                 </div>
               </div>
             </div>
@@ -4655,6 +4659,236 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Optional sub-layer filter within the sketch</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-sketch-transform" data-cmd-slug="cmd-sketch-transform" data-category="authoring" data-search="chipcutter sketch transform cmd-sketch-transform authoring scale, fit, rotate, translate, or center an entire sketch layer as a 2d group path to `.chip.toml` project file --sketch target sketch (id, name, or 0-based index) --scale uniform scale factor (&gt; 0.0) --fit-width fit group bounding box width to target millimeters (&gt; 0.0) --fit-height fit group bounding box height to target millimeters (&gt; 0.0) --dx 0 x translation delta in millimeters --dy 0 y translation delta in millimeters --rotate 0 counter-clockwise group rotation in degrees --anchor group-center scale/rotation pivot anchor (`group-center` or `origin`) --center-origin center post-scale/rotate group bounding box at `(0, 0)` before applying `--dx`/`--dy` --output -o optional output `.chip.toml` path (defaults to overwriting `&lt;project&gt;`) --json emit structured json output to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter sketch transform</code>
+                <span class="badge badge-muted">12 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-sketch-transform" aria-label="Permalink to chipcutter sketch transform">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter sketch transform [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter sketch transform">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--sketch &lt;SKETCH&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target Sketch (ID, name, or 0-based index)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--scale &lt;SCALE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Uniform scale factor (&gt; 0.0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--fit-width &lt;FIT_WIDTH&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Fit group bounding box width to target millimeters (&gt; 0.0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--fit-height &lt;FIT_HEIGHT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Fit group bounding box height to target millimeters (&gt; 0.0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--dx &lt;DX&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>0</code></div></td>
+                      <td class="col-desc">X translation delta in millimeters</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--dy &lt;DY&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>0</code></div></td>
+                      <td class="col-desc">Y translation delta in millimeters</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rotate &lt;ROTATE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>0</code></div></td>
+                      <td class="col-desc">Counter-clockwise group rotation in degrees</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--anchor &lt;ANCHOR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>group-center</code></div></td>
+                      <td class="col-desc">Scale/rotation pivot anchor (<code>group-center</code> or <code>origin</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--center-origin</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Center post-scale/rotate group bounding box at <code>(0, 0)</code> before applying <code>--dx</code>/<code>--dy</code></td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional output <code>.chip.toml</code> path (defaults to overwriting <code>&lt;project&gt;</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-sketch-import-2d" data-cmd-slug="cmd-sketch-import-2d" data-category="authoring" data-search="chipcutter sketch import-2d cmd-sketch-import-2d authoring import a 2d dxf or svg drawing into a sketch layer with optional group scale/fit/center/rotate path to `.chip.toml` project file --input input `.dxf` or `.svg` 2d vector file --setup associated setup (id, name, or 0-based index; defaults to first setup) --name optional display name for the imported sketch layer --units auto vector unit override (`auto`, `auto_in`, `mm`, `in`, `cm`) --svg-dpi 96 svg unitless pixel dpi (`96` css/inkscape, `72` illustrator, `90` legacy inkscape) --join-tol 0.05 endpoint gap-healing join tolerance in millimeters (`0.05` default) --scale optional uniform scale factor (&gt; 0.0) applied immediately after import --fit-width optional target width in millimeters (&gt; 0.0) applied immediately after import --fit-height optional target height in millimeters (&gt; 0.0) applied immediately after import --center-origin center imported drawing bounding box at `(0, 0)` after scaling/rotation --rotate 0 counter-clockwise rotation in degrees applied immediately after import --output -o optional output `.chip.toml` path (defaults to overwriting `&lt;project&gt;`) --json emit structured json output to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter sketch import-2d</code>
+                <span class="badge badge-muted">14 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-sketch-import-2d" aria-label="Permalink to chipcutter sketch import-2d">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">Import a 2D DXF or SVG drawing into a Sketch Layer with optional group scale/fit/center/rotate</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter sketch import-2d [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter sketch import-2d">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--input &lt;INPUT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Input <code>.dxf</code> or <code>.svg</code> 2D vector file</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Associated Setup (ID, name, or 0-based index; defaults to first setup)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--name &lt;NAME&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional display name for the imported Sketch Layer</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--units &lt;UNITS&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>auto</code></div></td>
+                      <td class="col-desc">Vector unit override (<code>auto</code>, <code>auto_in</code>, <code>mm</code>, <code>in</code>, <code>cm</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--svg-dpi &lt;SVG_DPI&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>96</code></div></td>
+                      <td class="col-desc">SVG unitless pixel DPI (<code>96</code> CSS/Inkscape, <code>72</code> Illustrator, <code>90</code> legacy Inkscape)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--join-tol &lt;JOIN_TOL&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>0.05</code></div></td>
+                      <td class="col-desc">Endpoint gap-healing join tolerance in millimeters (<code>0.05</code> default)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--scale &lt;SCALE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional uniform scale factor (&gt; 0.0) applied immediately after import</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--fit-width &lt;FIT_WIDTH&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional target width in millimeters (&gt; 0.0) applied immediately after import</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--fit-height &lt;FIT_HEIGHT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional target height in millimeters (&gt; 0.0) applied immediately after import</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--center-origin</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Center imported drawing bounding box at <code>(0, 0)</code> after scaling/rotation</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--rotate &lt;ROTATE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>0</code></div></td>
+                      <td class="col-desc">Counter-clockwise rotation in degrees applied immediately after import</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional output <code>.chip.toml</code> path (defaults to overwriting <code>&lt;project&gt;</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--json</code></td>

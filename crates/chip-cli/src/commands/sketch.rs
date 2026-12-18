@@ -10,14 +10,16 @@ use chip_cam::{
     CamError, ExtractedFeature25D, GeometrySelectionItem, cad_binding_to_sketch_face,
     extract_selection_features_with_sketches,
 };
-use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, EvalContext, ParamLength};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DisplayUnit, EvalContext, ParamLength};
 use chip_project::{
     ProjectDocument, mark_sketch_dependent_ops_dirty, move_sketch_entity_to_slot_in_project,
+    portable_model_path,
 };
 use chip_sketch::{
-    FaceSketchOriginMode, HersheyFontKind, PointPatternSpec, PolygonSizingMode, RectAnchorMode,
-    SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer, SketchPlaneRef,
-    SketchTextSpec, SlotLengthMode, TextHAlign, TextVAlign,
+    DxfImportOptions, FaceSketchOriginMode, HersheyFontKind, PointPatternSpec, PolygonSizingMode,
+    RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
+    SketchPlaneRef, SketchTextSpec, SketchTransform2D, SketchTransformAnchor, SlotLengthMode,
+    SvgImportOptions, TextHAlign, TextVAlign, VectorImportUnits, import_dxf_path, import_svg_path,
 };
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -76,6 +78,12 @@ pub enum SketchCommands {
     /// Extract 2.5D CAM features from a sketch against a Setup (validating spindle-axis alignment).
     #[command(name = "extract-features")]
     ExtractFeatures(Box<SketchExtractFeaturesArgs>),
+    /// Scale, fit, rotate, translate, or center an entire Sketch Layer as a 2D group.
+    #[command(name = "transform")]
+    Transform(Box<SketchTransformArgs>),
+    /// Import a 2D DXF or SVG drawing into a Sketch Layer with optional group scale/fit/center/rotate.
+    #[command(name = "import-2d")]
+    Import2d(Box<SketchImport2dArgs>),
 }
 
 #[derive(Debug, Args)]
@@ -627,6 +635,90 @@ struct SketchInspectJson {
     holes: Vec<HoleCenterJson>,
 }
 
+#[derive(Debug, Args)]
+pub struct SketchTransformArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Sketch (ID, name, or 0-based index).
+    #[arg(long)]
+    pub sketch: String,
+    /// Uniform scale factor (> 0.0).
+    #[arg(long, allow_hyphen_values = true)]
+    pub scale: Option<f64>,
+    /// Fit group bounding box width to target millimeters (> 0.0).
+    #[arg(long, allow_hyphen_values = true)]
+    pub fit_width: Option<f64>,
+    /// Fit group bounding box height to target millimeters (> 0.0).
+    #[arg(long, allow_hyphen_values = true)]
+    pub fit_height: Option<f64>,
+    /// X translation delta in millimeters.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub dx: f64,
+    /// Y translation delta in millimeters.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub dy: f64,
+    /// Counter-clockwise group rotation in degrees.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub rotate: f64,
+    /// Scale/rotation pivot anchor (`group-center` or `origin`).
+    #[arg(long, default_value = "group-center")]
+    pub anchor: String,
+    /// Center post-scale/rotate group bounding box at `(0, 0)` before applying `--dx`/`--dy`.
+    #[arg(long)]
+    pub center_origin: bool,
+    /// Optional output `.chip.toml` path (defaults to overwriting `<project>`).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SketchImport2dArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Input `.dxf` or `.svg` 2D vector file.
+    #[arg(long)]
+    pub input: PathBuf,
+    /// Associated Setup (ID, name, or 0-based index; defaults to first setup).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Optional display name for the imported Sketch Layer.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Vector unit override (`auto`, `auto_in`, `mm`, `in`, `cm`).
+    #[arg(long, default_value = "auto")]
+    pub units: String,
+    /// SVG unitless pixel DPI (`96` CSS/Inkscape, `72` Illustrator, `90` legacy Inkscape).
+    #[arg(long, default_value_t = 96.0)]
+    pub svg_dpi: f64,
+    /// Endpoint gap-healing join tolerance in millimeters (`0.05` default).
+    #[arg(long, default_value_t = 0.05)]
+    pub join_tol: f64,
+    /// Optional uniform scale factor (> 0.0) applied immediately after import.
+    #[arg(long, allow_hyphen_values = true)]
+    pub scale: Option<f64>,
+    /// Optional target width in millimeters (> 0.0) applied immediately after import.
+    #[arg(long, allow_hyphen_values = true)]
+    pub fit_width: Option<f64>,
+    /// Optional target height in millimeters (> 0.0) applied immediately after import.
+    #[arg(long, allow_hyphen_values = true)]
+    pub fit_height: Option<f64>,
+    /// Center imported drawing bounding box at `(0, 0)` after scaling/rotation.
+    #[arg(long)]
+    pub center_origin: bool,
+    /// Counter-clockwise rotation in degrees applied immediately after import.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub rotate: f64,
+    /// Optional output `.chip.toml` path (defaults to overwriting `<project>`).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
 fn find_entity_index(sk: &SketchLayer, filter: &str) -> Result<usize, String> {
     let raw = filter.trim();
     if let Some(i) = sk
@@ -735,6 +827,8 @@ pub fn dispatch_sketch(cmd: SketchCommands) -> Result<CliExitCode, Box<dyn std::
         SketchCommands::RemoveEntity(args) => run_sketch_remove_entity(*args),
         SketchCommands::Rebuild(args) => run_sketch_rebuild(*args),
         SketchCommands::ExtractFeatures(args) => run_sketch_extract_features(*args),
+        SketchCommands::Transform(args) => run_sketch_transform(*args),
+        SketchCommands::Import2d(args) => run_sketch_import_2d(*args),
     }
 }
 
@@ -2050,4 +2144,247 @@ pub fn run_sketch_extract_features(
         }
         Err(other) => Err(other.into()),
     }
+}
+
+fn parse_transform_anchor(raw: &str) -> Result<SketchTransformAnchor, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "group-center" | "group_center" | "center" => Ok(SketchTransformAnchor::GroupCenter),
+        "origin" | "wcs-origin" | "wcs_origin" => Ok(SketchTransformAnchor::Origin),
+        other => Err(format!(
+            "unsupported --anchor '{other}' (expected group-center or origin)"
+        )),
+    }
+}
+
+fn parse_import_vector_units(raw: &str) -> VectorImportUnits {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "mm" | "millimeter" | "millimeters" => VectorImportUnits::Millimeters,
+        "in" | "inch" | "inches" => VectorImportUnits::Inches,
+        "cm" | "centimeter" | "centimeters" => VectorImportUnits::Centimeters,
+        "auto_in" => VectorImportUnits::AutoDetect {
+            fallback: DisplayUnit::Inch,
+        },
+        _ => VectorImportUnits::AutoDetect {
+            fallback: DisplayUnit::Millimeter,
+        },
+    }
+}
+
+#[inline(never)]
+pub fn run_sketch_transform(
+    args: SketchTransformArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let loaded = load_project_or_chipz(&args.project)?;
+    let mut proj = loaded.proj;
+    let sk_idx = find_sketch_index(&proj, &args.sketch)?;
+    let anchor = parse_transform_anchor(&args.anchor)?;
+    let scale = args.scale.unwrap_or(1.0);
+    let xform = SketchTransform2D {
+        scale_xy: (scale, scale),
+        fit_width_mm: args.fit_width,
+        fit_height_mm: args.fit_height,
+        rotation_deg: args.rotate,
+        translate_mm: (args.dx, args.dy),
+        center_at_origin: args.center_origin,
+        anchor,
+    };
+
+    let custom_fonts = proj.load_custom_fonts(args.project.parent());
+    let sk_id = proj.sketches[sk_idx].id.clone();
+    let bbox = proj.sketches[sk_idx].transform_entities(&xform, Some(&custom_fonts))?;
+    let entity_count = proj.sketches[sk_idx].entities.len();
+    let region_count = proj.sketches[sk_idx].regions.len();
+    mark_sketch_dependent_ops_dirty(&mut proj, &sk_id);
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    #[derive(Serialize)]
+    struct TransformOut {
+        sketch_id: String,
+        width_mm: f64,
+        height_mm: f64,
+        min_xy: [f64; 2],
+        max_xy: [f64; 2],
+        entity_count: usize,
+        region_count: usize,
+        output_path: String,
+    }
+    let out = TransformOut {
+        sketch_id: sk_id,
+        width_mm: bbox.size().x,
+        height_mm: bbox.size().y,
+        min_xy: [bbox.min.x, bbox.min.y],
+        max_xy: [bbox.max.x, bbox.max.y],
+        entity_count,
+        region_count,
+        output_path: dest.display().to_string(),
+    };
+    if args.json {
+        print_json(&out)?;
+    } else {
+        crate::cli_println!(
+            "Transformed sketch '{}' -> {:.3} x {:.3} mm ({} entities, {} regions); saved to {}",
+            out.sketch_id,
+            out.width_mm,
+            out.height_mm,
+            out.entity_count,
+            out.region_count,
+            out.output_path
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_sketch_import_2d(
+    args: SketchImport2dArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let loaded = load_project_or_chipz(&args.project)?;
+    let mut proj = loaded.proj;
+    let setup_id = match &args.setup {
+        Some(sel) => {
+            let idx = find_setup_index(&proj, Some(sel))?;
+            proj.setups[idx].id.clone()
+        }
+        None => proj
+            .setups
+            .first()
+            .map_or_else(|| "setup_1".to_string(), |s| s.id.clone()),
+    };
+
+    let next_idx = proj.sketches.len() + 1;
+    let mut sk_id = format!("sketch_{next_idx}");
+    let mut suffix = next_idx;
+    while proj.sketches.iter().any(|s| s.id == sk_id) {
+        suffix += 1;
+        sk_id = format!("sketch_{suffix}");
+    }
+
+    let dest_ref = args.output.as_deref().unwrap_or(args.project.as_path());
+    let rel_vec = portable_model_path(Some(dest_ref), &args.input);
+    let v_units = parse_import_vector_units(&args.units);
+    let ext = args
+        .input
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    let mut sketch: SketchLayer = match ext.as_str() {
+        "dxf" => {
+            import_dxf_path(
+                &args.input,
+                DxfImportOptions {
+                    sketch_id: sk_id.clone(),
+                    setup_id,
+                    source_path: Some(rel_vec),
+                    units: v_units,
+                    join_tolerance_mm: args.join_tol,
+                    ..DxfImportOptions::default()
+                },
+            )?
+            .sketch
+        }
+        "svg" => {
+            let units_override = match args.units.trim().to_ascii_lowercase().as_str() {
+                "mm" | "in" | "cm" => Some(v_units),
+                _ => None,
+            };
+            import_svg_path(
+                &args.input,
+                SvgImportOptions {
+                    sketch_id: sk_id.clone(),
+                    setup_id,
+                    source_path: Some(rel_vec),
+                    svg_dpi: args.svg_dpi,
+                    units_override,
+                    join_tolerance_mm: args.join_tol,
+                    ..SvgImportOptions::default()
+                },
+            )?
+            .sketch
+        }
+        _ => {
+            return Err(format!(
+                "unsupported 2D vector file extension '{}' (expected .dxf or .svg)",
+                args.input.display()
+            )
+            .into());
+        }
+    };
+
+    if let Some(name) = args.name.filter(|s| !s.trim().is_empty()) {
+        sketch.name = name;
+    }
+
+    let needs_transform = args.scale.is_some()
+        || args.fit_width.is_some()
+        || args.fit_height.is_some()
+        || args.center_origin
+        || args.rotate.abs() > 1e-9;
+    let bbox = if needs_transform {
+        let scale = args.scale.unwrap_or(1.0);
+        let xform = SketchTransform2D {
+            scale_xy: (scale, scale),
+            fit_width_mm: args.fit_width,
+            fit_height_mm: args.fit_height,
+            rotation_deg: args.rotate,
+            translate_mm: (0.0, 0.0),
+            center_at_origin: args.center_origin,
+            anchor: SketchTransformAnchor::GroupCenter,
+        };
+        let custom_fonts = proj.load_custom_fonts(args.project.parent());
+        sketch.transform_entities(&xform, Some(&custom_fonts))?
+    } else {
+        sketch.bounding_box_2d().unwrap_or(chip_math::Aabb2::EMPTY)
+    };
+
+    let entity_count = sketch.entities.len();
+    let region_count = sketch.regions.len();
+    let circle_count = sketch.circle_count();
+    let open_chain_count = sketch.open_chain_count();
+    proj.sketches.push(sketch);
+    mark_sketch_dependent_ops_dirty(&mut proj, &sk_id);
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+
+    #[derive(Serialize)]
+    struct Import2dOut {
+        sketch_id: String,
+        width_mm: f64,
+        height_mm: f64,
+        min_xy: Option<[f64; 2]>,
+        max_xy: Option<[f64; 2]>,
+        entity_count: usize,
+        region_count: usize,
+        circle_count: usize,
+        open_chain_count: usize,
+        output_path: String,
+    }
+    let valid = bbox.is_valid();
+    let out = Import2dOut {
+        sketch_id: sk_id,
+        width_mm: if valid { bbox.size().x } else { 0.0 },
+        height_mm: if valid { bbox.size().y } else { 0.0 },
+        min_xy: valid.then_some([bbox.min.x, bbox.min.y]),
+        max_xy: valid.then_some([bbox.max.x, bbox.max.y]),
+        entity_count,
+        region_count,
+        circle_count,
+        open_chain_count,
+        output_path: dest.display().to_string(),
+    };
+    if args.json {
+        print_json(&out)?;
+    } else {
+        crate::cli_println!(
+            "Imported '{}' -> Sketch '{}' ({:.3} x {:.3} mm, {} entities, {} regions); saved to {}",
+            args.input.display(),
+            out.sketch_id,
+            out.width_mm,
+            out.height_mm,
+            out.entity_count,
+            out.region_count,
+            out.output_path
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
 }

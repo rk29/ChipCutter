@@ -225,7 +225,12 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "new_project": { "type": "boolean", "description": "Initialize a fresh Pure-2D sheet project instead of appending to the active project." },
                 "units": { "type": "string", "enum": ["mm", "in", "cm", "auto", "auto_in"], "description": "Optional import unit override ('mm', 'in', 'cm', 'auto', or 'auto_in')." },
                 "join_tol_mm": { "type": "number", "description": "DXF open-chain gap-healing join tolerance in mm." },
-                "svg_dpi": { "type": "number", "description": "SVG pixel-per-inch resolution (e.g. 96.0 or 72.0)." }
+                "svg_dpi": { "type": "number", "description": "SVG pixel-per-inch resolution (e.g. 96.0 or 72.0)." },
+                "scale": { "type": "number", "description": "Optional uniform scale factor (> 0.0) applied to the imported drawing group." },
+                "fit_width_mm": { "type": "number", "description": "Optional target width in mm (> 0.0) to uniformly scale the imported drawing." },
+                "fit_height_mm": { "type": "number", "description": "Optional target height in mm (> 0.0) to uniformly scale the imported drawing." },
+                "center_origin": { "type": "boolean", "description": "Center imported drawing bounding box at (0, 0) after scaling/rotation." },
+                "rotation_deg": { "type": "number", "description": "Counter-clockwise group rotation in degrees applied after import." }
             }),
             &["path"],
             rw_annotations(false),
@@ -263,11 +268,12 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool_open(
             "sketch_manage",
-            "Create, inspect, add parametric entities (rect, circle, slot, polygon, polyline, bolt_circle, text), move, toggle construction, remove entities, rebuild, or extract 2.5D features from 2D Sketch Layers.",
-            json!({
+            "Create, inspect, transform, add parametric entities (rect, circle, slot, polygon, polyline, bolt_circle, text), move, toggle construction, remove entities, rebuild, or extract 2.5D features from 2D Sketch Layers.",
+            {
+                let mut props = json!({
                 "action": {
                     "type": "string",
-                    "enum": ["inspect", "create", "add_rect", "add_circle", "add_slot", "add_polygon", "add_polyline", "add_bolt_circle", "add_text", "move_entity", "set_construction", "remove_entity", "remove_sketch", "rebuild", "extract_features"],
+                    "enum": ["inspect", "create", "transform", "add_rect", "add_circle", "add_slot", "add_polygon", "add_polyline", "add_bolt_circle", "add_text", "move_entity", "set_construction", "remove_entity", "remove_sketch", "rebuild", "extract_features"],
                     "description": "Sketch action to perform."
                 },
                 "sketch": { "type": "string", "description": "Target Sketch ID, name, or 0-based index." },
@@ -276,7 +282,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "name": { "type": "string", "description": "Optional Sketch or Entity display name." },
                 "entity": { "type": "string", "description": "Target Entity ID or name (for move/set_construction/remove_entity)." },
                 "sub_layer": { "type": "string", "description": "Optional logical sub-layer name for newly added entities." },
-                "anchor": { "type": "string", "enum": ["center", "bottom_left", "top_left"], "description": "Rectangle anchor mode (default 'center')." },
+                "anchor": { "type": "string", "enum": ["center", "bottom_left", "top_left", "group_center", "origin"], "description": "Rectangle anchor mode (default 'center') or group transform pivot ('group_center' | 'origin')." },
                 "x": { "type": ["number", "string"], "description": "X coordinate in mm or ParamLength expression (e.g. 'stock_x / 2')." },
                 "y": { "type": ["number", "string"], "description": "Y coordinate in mm or ParamLength expression (e.g. 'stock_y / 2')." },
                 "width": { "type": ["number", "string"], "description": "Rectangle/slot width in mm or ParamLength expression." },
@@ -301,7 +307,24 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "is_construction": { "type": "boolean", "description": "Construction-only flag for set_construction." },
                 "cut_depth_mm": { "type": ["number", "string"], "description": "Optional sketch cut depth in mm or ParamLength expression." },
                 "z_offset_mm": { "type": ["number", "string"], "description": "Optional sketch plane Z offset in mm or ParamLength expression." }
-            }),
+                });
+                if let Some(m) = props.as_object_mut()
+                    && let Value::Object(extra) = json!({
+                        "scale": { "type": "number", "description": "Uniform group scale factor (> 0.0) for action='transform'." },
+                        "scale_x": { "type": "number", "description": "X group scale factor (> 0.0) for action='transform'." },
+                        "scale_y": { "type": "number", "description": "Y group scale factor (> 0.0) for action='transform'." },
+                        "fit_width_mm": { "type": "number", "description": "Target group width in mm (> 0.0) for action='transform'." },
+                        "fit_height_mm": { "type": "number", "description": "Target group height in mm (> 0.0) for action='transform'." },
+                        "dx_mm": { "type": "number", "description": "X translation delta in mm for action='transform'." },
+                        "dy_mm": { "type": "number", "description": "Y translation delta in mm for action='transform'." },
+                        "rotation_deg": { "type": "number", "description": "CCW group rotation in degrees for action='transform'." },
+                        "center_origin": { "type": "boolean", "description": "Center post-scale/rotate group bounding box at (0, 0) for action='transform'." }
+                    })
+                {
+                    m.extend(extra);
+                }
+                props
+            },
             &["action"],
             rw_annotations(false),
         ),

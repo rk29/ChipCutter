@@ -9,6 +9,7 @@ pub(crate) mod picker;
 pub(crate) mod primitives;
 pub(crate) mod snap;
 pub(crate) mod svg_import;
+pub(crate) mod transform;
 pub(crate) mod typography;
 
 pub use curve_fit::circumcircle_through_three_points;
@@ -26,6 +27,7 @@ pub use primitives::{
 };
 pub use snap::{SketchSnapContext, SketchSnapResult, SnapKind, snap_sketch_point_2d};
 pub use svg_import::{SvgImportOptions, SvgImportReport, import_svg_bytes, import_svg_path};
+pub use transform::{SketchError, SketchTransform2D, SketchTransformAnchor};
 pub use typography::{
     BUILTIN_DEJAVU_SANS_BOLD_TTF, CustomFontMap, HersheyFontKind, SketchFontSource, SketchTextSpec,
     TextHAlign, TextVAlign, validate_ttf_font_bytes,
