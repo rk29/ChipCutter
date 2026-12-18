@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use chip_cad::{BodyId, CadDocument};
-use chip_cam::{SetupModelTransform, SetupPartPlacement};
-use chip_math::{Aabb3, DVec3};
+use chip_cam::{SetupModelTransform, SetupPartPlacement, StockConfig};
+use chip_math::{Aabb3, DVec3, RigidFrame3};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -299,19 +299,27 @@ fn compute_part_posed_aabb(
     Ok(aabb)
 }
 
+enum GroundZPlan {
+    WorldMinZ(f64),
+    WcsMinZ {
+        wcs_frame: RigidFrame3,
+        target_z_wcs: f64,
+    },
+}
+
 fn resolve_ground_z(
     project: &ProjectDocument,
     setup_idx: usize,
     part_cads: &BTreeMap<String, CadDocument>,
     ground_z: ZGroundMode,
-) -> Result<f64, PlacementError> {
+) -> Result<GroundZPlan, PlacementError> {
     match ground_z {
-        ZGroundMode::Zero => Ok(0.0),
+        ZGroundMode::Zero => Ok(GroundZPlan::WorldMinZ(0.0)),
         ZGroundMode::CustomZ(z) => {
             if !z.is_finite() {
                 return Err(PlacementError::InvalidCustomZ(z));
             }
-            Ok(z)
+            Ok(GroundZPlan::WorldMinZ(z))
         }
         ZGroundMode::StockBottom => {
             let composed = compose_setup_cad_document(project, setup_idx, part_cads)
@@ -319,16 +327,68 @@ fn resolve_ground_z(
             let resolved = project.setups[setup_idx]
                 .resolve_with_sketches(&composed.doc, &project.sketches, project.display_units)
                 .map_err(|e| PlacementError::InvalidTransform(e.to_string()))?;
-            let stock_min_z_wcs = resolved.stock.aabb_wcs().min.z;
-            let world_pt = resolved.wcs_frame_posed().local_to_world_point(DVec3::new(
-                0.0,
-                0.0,
-                stock_min_z_wcs,
-            ));
-            if !world_pt.z.is_finite() {
-                return Err(PlacementError::InvalidCustomZ(world_pt.z));
+            let wcs_frame = resolved.wcs_frame_posed();
+            match &project.setups[setup_idx].stock {
+                // Relative stock floats around the composed parts; grounding to `model_min_z - bottom_offset`
+                // would ratchet parts downward on every repeated call. Ground along setup WCS Z to a
+                // stable common origin plane (`0.0`) so repeated calls are strictly idempotent.
+                StockConfig::RelativeBox { .. } | StockConfig::RelativeCylinder { .. } => {
+                    Ok(GroundZPlan::WcsMinZ {
+                        wcs_frame: RigidFrame3 {
+                            origin_mm: DVec3::ZERO,
+                            ..wcs_frame
+                        },
+                        target_z_wcs: 0.0,
+                    })
+                }
+                StockConfig::FixedBox { .. } | StockConfig::FixedCylinder { .. } => {
+                    let stock_min_z_wcs = resolved.stock.aabb_wcs().min.z;
+                    if !stock_min_z_wcs.is_finite() {
+                        return Err(PlacementError::InvalidCustomZ(stock_min_z_wcs));
+                    }
+                    Ok(GroundZPlan::WcsMinZ {
+                        wcs_frame,
+                        target_z_wcs: stock_min_z_wcs,
+                    })
+                }
             }
-            Ok(world_pt.z)
+        }
+    }
+}
+
+fn compute_ground_shift_world(xy_bb: &Aabb3, plan: &GroundZPlan) -> Result<DVec3, PlacementError> {
+    match plan {
+        GroundZPlan::WorldMinZ(target_z) => Ok(DVec3::new(0.0, 0.0, target_z - xy_bb.min.z)),
+        GroundZPlan::WcsMinZ {
+            wcs_frame,
+            target_z_wcs,
+        } => {
+            let z_axis = wcs_frame.z_axis;
+            let min_dot = (if z_axis.x >= 0.0 {
+                xy_bb.min.x
+            } else {
+                xy_bb.max.x
+            }) * z_axis.x
+                + (if z_axis.y >= 0.0 {
+                    xy_bb.min.y
+                } else {
+                    xy_bb.max.y
+                }) * z_axis.y
+                + (if z_axis.z >= 0.0 {
+                    xy_bb.min.z
+                } else {
+                    xy_bb.max.z
+                }) * z_axis.z;
+            let part_min_z_wcs = min_dot - wcs_frame.origin_mm.dot(z_axis);
+            let delta_wcs_z = target_z_wcs - part_min_z_wcs;
+            if !delta_wcs_z.is_finite() {
+                return Err(PlacementError::InvalidCustomZ(delta_wcs_z));
+            }
+            if z_axis.z.abs() > 1e-6 {
+                Ok(DVec3::new(0.0, 0.0, delta_wcs_z / z_axis.z))
+            } else {
+                Ok(z_axis * delta_wcs_z)
+            }
         }
     }
 }
@@ -369,7 +429,7 @@ pub fn arrange_setup_parts(
     }
 
     let setup_id = project.setups[setup_idx].id.clone();
-    let target_z = resolve_ground_z(project, setup_idx, part_cads, options.ground_z)?;
+    let ground_plan = resolve_ground_z(project, setup_idx, part_cads, options.ground_z)?;
 
     let mut working = project.effective_setup_part_placements(setup_idx, part_cads);
     let target_indices = resolve_target_indices(&working, &options.part_selectors, &setup_id)?;
@@ -421,13 +481,18 @@ pub fn arrange_setup_parts(
                 (dx, dy)
             }
         };
-        let dz = target_z - cur_bb.min.z;
+        let xy_bb = Aabb3::new(
+            cur_bb.min + DVec3::new(dx, dy, 0.0),
+            cur_bb.max + DVec3::new(dx, dy, 0.0),
+        );
+        let ground_shift = compute_ground_shift_world(&xy_bb, &ground_plan)?;
+        let total_shift = DVec3::new(dx, dy, 0.0) + ground_shift;
 
         let pl = &mut working[idx];
         let next_t = [
-            pl.transform.translate_mm[0] + dx,
-            pl.transform.translate_mm[1] + dy,
-            pl.transform.translate_mm[2] + dz,
+            pl.transform.translate_mm[0] + total_shift.x,
+            pl.transform.translate_mm[1] + total_shift.y,
+            pl.transform.translate_mm[2] + total_shift.z,
         ];
         let next_xf = SetupModelTransform::with_euler_deg(pl.transform.rotate_deg, next_t);
         next_xf
@@ -435,10 +500,7 @@ pub fn arrange_setup_parts(
             .map_err(|e| PlacementError::InvalidTransform(e.to_string()))?;
         pl.transform = next_xf;
 
-        let new_bb = Aabb3::new(
-            cur_bb.min + DVec3::new(dx, dy, dz),
-            cur_bb.max + DVec3::new(dx, dy, dz),
-        );
+        let new_bb = Aabb3::new(cur_bb.min + total_shift, cur_bb.max + total_shift);
         total_aabb = total_aabb.union(&new_bb);
         summaries.push(make_summary(pl, &new_bb));
     }
@@ -788,6 +850,121 @@ mod tests {
             let cx = 0.5 * (p.bounds_min_mm[0] + p.bounds_max_mm[0]);
             assert!(cx.abs() < 1e-6, "expected X centered at 0, got {cx}");
             assert!((p.bounds_min_mm[2] - 0.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn stock_bottom_on_relative_box_is_strictly_idempotent_with_zero_drift() {
+        let (mut proj, cads) = make_three_part_project();
+        proj.setups[0].stock = StockConfig::RelativeBox {
+            side_pos_x: ParamLength::from_mm(5.0),
+            side_neg_x: ParamLength::from_mm(5.0),
+            side_pos_y: ParamLength::from_mm(5.0),
+            side_neg_y: ParamLength::from_mm(5.0),
+            symmetric_xy: true,
+            top_offset_z: ParamLength::from_mm(2.0),
+            bottom_offset_z: ParamLength::from_mm(6.0),
+            sheet_thickness_z: ParamLength::from_mm(12.0),
+            round_increment_mm: None,
+        };
+
+        let opts = ArrangePartsOptions::linear_x(10.0, ZGroundMode::StockBottom);
+        let first = arrange_setup_parts(&mut proj, 0, &cads, &opts).expect("first arrange");
+        let placements_after_first = proj.setups[0].part_placements.clone();
+        let second = arrange_setup_parts(&mut proj, 0, &cads, &opts).expect("second arrange");
+
+        assert_eq!(first.arranged_parts.len(), 3);
+        for (a, b) in first
+            .arranged_parts
+            .iter()
+            .zip(second.arranged_parts.iter())
+        {
+            assert!(
+                (a.bounds_min_mm[2] - 0.0).abs() < 1e-6,
+                "expected stable Z=0 bottom plane, got {}",
+                a.bounds_min_mm[2]
+            );
+            for axis in 0..3 {
+                assert!(
+                    (a.bounds_min_mm[axis] - b.bounds_min_mm[axis]).abs() < 1e-9,
+                    "repeat arrange drifted on axis {axis}: first={} second={}",
+                    a.bounds_min_mm[axis],
+                    b.bounds_min_mm[axis]
+                );
+                assert!(
+                    (a.translate_mm[axis] - b.translate_mm[axis]).abs() < 1e-9,
+                    "repeat translate drifted on axis {axis}"
+                );
+            }
+        }
+        assert_eq!(proj.setups[0].part_placements, placements_after_first);
+    }
+
+    #[test]
+    fn stock_bottom_on_flipped_op2_wcs_places_parts_at_wcs_stock_bottom() {
+        let (mut proj, cads) = make_three_part_project();
+        proj.setups[0].wcs.orientation = chip_cam::WcsOrientationMode::ModelOrientation {
+            flip_z: true,
+            flip_x: false,
+            clock_90: 0,
+            extra_z_rot_deg: 0.0,
+        };
+        proj.setups[0].stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(200.0),
+            depth_y: ParamLength::from_mm(200.0),
+            height_z: ParamLength::from_mm(25.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::OffsetFromBottom {
+                bottom_allowance: ParamLength::from_mm(0.0),
+            },
+        };
+
+        let composed_before = compose_setup_cad_document(&proj, 0, &cads).expect("compose before");
+        let resolved_before = proj.setups[0]
+            .resolve_with_sketches(&composed_before.doc, &proj.sketches, proj.display_units)
+            .expect("resolve before");
+        let wcs_before = resolved_before.wcs_frame_posed();
+        assert!(
+            wcs_before.z_axis.z < -0.99,
+            "flipped Op-2 WCS must point -Z in world space, got {:?}",
+            wcs_before.z_axis
+        );
+        let stock_aabb_wcs_before = resolved_before.stock.aabb_wcs();
+
+        let report = arrange_setup_parts(
+            &mut proj,
+            0,
+            &cads,
+            &ArrangePartsOptions::grid_xy(10.0, 80.0, ZGroundMode::StockBottom),
+        )
+        .expect("flipped Op-2 arrange succeeds");
+
+        for p in &report.arranged_parts {
+            // For flipped WCS (`z_axis = -Z`), world `max.z` is the part's WCS bottom (`min_z_wcs`),
+            // and world `min.z` is its WCS top (`max_z_wcs`).
+            let part_wcs_bottom = wcs_before
+                .world_to_local_point(DVec3::new(0.0, 0.0, p.bounds_max_mm[2]))
+                .z;
+            let part_wcs_top = wcs_before
+                .world_to_local_point(DVec3::new(0.0, 0.0, p.bounds_min_mm[2]))
+                .z;
+            assert!(
+                (part_wcs_bottom - stock_aabb_wcs_before.min.z).abs() < 1e-6,
+                "part {} WCS bottom {} must match stock bottom {}",
+                p.part_key,
+                part_wcs_bottom,
+                stock_aabb_wcs_before.min.z
+            );
+            assert!(
+                part_wcs_top <= stock_aabb_wcs_before.max.z + 1e-6
+                    && part_wcs_top > part_wcs_bottom,
+                "part {} must lie inside stock [{}, {}], got WCS Z [{}, {}]",
+                p.part_key,
+                stock_aabb_wcs_before.min.z,
+                stock_aabb_wcs_before.max.z,
+                part_wcs_bottom,
+                part_wcs_top
+            );
         }
     }
 }

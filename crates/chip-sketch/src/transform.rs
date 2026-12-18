@@ -33,6 +33,12 @@ pub enum SketchError {
     },
     #[error("{field} must be finite (got {value})")]
     NonFiniteInput { field: &'static str, value: f64 },
+    #[error("non-uniform scale ({sx}, {sy}) is not supported for {entity_kind}")]
+    UnsupportedNonUniformScale {
+        entity_kind: &'static str,
+        sx: f64,
+        sy: f64,
+    },
 }
 
 /// Pivot anchor for [`SketchTransform2D`].
@@ -130,14 +136,18 @@ impl SketchTransform2D {
     }
 }
 
-/// Computes the tight 2D bounding box (`mm`) across entities in `layer`.
-pub(crate) fn compute_layer_bounding_box_2d(layer: &SketchLayer) -> Option<Aabb2> {
+/// Computes the tight 2D bounding box (`mm`) across entities in `layer`, using `custom_fonts`
+/// when evaluating custom TrueType/OpenType text entities.
+pub(crate) fn compute_layer_bounding_box_2d_with_fonts(
+    layer: &SketchLayer,
+    custom_fonts: Option<&CustomFontMap>,
+) -> Option<Aabb2> {
     let mut aabb = Aabb2::EMPTY;
     for ent in &layer.entities {
         if ent.is_construction {
             continue;
         }
-        for poly in ent.entity.to_arc_polylines(None) {
+        for poly in ent.entity.to_arc_polylines(custom_fonts) {
             let b = poly.exact_aabb();
             if b.is_valid() {
                 aabb = aabb.union(&b);
@@ -146,7 +156,7 @@ pub(crate) fn compute_layer_bounding_box_2d(layer: &SketchLayer) -> Option<Aabb2
     }
     if !aabb.is_valid() {
         for ent in &layer.entities {
-            for poly in ent.entity.to_arc_polylines(None) {
+            for poly in ent.entity.to_arc_polylines(custom_fonts) {
                 let b = poly.exact_aabb();
                 if b.is_valid() {
                     aabb = aabb.union(&b);
@@ -161,6 +171,7 @@ pub(crate) fn compute_layer_bounding_box_2d(layer: &SketchLayer) -> Option<Aabb2
 fn resolve_scale_and_pivot(
     layer: &SketchLayer,
     transform: &SketchTransform2D,
+    custom_fonts: Option<&CustomFontMap>,
 ) -> Result<(f64, f64, DVec2), SketchError> {
     if layer.entities.is_empty() {
         return Err(SketchError::EmptyLayer);
@@ -226,7 +237,8 @@ fn resolve_scale_and_pivot(
         });
     }
 
-    let bbox = compute_layer_bounding_box_2d(layer).ok_or(SketchError::EmptyBounds)?;
+    let bbox = compute_layer_bounding_box_2d_with_fonts(layer, custom_fonts)
+        .ok_or(SketchError::EmptyBounds)?;
 
     let (sx, sy) = if let Some(target_w) = transform.fit_width_mm {
         let cur_w = bbox.size().x;
@@ -537,6 +549,9 @@ fn transform_entity(entity: &mut SketchEntity, xform: &Affine2D) {
                 if uniform {
                     *spacing_x = ParamLength::from_mm(spacing_x.value_mm * s);
                     *spacing_y = ParamLength::from_mm(spacing_y.value_mm * s);
+                } else if is_quarter_turn_swapped(*angle_deg) {
+                    *spacing_x = ParamLength::from_mm(spacing_x.value_mm * xform.sy);
+                    *spacing_y = ParamLength::from_mm(spacing_y.value_mm * xform.sx);
                 } else {
                     *spacing_x = ParamLength::from_mm(spacing_x.value_mm * xform.sx);
                     *spacing_y = ParamLength::from_mm(spacing_y.value_mm * xform.sy);
@@ -571,6 +586,44 @@ fn transform_entity(entity: &mut SketchEntity, xform: &Affine2D) {
     }
 }
 
+fn is_axis_aligned_angle_deg(angle_deg: f64) -> bool {
+    let rem = angle_deg.rem_euclid(90.0);
+    rem <= 1e-6 || (90.0 - rem).abs() <= 1e-6
+}
+
+fn is_quarter_turn_swapped(angle_deg: f64) -> bool {
+    let rem = angle_deg.rem_euclid(180.0);
+    (rem - 90.0).abs() <= 1e-6
+}
+
+fn validate_non_uniform_entities(layer: &SketchLayer, sx: f64, sy: f64) -> Result<(), SketchError> {
+    if (sx - sy).abs() <= 1e-9 {
+        return Ok(());
+    }
+    for entry in &layer.entities {
+        match &entry.entity {
+            SketchEntity::PointPattern(PointPatternSpec::LinearGrid { angle_deg, .. })
+                if !is_axis_aligned_angle_deg(*angle_deg) =>
+            {
+                return Err(SketchError::UnsupportedNonUniformScale {
+                    entity_kind: "rotated LinearGrid point pattern",
+                    sx,
+                    sy,
+                });
+            }
+            SketchEntity::PointPattern(PointPatternSpec::BoltCircle { .. }) => {
+                return Err(SketchError::UnsupportedNonUniformScale {
+                    entity_kind: "BoltCircle point pattern",
+                    sx,
+                    sy,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Applies `transform` to all entities on `layer` as a single cohesive 2D group,
 /// optionally centers the post-scale/rotate group at `(0, 0)`, translates by `translate_mm`,
 /// and rebuilds `layer.regions`.
@@ -579,7 +632,8 @@ pub(crate) fn apply_group_transform_2d(
     transform: &SketchTransform2D,
     custom_fonts: Option<&CustomFontMap>,
 ) -> Result<Aabb2, SketchError> {
-    let (sx, sy, pivot) = resolve_scale_and_pivot(layer, transform)?;
+    let (sx, sy, pivot) = resolve_scale_and_pivot(layer, transform, custom_fonts)?;
+    validate_non_uniform_entities(layer, sx, sy)?;
 
     // Pass 1: scale + rotate around `pivot`
     let scale_rotate = Affine2D::new(pivot, sx, sy, transform.rotation_deg, DVec2::ZERO);
@@ -590,7 +644,7 @@ pub(crate) fn apply_group_transform_2d(
     // Pass 2: optional center_at_origin + explicit translation
     let mut total_translate = DVec2::new(transform.translate_mm.0, transform.translate_mm.1);
     if transform.center_at_origin
-        && let Some(post_sr_bbox) = compute_layer_bounding_box_2d(layer)
+        && let Some(post_sr_bbox) = compute_layer_bounding_box_2d_with_fonts(layer, custom_fonts)
     {
         total_translate -= post_sr_bbox.center();
     }
@@ -602,7 +656,7 @@ pub(crate) fn apply_group_transform_2d(
     }
 
     layer.rebuild_regions(custom_fonts);
-    compute_layer_bounding_box_2d(layer).ok_or(SketchError::EmptyBounds)
+    compute_layer_bounding_box_2d_with_fonts(layer, custom_fonts).ok_or(SketchError::EmptyBounds)
 }
 
 #[cfg(test)]
@@ -891,5 +945,201 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn make_wide_advance_ttf() -> Vec<u8> {
+        let mut bytes = crate::typography::BUILTIN_DEJAVU_SANS_BOLD_TTF.to_vec();
+        let num_tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+        let mut hhea_off = None;
+        let mut hmtx_off = None;
+        for i in 0..num_tables {
+            let rec = 12 + i * 16;
+            let tag = &bytes[rec..rec + 4];
+            let off = u32::from_be_bytes([
+                bytes[rec + 8],
+                bytes[rec + 9],
+                bytes[rec + 10],
+                bytes[rec + 11],
+            ]) as usize;
+            if tag == b"hhea" {
+                hhea_off = Some(off);
+            } else if tag == b"hmtx" {
+                hmtx_off = Some(off);
+            }
+        }
+        let hhea = hhea_off.expect("hhea table present");
+        let hmtx = hmtx_off.expect("hmtx table present");
+        let num_hmetrics = u16::from_be_bytes([bytes[hhea + 34], bytes[hhea + 35]]) as usize;
+        for i in 0..num_hmetrics {
+            let adv_off = hmtx + i * 4;
+            let adv = u16::from_be_bytes([bytes[adv_off], bytes[adv_off + 1]]);
+            let widened = adv.saturating_mul(2);
+            bytes[adv_off..adv_off + 2].copy_from_slice(&widened.to_be_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn bounding_box_2d_with_fonts_and_transform_entities_honor_custom_fonts() {
+        let mut fonts = CustomFontMap::new();
+        fonts.insert(
+            "custom_wide.ttf".to_string(),
+            std::sync::Arc::new(make_wide_advance_ttf()),
+        );
+
+        let mut layer = SketchLayer::new("sk_font", "Custom Font Text", "setup_1");
+        layer.entities.push(SketchEntityEntry {
+            id: "txt_1".to_string(),
+            name: "Logo Text".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: SketchEntity::Text(SketchTextSpec {
+                content: "CAM".to_string(),
+                font: SketchFontSource::CustomFile {
+                    path: "custom_wide.ttf".to_string(),
+                    sha256: "deadbeef".to_string(),
+                    face_index: 0,
+                },
+                cap_height: ParamLength::from_mm(10.0),
+                x: ParamLength::from_mm(25.0),
+                y: ParamLength::from_mm(15.0),
+                ..SketchTextSpec::default()
+            }),
+        });
+
+        let builtin_bbox = layer.bounding_box_2d().expect("builtin fallback bbox");
+        let custom_bbox = layer
+            .bounding_box_2d_with_fonts(Some(&fonts))
+            .expect("custom font bbox");
+        assert!(
+            custom_bbox.size().x > builtin_bbox.size().x * 1.5,
+            "expected custom wide-advance font bbox > 1.5x builtin: custom={:?}, builtin={:?}",
+            custom_bbox.size(),
+            builtin_bbox.size()
+        );
+
+        let target_w = 100.0;
+        let post_bbox = layer
+            .transform_entities(
+                &SketchTransform2D::fit_width(target_w).with_center_at_origin(true),
+                Some(&fonts),
+            )
+            .expect("transform_entities with custom fonts must succeed");
+        assert!(
+            approx_eq(post_bbox.size().x, target_w, 0.25),
+            "expected post-fit width ~{target_w}, got {}",
+            post_bbox.size().x
+        );
+        assert!(
+            post_bbox.center().length() < 0.1,
+            "expected centered at origin, got {:?}",
+            post_bbox.center()
+        );
+        let remeasured = layer
+            .bounding_box_2d_with_fonts(Some(&fonts))
+            .expect("remeasured custom font bbox");
+        assert!(approx_eq(remeasured.size().x, target_w, 0.25));
+    }
+
+    #[test]
+    fn non_uniform_scale_handles_quarter_turn_grid_and_rejects_rotated_grid_and_bolt_circle() {
+        // 1. 90-degree LinearGrid under (sx=2.0, sy=3.0): spacing_x runs along +Y (gets sy=3.0),
+        //    spacing_y runs along -X (gets sx=2.0).
+        let mut grid90 = SketchLayer::new("sk_g90", "Grid 90", "setup_1");
+        grid90.entities.push(SketchEntityEntry {
+            id: "g90".to_string(),
+            name: "Grid 90".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
+                origin_x: ParamLength::from_mm(0.0),
+                origin_y: ParamLength::from_mm(0.0),
+                count_x: 2,
+                count_y: 2,
+                spacing_x: ParamLength::from_mm(10.0),
+                spacing_y: ParamLength::from_mm(5.0),
+                angle_deg: 90.0,
+                hole_diameter: ParamLength::from_mm(4.0),
+            }),
+        });
+        grid90
+            .transform_entities(
+                &SketchTransform2D::default()
+                    .with_scale_xy(2.0, 3.0)
+                    .with_anchor(SketchTransformAnchor::Origin),
+                None,
+            )
+            .expect("90-deg LinearGrid non-uniform scale must succeed");
+        match &grid90.entities[0].entity {
+            SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
+                spacing_x,
+                spacing_y,
+                ..
+            }) => {
+                assert!(approx_eq(spacing_x.value_mm, 30.0, 1e-6));
+                assert!(approx_eq(spacing_y.value_mm, 10.0, 1e-6));
+            }
+            other => panic!("expected LinearGrid, got {other:?}"),
+        }
+
+        // 2. Arbitrary rotated (30 deg) LinearGrid must return UnsupportedNonUniformScale atomically.
+        let mut grid30 = SketchLayer::new("sk_g30", "Grid 30", "setup_1");
+        grid30.entities.push(SketchEntityEntry {
+            id: "g30".to_string(),
+            name: "Grid 30".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
+                origin_x: ParamLength::from_mm(10.0),
+                origin_y: ParamLength::from_mm(20.0),
+                count_x: 2,
+                count_y: 2,
+                spacing_x: ParamLength::from_mm(10.0),
+                spacing_y: ParamLength::from_mm(10.0),
+                angle_deg: 30.0,
+                hole_diameter: ParamLength::from_mm(4.0),
+            }),
+        });
+        let snapshot_g30 = grid30.clone();
+        let err_g30 = grid30
+            .transform_entities(&SketchTransform2D::default().with_scale_xy(2.0, 0.5), None)
+            .expect_err("rotated LinearGrid must reject non-uniform scale");
+        assert!(matches!(
+            err_g30,
+            SketchError::UnsupportedNonUniformScale { .. }
+        ));
+        assert_eq!(
+            grid30, snapshot_g30,
+            "rejected transform must not mutate layer"
+        );
+
+        // 3. BoltCircle must return UnsupportedNonUniformScale atomically.
+        let mut bolt = SketchLayer::new("sk_bc", "Bolt Circle", "setup_1");
+        bolt.entities.push(SketchEntityEntry {
+            id: "bc_1".to_string(),
+            name: "Bolt Circle".to_string(),
+            sub_layer: None,
+            is_construction: false,
+            entity: SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
+                center_x: ParamLength::from_mm(0.0),
+                center_y: ParamLength::from_mm(0.0),
+                bolt_circle_diameter: ParamLength::from_mm(40.0),
+                count: 6,
+                start_angle_deg: 0.0,
+                hole_diameter: ParamLength::from_mm(5.0),
+            }),
+        });
+        let snapshot_bc = bolt.clone();
+        let err_bc = bolt
+            .transform_entities(&SketchTransform2D::default().with_scale_xy(2.0, 0.5), None)
+            .expect_err("BoltCircle must reject non-uniform scale");
+        assert!(matches!(
+            err_bc,
+            SketchError::UnsupportedNonUniformScale { .. }
+        ));
+        assert_eq!(
+            bolt, snapshot_bc,
+            "rejected transform must not mutate layer"
+        );
     }
 }

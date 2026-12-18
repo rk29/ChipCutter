@@ -309,17 +309,17 @@ fn compute_auto_grid_row_width_mm(
         .filter_map(|pl| {
             let local = part_local_aabb(&pl.part_key(), part_cads);
             let posed = transform_aabb(&local, &pl.transform);
-            posed.is_valid().then(|| posed.size().x.max(0.1))
+            posed.is_valid().then(|| posed.size().x.max(0.01))
         })
         .collect();
     let n = widths.len();
     if n <= 1 {
-        return widths.first().copied().unwrap_or(100.0).max(1.0);
+        return widths.first().copied().unwrap_or(100.0).max(0.05);
     }
     let cols = ((n as f64).sqrt().ceil() as usize).clamp(1, n - 1);
     let row_w: f64 =
         widths.iter().take(cols).sum::<f64>() + (cols.saturating_sub(1) as f64) * gap_mm.max(0.0);
-    (row_w + 0.05).max(1.0)
+    (row_w + 0.05).max(0.05)
 }
 
 fn part_display_label(
@@ -1608,6 +1608,54 @@ mod tests {
         assert!(
             (auto_w - 70.05).abs() < 1e-6,
             "expected auto_w = 70.05, got {auto_w}"
+        );
+    }
+
+    #[test]
+    fn sub_mm_micro_parts_auto_grid_row_width_wraps_cleanly() {
+        let mut setup = Setup::new("setup_1", "Setup 1", chip_cam::WorkOffsetSlot::G54);
+        let part_models: Vec<ModelEntry> = ["u1", "u2", "u3"]
+            .into_iter()
+            .map(|id| ModelEntry {
+                id: id.to_string(),
+                path: format!("{id}.step"),
+                sha256: String::new(),
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: chip_cad::ModelTransform::default(),
+            })
+            .collect();
+        let mut part_cads = BTreeMap::new();
+        for id in ["u1", "u2", "u3"] {
+            part_cads.insert(id.to_string(), Arc::new(make_box_doc(0.2, 0.2, 0.1)));
+        }
+        setup.part_placements = effective_placements_for_setup(&setup, &part_models, &part_cads);
+
+        let auto_w = compute_auto_grid_row_width_mm(&setup, &part_models, &part_cads, 0.05);
+        // 3 sub-mm parts of width 0.2, gap 0.05 -> cols = 2 -> row_w = 0.2 + 0.05 + 0.2 + 0.05 = 0.50 (< 1.0!)
+        assert!(
+            (auto_w - 0.50).abs() < 1e-6,
+            "expected sub-mm auto_w = 0.50, got {auto_w}"
+        );
+
+        let mut proj = ProjectDocument::new("micro-grid");
+        proj.models = part_models;
+        proj.setups = vec![setup];
+        let owned_cads: BTreeMap<String, CadDocument> = part_cads
+            .iter()
+            .map(|(k, v)| (k.clone(), (**v).clone()))
+            .collect();
+        let Ok(report) = chip_project::arrange_setup_parts(
+            &mut proj,
+            0,
+            &owned_cads,
+            &ArrangePartsOptions::grid_xy(0.05, auto_w, ZGroundMode::Zero),
+        ) else {
+            panic!("sub-mm grid_xy arrange must succeed");
+        };
+        assert_eq!(
+            report.row_count, 2,
+            "sub-mm micro-parts must wrap into 2 rows instead of clamping row width to 1.0 mm"
         );
     }
 

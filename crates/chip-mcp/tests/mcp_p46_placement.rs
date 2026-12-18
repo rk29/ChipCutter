@@ -256,3 +256,44 @@ fn mcp_pose_parity_fields_on_model_and_part_pose() {
     );
     assert!(err_unpaired);
 }
+
+#[test]
+fn mcp_align_parts_accepts_reference_alias_as_fallback() {
+    let tmp = TempDirGuard::new("align_ref_alias");
+    let (mut server, _proj) = setup_two_part_project(&tmp.0);
+
+    // Move part_2 up by +15mm so it has a distinct bottom Z from model_1.
+    let (err, _) = call_tool(
+        &mut server,
+        "setup_set_part_pose",
+        json!({
+            "part": "part_2",
+            "translate_mm": [0.0, 0.0, 15.0],
+        }),
+    );
+    assert!(!err);
+
+    // Align bottoms using legacy/alias key "reference": "part_2".
+    let (err, res_align) = call_tool(
+        &mut server,
+        "setup_align_parts",
+        json!({
+            "align": "bottoms",
+            "parts": ["model_1", "part_2"],
+            "reference": "part_2",
+        }),
+    );
+    assert!(!err, "align_parts with reference alias failed: {res_align}");
+    assert_eq!(res_align["reference_part_key"], "part_2");
+    let aligned = res_align["aligned_parts"].as_array().unwrap();
+    let z0 = aligned[0]["bounds_min_mm"][2].as_f64().unwrap();
+    let z1 = aligned[1]["bounds_min_mm"][2].as_f64().unwrap();
+    assert!(
+        (z0 - z1).abs() < 1e-4,
+        "aligned bottoms must match: {z0} vs {z1}"
+    );
+    assert!(
+        z0 >= 14.0,
+        "expected model_1 lifted to part_2's elevated bottom (~15mm), got {z0}"
+    );
+}

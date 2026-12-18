@@ -267,17 +267,49 @@ fn closest_point_param_on_line(
     Some((s_line, (p_ray - p_line).length()))
 }
 
-/// Intersects `ray` with the plane `(plane_origin, plane_normal)`.
-fn ray_plane_intersection(ray: &Ray3, plane_origin: DVec3, plane_normal: DVec3) -> Option<DVec3> {
+/// Minimum `|cos(theta)|` between ray direction and planar handle normal (~4.6 deg) so
+/// grazing-angle views cannot trigger multi-kilometer teleports on planar picks or drags.
+const PLANAR_GRAZING_COS_MIN: f64 = 0.08;
+
+/// Intersects `ray` with the plane `(plane_origin, plane_normal)`, rejecting rays shallower than
+/// `min_cos` (`|dot(unit_ray_dir, plane_normal)| < min_cos`).
+fn ray_plane_intersection_min_cos(
+    ray: &Ray3,
+    plane_origin: DVec3,
+    plane_normal: DVec3,
+    min_cos: f64,
+) -> Option<DVec3> {
+    let dir_len = ray.dir.length();
+    if !dir_len.is_finite() || dir_len <= 1e-12 {
+        return None;
+    }
     let denom = ray.dir.dot(plane_normal);
-    if denom.abs() < 1e-8 {
+    let cos_angle = (denom / dir_len).abs();
+    if !cos_angle.is_finite() || cos_angle < min_cos {
         return None;
     }
     let t = (plane_origin - ray.origin).dot(plane_normal) / denom;
     if t <= 0.0 || !t.is_finite() {
         return None;
     }
-    Some(ray.origin + ray.dir * t)
+    let hit = ray.origin + ray.dir * t;
+    hit.is_finite().then_some(hit)
+}
+
+/// Intersects `ray` with the plane `(plane_origin, plane_normal)`.
+fn ray_plane_intersection(ray: &Ray3, plane_origin: DVec3, plane_normal: DVec3) -> Option<DVec3> {
+    ray_plane_intersection_min_cos(ray, plane_origin, plane_normal, 1e-8)
+}
+
+/// Maximum sane single-drag displacement (`mm`) relative to camera distance from `pivot_world`.
+fn max_drag_displacement_mm(pivot_world: DVec3, start_ray: &Ray3, cur_ray: &Ray3) -> Option<f64> {
+    let cam_dist = pivot_world
+        .distance(cur_ray.origin)
+        .max(pivot_world.distance(start_ray.origin));
+    if !cam_dist.is_finite() {
+        return None;
+    }
+    Some((cam_dist * 10.0).max(5_000.0))
 }
 
 /// Descriptor for a planar translation square (`TranslateXY`, `TranslateXZ`, `TranslateYZ`).
@@ -330,7 +362,12 @@ pub fn pick_part_gizmo_handle(
             let sq_min = arm_len_mm * 0.16;
             let sq_max = arm_len_mm * 0.48;
             for spec in &PLANAR_HANDLES {
-                if let Some(hit) = ray_plane_intersection(ray, pivot_world, spec.normal) {
+                if let Some(hit) = ray_plane_intersection_min_cos(
+                    ray,
+                    pivot_world,
+                    spec.normal,
+                    PLANAR_GRAZING_COS_MIN,
+                ) {
                     let rel = hit - pivot_world;
                     let u = rel.dot(spec.u_axis);
                     let v = rel.dot(spec.v_axis);
@@ -428,13 +465,19 @@ pub fn evaluate_gizmo_drag_with_delta(
     match handle {
         GizmoHandle::TranslateX | GizmoHandle::TranslateY | GizmoHandle::TranslateZ => {
             let axis = handle.axis_vec();
-            let (Some((s0, _)), Some((s1, _))) = (
+            let (Some((s0, _)), Some((s1, _)), Some(max_disp)) = (
                 closest_point_param_on_line(start_ray, pivot_world, axis),
                 closest_point_param_on_line(cur_ray, pivot_world, axis),
+                max_drag_displacement_mm(pivot_world, start_ray, cur_ray),
             ) else {
                 return (start_pose, 0.0);
             };
-            let delta = snap_value(s1 - s0, snap_linear_mm);
+            let raw_delta = s1 - s0;
+            if !raw_delta.is_finite() {
+                return (start_pose, 0.0);
+            }
+            let clamped = raw_delta.clamp(-max_disp, max_disp);
+            let delta = snap_value(clamped, snap_linear_mm).clamp(-max_disp, max_disp);
             let mut next = start_pose;
             let shift = axis * delta;
             next.translate_mm[0] += shift.x;
@@ -446,16 +489,40 @@ pub fn evaluate_gizmo_drag_with_delta(
             let Some(spec) = PLANAR_HANDLES.iter().find(|s| s.handle == handle) else {
                 return (start_pose, 0.0);
             };
-            let (Some(p0), Some(p1)) = (
-                ray_plane_intersection(start_ray, pivot_world, spec.normal),
-                ray_plane_intersection(cur_ray, pivot_world, spec.normal),
+            let (Some(p0), Some(p1), Some(max_disp)) = (
+                ray_plane_intersection_min_cos(
+                    start_ray,
+                    pivot_world,
+                    spec.normal,
+                    PLANAR_GRAZING_COS_MIN,
+                ),
+                ray_plane_intersection_min_cos(
+                    cur_ray,
+                    pivot_world,
+                    spec.normal,
+                    PLANAR_GRAZING_COS_MIN,
+                ),
+                max_drag_displacement_mm(pivot_world, start_ray, cur_ray),
             ) else {
                 return (start_pose, 0.0);
             };
             let d = p1 - p0;
-            let du = snap_value(d.dot(spec.u_axis), snap_linear_mm);
-            let dv = snap_value(d.dot(spec.v_axis), snap_linear_mm);
-            let shift = spec.u_axis * du + spec.v_axis * dv;
+            if !d.is_finite() {
+                return (start_pose, 0.0);
+            }
+            let d_len = d.length();
+            let clamped_d = if d_len > max_disp {
+                d * (max_disp / d_len)
+            } else {
+                d
+            };
+            let du = snap_value(clamped_d.dot(spec.u_axis), snap_linear_mm);
+            let dv = snap_value(clamped_d.dot(spec.v_axis), snap_linear_mm);
+            let mut shift = spec.u_axis * du + spec.v_axis * dv;
+            let shift_len = shift.length();
+            if shift_len > max_disp {
+                shift *= max_disp / shift_len;
+            }
             let mut next = start_pose;
             next.translate_mm[0] += shift.x;
             next.translate_mm[1] += shift.y;
@@ -836,5 +903,119 @@ mod tests {
         assert_eq!(tris.len(), 54);
         // 3 arrow shafts + 3 planar quads * 4 edges = 15 edges
         assert_eq!(edges.len(), 15);
+    }
+
+    #[test]
+    fn grazing_angle_planar_pick_returns_none_and_drag_does_not_teleport() {
+        let pivot = DVec3::ZERO;
+        let arm = 40.0;
+        // Aim a ray at (12, 12, 0) (center of XY square) at a 1-degree grazing angle to XY plane.
+        let target = DVec3::new(12.0, 12.0, 0.0);
+        let grazing_dir = DVec3::new(1.0, 0.0, -0.015).normalize();
+        assert!(grazing_dir.dot(DVec3::Z).abs() < PLANAR_GRAZING_COS_MIN);
+        let grazing_ray_xy = Ray3 {
+            origin: target - grazing_dir * 200.0,
+            dir: grazing_dir,
+        };
+        assert_ne!(
+            pick_part_gizmo_handle(&grazing_ray_xy, pivot, arm, PartGizmoMode::Translate),
+            Some(GizmoHandle::TranslateXY),
+            "grazing-angle ray must not pick XY planar handle"
+        );
+
+        // Same for XZ planar handle (normal = +Y) at 1-degree grazing angle.
+        let xz_target = DVec3::new(12.0, 0.0, 12.0);
+        let grazing_dir_xz = DVec3::new(1.0, 0.015, 0.0).normalize();
+        let grazing_ray_xz = Ray3 {
+            origin: xz_target - grazing_dir_xz * 200.0,
+            dir: grazing_dir_xz,
+        };
+        assert_ne!(
+            pick_part_gizmo_handle(&grazing_ray_xz, pivot, arm, PartGizmoMode::Translate),
+            Some(GizmoHandle::TranslateXZ),
+            "grazing-angle ray must not pick XZ planar handle"
+        );
+
+        // Dragging from a steep ray into a grazing ray preserves start_pose cleanly without NaN or teleport.
+        let steep_start = Ray3 {
+            origin: DVec3::new(12.0, 12.0, 100.0),
+            dir: DVec3::NEG_Z,
+        };
+        let start_pose = SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [5.0, -3.0, 2.0]);
+        let dragged = evaluate_gizmo_drag(
+            start_pose,
+            pivot,
+            GizmoHandle::TranslateXY,
+            &steep_start,
+            &grazing_ray_xy,
+            None,
+            None,
+        );
+        assert_eq!(dragged, start_pose);
+        assert!(dragged.translate_mm.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn extreme_perspective_axial_and_planar_drags_clamp_displacement() {
+        let pivot = DVec3::ZERO;
+        let start_pose = SetupModelTransform::IDENTITY;
+        let cam_origin = DVec3::new(0.0, 0.0, 100.0);
+        let max_disp = (pivot.distance(cam_origin) * 10.0).max(5_000.0);
+
+        // 1. Planar drag where cur_ray barely clears PLANAR_GRAZING_COS_MIN (0.085) from 1000mm away
+        //    would project ~11,700mm, exceeding max_disp = 10,000mm.
+        let far_origin = DVec3::new(0.0, 0.0, 1_000.0);
+        let far_max = (pivot.distance(far_origin) * 10.0).max(5_000.0);
+        let start_ray = Ray3 {
+            origin: far_origin,
+            dir: DVec3::NEG_Z,
+        };
+        let shallow_cur = Ray3 {
+            origin: far_origin,
+            dir: DVec3::new(0.996, 0.0, -0.085).normalize(),
+        };
+        let moved_planar = evaluate_gizmo_drag(
+            start_pose,
+            pivot,
+            GizmoHandle::TranslateXY,
+            &start_ray,
+            &shallow_cur,
+            None,
+            None,
+        );
+        let disp_planar = DVec3::from_array(moved_planar.translate_mm).length();
+        assert!(
+            disp_planar <= far_max + 1e-6 && disp_planar.is_finite(),
+            "planar drag displacement {disp_planar} exceeded clamp {far_max}"
+        );
+        assert!(
+            (disp_planar - far_max).abs() < 1e-3,
+            "expected clamped displacement near {far_max}, got {disp_planar}"
+        );
+
+        // 2. Axial drag with nearly-parallel ray along +X from z=100mm -> clamped to max_disp (5,000mm).
+        let start_x = Ray3 {
+            origin: cam_origin,
+            dir: DVec3::NEG_Z,
+        };
+        let extreme_x = Ray3 {
+            origin: cam_origin,
+            dir: DVec3::new(1.0, 0.0, -1e-4).normalize(),
+        };
+        let moved_axial = evaluate_gizmo_drag(
+            start_pose,
+            pivot,
+            GizmoHandle::TranslateX,
+            &start_x,
+            &extreme_x,
+            None,
+            None,
+        );
+        assert!(moved_axial.translate_mm.iter().all(|v| v.is_finite()));
+        assert!(
+            moved_axial.translate_mm[0].abs() <= max_disp + 1e-6,
+            "axial drag displacement {} exceeded clamp {max_disp}",
+            moved_axial.translate_mm[0]
+        );
     }
 }

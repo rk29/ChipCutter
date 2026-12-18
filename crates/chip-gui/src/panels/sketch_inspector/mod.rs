@@ -934,9 +934,27 @@ mod tests {
         let mut texts = Vec::new();
         collect_texts(&out1.shapes, &mut texts);
         assert!(texts.iter().any(|t| t.contains("Layer / Group Transform")));
-        assert!(texts.iter().any(|t| t.contains("Layer Bounds:")));
+        assert!(
+            !texts.iter().any(|t| t.contains("Layer Bounds:")),
+            "Layer / Group Transform card must start collapsed so entity editor stays above the fold"
+        );
 
-        let center_btn = out1
+        // Expand the "Layer / Group Transform" collapsible card before interacting with it.
+        let grp_hdr = out1
+            .shapes
+            .iter()
+            .find_map(|cs| find_text(&cs.shape, "Layer / Group Transform"))
+            .expect("Layer / Group Transform header must render");
+        let _ = run_frame(click(grp_hdr));
+        let out_open = run_frame(vec![]);
+        let mut open_texts = Vec::new();
+        collect_texts(&out_open.shapes, &mut open_texts);
+        assert!(
+            open_texts.iter().any(|t| t.contains("Layer Bounds:")),
+            "Layer Bounds must render once Layer / Group Transform is expanded"
+        );
+
+        let center_btn = out_open
             .shapes
             .iter()
             .find_map(|cs| find_text(&cs.shape, "Center at Origin"))
@@ -1009,7 +1027,9 @@ mod tests {
         let forbidden = ['☑', '☐', '▾', '▸', '↳', '✓', '\u{FFFD}'];
         let mut settled_size: Option<egui::Vec2> = None;
 
-        for frame in 0..10 {
+        // Render an initial frame and expand "Layer / Group Transform" so all widgets inside it
+        // are layout- and glyph-checked across the 10-frame stability run.
+        let mut run_window_frame = |events: Vec<egui::Event>| {
             let mut win_rect_opt = None;
             let mut out = ctx.run_ui(
                 egui::RawInput {
@@ -1017,6 +1037,7 @@ mod tests {
                         egui::Pos2::ZERO,
                         egui::vec2(520.0, 900.0),
                     )),
+                    events,
                     ..Default::default()
                 },
                 |ui| {
@@ -1046,9 +1067,27 @@ mod tests {
                 },
             );
             out.textures_delta.clear();
+            (out, win_rect_opt)
+        };
+
+        let _ = run_window_frame(vec![]);
+        let (init_out, _) = run_window_frame(vec![]);
+        let grp_hdr = init_out
+            .shapes
+            .iter()
+            .find_map(|cs| find_text(&cs.shape, "Layer / Group Transform"))
+            .expect("Layer / Group Transform header must render");
+        let _ = run_window_frame(click(grp_hdr));
+
+        for frame in 0..10 {
+            let (out, win_rect_opt) = run_window_frame(vec![]);
 
             let mut texts = Vec::new();
             collect_texts(&out.shapes, &mut texts);
+            assert!(
+                texts.iter().any(|t| t.contains("Layer Bounds:")),
+                "expanded Layer / Group Transform card must render its contents on frame {frame}"
+            );
             for t in &texts {
                 for ch in forbidden {
                     assert!(

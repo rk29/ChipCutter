@@ -258,13 +258,18 @@ impl VectorImportModalState {
     }
 
     fn build_group_transform(&self) -> SketchTransform2D {
-        let mut xform = SketchTransform2D::uniform_scale(self.uniform_scale)
-            .with_rotation_deg(self.rotation_deg)
+        let base = if let Some(w) = self.fit_width_mm {
+            let mut xf = SketchTransform2D::fit_width(w);
+            xf.fit_height_mm = self.fit_height_mm;
+            xf
+        } else if let Some(h) = self.fit_height_mm {
+            SketchTransform2D::fit_height(h)
+        } else {
+            SketchTransform2D::uniform_scale(self.uniform_scale)
+        };
+        base.with_rotation_deg(self.rotation_deg)
             .with_center_at_origin(self.center_at_origin)
-            .with_anchor(SketchTransformAnchor::GroupCenter);
-        xform.fit_width_mm = self.fit_width_mm;
-        xform.fit_height_mm = self.fit_height_mm;
-        xform
+            .with_anchor(SketchTransformAnchor::GroupCenter)
     }
 
     fn has_active_group_transform(&self) -> bool {
@@ -392,6 +397,22 @@ impl VectorImportModalState {
         }
     }
 
+    /// Loads a vector file from disk and immediately recomputes the live preview while preserving
+    /// its portable `source_asset.path` relative to `project_file_path`.
+    pub(crate) fn reload_from_disk_for_project(
+        &mut self,
+        path: PathBuf,
+        setup_id: &str,
+        project_file_path: Option<&std::path::Path>,
+    ) {
+        self.load_from_disk_path(path);
+        let stored_path = self
+            .source_path
+            .as_deref()
+            .map(|sp| portable_model_path(project_file_path, sp));
+        self.recompute_preview(setup_id, stored_path);
+    }
+
     pub fn show(
         &mut self,
         egui_ctx: &egui::Context,
@@ -458,8 +479,7 @@ impl VectorImportModalState {
                             )
                             .pick_file()
                     {
-                        self.load_from_disk_path(path);
-                        self.recompute_preview(&setup_id, None);
+                        self.reload_from_disk_for_project(path, &setup_id, project_file_path);
                     }
                     if ui
                         .small_button("Sample Panel (.dxf)")
@@ -714,6 +734,7 @@ impl VectorImportModalState {
                                     .clicked()
                                 {
                                     let fallback = cur_sz.map_or(100.0, |s| s.x.max(1.0));
+                                    self.uniform_scale = 1.0;
                                     self.fit_width_mm =
                                         Some(self.fit_width_mm.unwrap_or(fallback));
                                     self.fit_height_mm = None;
@@ -727,6 +748,7 @@ impl VectorImportModalState {
                                     .clicked()
                                 {
                                     let fallback = cur_sz.map_or(100.0, |s| s.y.max(1.0));
+                                    self.uniform_scale = 1.0;
                                     self.fit_height_mm =
                                         Some(self.fit_height_mm.unwrap_or(fallback));
                                     self.fit_width_mm = None;
@@ -1400,5 +1422,162 @@ mod tests {
             settled_size.is_some(),
             "expected modal area rect to be recorded"
         );
+    }
+
+    fn find_text_pos(shape: &egui::epaint::Shape, needle: &str) -> Option<egui::Pos2> {
+        match shape {
+            egui::epaint::Shape::Text(t) if t.galley.text() == needle => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+            }
+            egui::epaint::Shape::Vec(v) => v.iter().find_map(|s| find_text_pos(s, needle)),
+            _ => None,
+        }
+    }
+
+    fn click_pos(pos: egui::Pos2) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    #[test]
+    fn switching_from_invalid_scale_to_fit_w_or_fit_h_recovers_valid_preview() {
+        let ctx = egui::Context::default();
+        let mut modal = VectorImportModalState {
+            open: true,
+            ..Default::default()
+        };
+        let mut project = ProjectDocument::new("Fit Recovery Test");
+        project.display_units = DisplayUnit::Millimeter;
+        let tools = default_starter_tool_library();
+        let mut history = UndoHistory::default();
+        let mut logs = Vec::new();
+
+        let mut run_frame = |m: &mut VectorImportModalState, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 760.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = m.show(
+                        ui.ctx(),
+                        VectorModalCtx {
+                            project: &mut project,
+                            project_file_path: None,
+                            active_setup_idx: 0,
+                            global_tools: &tools,
+                            history: &mut history,
+                            logs: &mut logs,
+                        },
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+
+        let _ = run_frame(&mut modal, vec![]);
+
+        // 1. Enter invalid scale = 0.0 -> preview enters InvalidScale error state.
+        modal.uniform_scale = 0.0;
+        modal.mark_preview_dirty();
+        let out_err = run_frame(&mut modal, vec![]);
+        assert!(modal.preview_error().is_some());
+
+        // Click "Fit W" -> must recover immediately with uniform_scale reset to 1.0 and valid preview.
+        let fit_w_btn = out_err
+            .shapes
+            .iter()
+            .find_map(|cs| find_text_pos(&cs.shape, "Fit W"))
+            .expect("Fit W button must render");
+        let _ = run_frame(&mut modal, click_pos(fit_w_btn));
+        let _ = run_frame(&mut modal, vec![]);
+        assert!(
+            modal.preview_error().is_none(),
+            "Fit W must clear InvalidScale error, got: {:?}",
+            modal.preview_error()
+        );
+        assert!(modal.preview_sketch().is_some());
+        assert!((modal.uniform_scale - 1.0).abs() < 1e-9);
+
+        // 2. Programmatically set invalid negative scale alongside Fit H -> build_group_transform
+        //    must still produce valid Fit H preview (and clicking Fit H resets uniform_scale).
+        modal.fit_width_mm = None;
+        modal.fit_height_mm = None;
+        modal.uniform_scale = -1.0;
+        modal.mark_preview_dirty();
+        let out_neg = run_frame(&mut modal, vec![]);
+        assert!(modal.preview_error().is_some());
+
+        let fit_h_btn = out_neg
+            .shapes
+            .iter()
+            .find_map(|cs| find_text_pos(&cs.shape, "Fit H"))
+            .expect("Fit H button must render");
+        let _ = run_frame(&mut modal, click_pos(fit_h_btn));
+        let _ = run_frame(&mut modal, vec![]);
+        assert!(
+            modal.preview_error().is_none(),
+            "Fit H must clear InvalidScale error, got: {:?}",
+            modal.preview_error()
+        );
+        assert!(modal.preview_sketch().is_some());
+        assert!((modal.uniform_scale - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn in_modal_browse_preserves_portable_source_asset_path() {
+        let unique = format!(
+            "chipcutter_vec_browse_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let tmp_dir = std::env::temp_dir().join(unique);
+        let assets_dir = tmp_dir.join("vectors");
+        std::fs::create_dir_all(&assets_dir).expect("create temp dir");
+        let dxf_path = assets_dir.join("front_panel.dxf");
+        std::fs::write(&dxf_path, super::sample_router_panel_dxf()).expect("write temp dxf");
+        let project_path = tmp_dir.join("job.chip.toml");
+
+        let mut modal = VectorImportModalState {
+            open: true,
+            ..Default::default()
+        };
+        modal.reload_from_disk_for_project(dxf_path.clone(), "setup_1", Some(&project_path));
+
+        assert!(modal.preview_error().is_none());
+        let sk = modal
+            .preview_sketch()
+            .expect("preview sketch must be built after browse");
+        let asset = sk
+            .source_asset
+            .as_ref()
+            .expect("source_asset must be populated");
+        assert_eq!(
+            asset.path.as_str(),
+            "vectors/front_panel.dxf",
+            "portable relative source_asset.path must be preserved after in-modal browse"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

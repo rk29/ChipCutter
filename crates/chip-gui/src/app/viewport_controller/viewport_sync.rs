@@ -723,22 +723,29 @@ impl ChipCutterApp {
         if self.selection.part_gizmo.enabled
             && let Some((sel_key, cur_pose, local_aabb)) = self.active_gizmo_part_context()
         {
-            let pose = self
+            let active_drag_for_sel = self
                 .selection
                 .part_gizmo
                 .active_drag
                 .as_ref()
-                .filter(|d| d.part_key == sel_key)
-                .map_or(cur_pose, |d| d.current_pose);
-            let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
-                &local_aabb,
-                &pose,
-            );
-            let pivot_world = crate::viewport::gizmos::compute_gizmo_pivot_world(
-                self.selection.part_gizmo.pivot_mode,
-                &posed_aabb,
-                &pose,
-            );
+                .filter(|d| d.part_key == sel_key);
+            let pose = active_drag_for_sel.map_or(cur_pose, |d| d.current_pose);
+            let pivot_world = if let Some(drag) = active_drag_for_sel
+                && drag.handle.is_rotation()
+            {
+                drag.pivot_world
+            } else {
+                let posed_aabb =
+                    crate::panels::setup_inspector::part_placements_card::transform_aabb(
+                        &local_aabb,
+                        &pose,
+                    );
+                crate::viewport::gizmos::compute_gizmo_pivot_world(
+                    self.selection.part_gizmo.pivot_mode,
+                    &posed_aabb,
+                    &pose,
+                )
+            };
             self.highlight.part_transform_gizmo =
                 Some(crate::viewport::gizmos::PartTransformGizmoVisual {
                     pivot_world,
@@ -991,9 +998,8 @@ impl ChipCutterApp {
                 {
                     pl.transform = final_pose;
                 }
-                for op in &mut self.project.setups[drag.setup_idx].operations {
-                    op.mark_dirty();
-                }
+                self.project
+                    .mark_setup_and_carryover_dependents_dirty(drag.setup_idx);
                 self.assets.invalidate_composed_cache();
                 self.assets
                     .sync_active_setup_composed_model(&self.project, drag.setup_idx);

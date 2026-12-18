@@ -728,7 +728,16 @@ impl SketchLayer {
 
     /// Computes the tight 2D bounding box (`mm`) across entities on this layer.
     pub fn bounding_box_2d(&self) -> Option<Aabb2> {
-        crate::transform::compute_layer_bounding_box_2d(self)
+        self.bounding_box_2d_with_fonts(None)
+    }
+
+    /// Computes the tight 2D bounding box (`mm`) across entities on this layer using `custom_fonts`
+    /// when evaluating custom TrueType/OpenType text entities.
+    pub fn bounding_box_2d_with_fonts(
+        &self,
+        custom_fonts: Option<&CustomFontMap>,
+    ) -> Option<Aabb2> {
+        crate::transform::compute_layer_bounding_box_2d_with_fonts(self, custom_fonts)
     }
 
     /// Transforms all entities on this layer as a single cohesive 2D group,

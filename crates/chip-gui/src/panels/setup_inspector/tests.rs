@@ -2365,3 +2365,47 @@ fn p42_m1_setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stabilit
         }
     }
 }
+
+#[test]
+fn wcs_tab_hides_stale_model_pose_card_when_part_placements_active() {
+    use chip_cad::{CadKernel, MonstertruckKernel};
+    use chip_cam::{SetupModelTransform, SetupPartPlacement};
+    use chip_fixtures::sample_machined_plate_step;
+
+    let step = sample_machined_plate_step().unwrap();
+    let doc = MonstertruckKernel
+        .load_step_bytes("plate.step", step.as_bytes(), 0.05)
+        .unwrap();
+    let mut proj = ProjectDocument::new("stale_card_guard");
+    proj.setups[0].part_placements.push(SetupPartPlacement {
+        model_id: "model_1".to_string(),
+        body_index: None,
+        body_name_hint: None,
+        included: true,
+        transform: SetupModelTransform::IDENTITY,
+    });
+
+    let ctx = egui::Context::default();
+    let mut hist = UndoHistory::default();
+    let mut pick_mode = ViewportPickMode::InspectEntity;
+    let mut tab = SetupTab::Wcs;
+
+    let shapes = run_setup_frame(
+        &ctx,
+        &mut proj,
+        &mut hist,
+        &mut tab,
+        &mut pick_mode,
+        None,
+        Some(&doc),
+        Vec::new(),
+    );
+    let mut texts = Vec::new();
+    collect_texts(&shapes, &mut texts);
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("Model Orientation & Placement (This Setup)")),
+        "stale Model Orientation & Placement card must not render when part_placements is non-empty"
+    );
+}

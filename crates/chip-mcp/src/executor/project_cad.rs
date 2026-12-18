@@ -1428,13 +1428,14 @@ pub(crate) fn tool_sketch_manage(
     match action {
         "inspect" => {
             let si = find_sketch_index(project, req_str(args, "sketch")?)?;
+            let custom_fonts = project.load_custom_fonts(ctx.project_dir.as_deref());
             let sk = &project.sketches[si];
             Ok(json!({
                 "id": sk.id,
                 "name": sk.name,
                 "anchor": sk.anchor,
                 "cut_depth_mm": sk.cut_depth_default.value_mm,
-                "bounding_box_2d": bbox_2d_to_json(sk.bounding_box_2d()),
+                "bounding_box_2d": bbox_2d_to_json(sk.bounding_box_2d_with_fonts(Some(&custom_fonts))),
                 "entities": sk.entities.iter().map(|e| json!({
                     "id": e.id,
                     "name": e.name,
@@ -1478,9 +1479,10 @@ pub(crate) fn tool_sketch_manage(
                 center_at_origin: arg_bool(args, "center_origin").unwrap_or(false),
                 anchor,
             };
+            let custom_fonts = project.load_custom_fonts(ctx.project_dir.as_deref());
             let sk_id = project.sketches[si].id.clone();
             let bbox = project.sketches[si]
-                .transform_entities(&xform, None)
+                .transform_entities(&xform, Some(&custom_fonts))
                 .map_err(|e| format!("sketch transform failed: {e}"))?;
             let entity_count = project.sketches[si].entities.len();
             let region_count = project.sketches[si].regions.len();

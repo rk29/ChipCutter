@@ -101,7 +101,8 @@ pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_, '_>) {
             .multi_part
             .as_ref()
             .is_some_and(|mp| mp.selected_setup_part.is_some());
-    if ctx.cad_doc.is_some() && !has_specific_part_selected {
+    if ctx.cad_doc.is_some() && !has_specific_part_selected && ctx.setup.part_placements.is_empty()
+    {
         section_card(
             ui,
             ("setup_model_pose_card", idx),

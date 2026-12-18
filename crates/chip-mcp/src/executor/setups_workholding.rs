@@ -936,7 +936,7 @@ pub(crate) fn tool_setup_align_parts(
                 .collect()
         })
         .unwrap_or_default();
-    let reference_part = arg_str(args, "reference_part");
+    let reference_part = arg_str(args, "reference_part").or_else(|| arg_str(args, "reference"));
 
     let report = align_setup_parts(
         project,

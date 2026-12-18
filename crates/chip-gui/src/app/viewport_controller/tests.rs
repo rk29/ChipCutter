@@ -467,3 +467,197 @@ fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo(
         StockTransform::IDENTITY
     );
 }
+
+#[test]
+fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
+    use chip_cam::{
+        Operation, OperationKind, OperationStatus, Setup, SetupModelTransform, WorkOffsetSlot,
+    };
+    use chip_fixtures::sample_machined_plate_step;
+    use chip_math::Ray3;
+    use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
+
+    use crate::{
+        GizmoHandle,
+        viewport::gizmos::{PartGizmoDrag, PartGizmoMode},
+    };
+
+    let ctx = egui::Context::default();
+    let mut app = crate::app::ChipCutterApp::new_headless_for_test(&ctx);
+    let tmp = create_private_temp_extract_dir("gizmo_carryover_dirty").unwrap();
+    let _guard = TempExtractGuard::new(tmp.clone());
+    let step_path = tmp.join("plate.step");
+    std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
+    app.import_step_headless(&step_path).unwrap();
+
+    let mut op1 = Operation::new("op_1", "Face 1", OperationKind::Facing);
+    op1.runtime_status = OperationStatus::Clean;
+    app.project.setups[0].operations.push(op1);
+
+    let mut setup2 = Setup::new("setup_2", "Setup 2 (Carryover)", WorkOffsetSlot::G55);
+    setup2.carryover_from_setup_id = Some(app.project.setups[0].id.clone());
+    let mut op2 = Operation::new("op_2", "Face 2", OperationKind::Facing);
+    op2.runtime_status = OperationStatus::Clean;
+    setup2.operations.push(op2);
+    app.project.setups.push(setup2);
+
+    let mut setup3 = Setup::new("setup_3", "Setup 3 (Independent)", WorkOffsetSlot::G56);
+    let mut op3 = Operation::new("op_3", "Face 3", OperationKind::Facing);
+    op3.runtime_status = OperationStatus::Clean;
+    setup3.operations.push(op3);
+    app.project.setups.push(setup3);
+
+    app.selection.part_gizmo.enabled = true;
+    app.selection.part_gizmo.mode = PartGizmoMode::Translate;
+    assert!(app.ensure_gizmo_part_selected());
+    let (sel_key, start_pose, _) = app.active_gizmo_part_context().expect("gizmo part ctx");
+    let moved_pose = SetupModelTransform::with_euler_deg(
+        start_pose.rotate_deg,
+        [
+            start_pose.translate_mm[0] + 15.0,
+            start_pose.translate_mm[1],
+            start_pose.translate_mm[2],
+        ],
+    );
+    app.selection.part_gizmo.active_drag = Some(PartGizmoDrag {
+        setup_idx: 0,
+        part_key: sel_key,
+        handle: GizmoHandle::TranslateX,
+        pivot_world: DVec3::ZERO,
+        start_pose,
+        start_ray: Ray3 {
+            origin: DVec3::new(0.0, 0.0, 200.0),
+            dir: DVec3::NEG_Z,
+        },
+        current_pose: moved_pose,
+        drag_angle_deg: 0.0,
+    });
+
+    // Warm up one frame so the viewport response rect is registered, then release the pointer.
+    let ptr = egui::pos2(200.0, 200.0);
+    let mut run_vp = |events: Vec<egui::Event>| {
+        let mut handled = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640.0, 480.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let avail = ui.available_rect_before_wrap();
+                    let resp = ui.allocate_rect(avail, egui::Sense::click_and_drag());
+                    handled = app.handle_part_gizmo_viewport_interaction(ui, &resp, avail);
+                });
+            },
+        );
+        out.textures_delta.clear();
+        handled
+    };
+    let _ = run_vp(vec![egui::Event::PointerMoved(ptr)]);
+    let handled = run_vp(vec![
+        egui::Event::PointerMoved(ptr),
+        egui::Event::PointerButton {
+            pos: ptr,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    assert!(handled, "active gizmo drag release must be handled");
+
+    assert!(app.selection.part_gizmo.active_drag.is_none());
+    assert_eq!(
+        app.project.setups[0].operations[0].runtime_status,
+        OperationStatus::Dirty,
+        "dragged Setup 1 operation must be marked Dirty"
+    );
+    assert_eq!(
+        app.project.setups[1].operations[0].runtime_status,
+        OperationStatus::Dirty,
+        "downstream carryover Setup 2 operation must be marked Dirty on gizmo release"
+    );
+    assert_eq!(
+        app.project.setups[2].operations[0].runtime_status,
+        OperationStatus::Clean,
+        "unrelated Setup 3 operation must remain Clean"
+    );
+}
+
+#[test]
+fn gizmo_rotation_drag_keeps_bottom_center_visual_pivot_anchored() {
+    use chip_fixtures::sample_machined_plate_step;
+    use chip_math::Ray3;
+    use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
+
+    use crate::{
+        GizmoHandle,
+        panels::setup_inspector::part_placements_card::transform_aabb,
+        viewport::gizmos::{
+            PartGizmoDrag, PartGizmoMode, PartGizmoPivotMode, compute_gizmo_pivot_world,
+        },
+    };
+
+    let ctx = egui::Context::default();
+    let mut app = crate::app::ChipCutterApp::new_headless_for_test(&ctx);
+    let tmp = create_private_temp_extract_dir("gizmo_rot_pivot").unwrap();
+    let _guard = TempExtractGuard::new(tmp.clone());
+    let step_path = tmp.join("plate.step");
+    std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
+    app.import_step_headless(&step_path).unwrap();
+
+    app.selection.part_gizmo.enabled = true;
+    app.selection.part_gizmo.mode = PartGizmoMode::Rotate;
+    app.selection.part_gizmo.pivot_mode = PartGizmoPivotMode::BottomCenter;
+    assert!(app.ensure_gizmo_part_selected());
+    app.sync_viewport_scene_state();
+
+    let pivot0 = app
+        .highlight
+        .part_transform_gizmo
+        .as_ref()
+        .expect("gizmo visual must be active")
+        .pivot_world;
+    let (sel_key, start_pose, local_aabb) = app.active_gizmo_part_context().expect("gizmo ctx");
+    let rot_pose = start_pose
+        .rotated_axis_angle_deg(DVec3::X, 45.0, pivot0)
+        .expect("rotate around bottom-center pivot");
+
+    // Sanity check: recomputing BottomCenter from the rotated AABB would jump away from pivot0.
+    let rotated_aabb = transform_aabb(&local_aabb, &rot_pose);
+    let recomputed_bottom =
+        compute_gizmo_pivot_world(PartGizmoPivotMode::BottomCenter, &rotated_aabb, &rot_pose);
+    assert!(
+        (recomputed_bottom - pivot0).length() > 1.0,
+        "rotated AABB BottomCenter should differ from fixed drag pivot"
+    );
+
+    app.selection.part_gizmo.active_drag = Some(PartGizmoDrag {
+        setup_idx: 0,
+        part_key: sel_key,
+        handle: GizmoHandle::RotateX,
+        pivot_world: pivot0,
+        start_pose,
+        start_ray: Ray3 {
+            origin: DVec3::new(200.0, 0.0, 0.0),
+            dir: DVec3::NEG_X,
+        },
+        current_pose: rot_pose,
+        drag_angle_deg: 45.0,
+    });
+    app.sync_viewport_scene_state();
+
+    let visual_pivot = app
+        .highlight
+        .part_transform_gizmo
+        .as_ref()
+        .expect("gizmo visual during rotation drag")
+        .pivot_world;
+    assert!(
+        (visual_pivot - pivot0).length() < 1e-9,
+        "visual gizmo must stay anchored at drag.pivot_world ({pivot0:?}) during rotation, got {visual_pivot:?}"
+    );
+}
