@@ -11,6 +11,7 @@ mod pipeline;
 mod profiles_tools;
 mod remediation_r4;
 mod setup_sketch;
+mod sketch_transform;
 #[cfg(test)]
 mod tests;
 mod ui_drive;

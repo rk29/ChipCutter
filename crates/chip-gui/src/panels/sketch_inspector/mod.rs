@@ -5,6 +5,7 @@
 //! - Instant `rebuild_regions()` + Undo/Redo snapshot recording.
 
 mod entity_editors;
+mod group_transform_card;
 
 use std::path::Path;
 
@@ -26,7 +27,10 @@ use crate::{
     },
 };
 
-use self::entity_editors::{EntityEditorCtx, show_selected_entity_card};
+use self::{
+    entity_editors::{EntityEditorCtx, show_selected_entity_card},
+    group_transform_card::render_group_transform_card,
+};
 
 const SNAP_STEPS: [(&str, Option<f64>); 4] = [
     ("Off", None),
@@ -83,11 +87,11 @@ pub struct SketchInspectorCtx<'a> {
     pub project_file: Option<&'a Path>,
 }
 
-struct SketchUiState<'a> {
-    ctx: SketchInspectorCtx<'a>,
-    undo_info: Option<(&'static str, Option<String>)>,
-    rebuild_needed: bool,
-    action: Option<SketchInspectorAction>,
+pub(super) struct SketchUiState<'a> {
+    pub(super) ctx: SketchInspectorCtx<'a>,
+    pub(super) undo_info: Option<(&'static str, Option<String>)>,
+    pub(super) rebuild_needed: bool,
+    pub(super) action: Option<SketchInspectorAction>,
 }
 
 /// Renders the parametric **2D Sketch & Entity Inspector** pane.
@@ -143,6 +147,11 @@ fn render_sketch_scroll_body(ui: &mut egui::Ui, st: &mut SketchUiState<'_>) {
     let c1 = ("sk_anc", idx);
     let t1 = "Sketch Anchor & Snap Grid";
     section_card(ui, c1, t1, true, |ui| render_anchor_card(ui, st));
+    let c_grp = ("sk_grp_xform", idx);
+    let t_grp = "Layer / Group Transform";
+    section_card(ui, c_grp, t_grp, true, |ui| {
+        render_group_transform_card(ui, st);
+    });
     let c2 = ("sk_auth", idx);
     let t2 = "Interactive Authoring Tools";
     section_card(ui, c2, t2, true, |ui| render_authoring_card(ui, st));
@@ -752,7 +761,7 @@ mod tests {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(520.0, 1200.0),
+                        egui::vec2(520.0, 1500.0),
                     )),
                     events,
                     ..Default::default()
@@ -820,5 +829,249 @@ mod tests {
             Some("Reassign Sketch Setup")
         );
         assert_eq!(project.sketches[0].anchor.setup_id(), "setup_1");
+    }
+
+    #[test]
+    fn sketch_inspector_group_transform_center_at_origin_marks_dirty_and_undoes_atomically() {
+        let mut project = ProjectDocument::new("Group Transform Test");
+        let mut op = Operation::new("op_1", "Contour", OperationKind::Contour2D);
+        op.runtime_status = OperationStatus::Clean;
+        op.selections.push(GeometrySelectionItem::SketchLayerAll {
+            sketch_id: "sk_1".to_string(),
+            sub_layer: None,
+            reverse: false,
+            side_flip: false,
+        });
+        project.setups[0].operations.push(op);
+
+        let mut sk = SketchLayer {
+            id: "sk_1".to_string(),
+            name: "Imported Group".to_string(),
+            visible: true,
+            anchor: SketchAnchor::SetupXy {
+                setup_id: "setup_1".to_string(),
+                plane_ref: SketchPlaneRef::StockTop,
+                z_offset: ParamLength::from_mm(0.0),
+            },
+            source_asset: None,
+            cut_depth_default: ParamLength::from_mm(3.0),
+            entities: vec![
+                SketchEntityEntry {
+                    id: "c_1".to_string(),
+                    name: "Outer Circle".to_string(),
+                    sub_layer: None,
+                    is_construction: false,
+                    entity: SketchEntity::new_circle(
+                        ParamLength::from_mm(40.0),
+                        ParamLength::from_mm(20.0),
+                        ParamLength::from_mm(30.0),
+                    ),
+                },
+                SketchEntityEntry {
+                    id: "c_2".to_string(),
+                    name: "Hole".to_string(),
+                    sub_layer: None,
+                    is_construction: false,
+                    entity: SketchEntity::new_circle(
+                        ParamLength::from_mm(65.0),
+                        ParamLength::from_mm(20.0),
+                        ParamLength::from_mm(10.0),
+                    ),
+                },
+            ],
+            regions: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        sk.rebuild_regions(None);
+        let orig_center = sk.bounding_box_2d().unwrap().center();
+        assert!(orig_center.x > 30.0);
+        project.sketches.push(sk);
+
+        let ctx = egui::Context::default();
+        let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
+        let mut history = UndoHistory::default();
+        let mut sel_ent = Some(0);
+        let mut snap = Some(1.0);
+        let mut author_start = None;
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+
+        let mut run_frame = |events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(520.0, 1500.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_sketch_inspector(
+                            ui,
+                            SketchInspectorCtx {
+                                project: &mut project,
+                                sketch_idx: 0,
+                                active_setup_idx: 0,
+                                selected_entity_idx: &mut sel_ent,
+                                snap_grid_mm: &mut snap,
+                                author_start_xy: &mut author_start,
+                                history: &mut history,
+                                pick_mode: &mut pick_mode,
+                                eval_ctx: &eval_ctx,
+                                has_cad_model: false,
+                                project_file: None,
+                            },
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+
+        let out1 = run_frame(vec![]);
+        let mut texts = Vec::new();
+        collect_texts(&out1.shapes, &mut texts);
+        assert!(texts.iter().any(|t| t.contains("Layer / Group Transform")));
+        assert!(texts.iter().any(|t| t.contains("Layer Bounds:")));
+
+        let center_btn = out1
+            .shapes
+            .iter()
+            .find_map(|cs| find_text(&cs.shape, "Center at Origin"))
+            .expect("Center at Origin button must render");
+        let _ = run_frame(click(center_btn));
+
+        let centered = project.sketches[0].bounding_box_2d().unwrap().center();
+        assert!(
+            centered.length() < 1e-4,
+            "expected centered at (0,0), got {centered:?}"
+        );
+        assert_eq!(
+            project.setups[0].operations[0].runtime_status,
+            OperationStatus::Dirty,
+            "sketch-dependent operation must be marked Dirty"
+        );
+        assert_eq!(
+            history.undo(&mut project).as_deref(),
+            Some("Transform Sketch Layer")
+        );
+        let restored = project.sketches[0].bounding_box_2d().unwrap().center();
+        assert!((restored - orig_center).length() < 1e-4);
+        assert_eq!(
+            history.redo(&mut project).as_deref(),
+            Some("Transform Sketch Layer")
+        );
+        let re_centered = project.sketches[0].bounding_box_2d().unwrap().center();
+        assert!(re_centered.length() < 1e-4);
+    }
+
+    #[test]
+    fn sketch_inspector_10_frame_layout_stability_and_no_missing_glyphs() {
+        let mut project = ProjectDocument::new("Sketch Stability Test");
+        let mut sk = SketchLayer {
+            id: "sk_1".to_string(),
+            name: "Stability Sketch".to_string(),
+            visible: true,
+            anchor: SketchAnchor::SetupXy {
+                setup_id: "setup_1".to_string(),
+                plane_ref: SketchPlaneRef::StockTop,
+                z_offset: ParamLength::from_mm(0.0),
+            },
+            source_asset: None,
+            cut_depth_default: ParamLength::from_mm(3.0),
+            entities: vec![SketchEntityEntry {
+                id: "c_1".to_string(),
+                name: "Box Circle".to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::new_circle(
+                    ParamLength::from_mm(10.0),
+                    ParamLength::from_mm(10.0),
+                    ParamLength::from_mm(50.0),
+                ),
+            }],
+            regions: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        sk.rebuild_regions(None);
+        project.sketches.push(sk);
+
+        let ctx = egui::Context::default();
+        let eval_ctx = EvalContext::new(DisplayUnit::Millimeter);
+        let mut history = UndoHistory::default();
+        let mut sel_ent = Some(0);
+        let mut snap = Some(1.0);
+        let mut author_start = None;
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+
+        let forbidden = ['☑', '☐', '▾', '▸', '↳', '✓', '\u{FFFD}'];
+        let mut settled_size: Option<egui::Vec2> = None;
+
+        for frame in 0..10 {
+            let mut win_rect_opt = None;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(520.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    if let Some(ir) = egui::Window::new("sketch_inspector_stability_host")
+                        .default_size([460.0, 720.0])
+                        .show(ui.ctx(), |ui| {
+                            let _ = show_sketch_inspector(
+                                ui,
+                                SketchInspectorCtx {
+                                    project: &mut project,
+                                    sketch_idx: 0,
+                                    active_setup_idx: 0,
+                                    selected_entity_idx: &mut sel_ent,
+                                    snap_grid_mm: &mut snap,
+                                    author_start_xy: &mut author_start,
+                                    history: &mut history,
+                                    pick_mode: &mut pick_mode,
+                                    eval_ctx: &eval_ctx,
+                                    has_cad_model: false,
+                                    project_file: None,
+                                },
+                            );
+                        })
+                    {
+                        win_rect_opt = Some(ir.response.rect);
+                    }
+                },
+            );
+            out.textures_delta.clear();
+
+            let mut texts = Vec::new();
+            collect_texts(&out.shapes, &mut texts);
+            for t in &texts {
+                for ch in forbidden {
+                    assert!(
+                        !t.contains(ch),
+                        "forbidden/missing glyph {ch:?} found in frame {frame}: {t:?}"
+                    );
+                }
+            }
+
+            if let Some(win_rect) = win_rect_opt {
+                let sz = win_rect.size();
+                if frame >= 2 {
+                    if let Some(prev) = settled_size {
+                        assert!(
+                            (sz.x - prev.x).abs() <= 1.0 && (sz.y - prev.y).abs() <= 1.0,
+                            "sketch inspector layout crept on frame {frame}: prev={prev:?}, cur={sz:?}"
+                        );
+                    } else {
+                        settled_size = Some(sz);
+                    }
+                }
+            }
+        }
+        assert!(settled_size.is_some());
     }
 }

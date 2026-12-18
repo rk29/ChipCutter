@@ -5,8 +5,8 @@ use chip_math::{DisplayUnit, ParamLength};
 use chip_project::{ProjectDocument, UndoHistory, portable_model_path};
 use chip_sketch::{
     DxfImportOptions, DxfImportReport, SketchAnchor, SketchDiagnosticKind, SketchLayer,
-    SketchPlaneRef, SvgImportOptions, SvgImportReport, VectorAssetFormat, VectorImportUnits,
-    import_dxf_bytes, import_svg_bytes,
+    SketchPlaneRef, SketchTransform2D, SketchTransformAnchor, SvgImportOptions, SvgImportReport,
+    VectorAssetFormat, VectorImportUnits, import_dxf_bytes, import_svg_bytes,
 };
 use chip_tools::ToolLibrary;
 
@@ -35,6 +35,12 @@ pub struct VectorImportModalState {
 
     available_layers: Vec<String>,
     enabled_layers: HashSet<String>,
+
+    pub uniform_scale: f64,
+    pub fit_width_mm: Option<f64>,
+    pub fit_height_mm: Option<f64>,
+    pub center_at_origin: bool,
+    pub rotation_deg: f64,
 
     preview_sketch: Option<SketchLayer>,
     preview_scale_info: String,
@@ -119,6 +125,11 @@ impl Default for VectorImportModalState {
             sheet_thickness_mm: 6.0,
             available_layers: Vec::new(),
             enabled_layers: HashSet::new(),
+            uniform_scale: 1.0,
+            fit_width_mm: None,
+            fit_height_mm: None,
+            center_at_origin: false,
+            rotation_deg: 0.0,
             preview_sketch: None,
             preview_scale_info: String::new(),
             preview_error: None,
@@ -208,6 +219,83 @@ impl VectorImportModalState {
         }
     }
 
+    /// Marks the preview sketch as needing recomputation on the next frame.
+    pub fn mark_preview_dirty(&mut self) {
+        self.dirty_preview = true;
+    }
+
+    /// Recomputes the preview sketch immediately for `setup_id`.
+    pub fn recompute_preview_for_setup(&mut self, setup_id: &str, stored_path: Option<String>) {
+        self.recompute_preview(setup_id, stored_path);
+    }
+
+    /// Returns the live post-transform preview group bounding box `(width_mm, height_mm)`, if valid.
+    pub fn preview_bounding_box_mm(&self) -> Option<(f64, f64)> {
+        let sk = self.preview_sketch.as_ref()?;
+        let aabb = sk.bounding_box_2d().unwrap_or_else(|| sk.exact_aabb());
+        let sz = aabb.size();
+        Some((sz.x, sz.y))
+    }
+
+    /// Returns the current inline validation or import error message, if any.
+    pub fn preview_error(&self) -> Option<&str> {
+        self.preview_error.as_deref()
+    }
+
+    /// Returns a reference to the current transformed preview sketch, if valid.
+    pub fn preview_sketch(&self) -> Option<&SketchLayer> {
+        self.preview_sketch.as_ref()
+    }
+
+    /// Resets import-time group scale, fit, rotation, and centering back to identity.
+    pub fn reset_group_transform(&mut self) {
+        self.uniform_scale = 1.0;
+        self.fit_width_mm = None;
+        self.fit_height_mm = None;
+        self.center_at_origin = false;
+        self.rotation_deg = 0.0;
+        self.dirty_preview = true;
+    }
+
+    fn build_group_transform(&self) -> SketchTransform2D {
+        let mut xform = SketchTransform2D::uniform_scale(self.uniform_scale)
+            .with_rotation_deg(self.rotation_deg)
+            .with_center_at_origin(self.center_at_origin)
+            .with_anchor(SketchTransformAnchor::GroupCenter);
+        xform.fit_width_mm = self.fit_width_mm;
+        xform.fit_height_mm = self.fit_height_mm;
+        xform
+    }
+
+    fn has_active_group_transform(&self) -> bool {
+        (self.uniform_scale - 1.0).abs() > 1e-9
+            || !self.uniform_scale.is_finite()
+            || self.fit_width_mm.is_some()
+            || self.fit_height_mm.is_some()
+            || self.center_at_origin
+            || self.rotation_deg.abs() > 1e-9
+            || !self.rotation_deg.is_finite()
+    }
+
+    fn apply_group_transform_to_sketch(
+        &self,
+        sketch: &mut SketchLayer,
+        base_scale_desc: String,
+    ) -> Result<String, String> {
+        if !self.has_active_group_transform() {
+            return Ok(base_scale_desc);
+        }
+        let xform = self.build_group_transform();
+        let post_bbox = sketch
+            .transform_entities(&xform, None)
+            .map_err(|e| e.to_string())?;
+        let sz = post_bbox.size();
+        Ok(format!(
+            "{base_scale_desc} | Group: {:.2} x {:.2} mm",
+            sz.x, sz.y
+        ))
+    }
+
     fn recompute_preview(&mut self, setup_id: &str, stored_path: Option<String>) {
         self.dirty_preview = false;
         self.preview_error = None;
@@ -238,8 +326,19 @@ impl VectorImportModalState {
                             plane_ref: self.plane_ref,
                             z_offset: ParamLength::from_mm(self.z_offset_mm),
                         };
-                        self.preview_scale_info = rep.detected_dxf_units;
-                        self.preview_sketch = Some(rep.sketch);
+                        match self.apply_group_transform_to_sketch(
+                            &mut rep.sketch,
+                            rep.detected_dxf_units,
+                        ) {
+                            Ok(info) => {
+                                self.preview_scale_info = info;
+                                self.preview_sketch = Some(rep.sketch);
+                            }
+                            Err(err) => {
+                                self.preview_sketch = None;
+                                self.preview_error = Some(err);
+                            }
+                        }
                     }
                     Err(e) => {
                         self.preview_sketch = None;
@@ -271,8 +370,18 @@ impl VectorImportModalState {
                             plane_ref: self.plane_ref,
                             z_offset: ParamLength::from_mm(self.z_offset_mm),
                         };
-                        self.preview_scale_info = rep.scale_description;
-                        self.preview_sketch = Some(rep.sketch);
+                        match self
+                            .apply_group_transform_to_sketch(&mut rep.sketch, rep.scale_description)
+                        {
+                            Ok(info) => {
+                                self.preview_scale_info = info;
+                                self.preview_sketch = Some(rep.sketch);
+                            }
+                            Err(err) => {
+                                self.preview_sketch = None;
+                                self.preview_error = Some(err);
+                            }
+                        }
                     }
                     Err(e) => {
                         self.preview_sketch = None;
@@ -570,6 +679,146 @@ impl VectorImportModalState {
                             );
                         },
                     );
+
+                    grid_row(
+                        ui,
+                        "Group Size / Scale",
+                        Some(
+                            "Scale the entire imported drawing uniformly or fit its bounding box to an exact width or height",
+                        ),
+                        |ui| {
+                            let cur_sz = self
+                                .preview_sketch
+                                .as_ref()
+                                .and_then(|s| s.bounding_box_2d())
+                                .map(|b| b.size());
+                            let is_scale =
+                                self.fit_width_mm.is_none() && self.fit_height_mm.is_none();
+                            let is_fit_w = self.fit_width_mm.is_some();
+                            let is_fit_h = self.fit_height_mm.is_some();
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .selectable_label(is_scale, "Scale")
+                                    .on_hover_text("Apply a uniform scale factor to the whole group")
+                                    .clicked()
+                                {
+                                    self.fit_width_mm = None;
+                                    self.fit_height_mm = None;
+                                    self.dirty_preview = true;
+                                }
+                                if ui
+                                    .selectable_label(is_fit_w, "Fit W")
+                                    .on_hover_text(
+                                        "Scale uniformly so group width matches target dimension",
+                                    )
+                                    .clicked()
+                                {
+                                    let fallback = cur_sz.map_or(100.0, |s| s.x.max(1.0));
+                                    self.fit_width_mm =
+                                        Some(self.fit_width_mm.unwrap_or(fallback));
+                                    self.fit_height_mm = None;
+                                    self.dirty_preview = true;
+                                }
+                                if ui
+                                    .selectable_label(is_fit_h, "Fit H")
+                                    .on_hover_text(
+                                        "Scale uniformly so group height matches target dimension",
+                                    )
+                                    .clicked()
+                                {
+                                    let fallback = cur_sz.map_or(100.0, |s| s.y.max(1.0));
+                                    self.fit_height_mm =
+                                        Some(self.fit_height_mm.unwrap_or(fallback));
+                                    self.fit_width_mm = None;
+                                    self.dirty_preview = true;
+                                }
+                                if let Some(w_mm) = &mut self.fit_width_mm {
+                                    if drag_length_mm(
+                                        ui,
+                                        "vec_fit_width_mm",
+                                        w_mm,
+                                        display_unit,
+                                        -10_000.0,
+                                        100_000.0,
+                                        0.5,
+                                        INPUT_COL_WIDTH,
+                                    ) {
+                                        self.dirty_preview = true;
+                                    }
+                                } else if let Some(h_mm) = &mut self.fit_height_mm {
+                                    if drag_length_mm(
+                                        ui,
+                                        "vec_fit_height_mm",
+                                        h_mm,
+                                        display_unit,
+                                        -10_000.0,
+                                        100_000.0,
+                                        0.5,
+                                        INPUT_COL_WIDTH,
+                                    ) {
+                                        self.dirty_preview = true;
+                                    }
+                                } else if ui
+                                    .add_sized(
+                                        [INPUT_COL_WIDTH, 20.0],
+                                        egui::DragValue::new(&mut self.uniform_scale)
+                                            .speed(0.05)
+                                            .max_decimals(4)
+                                            .suffix("x"),
+                                    )
+                                    .on_hover_text(
+                                        "Uniform scale factor (> 0.0) applied around the group center",
+                                    )
+                                    .changed()
+                                {
+                                    self.dirty_preview = true;
+                                }
+                            });
+                        },
+                    );
+
+                    grid_row(
+                        ui,
+                        "Group Placement",
+                        Some("Optionally center the imported drawing at (0, 0) and rotate CCW"),
+                        |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .checkbox(&mut self.center_at_origin, "Center at (0,0)")
+                                    .on_hover_text(
+                                        "Translate the scaled group bounding-box center to (0, 0)",
+                                    )
+                                    .changed()
+                                {
+                                    self.dirty_preview = true;
+                                }
+                                ui.separator();
+                                ui.label("Rotate:");
+                                if ui
+                                    .add_sized(
+                                        [72.0, 20.0],
+                                        egui::DragValue::new(&mut self.rotation_deg)
+                                            .speed(1.0)
+                                            .range(-360.0..=360.0)
+                                            .max_decimals(2)
+                                            .suffix(" deg"),
+                                    )
+                                    .on_hover_text("CCW rotation around group center (degrees)")
+                                    .changed()
+                                {
+                                    self.dirty_preview = true;
+                                }
+                                if self.has_active_group_transform()
+                                    && ui
+                                        .small_button("Reset")
+                                        .on_hover_text("Reset group scale, rotation, and centering")
+                                        .clicked()
+                                {
+                                    self.reset_group_transform();
+                                }
+                            });
+                        },
+                    );
                 });
 
                 if self.format == VectorAssetFormat::Dxf && !self.available_layers.is_empty() {
@@ -604,8 +853,9 @@ impl VectorImportModalState {
                 if let Some(err) = &self.preview_error {
                     inline_banner(ui, BannerKind::Error, err);
                 } else if let Some(sk) = &self.preview_sketch {
-                    let aabb = sk.exact_aabb();
+                    let aabb = sk.bounding_box_2d().unwrap_or_else(|| sk.exact_aabb());
                     let sz = aabb.size();
+                    let ctr = aabb.center();
                     let islands: usize = sk.regions.iter().map(|r| r.islands_cw.len()).sum();
                     let healed_gaps = sk
                         .diagnostics
@@ -616,9 +866,11 @@ impl VectorImportModalState {
                     static_card(ui, Some("Live Geometry & Scale Preview"), |ui| {
                         ui.label(format!("Scale Policy: {}", self.preview_scale_info));
                         ui.label(format!(
-                            "2D Footprint: X = {} × Y = {}",
+                            "Group Bounds: {} x {} (Center: {}, {})",
                             display_unit.format_length(sz.x),
-                            display_unit.format_length(sz.y)
+                            display_unit.format_length(sz.y),
+                            display_unit.format_length(ctr.x),
+                            display_unit.format_length(ctr.y)
                         ));
                         ui.label(format!(
                             "Entities:     {} total ({} circles, {} closed loops, {} open chains)",
@@ -767,7 +1019,13 @@ impl VectorImportModalState {
         self.arc_fit_tolerance_mm = opts.arc_fit_tolerance_mm;
         self.available_layers = rep.available_layers.clone();
         self.enabled_layers = rep.available_layers.iter().cloned().collect();
-        self.preview_scale_info = rep.detected_dxf_units.clone();
+        let base_info = rep.detected_dxf_units.clone();
+        self.preview_scale_info = self
+            .apply_group_transform_to_sketch(&mut rep.sketch, base_info)
+            .inspect_err(|err| {
+                self.preview_error = Some(err.clone());
+                self.preview_sketch = None;
+            })?;
         self.preview_error = None;
         self.dirty_preview = false;
 
@@ -805,7 +1063,13 @@ impl VectorImportModalState {
         self.arc_fit_tolerance_mm = opts.arc_fit_tolerance_mm;
         self.available_layers.clear();
         self.enabled_layers.clear();
-        self.preview_scale_info = rep.scale_description.clone();
+        let base_info = rep.scale_description.clone();
+        self.preview_scale_info = self
+            .apply_group_transform_to_sketch(&mut rep.sketch, base_info)
+            .inspect_err(|err| {
+                self.preview_error = Some(err.clone());
+                self.preview_sketch = None;
+            })?;
         self.preview_error = None;
         self.dirty_preview = false;
 
@@ -969,6 +1233,172 @@ mod tests {
             texts_in.iter().any(|t| t == "0.001" || t == "0.0010")
                 && texts_in.iter().any(|t| t == " in"),
             "expected arc_fit_tolerance_mm (0.025 mm ~= 0.0010 in) formatted in inches, got: {texts_in:?}"
+        );
+    }
+
+    #[test]
+    fn vector_import_modal_scales_fits_centers_and_rejects_non_positive_inputs() {
+        let ctx = egui::Context::default();
+        let mut modal = VectorImportModalState {
+            open: true,
+            ..Default::default()
+        };
+        let mut project = ProjectDocument::new("Vector Scale Test");
+        project.display_units = DisplayUnit::Millimeter;
+        let tools = default_starter_tool_library();
+        let mut history = UndoHistory::default();
+        let mut logs = Vec::new();
+
+        let mut run_one = |m: &mut VectorImportModalState| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 700.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = m.show(
+                        ui.ctx(),
+                        VectorModalCtx {
+                            project: &mut project,
+                            project_file_path: None,
+                            active_setup_idx: 0,
+                            global_tools: &tools,
+                            history: &mut history,
+                            logs: &mut logs,
+                        },
+                    );
+                },
+            );
+            out.textures_delta.clear();
+            out
+        };
+
+        let _ = run_one(&mut modal);
+        let (base_w, base_h) = modal
+            .preview_bounding_box_mm()
+            .expect("baseline preview bbox");
+        assert!(base_w > 1.0 && base_h > 1.0);
+
+        // Uniform 2x scale + center at origin
+        modal.uniform_scale = 2.0;
+        modal.center_at_origin = true;
+        modal.mark_preview_dirty();
+        let _ = run_one(&mut modal);
+        let (scaled_w, scaled_h) = modal
+            .preview_bounding_box_mm()
+            .expect("scaled preview bbox");
+        assert!((scaled_w - base_w * 2.0).abs() < 1e-3);
+        assert!((scaled_h - base_h * 2.0).abs() < 1e-3);
+        let ctr = modal
+            .preview_sketch()
+            .and_then(|s| s.bounding_box_2d())
+            .expect("scaled bbox")
+            .center();
+        assert!(
+            ctr.length() < 1e-3,
+            "expected centered at (0,0), got {ctr:?}"
+        );
+
+        // Fit width to 200 mm
+        modal.uniform_scale = 1.0;
+        modal.fit_width_mm = Some(200.0);
+        modal.mark_preview_dirty();
+        let _ = run_one(&mut modal);
+        let (fit_w, _) = modal.preview_bounding_box_mm().expect("fit width bbox");
+        assert!((fit_w - 200.0).abs() < 1e-3, "got fit_w={fit_w}");
+
+        // Invalid non-positive scale
+        modal.fit_width_mm = None;
+        modal.uniform_scale = 0.0;
+        modal.mark_preview_dirty();
+        let out_err = run_one(&mut modal);
+        assert!(modal.preview_error().is_some());
+        assert!(modal.preview_sketch().is_none());
+        let mut texts = Vec::new();
+        collect_texts(&out_err.shapes, &mut texts);
+        assert!(
+            texts.iter().any(|t| t.contains("positive")),
+            "expected inline validation error banner, got: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn vector_import_modal_10_frame_layout_stability_and_no_missing_glyphs() {
+        let ctx = egui::Context::default();
+        let mut modal = VectorImportModalState {
+            open: true,
+            uniform_scale: 1.5,
+            center_at_origin: true,
+            rotation_deg: 15.0,
+            ..Default::default()
+        };
+        let mut project = ProjectDocument::new("Vector Stability Test");
+        project.display_units = DisplayUnit::Millimeter;
+        let tools = default_starter_tool_library();
+        let mut history = UndoHistory::default();
+        let mut logs = Vec::new();
+
+        let forbidden = ['☑', '☐', '▾', '▸', '↳', '✓', '\u{FFFD}'];
+        let mut settled_size: Option<egui::Vec2> = None;
+
+        for frame in 0..10 {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 760.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = modal.show(
+                        ui.ctx(),
+                        VectorModalCtx {
+                            project: &mut project,
+                            project_file_path: None,
+                            active_setup_idx: 0,
+                            global_tools: &tools,
+                            history: &mut history,
+                            logs: &mut logs,
+                        },
+                    );
+                },
+            );
+            out.textures_delta.clear();
+
+            let mut texts = Vec::new();
+            collect_texts(&out.shapes, &mut texts);
+            for t in &texts {
+                for ch in forbidden {
+                    assert!(
+                        !t.contains(ch),
+                        "forbidden/missing glyph {ch:?} found in frame {frame}: {t:?}"
+                    );
+                }
+            }
+
+            #[allow(deprecated)]
+            let win_id = egui::Id::new("chipcutter_vector_import_modal");
+            if let Some(win_rect) = ctx.memory(|m| m.area_rect(win_id)) {
+                let sz = win_rect.size();
+                if frame >= 2 {
+                    if let Some(prev) = settled_size {
+                        assert!(
+                            (sz.x - prev.x).abs() <= 1.0 && (sz.y - prev.y).abs() <= 1.0,
+                            "modal layout crept on frame {frame}: prev={prev:?}, cur={sz:?}"
+                        );
+                    } else {
+                        settled_size = Some(sz);
+                    }
+                }
+            }
+        }
+        assert!(
+            settled_size.is_some(),
+            "expected modal area rect to be recorded"
         );
     }
 }
