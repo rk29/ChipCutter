@@ -119,7 +119,7 @@ impl McpDriver {
                     },
                 });
                 if let Some(ref ref_part) = r.reference {
-                    args["reference"] = json!(ref_part);
+                    args["reference_part"] = json!(ref_part);
                 }
                 if !r.part_selectors.is_empty() {
                     args["parts"] = json!(r.part_selectors);
@@ -212,7 +212,7 @@ impl McpDriver {
                 let mut args = json!({
                     "path": r.file_path.display().to_string(),
                     "setup": r.setup_id,
-                    "units": "mm",
+                    "units": "auto",
                     "center_origin": r.center_at_origin,
                     "rotation_deg": r.rotation_deg,
                 });

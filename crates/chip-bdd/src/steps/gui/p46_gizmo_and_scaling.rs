@@ -22,7 +22,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I press Escape to dismiss the 3D transform handle",
-        when_escape_already_handled,
+        when_press_escape_to_dismiss_gizmo,
     );
     reg.then(
         "the 3D transform handle activates cleanly and dismisses on Escape",
@@ -128,29 +128,37 @@ fn when_p46_undo(world: &mut BddWorld) -> Result<(), StepError> {
 // ── Feature 1 ────────────────────────────────────────────────────────────────────────────────────
 
 fn when_activate_and_switch_gizmo(world: &mut BddWorld) -> Result<(), StepError> {
-    let P46GuiOutcome::GizmoToggleAndEscape {
+    let P46GuiOutcome::GizmoActivated {
         activated_translate,
         activated_rotate,
-        dismissed_on_escape,
-    } = run_p46_gui(world, P46GuiRequest::GizmoToggleAndEscape)?
+    } = run_p46_gui(world, P46GuiRequest::GizmoActivateAndSwitchMode)?
     else {
-        return Err(StepError::Execution("expected GizmoToggleAndEscape".into()));
+        return Err(StepError::Execution("expected GizmoActivated".into()));
     };
-    world.p46.gui_toggle_outcome =
-        Some((activated_translate, activated_rotate, dismissed_on_escape));
+    world.p46.gui_activated_outcome = Some((activated_translate, activated_rotate));
     Ok(())
 }
 
-fn when_escape_already_handled(_world: &mut BddWorld) -> Result<(), StepError> {
-    // Executed atomically inside `GizmoToggleAndEscape` shortcut sequence (`G` -> `R` -> `Esc`).
+fn when_press_escape_to_dismiss_gizmo(world: &mut BddWorld) -> Result<(), StepError> {
+    let P46GuiOutcome::GizmoDismissed {
+        dismissed_on_escape,
+    } = run_p46_gui(world, P46GuiRequest::GizmoDismissWithEscape)?
+    else {
+        return Err(StepError::Execution("expected GizmoDismissed".into()));
+    };
+    world.p46.gui_dismissed_outcome = Some(dismissed_on_escape);
     Ok(())
 }
 
 pub(crate) fn verify_gizmo_toggle_and_escape(
-    outcome: Option<(bool, bool, bool)>,
+    activated: Option<(bool, bool)>,
+    dismissed: Option<bool>,
 ) -> Result<(), StepError> {
-    let Some((t, r, e)) = outcome else {
-        return Err(StepError::MissingState("gui_toggle_outcome".into()));
+    let Some((t, r)) = activated else {
+        return Err(StepError::MissingState("gui_activated_outcome".into()));
+    };
+    let Some(e) = dismissed else {
+        return Err(StepError::MissingState("gui_dismissed_outcome".into()));
     };
     if !t || !r || !e {
         return Err(StepError::Assertion(format!(
@@ -161,7 +169,10 @@ pub(crate) fn verify_gizmo_toggle_and_escape(
 }
 
 fn then_verify_gizmo_toggle_and_escape(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_gizmo_toggle_and_escape(world.p46.gui_toggle_outcome)
+    verify_gizmo_toggle_and_escape(
+        world.p46.gui_activated_outcome,
+        world.p46.gui_dismissed_outcome,
+    )
 }
 
 fn given_workspace_placed_part_gizmo_active(world: &mut BddWorld) -> Result<(), StepError> {
@@ -177,51 +188,65 @@ fn given_workspace_placed_part_gizmo_active(world: &mut BddWorld) -> Result<(), 
 fn when_drag_snapped_handles(world: &mut BddWorld) -> Result<(), StepError> {
     let snap = world.rng.f64_step("p46_gizmo_snap", 1.0, 5.0, 1.0);
     world.p46.gui_drag_snap_step = snap;
-    let P46GuiOutcome::GizmoDragSnappedHandles {
-        pre_drag_translate,
-        post_axial_translate,
-        post_planar_xz_translate,
-        post_planar_yz_translate,
-    } = run_p46_gui(
+    let out = run_p46_gui(
         world,
         P46GuiRequest::GizmoDragSnappedHandles { snap_step_mm: snap },
-    )?
-    else {
-        return Err(StepError::Execution(
-            "expected GizmoDragSnappedHandles".into(),
-        ));
-    };
-    world.p46.gui_drag_outcome = Some([
-        pre_drag_translate,
-        post_axial_translate,
-        post_planar_xz_translate,
-        post_planar_yz_translate,
-    ]);
+    )?;
+    world.p46.gui_drag_outcome = Some(out);
     world.gui_state.inspectors_modals.undo_hook = Some(when_p46_undo);
     Ok(())
 }
 
+fn is_snapped_multiple(delta: f64, snap_step_mm: f64) -> bool {
+    let steps = (delta / snap_step_mm).round();
+    (delta - steps * snap_step_mm).abs() <= GUI_TOL
+}
+
 pub(crate) fn verify_snapped_drag_and_undo(
-    drag: Option<[[f64; 3]; 4]>,
+    drag: Option<&P46GuiOutcome>,
     undo: Option<&P46GuiOutcome>,
     snap_step_mm: f64,
 ) -> Result<(), StepError> {
-    let Some([pre, axial, xz, yz]) = drag else {
+    let Some(P46GuiOutcome::GizmoDragSnappedHandles {
+        pre_drag_translate: pre,
+        post_axial_translate: axial,
+        post_planar_xz_translate: xz,
+        post_planar_yz_translate: yz,
+        axial_undo_restored,
+        planar_xz_undo_restored,
+    }) = drag
+    else {
         return Err(StepError::MissingState("gui_drag_outcome".into()));
     };
-    if (axial[0] - pre[0]).abs() < snap_step_mm - GUI_TOL {
+    let dx_axial = axial[0] - pre[0];
+    if dx_axial.abs() < snap_step_mm - GUI_TOL || !is_snapped_multiple(dx_axial, snap_step_mm) {
         return Err(StepError::Assertion(format!(
-            "axial X drag did not move by snapped increment: pre={pre:?}, axial={axial:?}"
+            "axial X drag did not move by snapped increment ({snap_step_mm} mm): pre={pre:?}, axial={axial:?}"
         )));
     }
-    if (xz[2] - axial[2]).abs() < snap_step_mm - GUI_TOL {
+    let dx_xz = xz[0] - pre[0];
+    let dz_xz = xz[2] - pre[2];
+    if dz_xz.abs() < snap_step_mm - GUI_TOL
+        || !is_snapped_multiple(dx_xz, snap_step_mm)
+        || !is_snapped_multiple(dz_xz, snap_step_mm)
+    {
         return Err(StepError::Assertion(format!(
-            "planar XZ drag did not move on Z: axial={axial:?}, xz={xz:?}"
+            "planar XZ drag did not move by snapped increment on XZ: pre={pre:?}, xz={xz:?}"
         )));
     }
-    if (yz[1] - xz[1]).abs() < snap_step_mm - GUI_TOL {
+    let dy_yz = yz[1] - pre[1];
+    let dz_yz = yz[2] - pre[2];
+    if dy_yz.abs() < snap_step_mm - GUI_TOL
+        || !is_snapped_multiple(dy_yz, snap_step_mm)
+        || !is_snapped_multiple(dz_yz, snap_step_mm)
+    {
         return Err(StepError::Assertion(format!(
-            "planar YZ drag did not move on Y: xz={xz:?}, yz={yz:?}"
+            "planar YZ drag did not move by snapped increment on YZ: pre={pre:?}, yz={yz:?}"
+        )));
+    }
+    if !*axial_undo_restored || !*planar_xz_undo_restored {
+        return Err(StepError::Assertion(format!(
+            "atomic single-step undo failed on prior gizmo drags: axial={axial_undo_restored}, xz={planar_xz_undo_restored}"
         )));
     }
     let Some(P46GuiOutcome::UndoRestored {
@@ -245,40 +270,42 @@ pub(crate) fn verify_snapped_drag_and_undo(
 
 fn then_verify_snapped_drag_and_undo(world: &mut BddWorld) -> Result<(), StepError> {
     verify_snapped_drag_and_undo(
-        world.p46.gui_drag_outcome,
+        world.p46.gui_drag_outcome.as_ref(),
         world.p46.gui_undo_outcome.as_ref(),
         world.p46.gui_drag_snap_step,
     )
 }
 
 fn when_switch_pivot_modes(world: &mut BddWorld) -> Result<(), StepError> {
-    let gap_mm = world.rng.f64_step("p46_gui_grid_gap", 4.0, 10.0, 2.0);
-    let out = run_p46_gui(
-        world,
-        P46GuiRequest::GizmoPivotSwitchAndGridArrange {
-            gap_mm,
-            max_row_width_mm: 65.0,
-        },
-    )?;
-    world.p46.gui_pivot_grid_outcome = Some(out);
+    let out = run_p46_gui(world, P46GuiRequest::GizmoSwitchPivotModes)?;
+    world.p46.gui_pivot_outcome = Some(out);
     Ok(())
 }
 
-fn when_arrange_grid_from_inspector(_world: &mut BddWorld) -> Result<(), StepError> {
-    // Executed in `GizmoPivotSwitchAndGridArrange` alongside pivot updates.
+fn when_arrange_grid_from_inspector(world: &mut BddWorld) -> Result<(), StepError> {
+    let out = run_p46_gui(world, P46GuiRequest::InspectorArrangeGrid)?;
+    world.p46.gui_grid_outcome = Some(out);
     Ok(())
 }
 
-pub(crate) fn verify_pivot_and_grid(outcome: Option<&P46GuiOutcome>) -> Result<(), StepError> {
-    let Some(P46GuiOutcome::GizmoPivotSwitchAndGridArrange {
+pub(crate) fn verify_pivot_and_grid(
+    pivot_outcome: Option<&P46GuiOutcome>,
+    grid_outcome: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::GizmoPivotSwitched {
         pivot_part_center,
         pivot_bottom_center,
         pivot_wcs_origin,
+    }) = pivot_outcome
+    else {
+        return Err(StepError::MissingState("gui_pivot_outcome".into()));
+    };
+    let Some(P46GuiOutcome::InspectorGridArranged {
         grid_part_bounds,
         grid_row_count,
-    }) = outcome
+    }) = grid_outcome
     else {
-        return Err(StepError::MissingState("gui_pivot_grid_outcome".into()));
+        return Err(StepError::MissingState("gui_grid_outcome".into()));
     };
     if (pivot_part_center[2] - pivot_bottom_center[2]).abs() < 1.0 {
         return Err(StepError::Assertion(format!(
@@ -315,7 +342,10 @@ pub(crate) fn verify_pivot_and_grid(outcome: Option<&P46GuiOutcome>) -> Result<(
 }
 
 fn then_verify_pivot_and_grid(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_pivot_and_grid(world.p46.gui_pivot_grid_outcome.as_ref())
+    verify_pivot_and_grid(
+        world.p46.gui_pivot_outcome.as_ref(),
+        world.p46.gui_grid_outcome.as_ref(),
+    )
 }
 
 fn when_capture_gizmo_viewport(world: &mut BddWorld) -> Result<(), StepError> {
@@ -334,9 +364,12 @@ pub(crate) fn verify_gizmo_viewport_capture(
         non_bg_pixels,
         unique_colors,
         delta_vs_baseline_pixels,
+        rotate_delta_vs_baseline_pixels,
+        rotate_vs_translate_delta_pixels,
         occluded_center_gizmo_pixels,
         inspector_gizmo_controls_unclipped,
         hud_readout_present,
+        hud_rendered_texts_matched,
     }) = outcome
     else {
         return Err(StepError::MissingState("gui_viewport_capture".into()));
@@ -346,7 +379,12 @@ pub(crate) fn verify_gizmo_viewport_capture(
     }
     if *non_bg_pixels < 100 || *unique_colors < 3 || *delta_vs_baseline_pixels == 0 {
         return Err(StepError::Assertion(format!(
-            "viewport render appears blank or missing gizmo delta: non_bg={non_bg_pixels}, colors={unique_colors}, delta={delta_vs_baseline_pixels}"
+            "viewport render appears blank or missing Translate gizmo delta: non_bg={non_bg_pixels}, colors={unique_colors}, delta={delta_vs_baseline_pixels}"
+        )));
+    }
+    if *rotate_delta_vs_baseline_pixels == 0 || *rotate_vs_translate_delta_pixels == 0 {
+        return Err(StepError::Assertion(format!(
+            "Rotate gizmo rings missing or identical to Translate capture: rot_vs_base={rotate_delta_vs_baseline_pixels}, rot_vs_trans={rotate_vs_translate_delta_pixels}"
         )));
     }
     if *occluded_center_gizmo_pixels < 10 {
@@ -359,10 +397,10 @@ pub(crate) fn verify_gizmo_viewport_capture(
             "3D gizmo controls clipped or missing in Setup Inspector".into(),
         ));
     }
-    if !*hud_readout_present {
-        return Err(StepError::Assertion(
-            "expected live gizmo drag HUD readout text".into(),
-        ));
+    if !*hud_readout_present || !*hud_rendered_texts_matched {
+        return Err(StepError::Assertion(format!(
+            "expected live gizmo drag HUD readout rendered in viewport overlay: present={hud_readout_present}, rendered={hud_rendered_texts_matched}"
+        )));
     }
     Ok(())
 }
@@ -407,10 +445,19 @@ pub(crate) fn verify_vector_import_preview(
         base_dims_mm,
         scaled_dims_mm,
         centered_bbox_center,
+        preview_group_bounds_rendered,
+        committed_sketch_count,
+        committed_bbox_dims_mm,
+        committed_bbox_center,
     }) = outcome
     else {
         return Err(StepError::MissingState("gui_import_preview".into()));
     };
+    if !*preview_group_bounds_rendered {
+        return Err(StepError::Assertion(
+            "VectorImportModal did not render updated 'Group Bounds:' preview text".into(),
+        ));
+    }
     if (scaled_dims_mm.0 - base_dims_mm.0 * scale).abs() > GUI_TOL
         || (scaled_dims_mm.1 - base_dims_mm.1 * scale).abs() > GUI_TOL
     {
@@ -422,6 +469,16 @@ pub(crate) fn verify_vector_import_preview(
     if centered_bbox_center[0].abs() > GUI_TOL || centered_bbox_center[1].abs() > GUI_TOL {
         return Err(StepError::Assertion(format!(
             "expected centered preview at (0,0), got {centered_bbox_center:?}"
+        )));
+    }
+    if *committed_sketch_count == 0
+        || (committed_bbox_dims_mm.0 - scaled_dims_mm.0).abs() > GUI_TOL
+        || (committed_bbox_dims_mm.1 - scaled_dims_mm.1).abs() > GUI_TOL
+        || committed_bbox_center[0].abs() > GUI_TOL
+        || committed_bbox_center[1].abs() > GUI_TOL
+    {
+        return Err(StepError::Assertion(format!(
+            "committed sketch did not match preview: count={committed_sketch_count}, dims={committed_bbox_dims_mm:?}, center={committed_bbox_center:?}"
         )));
     }
     Ok(())
@@ -472,10 +529,23 @@ pub(crate) fn verify_sketch_inspector_transform_and_undo(
         post_bbox_min,
         post_bbox_max,
         dependent_op_dirty,
+        layer_bounds_rendered,
+        center_origin_verified,
+        redo_restored_post_bbox,
     }) = xf
     else {
         return Err(StepError::MissingState("gui_sketch_transform".into()));
     };
+    if !*layer_bounds_rendered {
+        return Err(StepError::Assertion(
+            "Sketch Inspector expanded card did not render 'Layer Bounds:'".into(),
+        ));
+    }
+    if !*center_origin_verified {
+        return Err(StepError::Assertion(
+            "Sketch Inspector 'Center at Origin' button did not center sketch layer".into(),
+        ));
+    }
     if !*dependent_op_dirty {
         return Err(StepError::Assertion(
             "expected dependent CAM operation marked dirty after sketch layer transform".into(),
@@ -484,6 +554,11 @@ pub(crate) fn verify_sketch_inspector_transform_and_undo(
     if pre_bbox_min == post_bbox_min && pre_bbox_max == post_bbox_max {
         return Err(StepError::Assertion(
             "sketch bounding box did not change after group transform".into(),
+        ));
+    }
+    if !*redo_restored_post_bbox {
+        return Err(StepError::Assertion(
+            "Sketch Inspector redo did not restore post-transform sketch bounding box".into(),
         ));
     }
     let Some(P46GuiOutcome::UndoRestored {
@@ -537,9 +612,13 @@ pub(crate) fn verify_ui_stability(outcome: Option<&P46GuiOutcome>) -> Result<(),
             import_modal_stability.max_width_drift_px, import_modal_stability.max_height_drift_px
         )));
     }
-    if sketch_inspector_texts.is_empty() {
+    if sketch_inspector_texts.is_empty()
+        || !sketch_inspector_texts
+            .iter()
+            .any(|t| t.contains("Layer Bounds:"))
+    {
         return Err(StepError::Assertion(
-            "Sketch Inspector rendered zero texts".into(),
+            "Sketch Inspector stability check did not render expanded 'Layer Bounds:' card".into(),
         ));
     }
     if !exotic_glyph_violations.is_empty() {

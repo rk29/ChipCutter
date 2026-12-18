@@ -256,7 +256,7 @@ impl CliDriver {
                     "--setup".into(),
                     r.setup_id.clone(),
                     "--units".into(),
-                    "mm".into(),
+                    "auto".into(),
                     "--rotate".into(),
                     format!("{:.6}", r.rotation_deg),
                 ];

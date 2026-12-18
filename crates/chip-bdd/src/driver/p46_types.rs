@@ -163,28 +163,38 @@ pub enum P46GuiSeedKind {
 pub enum P46GuiRequest {
     /// Seed the open desktop workspace with a project + CAD assets via `open_project_headless`.
     SeedWorkspace(P46GuiSeedKind),
-    /// Toggle 3D gizmo via `G`/`R`/Setup Inspector and dismiss with `Esc`.
-    GizmoToggleAndEscape,
-    /// Drag axial + planar (`TranslateXZ`/`TranslateYZ`) handles with snapping, then undo.
+    /// Activate 3D gizmo via `G` (Translate) and switch to `R` (Rotate) in the desktop workspace.
+    GizmoActivateAndSwitchMode,
+    /// Press `Escape` in the desktop workspace to dismiss the active 3D gizmo.
+    GizmoDismissWithEscape,
+    /// Drag axial (`TranslateX`) + planar (`TranslateXZ`/`TranslateYZ`) handles via real viewport
+    /// pointer events (`handle_part_gizmo_viewport_interaction`) with snapping enabled.
     GizmoDragSnappedHandles { snap_step_mm: f64 },
-    /// Switch gizmo pivot across `PartCenter`, `BottomCenter`, `WcsOrigin` and arrange 2D grid via Setup Inspector.
-    GizmoPivotSwitchAndGridArrange { gap_mm: f64, max_row_width_mm: f64 },
-    /// Capture offscreen wgpu 3D viewport snapshot with active gizmo & live HUD readout.
+    /// Switch gizmo pivot across `PartCenter`, `BottomCenter`, `WcsOrigin` via Setup Inspector
+    /// Pivot ComboBox clicks.
+    GizmoSwitchPivotModes,
+    /// Click `2D Grid` and `Arrange Parts in XY` in the rendered Setup Inspector `PartPlacementsCard`.
+    InspectorArrangeGrid,
+    /// Capture offscreen wgpu 3D viewport snapshots in BOTH Translate (axial + planar + HUD) and
+    /// Rotate (rotation rings) modes and audit Setup Inspector toolbar clipping.
     GizmoViewportCapture,
-    /// Open Vector Import modal on `vector_path`, adjust scale & center_at_origin, read preview dims.
+    /// Open rendered Vector Import modal on `vector_path`, drive Scale + Center at (0,0), inspect
+    /// rendered `Group Bounds:` text, and commit the sketch.
     VectorImportPreview {
         vector_path: PathBuf,
         uniform_scale: f64,
         center_at_origin: bool,
     },
-    /// Transform sketch layer via Sketch Inspector Group Transform card (`scale`, `dx`, `dy`, `rot`).
+    /// Expand `Layer / Group Transform` in rendered Sketch Inspector, drive Scale/dX/dY/Rotate UI
+    /// inputs, click `Apply` and `Center at Origin`, and verify undo/redo.
     SketchInspectorGroupTransform {
         scale: f64,
         dx_mm: f64,
         dy_mm: f64,
         rotation_deg: f64,
     },
-    /// Audit layout stability and ASCII glyph hygiene across Vector Import modal & Sketch Inspector.
+    /// Audit 10-frame layout stability and ASCII glyph hygiene across Vector Import modal and
+    /// expanded `Layer / Group Transform` Sketch Inspector card.
     InspectUiStability { vector_path: PathBuf },
     /// Invoke single-step undo on the active GUI app.
     Undo,
@@ -194,9 +204,11 @@ pub enum P46GuiRequest {
 #[derive(Debug, Clone)]
 pub enum P46GuiOutcome {
     Seeded,
-    GizmoToggleAndEscape {
+    GizmoActivated {
         activated_translate: bool,
         activated_rotate: bool,
+    },
+    GizmoDismissed {
         dismissed_on_escape: bool,
     },
     GizmoDragSnappedHandles {
@@ -204,11 +216,15 @@ pub enum P46GuiOutcome {
         post_axial_translate: [f64; 3],
         post_planar_xz_translate: [f64; 3],
         post_planar_yz_translate: [f64; 3],
+        axial_undo_restored: bool,
+        planar_xz_undo_restored: bool,
     },
-    GizmoPivotSwitchAndGridArrange {
+    GizmoPivotSwitched {
         pivot_part_center: [f64; 3],
         pivot_bottom_center: [f64; 3],
         pivot_wcs_origin: [f64; 3],
+    },
+    InspectorGridArranged {
         grid_part_bounds: Vec<P46PartBounds>,
         grid_row_count: usize,
     },
@@ -219,14 +235,21 @@ pub enum P46GuiOutcome {
         non_bg_pixels: usize,
         unique_colors: usize,
         delta_vs_baseline_pixels: usize,
+        rotate_delta_vs_baseline_pixels: usize,
+        rotate_vs_translate_delta_pixels: usize,
         occluded_center_gizmo_pixels: usize,
         inspector_gizmo_controls_unclipped: bool,
         hud_readout_present: bool,
+        hud_rendered_texts_matched: bool,
     },
     VectorImportPreview {
         base_dims_mm: (f64, f64),
         scaled_dims_mm: (f64, f64),
         centered_bbox_center: [f64; 2],
+        preview_group_bounds_rendered: bool,
+        committed_sketch_count: usize,
+        committed_bbox_dims_mm: (f64, f64),
+        committed_bbox_center: [f64; 2],
     },
     SketchInspectorGroupTransform {
         pre_bbox_min: [f64; 2],
@@ -234,6 +257,9 @@ pub enum P46GuiOutcome {
         post_bbox_min: [f64; 2],
         post_bbox_max: [f64; 2],
         dependent_op_dirty: bool,
+        layer_bounds_rendered: bool,
+        center_origin_verified: bool,
+        redo_restored_post_bbox: bool,
     },
     UiStability {
         import_modal_stability: ModalStabilityReport,
@@ -259,12 +285,15 @@ pub struct P46BddState {
     pub align_top_report: Option<P46AlignReport>,
     pub align_center_report: Option<P46AlignReport>,
     pub pose_report: Option<P46PoseReport>,
+    pub pose_pre_bounds: Option<P46PartBounds>,
+    pub pose_rot_angle_deg: f64,
     pub setup2_initial_poses: Vec<([f64; 3], [f64; 3])>,
     pub pre_error_parts: Vec<P46PartBounds>,
     pub error_msg: Option<String>,
     pub temp_dir_paths: Vec<PathBuf>,
 
     pub sketch_pre_report: Option<P46SketchTransformReport>,
+    pub sketch_fit_width_report: Option<P46SketchTransformReport>,
     pub sketch_post_report: Option<P46SketchTransformReport>,
     pub sketch_scale_factor: f64,
     pub sketch_fit_width_mm: f64,
@@ -276,15 +305,25 @@ pub struct P46BddState {
     pub vector_file_path: Option<PathBuf>,
     pub sketch_error_msg: Option<String>,
 
-    pub gui_toggle_outcome: Option<(bool, bool, bool)>,
-    pub gui_drag_outcome: Option<[[f64; 3]; 4]>,
+    pub gui_activated_outcome: Option<(bool, bool)>,
+    pub gui_dismissed_outcome: Option<bool>,
+    pub gui_drag_outcome: Option<P46GuiOutcome>,
     pub gui_drag_snap_step: f64,
     pub gui_undo_outcome: Option<P46GuiOutcome>,
-    pub gui_pivot_grid_outcome: Option<P46GuiOutcome>,
+    pub gui_pivot_outcome: Option<P46GuiOutcome>,
+    pub gui_grid_outcome: Option<P46GuiOutcome>,
     pub gui_viewport_capture: Option<P46GuiOutcome>,
     pub gui_import_preview: Option<P46GuiOutcome>,
     pub gui_import_scale: f64,
     pub gui_sketch_transform: Option<P46GuiOutcome>,
     pub gui_sketch_scale: f64,
     pub gui_stability: Option<P46GuiOutcome>,
+}
+
+impl Drop for P46BddState {
+    fn drop(&mut self) {
+        for dir in self.temp_dir_paths.drain(..) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }

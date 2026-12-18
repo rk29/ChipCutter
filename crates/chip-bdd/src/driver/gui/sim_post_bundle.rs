@@ -341,7 +341,7 @@ impl GuiDriver {
             app.trigger_backplot_reverify(&ctx);
         }
 
-        if !app.wait_for_backplot_idle(&ctx, std::time::Duration::from_secs(30)) {
+        if !app.wait_for_backplot_idle(&ctx, HEADLESS_GUI_TIMEOUT) {
             return Err(StepError::Execution(
                 "GUI backplot worker timed out".to_string(),
             ));
@@ -373,7 +373,7 @@ impl GuiDriver {
         match app.open_gcode_backplot_file(path, &ctx) {
             Err(err) => Ok(Some(err)),
             Ok(()) => {
-                if !app.wait_for_backplot_idle(&ctx, std::time::Duration::from_secs(30)) {
+                if !app.wait_for_backplot_idle(&ctx, HEADLESS_GUI_TIMEOUT) {
                     return Err(StepError::Execution(
                         "GUI invalid backplot worker timed out".to_string(),
                     ));

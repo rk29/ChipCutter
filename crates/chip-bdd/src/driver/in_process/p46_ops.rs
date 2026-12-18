@@ -402,7 +402,7 @@ fn apply_import_2d_in_process(
         }
         "svg" => {
             let opts = SvgImportOptions {
-                units_override: Some(VectorImportUnits::Millimeters),
+                units_override: None,
                 ..SvgImportOptions::default()
             };
             import_svg_path(&r.file_path, opts)

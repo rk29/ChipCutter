@@ -241,5 +241,5 @@ sequenceDiagram
 
 ## 12. Phase 46 Extensions — Multi-Model Arrangement/Alignment & 2D Group Transform Parity (`51` Core / `60` GUI Tools, `p46-m1`–`p46-m2`)
 
-- **New Core Tools (`+2` -> `51` Core / `60` GUI Tools):** `setup_arrange_parts` (`linear_x` / `grid_xy`, `gap_mm`, `max_row_width_mm`, `ground_z`, optional `parts[]`) and `setup_align_parts` (`bottoms` / `tops` / `center_x` / `center_y`, `reference`, optional `parts[]`).
+- **New Core Tools (`+2` -> `51` Core / `60` GUI Tools):** `setup_arrange_parts` (`linear_x` / `linear_y` / `grid_xy`, `gap_mm`, `max_row_width_mm`, `ground_z`, optional `parts[]`) and `setup_align_parts` (`bottoms` / `tops` / `center_x` / `center_y`, `reference_part`, optional `parts[]`).
 - **Pose & 2D Group Transform Parity:** Extends `setup_set_model_pose` (`center_xy`, `drop_z0`, `align_top_z0`), `setup_set_part_pose` (`rot_axis`, `rot_angle_deg`, `y_up_to_z_up`, `lay_flat_face`), `cad_import_2d` (`scale`, `fit_width_mm`, `fit_height_mm`, `center_origin`, `rotation_deg`), and `sketch_manage` (`action: "transform"` and `bounding_box_2d` in `action: "inspect"`).

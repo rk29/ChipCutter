@@ -702,6 +702,38 @@ impl ChipCutterApp {
         let report =
             chip_project::arrange_setup_parts(&mut self.project, setup_idx, &part_cads, options)
                 .map_err(|e| e.to_string())?;
+        self.assets.invalidate_composed_cache();
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(report)
+    }
+
+    /// Aligns included (or selected) parts in `self.project.setups[setup_idx]` to a shared plane
+    /// with atomic Undo, cache invalidation, and viewport sync.
+    pub fn align_setup_parts_headless(
+        &mut self,
+        setup_idx: usize,
+        mode: chip_project::PartAlignMode,
+        part_selectors: &[String],
+        reference_part: Option<&str>,
+    ) -> Result<chip_project::AlignPartsReport, String> {
+        let part_cads = self.part_cad_docs_headless();
+        self.history
+            .record_before_edit("Align Setup Parts", None, &self.project);
+        let report = chip_project::align_setup_parts(
+            &mut self.project,
+            setup_idx,
+            &part_cads,
+            mode,
+            part_selectors,
+            reference_part,
+        )
+        .map_err(|e| e.to_string())?;
+        self.assets.invalidate_composed_cache();
+        self.assets
+            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
         self.invalidate_headless_preview_caches();
         self.sync_viewport_scene_state();
         Ok(report)

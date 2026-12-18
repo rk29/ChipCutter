@@ -608,7 +608,7 @@ pub(super) fn run_async_loader_and_errors(
     //    and invalid builtin:// URI.
     let missing_step = dir.join("does_not_exist.step");
     app.spawn_step_file_load_headless(missing_step, ctx);
-    let _ = app.wait_for_model_load_settled(ctx, Duration::from_secs(15));
+    let _ = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
     cap.missing_file_error_reported = app.last_load_error().is_some();
 
     app.spawn_mesh_bytes_load_headless(
@@ -619,7 +619,7 @@ pub(super) fn run_async_loader_and_errors(
         ModelTransform::IDENTITY,
         ctx,
     );
-    let _ = app.wait_for_model_load_settled(ctx, Duration::from_secs(15));
+    let _ = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
     cap.corrupt_mesh_error_reported = app.last_load_error().is_some();
 
     let bad_proj = dir.join("broken.chip.toml");
@@ -634,7 +634,7 @@ pub(super) fn run_async_loader_and_errors(
         .any(|l| l.contains("ERROR"));
 
     app.spawn_builtin_model_load_headless("builtin://nonexistent_sample_xyz.step".to_string(), ctx);
-    let _ = app.wait_for_model_load_settled(ctx, Duration::from_secs(15));
+    let _ = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
     cap.invalid_builtin_uri_error_reported = app.last_load_error().is_some();
 
     let _ = std::fs::remove_dir_all(&dir);
