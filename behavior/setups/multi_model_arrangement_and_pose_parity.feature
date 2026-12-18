@@ -10,6 +10,11 @@ Feature: Multi-Model Arrangement, Alignment, and Consistent Part Orientation
     And I arrange the setup parts in a wrapped two-dimensional grid with generated spacing and stock-bottom grounding
     Then every arranged part model is non-overlapping with the configured spacing and grounded to the stock bottom
 
+  Scenario: Arrange multiple imported part models in a linear Y column with explicit spacing and stock-bottom grounding
+    Given a multi-model project with multiple part models placed independently in one 3-axis setup
+    When I arrange the setup parts in a linear Y column with generated spacing and stock-bottom grounding
+    Then every arranged part model is stacked along Y with the configured spacing, centered in X, and grounded to the stock bottom
+
   Scenario: Align multiple setup parts to shared bottom, top, and center planes while leaving non-selected parts undisturbed
     Given a multi-model project with multiple part models at distinct positions in one 3-axis setup
     When I align a subset of setup parts to shared bottom, top, and center reference planes

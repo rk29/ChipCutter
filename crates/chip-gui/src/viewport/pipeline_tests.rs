@@ -2384,3 +2384,55 @@ fn m130_scene_signature_changes_on_pure_rotation_of_symmetric_cube_stock() {
         "pure 30-deg rotation of symmetric cube stock must invalidate viewport scene signature"
     );
 }
+
+#[test]
+fn part_transform_gizmo_renders_visibly_through_occluding_solid_part() {
+    use crate::viewport::gizmos::{PartGizmoMode, PartGizmoPivotMode, PartTransformGizmoVisual};
+
+    let step_str = sample_machined_plate_step().unwrap();
+    let doc = MonstertruckKernel
+        .load_step_bytes("plate.step", step_str.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .unwrap();
+    let mut cam = CadCamera::default();
+    cam.fit_aabb(&doc.aabb_mm);
+
+    let center = (doc.aabb_mm.min + doc.aabb_mm.max) * 0.5;
+
+    let hl_plain = HighlightState::default();
+    let hl_gizmo = HighlightState {
+        part_transform_gizmo: Some(PartTransformGizmoVisual {
+            pivot_world: center,
+            pivot_mode: PartGizmoPivotMode::PartCenter,
+            mode: PartGizmoMode::Translate,
+            hovered: None,
+            active: None,
+        }),
+        ..HighlightState::default()
+    };
+
+    let w = 320_u32;
+    let h = 240_u32;
+    let px_plain = render_offscreen_rgba_headless(Some(&doc), &cam, &hl_plain, w, h).unwrap();
+    let px_gizmo = render_offscreen_rgba_headless(Some(&doc), &cam, &hl_gizmo, w, h).unwrap();
+
+    // Count saturated gizmo pixels in the center region where the solid plate occludes the pivot.
+    let mut gizmo_saturated_pixels = 0_usize;
+    for y in (h / 2 - 60)..(h / 2 + 60) {
+        for x in (w / 2 - 60)..(w / 2 + 60) {
+            let idx = ((y * w + x) * 4) as usize;
+            let dr = (px_gizmo[idx] as i32 - px_plain[idx] as i32).abs();
+            let dg = (px_gizmo[idx + 1] as i32 - px_plain[idx + 1] as i32).abs();
+            let db = (px_gizmo[idx + 2] as i32 - px_plain[idx + 2] as i32).abs();
+            let max_c = px_gizmo[idx].max(px_gizmo[idx + 1]).max(px_gizmo[idx + 2]);
+            let min_c = px_gizmo[idx].min(px_gizmo[idx + 1]).min(px_gizmo[idx + 2]);
+            if (dr + dg + db) > 60 && (max_c - min_c) > 70 {
+                gizmo_saturated_pixels += 1;
+            }
+        }
+    }
+
+    assert!(
+        gizmo_saturated_pixels >= 25,
+        "expected gizmo axes/planes to render visibly through occluding solid part, got only {gizmo_saturated_pixels} saturated gizmo pixels"
+    );
+}

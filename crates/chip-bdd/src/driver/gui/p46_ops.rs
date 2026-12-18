@@ -183,10 +183,54 @@ impl GuiDriver {
                 let _ = pump_ui_frame(ctx, SCREEN, ft, vec![], |ui| {
                     app.render_headless_workspace_frame(ui)
                 });
+                app.focus_active_setup_wcs_inspector_headless();
+                let inspector_screen = egui::vec2(340.0, 800.0);
+                let frame_out = pump_ui_frame(ctx, inspector_screen, ft + 0.016, vec![], |ui| {
+                    app.render_headless_inspector_pane(ui)
+                });
+                let mut found_controls = [false; 4];
+                let mut any_clipped = false;
+                for clipped in &frame_out {
+                    if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                        let txt = t.galley.text();
+                        let idx_opt = match txt {
+                            "Off" => Some(0),
+                            "Move (G)" => Some(1),
+                            "Rotate (R)" => Some(2),
+                            "Snap" => Some(3),
+                            _ => None,
+                        };
+                        if let Some(idx) = idx_opt {
+                            found_controls[idx] = true;
+                            let rect = t.galley.rect.translate(t.pos.to_vec2());
+                            if rect.max.x > clipped.clip_rect.max.x + 0.5
+                                || rect.max.x > inspector_screen.x + 0.5
+                            {
+                                any_clipped = true;
+                            }
+                        }
+                    }
+                }
+                let inspector_gizmo_controls_unclipped =
+                    found_controls.iter().all(|&b| b) && !any_clipped;
 
                 let (rgba, png) = app
                     .capture_viewport_offscreen_headless(OFFSCREEN_WIDTH, OFFSCREEN_HEIGHT)
                     .map_err(StepError::Execution)?;
+                let mut occluded_center_gizmo_pixels = 0_usize;
+                for y in (OFFSCREEN_HEIGHT / 2 - 60)..(OFFSCREEN_HEIGHT / 2 + 60) {
+                    for x in (OFFSCREEN_WIDTH / 2 - 60)..(OFFSCREEN_WIDTH / 2 + 60) {
+                        let idx = ((y * OFFSCREEN_WIDTH + x) * 4) as usize;
+                        let dr = (rgba[idx] as i32 - base_rgba[idx] as i32).abs();
+                        let dg = (rgba[idx + 1] as i32 - base_rgba[idx + 1] as i32).abs();
+                        let db = (rgba[idx + 2] as i32 - base_rgba[idx + 2] as i32).abs();
+                        let max_c = rgba[idx].max(rgba[idx + 1]).max(rgba[idx + 2]);
+                        let min_c = rgba[idx].min(rgba[idx + 1]).min(rgba[idx + 2]);
+                        if (dr + dg + db) > 60 && (max_c - min_c) > 70 {
+                            occluded_center_gizmo_pixels += 1;
+                        }
+                    }
+                }
                 let stats = analyze_offscreen_render_stats(
                     &rgba,
                     &png,
@@ -201,6 +245,8 @@ impl GuiDriver {
                     non_bg_pixels: stats.non_background_pixels,
                     unique_colors: stats.distinct_quantized_colors,
                     delta_vs_baseline_pixels: stats.diff_pixels_vs_baseline,
+                    occluded_center_gizmo_pixels,
+                    inspector_gizmo_controls_unclipped,
                     hud_readout_present: !hud_text.trim().is_empty(),
                 })
             }

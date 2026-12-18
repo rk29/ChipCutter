@@ -823,7 +823,7 @@ chipcutter setup arrange-parts [OPTIONS] <PROJECT>
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
 | `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
-| `--mode <MODE>` | value | Default: `linear-x` | Arrangement layout mode (`linear-x` or `grid-xy`) |
+| `--mode <MODE>` | value | Default: `linear-x` | Arrangement layout mode (`linear-x`, `linear-y`, or `grid-xy`) |
 | `--gap <GAP>` | value | Default: `5` | Spacing gap between adjacent parts in millimeters (must be >= 0.0) |
 | `--max-row-width <MAX_ROW_WIDTH>` | value | — | Maximum row width in millimeters before wrapping to the next +Y row (`grid-xy` mode) |
 | `--ground-z <GROUND_Z>` | value | Default: `zero` | Z-grounding target (`zero`, `stock-bottom`, or numeric Z height in mm) |

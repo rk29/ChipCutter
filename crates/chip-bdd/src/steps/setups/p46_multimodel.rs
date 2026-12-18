@@ -32,6 +32,14 @@ pub fn register(reg: &mut StepRegistry) {
         "every arranged part model is non-overlapping with the configured spacing and grounded to the stock bottom",
         then_verify_arranged_parts,
     );
+    reg.when(
+        "I arrange the setup parts in a linear Y column with generated spacing and stock-bottom grounding",
+        when_arrange_linear_y_column,
+    );
+    reg.then(
+        "every arranged part model is stacked along Y with the configured spacing, centered in X, and grounded to the stock bottom",
+        then_verify_linear_y_arranged_parts,
+    );
 
     // Scenario 2
     reg.given(
@@ -208,6 +216,78 @@ fn then_verify_arranged_parts(world: &mut BddWorld) -> Result<(), StepError> {
         .as_ref()
         .ok_or_else(|| StepError::MissingState("grid arrange report".into()))?;
     verify_arranged_parts(linear, grid, world.p46.arrange_gap_mm)
+}
+
+fn when_arrange_linear_y_column(world: &mut BddWorld) -> Result<(), StepError> {
+    let gap_mm = world.rng.f64_step("p46_arrange_y_gap", 4.0, 12.0, 1.0);
+    world.p46.arrange_gap_mm = gap_mm;
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".into()))?;
+    let out = world.driver.p46_execute(
+        project,
+        &world.model_files,
+        P46CoreRequest::ArrangeParts(P46ArrangeReq {
+            setup_id: "setup_1".to_string(),
+            mode: P46ArrangeMode::LinearY,
+            gap_mm,
+            ground_z: P46ZGroundMode::StockBottom,
+            part_selectors: Vec::new(),
+        }),
+    )?;
+    world.mark_driver_exercised();
+    let P46CoreOutcome::Arrange(rep) = out else {
+        return Err(StepError::Execution("expected Arrange outcome".into()));
+    };
+    world.p46.linear_y_report = Some(rep);
+    Ok(())
+}
+
+pub(crate) fn verify_linear_y_arranged_parts(
+    linear_y: &P46ArrangeReport,
+    gap_mm: f64,
+) -> Result<(), StepError> {
+    if linear_y.parts.len() < 2 {
+        return Err(StepError::Assertion(
+            "expected at least 2 arranged parts".into(),
+        ));
+    }
+    for i in 1..linear_y.parts.len() {
+        let prev = &linear_y.parts[i - 1];
+        let curr = &linear_y.parts[i];
+        let actual_gap = curr.min_mm[1] - prev.max_mm[1];
+        if (actual_gap - gap_mm).abs() > TOL_MM {
+            return Err(StepError::Assertion(format!(
+                "linear-y gap {actual_gap:.3} mm != expected {gap_mm:.3} mm"
+            )));
+        }
+    }
+    for p in &linear_y.parts {
+        let cx = 0.5 * (p.min_mm[0] + p.max_mm[0]);
+        if cx.abs() > TOL_MM {
+            return Err(StepError::Assertion(format!(
+                "linear-y part '{}' X center={cx:.3} != 0.0",
+                p.part_key
+            )));
+        }
+        if (p.min_mm[2] - linear_y.stock_bottom_z).abs() > TOL_MM {
+            return Err(StepError::Assertion(format!(
+                "linear-y part '{}' min_z={:.3} != stock_bottom_z={:.3}",
+                p.part_key, p.min_mm[2], linear_y.stock_bottom_z
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_verify_linear_y_arranged_parts(world: &mut BddWorld) -> Result<(), StepError> {
+    let linear_y = world
+        .p46
+        .linear_y_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("linear_y arrange report".into()))?;
+    verify_linear_y_arranged_parts(linear_y, world.p46.arrange_gap_mm)
 }
 
 fn given_three_parts_at_distinct_positions(world: &mut BddWorld) -> Result<(), StepError> {

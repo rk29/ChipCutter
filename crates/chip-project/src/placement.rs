@@ -21,6 +21,8 @@ use crate::{bundle::compose_setup_cad_document, document::ProjectDocument};
 pub enum SetupArrangeMode {
     /// Pack included parts left-to-right along `+X` with `gap_mm` spacing, centered at `Y = 0`.
     LinearX,
+    /// Pack included parts front-to-back along `+Y` with `gap_mm` spacing, centered at `X = 0`.
+    LinearY,
     /// Pack included parts into `+X` rows, wrapping to `+Y` rows when row width exceeds
     /// `max_row_width_mm`.
     GridXY { max_row_width_mm: f64 },
@@ -80,6 +82,16 @@ impl ArrangePartsOptions {
     pub fn linear_x(gap_mm: f64, ground_z: ZGroundMode) -> Self {
         Self {
             mode: SetupArrangeMode::LinearX,
+            gap_mm,
+            ground_z,
+            part_selectors: Vec::new(),
+        }
+    }
+
+    /// Creates linear `+Y` arrangement options with the given gap and Z grounding.
+    pub fn linear_y(gap_mm: f64, ground_z: ZGroundMode) -> Self {
+        Self {
+            mode: SetupArrangeMode::LinearY,
             gap_mm,
             ground_z,
             part_selectors: Vec::new(),
@@ -373,7 +385,10 @@ pub fn arrange_setup_parts(
     let mut cursor_x = 0.0_f64;
     let mut cursor_y = 0.0_f64;
     let mut row_max_depth_y = 0.0_f64;
-    let mut row_count = 1_usize;
+    let mut row_count = match options.mode {
+        SetupArrangeMode::LinearY => aabbs.len().max(1),
+        SetupArrangeMode::LinearX | SetupArrangeMode::GridXY { .. } => 1_usize,
+    };
     let mut summaries = Vec::with_capacity(aabbs.len());
     let mut total_aabb = Aabb3::EMPTY;
 
@@ -384,6 +399,12 @@ pub fn arrange_setup_parts(
                 let dx = cursor_x - cur_bb.min.x;
                 let dy = -(cur_bb.min.y + cur_bb.max.y) * 0.5;
                 cursor_x += size.x + options.gap_mm;
+                (dx, dy)
+            }
+            SetupArrangeMode::LinearY => {
+                let dx = -(cur_bb.min.x + cur_bb.max.x) * 0.5;
+                let dy = cursor_y - cur_bb.min.y;
+                cursor_y += size.y + options.gap_mm;
                 (dx, dy)
             }
             SetupArrangeMode::GridXY { max_row_width_mm } => {
@@ -744,5 +765,29 @@ mod tests {
             proj.setups[0].operations[0].runtime_status,
             OperationStatus::Clean
         );
+    }
+
+    #[test]
+    fn linear_y_arranges_with_gap_centers_x_and_grounds_z() {
+        let (mut proj, cads) = make_three_part_project();
+        let report = arrange_setup_parts(
+            &mut proj,
+            0,
+            &cads,
+            &ArrangePartsOptions::linear_y(10.0, ZGroundMode::Zero),
+        )
+        .expect("linear_y arrange succeeds");
+
+        assert_eq!(report.arranged_parts.len(), 3);
+        assert_eq!(report.row_count, 3);
+        // Boxes have Y sizes 20, 30, 15: centered at X=0, packed along +Y with gap 10 (0, 30, 70).
+        assert!((report.arranged_parts[0].bounds_min_mm[1] - 0.0).abs() < 1e-6);
+        assert!((report.arranged_parts[1].bounds_min_mm[1] - 30.0).abs() < 1e-6);
+        assert!((report.arranged_parts[2].bounds_min_mm[1] - 70.0).abs() < 1e-6);
+        for p in &report.arranged_parts {
+            let cx = 0.5 * (p.bounds_min_mm[0] + p.bounds_max_mm[0]);
+            assert!(cx.abs() < 1e-6, "expected X centered at 0, got {cx}");
+            assert!((p.bounds_min_mm[2] - 0.0).abs() < 1e-6);
+        }
     }
 }

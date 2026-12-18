@@ -16,7 +16,7 @@ use crate::{
         },
         setups::p46_multimodel::{
             verify_aligned_parts, verify_arranged_parts, verify_invalid_arrange_rejected,
-            verify_pose_update,
+            verify_linear_y_arranged_parts, verify_pose_update,
         },
         sketches_p46::{
             verify_fitted_dimension_and_aspect, verify_imported_transformed_sketch,
@@ -84,6 +84,17 @@ fn p46_negative_arrange_detects_bad_gap_and_ungrounded_z() {
     };
     // Overlapping grid parts must fail.
     assert!(verify_arranged_parts(&lin_ok, &grid, 5.0).is_err());
+
+    // Linear-Y negative test: bad gap or uncentered X must fail.
+    let bad_lin_y = P46ArrangeReport {
+        row_count: 2,
+        stock_bottom_z: 0.0,
+        parts: vec![
+            sample_part("part_a", 0.0, 20.0, 0.0, 10.0), // X center = 10.0 != 0.0
+            sample_part("part_b", -10.0, 10.0, 0.0, 10.0),
+        ],
+    };
+    assert!(verify_linear_y_arranged_parts(&bad_lin_y, 5.0).is_err());
 }
 
 #[test]
@@ -174,9 +185,37 @@ fn p46_negative_gui_verifiers() {
         non_bg_pixels: 0,
         unique_colors: 1,
         delta_vs_baseline_pixels: 0,
+        occluded_center_gizmo_pixels: 0,
+        inspector_gizmo_controls_unclipped: false,
         hud_readout_present: false,
     };
     assert!(verify_gizmo_viewport_capture(Some(&blank_vp)).is_err());
+
+    let occluded_vp = P46GuiOutcome::GizmoViewportCapture {
+        png_len: 100,
+        width: 320,
+        height: 240,
+        non_bg_pixels: 500,
+        unique_colors: 5,
+        delta_vs_baseline_pixels: 100,
+        occluded_center_gizmo_pixels: 0,
+        inspector_gizmo_controls_unclipped: true,
+        hud_readout_present: true,
+    };
+    assert!(verify_gizmo_viewport_capture(Some(&occluded_vp)).is_err());
+
+    let clipped_vp = P46GuiOutcome::GizmoViewportCapture {
+        png_len: 100,
+        width: 320,
+        height: 240,
+        non_bg_pixels: 500,
+        unique_colors: 5,
+        delta_vs_baseline_pixels: 100,
+        occluded_center_gizmo_pixels: 30,
+        inspector_gizmo_controls_unclipped: false,
+        hud_readout_present: true,
+    };
+    assert!(verify_gizmo_viewport_capture(Some(&clipped_vp)).is_err());
 
     let bad_preview = P46GuiOutcome::VectorImportPreview {
         base_dims_mm: (100.0, 40.0),

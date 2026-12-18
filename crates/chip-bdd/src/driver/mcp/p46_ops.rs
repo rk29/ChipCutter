@@ -77,6 +77,9 @@ impl McpDriver {
                     P46ArrangeMode::LinearX => {
                         args["mode"] = json!("linear_x");
                     }
+                    P46ArrangeMode::LinearY => {
+                        args["mode"] = json!("linear_y");
+                    }
                     P46ArrangeMode::GridXY { max_row_width_mm } => {
                         args["mode"] = json!("grid_xy");
                         args["max_row_width_mm"] = json!(max_row_width_mm);

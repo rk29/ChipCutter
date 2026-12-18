@@ -63,6 +63,10 @@ impl CliDriver {
                         args.push("--mode".into());
                         args.push("linear-x".into());
                     }
+                    P46ArrangeMode::LinearY => {
+                        args.push("--mode".into());
+                        args.push("linear-y".into());
+                    }
                     P46ArrangeMode::GridXY { max_row_width_mm } => {
                         args.push("--mode".into());
                         args.push("grid-xy".into());

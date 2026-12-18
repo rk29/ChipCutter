@@ -206,6 +206,7 @@ pub(crate) fn in_process_p46_execute(
             let opts = ArrangePartsOptions {
                 mode: match r.mode {
                     P46ArrangeMode::LinearX => SetupArrangeMode::LinearX,
+                    P46ArrangeMode::LinearY => SetupArrangeMode::LinearY,
                     P46ArrangeMode::GridXY { max_row_width_mm } => {
                         SetupArrangeMode::GridXY { max_row_width_mm }
                     }

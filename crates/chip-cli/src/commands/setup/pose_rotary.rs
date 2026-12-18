@@ -599,6 +599,7 @@ pub fn run_setup_arrange_parts(
         .as_str()
     {
         "linear-x" | "linear" => SetupArrangeMode::LinearX,
+        "linear-y" => SetupArrangeMode::LinearY,
         "grid-xy" | "grid" => {
             let max_w = args
                 .max_row_width
@@ -608,7 +609,10 @@ pub fn run_setup_arrange_parts(
             }
         }
         other => {
-            return Err(format!("invalid --mode '{other}'; expected linear-x or grid-xy").into());
+            return Err(format!(
+                "invalid --mode '{other}'; expected linear-x, linear-y, or grid-xy"
+            )
+            .into());
         }
     };
 

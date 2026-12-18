@@ -102,11 +102,11 @@ chipcutter setup set-part-pose <project> --part <model_id[:body_idx]> [--setup <
 ```
 
 ### `setup arrange-parts`
-Arranges included (or selected) parts in a Setup along a linear `+X` row (`--mode linear-x`) or a wrapped 2D XY grid (`--mode grid-xy --max-row-width <mm>`) with explicit spacing and Z grounding (`--ground-z zero|stock-bottom|<mm>`):
+Arranges included (or selected) parts in a Setup along a linear `+X` row (`--mode linear-x`), linear `+Y` column (`--mode linear-y`), or a wrapped 2D XY grid (`--mode grid-xy --max-row-width <mm>`) with explicit spacing and Z grounding (`--ground-z zero|stock-bottom|<mm>`):
 
 ```bash
 chipcutter setup arrange-parts <project> [--setup <sel>] \
-  [--mode linear-x|grid-xy] [--gap <mm>] [--max-row-width <mm>] \
+  [--mode linear-x|linear-y|grid-xy] [--gap <mm>] [--max-row-width <mm>] \
   [--ground-z zero|stock-bottom|<mm>] [--parts <p1,p2,...>] [-o <out>] [--json]
 ```
 

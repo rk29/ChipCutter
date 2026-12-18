@@ -297,6 +297,20 @@ pub(crate) fn verify_pivot_and_grid(outcome: Option<&P46GuiOutcome>) -> Result<(
             grid_part_bounds.len()
         )));
     }
+    let min_y = grid_part_bounds
+        .iter()
+        .map(|p| 0.5 * (p.min_mm[1] + p.max_mm[1]))
+        .fold(f64::INFINITY, f64::min);
+    let max_y = grid_part_bounds
+        .iter()
+        .map(|p| 0.5 * (p.min_mm[1] + p.max_mm[1]))
+        .fold(f64::NEG_INFINITY, f64::max);
+    if (max_y - min_y) <= 1.0 {
+        return Err(StepError::Assertion(format!(
+            "2D grid must span multiple Y rows, got Y center span {:.3} mm",
+            max_y - min_y
+        )));
+    }
     Ok(())
 }
 
@@ -320,6 +334,8 @@ pub(crate) fn verify_gizmo_viewport_capture(
         non_bg_pixels,
         unique_colors,
         delta_vs_baseline_pixels,
+        occluded_center_gizmo_pixels,
+        inspector_gizmo_controls_unclipped,
         hud_readout_present,
     }) = outcome
     else {
@@ -332,6 +348,16 @@ pub(crate) fn verify_gizmo_viewport_capture(
         return Err(StepError::Assertion(format!(
             "viewport render appears blank or missing gizmo delta: non_bg={non_bg_pixels}, colors={unique_colors}, delta={delta_vs_baseline_pixels}"
         )));
+    }
+    if *occluded_center_gizmo_pixels < 10 {
+        return Err(StepError::Assertion(format!(
+            "3D gizmo not visible through occluding solid part center: occluded_center_gizmo_pixels={occluded_center_gizmo_pixels}"
+        )));
+    }
+    if !*inspector_gizmo_controls_unclipped {
+        return Err(StepError::Assertion(
+            "3D gizmo controls clipped or missing in Setup Inspector".into(),
+        ));
     }
     if !*hud_readout_present {
         return Err(StepError::Assertion(

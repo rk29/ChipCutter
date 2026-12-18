@@ -124,6 +124,14 @@ impl ChipCutterApp {
         }
     }
 
+    /// Focuses the active Setup's WCS tab in the Inspector for headless UI checks.
+    pub fn focus_active_setup_wcs_inspector_headless(&mut self) {
+        self.selection.inspector_focus = crate::app::InspectorFocus::Setup {
+            setup_idx: self.selection.active_setup_idx,
+        };
+        self.selection.setup_tab = crate::panels::SetupTab::Wcs;
+    }
+
     /// Renders the Inspector pane in a headless `egui::Ui` frame.
     pub fn render_headless_inspector_pane(&mut self, ui: &mut egui::Ui) {
         self.render_headless_single_pane(ui, crate::app::WorkspacePane::Inspector);

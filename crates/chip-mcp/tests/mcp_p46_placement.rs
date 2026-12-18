@@ -138,6 +138,23 @@ fn mcp_setup_arrange_and_align_parts_and_rejections() {
     let p1_min_x = parts[1]["bounds_min_mm"][0].as_f64().unwrap();
     assert!((p1_min_x - (p0_max_x + 12.0)).abs() < 1e-4);
 
+    // 1b. Arrange linear_y with gap 8mm
+    let (err, res_y) = call_tool(
+        &mut server,
+        "setup_arrange_parts",
+        json!({
+            "mode": "linear_y",
+            "gap_mm": 8.0,
+            "ground_z": "zero",
+        }),
+    );
+    assert!(!err, "linear_y arrange failed: {res_y}");
+    assert_eq!(res_y["row_count"], 2);
+    let parts_y = res_y["arranged_parts"].as_array().unwrap();
+    let p0_max_y = parts_y[0]["bounds_max_mm"][1].as_f64().unwrap();
+    let p1_min_y = parts_y[1]["bounds_min_mm"][1].as_f64().unwrap();
+    assert!((p1_min_y - (p0_max_y + 8.0)).abs() < 1e-4);
+
     // 2. Arrange grid_xy wrapping to 2 rows
     let (err, res_grid) = call_tool(
         &mut server,

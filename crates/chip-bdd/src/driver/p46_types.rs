@@ -8,6 +8,7 @@ use crate::builders::gui_harness::ModalStabilityReport;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum P46ArrangeMode {
     LinearX,
+    LinearY,
     GridXY { max_row_width_mm: f64 },
 }
 
@@ -218,6 +219,8 @@ pub enum P46GuiOutcome {
         non_bg_pixels: usize,
         unique_colors: usize,
         delta_vs_baseline_pixels: usize,
+        occluded_center_gizmo_pixels: usize,
+        inspector_gizmo_controls_unclipped: bool,
         hud_readout_present: bool,
     },
     VectorImportPreview {
@@ -249,6 +252,7 @@ pub enum P46GuiOutcome {
 pub struct P46BddState {
     pub arrange_gap_mm: f64,
     pub linear_report: Option<P46ArrangeReport>,
+    pub linear_y_report: Option<P46ArrangeReport>,
     pub grid_report: Option<P46ArrangeReport>,
     pub align_pre_parts: Vec<P46PartBounds>,
     pub align_bottom_report: Option<P46AlignReport>,

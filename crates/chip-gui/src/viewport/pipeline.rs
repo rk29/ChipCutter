@@ -9,7 +9,7 @@ use wgpu::util::DeviceExt as _;
 #[cfg(feature = "gpu-compute")]
 use super::sim_gpu_render::SimGpuStockRenderer;
 use super::{
-    gizmos::build_edge_and_scene_instances,
+    gizmos::{build_edge_and_scene_instances, build_part_transform_gizmo_instances},
     gpu_types::{
         COLOR_FORMAT, DEPTH_FORMAT, EdgeInstanceGpu, FrameTargets, GrowableGpuBuffer,
         GrowableSimIndexedMeshGpu, OverlayVertexGpu, SAMPLE_COUNT, SimVertexGpu, SolidVertexGpu,
@@ -32,8 +32,10 @@ pub struct ViewportRenderer {
     solid_pipeline: wgpu::RenderPipeline,
     solid_ghost_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
+    gizmo_overlay_pipeline: wgpu::RenderPipeline,
     fixture_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
+    gizmo_edge_pipeline: wgpu::RenderPipeline,
     sim_stock_pipeline: wgpu::RenderPipeline,
     sim_tool_pipeline: wgpu::RenderPipeline,
     #[cfg(feature = "gpu-compute")]
@@ -51,6 +53,8 @@ pub struct ViewportRenderer {
     uploaded_scene_edges_sig: Option<u64>,
     overlay_buf: GrowableGpuBuffer,
     edge_buf: GrowableGpuBuffer,
+    gizmo_overlay_buf: GrowableGpuBuffer,
+    gizmo_edge_buf: GrowableGpuBuffer,
 }
 
 impl ViewportRenderer {
@@ -219,41 +223,47 @@ impl ViewportRenderer {
             cache: None,
         });
 
-        let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("chip_overlay_pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_overlay"),
-                buffers: &[Some(OverlayVertexGpu::layout())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample,
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_overlay"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR_FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_overlay_pipeline = |label: &str, depth_compare: wgpu::CompareFunction| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_overlay"),
+                    buffers: &[Some(OverlayVertexGpu::layout())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(depth_compare),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample,
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_overlay"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let overlay_pipeline =
+            make_overlay_pipeline("chip_overlay_pipeline", wgpu::CompareFunction::LessEqual);
+        let gizmo_overlay_pipeline =
+            make_overlay_pipeline("chip_gizmo_overlay_pipeline", wgpu::CompareFunction::Always);
 
         let fixture_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("chip_fixture_pipeline"),
@@ -291,41 +301,47 @@ impl ViewportRenderer {
             cache: None,
         });
 
-        let edge_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("chip_edge_pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_edge"),
-                buffers: &[Some(EdgeInstanceGpu::layout())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample,
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_edge"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR_FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_edge_pipeline = |label: &str, depth_compare: wgpu::CompareFunction| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_edge"),
+                    buffers: &[Some(EdgeInstanceGpu::layout())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(depth_compare),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample,
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_edge"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOR_FORMAT,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let edge_pipeline =
+            make_edge_pipeline("chip_edge_pipeline", wgpu::CompareFunction::LessEqual);
+        let gizmo_edge_pipeline =
+            make_edge_pipeline("chip_gizmo_edge_pipeline", wgpu::CompareFunction::Always);
 
         let sim_stock_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("chip_sim_stock_pipeline"),
@@ -412,8 +428,10 @@ impl ViewportRenderer {
             solid_pipeline,
             solid_ghost_pipeline,
             overlay_pipeline,
+            gizmo_overlay_pipeline,
             fixture_pipeline,
             edge_pipeline,
+            gizmo_edge_pipeline,
             sim_stock_pipeline,
             sim_tool_pipeline,
             #[cfg(feature = "gpu-compute")]
@@ -440,6 +458,14 @@ impl ViewportRenderer {
             uploaded_scene_edges_sig: None,
             overlay_buf: GrowableGpuBuffer::new("chip_overlay_tris", wgpu::BufferUsages::VERTEX),
             edge_buf: GrowableGpuBuffer::new("chip_edge_instances", wgpu::BufferUsages::VERTEX),
+            gizmo_overlay_buf: GrowableGpuBuffer::new(
+                "chip_gizmo_overlay_tris",
+                wgpu::BufferUsages::VERTEX,
+            ),
+            gizmo_edge_buf: GrowableGpuBuffer::new(
+                "chip_gizmo_edge_instances",
+                wgpu::BufferUsages::VERTEX,
+            ),
         }
     }
 
@@ -637,6 +663,13 @@ impl ViewportRenderer {
             self.edge_buf.upload_slice(device, queue, &edge_instances);
             self.uploaded_scene_edges_sig = scene_edges_sig;
         }
+
+        let (gizmo_overlay_tris, gizmo_edge_instances) =
+            build_part_transform_gizmo_instances(highlight, camera);
+        self.gizmo_overlay_buf
+            .upload_slice(device, queue, &gizmo_overlay_tris);
+        self.gizmo_edge_buf
+            .upload_slice(device, queue, &gizmo_edge_instances);
 
         // Update cached Pass #5 GPU-instanced toolpaths only when toolpaths/frame/toggles change!
         let tp_sig = compute_toolpath_gpu_signature(highlight);
@@ -876,6 +909,19 @@ impl ViewportRenderer {
                 pass.set_vertex_buffer(0, tp_buf.slice(..));
                 pass.draw(0..6, 0..*tp_count);
             }
+
+            // 5B. Always-on-top 3D Part Transform Gizmo (depth_compare::Always so handles render
+            // cleanly through solid parts when the pivot lies inside a model)
+            if let Some((gov_buf, vert_count)) = self.gizmo_overlay_buf.active() {
+                pass.set_pipeline(&self.gizmo_overlay_pipeline);
+                pass.set_vertex_buffer(0, gov_buf.slice(..));
+                pass.draw(0..vert_count, 0..1);
+            }
+            if let Some((gedge_buf, count)) = self.gizmo_edge_buf.active() {
+                pass.set_pipeline(&self.gizmo_edge_pipeline);
+                pass.set_vertex_buffer(0, gedge_buf.slice(..));
+                pass.draw(0..6, 0..count);
+            }
         }
 
         queue.submit(std::iter::once(encoder.finish()));
@@ -1020,7 +1066,6 @@ fn compute_scene_edges_signature(
     if !highlight.sketch_preview_polys.is_empty()
         || highlight.sketch_snap_marker.is_some()
         || highlight.measure_state.is_some()
-        || highlight.part_transform_gizmo.is_some()
         || highlight.part_gizmo_preview_box.is_some()
     {
         return None;

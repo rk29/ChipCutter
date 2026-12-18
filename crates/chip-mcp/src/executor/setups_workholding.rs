@@ -841,6 +841,7 @@ pub(crate) fn tool_setup_arrange_parts(
         .as_str()
     {
         "linear_x" | "linear" => SetupArrangeMode::LinearX,
+        "linear_y" => SetupArrangeMode::LinearY,
         "grid_xy" | "grid" => {
             let max_w = arg_f64(args, "max_row_width_mm")
                 .ok_or("'max_row_width_mm' is required when mode is 'grid_xy'")?;
@@ -850,7 +851,7 @@ pub(crate) fn tool_setup_arrange_parts(
         }
         other => {
             return Err(format!(
-                "invalid mode '{other}'; expected 'linear_x' or 'grid_xy'"
+                "invalid mode '{other}'; expected 'linear_x', 'linear_y', or 'grid_xy'"
             ));
         }
     };

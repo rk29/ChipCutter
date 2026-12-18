@@ -45,7 +45,9 @@ pub(super) struct PartPlacementsCardCtx<'a> {
     pub(super) batch_action: &'a mut Option<PartPlacementBatchAction>,
 }
 
-/// Renders the compact `3D Gizmo: Off | Move (G) | Rotate (R) | Pivot | Snap` toolbar.
+/// Renders the compact two-row 3D gizmo toolbar:
+/// Row 1: `3D Gizmo: Off | Move (G) | Rotate (R)`
+/// Row 2: `Pivot: <mode> | Snap [step]`
 pub(super) fn render_part_gizmo_toolbar(
     ui: &mut egui::Ui,
     setup_idx: usize,
@@ -54,82 +56,91 @@ pub(super) fn render_part_gizmo_toolbar(
     on_enable: impl FnOnce(),
 ) {
     let mut on_enable = Some(on_enable);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label("3D Gizmo:");
-        if ui
-            .selectable_label(!part_gizmo.enabled, "Off")
-            .on_hover_text("Hide 3D part transform gizmo (Esc)")
-            .clicked()
-        {
-            part_gizmo.enabled = false;
-            part_gizmo.active_drag = None;
-        }
-        if ui
-            .selectable_label(
-                part_gizmo.enabled && part_gizmo.mode == PartGizmoMode::Translate,
-                "Move (G)",
-            )
-            .on_hover_text("Show interactive 3D X/Y/Z translate arrows and XY/XZ/YZ plane handles")
-            .clicked()
-        {
-            part_gizmo.enabled = true;
-            part_gizmo.mode = PartGizmoMode::Translate;
-            if let Some(cb) = on_enable.take() {
-                cb();
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label("3D Gizmo:");
+            if ui
+                .selectable_label(!part_gizmo.enabled, "Off")
+                .on_hover_text("Hide 3D part transform gizmo (Esc)")
+                .clicked()
+            {
+                part_gizmo.enabled = false;
+                part_gizmo.active_drag = None;
             }
-        }
-        if ui
-            .selectable_label(
-                part_gizmo.enabled && part_gizmo.mode == PartGizmoMode::Rotate,
-                "Rotate (R)",
-            )
-            .on_hover_text("Show interactive 3D X/Y/Z rotation rings")
-            .clicked()
-        {
-            part_gizmo.enabled = true;
-            part_gizmo.mode = PartGizmoMode::Rotate;
-            if let Some(cb) = on_enable.take() {
-                cb();
-            }
-        }
-        egui::ComboBox::from_id_salt(("setup_part_gizmo_pivot_cb", setup_idx))
-            .width(104.0)
-            .selected_text(part_gizmo.pivot_mode.label())
-            .show_ui(ui, |ui| {
-                for pm in PartGizmoPivotMode::ALL {
-                    ui.selectable_value(&mut part_gizmo.pivot_mode, pm, pm.label());
-                }
-            });
-        ui.checkbox(&mut part_gizmo.snap_enabled, "Snap")
-            .on_hover_text(
-                "Quantize gizmo drag increments (hold Shift in viewport to temporarily bypass)",
-            );
-        if part_gizmo.snap_enabled {
-            match part_gizmo.mode {
-                PartGizmoMode::Translate => {
-                    let _ = drag_length_mm(
-                        ui,
-                        ("setup_part_gizmo_snap_lin", setup_idx),
-                        &mut part_gizmo.snap_linear_mm,
-                        display_unit,
-                        0.05,
-                        100.0,
-                        0.25,
-                        72.0,
-                    );
-                }
-                PartGizmoMode::Rotate => {
-                    ui.add(
-                        egui::DragValue::new(&mut part_gizmo.snap_angle_deg)
-                            .speed(0.5)
-                            .range(0.5..=90.0)
-                            .suffix(" deg")
-                            .fixed_decimals(1),
-                    );
+            if ui
+                .selectable_label(
+                    part_gizmo.enabled && part_gizmo.mode == PartGizmoMode::Translate,
+                    "Move (G)",
+                )
+                .on_hover_text(
+                    "Show interactive 3D X/Y/Z translate arrows and XY/XZ/YZ plane handles",
+                )
+                .clicked()
+            {
+                part_gizmo.enabled = true;
+                part_gizmo.mode = PartGizmoMode::Translate;
+                if let Some(cb) = on_enable.take() {
+                    cb();
                 }
             }
-        }
+            if ui
+                .selectable_label(
+                    part_gizmo.enabled && part_gizmo.mode == PartGizmoMode::Rotate,
+                    "Rotate (R)",
+                )
+                .on_hover_text("Show interactive 3D X/Y/Z rotation rings")
+                .clicked()
+            {
+                part_gizmo.enabled = true;
+                part_gizmo.mode = PartGizmoMode::Rotate;
+                if let Some(cb) = on_enable.take() {
+                    cb();
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label("Pivot:");
+            egui::ComboBox::from_id_salt(("setup_part_gizmo_pivot_cb", setup_idx))
+                .width(104.0)
+                .selected_text(part_gizmo.pivot_mode.label())
+                .show_ui(ui, |ui| {
+                    for pm in PartGizmoPivotMode::ALL {
+                        ui.selectable_value(&mut part_gizmo.pivot_mode, pm, pm.label());
+                    }
+                });
+            ui.checkbox(&mut part_gizmo.snap_enabled, "Snap")
+                .on_hover_text(
+                    "Quantize gizmo drag increments (hold Shift in viewport to temporarily bypass)",
+                );
+            if part_gizmo.snap_enabled {
+                match part_gizmo.mode {
+                    PartGizmoMode::Translate => {
+                        let _ = drag_length_mm(
+                            ui,
+                            ("setup_part_gizmo_snap_lin", setup_idx),
+                            &mut part_gizmo.snap_linear_mm,
+                            display_unit,
+                            0.05,
+                            100.0,
+                            0.25,
+                            68.0,
+                        );
+                    }
+                    PartGizmoMode::Rotate => {
+                        ui.add(
+                            egui::DragValue::new(&mut part_gizmo.snap_angle_deg)
+                                .speed(0.5)
+                                .range(0.5..=90.0)
+                                .suffix(" deg")
+                                .fixed_decimals(1),
+                        );
+                    }
+                }
+            }
+        });
     });
 }
 
@@ -281,6 +292,34 @@ pub(crate) fn transform_aabb(local: &Aabb3, xf: &SetupModelTransform) -> Aabb3 {
         }
     }
     out
+}
+
+/// Computes a row-width threshold that packs `included` parts into `ceil(sqrt(N))` columns
+/// (clamped to `< N` for `N >= 2`) so clicking `2D Grid` always produces a multi-row layout.
+fn compute_auto_grid_row_width_mm(
+    setup: &Setup,
+    part_models: &[ModelEntry],
+    part_cads: &BTreeMap<String, Arc<CadDocument>>,
+    gap_mm: f64,
+) -> f64 {
+    let effective = effective_placements_for_setup(setup, part_models, part_cads);
+    let widths: Vec<f64> = effective
+        .iter()
+        .filter(|pl| pl.included)
+        .filter_map(|pl| {
+            let local = part_local_aabb(&pl.part_key(), part_cads);
+            let posed = transform_aabb(&local, &pl.transform);
+            posed.is_valid().then(|| posed.size().x.max(0.1))
+        })
+        .collect();
+    let n = widths.len();
+    if n <= 1 {
+        return widths.first().copied().unwrap_or(100.0).max(1.0);
+    }
+    let cols = ((n as f64).sqrt().ceil() as usize).clamp(1, n - 1);
+    let row_w: f64 =
+        widths.iter().take(cols).sum::<f64>() + (cols.saturating_sub(1) as f64) * gap_mm.max(0.0);
+    (row_w + 0.05).max(1.0)
 }
 
 fn part_display_label(
@@ -445,13 +484,23 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
 
     ui.add_space(4.0);
 
-    // 3. Quick Arrange (+X Row / 2D Grid) & Align controls backed by chip_project
-    let arrange_grid_id = ui.make_persistent_id(("setup_part_arrange_grid_mode", setup_idx));
+    // 3. Quick Arrange (+X Row / +Y Col / 2D Grid) & Align controls backed by chip_project
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum GuiArrangeLayoutMode {
+        LinearX,
+        LinearY,
+        GridXY,
+    }
+
+    let arrange_mode_id = ui.make_persistent_id(("setup_part_arrange_layout_mode", setup_idx));
     let spacing_id = ui.make_persistent_id(("setup_part_arrange_spacing_mm", setup_idx));
+    let auto_row_w_id = ui.make_persistent_id(("setup_part_arrange_auto_row_w", setup_idx));
     let row_w_id = ui.make_persistent_id(("setup_part_arrange_row_width_mm", setup_idx));
     let z_ground_id = ui.make_persistent_id(("setup_part_arrange_z_stock_bottom", setup_idx));
-    let mut is_grid: bool = ui.data_mut(|d| *d.get_temp_mut_or(arrange_grid_id, false));
+    let mut layout_mode: GuiArrangeLayoutMode =
+        ui.data_mut(|d| *d.get_temp_mut_or(arrange_mode_id, GuiArrangeLayoutMode::LinearX));
     let mut spacing_mm: f64 = ui.data_mut(|d| *d.get_temp_mut_or(spacing_id, 10.0));
+    let mut auto_row_width: bool = ui.data_mut(|d| *d.get_temp_mut_or(auto_row_w_id, true));
     let mut max_row_width_mm: f64 = ui.data_mut(|d| *d.get_temp_mut_or(row_w_id, 150.0));
     let mut ground_stock_bottom: bool = ui.data_mut(|d| *d.get_temp_mut_or(z_ground_id, false));
 
@@ -459,20 +508,30 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
         ui.spacing_mut().item_spacing.x = 5.0;
         ui.label("Arrange:");
         if ui
-            .selectable_label(!is_grid, "+X Row")
+            .selectable_label(layout_mode == GuiArrangeLayoutMode::LinearX, "+X Row")
             .on_hover_text("Pack included parts left-to-right along +X")
             .clicked()
         {
-            is_grid = false;
-            ui.data_mut(|d| d.insert_temp(arrange_grid_id, is_grid));
+            layout_mode = GuiArrangeLayoutMode::LinearX;
+            ui.data_mut(|d| d.insert_temp(arrange_mode_id, layout_mode));
         }
         if ui
-            .selectable_label(is_grid, "2D Grid")
-            .on_hover_text("Pack included parts into +X rows, wrapping along +Y at Row Width")
+            .selectable_label(layout_mode == GuiArrangeLayoutMode::LinearY, "+Y Col")
+            .on_hover_text("Pack included parts front-to-back along +Y")
             .clicked()
         {
-            is_grid = true;
-            ui.data_mut(|d| d.insert_temp(arrange_grid_id, is_grid));
+            layout_mode = GuiArrangeLayoutMode::LinearY;
+            ui.data_mut(|d| d.insert_temp(arrange_mode_id, layout_mode));
+        }
+        if ui
+            .selectable_label(layout_mode == GuiArrangeLayoutMode::GridXY, "2D Grid")
+            .on_hover_text(
+                "Pack included parts into +X rows, wrapping along +Y (auto ~sqrt(N) columns or explicit Row Width)",
+            )
+            .clicked()
+        {
+            layout_mode = GuiArrangeLayoutMode::GridXY;
+            ui.data_mut(|d| d.insert_temp(arrange_mode_id, layout_mode));
         }
         ui.label("Gap");
         if drag_length_mm(
@@ -487,18 +546,28 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
         ) {
             ui.data_mut(|d| d.insert_temp(spacing_id, spacing_mm));
         }
-        if is_grid {
+        if layout_mode == GuiArrangeLayoutMode::GridXY {
             ui.label("Row W");
-            if drag_length_mm(
-                ui,
-                ("setup_part_arrange_row_w", setup_idx),
-                &mut max_row_width_mm,
-                ctx.display_unit,
-                10.0,
-                5000.0,
-                1.0,
-                76.0,
-            ) {
+            if ui
+                .selectable_label(auto_row_width, "Auto")
+                .on_hover_text("Automatically wrap into ~ceil(sqrt(N)) columns")
+                .clicked()
+            {
+                auto_row_width = !auto_row_width;
+                ui.data_mut(|d| d.insert_temp(auto_row_w_id, auto_row_width));
+            }
+            if !auto_row_width
+                && drag_length_mm(
+                    ui,
+                    ("setup_part_arrange_row_w", setup_idx),
+                    &mut max_row_width_mm,
+                    ctx.display_unit,
+                    10.0,
+                    5000.0,
+                    1.0,
+                    76.0,
+                )
+            {
                 ui.data_mut(|d| d.insert_temp(row_w_id, max_row_width_mm));
             }
         }
@@ -524,15 +593,29 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
             });
         if ui
             .small_button("Arrange Parts in XY")
-            .on_hover_text("Lay out all included parts using the selected +X Row or 2D Grid layout")
+            .on_hover_text(
+                "Lay out all included parts using the selected +X Row, +Y Col, or 2D Grid layout",
+            )
             .clicked()
         {
-            let mode = if is_grid {
-                SetupArrangeMode::GridXY {
-                    max_row_width_mm: max_row_width_mm.max(1.0),
+            let mode = match layout_mode {
+                GuiArrangeLayoutMode::LinearX => SetupArrangeMode::LinearX,
+                GuiArrangeLayoutMode::LinearY => SetupArrangeMode::LinearY,
+                GuiArrangeLayoutMode::GridXY => {
+                    let resolved_w = if auto_row_width {
+                        compute_auto_grid_row_width_mm(
+                            ctx.setup,
+                            ctx.part_models,
+                            ctx.part_cads,
+                            spacing_mm.max(0.0),
+                        )
+                    } else {
+                        max_row_width_mm.max(1.0)
+                    };
+                    SetupArrangeMode::GridXY {
+                        max_row_width_mm: resolved_w,
+                    }
                 }
-            } else {
-                SetupArrangeMode::LinearX
             };
             let ground_z = if ground_stock_bottom {
                 ZGroundMode::StockBottom
@@ -1456,5 +1539,156 @@ mod tests {
             "part_b (h=25) aligned to part_a (top=15) should shift Z by -10, got {:?}",
             pb_after.transform.translate_mm
         );
+
+        // Switch to +Y Col and arrange
+        click_label(
+            "+Y Col",
+            &mut project,
+            &mut history,
+            &mut selected_part,
+            &mut gizmo,
+        );
+        click_label(
+            "Arrange Parts in XY",
+            &mut project,
+            &mut history,
+            &mut selected_part,
+            &mut gizmo,
+        );
+        let pa_y = &project.setups[0].part_placements[0];
+        let pb_y = &project.setups[0].part_placements[1];
+        let pc_y = &project.setups[0].part_placements[2];
+        assert!(
+            pb_y.transform.translate_mm[1] > pa_y.transform.translate_mm[1] + 25.0
+                && pc_y.transform.translate_mm[1] > pb_y.transform.translate_mm[1] + 25.0,
+            "parts should stack along +Y in +Y Col mode, got {:?}, {:?}, {:?}",
+            pa_y.transform.translate_mm,
+            pb_y.transform.translate_mm,
+            pc_y.transform.translate_mm
+        );
+    }
+
+    #[test]
+    fn small_parts_2d_grid_auto_wraps_into_multiple_rows() {
+        let mut setup = Setup::new("setup_1", "Setup 1", chip_cam::WorkOffsetSlot::G54);
+        let part_models = vec![
+            ModelEntry {
+                id: "s1".to_string(),
+                path: "s1.step".to_string(),
+                sha256: String::new(),
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: chip_cad::ModelTransform::default(),
+            },
+            ModelEntry {
+                id: "s2".to_string(),
+                path: "s2.step".to_string(),
+                sha256: String::new(),
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: chip_cad::ModelTransform::default(),
+            },
+            ModelEntry {
+                id: "s3".to_string(),
+                path: "s3.step".to_string(),
+                sha256: String::new(),
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: chip_cad::ModelTransform::default(),
+            },
+        ];
+        let mut part_cads = BTreeMap::new();
+        for id in ["s1", "s2", "s3"] {
+            part_cads.insert(id.to_string(), Arc::new(make_box_doc(30.0, 20.0, 10.0)));
+        }
+        setup.part_placements = effective_placements_for_setup(&setup, &part_models, &part_cads);
+
+        let auto_w = compute_auto_grid_row_width_mm(&setup, &part_models, &part_cads, 10.0);
+        // 3 parts of width 30, gap 10 -> cols = 2 -> row_w = 30 + 10 + 30 + 0.05 = 70.05 (< 150!)
+        assert!(
+            (auto_w - 70.05).abs() < 1e-6,
+            "expected auto_w = 70.05, got {auto_w}"
+        );
+    }
+
+    #[test]
+    fn gizmo_toolbar_fits_within_narrow_inspector_panel_without_clipping_and_is_stable() {
+        let ctx = egui::Context::default();
+        let panel_width = 320.0_f32;
+        let mut gizmo = PartTransformGizmoState {
+            enabled: true,
+            mode: PartGizmoMode::Translate,
+            snap_enabled: true,
+            ..Default::default()
+        };
+
+        let mut frame_rects: Vec<Vec<(String, egui::Rect)>> = Vec::new();
+        let mut panel_rect = egui::Rect::NOTHING;
+
+        for frame_idx in 0..10 {
+            let mut rects_this_frame = Vec::new();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(panel_width, 400.0),
+                    )),
+                    time: Some(frame_idx as f64 * 0.016),
+                    ..Default::default()
+                },
+                |ui| {
+                    let resp = egui::CentralPanel::default().show(ui, |ui| {
+                        render_part_gizmo_toolbar(
+                            ui,
+                            0,
+                            &mut gizmo,
+                            DisplayUnit::Millimeter,
+                            || {},
+                        );
+                    });
+                    panel_rect = resp.response.rect;
+                },
+            );
+            out.textures_delta.clear();
+            for clipped in &out.shapes {
+                if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                    let text = t.galley.text().to_string();
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    rects_this_frame.push((text, rect));
+                }
+            }
+            for (label, rect) in &rects_this_frame {
+                assert!(
+                    rect.max.x <= panel_rect.max.x + 0.5,
+                    "control '{label}' clipped right edge on frame {frame_idx}: rect.max.x={} > panel_rect.max.x={}",
+                    rect.max.x,
+                    panel_rect.max.x
+                );
+            }
+            assert!(
+                rects_this_frame.iter().any(|(s, _)| s == "Snap"),
+                "Snap control must render inside panel"
+            );
+            frame_rects.push(rects_this_frame);
+        }
+
+        // Verify 10-frame layout stability (<= 1.0 px drift after first frame)
+        let baseline = &frame_rects[1];
+        for (f_idx, rects) in frame_rects.iter().enumerate().skip(2) {
+            assert_eq!(
+                rects.len(),
+                baseline.len(),
+                "frame {f_idx} label count changed"
+            );
+            for ((l0, r0), (l1, r1)) in baseline.iter().zip(rects.iter()) {
+                assert_eq!(l0, l1);
+                let dx = (r0.min.x - r1.min.x).abs();
+                let dy = (r0.min.y - r1.min.y).abs();
+                assert!(
+                    dx <= 1.0 && dy <= 1.0,
+                    "control '{l0}' drifted by ({dx}, {dy}) px on frame {f_idx}"
+                );
+            }
+        }
     }
 }

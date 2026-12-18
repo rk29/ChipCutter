@@ -247,11 +247,20 @@ pub(crate) fn build_edge_and_scene_instances(
             });
         }
     }
-    if let Some(gizmo) = &highlight.part_transform_gizmo {
-        emit_part_transform_gizmo_visuals(gizmo, camera, overlay_tris, &mut out);
-    }
-
     out
+}
+
+/// Builds always-on-top overlay triangles and edge/arrow instances for the 3D part transform gizmo.
+pub(crate) fn build_part_transform_gizmo_instances(
+    highlight: &HighlightState,
+    camera: &CadCamera,
+) -> (Vec<OverlayVertexGpu>, Vec<EdgeInstanceGpu>) {
+    let mut overlay_tris = Vec::new();
+    let mut edges = Vec::new();
+    if let Some(gizmo) = &highlight.part_transform_gizmo {
+        emit_part_transform_gizmo_visuals(gizmo, camera, &mut overlay_tris, &mut edges);
+    }
+    (overlay_tris, edges)
 }
 
 pub(super) fn emit_circle_ring_edges(

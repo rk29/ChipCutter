@@ -448,11 +448,11 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "setup_arrange_parts",
-            "Arrange included (or selected) parts in a Setup along a linear +X row or a wrapped 2D XY grid with explicit spacing and Z grounding.",
+            "Arrange included (or selected) parts in a Setup along a linear +X row, linear +Y column, or a wrapped 2D XY grid with explicit spacing and Z grounding.",
             json!({
                 "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
                 "setup_id": { "type": "string", "description": "Alias for setup." },
-                "mode": { "type": "string", "enum": ["linear_x", "grid_xy"], "description": "Arrangement mode ('linear_x' default or 'grid_xy')." },
+                "mode": { "type": "string", "enum": ["linear_x", "linear_y", "grid_xy"], "description": "Arrangement mode ('linear_x' default, 'linear_y', or 'grid_xy')." },
                 "gap_mm": { "type": "number", "description": "Spacing gap between parts in mm (default 5.0, must be >= 0.0)." },
                 "max_row_width_mm": { "type": "number", "description": "Max row width in mm before wrapping to next +Y row (required for 'grid_xy')." },
                 "ground_z": { "description": "Z-grounding target ('zero', 'stock_bottom', or numeric Z in mm; default 'zero')." },

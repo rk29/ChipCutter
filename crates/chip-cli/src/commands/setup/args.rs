@@ -552,7 +552,7 @@ pub struct SetupArrangePartsArgs {
     /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
     #[arg(long)]
     pub setup: Option<String>,
-    /// Arrangement layout mode (`linear-x` or `grid-xy`).
+    /// Arrangement layout mode (`linear-x`, `linear-y`, or `grid-xy`).
     #[arg(long, default_value = "linear-x")]
     pub mode: String,
     /// Spacing gap between adjacent parts in millimeters (must be >= 0.0).

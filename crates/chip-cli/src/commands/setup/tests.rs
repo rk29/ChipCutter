@@ -339,6 +339,21 @@ fn cli_setup_arrange_and_align_parts_and_json_and_errors() {
     let arranged = ProjectDocument::load_from_path(&proj_path).unwrap();
     assert_eq!(arranged.setups[0].part_placements.len(), 2);
 
+    // 1b. Arrange parts in linear-y with --json
+    let code_y = run_setup_arrange_parts(SetupArrangePartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: "linear-y".to_string(),
+        gap: 10.0,
+        max_row_width: None,
+        ground_z: "zero".to_string(),
+        parts: Vec::new(),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_y, CliExitCode::SUCCESS);
+
     // 2. Align parts tops with --json
     let code_align = run_setup_align_parts(SetupAlignPartsArgs {
         project: proj_path.clone(),
