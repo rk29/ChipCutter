@@ -37,7 +37,7 @@ use crate::{
     },
     prefs::{UserPreferences, save_prefs_to_path},
     theme::{AppTheme, ThemeTokens},
-    viewport::gizmos::{PartGizmoMode, PartTransformGizmoState},
+    viewport::gizmos::{PartGizmoMode, PartGizmoPivotMode, PartTransformGizmoState},
 };
 
 impl ChipCutterApp {
@@ -247,11 +247,30 @@ impl ChipCutterApp {
     }
 
     /// Enables/disables the 3D Part Transform Gizmo and sets its active handle mode (`Translate` /
-    /// `Rotate`), refreshing viewport scene state.
+    /// `Rotate`), auto-selecting the sole/first included part when enabled, and refreshing
+    /// viewport scene state.
     pub fn set_part_gizmo_mode_headless(&mut self, enabled: bool, mode: PartGizmoMode) {
+        if enabled {
+            let _ = self.ensure_gizmo_part_selected();
+        }
         self.selection.part_gizmo.enabled = enabled;
         self.selection.part_gizmo.mode = mode;
         self.sync_viewport_scene_state();
+    }
+
+    /// Sets the active 3D Part Transform Gizmo pivot mode (`PartCenter`, `BottomCenter`,
+    /// `WcsOrigin`) and refreshes viewport scene state.
+    pub fn set_part_gizmo_pivot_headless(&mut self, pivot_mode: PartGizmoPivotMode) {
+        self.selection.part_gizmo.pivot_mode = pivot_mode;
+        self.sync_viewport_scene_state();
+    }
+
+    /// Returns the currently synced 3D Part Transform Gizmo world-space pivot anchor, if visible.
+    pub fn part_gizmo_pivot_world_headless(&self) -> Option<chip_math::DVec3> {
+        self.highlight
+            .part_transform_gizmo
+            .as_ref()
+            .map(|v| v.pivot_world)
     }
 
     /// Scrubs active stock simulation playback to normalized progress (`0.0..=1.0`) and resolves

@@ -98,6 +98,14 @@ impl ChipCutterApp {
                     crate::panels::GeometryPickTarget::CuttingArea;
                 self.selection.editing_shared_avoid_id = None;
                 self.highlight.preview_tab_marker_wcs = None;
+            } else if self.selection.part_gizmo.active_drag.is_some() {
+                self.selection.part_gizmo.active_drag = None;
+                self.selection.part_gizmo.hovered_handle = None;
+                self.sync_viewport_scene_state();
+            } else if self.selection.part_gizmo.enabled {
+                self.selection.part_gizmo.enabled = false;
+                self.selection.part_gizmo.hovered_handle = None;
+                self.sync_viewport_scene_state();
             } else if self.workers.dispatcher.is_busy() {
                 let elapsed = self.workers.dispatcher.batch_elapsed();
                 let n = self.workers.dispatcher.cancel_all();
@@ -157,16 +165,18 @@ impl ChipCutterApp {
             if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::F)) {
                 self.fit_scene_to_viewport();
             }
-            if self.workspace_mode == crate::app::WorkspaceMode::CamProject
-                && self.selection.selected_setup_part.is_some()
-            {
-                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::G)) {
+            if self.workspace_mode == crate::app::WorkspaceMode::CamProject {
+                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::G))
+                    && self.ensure_gizmo_part_selected()
+                {
                     self.selection.part_gizmo.enabled = true;
                     self.selection.part_gizmo.mode =
                         crate::viewport::gizmos::PartGizmoMode::Translate;
                     self.sync_viewport_scene_state();
                 }
-                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::R)) {
+                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::R))
+                    && self.ensure_gizmo_part_selected()
+                {
                     self.selection.part_gizmo.enabled = true;
                     self.selection.part_gizmo.mode = crate::viewport::gizmos::PartGizmoMode::Rotate;
                     self.sync_viewport_scene_state();

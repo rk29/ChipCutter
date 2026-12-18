@@ -35,9 +35,10 @@ use crate::{
     },
     viewport::{
         GuidanceHudAction, MeasureCardAction, ViewportHudAction, Wcs27PtOverlayTarget,
-        draw_measure_hover_label, draw_measure_readout_card, draw_probed_pin_callout_overlay,
-        draw_reach_legend_overlay, draw_sim_heatmap_legend_overlay, draw_view_cube_overlay,
-        draw_viewport_bottom_hud, draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
+        draw_measure_hover_label, draw_measure_readout_card, draw_part_gizmo_drag_hud,
+        draw_probed_pin_callout_overlay, draw_reach_legend_overlay,
+        draw_sim_heatmap_legend_overlay, draw_view_cube_overlay, draw_viewport_bottom_hud,
+        draw_viewport_guidance_hud, draw_wcs_origin_27pt_overlay,
     },
 };
 
@@ -636,6 +637,10 @@ impl PaneBehavior<'_> {
                     }
                 }
             }
+        }
+        if let Some(drag_delta) = self.app.selection.part_gizmo.active_drag_delta() {
+            let _ =
+                draw_part_gizmo_drag_hud(ui, avail, &drag_delta, self.app.project.display_units);
         }
 
         let sim_active = self.app.highlight.is_sim_active();

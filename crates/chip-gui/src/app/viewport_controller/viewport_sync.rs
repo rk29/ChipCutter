@@ -734,15 +734,16 @@ impl ChipCutterApp {
                 &local_aabb,
                 &pose,
             );
-            let pivot_world = if posed_aabb.is_valid() {
-                posed_aabb.center()
-            } else {
-                DVec3::from_array(pose.translate_mm)
-            };
+            let pivot_world = crate::viewport::gizmos::compute_gizmo_pivot_world(
+                self.selection.part_gizmo.pivot_mode,
+                &posed_aabb,
+                &pose,
+            );
             self.highlight.part_transform_gizmo =
                 Some(crate::viewport::gizmos::PartTransformGizmoVisual {
                     pivot_world,
                     mode: self.selection.part_gizmo.mode,
+                    pivot_mode: self.selection.part_gizmo.pivot_mode,
                     hovered: self.selection.part_gizmo.hovered_handle,
                     active: self
                         .selection
@@ -821,6 +822,50 @@ impl ChipCutterApp {
         crate::viewport::render_offscreen_rgba_headless(doc_ref, &self.camera, &hl, width, height)
     }
 
+    /// Auto-selects the sole part (or first included part) in the active Setup when
+    /// `selected_setup_part` is `None`, returning `true` if a gizmo target part is available.
+    pub(crate) fn ensure_gizmo_part_selected(&mut self) -> bool {
+        if self.selection.selected_setup_part.is_some() {
+            return true;
+        }
+        let Some(setup) = self.project.setups.get(self.selection.active_setup_idx) else {
+            return false;
+        };
+        let part_docs: std::collections::BTreeMap<String, std::sync::Arc<chip_cad::CadDocument>> =
+            self.assets
+                .part_cads
+                .iter()
+                .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                .collect();
+        let part_models: Vec<chip_project::ModelEntry> = self
+            .project
+            .models
+            .iter()
+            .filter(|m| m.role == chip_project::ModelRole::Part)
+            .cloned()
+            .collect();
+        let effective =
+            crate::panels::setup_inspector::part_placements_card::effective_placements_for_setup(
+                setup,
+                &part_models,
+                &part_docs,
+            );
+        let chosen = if effective.len() == 1 {
+            effective.first()
+        } else {
+            effective
+                .iter()
+                .find(|p| p.included)
+                .or_else(|| effective.first())
+        };
+        if let Some(pl) = chosen {
+            self.selection.selected_setup_part = Some(pl.part_key());
+            true
+        } else {
+            false
+        }
+    }
+
     /// Resolves `(PartKey, current SetupModelTransform, local_aabb)` for the active gizmo target.
     pub(crate) fn active_gizmo_part_context(
         &self,
@@ -897,17 +942,19 @@ impl ChipCutterApp {
                     .then_some(self.selection.part_gizmo.snap_linear_mm);
                 let snap_angle = (self.selection.part_gizmo.snap_enabled && !shift_held)
                     .then_some(self.selection.part_gizmo.snap_angle_deg);
-                let next_pose = crate::viewport::gizmos::evaluate_gizmo_drag(
-                    drag.start_pose,
-                    drag.pivot_world,
-                    drag.handle,
-                    &drag.start_ray,
-                    &ray,
-                    snap_linear,
-                    snap_angle,
-                );
+                let (next_pose, drag_angle_deg) =
+                    crate::viewport::gizmos::evaluate_gizmo_drag_with_delta(
+                        drag.start_pose,
+                        drag.pivot_world,
+                        drag.handle,
+                        &drag.start_ray,
+                        &ray,
+                        snap_linear,
+                        snap_angle,
+                    );
                 if next_pose.validate().is_ok() {
                     drag.current_pose = next_pose;
+                    drag.drag_angle_deg = drag_angle_deg;
                 }
                 self.selection.part_gizmo.active_drag = Some(drag);
                 self.sync_viewport_scene_state();
@@ -961,11 +1008,11 @@ impl ChipCutterApp {
             &local_aabb,
             &cur_pose,
         );
-        let pivot_world = if posed_aabb.is_valid() {
-            posed_aabb.center()
-        } else {
-            DVec3::from_array(cur_pose.translate_mm)
-        };
+        let pivot_world = crate::viewport::gizmos::compute_gizmo_pivot_world(
+            self.selection.part_gizmo.pivot_mode,
+            &posed_aabb,
+            &cur_pose,
+        );
         let arm_len_mm = crate::viewport::gizmos::gizmo_arm_length_mm(&self.camera, pivot_world);
         let hit = crate::viewport::gizmos::pick_part_gizmo_handle(
             &ray,
@@ -984,6 +1031,7 @@ impl ChipCutterApp {
                 start_pose: cur_pose,
                 start_ray: ray,
                 current_pose: cur_pose,
+                drag_angle_deg: 0.0,
             });
             self.sync_viewport_scene_state();
             return true;

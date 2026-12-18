@@ -9,8 +9,9 @@ use chip_cad::CadDocument;
 use chip_math::{DMat4, DVec3};
 
 pub use part_transform::{
-    PartGizmoDrag, PartGizmoMode, PartTransformGizmoState, PartTransformGizmoVisual,
-    evaluate_gizmo_drag, gizmo_arm_length_mm, pick_part_gizmo_handle,
+    GizmoDragDelta, PartGizmoDrag, PartGizmoMode, PartGizmoPivotMode, PartTransformGizmoState,
+    PartTransformGizmoVisual, compute_gizmo_pivot_world, evaluate_gizmo_drag_with_delta,
+    gizmo_arm_length_mm, pick_part_gizmo_handle,
 };
 pub(crate) use stock_wcs::emit_stock_visuals;
 

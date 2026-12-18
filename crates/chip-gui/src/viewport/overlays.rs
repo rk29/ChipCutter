@@ -10,7 +10,7 @@ use crate::{
     camera::{CadCamera, StandardView},
     panels::{ViewportPickMode, simulation::ViewportStockHeatmapLegend},
     theme::ThemeTokens,
-    viewport::{HighlightState, MeasureToolState, ProbedPinDatumVisual},
+    viewport::{HighlightState, MeasureToolState, ProbedPinDatumVisual, gizmos::GizmoDragDelta},
     widgets::{IconKind, hud_toggle_pill, icon_button, inline_icon, primary_icon_button},
 };
 
@@ -1269,6 +1269,92 @@ pub fn draw_sim_heatmap_legend_overlay(
     Some(overlay_rect)
 }
 
+/// Formats a plain-ASCII live numeric drag delta line for the 3D part transform gizmo HUD.
+#[must_use]
+pub fn format_part_gizmo_drag_hud_text(
+    delta: &GizmoDragDelta,
+    display_unit: DisplayUnit,
+) -> String {
+    match delta {
+        GizmoDragDelta::Translate {
+            handle,
+            delta_mm,
+            pivot_mode,
+        } => {
+            let suffix = display_unit.suffix();
+            let dx = display_unit.from_mm(delta_mm[0]);
+            let dy = display_unit.from_mm(delta_mm[1]);
+            let dz = display_unit.from_mm(delta_mm[2]);
+            format!(
+                "{}: dX {:+.2}  dY {:+.2}  dZ {:+.2} {suffix} | Pivot: {}",
+                handle.short_label(),
+                dx,
+                dy,
+                dz,
+                pivot_mode.label(),
+            )
+        }
+        GizmoDragDelta::Rotate {
+            handle,
+            angle_deg,
+            pivot_mode,
+        } => {
+            format!(
+                "{}: {:+.1} deg | Pivot: {}",
+                handle.short_label(),
+                angle_deg,
+                pivot_mode.label(),
+            )
+        }
+    }
+}
+
+/// Renders a compact plain-ASCII live numeric drag delta HUD pill at the top-center of the 3D
+/// viewport during an active 3D part transform gizmo drag.
+pub fn draw_part_gizmo_drag_hud(
+    ui: &mut egui::Ui,
+    viewport_rect: egui::Rect,
+    delta: &GizmoDragDelta,
+    display_unit: DisplayUnit,
+) -> Option<egui::Rect> {
+    if viewport_rect.width() < 280.0 || viewport_rect.height() < 100.0 {
+        return None;
+    }
+    let tok = ThemeTokens::from_ui(ui);
+    let label_text = format_part_gizmo_drag_hud_text(delta, display_unit);
+    let max_card_w = (viewport_rect.width() - 340.0).clamp(260.0, 520.0);
+    let card_h = 28.0;
+    let cx = (viewport_rect.center().x).min(viewport_rect.right() - 168.0 - 0.5 * max_card_w);
+    let card_rect = egui::Rect::from_center_size(
+        egui::pos2(
+            cx.max(viewport_rect.left() + 0.5 * max_card_w + 10.0),
+            viewport_rect.top() + 26.0,
+        ),
+        egui::vec2(max_card_w, card_h),
+    );
+    ui.painter_at(viewport_rect).rect(
+        card_rect,
+        egui::CornerRadius::same(7),
+        tok.hud_bg,
+        egui::Stroke::new(1.2, tok.accent),
+        egui::StrokeKind::Inside,
+    );
+    let inner = card_rect.shrink2(egui::vec2(10.0, 4.0));
+    let mut hud_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(
+        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+    ));
+    hud_ui.add(
+        egui::Label::new(
+            egui::RichText::new(label_text)
+                .monospace()
+                .size(11.5)
+                .color(tok.text_primary),
+        )
+        .truncate(),
+    );
+    Some(card_rect)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1372,5 +1458,54 @@ mod tests {
             Some(BoxAnchor27::TOP_FRONT_LEFT),
             "clicking the projected rotated OBB corner must pick TOP_FRONT_LEFT"
         );
+    }
+
+    #[test]
+    fn part_gizmo_drag_hud_formats_plain_ascii_and_renders_cleanly() {
+        use super::{
+            DisplayUnit, GizmoDragDelta, draw_part_gizmo_drag_hud, format_part_gizmo_drag_hud_text,
+        };
+        use crate::viewport::gizmos::{PartGizmoPivotMode, part_transform::GizmoHandle};
+
+        let trans = GizmoDragDelta::Translate {
+            handle: GizmoHandle::TranslateXZ,
+            delta_mm: [12.5, 0.0, -3.0],
+            pivot_mode: PartGizmoPivotMode::BottomCenter,
+        };
+        let trans_txt = format_part_gizmo_drag_hud_text(&trans, DisplayUnit::Millimeter);
+        assert!(trans_txt.contains("Move XZ"));
+        assert!(trans_txt.contains("+12.50"));
+        assert!(trans_txt.contains("-3.00"));
+        assert!(trans_txt.contains("Bottom Center"));
+        assert!(trans_txt.is_ascii());
+
+        let rot = GizmoDragDelta::Rotate {
+            handle: GizmoHandle::RotateZ,
+            angle_deg: -15.0,
+            pivot_mode: PartGizmoPivotMode::WcsOrigin,
+        };
+        let rot_txt = format_part_gizmo_drag_hud_text(&rot, DisplayUnit::Millimeter);
+        assert!(rot_txt.contains("Rotate Z"));
+        assert!(rot_txt.contains("-15.0 deg"));
+        assert!(rot_txt.contains("WCS Origin"));
+        assert!(rot_txt.is_ascii());
+
+        let ctx = egui::Context::default();
+        let vp_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let mut drawn_rect = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(vp_rect),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    drawn_rect =
+                        draw_part_gizmo_drag_hud(ui, vp_rect, &trans, DisplayUnit::Millimeter);
+                });
+            },
+        );
+        out.textures_delta.clear();
+        assert!(drawn_rect.is_some());
     }
 }

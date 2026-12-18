@@ -203,6 +203,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
             has_legacy_rigid_pose.then_some((m_idx, xf))
         });
     let mut legacy_pose_action: Option<LegacyPoseAction> = None;
+    let mut batch_action: Option<part_placements_card::PartPlacementBatchAction> = None;
 
     static_card(ui, None, |ui| {
         let setup = &mut project.setups[setup_idx];
@@ -419,6 +420,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                         legacy_pose: legacy_pose_model.map(|(_, xf)| xf),
                         legacy_pose_action: &mut legacy_pose_action,
                         mutated_label: &mut mutated_label,
+                        batch_action: &mut batch_action,
                     },
                 ),
                 SetupTab::Stock => show_stock_tab(
@@ -484,7 +486,50 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
         },
     );
 
-    if let Some(action) = legacy_pose_action
+    if let Some(action) = batch_action
+        && let Some(mp) = multi_part.as_ref()
+    {
+        let part_cads_owned: std::collections::BTreeMap<String, CadDocument> = mp
+            .part_cads
+            .iter()
+            .map(|(k, v)| (k.clone(), (**v).clone()))
+            .collect();
+        let mut pre_doc = project.clone();
+        pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
+        match action {
+            part_placements_card::PartPlacementBatchAction::Arrange {
+                options,
+                undo_label,
+            } => {
+                if chip_project::arrange_setup_parts(project, setup_idx, &part_cads_owned, &options)
+                    .is_ok()
+                {
+                    history.record_before_edit(undo_label, None, &pre_doc);
+                    result.part_placements_changed = true;
+                }
+            }
+            part_placements_card::PartPlacementBatchAction::Align {
+                mode,
+                part_selectors,
+                reference_part,
+                undo_label,
+            } => {
+                if chip_project::align_setup_parts(
+                    project,
+                    setup_idx,
+                    &part_cads_owned,
+                    mode,
+                    &part_selectors,
+                    reference_part.as_deref(),
+                )
+                .is_ok()
+                {
+                    history.record_before_edit(undo_label, None, &pre_doc);
+                    result.part_placements_changed = true;
+                }
+            }
+        }
+    } else if let Some(action) = legacy_pose_action
         && let Some((model_idx, pre_transform)) = legacy_pose_model
     {
         match action {

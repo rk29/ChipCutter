@@ -1,13 +1,13 @@
-//! Interactive 3D Translate / Rotate gizmo for per-part Setup placement (`p42-m3`).
+//! Interactive 3D Translate / Rotate gizmo for per-part Setup placement (`p42-m3`, `p46-m3`).
 //!
-//! Renders camera-scaled X (red), Y (green), Z (blue) translation arrows, an XY planar drag
-//! square, and X/Y/Z rotation rings anchored at the selected part's posed centroid. Supports
+//! Renders camera-scaled X (red), Y (green), Z (blue) translation arrows, XY/XZ/YZ planar drag
+//! squares, and X/Y/Z rotation rings anchored at the configured [`PartGizmoPivotMode`]. Supports
 //! pure-`f64` raycast handle picking, linear/angular snapping, and zero-clone transient drag
 //! preview (a single atomic Undo snapshot is recorded on drag release).
 
 use chip_cad::PartKey;
 use chip_cam::SetupModelTransform;
-use chip_math::{DVec3, Ray3};
+use chip_math::{Aabb3, DVec3, Ray3};
 
 use crate::{
     camera::CadCamera,
@@ -34,6 +34,54 @@ impl PartGizmoMode {
     }
 }
 
+/// Pivot anchor mode for the 3D part transform gizmo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PartGizmoPivotMode {
+    #[default]
+    PartCenter,
+    BottomCenter,
+    WcsOrigin,
+}
+
+impl PartGizmoPivotMode {
+    pub const ALL: [Self; 3] = [Self::PartCenter, Self::BottomCenter, Self::WcsOrigin];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PartCenter => "Part Center",
+            Self::BottomCenter => "Bottom Center",
+            Self::WcsOrigin => "WCS Origin",
+        }
+    }
+}
+
+/// Computes the world-space gizmo pivot anchor for the given `mode`, posed part AABB, and pose.
+#[must_use]
+pub fn compute_gizmo_pivot_world(
+    mode: PartGizmoPivotMode,
+    posed_aabb: &Aabb3,
+    pose: &SetupModelTransform,
+) -> DVec3 {
+    match mode {
+        PartGizmoPivotMode::WcsOrigin => DVec3::ZERO,
+        PartGizmoPivotMode::PartCenter => {
+            if posed_aabb.is_valid() {
+                posed_aabb.center()
+            } else {
+                DVec3::from_array(pose.translate_mm)
+            }
+        }
+        PartGizmoPivotMode::BottomCenter => {
+            if posed_aabb.is_valid() {
+                let c = posed_aabb.center();
+                DVec3::new(c.x, c.y, posed_aabb.min.z)
+            } else {
+                DVec3::from_array(pose.translate_mm)
+            }
+        }
+    }
+}
+
 /// Interactive handle on the 3D part transform gizmo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GizmoHandle {
@@ -41,6 +89,8 @@ pub enum GizmoHandle {
     TranslateY,
     TranslateZ,
     TranslateXY,
+    TranslateXZ,
+    TranslateYZ,
     RotateX,
     RotateY,
     RotateZ,
@@ -49,8 +99,8 @@ pub enum GizmoHandle {
 impl GizmoHandle {
     pub const fn axis_vec(self) -> DVec3 {
         match self {
-            Self::TranslateX | Self::RotateX => DVec3::X,
-            Self::TranslateY | Self::RotateY => DVec3::Y,
+            Self::TranslateX | Self::RotateX | Self::TranslateYZ => DVec3::X,
+            Self::TranslateY | Self::RotateY | Self::TranslateXZ => DVec3::Y,
             Self::TranslateZ | Self::RotateZ | Self::TranslateXY => DVec3::Z,
         }
     }
@@ -58,6 +108,35 @@ impl GizmoHandle {
     pub const fn is_rotation(self) -> bool {
         matches!(self, Self::RotateX | Self::RotateY | Self::RotateZ)
     }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::TranslateX => "Move X",
+            Self::TranslateY => "Move Y",
+            Self::TranslateZ => "Move Z",
+            Self::TranslateXY => "Move XY",
+            Self::TranslateXZ => "Move XZ",
+            Self::TranslateYZ => "Move YZ",
+            Self::RotateX => "Rotate X",
+            Self::RotateY => "Rotate Y",
+            Self::RotateZ => "Rotate Z",
+        }
+    }
+}
+
+/// Live numeric drag delta summary for the 3D viewport HUD overlay.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GizmoDragDelta {
+    Translate {
+        handle: GizmoHandle,
+        delta_mm: [f64; 3],
+        pivot_mode: PartGizmoPivotMode,
+    },
+    Rotate {
+        handle: GizmoHandle,
+        angle_deg: f64,
+        pivot_mode: PartGizmoPivotMode,
+    },
 }
 
 /// Active pointer drag session on a part transform gizmo handle.
@@ -70,6 +149,7 @@ pub struct PartGizmoDrag {
     pub start_pose: SetupModelTransform,
     pub start_ray: Ray3,
     pub current_pose: SetupModelTransform,
+    pub drag_angle_deg: f64,
 }
 
 /// Persistent UI/controller state for the interactive 3D part transform gizmo.
@@ -77,6 +157,7 @@ pub struct PartGizmoDrag {
 pub struct PartTransformGizmoState {
     pub enabled: bool,
     pub mode: PartGizmoMode,
+    pub pivot_mode: PartGizmoPivotMode,
     pub snap_enabled: bool,
     pub snap_linear_mm: f64,
     pub snap_angle_deg: f64,
@@ -89,6 +170,7 @@ impl Default for PartTransformGizmoState {
         Self {
             enabled: false,
             mode: PartGizmoMode::Translate,
+            pivot_mode: PartGizmoPivotMode::PartCenter,
             snap_enabled: true,
             snap_linear_mm: 1.0,
             snap_angle_deg: 5.0,
@@ -112,6 +194,27 @@ impl PartTransformGizmoState {
             None
         }
     }
+
+    /// Returns the live numeric drag delta for the viewport HUD overlay, if a drag is active.
+    #[must_use]
+    pub fn active_drag_delta(&self) -> Option<GizmoDragDelta> {
+        let drag = self.active_drag.as_ref()?;
+        if drag.handle.is_rotation() {
+            Some(GizmoDragDelta::Rotate {
+                handle: drag.handle,
+                angle_deg: drag.drag_angle_deg,
+                pivot_mode: self.pivot_mode,
+            })
+        } else {
+            let s = drag.start_pose.translate_mm;
+            let c = drag.current_pose.translate_mm;
+            Some(GizmoDragDelta::Translate {
+                handle: drag.handle,
+                delta_mm: [c[0] - s[0], c[1] - s[1], c[2] - s[2]],
+                pivot_mode: self.pivot_mode,
+            })
+        }
+    }
 }
 
 /// Render descriptor passed to [`crate::viewport::ViewportRenderer`] via [`crate::viewport::HighlightState`].
@@ -119,6 +222,7 @@ impl PartTransformGizmoState {
 pub struct PartTransformGizmoVisual {
     pub pivot_world: DVec3,
     pub mode: PartGizmoMode,
+    pub pivot_mode: PartGizmoPivotMode,
     pub hovered: Option<GizmoHandle>,
     pub active: Option<GizmoHandle>,
 }
@@ -176,6 +280,39 @@ fn ray_plane_intersection(ray: &Ray3, plane_origin: DVec3, plane_normal: DVec3) 
     Some(ray.origin + ray.dir * t)
 }
 
+/// Descriptor for a planar translation square (`TranslateXY`, `TranslateXZ`, `TranslateYZ`).
+struct PlanarHandleSpec {
+    handle: GizmoHandle,
+    normal: DVec3,
+    u_axis: DVec3,
+    v_axis: DVec3,
+    color: [f32; 4],
+}
+
+const PLANAR_HANDLES: [PlanarHandleSpec; 3] = [
+    PlanarHandleSpec {
+        handle: GizmoHandle::TranslateXY,
+        normal: DVec3::Z,
+        u_axis: DVec3::X,
+        v_axis: DVec3::Y,
+        color: [0.95, 0.78, 0.22, 0.95],
+    },
+    PlanarHandleSpec {
+        handle: GizmoHandle::TranslateXZ,
+        normal: DVec3::Y,
+        u_axis: DVec3::X,
+        v_axis: DVec3::Z,
+        color: [0.24, 0.84, 0.62, 0.95],
+    },
+    PlanarHandleSpec {
+        handle: GizmoHandle::TranslateYZ,
+        normal: DVec3::X,
+        u_axis: DVec3::Y,
+        v_axis: DVec3::Z,
+        color: [0.92, 0.44, 0.76, 0.95],
+    },
+];
+
 /// Picks the closest gizmo handle hit by `ray` at `pivot_world` with `arm_len_mm`.
 #[must_use]
 pub fn pick_part_gizmo_handle(
@@ -189,14 +326,20 @@ pub fn pick_part_gizmo_handle(
 
     match mode {
         PartGizmoMode::Translate => {
-            // 1. Check XY planar drag square first (`[0.18..0.46] * arm_len` in +X/+Y)
+            // 1. Check XY / XZ / YZ planar drag squares first (`[0.16..0.48] * arm_len`)
             let sq_min = arm_len_mm * 0.16;
             let sq_max = arm_len_mm * 0.48;
-            if let Some(hit) = ray_plane_intersection(ray, pivot_world, DVec3::Z) {
-                let rel = hit - pivot_world;
-                if rel.x >= sq_min && rel.x <= sq_max && rel.y >= sq_min && rel.y <= sq_max {
-                    let dist = (hit - ray.origin).length();
-                    best = Some((dist * 0.001, GizmoHandle::TranslateXY));
+            for spec in &PLANAR_HANDLES {
+                if let Some(hit) = ray_plane_intersection(ray, pivot_world, spec.normal) {
+                    let rel = hit - pivot_world;
+                    let u = rel.dot(spec.u_axis);
+                    let v = rel.dot(spec.v_axis);
+                    if u >= sq_min && u <= sq_max && v >= sq_min && v <= sq_max {
+                        let score = (hit - ray.origin).length() * 0.001;
+                        if best.is_none_or(|(b, _)| score < b) {
+                            best = Some((score, spec.handle));
+                        }
+                    }
                 }
             }
             // 2. Check X/Y/Z axis arrows
@@ -247,6 +390,7 @@ fn snap_value(val: f64, step: Option<f64>) -> f64 {
 }
 
 /// Evaluates the updated [`SetupModelTransform`] during an interactive 3D gizmo drag.
+#[cfg(test)]
 #[must_use]
 pub fn evaluate_gizmo_drag(
     start_pose: SetupModelTransform,
@@ -257,6 +401,30 @@ pub fn evaluate_gizmo_drag(
     snap_linear_mm: Option<f64>,
     snap_angle_deg: Option<f64>,
 ) -> SetupModelTransform {
+    evaluate_gizmo_drag_with_delta(
+        start_pose,
+        pivot_world,
+        handle,
+        start_ray,
+        cur_ray,
+        snap_linear_mm,
+        snap_angle_deg,
+    )
+    .0
+}
+
+/// Evaluates the updated [`SetupModelTransform`] and snapped rotation angle (`deg`, `0.0` for
+/// translation handles) during an interactive 3D gizmo drag.
+#[must_use]
+pub fn evaluate_gizmo_drag_with_delta(
+    start_pose: SetupModelTransform,
+    pivot_world: DVec3,
+    handle: GizmoHandle,
+    start_ray: &Ray3,
+    cur_ray: &Ray3,
+    snap_linear_mm: Option<f64>,
+    snap_angle_deg: Option<f64>,
+) -> (SetupModelTransform, f64) {
     match handle {
         GizmoHandle::TranslateX | GizmoHandle::TranslateY | GizmoHandle::TranslateZ => {
             let axis = handle.axis_vec();
@@ -264,7 +432,7 @@ pub fn evaluate_gizmo_drag(
                 closest_point_param_on_line(start_ray, pivot_world, axis),
                 closest_point_param_on_line(cur_ray, pivot_world, axis),
             ) else {
-                return start_pose;
+                return (start_pose, 0.0);
             };
             let delta = snap_value(s1 - s0, snap_linear_mm);
             let mut next = start_pose;
@@ -272,21 +440,27 @@ pub fn evaluate_gizmo_drag(
             next.translate_mm[0] += shift.x;
             next.translate_mm[1] += shift.y;
             next.translate_mm[2] += shift.z;
-            next
+            (next, 0.0)
         }
-        GizmoHandle::TranslateXY => {
-            let (Some(p0), Some(p1)) = (
-                ray_plane_intersection(start_ray, pivot_world, DVec3::Z),
-                ray_plane_intersection(cur_ray, pivot_world, DVec3::Z),
-            ) else {
-                return start_pose;
+        GizmoHandle::TranslateXY | GizmoHandle::TranslateXZ | GizmoHandle::TranslateYZ => {
+            let Some(spec) = PLANAR_HANDLES.iter().find(|s| s.handle == handle) else {
+                return (start_pose, 0.0);
             };
-            let dx = snap_value(p1.x - p0.x, snap_linear_mm);
-            let dy = snap_value(p1.y - p0.y, snap_linear_mm);
+            let (Some(p0), Some(p1)) = (
+                ray_plane_intersection(start_ray, pivot_world, spec.normal),
+                ray_plane_intersection(cur_ray, pivot_world, spec.normal),
+            ) else {
+                return (start_pose, 0.0);
+            };
+            let d = p1 - p0;
+            let du = snap_value(d.dot(spec.u_axis), snap_linear_mm);
+            let dv = snap_value(d.dot(spec.v_axis), snap_linear_mm);
+            let shift = spec.u_axis * du + spec.v_axis * dv;
             let mut next = start_pose;
-            next.translate_mm[0] += dx;
-            next.translate_mm[1] += dy;
-            next
+            next.translate_mm[0] += shift.x;
+            next.translate_mm[1] += shift.y;
+            next.translate_mm[2] += shift.z;
+            (next, 0.0)
         }
         GizmoHandle::RotateX | GizmoHandle::RotateY | GizmoHandle::RotateZ => {
             let axis = handle.axis_vec();
@@ -294,20 +468,21 @@ pub fn evaluate_gizmo_drag(
                 ray_plane_intersection(start_ray, pivot_world, axis),
                 ray_plane_intersection(cur_ray, pivot_world, axis),
             ) else {
-                return start_pose;
+                return (start_pose, 0.0);
             };
             let v0 = (p0 - pivot_world).normalize_or_zero();
             let v1 = (p1 - pivot_world).normalize_or_zero();
             if v0.length_squared() < 1e-8 || v1.length_squared() < 1e-8 {
-                return start_pose;
+                return (start_pose, 0.0);
             }
             let sin_a = v0.cross(v1).dot(axis);
             let cos_a = v0.dot(v1).clamp(-1.0, 1.0);
             let raw_deg = sin_a.atan2(cos_a).to_degrees();
             let snapped_deg = snap_value(raw_deg, snap_angle_deg);
-            start_pose
-                .rotated_axis_angle_deg(axis, snapped_deg, pivot_world)
-                .unwrap_or(start_pose)
+            match start_pose.rotated_axis_angle_deg(axis, snapped_deg, pivot_world) {
+                Ok(next) => (next, snapped_deg),
+                Err(_) => (start_pose, 0.0),
+            }
         }
     }
 }
@@ -401,30 +576,32 @@ pub(crate) fn emit_part_transform_gizmo_visuals(
                 }
             }
 
-            // XY planar drag square
-            let (xy_col, xy_width) = color_for(GizmoHandle::TranslateXY, [0.95, 0.78, 0.22, 0.95]);
+            // XY / XZ / YZ planar drag squares
             let s0 = arm * 0.18;
             let s1 = arm * 0.46;
-            let c00 = p + DVec3::new(s0, s0, 0.0);
-            let c10 = p + DVec3::new(s1, s0, 0.0);
-            let c11 = p + DVec3::new(s1, s1, 0.0);
-            let c01 = p + DVec3::new(s0, s1, 0.0);
-            let fill = [xy_col[0], xy_col[1], xy_col[2], 0.28];
-            for tri in [[c00, c10, c11], [c00, c11, c01]] {
-                for v in tri {
-                    overlay_tris.push(OverlayVertexGpu {
-                        pos_mm: dvec3_f32(v),
-                        color: fill,
+            for spec in &PLANAR_HANDLES {
+                let (pl_col, pl_width) = color_for(spec.handle, spec.color);
+                let c00 = p + spec.u_axis * s0 + spec.v_axis * s0;
+                let c10 = p + spec.u_axis * s1 + spec.v_axis * s0;
+                let c11 = p + spec.u_axis * s1 + spec.v_axis * s1;
+                let c01 = p + spec.u_axis * s0 + spec.v_axis * s1;
+                let fill = [pl_col[0], pl_col[1], pl_col[2], 0.28];
+                for tri in [[c00, c10, c11], [c00, c11, c01]] {
+                    for v in tri {
+                        overlay_tris.push(OverlayVertexGpu {
+                            pos_mm: dvec3_f32(v),
+                            color: fill,
+                        });
+                    }
+                }
+                for (a, b) in [(c00, c10), (c10, c11), (c11, c01), (c01, c00)] {
+                    edges.push(EdgeInstanceGpu {
+                        p0_mm: dvec3_f32(a),
+                        p1_mm: dvec3_f32(b),
+                        color: pl_col,
+                        width_px: pl_width * 0.75,
                     });
                 }
-            }
-            for (a, b) in [(c00, c10), (c10, c11), (c11, c01), (c01, c00)] {
-                edges.push(EdgeInstanceGpu {
-                    p0_mm: dvec3_f32(a),
-                    p1_mm: dvec3_f32(b),
-                    color: xy_col,
-                    width_px: xy_width * 0.75,
-                });
             }
         }
         PartGizmoMode::Rotate => {
@@ -537,5 +714,127 @@ mod tests {
             Some(5.0),
         );
         assert!((rotated.rotate_deg[2] - 90.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gizmo_pick_and_drag_xz_and_yz_planar_handles() {
+        let pivot = DVec3::ZERO;
+        let arm = 40.0;
+        // XZ planar handle sits at +X/+Z with Y = 0
+        let ray_xz0 = Ray3 {
+            origin: DVec3::new(12.0, -80.0, 12.0),
+            dir: DVec3::Y,
+        };
+        assert_eq!(
+            pick_part_gizmo_handle(&ray_xz0, pivot, arm, PartGizmoMode::Translate),
+            Some(GizmoHandle::TranslateXZ)
+        );
+        let ray_xz1 = Ray3 {
+            origin: DVec3::new(17.2, -80.0, 14.8),
+            dir: DVec3::Y,
+        };
+        let moved_xz = evaluate_gizmo_drag(
+            SetupModelTransform::IDENTITY,
+            pivot,
+            GizmoHandle::TranslateXZ,
+            &ray_xz0,
+            &ray_xz1,
+            Some(1.0),
+            None,
+        );
+        assert!((moved_xz.translate_mm[0] - 5.0).abs() < 1e-9);
+        assert!(moved_xz.translate_mm[1].abs() < 1e-9);
+        assert!((moved_xz.translate_mm[2] - 3.0).abs() < 1e-9);
+
+        // YZ planar handle sits at +Y/+Z with X = 0
+        let ray_yz0 = Ray3 {
+            origin: DVec3::new(80.0, 12.0, 12.0),
+            dir: DVec3::NEG_X,
+        };
+        assert_eq!(
+            pick_part_gizmo_handle(&ray_yz0, pivot, arm, PartGizmoMode::Translate),
+            Some(GizmoHandle::TranslateYZ)
+        );
+        let ray_yz1 = Ray3 {
+            origin: DVec3::new(80.0, 16.4, 9.2),
+            dir: DVec3::NEG_X,
+        };
+        let moved_yz = evaluate_gizmo_drag(
+            SetupModelTransform::IDENTITY,
+            pivot,
+            GizmoHandle::TranslateYZ,
+            &ray_yz0,
+            &ray_yz1,
+            Some(1.0),
+            None,
+        );
+        assert!(moved_yz.translate_mm[0].abs() < 1e-9);
+        assert!((moved_yz.translate_mm[1] - 4.0).abs() < 1e-9);
+        assert!((moved_yz.translate_mm[2] - (-3.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gizmo_pivot_modes_and_drag_delta_work() {
+        let aabb = Aabb3::new(DVec3::new(10.0, 20.0, 4.0), DVec3::new(30.0, 40.0, 24.0));
+        let pose = SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [10.0, 20.0, 4.0]);
+
+        assert_eq!(
+            compute_gizmo_pivot_world(PartGizmoPivotMode::PartCenter, &aabb, &pose),
+            DVec3::new(20.0, 30.0, 14.0)
+        );
+        assert_eq!(
+            compute_gizmo_pivot_world(PartGizmoPivotMode::BottomCenter, &aabb, &pose),
+            DVec3::new(20.0, 30.0, 4.0)
+        );
+        assert_eq!(
+            compute_gizmo_pivot_world(PartGizmoPivotMode::WcsOrigin, &aabb, &pose),
+            DVec3::ZERO
+        );
+
+        let mut state = PartTransformGizmoState {
+            enabled: true,
+            pivot_mode: PartGizmoPivotMode::BottomCenter,
+            ..Default::default()
+        };
+        state.active_drag = Some(PartGizmoDrag {
+            setup_idx: 0,
+            part_key: PartKey::whole_model("p"),
+            handle: GizmoHandle::TranslateXY,
+            pivot_world: DVec3::new(20.0, 30.0, 4.0),
+            start_pose: pose,
+            start_ray: Ray3 {
+                origin: DVec3::ZERO,
+                dir: DVec3::NEG_Z,
+            },
+            current_pose: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [15.0, 18.0, 4.0]),
+            drag_angle_deg: 0.0,
+        });
+        assert_eq!(
+            state.active_drag_delta(),
+            Some(GizmoDragDelta::Translate {
+                handle: GizmoHandle::TranslateXY,
+                delta_mm: [5.0, -2.0, 0.0],
+                pivot_mode: PartGizmoPivotMode::BottomCenter,
+            })
+        );
+    }
+
+    #[test]
+    fn gizmo_visuals_emit_all_three_planar_handles() {
+        let cam = CadCamera::default();
+        let vis = PartTransformGizmoVisual {
+            pivot_world: DVec3::ZERO,
+            mode: PartGizmoMode::Translate,
+            pivot_mode: PartGizmoPivotMode::PartCenter,
+            hovered: Some(GizmoHandle::TranslateXZ),
+            active: None,
+        };
+        let mut tris = Vec::new();
+        let mut edges = Vec::new();
+        emit_part_transform_gizmo_visuals(&vis, &cam, &mut tris, &mut edges);
+        // 3 arrows * 4 tris (12) + 3 planar quads * 2 tris (6) = 18 tris => 54 vertices
+        assert_eq!(tris.len(), 54);
+        // 3 arrow shafts + 3 planar quads * 4 edges = 15 edges
+        assert_eq!(edges.len(), 15);
     }
 }

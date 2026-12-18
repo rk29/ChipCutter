@@ -21,7 +21,8 @@ use crate::{
 use super::{
     SetupMultiPartCtx,
     part_placements_card::{
-        PartPlacementsCardCtx, render_part_placements_card, should_show_part_placements_card,
+        PartPlacementBatchAction, PartPlacementsCardCtx, effective_placements_for_setup,
+        render_part_gizmo_toolbar, render_part_placements_card, should_show_part_placements_card,
     },
     render_post_body, render_work_offset_row, show_27pt_xy_matrix,
 };
@@ -49,6 +50,7 @@ pub(super) struct WcsTabCtx<'a, 'b> {
     pub(super) legacy_pose: Option<ModelTransform>,
     pub(super) legacy_pose_action: &'a mut Option<LegacyPoseAction>,
     pub(super) mutated_label: &'a mut Option<&'static str>,
+    pub(super) batch_action: &'a mut Option<PartPlacementBatchAction>,
 }
 
 pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_, '_>) {
@@ -75,6 +77,7 @@ pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_, '_>) {
                         display_unit: ctx.display_unit,
                         pick_mode: ctx.pick_mode,
                         mutated_label: ctx.mutated_label,
+                        batch_action: ctx.batch_action,
                     },
                 );
             },
@@ -318,6 +321,29 @@ fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_, '_>) 
             *ctx.mutated_label = Some("Align Setup Model Top to Z=0");
         }
     });
+
+    if let Some(mp) = ctx.multi_part.as_deref_mut() {
+        ui.add_space(4.0);
+        let setup_ref = &*ctx.setup;
+        let part_models = ctx.part_models;
+        render_part_gizmo_toolbar(ui, setup_idx, mp.part_gizmo, ctx.display_unit, || {
+            if mp.selected_setup_part.is_none() {
+                let effective =
+                    effective_placements_for_setup(setup_ref, part_models, mp.part_cads);
+                let chosen = if effective.len() == 1 {
+                    effective.first()
+                } else {
+                    effective
+                        .iter()
+                        .find(|p| p.included)
+                        .or_else(|| effective.first())
+                };
+                if let Some(pl) = chosen {
+                    *mp.selected_setup_part = Some(pl.part_key());
+                }
+            }
+        });
+    }
 
     if let Some(pre_transform) = ctx.legacy_pose {
         ui.add_space(4.0);

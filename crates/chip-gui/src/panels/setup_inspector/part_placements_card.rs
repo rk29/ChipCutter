@@ -4,18 +4,33 @@ use std::sync::Arc;
 use chip_cad::{CadDocument, PartKey};
 use chip_cam::{Setup, SetupModelTransform, SetupPartPlacement};
 use chip_math::{Aabb3, DVec3, DisplayUnit};
-use chip_project::{ModelEntry, ModelRole};
+use chip_project::{
+    ArrangePartsOptions, ModelEntry, ModelRole, PartAlignMode, SetupArrangeMode, ZGroundMode,
+};
 
 use crate::{
     panels::{AlignEdgeTarget, ViewportPickMode},
     theme::ThemeTokens,
-    viewport::gizmos::{PartGizmoMode, PartTransformGizmoState},
+    viewport::gizmos::{PartGizmoMode, PartGizmoPivotMode, PartTransformGizmoState},
     widgets::{
         BadgeTone, COMBO_COL_WIDTH, OrientationPanelEdit, OrientationPanelParams,
         OrientationPickButtons, badge_pill, drag_length_mm, grid_row, inspector_grid,
         render_orientation_panel,
     },
 };
+
+pub(super) enum PartPlacementBatchAction {
+    Arrange {
+        options: ArrangePartsOptions,
+        undo_label: &'static str,
+    },
+    Align {
+        mode: PartAlignMode,
+        part_selectors: Vec<String>,
+        reference_part: Option<String>,
+        undo_label: &'static str,
+    },
+}
 
 pub(super) struct PartPlacementsCardCtx<'a> {
     pub(super) setup: &'a mut Setup,
@@ -27,6 +42,95 @@ pub(super) struct PartPlacementsCardCtx<'a> {
     pub(super) display_unit: DisplayUnit,
     pub(super) pick_mode: &'a mut ViewportPickMode,
     pub(super) mutated_label: &'a mut Option<&'static str>,
+    pub(super) batch_action: &'a mut Option<PartPlacementBatchAction>,
+}
+
+/// Renders the compact `3D Gizmo: Off | Move (G) | Rotate (R) | Pivot | Snap` toolbar.
+pub(super) fn render_part_gizmo_toolbar(
+    ui: &mut egui::Ui,
+    setup_idx: usize,
+    part_gizmo: &mut PartTransformGizmoState,
+    display_unit: DisplayUnit,
+    on_enable: impl FnOnce(),
+) {
+    let mut on_enable = Some(on_enable);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label("3D Gizmo:");
+        if ui
+            .selectable_label(!part_gizmo.enabled, "Off")
+            .on_hover_text("Hide 3D part transform gizmo (Esc)")
+            .clicked()
+        {
+            part_gizmo.enabled = false;
+            part_gizmo.active_drag = None;
+        }
+        if ui
+            .selectable_label(
+                part_gizmo.enabled && part_gizmo.mode == PartGizmoMode::Translate,
+                "Move (G)",
+            )
+            .on_hover_text("Show interactive 3D X/Y/Z translate arrows and XY/XZ/YZ plane handles")
+            .clicked()
+        {
+            part_gizmo.enabled = true;
+            part_gizmo.mode = PartGizmoMode::Translate;
+            if let Some(cb) = on_enable.take() {
+                cb();
+            }
+        }
+        if ui
+            .selectable_label(
+                part_gizmo.enabled && part_gizmo.mode == PartGizmoMode::Rotate,
+                "Rotate (R)",
+            )
+            .on_hover_text("Show interactive 3D X/Y/Z rotation rings")
+            .clicked()
+        {
+            part_gizmo.enabled = true;
+            part_gizmo.mode = PartGizmoMode::Rotate;
+            if let Some(cb) = on_enable.take() {
+                cb();
+            }
+        }
+        egui::ComboBox::from_id_salt(("setup_part_gizmo_pivot_cb", setup_idx))
+            .width(104.0)
+            .selected_text(part_gizmo.pivot_mode.label())
+            .show_ui(ui, |ui| {
+                for pm in PartGizmoPivotMode::ALL {
+                    ui.selectable_value(&mut part_gizmo.pivot_mode, pm, pm.label());
+                }
+            });
+        ui.checkbox(&mut part_gizmo.snap_enabled, "Snap")
+            .on_hover_text(
+                "Quantize gizmo drag increments (hold Shift in viewport to temporarily bypass)",
+            );
+        if part_gizmo.snap_enabled {
+            match part_gizmo.mode {
+                PartGizmoMode::Translate => {
+                    let _ = drag_length_mm(
+                        ui,
+                        ("setup_part_gizmo_snap_lin", setup_idx),
+                        &mut part_gizmo.snap_linear_mm,
+                        display_unit,
+                        0.05,
+                        100.0,
+                        0.25,
+                        72.0,
+                    );
+                }
+                PartGizmoMode::Rotate => {
+                    ui.add(
+                        egui::DragValue::new(&mut part_gizmo.snap_angle_deg)
+                            .speed(0.5)
+                            .range(0.5..=90.0)
+                            .suffix(" deg")
+                            .fixed_decimals(1),
+                    );
+                }
+            }
+        }
+    });
 }
 
 /// Returns `true` when the Setup has multiple part models, a multi-body STEP part,
@@ -341,12 +445,36 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
 
     ui.add_space(4.0);
 
-    // 3. Quick Arrange helper (side-by-side along +X, bottom on Z=0)
+    // 3. Quick Arrange (+X Row / 2D Grid) & Align controls backed by chip_project
+    let arrange_grid_id = ui.make_persistent_id(("setup_part_arrange_grid_mode", setup_idx));
     let spacing_id = ui.make_persistent_id(("setup_part_arrange_spacing_mm", setup_idx));
+    let row_w_id = ui.make_persistent_id(("setup_part_arrange_row_width_mm", setup_idx));
+    let z_ground_id = ui.make_persistent_id(("setup_part_arrange_z_stock_bottom", setup_idx));
+    let mut is_grid: bool = ui.data_mut(|d| *d.get_temp_mut_or(arrange_grid_id, false));
     let mut spacing_mm: f64 = ui.data_mut(|d| *d.get_temp_mut_or(spacing_id, 10.0));
+    let mut max_row_width_mm: f64 = ui.data_mut(|d| *d.get_temp_mut_or(row_w_id, 150.0));
+    let mut ground_stock_bottom: bool = ui.data_mut(|d| *d.get_temp_mut_or(z_ground_id, false));
+
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label("Arrange Gap");
+        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.label("Arrange:");
+        if ui
+            .selectable_label(!is_grid, "+X Row")
+            .on_hover_text("Pack included parts left-to-right along +X")
+            .clicked()
+        {
+            is_grid = false;
+            ui.data_mut(|d| d.insert_temp(arrange_grid_id, is_grid));
+        }
+        if ui
+            .selectable_label(is_grid, "2D Grid")
+            .on_hover_text("Pack included parts into +X rows, wrapping along +Y at Row Width")
+            .clicked()
+        {
+            is_grid = true;
+            ui.data_mut(|d| d.insert_temp(arrange_grid_id, is_grid));
+        }
+        ui.label("Gap");
         if drag_length_mm(
             ui,
             ("setup_part_arrange_gap", setup_idx),
@@ -355,47 +483,118 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
             0.0,
             500.0,
             0.5,
-            82.0,
+            72.0,
         ) {
             ui.data_mut(|d| d.insert_temp(spacing_id, spacing_mm));
         }
+        if is_grid {
+            ui.label("Row W");
+            if drag_length_mm(
+                ui,
+                ("setup_part_arrange_row_w", setup_idx),
+                &mut max_row_width_mm,
+                ctx.display_unit,
+                10.0,
+                5000.0,
+                1.0,
+                76.0,
+            ) {
+                ui.data_mut(|d| d.insert_temp(row_w_id, max_row_width_mm));
+            }
+        }
+        egui::ComboBox::from_id_salt(("setup_part_arrange_z_cb", setup_idx))
+            .width(96.0)
+            .selected_text(if ground_stock_bottom {
+                "Stock Bottom"
+            } else {
+                "Z = 0"
+            })
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(!ground_stock_bottom, "Z = 0").clicked() {
+                    ground_stock_bottom = false;
+                    ui.data_mut(|d| d.insert_temp(z_ground_id, false));
+                }
+                if ui
+                    .selectable_label(ground_stock_bottom, "Stock Bottom")
+                    .clicked()
+                {
+                    ground_stock_bottom = true;
+                    ui.data_mut(|d| d.insert_temp(z_ground_id, true));
+                }
+            });
         if ui
             .small_button("Arrange Parts in XY")
-            .on_hover_text(
-                "Lay out all included parts side-by-side along +X with the configured gap, centered in Y with bottoms on Z=0",
-            )
+            .on_hover_text("Lay out all included parts using the selected +X Row or 2D Grid layout")
             .clicked()
         {
-            seed_placements_in_place(ctx.setup, ctx.part_models, ctx.part_cads);
-            let mut cursor_x = 0.0_f64;
-            let mut any_arranged = false;
-            for pl in &mut ctx.setup.part_placements {
-                if !pl.included {
-                    continue;
+            let mode = if is_grid {
+                SetupArrangeMode::GridXY {
+                    max_row_width_mm: max_row_width_mm.max(1.0),
                 }
-                let local_bb = part_local_aabb(&pl.part_key(), ctx.part_cads);
-                if !local_bb.is_valid() {
-                    continue;
-                }
-                let cur_bb = transform_aabb(&local_bb, &pl.transform);
-                let dx = cursor_x - cur_bb.min.x;
-                let dy = -(cur_bb.min.y + cur_bb.max.y) * 0.5;
-                let dz = -cur_bb.min.z;
-                let next_t = [
-                    pl.transform.translate_mm[0] + dx,
-                    pl.transform.translate_mm[1] + dy,
-                    pl.transform.translate_mm[2] + dz,
-                ];
-                let next_xf =
-                    SetupModelTransform::with_euler_deg(pl.transform.rotate_deg, next_t);
-                if next_xf.validate().is_ok() {
-                    pl.transform = next_xf;
-                    cursor_x += cur_bb.size().x + spacing_mm;
-                    any_arranged = true;
-                }
-            }
-            if any_arranged {
-                *ctx.mutated_label = Some("Arrange Setup Parts in XY");
+            } else {
+                SetupArrangeMode::LinearX
+            };
+            let ground_z = if ground_stock_bottom {
+                ZGroundMode::StockBottom
+            } else {
+                ZGroundMode::Zero
+            };
+            *ctx.batch_action = Some(PartPlacementBatchAction::Arrange {
+                options: ArrangePartsOptions {
+                    mode,
+                    gap_mm: spacing_mm.max(0.0),
+                    ground_z,
+                    part_selectors: Vec::new(),
+                },
+                undo_label: "Arrange Setup Parts in XY",
+            });
+        }
+    });
+
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label("Align:");
+        let ref_sel = ctx
+            .selected_setup_part
+            .as_ref()
+            .map(|pk| match pk.body_index {
+                Some(bi) => format!("{}:{bi}", pk.model_id),
+                None => pk.model_id.clone(),
+            });
+        for (mode, label, undo_label, tip) in [
+            (
+                PartAlignMode::Bottoms,
+                "Bottoms",
+                "Align Setup Part Bottoms",
+                "Align min Z of all included parts to the active/reference part bottom",
+            ),
+            (
+                PartAlignMode::Tops,
+                "Tops",
+                "Align Setup Part Tops",
+                "Align max Z of all included parts to the active/reference part top",
+            ),
+            (
+                PartAlignMode::CenterX,
+                "Center X",
+                "Align Setup Parts Center X",
+                "Align X midpoint of all included parts to the active/reference part",
+            ),
+            (
+                PartAlignMode::CenterY,
+                "Center Y",
+                "Align Setup Parts Center Y",
+                "Align Y midpoint of all included parts to the active/reference part",
+            ),
+        ] {
+            if ui.small_button(label).on_hover_text(tip).clicked() {
+                *ctx.batch_action = Some(PartPlacementBatchAction::Align {
+                    mode,
+                    part_selectors: Vec::new(),
+                    reference_part: ref_sel.clone(),
+                    undo_label,
+                });
             }
         }
     });
@@ -434,69 +633,7 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
 
     // 3D Transform Gizmo bar
     ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label("3D Gizmo:");
-        if ui
-            .selectable_label(!ctx.part_gizmo.enabled, "Off")
-            .on_hover_text("Hide 3D part transform gizmo")
-            .clicked()
-        {
-            ctx.part_gizmo.enabled = false;
-            ctx.part_gizmo.active_drag = None;
-        }
-        if ui
-            .selectable_label(
-                ctx.part_gizmo.enabled && ctx.part_gizmo.mode == PartGizmoMode::Translate,
-                "Move (G)",
-            )
-            .on_hover_text("Show interactive 3D X/Y/Z translate arrows and XY plane handle")
-            .clicked()
-        {
-            ctx.part_gizmo.enabled = true;
-            ctx.part_gizmo.mode = PartGizmoMode::Translate;
-        }
-        if ui
-            .selectable_label(
-                ctx.part_gizmo.enabled && ctx.part_gizmo.mode == PartGizmoMode::Rotate,
-                "Rotate (R)",
-            )
-            .on_hover_text("Show interactive 3D X/Y/Z rotation rings")
-            .clicked()
-        {
-            ctx.part_gizmo.enabled = true;
-            ctx.part_gizmo.mode = PartGizmoMode::Rotate;
-        }
-        ui.checkbox(&mut ctx.part_gizmo.snap_enabled, "Snap")
-            .on_hover_text(
-                "Quantize gizmo drag increments (hold Shift in viewport to temporarily bypass)",
-            );
-        if ctx.part_gizmo.snap_enabled {
-            match ctx.part_gizmo.mode {
-                PartGizmoMode::Translate => {
-                    let _ = drag_length_mm(
-                        ui,
-                        ("setup_part_gizmo_snap_lin", setup_idx),
-                        &mut ctx.part_gizmo.snap_linear_mm,
-                        ctx.display_unit,
-                        0.05,
-                        100.0,
-                        0.25,
-                        76.0,
-                    );
-                }
-                PartGizmoMode::Rotate => {
-                    ui.add(
-                        egui::DragValue::new(&mut ctx.part_gizmo.snap_angle_deg)
-                            .speed(0.5)
-                            .range(0.5..=90.0)
-                            .suffix(" deg")
-                            .fixed_decimals(1),
-                    );
-                }
-            }
-        }
-    });
+    render_part_gizmo_toolbar(ui, setup_idx, ctx.part_gizmo, ctx.display_unit, || {});
 
     // Quick per-part placement presets
     ui.add_space(4.0);
@@ -633,22 +770,69 @@ mod tests {
             FixtureSafetySummary, SetupInspectorCtx, SetupMultiPartCtx, show_setup_inspector,
         },
     };
-    use chip_cad::{BodyId, SolidBody};
+    use chip_cad::BodyId;
     use chip_project::{ModelEntry, ProjectDocument, UndoHistory};
 
     fn make_box_doc(w: f64, d: f64, h: f64) -> CadDocument {
-        let mut doc = CadDocument::empty();
-        doc.aabb_mm = Aabb3::new(DVec3::ZERO, DVec3::new(w, d, h));
-        doc.bodies.push(SolidBody {
+        use chip_cad::{MeshDiagnostics, MeshFormat, MeshTriangle, MeshUnitKind, TriangleMeshBody};
+        let vertices_mm = vec![
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(w, 0.0, 0.0),
+            DVec3::new(w, d, 0.0),
+            DVec3::new(0.0, d, 0.0),
+            DVec3::new(0.0, 0.0, h),
+            DVec3::new(w, 0.0, h),
+            DVec3::new(w, d, h),
+            DVec3::new(0.0, d, h),
+        ];
+        let tris = [
+            [0, 1, 2],
+            [0, 2, 3],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        let triangles = tris
+            .into_iter()
+            .map(|indices| {
+                let a = vertices_mm[indices[0] as usize];
+                let b = vertices_mm[indices[1] as usize];
+                let c = vertices_mm[indices[2] as usize];
+                MeshTriangle {
+                    indices,
+                    normal: (b - a).cross(c - a).normalize_or_zero(),
+                    aabb: Aabb3::from_points([a, b, c]),
+                }
+            })
+            .collect();
+        let mesh = TriangleMeshBody {
             id: BodyId(0),
             name: "Block".to_string(),
-            step_entity_id: None,
-            occurrence_key: None,
-            faces: Vec::new(),
-            edges: Vec::new(),
-            aabb_mm: doc.aabb_mm,
-        });
-        doc
+            format: MeshFormat::StlAscii,
+            detected_unit: Some(MeshUnitKind::Millimeter),
+            applied_unit: MeshUnitKind::Millimeter,
+            vertices_mm,
+            triangles,
+            aabb_mm: Aabb3::new(DVec3::ZERO, DVec3::new(w, d, h)),
+            diagnostics: MeshDiagnostics {
+                raw_triangle_count: 12,
+                valid_triangle_count: 12,
+                degenerate_triangles_removed: 0,
+                welded_vertex_count: 8,
+                open_boundary_edges: 0,
+                non_manifold_edges: 0,
+                is_watertight: true,
+                signed_volume_mm3: w * d * h,
+            },
+        };
+        CadDocument::from_mesh("box".to_string(), mesh)
     }
 
     fn collect_text_rects_and_strings(
@@ -899,6 +1083,378 @@ mod tests {
         assert!(
             history.can_undo(),
             "Quick Arrange should record an atomic Undo snapshot"
+        );
+    }
+
+    #[test]
+    fn p46_m3_single_model_setup_shows_gizmo_bar_and_10_frame_stability() {
+        let mut project = ProjectDocument::new("SingleModelGizmoUI");
+        project.models = vec![ModelEntry {
+            id: "part_single".to_string(),
+            path: "part_single.step".to_string(),
+            sha256: String::new(),
+            role: ModelRole::Part,
+            unit_override: None,
+            transform: chip_cad::ModelTransform::default(),
+        }];
+        let mut part_cads = BTreeMap::new();
+        let doc = Arc::new(make_box_doc(40.0, 30.0, 15.0));
+        part_cads.insert("part_single".to_string(), Arc::clone(&doc));
+
+        let mut history = UndoHistory::default();
+        let mut tab = SetupTab::Wcs;
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+        let mut selected_part: Option<PartKey> = None;
+        let mut gizmo = PartTransformGizmoState::default();
+
+        let ctx = egui::Context::default();
+        let mut baseline_rects: Option<Vec<(String, egui::Rect)>> = None;
+        let mut move_btn_center: Option<egui::Pos2> = None;
+
+        for frame in 0..10 {
+            let mut sel_fix = None;
+            let mut show_fix = true;
+            let mut show_27 = false;
+            let mut show_z = false;
+            let mut open_mm = false;
+            let mut open_post = None;
+            let mut m_changed = false;
+            let mut sw_mid = None;
+            let mut imp_fix = false;
+            let mut open_fj = false;
+            let mut open_fp = false;
+            let mut open_sj = false;
+
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 1600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                project: &mut project,
+                                setup_idx: 0,
+                                history: &mut history,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: None,
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_changed,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                                multi_part: Some(SetupMultiPartCtx {
+                                    part_cads: &part_cads,
+                                    selected_setup_part: &mut selected_part,
+                                    part_gizmo: &mut gizmo,
+                                }),
+                            },
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            let (entries, texts) = collect_text_rects_and_strings(&out.shapes);
+            const BANNED: &[char] = &['☑', '☐', '▾', '▸', '↳', '✓', '✕', '⚠', '●', '○', '◆'];
+            for t in &texts {
+                for ch in BANNED {
+                    assert!(
+                        !t.contains(*ch),
+                        "Banned Unicode glyph {ch:?} found in single-model Setup Inspector: {t:?}"
+                    );
+                }
+            }
+            if let Some((_, r)) = entries.iter().find(|(s, _)| s == "Move (G)") {
+                move_btn_center = Some(r.center());
+            }
+            if frame == 2 {
+                baseline_rects = Some(entries);
+            } else if frame > 2
+                && let Some(base) = &baseline_rects
+            {
+                assert_eq!(base.len(), entries.len());
+                for ((b_txt, b_rect), (c_txt, c_rect)) in base.iter().zip(entries.iter()) {
+                    assert_eq!(b_txt, c_txt);
+                    let dx = (b_rect.min.x - c_rect.min.x).abs();
+                    let dy = (b_rect.min.y - c_rect.min.y).abs();
+                    let dw = (b_rect.width() - c_rect.width()).abs();
+                    let dh = (b_rect.height() - c_rect.height()).abs();
+                    assert!(
+                        dx <= 1.0 && dy <= 1.0 && dw <= 1.0 && dh <= 1.0,
+                        "Frame {frame} drifted > 1.0 px on {b_txt:?}: dx={dx} dy={dy} dw={dw} dh={dh}"
+                    );
+                }
+            }
+        }
+
+        let Some(btn_pos) = move_btn_center else {
+            panic!("Move (G) button must render on single-model setup");
+        };
+        for pressed in [true, false] {
+            let mut sel_fix = None;
+            let mut show_fix = true;
+            let mut show_27 = false;
+            let mut show_z = false;
+            let mut open_mm = false;
+            let mut open_post = None;
+            let mut m_changed = false;
+            let mut sw_mid = None;
+            let mut imp_fix = false;
+            let mut open_fj = false;
+            let mut open_fp = false;
+            let mut open_sj = false;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 1600.0),
+                    )),
+                    events: vec![
+                        egui::Event::PointerMoved(btn_pos),
+                        egui::Event::PointerButton {
+                            pos: btn_pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                project: &mut project,
+                                setup_idx: 0,
+                                history: &mut history,
+                                project_dir: None,
+                                cad_doc: Some(&doc),
+                                resolved: None,
+                                resolved_fixtures: &[],
+                                fixture_safety: FixtureSafetySummary::default(),
+                                tab: &mut tab,
+                                pick_mode: &mut pick_mode,
+                                selected_fixture_idx: &mut sel_fix,
+                                show_fixtures: &mut show_fix,
+                                show_27pt_dots: &mut show_27,
+                                show_z_planes: &mut show_z,
+                                machines: &[],
+                                open_machine_manager: &mut open_mm,
+                                open_post_inspector: &mut open_post,
+                                machine_changed: &mut m_changed,
+                                switch_machine_id: &mut sw_mid,
+                                import_fixture_requested: &mut imp_fix,
+                                open_flip_jig_wizard: &mut open_fj,
+                                open_fixture_plate_wizard: &mut open_fp,
+                                open_soft_jaw_wizard: &mut open_sj,
+                                multi_part: Some(SetupMultiPartCtx {
+                                    part_cads: &part_cads,
+                                    selected_setup_part: &mut selected_part,
+                                    part_gizmo: &mut gizmo,
+                                }),
+                            },
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+        }
+        assert!(gizmo.enabled, "Clicking Move (G) must enable the 3D gizmo");
+        assert_eq!(gizmo.mode, PartGizmoMode::Translate);
+        assert_eq!(
+            selected_part,
+            Some(PartKey::whole_model("part_single")),
+            "Enabling 3D gizmo on single-model setup must auto-select the sole part"
+        );
+    }
+
+    #[test]
+    fn p46_m3_multi_model_grid_arrange_and_align_with_atomic_undo() {
+        let mut project = ProjectDocument::new("MultiModelGridAlign");
+        project.models = vec![
+            ModelEntry {
+                id: "part_a".to_string(),
+                path: "part_a.step".to_string(),
+                sha256: String::new(),
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: chip_cad::ModelTransform::default(),
+            },
+            ModelEntry {
+                id: "part_b".to_string(),
+                path: "part_b.step".to_string(),
+                sha256: String::new(),
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: chip_cad::ModelTransform::default(),
+            },
+            ModelEntry {
+                id: "part_c".to_string(),
+                path: "part_c.step".to_string(),
+                sha256: String::new(),
+                role: ModelRole::Part,
+                unit_override: None,
+                transform: chip_cad::ModelTransform::default(),
+            },
+        ];
+        let mut part_cads = BTreeMap::new();
+        let doc_a = Arc::new(make_box_doc(60.0, 30.0, 15.0));
+        let doc_b = Arc::new(make_box_doc(60.0, 30.0, 25.0));
+        let doc_c = Arc::new(make_box_doc(60.0, 30.0, 10.0));
+        part_cads.insert("part_a".to_string(), Arc::clone(&doc_a));
+        part_cads.insert("part_b".to_string(), Arc::clone(&doc_b));
+        part_cads.insert("part_c".to_string(), Arc::clone(&doc_c));
+
+        let mut history = UndoHistory::default();
+        let mut tab = SetupTab::Wcs;
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+        let mut selected_part = Some(PartKey::whole_model("part_a"));
+        let mut gizmo = PartTransformGizmoState::default();
+        let ctx = egui::Context::default();
+
+        let mut click_label = |label: &str,
+                               project: &mut ProjectDocument,
+                               history: &mut UndoHistory,
+                               selected_part: &mut Option<PartKey>,
+                               gizmo: &mut PartTransformGizmoState| {
+            let mut target_pos = None;
+            let mut run_frame = |events: Vec<egui::Event>| {
+                let mut sel_fix = None;
+                let mut show_fix = true;
+                let mut show_27 = false;
+                let mut show_z = false;
+                let mut open_mm = false;
+                let mut open_post = None;
+                let mut m_changed = false;
+                let mut sw_mid = None;
+                let mut imp_fix = false;
+                let mut open_fj = false;
+                let mut open_fp = false;
+                let mut open_sj = false;
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(460.0, 1600.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            let _ = show_setup_inspector(
+                                ui,
+                                SetupInspectorCtx {
+                                    project,
+                                    setup_idx: 0,
+                                    history,
+                                    project_dir: None,
+                                    cad_doc: Some(&doc_a),
+                                    resolved: None,
+                                    resolved_fixtures: &[],
+                                    fixture_safety: FixtureSafetySummary::default(),
+                                    tab: &mut tab,
+                                    pick_mode: &mut pick_mode,
+                                    selected_fixture_idx: &mut sel_fix,
+                                    show_fixtures: &mut show_fix,
+                                    show_27pt_dots: &mut show_27,
+                                    show_z_planes: &mut show_z,
+                                    machines: &[],
+                                    open_machine_manager: &mut open_mm,
+                                    open_post_inspector: &mut open_post,
+                                    machine_changed: &mut m_changed,
+                                    switch_machine_id: &mut sw_mid,
+                                    import_fixture_requested: &mut imp_fix,
+                                    open_flip_jig_wizard: &mut open_fj,
+                                    open_fixture_plate_wizard: &mut open_fp,
+                                    open_soft_jaw_wizard: &mut open_sj,
+                                    multi_part: Some(SetupMultiPartCtx {
+                                        part_cads: &part_cads,
+                                        selected_setup_part: selected_part,
+                                        part_gizmo: gizmo,
+                                    }),
+                                },
+                            );
+                        });
+                    },
+                );
+                out.textures_delta.clear();
+                collect_text_rects_and_strings(&out.shapes).0
+            };
+            let entries = run_frame(Vec::new());
+            if let Some((_, r)) = entries.iter().find(|(s, _)| s == label) {
+                target_pos = Some(r.center());
+            }
+            let pos = target_pos.unwrap_or_else(|| panic!("Missing button {label:?}"));
+            for pressed in [true, false] {
+                let _ = run_frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+        };
+
+        // Switch to 2D Grid (default max_row_width = 150 mm -> 40 + 10 + 40 = 90 fits 2 per row; 3rd wraps to +Y)
+        click_label(
+            "2D Grid",
+            &mut project,
+            &mut history,
+            &mut selected_part,
+            &mut gizmo,
+        );
+        click_label(
+            "Arrange Parts in XY",
+            &mut project,
+            &mut history,
+            &mut selected_part,
+            &mut gizmo,
+        );
+        assert_eq!(project.setups[0].part_placements.len(), 3);
+        let pc = &project.setups[0].part_placements[2];
+        assert!(
+            pc.transform.translate_mm[1] > 35.0,
+            "3rd part should wrap to +Y row in 2D Grid, got {:?}",
+            pc.transform.translate_mm
+        );
+        assert!(history.can_undo());
+
+        // Align Tops to part_a (height = 15.0)
+        click_label(
+            "Tops",
+            &mut project,
+            &mut history,
+            &mut selected_part,
+            &mut gizmo,
+        );
+        let pb_after = &project.setups[0].part_placements[1];
+        assert!(
+            (pb_after.transform.translate_mm[2] - (-10.0)).abs() < 1e-6,
+            "part_b (h=25) aligned to part_a (top=15) should shift Z by -10, got {:?}",
+            pb_after.transform.translate_mm
         );
     }
 }
