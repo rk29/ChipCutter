@@ -11,18 +11,18 @@ mod stock_wcs;
 mod tests;
 
 pub use args::{
-    SetupAddArgs, SetupCommands, SetupDuplicateArgs, SetupInspectArgs, SetupListArgs,
-    SetupListPartsArgs, SetupRemoveArgs, SetupReorderArgs, SetupSetModelPoseArgs,
-    SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs, SetupSetStockArgs,
-    SetupSetTargetBodiesArgs, SetupSetWcsArgs,
+    SetupAddArgs, SetupAlignPartsArgs, SetupArrangePartsArgs, SetupCommands, SetupDuplicateArgs,
+    SetupInspectArgs, SetupListArgs, SetupListPartsArgs, SetupRemoveArgs, SetupReorderArgs,
+    SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs,
+    SetupSetStockArgs, SetupSetTargetBodiesArgs, SetupSetWcsArgs,
 };
 pub use crud::{
     run_setup_add, run_setup_duplicate, run_setup_list, run_setup_remove, run_setup_reorder,
 };
 pub use inspect::{run_setup_inspect, run_setup_list_parts};
 pub use pose_rotary::{
-    run_setup_set_model_pose, run_setup_set_part_pose, run_setup_set_post, run_setup_set_rotary,
-    run_setup_set_target_bodies,
+    run_setup_align_parts, run_setup_arrange_parts, run_setup_set_model_pose,
+    run_setup_set_part_pose, run_setup_set_post, run_setup_set_rotary, run_setup_set_target_bodies,
 };
 pub use stock_wcs::{run_setup_set_stock, run_setup_set_wcs};
 
@@ -83,6 +83,8 @@ pub fn dispatch_setup(cmd: SetupCommands) -> Result<CliExitCode, Box<dyn std::er
         SetupCommands::SetWcs(args) => run_setup_set_wcs(*args),
         SetupCommands::SetModelPose(args) => run_setup_set_model_pose(*args),
         SetupCommands::SetPartPose(args) => run_setup_set_part_pose(*args),
+        SetupCommands::ArrangeParts(args) => run_setup_arrange_parts(*args),
+        SetupCommands::AlignParts(args) => run_setup_align_parts(*args),
         SetupCommands::SetRotary(args) => run_setup_set_rotary(*args),
         SetupCommands::SetPost(args) => run_setup_set_post(*args),
         SetupCommands::SetTargetBodies(args) => run_setup_set_target_bodies(*args),

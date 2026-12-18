@@ -9,6 +9,7 @@ pub(crate) mod document;
 pub(crate) mod history;
 pub(crate) mod mutations;
 pub(crate) mod pipeline;
+pub(crate) mod placement;
 pub(crate) mod reload;
 pub(crate) mod toml_io;
 pub(crate) mod validation;
@@ -79,6 +80,11 @@ pub use pipeline::{
     export_all_setups_to_dir, kinematics_for_post_profile, post_process_project_setup,
     resolve_kinematics_for_key, resolve_setup_kinematics, simulate_all_setups,
     simulate_all_setups_with_parts, simulate_project_setup, simulate_project_setup_with_parts,
+};
+pub use placement::{
+    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, ArrangedPartSummary, PartAlignMode,
+    PlacementError, SetupArrangeMode, ZGroundMode, align_setup_parts, arrange_setup_parts,
+    parse_part_selector,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
 pub use toml_io::ProjectIoError;

@@ -10,7 +10,8 @@ use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, StockConfig};
 use chip_math::ParamLength;
 
 use super::{
-    SetupSetModelPoseArgs, SetupSetStockArgs, inspect::build_setup_inspect_json,
+    SetupAlignPartsArgs, SetupArrangePartsArgs, SetupSetModelPoseArgs, SetupSetStockArgs,
+    inspect::build_setup_inspect_json, run_setup_align_parts, run_setup_arrange_parts,
     run_setup_set_model_pose, run_setup_set_stock,
 };
 use crate::commands::transform_model::{TransformModelArgs, run_transform_model};
@@ -298,6 +299,86 @@ fn m130_setup_set_stock_orientation_placement_axis_angle_and_reset_roundtrip() {
     assert!(!raw_toml.contains("stock_transform"));
     let loaded3 = ProjectDocument::load_from_path(&proj_path).unwrap();
     assert!(loaded3.setups[0].stock_transform.is_identity());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_setup_arrange_and_align_parts_and_json_and_errors() {
+    let (dir, proj_path) = make_two_setup_temp_project("arrange_align");
+    // Add a second part model to the project so we have 2 independent parts.
+    let step_text = sample_multi_feature_bracket_step(false).unwrap();
+    let step2_path = dir.join("bracket2.step");
+    std::fs::write(&step2_path, step_text.as_bytes()).unwrap();
+    let mut proj = ProjectDocument::load_from_path(&proj_path).unwrap();
+    proj.models.push(ModelEntry {
+        id: "part_2".to_string(),
+        path: "bracket2.step".to_string(),
+        sha256: compute_sha256_hex(step_text.as_bytes()),
+        role: chip_project::ModelRole::Part,
+        unit_override: None,
+        transform: chip_cad::ModelTransform::IDENTITY,
+    });
+    proj.save_to_path(&proj_path).unwrap();
+
+    // 1. Arrange parts in grid-xy with --json
+    let code = run_setup_arrange_parts(SetupArrangePartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: "grid-xy".to_string(),
+        gap: 10.0,
+        max_row_width: Some(50.0),
+        ground_z: "zero".to_string(),
+        parts: Vec::new(),
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code, CliExitCode::SUCCESS);
+
+    let arranged = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(arranged.setups[0].part_placements.len(), 2);
+
+    // 2. Align parts tops with --json
+    let code_align = run_setup_align_parts(SetupAlignPartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        align: "tops".to_string(),
+        reference: Some("part_1".to_string()),
+        parts: vec!["part_1".to_string(), "part_2".to_string()],
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_align, CliExitCode::SUCCESS);
+
+    // 3. Invalid negative gap rejects cleanly
+    let err_gap = run_setup_arrange_parts(SetupArrangePartsArgs {
+        project: proj_path.clone(),
+        setup: None,
+        mode: "linear-x".to_string(),
+        gap: -5.0,
+        max_row_width: None,
+        ground_z: "zero".to_string(),
+        parts: Vec::new(),
+        output: None,
+        json: false,
+    })
+    .unwrap_err();
+    assert!(err_gap.to_string().contains("gap_mm"));
+
+    // 4. Unknown part selector in align-parts rejects cleanly
+    let err_part = run_setup_align_parts(SetupAlignPartsArgs {
+        project: proj_path.clone(),
+        setup: None,
+        align: "bottoms".to_string(),
+        reference: None,
+        parts: vec!["missing_part".to_string()],
+        output: None,
+        json: false,
+    })
+    .unwrap_err();
+    assert!(err_part.to_string().contains("unknown part"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

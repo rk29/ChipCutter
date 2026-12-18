@@ -33,6 +33,12 @@ pub enum SetupCommands {
     /// Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup.
     #[command(name = "set-part-pose")]
     SetPartPose(Box<SetupSetPartPoseArgs>),
+    /// Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding.
+    #[command(name = "arrange-parts")]
+    ArrangeParts(Box<SetupArrangePartsArgs>),
+    /// Align selected parts in a Setup to a shared bottom, top, or center reference plane.
+    #[command(name = "align-parts")]
+    AlignParts(Box<SetupAlignPartsArgs>),
     /// Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind).
     #[command(name = "set-rotary")]
     SetRotary(Box<SetupSetRotaryArgs>),
@@ -531,6 +537,60 @@ pub struct SetupSetTargetBodiesArgs {
     /// Comma-separated target body IDs (e.g. `0,1`), or `all`/`clear` to target all part bodies.
     #[arg(long)]
     pub bodies: String,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupArrangePartsArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Arrangement layout mode (`linear-x` or `grid-xy`).
+    #[arg(long, default_value = "linear-x")]
+    pub mode: String,
+    /// Spacing gap between adjacent parts in millimeters (must be >= 0.0).
+    #[arg(long, default_value_t = 5.0, allow_hyphen_values = true)]
+    pub gap: f64,
+    /// Maximum row width in millimeters before wrapping to the next +Y row (`grid-xy` mode).
+    #[arg(long, allow_hyphen_values = true)]
+    pub max_row_width: Option<f64>,
+    /// Z-grounding target (`zero`, `stock-bottom`, or numeric Z height in mm).
+    #[arg(long, default_value = "zero", allow_hyphen_values = true)]
+    pub ground_z: String,
+    /// Optional subset of part selectors (`<model_id>` or `<model_id>:<body_index>`).
+    #[arg(long, value_delimiter = ',')]
+    pub parts: Vec<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupAlignPartsArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Alignment mode (`bottoms`, `tops`, `center-x`, or `center-y`).
+    #[arg(long)]
+    pub align: String,
+    /// Optional reference part selector (`<model_id>` or `<model_id>:<body_index>`; defaults to first target part).
+    #[arg(long)]
+    pub reference: Option<String>,
+    /// Optional subset of part selectors (`<model_id>` or `<model_id>:<body_index>`); aligns all included parts when omitted.
+    #[arg(long, value_delimiter = ',')]
+    pub parts: Vec<String>,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,

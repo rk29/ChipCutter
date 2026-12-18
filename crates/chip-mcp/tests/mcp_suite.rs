@@ -228,13 +228,13 @@ fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
     );
     assert_eq!(ping, json!({}));
 
-    // Tools catalog: 49 unique valid schemas
+    // Tools catalog: 51 unique valid schemas
     let tools_res = rpc_ok(
         &mut server,
         json!({"jsonrpc": "2.0", "id": 13, "method": "tools/list"}),
     );
     let tools = tools_res["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 49, "expected all 49 core CAM tools");
+    assert_eq!(tools.len(), 51, "expected all 51 core CAM tools");
     let mut seen_names = BTreeSet::new();
     for t in tools {
         let name = t["name"].as_str().expect("tool name");

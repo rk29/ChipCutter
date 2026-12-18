@@ -6,13 +6,17 @@ use chip_cam::{
     SetupPartPlacement,
 };
 use chip_math::{DVec3, EvalContext};
-use chip_project::{ProjectDocument, compose_setup_cad_document, load_project_part_cads};
+use chip_project::{
+    AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, PartAlignMode, ProjectDocument,
+    SetupArrangeMode, ZGroundMode, align_setup_parts, arrange_setup_parts,
+    compose_setup_cad_document, load_project_part_cads,
+};
 use serde::Serialize;
 
 use super::{
     args::{
-        SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs,
-        SetupSetTargetBodiesArgs,
+        SetupAlignPartsArgs, SetupArrangePartsArgs, SetupSetModelPoseArgs, SetupSetPartPoseArgs,
+        SetupSetPostArgs, SetupSetRotaryArgs, SetupSetTargetBodiesArgs,
     },
     inspect::{SetupInspectJson, build_setup_inspect_json},
     mark_setup_and_carryover_dirty, parse_vec3_csv,
@@ -574,6 +578,166 @@ pub fn run_setup_set_target_bodies(
                 .iter()
                 .map(|b| b.0)
                 .collect::<Vec<_>>(),
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_setup_arrange_parts(
+    args: SetupArrangePartsArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let idx = find_setup_index(&proj, args.setup.as_deref())?;
+
+    let mode = match args
+        .mode
+        .trim()
+        .to_ascii_lowercase()
+        .replace('_', "-")
+        .as_str()
+    {
+        "linear-x" | "linear" => SetupArrangeMode::LinearX,
+        "grid-xy" | "grid" => {
+            let max_w = args
+                .max_row_width
+                .ok_or("--max-row-width is required when --mode grid-xy is selected")?;
+            SetupArrangeMode::GridXY {
+                max_row_width_mm: max_w,
+            }
+        }
+        other => {
+            return Err(format!("invalid --mode '{other}'; expected linear-x or grid-xy").into());
+        }
+    };
+
+    let ground_z = match args
+        .ground_z
+        .trim()
+        .to_ascii_lowercase()
+        .replace('_', "-")
+        .as_str()
+    {
+        "zero" | "z0" => ZGroundMode::Zero,
+        "stock-bottom" | "stock" => ZGroundMode::StockBottom,
+        raw => {
+            let z: f64 = raw.parse().map_err(|_| {
+                format!(
+                    "invalid --ground-z '{raw}'; expected zero, stock-bottom, or finite numeric Z"
+                )
+            })?;
+            ZGroundMode::CustomZ(z)
+        }
+    };
+
+    let part_cads = load_project_part_cads(&proj, args.project.parent())?;
+    let options = ArrangePartsOptions {
+        mode,
+        gap_mm: args.gap,
+        ground_z,
+        part_selectors: args.parts,
+    };
+    let report = arrange_setup_parts(&mut proj, idx, &part_cads, &options)?;
+
+    let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
+    let resolved = proj.setups[idx].resolve_with_sketches(
+        &composed.doc,
+        &proj.sketches,
+        proj.display_units,
+    )?;
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let info = build_setup_inspect_json(&proj, idx, &resolved);
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            output_path: String,
+            report: ArrangePartsReport,
+            setup: SetupInspectJson,
+        }
+        print_json(&Resp {
+            output_path: dest.display().to_string(),
+            report,
+            setup: info,
+        })?;
+    } else {
+        crate::cli_println!(
+            "Arranged {} part(s) across {} row(s) in setup '{}' -> {}",
+            report.arranged_parts.len(),
+            report.row_count,
+            report.setup_id,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+#[inline(never)]
+pub fn run_setup_align_parts(
+    args: SetupAlignPartsArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let idx = find_setup_index(&proj, args.setup.as_deref())?;
+
+    let mode = match args
+        .align
+        .trim()
+        .to_ascii_lowercase()
+        .replace('_', "-")
+        .as_str()
+    {
+        "bottoms" | "bottom" => PartAlignMode::Bottoms,
+        "tops" | "top" => PartAlignMode::Tops,
+        "center-x" | "centerx" => PartAlignMode::CenterX,
+        "center-y" | "centery" => PartAlignMode::CenterY,
+        other => {
+            return Err(format!(
+                "invalid --align '{other}'; expected bottoms, tops, center-x, or center-y"
+            )
+            .into());
+        }
+    };
+
+    let part_cads = load_project_part_cads(&proj, args.project.parent())?;
+    let report = align_setup_parts(
+        &mut proj,
+        idx,
+        &part_cads,
+        mode,
+        &args.parts,
+        args.reference.as_deref(),
+    )?;
+
+    let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
+    let resolved = proj.setups[idx].resolve_with_sketches(
+        &composed.doc,
+        &proj.sketches,
+        proj.display_units,
+    )?;
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let info = build_setup_inspect_json(&proj, idx, &resolved);
+
+    if args.json {
+        #[derive(Serialize)]
+        struct Resp {
+            output_path: String,
+            report: AlignPartsReport,
+            setup: SetupInspectJson,
+        }
+        print_json(&Resp {
+            output_path: dest.display().to_string(),
+            report,
+            setup: info,
+        })?;
+    } else {
+        crate::cli_println!(
+            "Aligned {} part(s) ({:?}) to '{}' ({:.3} mm) in setup '{}' -> {}",
+            report.aligned_parts.len(),
+            report.align_mode,
+            report.reference_part_key,
+            report.target_coord_mm,
+            report.setup_id,
             dest.display()
         );
     }

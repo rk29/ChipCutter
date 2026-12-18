@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.45.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 130 (118 executable leaves) |
-| Documented Arguments & Flags | 1145 |
+| Total Commands & Subcommands | 132 (120 executable leaves) |
+| Documented Arguments & Flags | 1161 |
 
 ## Quick Reference
 
@@ -36,7 +36,7 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 76 total)
+### Authoring (6 top-level · 78 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
@@ -61,6 +61,8 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter setup set-wcs`](#cmd-setup-set-wcs) — Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking
   - [`chipcutter setup set-model-pose`](#cmd-setup-set-model-pose) — Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose)
   - [`chipcutter setup set-part-pose`](#cmd-setup-set-part-pose) — Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup
+  - [`chipcutter setup arrange-parts`](#cmd-setup-arrange-parts) — Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding
+  - [`chipcutter setup align-parts`](#cmd-setup-align-parts) — Align selected parts in a Setup to a shared bottom, top, or center reference plane
   - [`chipcutter setup set-rotary`](#cmd-setup-set-rotary) — Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind)
   - [`chipcutter setup set-post`](#cmd-setup-set-post) — Set a Setup's target post-processor profile ID
   - [`chipcutter setup set-target-bodies`](#cmd-setup-set-target-bodies) — Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies)
@@ -457,6 +459,8 @@ chipcutter setup <COMMAND>
 | [`set-wcs`](#cmd-setup-set-wcs) | Configure Setup WCS orientation, origin anchor, offsets, axis flips, and Z clocking |
 | [`set-model-pose`](#cmd-setup-set-model-pose) | Orient and position the 3D CAD model independently for a single Setup (rigid SE(3) pose) |
 | [`set-part-pose`](#cmd-setup-set-part-pose) | Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup |
+| [`arrange-parts`](#cmd-setup-arrange-parts) | Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding |
+| [`align-parts`](#cmd-setup-align-parts) | Align selected parts in a Setup to a shared bottom, top, or center reference plane |
 | [`set-rotary`](#cmd-setup-set-rotary) | Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind) |
 | [`set-post`](#cmd-setup-set-post) | Set a Setup's target post-processor profile ID |
 | [`set-target-bodies`](#cmd-setup-set-target-bodies) | Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies) |
@@ -794,6 +798,60 @@ chipcutter setup set-part-pose [OPTIONS] <PROJECT>
 | `--drop-z0` | flag | — | Drop the part's posed bottom (`min Z`) to `Z = 0` |
 | `--align-top-z0` | flag | — | Align the part's posed top (`max Z`) to `Z = 0` |
 | `--reset` | flag | — | Reset this part's rigid pose to identity before applying other flags |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-setup-arrange-parts"></a>
+##### `chipcutter setup arrange-parts`
+
+Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding
+
+```bash
+chipcutter setup arrange-parts [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--mode <MODE>` | value | Default: `linear-x` | Arrangement layout mode (`linear-x` or `grid-xy`) |
+| `--gap <GAP>` | value | Default: `5` | Spacing gap between adjacent parts in millimeters (must be >= 0.0) |
+| `--max-row-width <MAX_ROW_WIDTH>` | value | — | Maximum row width in millimeters before wrapping to the next +Y row (`grid-xy` mode) |
+| `--ground-z <GROUND_Z>` | value | Default: `zero` | Z-grounding target (`zero`, `stock-bottom`, or numeric Z height in mm) |
+| `--parts <PARTS>` | repeatable | — | Optional subset of part selectors (`<model_id>` or `<model_id>:<body_index>`) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-setup-align-parts"></a>
+##### `chipcutter setup align-parts`
+
+Align selected parts in a Setup to a shared bottom, top, or center reference plane
+
+```bash
+chipcutter setup align-parts [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--align <ALIGN>` | required, value | — | Alignment mode (`bottoms`, `tops`, `center-x`, or `center-y`) |
+| `--reference <REFERENCE>` | value | — | Optional reference part selector (`<model_id>` or `<model_id>:<body_index>`; defaults to first target part) |
+| `--parts <PARTS>` | repeatable | — | Optional subset of part selectors (`<model_id>` or `<model_id>:<body_index>`); aligns all included parts when omitted |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 

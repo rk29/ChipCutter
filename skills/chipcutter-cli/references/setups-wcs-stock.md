@@ -1,6 +1,6 @@
 # Setups, Stock, WCS, Model Pose, & 4th-Axis Rotary
 
-Covers all 14 `chipcutter setup` subcommands: `list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, and `set-target-bodies`.
+Covers all 16 `chipcutter setup` subcommands: `list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `arrange-parts`, `align-parts`, `set-rotary`, `set-post`, and `set-target-bodies`.
 
 Setups can be targeted via `--setup <sel>` using a 0-based index (`0`), Setup ID (`setup_1`), or Setup name (`"Setup 1"`). Omitting `--setup` defaults to Setup 0 where optional. Every mutating subcommand accepts `-o, --output <path>` and `--json`.
 
@@ -99,6 +99,23 @@ chipcutter setup set-part-pose <project> --part <model_id[:body_idx]> [--setup <
   [--move-x/y/z <mm>] [--rot-x/y/z <deg>] [--rot-axis X,Y,Z --rot-angle <deg>] \
   [--y-up-to-z-up] [--lay-flat-face <face_id>] [--center-xy] \
   [--drop-z0 | --align-top-z0] [--reset] [-o <out>] [--json]
+```
+
+### `setup arrange-parts`
+Arranges included (or selected) parts in a Setup along a linear `+X` row (`--mode linear-x`) or a wrapped 2D XY grid (`--mode grid-xy --max-row-width <mm>`) with explicit spacing and Z grounding (`--ground-z zero|stock-bottom|<mm>`):
+
+```bash
+chipcutter setup arrange-parts <project> [--setup <sel>] \
+  [--mode linear-x|grid-xy] [--gap <mm>] [--max-row-width <mm>] \
+  [--ground-z zero|stock-bottom|<mm>] [--parts <p1,p2,...>] [-o <out>] [--json]
+```
+
+### `setup align-parts`
+Aligns selected (or all included) parts in a Setup to a shared reference plane (`bottoms`, `tops`, `center-x`, `center-y`) without disturbing non-selected parts:
+
+```bash
+chipcutter setup align-parts <project> --align <bottoms|tops|center-x|center-y> \
+  [--setup <sel>] [--reference <model_id[:body_idx]>] [--parts <p1,p2,...>] [-o <out>] [--json]
 ```
 
 ---

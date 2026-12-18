@@ -1,7 +1,7 @@
 //! Setups, WCS, oriented stock, per-Setup model pose, 4th-axis rotary, workholding hardware/wizards,
 //! and shared Avoid / Keep-Out regions.
 
-use chip_cad::BodyId;
+use chip_cad::{BodyId, FaceId, SurfaceKind};
 use chip_cam::{
     Block123Layout, Block123Orientation, Block123Standard, FixedBoxXyAlign, FixedBoxZAlign,
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixtureZRef,
@@ -14,13 +14,14 @@ use chip_cam::{
 };
 use chip_math::{DVec3, ParamLength};
 use chip_project::{
-    FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount, ProjectDocument,
-    QuickFixturePreset, SoftJawBoltPattern, SoftJawConfig, UndoHistory,
-    add_block123_fixture_in_setup, add_fixture_plate_in_setup, add_fixture_preset_in_setup,
-    add_parallels_fixture_in_setup, add_plate_clamp, add_plate_dowel_pin,
-    add_rotary_module_fixture_in_setup, add_setup_in_project, add_vblock_fixture_in_setup,
-    add_vise_preset_in_setup, apply_fixture_plate_workflow_plan, apply_flip_jig_plan,
-    apply_soft_jaw_plan, build_fixture_plate_workflow, build_soft_jaw_plan,
+    ArrangePartsOptions, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount,
+    PartAlignMode, ProjectDocument, QuickFixturePreset, SetupArrangeMode, SoftJawBoltPattern,
+    SoftJawConfig, UndoHistory, ZGroundMode, add_block123_fixture_in_setup,
+    add_fixture_plate_in_setup, add_fixture_preset_in_setup, add_parallels_fixture_in_setup,
+    add_plate_clamp, add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_setup_in_project,
+    add_vblock_fixture_in_setup, add_vise_preset_in_setup, align_setup_parts,
+    apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
+    arrange_setup_parts, build_fixture_plate_workflow, build_soft_jaw_plan,
     build_two_sided_flip_jig, duplicate_setup_in_project, mark_shared_avoid_dependents_dirty,
     move_setup_to_slot_in_project, next_shared_avoid_id_and_name,
     set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
@@ -550,17 +551,24 @@ pub(crate) fn tool_setup_set_model_pose(
         return Err("'rot_axis' and 'rot_angle_deg' must be specified together".to_string());
     }
 
+    let drop_z0 = arg_bool(args, "drop_z0").unwrap_or(false);
+    let align_top_z0 = arg_bool(args, "align_top_z0").unwrap_or(false);
+    if drop_z0 && align_top_z0 {
+        return Err("'drop_z0' and 'align_top_z0' cannot both be true".to_string());
+    }
+
     let mut pose = if arg_bool(args, "reset").unwrap_or(false) {
         SetupModelTransform::IDENTITY
     } else {
         project.setups[idx].model_transform
     };
 
+    let composed_doc = assets
+        .composed_setup_cad(project, idx)
+        .unwrap_or_else(|_| assets.primary_cad().clone());
+    let target_bodies = project.setups[idx].target_bodies.clone();
+
     if let (Some(ax), Some(angle_deg)) = (rot_axis, rot_angle) {
-        let composed_doc = assets
-            .composed_setup_cad(project, idx)
-            .unwrap_or_else(|_| assets.primary_cad().clone());
-        let target_bodies = project.setups[idx].target_bodies.clone();
         let cur_aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
         let pivot = if cur_aabb.is_valid() {
             cur_aabb.center()
@@ -579,11 +587,77 @@ pub(crate) fn tool_setup_set_model_pose(
         pose.translate_mm = tr;
     }
     pose.validate().map_err(|e| e.to_string())?;
+
+    if arg_bool(args, "center_xy").unwrap_or(false) {
+        let aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
+        pose = pose.centered_xy_for_aabb(aabb);
+    }
+    if drop_z0 {
+        let aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
+        pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
+    } else if align_top_z0 {
+        let aabb = pose.posed_aabb_for_doc(&composed_doc, &target_bodies);
+        pose = pose.aligned_top_to_z0_for_aabb(aabb);
+    }
+    pose.validate().map_err(|e| e.to_string())?;
     project.apply_setup_model_transform(idx, pose);
     Ok(json!({
         "setup_id": project.setups[idx].id,
         "model_transform": pose,
     }))
+}
+
+fn parse_mcp_rot_axis(args: &Value) -> Result<Option<DVec3>, String> {
+    let Some(val) = args.get("rot_axis") else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(None);
+    }
+    if let Some(s) = val.as_str() {
+        return match s.trim().to_ascii_lowercase().as_str() {
+            "x" => Ok(Some(DVec3::X)),
+            "y" => Ok(Some(DVec3::Y)),
+            "z" => Ok(Some(DVec3::Z)),
+            other => Err(format!(
+                "invalid rot_axis '{other}'; expected 'x', 'y', 'z', or [ax, ay, az]"
+            )),
+        };
+    }
+    let arr = arg_vec3(args, "rot_axis")?;
+    Ok(arr.map(|v| DVec3::new(v[0], v[1], v[2])))
+}
+
+fn parse_mcp_lay_flat_normal(
+    val: &Value,
+    part_doc: &chip_cad::CadDocument,
+    model_id: &str,
+) -> Result<DVec3, String> {
+    if let Some(face_id) = val.as_u64() {
+        let fid = u32::try_from(face_id)
+            .map_err(|_| format!("lay_flat_face {face_id} exceeds u32 range"))?;
+        let face = part_doc
+            .face(FaceId(fid))
+            .ok_or_else(|| format!("face ID {fid} not found in model '{model_id}'"))?;
+        let SurfaceKind::Plane { normal, .. } = face.surface else {
+            return Err(format!("face ID {fid} in model '{model_id}' is not planar"));
+        };
+        return Ok(normal);
+    }
+    if let Some(dir) = val.as_str() {
+        return match dir.trim().to_ascii_lowercase().as_str() {
+            "+x" => Ok(DVec3::X),
+            "-x" => Ok(DVec3::NEG_X),
+            "+y" => Ok(DVec3::Y),
+            "-y" => Ok(DVec3::NEG_Y),
+            "+z" => Ok(DVec3::Z),
+            "-z" => Ok(DVec3::NEG_Z),
+            other => Err(format!(
+                "invalid lay_flat_face '{other}'; expected planar face ID or '+x'|'-x'|'+y'|'-y'|'+z'|'-z'"
+            )),
+        };
+    }
+    Err("lay_flat_face must be a planar face ID integer or cardinal direction string".to_string())
 }
 
 pub(crate) fn tool_setup_set_part_pose(
@@ -653,12 +727,65 @@ pub(crate) fn tool_setup_set_part_pose(
             None => SetupPartPlacement::new(model_id.clone()),
         });
 
+    let rot_axis = parse_mcp_rot_axis(args)?;
+    let rot_angle = arg_f64(args, "rot_angle_deg");
+    if rot_axis.is_some() != rot_angle.is_some() {
+        return Err("'rot_axis' and 'rot_angle_deg' must be specified together".to_string());
+    }
+    let drop_z0 = arg_bool(args, "drop_z0").unwrap_or(false);
+    let align_top_z0 = arg_bool(args, "align_top_z0").unwrap_or(false);
+    if drop_z0 && align_top_z0 {
+        return Err("'drop_z0' and 'align_top_z0' cannot both be true".to_string());
+    }
+
     let included = arg_bool(args, "included").unwrap_or(existing.included);
+    let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
     let mut pose = if arg_bool(args, "reset").unwrap_or(false) {
         SetupModelTransform::IDENTITY
     } else {
         existing.transform
     };
+
+    if let Some(lff) = args.get("lay_flat_face").filter(|v| !v.is_null()) {
+        let normal = parse_mcp_lay_flat_normal(lff, part_doc, &model_id)?;
+        let posed_normal = if lff.is_u64() {
+            pose.transform_dir(normal)
+        } else {
+            normal
+        };
+        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose.laid_flat_normal_to_neg_z(posed_normal, pivot);
+    }
+
+    if arg_bool(args, "y_up_to_z_up").unwrap_or(false) {
+        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose
+            .rotated_axis_angle_deg(DVec3::X, 90.0, pivot)
+            .map_err(|e| e.to_string())?;
+    }
+
+    if let (Some(axis), Some(angle_deg)) = (rot_axis, rot_angle) {
+        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let pivot = if cur_aabb.is_valid() {
+            cur_aabb.center()
+        } else {
+            DVec3::ZERO
+        };
+        pose = pose
+            .rotated_axis_angle_deg(axis, angle_deg, pivot)
+            .map_err(|e| e.to_string())?;
+    }
+
     if let Some(rot) = arg_vec3(args, "rotate_deg")?.or(arg_vec3(args, "rot_xyz_deg")?) {
         pose.rotate_deg = rot;
     }
@@ -667,15 +794,14 @@ pub(crate) fn tool_setup_set_part_pose(
     }
     pose.validate().map_err(|e| e.to_string())?;
 
-    let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
     if arg_bool(args, "center_xy").unwrap_or(false) {
         let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
         pose = pose.centered_xy_for_aabb(aabb);
     }
-    if arg_bool(args, "drop_z0").unwrap_or(false) {
+    if drop_z0 {
         let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
         pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
-    } else if arg_bool(args, "align_top_z0").unwrap_or(false) {
+    } else if align_top_z0 {
         let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
         pose = pose.aligned_top_to_z0_for_aabb(aabb);
     }
@@ -698,6 +824,129 @@ pub(crate) fn tool_setup_set_part_pose(
         "posed_aabb_max_mm": [posed_aabb.max.x, posed_aabb.max.y, posed_aabb.max.z],
         "part_placements_count": project.setups[idx].part_placements.len(),
     }))
+}
+
+pub(crate) fn tool_setup_arrange_parts(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let setup_sel = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
+    let idx = find_setup_index(project, setup_sel)?;
+    let mode_raw = arg_str(args, "mode").unwrap_or("linear_x");
+    let mode = match mode_raw
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_")
+        .as_str()
+    {
+        "linear_x" | "linear" => SetupArrangeMode::LinearX,
+        "grid_xy" | "grid" => {
+            let max_w = arg_f64(args, "max_row_width_mm")
+                .ok_or("'max_row_width_mm' is required when mode is 'grid_xy'")?;
+            SetupArrangeMode::GridXY {
+                max_row_width_mm: max_w,
+            }
+        }
+        other => {
+            return Err(format!(
+                "invalid mode '{other}'; expected 'linear_x' or 'grid_xy'"
+            ));
+        }
+    };
+    let gap_mm = arg_f64(args, "gap_mm").unwrap_or(5.0);
+    let ground_z = match args.get("ground_z") {
+        None | Some(Value::Null) => ZGroundMode::Zero,
+        Some(v) if v.is_number() => {
+            let z = v.as_f64().ok_or("ground_z must be finite")?;
+            ZGroundMode::CustomZ(z)
+        }
+        Some(v) if v.is_string() => {
+            let s = v
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .replace('-', "_");
+            match s.as_str() {
+                "zero" | "z0" => ZGroundMode::Zero,
+                "stock_bottom" | "stock" => ZGroundMode::StockBottom,
+                other => {
+                    let z: f64 = other.parse().map_err(|_| {
+                        format!("invalid ground_z '{other}'; expected 'zero', 'stock_bottom', or numeric Z")
+                    })?;
+                    ZGroundMode::CustomZ(z)
+                }
+            }
+        }
+        _ => return Err("ground_z must be 'zero', 'stock_bottom', or a number".to_string()),
+    };
+    let part_selectors: Vec<String> = args
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let options = ArrangePartsOptions {
+        mode,
+        gap_mm,
+        ground_z,
+        part_selectors,
+    };
+    let report = arrange_setup_parts(project, idx, &assets.part_cads, &options)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(report).map_err(|e| e.to_string())
+}
+
+pub(crate) fn tool_setup_align_parts(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let setup_sel = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
+    let idx = find_setup_index(project, setup_sel)?;
+    let align_raw = req_str(args, "align")?;
+    let mode = match align_raw
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_")
+        .as_str()
+    {
+        "bottoms" | "bottom" => PartAlignMode::Bottoms,
+        "tops" | "top" => PartAlignMode::Tops,
+        "center_x" | "centerx" => PartAlignMode::CenterX,
+        "center_y" | "centery" => PartAlignMode::CenterY,
+        other => {
+            return Err(format!(
+                "invalid align '{other}'; expected 'bottoms', 'tops', 'center_x', or 'center_y'"
+            ));
+        }
+    };
+    let part_selectors: Vec<String> = args
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let reference_part = arg_str(args, "reference_part");
+
+    let report = align_setup_parts(
+        project,
+        idx,
+        &assets.part_cads,
+        mode,
+        &part_selectors,
+        reference_part,
+    )
+    .map_err(|e| e.to_string())?;
+    serde_json::to_value(report).map_err(|e| e.to_string())
 }
 
 pub(crate) fn tool_setup_set_rotary(

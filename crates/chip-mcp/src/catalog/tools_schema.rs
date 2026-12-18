@@ -392,6 +392,9 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "rot_axis": { "type": "array", "items": { "type": "number" }, "description": "Axis vector [ax, ay, az] for axis-angle rotation around CAD AABB center (requires rot_angle_deg)." },
                 "rot_angle_deg": { "type": "number", "description": "Rotation angle in degrees around rot_axis (requires rot_axis)." },
                 "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm." },
+                "center_xy": { "type": "boolean", "description": "Center posed XY bounds on (0, 0)." },
+                "drop_z0": { "type": "boolean", "description": "Drop posed bottom (min Z) to Z = 0." },
+                "align_top_z0": { "type": "boolean", "description": "Align posed top (max Z) to Z = 0." },
                 "reset": { "type": "boolean", "description": "Reset Setup model pose to identity." }
             }),
             &[],
@@ -407,6 +410,10 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "body_index": { "type": "integer", "description": "Optional 0-based STEP solid body index within model_id." },
                 "included": { "type": "boolean", "description": "Include (true) or exclude (false) this part/body in the Setup." },
                 "rotate_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz]." },
+                "rot_axis": { "description": "Rotation axis ('x'|'y'|'z' or [ax, ay, az] vector) around posed part center (requires rot_angle_deg)." },
+                "rot_angle_deg": { "type": "number", "description": "Rotation angle in degrees around rot_axis (requires rot_axis)." },
+                "y_up_to_z_up": { "type": "boolean", "description": "Apply +90 deg X (Y-Up -> Z-Up) rotation around posed part center." },
+                "lay_flat_face": { "description": "Orient part flat by planar B-Rep face ID (integer) or cardinal direction ('+x'|'-x'|'+y'|'-y'|'+z'|'-z') pointing toward -Z." },
                 "translate_mm": { "type": "array", "items": { "type": "number" }, "description": "Translation vector [tx, ty, tz] in mm." },
                 "center_xy": { "type": "boolean", "description": "Center this part's posed XY bounds on (0, 0)." },
                 "drop_z0": { "type": "boolean", "description": "Drop this part's posed bottom (min Z) to Z = 0." },
@@ -414,6 +421,34 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "reset": { "type": "boolean", "description": "Reset this part's rigid pose to identity before applying other fields." }
             }),
             &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_arrange_parts",
+            "Arrange included (or selected) parts in a Setup along a linear +X row or a wrapped 2D XY grid with explicit spacing and Z grounding.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "setup_id": { "type": "string", "description": "Alias for setup." },
+                "mode": { "type": "string", "enum": ["linear_x", "grid_xy"], "description": "Arrangement mode ('linear_x' default or 'grid_xy')." },
+                "gap_mm": { "type": "number", "description": "Spacing gap between parts in mm (default 5.0, must be >= 0.0)." },
+                "max_row_width_mm": { "type": "number", "description": "Max row width in mm before wrapping to next +Y row (required for 'grid_xy')." },
+                "ground_z": { "description": "Z-grounding target ('zero', 'stock_bottom', or numeric Z in mm; default 'zero')." },
+                "parts": { "type": "array", "items": { "type": "string" }, "description": "Optional subset of part keys ('<model_id>' or '<model_id>:<body_index>')." }
+            }),
+            &[],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_align_parts",
+            "Align selected (or all included) parts in a Setup to a shared reference plane (bottoms, tops, center_x, or center_y).",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "setup_id": { "type": "string", "description": "Alias for setup." },
+                "align": { "type": "string", "enum": ["bottoms", "tops", "center_x", "center_y"], "description": "Alignment mode." },
+                "reference_part": { "type": "string", "description": "Optional reference part key (defaults to first target part)." },
+                "parts": { "type": "array", "items": { "type": "string" }, "description": "Optional subset of part keys ('<model_id>' or '<model_id>:<body_index>')." }
+            }),
+            &["align"],
             rw_annotations(false),
         ),
         tool(

@@ -320,7 +320,7 @@ impl ProjectDocument {
 
     /// Marks all operations in `self.setups[setup_idx]` and any transitive downstream
     /// `carryover_from_setup_id` Setup dependents `Dirty`, leaving unrelated Setups untouched.
-    fn mark_setup_and_carryover_dependents_dirty(&mut self, setup_idx: usize) {
+    pub(crate) fn mark_setup_and_carryover_dependents_dirty(&mut self, setup_idx: usize) {
         let Some(target) = self.setups.get_mut(setup_idx) else {
             return;
         };

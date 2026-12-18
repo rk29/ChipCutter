@@ -297,6 +297,12 @@ impl McpSessionExecutor {
             "setup_set_part_pose" => {
                 setups_workholding::tool_setup_set_part_pose(project, assets, &args)
             }
+            "setup_arrange_parts" => {
+                setups_workholding::tool_setup_arrange_parts(project, assets, &args)
+            }
+            "setup_align_parts" => {
+                setups_workholding::tool_setup_align_parts(project, assets, &args)
+            }
             "setup_set_rotary" => setups_workholding::tool_setup_set_rotary(project, &args),
 
             // Workholding & Keep-Outs
