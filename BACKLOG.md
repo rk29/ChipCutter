@@ -11,9 +11,8 @@ ChipCutter's unscheduled backlog captures candidate capabilities for future phas
    - **2.1 Guided Operation Setup Mode (Automatic Feature Recognition):** Interactive workflow inspecting imported STEP/mesh/sketch geometry against the active Setup WCS, stock, and target machine's tool library to automatically recognize machinable features and propose a sequenced operation plan—**Facing**, **2D Adaptive / Pocket**, **Drill vs. Helical Bore / Thread Mill**, **2D Contour + Tabs**, **Edge Chamfer**, and **3D Roughing/Finishing**—letting the machinist review, tweak, accept, or skip each step.
    - **2.2 Reusable Operation Templates & Recipes:** Save proven multi-op patterns (e.g., *"6061-T6 Pocket + Finish + Chamfer"* or *"M6 Counterbored Hole = Spot + Drill + Helical Bore"*) and apply them in one click to new parts.
    - **2.3 STL / Mesh 2.5D Feature Extraction:** Auto-detect flat Z-planes, cylindrical holes, and outer silhouettes from triangle meshes so STL models can use fast 2.5D strategies in addition to 3D surface passes.
-3. **Multi-Part Assemblies, 2D Sheet Nesting, & PCB Isolation Milling:**
-   - **3.1 2D Sheet Nesting & Multi-Part Arrays:** Pack multiple parts onto plate, plywood, or composite sheets with tool-diameter spacing, grain-direction rules, and automatic tabs.
-   - **3.2 PCB Isolation Milling & Drilling (Gerber / Excellon):** Isolation routing, copper rub-out, Excellon drill import, and height-probe leveling hooks.
+3. **PCB Isolation Milling & Electronics Fabrication:**
+   - **3.1 PCB Isolation Milling & Drilling (Gerber / Excellon):** Isolation routing, copper rub-out, Excellon drill import, and height-probe leveling hooks.
 4. **Frictionless CAD Prep, Verification, & Ecosystem:**
    - **4.1 Live CAD Auto-Reload & Diff Preview:** Watch exported `.step`/`.dxf`/`.svg` files from FreeCAD/Fusion/Onshape, reload automatically on save, and visually highlight changed faces and re-matched selections.
    - **4.2 Broader Tool Library Interop & Printable Setup Sheets:** Import tool libraries from FreeCAD (`.fctb`), Carbide Create, and Vectric alongside Fusion 360, and generate printable HTML/PDF setup sheets with isometric views, WCS origin diagrams, stock dimensions, tool stickout checklists, and cycle times.
@@ -35,15 +34,11 @@ ChipCutter's unscheduled backlog captures candidate capabilities for future phas
    - **9.1 Makera Vise Models:** Add the Makera vise models to the available set of fixtures so users can select and simulate them directly in workholding setups.
 10. **Internationalization & Localization:**
    - **10.1 Full UI & Text Translations:** Add translations for all user-facing text across ChipCutter's GUI, CLI, and documentation/messages so the application can be localized into multiple languages.
-11. **Multi-Project Tabbed Workspace:**
-   - **11.1 Tabbed Open Projects & Tab Management:** Support having multiple open projects simultaneously as tabs in the GUI, with the ability to close tabs individually as well as close all open tabs at once.
-12. **Improved 2D Sketching Support:**
-   - **12.1 Geometric Sketch Constraints:** Enhance 2D sketching with simple geometric constraints such as coincident, concentricity, parallelism, perpendicularity, and related sketch relations.
-13. **V-Carve Toolpath & Post-Processing Investigation:**
-   - **13.1 Unexpected Circles on Real Machine:** Investigate V-Carve machining issues causing unexpected circles to be cut on a physical machine (e.g., arc/G2/G3 generation, radius/center encoding, or toolpath corner artifacts).
-14. **Sample Project Cleanup & Warning Fixes:**
-   - **14.1 Resolve GUI Sample Warnings:** Fix warnings shown by the GUI for existing sample projects (for example, the preset material mismatch in the V-Carve sample).
-15. **Operation UI Clarity & Visual Hierarchy:**
-   - **15.1 Friendly Operation Inspector Layout:** Make the UI more approachable and "friendly" for operations by clearly and graphically representing the most important parameters and status up front, while tucking less important or advanced details "below the fold".
-16. **Open-Boundary & Single-Face Pocket Operations:**
-   - **16.1 Open-Pocket from Single Vertical Face:** Support a pocket operation where the user selects a single vertical face (which may be non-planar, such as cylindrical, rather than strictly planar) and the remaining bounds of the pocket are open against the stock (for example, rounding off the end of a bar). Unlike current tools that require a planar face or a full closed XY loop, the operation should infer the open outer boundary from the stock—or optionally allow selecting stock edges as part of a closed loop if the added UX complexity is warranted.
+11. **Improved 2D Sketching Support:**
+   - **11.1 Geometric Sketch Constraints:** Enhance 2D sketching with simple geometric constraints such as coincident, concentricity, parallelism, perpendicularity, and related sketch relations.
+12. **V-Carve Toolpath & Post-Processing Investigation:**
+   - **12.1 Unexpected Circles on Real Machine:** Investigate V-Carve machining issues causing unexpected circles to be cut on a physical machine (e.g., arc/G2/G3 generation, radius/center encoding, or toolpath corner artifacts).
+13. **Operation UI Clarity & Visual Hierarchy:**
+   - **13.1 Friendly Operation Inspector Layout:** Make the UI more approachable and "friendly" for operations by clearly and graphically representing the most important parameters and status up front, while tucking less important or advanced details "below the fold".
+14. **Open-Boundary & Single-Face Pocket Operations:**
+   - **14.1 Open-Pocket from Single Vertical Face:** Support a pocket operation where the user selects a single vertical face (which may be non-planar, such as cylindrical, rather than strictly planar) and the remaining bounds of the pocket are open against the stock (for example, rounding off the end of a bar). Unlike current tools that require a planar face or a full closed XY loop, the operation should infer the open outer boundary from the stock—or optionally allow selecting stock edges as part of a closed loop if the added UX complexity is warranted.
