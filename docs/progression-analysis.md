@@ -1,13 +1,29 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `8c8ce79` · `v0.45.0`)
+# ChipCutter Project Progression Analysis (`6441f7e` → `6efcd71` · `v0.46.0`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All **557** first-parent mainline commits (`6441f7e` → `8c8ce79`, covering **Phase 45 (`p45-m1–p45-m8`, `v0.45.0`)**: Honest BDD Cleanup & `80%+` Line Coverage Across All 20 Workspace Crates through tagged **`v0.45.0`** (`8c8ce79`) — 17 commits since `v0.44.0` `2fec6f3`, 27 commits since `v0.43.0` `026c0a7`), **6,529** unique blobs (`5,035` `.rs`, `51` `.wgsl`, `407` `.feature`, `1,036` `.md`)  
-> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 16, 2026 07:21 UTC** (**29.3 days**)  
-> **Delivery milestones:** **190 / 190** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8`), **57** tagged releases (`v0.7.0`–`v0.45.0`: `39` minor, `18` patch), **33** gallery cards (**33** embedded `320×198` JPEG thumbnails, `607.5 KB`; **34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`), **58** MCP tools (`49` core headless + `9` live GUI)
+> **Scope analyzed:** All **571** first-parent mainline commits (`6441f7e` → `6efcd71`, covering **Phase 46 (`p46-m1–p46-m5`, `v0.46.0`)**: Viewport Transform Gizmo, Multi-Model Placement, & 2D Drawing Group Scaling through tagged **`v0.46.0`** (`6efcd71`) — 14 commits since `v0.45.0` `8c8ce79`, 31 commits since `v0.44.0` `2fec6f3`), **6,687** unique blobs (`5,152` `.rs`, `51` `.wgsl`, `416` `.feature`, `1,068` `.md`)  
+> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 18, 2026 23:59 UTC** (**32.0 days**)  
+> **Delivery milestones:** **195 / 195** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5`), **58** tagged releases (`v0.7.0`–`v0.46.0`: `40` minor, `18` patch), **33** gallery cards (**33** embedded `320×198` JPEG thumbnails, `607.5 KB`; **34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`), **60** MCP tools (`51` core headless + `9` live GUI)
 
 ---
 
-## 0. Latest Tagged Release Summary — `v0.45.0` (`8c8ce79` · Phase 45 `p45-m1`–`p45-m8`)
+## 0. Latest Tagged Release Summary — `v0.46.0` (`6efcd71` · Phase 46 `p46-m1`–`p46-m5`)
+
+| Metric | `6efcd71` (`v0.46.0`) | `Δ` vs `v0.45.0` (`8c8ce79`) | Notes |
+|---|---:|---:|---|
+| **Total Rust SLOC** | **`519,358`** | `+11,730` (`+2.3%`) | `576,846` physical `.rs` lines (`352,430` shipped 20 crates [`+6,497`: `3,584` prod + `2,913` unit/int tests] + `166,928` `chip-bdd` [`+5,233`]) |
+| **Gherkin `.feature` Specs** | **`4,145` SLOC** | `+101` (`+2.5%`) | **`126`** `.feature` files (`+4` new, `0` edits to `122` pre-existing) · **`486`** Active scenarios (`+17`), **`0` `@ignore`**, `0` `@disabled` (`6.17` avg steps/scen, `1.90` active scen/kLOC) |
+| **Automated Tests** | **`1,225` `#[test]` + `486` BDD + `60` Py** | **`+46`** / **`+17`** / `±0` | **`1,711`** distinct Rust/BDD tests (`929` shipped + `296` `chip-bdd` meta/honesty/negative tests + `486` Active BDD) + **`60/60`** Python telemetry/coverage tests |
+| **4-Driver BDD Parity** | **`1,559 / 1,559`** (`0` NYS · `0` `@ignore`) | **`+47` runs** | `439/439` in-process · `341/341` CLI · `445/445` GUI · `334/334` MCP across `CHIP_BDD_SEEDS=3` |
+| **BDD Code Coverage (`Core 18` · LLVM)** | **`82.41%` L · `62.50%` B** | `-0.10 pp` L · `-0.07 pp` B | **`153,358 / 186,101` lines** (`+1,996` covered / `+2,653` new) & **`24,406 / 39,048` branches** (`All 20`: **`82.99%` L** [`162,370/195,649`] / **`62.51%` B** [`25,131/40,206`]); **ALL `20 / 20` crates `>= 80.0%` lines** (`80.27%`–`97.59%`), `5/5` exact proofs (`0` double-counting), `5` history entries |
+| **Cyclomatic Complexity** | `53,213` total · **`4.60`** avg/fn | `+990` · **`-0.02`** | Continued workspace complexity reduction (`4.62 → 4.60`, well below `4.75` watch ceiling) |
+| **Modularity (`2,500` LOC Ceiling)** | **`0` shipped / `0` `chip-bdd` `> 2.5k`** | `p95` `1,758 → 1,763` (`+5`) | Max shipped `setups_workholding.rs` (`2,451` LOC, `app/mod.rs` untouched at `2,424`), max `chip-bdd` `driver/mod.rs` (`2,498` LOC) |
+| **BDD Step Reuse (Template-Aware)** | **`203 / 1,072` (`18.94%`)** · `2,999` steps · **`2.80×`** | `+5` reused · `124` templates | Exact Rust↔Python parity verified (`--check-step-stats-parity`); `8/8` `honesty_guards.rs` passing |
+| **LLM Token Usage** | **`7.15B`** @HEAD · **`7.16B`** ledger · **`96.0%`** hit | `+153.2M` (`+798K` out) | `31,625` calls @HEAD (`44.27M` out); full ledger `7,156,794,742` total / `44.28M` out (`31,642` calls, **`85.3` out tok/SLOC** vs `85.7` at `v0.45.0`) across `29` active UTC days |
+
+---
+
+## 0b. Prior Tagged Release Summary — `v0.45.0` (`8c8ce79` · Phase 45 `p45-m1`–`p45-m8`)
 
 | Metric | `8c8ce79` (`v0.45.0`) | `Δ` vs `v0.44.0` (`2fec6f3`) | Notes |
 |---|---:|---:|---|
@@ -363,3 +379,18 @@ Released as **`v0.45.0`** (`8c8ce79`, `2026-12-16T07:21:02Z`; `docs/bdd-coverage
   - **`All (20)`:** **`83.10%` lines** (`160,374 / 192,996`, **`+8.95 pp`** vs `v0.44.0`) / **`62.58%` branches** (`24,880 / 39,760`, **`+8.96 pp`**).
   - **All `20 / 20` Crates `>= 80.0%`:** `chip-cad` **`80.27%`** (`+9.30 pp`), `chip-gcode` **`80.55%`** (`+5.89 pp`), **`chip-gui` `80.59%`** (**`+17.06 pp`** even after deleting `deep_coverage.rs`!), `chip-mcp` **`81.47%`** (`+6.20 pp`), `chip-post` **`81.51%`** (`+0.58 pp`), `chip-cli` **`81.58%`** (`+9.60 pp`, `0%` `docgen`), `chip-cam` **`82.66%`** (`+3.13 pp`), `chip-bvh` **`83.61%`**, `chip-sketch` **`83.95%`** (`+7.57 pp`), `chip-stock` **`83.97%`** (`+4.73 pp`), `chip-project` **`84.57%`** (`+9.71 pp`), `chip-tools` **`84.83%`** (`+4.40 pp` post-`H7`), `chip-mesh-io` **`85.08%`** (`+21.25 pp`), `chip-geom2d` **`85.41%`**, `chip-cl` **`86.68%`**, `chip-sim` **`87.10%`**, `chip-math` **`88.75%`** (`+14.99 pp`), `chip-demos` **`94.20%`**, `chip-fixtures` **`94.95%`**, and `chip-machines` **`97.59%`**.
 - **Modularity & Dependency Hygiene:** Zero new external Rust crate dependencies (`cargo deny check` green across default + `flatpak-portal`) and zero touched/new production `.rs` or `.py` files above `2,500` LOC (`crates/chip-gui/src/app/mod.rs` held at `2,424` LOC, `crates/chip-bdd/src/driver/mod.rs` held at `2,481` LOC, workspace `avg_fn_cx` dropped `4.70 → 4.62`).
+
+---
+
+## 7. Phase 46 (`p46-m1`–`p46-m5` · Tagged `v0.46.0` `6efcd71`) Viewport Transform Gizmo, Multi-Model Placement, & 2D Drawing Group Scaling
+
+Released as **`v0.46.0`** (`6efcd71`, `2026-12-18T23:59:51Z`; `docs/bdd-coverage.json` refreshed live on the tagged release commit under `rustc 1.100.1` / `LLVM 23.1.5` with `RAYON_NUM_THREADS=1 WGPU_BACKEND=vulkan`, `schema_version = 2`, `5/5` deduplication proofs `true`, `5` history entries preserving `v0.43.0`, `v0.44.0`, and `v0.45.0` monotonically):
+
+- **Multi-Model Placement & Always-On-Top 3D Transform Gizmo (`p46-m1`, `p46-m3`):** Added `SetupArrangeMode` (`LinearX`, `LinearY`, `GridXY` with `Auto` row-width wrapping), `PartAlignMode` (`Bottoms`, `Tops`, `CenterX`, `CenterY`), and idempotent WCS-Z `ZGroundMode` (`Zero`, `StockBottom`, `CustomZ`) in `chip-project` with full CLI (`setup arrange-parts`, `setup align-parts`) and MCP (`setup_arrange_parts`, `setup_align_parts`, `setup_set_model_pose`, `setup_set_part_pose` — expanding MCP to **`60` tools**: `51` core + `9` GUI) parity; upgraded `chip-gui`'s 3D viewport gizmo with always-on-top Pass 5B rendering, `TranslateXZ`/`TranslateYZ` planar handles (with grazing-angle safety clamp), `PartCenter`/`BottomCenter`/`WcsOrigin` pivots, live numeric drag delta HUD, single-model `G`/`R`/`Esc` discoverability, and a compact two-row Setup Inspector gizmo & placement toolbar.
+- **Whole-Drawing 2D Group Scaling & Transforms (`p46-m2`, `p46-m4`):** Added `SketchLayer::bounding_box_2d` (with custom font threading) and `SketchLayer::transform_entities` in `chip-sketch` across all 7 `SketchEntity` variants (uniform scale, Fit W/H, translate, center-at-origin, rotate around group center/origin/custom anchor, stale expression baking, `PlanarVectorRegion` rebuild, and `mark_sketch_dependent_ops_dirty`), exposed via CLI (`sketch transform`, `sketch import-2d`), MCP (`cad_import_2d`, `sketch_manage`), live `VectorImportModal` `W × H` preview, and a collapsible `SketchInspector` **Layer / Group Transform** card with single atomic `UndoHistory` commit (`<= 1.0 px` 10-frame headless stability).
+- **4-Driver Real-UI BDD Promotion & Post-Phase Audit (`p46-m5` + `dc974f8` / `bf4db8d`):** Promoted **`17`** new Phase 46 contextual BDD scenarios across **`4`** new `.feature` files (zero edits to all `122` pre-existing `.feature` files) to **`486` Active scenarios** across **`126` `.feature` files** (**`1,559 / 1,559`** 4-driver parity: `in-process 439/439`, `cli 341/341`, `gui 445/445`, `mcp 334/334`; `0` NYS, `0` `@ignore`, `8/8` `honesty_guards.rs` passing, `60/60` Python tests green), executing all cross-driver GUI scenarios through real headless `ChipCutterApp` + `egui` frames and viewport pointer drags.
+- **Live 4-Backend LLVM Coverage on Tagged `v0.46.0` (`6efcd71`, `20/20` Workspace Crates Maintained `>= 80.0%` Combined Lines):**
+  - **`Core (18)`:** **`82.41%` lines** (`153,358 / 186,101`, `+1,996` covered across `+2,653` new executable lines) / **`62.50%` branches** (`24,406 / 39,048`, `+251` covered).
+  - **`All (20)`:** **`82.99%` lines** (`162,370 / 195,649`) / **`62.51%` branches** (`25,131 / 40,206`).
+  - **All `20 / 20` Crates `>= 80.0%`:** `chip-cad` **`80.27%`**, `chip-sketch` **`80.54%`**, `chip-gcode` **`80.55%`**, **`chip-gui` `80.61%`** (`+0.02 pp`), `chip-cli` **`81.40%`**, **`chip-mcp` `81.51%`** (`+0.04 pp`), `chip-post` **`81.51%`**, `chip-cam` **`82.66%`**, `chip-bvh` **`83.61%`**, `chip-stock` **`83.97%`**, `chip-project` **`84.23%`**, `chip-tools` **`84.83%`**, `chip-mesh-io` **`85.08%`**, `chip-geom2d` **`85.41%`**, `chip-cl` **`86.68%`**, `chip-sim` **`87.10%`**, `chip-math` **`88.75%`**, `chip-demos` **`94.20%`**, `chip-fixtures` **`94.95%`**, and `chip-machines` **`97.59%`**.
+- **Modularity & Dependency Hygiene:** Zero new external Rust crate dependencies (`cargo deny check` green across default + `flatpak-portal`), zero files `> 2,500` LOC (`setups_workholding.rs` `2,451`, `app/mod.rs` untouched at `2,424`, `driver/mod.rs` `2,498`), and workspace `avg_fn_cx` dropped further `4.62 → 4.60`.

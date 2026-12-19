@@ -274,6 +274,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+50,946 Rust SLOC (+111 #[test] + +177 BDD -> 1,648 distinct tests: 1,179 #[test] + 469 Active BDD across 122 features, 1,512/1,512 4-driver parity, 0 NYS, 0 @ignore), "
         "60/60 Python tests, 0 new Rust deps, template-aware reuse 198/1,025 (19.32%, 2.86x across 2,935 inv, 124 templates), avg_fn_cx 4.62 (-0.08), 0 files >2.5k"
     ),
+    "v0.46.0": (
+        "Phase 46 (p46-m1\u2013p46-m5): Viewport Transform Gizmo, Multi-Model Placement, & 2D Drawing Group Scaling \u2014 "
+        "added multi-model arrangement (LinearX, LinearY, GridXY with Auto row-width wrapping), part-to-part alignment (Bottoms, Tops, CenterX, CenterY), & idempotent WCS-Z grounding (Zero, StockBottom, CustomZ) in chip-project with full CLI/MCP parity (setup arrange-parts/align-parts; setup_arrange_parts/setup_align_parts -> 60 MCP tools: 51 core + 9 GUI) (p46-m1), "
+        "added whole-drawing 2D group scaling & transforms across all 7 SketchEntity variants (uniform scale, Fit W/H, translate, center-at-origin, rotate, custom font bounds, PlanarVectorRegion rebuild, dirty-op invalidation) in chip-sketch with CLI/MCP parity (p46-m2), "
+        "upgraded the 3D viewport gizmo with always-on-top Pass 5B rendering, TranslateXZ/TranslateYZ planar handles with grazing-angle clamp, PartCenter/BottomCenter/WcsOrigin pivots, live numeric drag delta HUD, single-model G/R/Esc discoverability, & compact two-row Setup Inspector gizmo/placement toolbar (p46-m3), "
+        "added VectorImportModal live W x H scale/fit/center/rotate preview & collapsible Sketch Inspector Layer / Group Transform card with single atomic Undo (p46-m4), "
+        "and promoted 17 contextual BDD scenarios across 4 new .feature files (0 edits to 122 pre-existing features) verified live across all 4 drivers (486 Active across 126 features, 1,559/1,559 parity, 0 NYS, 0 @ignore, 8/8 honesty_guards) while holding 20/20 workspace crates >= 80.0% lines under LLVM 23.1.5 (80.27%\u201397.59%, chip-gui 80.61% [+0.02pp]; Core 18: 82.41% L [153,358/186,101] / 62.50% B [24,406/39,048]; All 20: 82.99% L [162,370/195,649] / 62.51% B [25,131/40,206]; 5/5 proofs, 0 double-counting) (p46-m5); "
+        "+11,730 Rust SLOC (+46 #[test] + +17 BDD -> 1,711 distinct tests: 1,225 #[test] + 486 Active BDD), "
+        "60/60 Python tests, 0 new Rust deps, template-aware reuse 203/1,072 (18.94%, 2.80x across 2,999 inv, 124 templates), avg_fn_cx 4.60 (-0.02), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -459,6 +469,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1797405662,
         "label": "Phase 45 \u00b7 v0.45.0 Honest BDD & 20/20 >=80%",
         "detail": "p45-m1\u2013p45-m8: Closed 27/27 stretched-step BDD anti-patterns (deleted deep_coverage.rs, locked Rules 8\u20139 honesty_guards.rs 8/8), added live GUI-MCP bridge & headless wgpu viewport BDD, +177 BDD scenarios across +26 .feature files -> 469 Active across 122 features (1,512/1,512 4-driver parity, 0 NYS, 0 @ignore); ALL 20/20 crates >= 80.0% lines (80.27%\u201397.59%, chip-gui 80.59% [+17.06pp], chip-cli 81.58% [0% docgen]), Core 18 82.51% L (+9.42pp) / 62.57% B (+9.22pp), All 20 83.10% L (+8.95pp) / 62.58% B (+8.96pp) (5/5 proofs, 0 double-counting); +50,946 SLOC, 1,648 tests + 60 Py, 124 templates (198/1,025 = 19.32%, 2.86x across 2,935 inv), Cx 4.62 (-0.08), 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1797638391,
+        "label": "Phase 46 \u00b7 v0.46.0 Gizmo & 2D Group Scaling",
+        "detail": "p46-m1\u2013p46-m5: Multi-model LinearX/LinearY/GridXY arrange, align, & WCS-Z grounding (chip-project/CLI/MCP -> 60 MCP tools), always-on-top 3D viewport gizmo (TranslateXZ/YZ planes, pivots, live drag HUD, single-model G/R/Esc), & whole-drawing 2D group scaling/transform across all 7 SketchEntity variants (chip-sketch/CLI/MCP/VectorImportModal/SketchInspector atomic Undo); +17 BDD scenarios across +4 .feature files (0 edits to 122 existing) -> 486 Active across 126 features (1,559/1,559 4-driver parity, 0 NYS, 0 @ignore, 8/8 honesty_guards); ALL 20/20 crates >= 80.0% lines (80.27%\u201397.59%, chip-gui 80.61%), Core 18 82.41% L / 62.50% B, All 20 82.99% L / 62.51% B (5/5 proofs, 0 double-counting); +11,730 SLOC, 1,711 tests + 60 Py, reuse 203/1,072 (18.94%, 2.80x across 2,999 inv), Cx 4.60 (-0.02), 0 >2.5k",
         "kind": "milestone",
     },
 ]
