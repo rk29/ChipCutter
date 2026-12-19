@@ -1,16 +1,19 @@
 use chip_cad::CadDocument;
 use chip_cam::{
-    BoundaryPreviewOverlay, ExtractedSelectionSummary, MachiningBoundaryMode, Operation,
-    OperationKind, PocketBoundaryMode, ResolvedHeights, ResolvedRotaryWindow, ResolvedSetup,
-    RotaryAxialBoundaryMode, StrategyParams, SurfaceMesh3D, ToolContainmentMode,
-    resolve_rotary_window_for_preview,
+    BoundaryPreviewOverlay, ExtractedSelectionSummary, GeometrySelectionItem,
+    MachiningBoundaryMode, Operation, OperationKind, PocketBoundaryMode, ResolvedHeights,
+    ResolvedRotaryWindow, ResolvedSetup, RotaryAxialBoundaryMode, StrategyParams, SurfaceMesh3D,
+    ToolContainmentMode, resolve_rotary_window_for_preview,
 };
 use chip_math::{DisplayUnit, EvalContext};
 use chip_tools::Tool;
 
 use crate::{
     theme::ThemeTokens,
-    widgets::{BannerKind, InspectorForm, inline_banner, inspector_grid, section_card},
+    widgets::{
+        BadgeTone, BannerKind, InspectorForm, badge_pill, inline_banner, inspector_grid,
+        section_card,
+    },
 };
 
 const CONTAINMENT_ORDER: [ToolContainmentMode; 3] = [
@@ -550,9 +553,13 @@ pub(super) fn show_contour_cutting_area_card(
     eval_ctx: &EvalContext,
     mutated_label: &mut Option<&'static str>,
 ) {
-    let StrategyParams::Contour2D(p) = op.strategy_mut() else {
-        return;
-    };
+    let has_all_silhouettes = op.selections.iter().any(|s| {
+        matches!(
+            s,
+            GeometrySelectionItem::PartOuterSilhouettes { part_keys } if part_keys.is_empty()
+        )
+    });
+    let mut toggle_silhouettes = false;
 
     section_card(
         ui,
@@ -560,30 +567,78 @@ pub(super) fn show_contour_cutting_area_card(
         "Cutting Area / Machining Boundary",
         true,
         |ui| {
-            inspector_grid(ui, ("geom_contour_area_grid", setup_idx, op_idx), |ui| {
-                let mut f =
-                    InspectorForm::new(ui, ("geom_contour_area_form", setup_idx, op_idx), eval_ctx);
-                f.set_tip(
-                    "Trim generated 2D contour passes to remain inside Setup Stock XY bounds",
-                )
-                .check(
-                    "Stock Clip",
-                    &mut p.clip_to_stock_bounds,
-                    "Clip to Stock Bounds",
-                    "Toggle Contour Stock Clipping",
-                );
-                f.set_tip("Extend open 2D profile start and end tangentially past stock edges")
-                    .len(
-                        "Open Chain Extension",
-                        &mut p.open_chain_extension,
-                        "Edit Open Chain Extension",
+            if let StrategyParams::Contour2D(p) = op.strategy_mut() {
+                inspector_grid(ui, ("geom_contour_area_grid", setup_idx, op_idx), |ui| {
+                    let mut f = InspectorForm::new(
+                        ui,
+                        ("geom_contour_area_form", setup_idx, op_idx),
+                        eval_ctx,
                     );
-                if let Some(lbl) = f.take_undo_label() {
-                    *mutated_label = Some(lbl);
+                    f.set_tip(
+                        "Trim generated 2D contour passes to remain inside Setup Stock XY bounds",
+                    )
+                    .check(
+                        "Stock Clip",
+                        &mut p.clip_to_stock_bounds,
+                        "Clip to Stock Bounds",
+                        "Toggle Contour Stock Clipping",
+                    );
+                    f.set_tip("Extend open 2D profile start and end tangentially past stock edges")
+                        .len(
+                            "Open Chain Extension",
+                            &mut p.open_chain_extension,
+                            "Edit Open Chain Extension",
+                        );
+                    if let Some(lbl) = f.take_undo_label() {
+                        *mutated_label = Some(lbl);
+                    }
+                });
+            }
+
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if has_all_silhouettes {
+                    badge_pill(ui, "Part Outer Silhouettes Active", BadgeTone::Clean);
+                    if ui
+                        .small_button("Remove Silhouettes")
+                        .on_hover_text(
+                            "Remove automatic Part Outer Silhouettes selection from this contour operation",
+                        )
+                        .clicked()
+                    {
+                        toggle_silhouettes = true;
+                    }
+                } else if ui
+                    .small_button("+ All Part Outer Silhouettes")
+                    .on_hover_text(
+                        "Target the outer 2D XY perimeter contour of every included nested or patterned 3D part in this Setup",
+                    )
+                    .clicked()
+                {
+                    toggle_silhouettes = true;
                 }
             });
         },
     );
+
+    if toggle_silhouettes {
+        if has_all_silhouettes {
+            op.selections.retain(|s| {
+                !matches!(
+                    s,
+                    GeometrySelectionItem::PartOuterSilhouettes { part_keys } if part_keys.is_empty()
+                )
+            });
+            *mutated_label = Some("Remove Part Outer Silhouettes");
+        } else {
+            op.selections
+                .push(GeometrySelectionItem::PartOuterSilhouettes {
+                    part_keys: Vec::new(),
+                });
+            *mutated_label = Some("Add Part Outer Silhouettes");
+        }
+    }
 }
 
 fn region_set_aabb(region: &chip_cam::RegionSet2D) -> Option<chip_math::Aabb2> {

@@ -30,6 +30,20 @@ pub(super) enum PartPlacementBatchAction {
         reference_part: Option<String>,
         undo_label: &'static str,
     },
+    ApplyPattern {
+        request: super::nesting_patterns_card::GuiPatternApplyRequest,
+        undo_label: &'static str,
+    },
+    ClearPatterns {
+        undo_label: &'static str,
+    },
+    NestSheet {
+        spec: chip_cam::SheetNestSpec,
+        undo_label: &'static str,
+    },
+    ClearNest {
+        undo_label: &'static str,
+    },
 }
 
 pub(super) struct PartPlacementsCardCtx<'a> {
@@ -326,7 +340,7 @@ fn compute_auto_grid_row_width_mm(
     (row_w + 0.05).max(0.05)
 }
 
-fn part_display_label(
+pub(super) fn part_display_label(
     key: &PartKey,
     part_models: &[ModelEntry],
     part_cads: &BTreeMap<String, Arc<CadDocument>>,
@@ -396,7 +410,13 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
             ),
             |ui| {
                 let selected_text = match ctx.selected_setup_part.as_ref() {
-                    Some(pk) => part_display_label(pk, ctx.part_models, ctx.part_cads),
+                    Some(pk) => {
+                        let base = part_display_label(pk, ctx.part_models, ctx.part_cads);
+                        match &pk.instance_id {
+                            Some(inst) => format!("{base} [#{inst}]"),
+                            None => base,
+                        }
+                    }
                     None => "All Parts (Uniform)".to_string(),
                 };
                 egui::ComboBox::from_id_salt(("setup_part_selector_cb", setup_idx))
@@ -419,9 +439,22 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
                             let pk = pl.part_key();
                             let is_sel = ctx.selected_setup_part.as_ref() == Some(&pk);
                             let lbl = part_display_label(&pk, ctx.part_models, ctx.part_cads);
+                            let inst_tag = match &pl.instance_id {
+                                Some(inst) => format!(" [#{inst}]"),
+                                None => String::new(),
+                            };
+                            let mirror_tag = match (pl.mirror_x, pl.mirror_y) {
+                                (true, true) => " [MX MY]",
+                                (true, false) => " [MX]",
+                                (false, true) => " [MY]",
+                                (false, false) => "",
+                            };
                             let tag = if pl.included { "[In]" } else { "[Excluded]" };
                             if ui
-                                .selectable_label(is_sel, format!("{lbl} {tag}"))
+                                .selectable_label(
+                                    is_sel,
+                                    format!("{lbl}{inst_tag}{mirror_tag} {tag}"),
+                                )
                                 .clicked()
                             {
                                 *ctx.selected_setup_part = Some(pk);
@@ -434,38 +467,58 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
 
     ui.add_space(4.0);
 
-    // 2. Compact include/exclude & selection list for every part/body
+    // 2. Compact include/exclude, instance badges, inline MX/MY mirror toggles, & selection list
     let mut toggle_include: Option<(PartKey, bool)> = None;
-    for pl in &effective {
+    let mut toggle_mirror: Option<(PartKey, bool, bool)> = None;
+    for (pl_idx, pl) in effective.iter().enumerate() {
         let pk = pl.part_key();
         let mut inc = pl.included;
         let is_last_included = inc && included_count <= 1;
         let is_sel = ctx.selected_setup_part.as_ref() == Some(&pk);
         let label = part_display_label(&pk, ctx.part_models, ctx.part_cads);
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let cb_tip = if is_last_included {
-                "At least one part must remain included in this Setup"
-            } else {
-                "Include or exclude this part from stock bounds, toolpaths, and simulation"
-            };
-            if ui
-                .add_enabled(!is_last_included, egui::Checkbox::without_text(&mut inc))
-                .on_hover_text(cb_tip)
-                .changed()
-            {
-                toggle_include = Some((pk.clone(), inc));
-            }
-            if ui.selectable_label(is_sel, label).clicked() {
-                *ctx.selected_setup_part = Some(pk);
-            }
-            if !pl.included {
-                badge_pill(ui, "Excluded", BadgeTone::Neutral);
-            } else if !pl.transform.is_identity() {
-                let t = pl.transform.translate_mm;
-                ui.weak(format!("[{:.1}, {:.1}, {:.1}]", t[0], t[1], t[2]));
-            }
+        ui.push_id(("setup_part_row", setup_idx, pl_idx), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let cb_tip = if is_last_included {
+                    "At least one part must remain included in this Setup"
+                } else {
+                    "Include or exclude this part from stock bounds, toolpaths, and simulation"
+                };
+                if ui
+                    .add_enabled(!is_last_included, egui::Checkbox::without_text(&mut inc))
+                    .on_hover_text(cb_tip)
+                    .changed()
+                {
+                    toggle_include = Some((pk.clone(), inc));
+                }
+                if ui.selectable_label(is_sel, label).clicked() {
+                    *ctx.selected_setup_part = Some(pk.clone());
+                }
+                if let Some(inst) = &pl.instance_id {
+                    badge_pill(ui, &format!("#{inst}"), BadgeTone::Info);
+                }
+                if ui
+                    .selectable_label(pl.mirror_x, "MX")
+                    .on_hover_text("Mirror part across local X (YZ plane)")
+                    .clicked()
+                {
+                    toggle_mirror = Some((pk.clone(), !pl.mirror_x, pl.mirror_y));
+                }
+                if ui
+                    .selectable_label(pl.mirror_y, "MY")
+                    .on_hover_text("Mirror part across local Y (XZ plane)")
+                    .clicked()
+                {
+                    toggle_mirror = Some((pk.clone(), pl.mirror_x, !pl.mirror_y));
+                }
+                if !pl.included {
+                    badge_pill(ui, "Excluded", BadgeTone::Neutral);
+                } else if !pl.transform.is_identity() {
+                    let t = pl.transform.translate_mm;
+                    ui.weak(format!("[{:.1}, {:.1}, {:.1}]", t[0], t[1], t[2]));
+                }
+            });
         });
     }
 
@@ -482,6 +535,23 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
                 "Include Part in Setup"
             } else {
                 "Exclude Part from Setup"
+            });
+        }
+    } else if let Some((key, new_mx, new_my)) = toggle_mirror {
+        seed_placements_in_place(ctx.setup, ctx.part_models, ctx.part_cads);
+        if let Some(pl) = ctx
+            .setup
+            .part_placements
+            .iter_mut()
+            .find(|p| p.part_key() == key)
+        {
+            let x_changed = pl.mirror_x != new_mx;
+            pl.mirror_x = new_mx;
+            pl.mirror_y = new_my;
+            *ctx.mutated_label = Some(if x_changed {
+                "Toggle Part Mirror X"
+            } else {
+                "Toggle Part Mirror Y"
             });
         }
     }
@@ -645,10 +715,7 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
         let ref_sel = ctx
             .selected_setup_part
             .as_ref()
-            .map(|pk| match pk.body_index {
-                Some(bi) => format!("{}:{bi}", pk.model_id),
-                None => pk.model_id.clone(),
-            });
+            .map(PartKey::selector_string);
         for (mode, label, undo_label, tip) in [
             (
                 PartAlignMode::Bottoms,
@@ -695,8 +762,21 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
         return;
     };
     let cur_xf = cur_pl.transform;
+    let cur_mx = cur_pl.mirror_x;
+    let cur_my = cur_pl.mirror_y;
     let local_aabb = part_local_aabb(&sel_key, ctx.part_cads);
-    let posed_aabb = transform_aabb(&local_aabb, &cur_xf);
+    let posed_aabb = ctx
+        .part_cads
+        .get(&sel_key.model_id)
+        .map(|doc| {
+            let body_filter: Vec<chip_cad::BodyId> = sel_key
+                .body_index
+                .map(chip_cad::BodyId)
+                .into_iter()
+                .collect();
+            cur_pl.posed_aabb_for_doc(doc, &body_filter)
+        })
+        .unwrap_or_else(|| transform_aabb(&local_aabb, &cur_xf));
     let pivot = if posed_aabb.is_valid() {
         posed_aabb.center()
     } else {
@@ -713,10 +793,55 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
 
     ui.horizontal_wrapped(|ui| {
         ui.strong(part_display_label(&sel_key, ctx.part_models, ctx.part_cads));
+        if let Some(inst) = &cur_pl.instance_id {
+            badge_pill(ui, &format!("#{inst}"), BadgeTone::Info);
+        }
+        if cur_mx {
+            badge_pill(ui, "MX", BadgeTone::Accent);
+        }
+        if cur_my {
+            badge_pill(ui, "MY", BadgeTone::Accent);
+        }
         if !cur_pl.included {
             badge_pill(ui, "Excluded", BadgeTone::Neutral);
         }
     });
+
+    // Per-placement Mirror X / Mirror Y checkboxes
+    let mut next_mx = cur_mx;
+    let mut next_my = cur_my;
+    let mut mirror_edited: Option<&'static str> = None;
+    ui.add_space(3.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if ui
+            .checkbox(&mut next_mx, "Mirror X")
+            .on_hover_text("Reflect this part placement across its local X axis (YZ plane)")
+            .changed()
+        {
+            mirror_edited = Some("Toggle Part Mirror X");
+        }
+        if ui
+            .checkbox(&mut next_my, "Mirror Y")
+            .on_hover_text("Reflect this part placement across its local Y axis (XZ plane)")
+            .changed()
+        {
+            mirror_edited = Some("Toggle Part Mirror Y");
+        }
+    });
+    if let Some(lbl) = mirror_edited {
+        seed_placements_in_place(ctx.setup, ctx.part_models, ctx.part_cads);
+        if let Some(pl) = ctx
+            .setup
+            .part_placements
+            .iter_mut()
+            .find(|p| p.part_key() == sel_key)
+        {
+            pl.mirror_x = next_mx;
+            pl.mirror_y = next_my;
+            *ctx.mutated_label = Some(lbl);
+        }
+    }
 
     // 3D Transform Gizmo bar
     ui.add_space(4.0);
@@ -1032,6 +1157,7 @@ mod tests {
                                     part_cads: &part_cads,
                                     selected_setup_part: &mut selected_part,
                                     part_gizmo: &mut gizmo,
+                                    nesting_ui: None,
                                 }),
                             },
                         );
@@ -1145,6 +1271,7 @@ mod tests {
                                     part_cads: &part_cads,
                                     selected_setup_part: &mut selected_part,
                                     part_gizmo: &mut gizmo,
+                                    nesting_ui: None,
                                 }),
                             },
                         );
@@ -1252,6 +1379,7 @@ mod tests {
                                     part_cads: &part_cads,
                                     selected_setup_part: &mut selected_part,
                                     part_gizmo: &mut gizmo,
+                                    nesting_ui: None,
                                 }),
                             },
                         );
@@ -1357,6 +1485,7 @@ mod tests {
                                     part_cads: &part_cads,
                                     selected_setup_part: &mut selected_part,
                                     part_gizmo: &mut gizmo,
+                                    nesting_ui: None,
                                 }),
                             },
                         );
@@ -1478,6 +1607,7 @@ mod tests {
                                         part_cads: &part_cads,
                                         selected_setup_part: selected_part,
                                         part_gizmo: gizmo,
+                                        nesting_ui: None,
                                     }),
                                 },
                             );

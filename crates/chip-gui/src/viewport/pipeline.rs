@@ -1297,6 +1297,13 @@ fn compute_scene_edges_signature(
             entry.is_focused.hash(&mut h);
             entry.cache_key.hash(&mut h);
             entry.toolpath.tab_markers_wcs.len().hash(&mut h);
+            entry
+                .toolpath
+                .tab_markers_wcs
+                .iter()
+                .filter(|t| t.is_shared_bridge)
+                .count()
+                .hash(&mut h);
         }
     }
 
@@ -1310,6 +1317,7 @@ fn compute_scene_edges_signature(
             tab.width_mm.to_bits().hash(&mut h);
             tab.height_mm.to_bits().hash(&mut h);
             tab.is_triangular.hash(&mut h);
+            tab.is_shared_bridge.hash(&mut h);
         }
     }
 

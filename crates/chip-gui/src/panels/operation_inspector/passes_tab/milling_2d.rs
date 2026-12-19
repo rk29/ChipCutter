@@ -272,6 +272,28 @@ pub(super) fn show_contour2d_params(
                             f.drag("Tab Count", count, 1..=32, 0.25, "", "Edit Tab Count");
                         }
                     }
+
+                    f.set_tip(
+                        "Bridge closely spaced opposing nested contours with synchronized shared holding tabs so neither pass severs the bridge",
+                    );
+                    f.check(
+                        "Shared Tabs",
+                        &mut p.tabs.shared_tabs,
+                        "Shared Holding Tabs",
+                        "Toggle Shared Holding Tabs",
+                    );
+                    if p.tabs.shared_tabs {
+                        f.set_tip(
+                            "Optional maximum wall-to-wall gap between opposing contours for shared bridge pairing (unchecked = Auto: 1.5 * tool_d + 2 mm)",
+                        );
+                        f.override_length_row(
+                            "Max Bridge Gap",
+                            &mut p.tabs.shared_tab_max_gap_mm,
+                            12.0,
+                            "(auto)",
+                            "Edit Shared Tab Max Bridge Gap",
+                        );
+                    }
                 }
             });
 

@@ -2,10 +2,18 @@ mod fixture_plate_editor;
 mod fixtures_catalog_editors;
 mod fixtures_tab;
 mod heights_tab;
+pub mod nesting_patterns_card;
+#[cfg(test)]
+mod nesting_patterns_tests;
 pub(crate) mod part_placements_card;
 mod rotary_tab;
 mod stock_tab;
 mod wcs_tab;
+
+pub use nesting_patterns_card::{
+    GuiGrainMode, GuiMirrorAxis, GuiPatternMode, NestingCardSection, SetupNestingFormState,
+    SetupNestingUiState, format_nest_report_summary,
+};
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -18,9 +26,9 @@ use chip_cad::{
     rotation_matrix_to_xyz_euler_deg,
 };
 use chip_cam::{
-    AxisAnchor, BoxAnchor27, FixtureBody, ResolvedFixtureSolid, ResolvedSetup, RotaryConfig, Setup,
-    SetupHeights, SetupModelTransform, SetupPartPlacement, StockConfig, StockTransform, WcsConfig,
-    WorkOffsetSlot,
+    AxisAnchor, BoxAnchor27, FixtureBody, MirrorPlane, PartPatternSpec, ResolvedFixtureSolid,
+    ResolvedSetup, RotaryConfig, Setup, SetupHeights, SetupModelTransform, SetupPartPlacement,
+    SheetNestSpec, StockConfig, StockTransform, WcsConfig, WorkOffsetSlot,
 };
 use chip_machines::MachineDefinition;
 use chip_math::{DVec3, EvalContext};
@@ -54,11 +62,13 @@ pub struct SetupInspectorResult {
 }
 
 /// Optional multi-part / multi-body state passed to [`show_setup_inspector`] for per-part
-/// inclusion, independent placement, Quick Arrange, and 3D transform gizmo controls.
+/// inclusion, independent placement, Quick Arrange, patterned instancing, 2D sheet nesting,
+/// and 3D transform gizmo controls.
 pub struct SetupMultiPartCtx<'a> {
     pub part_cads: &'a BTreeMap<String, Arc<CadDocument>>,
     pub selected_setup_part: &'a mut Option<PartKey>,
     pub part_gizmo: &'a mut crate::viewport::gizmos::PartTransformGizmoState,
+    pub nesting_ui: Option<&'a mut SetupNestingUiState>,
 }
 
 /// Live rapid-avoidance and collision summary shown inside the `[Fixtures]` Setup tab (`M61`).
@@ -104,6 +114,8 @@ struct SetupParamsSnapshot {
     target_bodies: Vec<BodyId>,
     model_transform: SetupModelTransform,
     part_placements: Vec<SetupPartPlacement>,
+    part_patterns: Vec<PartPatternSpec>,
+    sheet_nest: Option<SheetNestSpec>,
     wcs_slot: WorkOffsetSlot,
     post_profile: String,
     wcs: WcsConfig,
@@ -124,6 +136,8 @@ impl SetupParamsSnapshot {
             target_bodies: setup.target_bodies.clone(),
             model_transform: setup.model_transform,
             part_placements: setup.part_placements.clone(),
+            part_patterns: setup.part_patterns.clone(),
+            sheet_nest: setup.sheet_nest.clone(),
             wcs_slot: setup.wcs_slot,
             post_profile: setup.post_profile.clone(),
             wcs: setup.wcs.clone(),
@@ -143,6 +157,8 @@ impl SetupParamsSnapshot {
         setup.target_bodies = self.target_bodies;
         setup.model_transform = self.model_transform;
         setup.part_placements = self.part_placements;
+        setup.part_patterns = self.part_patterns;
+        setup.sheet_nest = self.sheet_nest;
         setup.wcs_slot = self.wcs_slot;
         setup.post_profile = self.post_profile;
         setup.wcs = self.wcs;
@@ -487,13 +503,14 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
     );
 
     if let Some(action) = batch_action
-        && let Some(mp) = multi_part.as_ref()
+        && let Some(mp) = multi_part.as_mut()
     {
         let part_cads_owned: std::collections::BTreeMap<String, CadDocument> = mp
             .part_cads
             .iter()
             .map(|(k, v)| (k.clone(), (**v).clone()))
             .collect();
+        let setup_id_str = project.setups[setup_idx].id.clone();
         let mut pre_doc = project.clone();
         pre_setup.restore_into(&mut pre_doc.setups[setup_idx]);
         match action {
@@ -526,6 +543,162 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                 {
                     history.record_before_edit(undo_label, None, &pre_doc);
                     result.part_placements_changed = true;
+                }
+            }
+            part_placements_card::PartPlacementBatchAction::ApplyPattern {
+                request,
+                undo_label,
+            } => {
+                let apply_res = match request {
+                    nesting_patterns_card::GuiPatternApplyRequest::Single(spec) => {
+                        chip_project::apply_part_pattern(project, setup_idx, &part_cads_owned, spec)
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                    }
+                    nesting_patterns_card::GuiPatternApplyRequest::MirrorXY {
+                        source,
+                        offset_mm,
+                        keep_original,
+                    } => {
+                        let pid_x =
+                            chip_project::next_pattern_id(&project.setups[setup_idx], "mirror_x");
+                        let spec_x = PartPatternSpec::Mirror {
+                            pattern_id: pid_x.clone(),
+                            source: source.clone(),
+                            plane: MirrorPlane::Yz,
+                            offset_mm,
+                            keep_original,
+                        };
+                        let step1 = chip_project::apply_part_pattern(
+                            project,
+                            setup_idx,
+                            &part_cads_owned,
+                            spec_x,
+                        );
+                        match step1 {
+                            Err(e) => Err(e.to_string()),
+                            Ok(_) => {
+                                let pid_y = chip_project::next_pattern_id(
+                                    &project.setups[setup_idx],
+                                    "mirror_y",
+                                );
+                                let spec_y = PartPatternSpec::Mirror {
+                                    pattern_id: pid_y,
+                                    source: source.clone(),
+                                    plane: MirrorPlane::Xz,
+                                    offset_mm,
+                                    keep_original,
+                                };
+                                match chip_project::apply_part_pattern(
+                                    project,
+                                    setup_idx,
+                                    &part_cads_owned,
+                                    spec_y,
+                                ) {
+                                    Err(e) => {
+                                        *project = pre_doc.clone();
+                                        Err(e.to_string())
+                                    }
+                                    Ok(_) => {
+                                        let pid_xy = chip_project::next_pattern_id(
+                                            &project.setups[setup_idx],
+                                            "mirror_xy",
+                                        );
+                                        let mirrored_x_src =
+                                            source.with_instance(format!("{pid_x}_mirror_x"));
+                                        let spec_xy = PartPatternSpec::Mirror {
+                                            pattern_id: pid_xy,
+                                            source: mirrored_x_src,
+                                            plane: MirrorPlane::Xz,
+                                            offset_mm,
+                                            keep_original: true,
+                                        };
+                                        match chip_project::apply_part_pattern(
+                                            project,
+                                            setup_idx,
+                                            &part_cads_owned,
+                                            spec_xy,
+                                        ) {
+                                            Ok(_) => Ok(()),
+                                            Err(e) => {
+                                                *project = pre_doc.clone();
+                                                Err(e.to_string())
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match apply_res {
+                    Ok(()) => {
+                        history.record_before_edit(undo_label, None, &pre_doc);
+                        result.part_placements_changed = true;
+                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                            nui.for_setup_mut(&setup_id_str).last_pattern_error = None;
+                        }
+                    }
+                    Err(err_msg) => {
+                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                            nui.for_setup_mut(&setup_id_str).last_pattern_error = Some(err_msg);
+                        }
+                    }
+                }
+            }
+            part_placements_card::PartPlacementBatchAction::ClearPatterns { undo_label } => {
+                match chip_project::remove_part_pattern(project, setup_idx, None) {
+                    Ok(_) => {
+                        project.setups[setup_idx].sheet_nest = None;
+                        history.record_before_edit(undo_label, None, &pre_doc);
+                        result.part_placements_changed = true;
+                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                            let form = nui.for_setup_mut(&setup_id_str);
+                            form.last_pattern_error = None;
+                            form.last_nest_report = None;
+                            form.last_nest_error = None;
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                            nui.for_setup_mut(&setup_id_str).last_pattern_error =
+                                Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            part_placements_card::PartPlacementBatchAction::NestSheet { spec, undo_label } => {
+                match chip_project::nest_setup_sheet(project, setup_idx, &part_cads_owned, &spec) {
+                    Ok(report) => {
+                        history.record_before_edit(undo_label, None, &pre_doc);
+                        result.part_placements_changed = true;
+                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                            let form = nui.for_setup_mut(&setup_id_str);
+                            form.last_nest_report = Some(report);
+                            form.last_nest_error = None;
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                            nui.for_setup_mut(&setup_id_str).last_nest_error = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            part_placements_card::PartPlacementBatchAction::ClearNest { undo_label } => {
+                let _ = chip_project::remove_part_pattern(
+                    project,
+                    setup_idx,
+                    Some(chip_project::SHEET_NEST_PATTERN_ID),
+                );
+                project.setups[setup_idx].sheet_nest = None;
+                project.mark_setup_and_carryover_dependents_dirty(setup_idx);
+                history.record_before_edit(undo_label, None, &pre_doc);
+                result.part_placements_changed = true;
+                if let Some(nui) = mp.nesting_ui.as_deref_mut() {
+                    let form = nui.for_setup_mut(&setup_id_str);
+                    form.last_nest_report = None;
+                    form.last_nest_error = None;
                 }
             }
         }

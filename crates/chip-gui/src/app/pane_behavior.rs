@@ -1016,6 +1016,7 @@ impl PaneBehavior<'_> {
                                     part_cads: &part_cad_arcs,
                                     selected_setup_part: &mut tab.selection.selected_setup_part,
                                     part_gizmo: &mut tab.selection.part_gizmo,
+                                    nesting_ui: Some(&mut tab.selection.nesting_ui),
                                 }),
                             },
                         );

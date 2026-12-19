@@ -9,7 +9,9 @@ use std::{
 };
 
 use chip_cad::PartKey;
-use chip_cam::{ReachAnalysisResult, TabMarker3D};
+use chip_cam::{
+    ReachAnalysisResult, SetupPartPlacement, SheetNestReport, StrategyParams, TabMarker3D,
+};
 use chip_machines::MachineDefinition;
 use chip_math::Ray3;
 use chip_tools::ToolLibrary;
@@ -34,6 +36,7 @@ use crate::{
         post_profile_inspector::PostProfileInspectorModalState,
         project_properties::ProjectPropertiesModalState,
         settings::SettingsSection,
+        setup_inspector::SetupNestingFormState,
         tool_library::ToolLibraryModalState,
         vector_import_modal::VectorImportModalState,
         welcome_gallery::{WelcomeGalleryAction, show_welcome_view},
@@ -938,5 +941,108 @@ impl ChipCutterApp {
     /// Returns the currently highlighted 1-based G-code line in standalone Backplot Mode, if any.
     pub fn backplot_active_gcode_line(&self) -> Option<usize> {
         self.tab_manager.active_tab()?.backplot.active_line
+    }
+
+    // ── Read-Only Pattern, Sheet Nesting, & Shared-Tab Inspection Helpers (`p47-m5`/`p47-m6`) ──
+
+    /// Read-only access to the active tab's per-setup pattern & 2D sheet nesting UI form state.
+    #[must_use]
+    pub fn setup_nesting_ui_state(&self, setup_idx: usize) -> Option<&SetupNestingFormState> {
+        let tab = self.tab_manager.active_tab()?;
+        let setup = tab.project.setups.get(setup_idx)?;
+        tab.selection.nesting_ui.for_setup(&setup.id)
+    }
+
+    /// Read-only access to the last [`SheetNestReport`] stored in the active tab for `setup_idx`.
+    #[must_use]
+    pub fn last_sheet_nest_report(&self, setup_idx: usize) -> Option<&SheetNestReport> {
+        self.setup_nesting_ui_state(setup_idx)?
+            .last_nest_report
+            .as_ref()
+    }
+
+    /// Returns the formatted utilization + overflow status summary rendered in the Setup Inspector
+    /// for the active tab's `setup_idx`, if a sheet nest report is present.
+    #[must_use]
+    pub fn last_sheet_nest_status_text(&self, setup_idx: usize) -> Option<String> {
+        self.setup_nesting_ui_state(setup_idx)?
+            .last_nest_status_text()
+    }
+
+    /// Read-only snapshot of explicit `part_placements` on the active tab's `setup_idx`.
+    #[must_use]
+    pub fn setup_part_placements_snapshot(&self, setup_idx: usize) -> Vec<SetupPartPlacement> {
+        self.tab_manager
+            .active_tab()
+            .and_then(|tab| tab.project.setups.get(setup_idx))
+            .map(|setup| setup.part_placements.clone())
+            .unwrap_or_default()
+    }
+
+    /// Read-only inspection of `(tabs.enabled, tabs.shared_tabs, shared_tab_max_gap_mm)` on a
+    /// `Contour2D` operation in the active tab.
+    #[must_use]
+    pub fn contour_shared_tabs_state(
+        &self,
+        setup_idx: usize,
+        op_idx: usize,
+    ) -> Option<(bool, bool, Option<f64>)> {
+        let op = self
+            .tab_manager
+            .active_tab()?
+            .project
+            .setups
+            .get(setup_idx)?
+            .operations
+            .get(op_idx)?;
+        match op.strategy.as_ref() {
+            Some(StrategyParams::Contour2D(c)) => Some((
+                c.tabs.enabled,
+                c.tabs.shared_tabs,
+                c.tabs.shared_tab_max_gap_mm.as_ref().map(|v| v.value_mm),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Returns `(total_tab_markers, shared_bridge_count)` for the generated toolpath of
+    /// `(setup_idx, op_idx)` in the active tab (checks cached toolpaths and viewport highlight).
+    #[must_use]
+    pub fn operation_tab_markers_summary(&self, setup_idx: usize, op_idx: usize) -> (usize, usize) {
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return (0, 0);
+        };
+        let Some(op) = tab
+            .project
+            .setups
+            .get(setup_idx)
+            .and_then(|s| s.operations.get(op_idx))
+        else {
+            return (0, 0);
+        };
+        let cad_rev = tab.effective_cad_arc().map_or(0, |(_, rev)| rev);
+        if let Some((_, tp)) =
+            tab.toolpath_cache
+                .get_for_operation(&tab.project, setup_idx, op_idx, cad_rev)
+        {
+            let total = tp.tab_markers_wcs.len();
+            let shared = tp
+                .tab_markers_wcs
+                .iter()
+                .filter(|m| m.is_shared_bridge)
+                .count();
+            return (total, shared);
+        }
+        if let Some(entry) = tab.highlight.toolpaths.iter().find(|e| e.op_id == op.id) {
+            let total = entry.toolpath.tab_markers_wcs.len();
+            let shared = entry
+                .toolpath
+                .tab_markers_wcs
+                .iter()
+                .filter(|m| m.is_shared_bridge)
+                .count();
+            return (total, shared);
+        }
+        (0, 0)
     }
 }

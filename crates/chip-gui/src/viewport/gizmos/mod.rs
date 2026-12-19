@@ -160,6 +160,7 @@ pub(crate) fn build_edge_and_scene_instances(
                 emit_tab_marker_visual(
                     tab,
                     &highlight.wcs_frame,
+                    highlight.theme,
                     false,
                     alpha_scale,
                     overlay_tris,
@@ -172,6 +173,7 @@ pub(crate) fn build_edge_and_scene_instances(
         emit_tab_marker_visual(
             preview_tab,
             &highlight.wcs_frame,
+            highlight.theme,
             true,
             1.0,
             overlay_tris,

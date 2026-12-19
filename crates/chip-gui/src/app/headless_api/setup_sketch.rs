@@ -335,6 +335,11 @@ impl ChipCutterApp {
             .active_tab_mut()
             .is_some_and(|tab| tab.history.undo(&mut tab.project).is_some());
         if undone {
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.assets.invalidate_composed_cache();
+                tab.assets
+                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            }
             self.invalidate_headless_preview_caches();
             true
         } else {

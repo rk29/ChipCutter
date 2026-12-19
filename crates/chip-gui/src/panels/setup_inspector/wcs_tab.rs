@@ -20,6 +20,7 @@ use crate::{
 
 use super::{
     SetupMultiPartCtx,
+    nesting_patterns_card::{NestingPatternsCardCtx, render_nesting_patterns_card},
     part_placements_card::{
         PartPlacementBatchAction, PartPlacementsCardCtx, effective_placements_for_setup,
         render_part_gizmo_toolbar, render_part_placements_card, should_show_part_placements_card,
@@ -110,6 +111,31 @@ pub(super) fn show_wcs_tab(ui: &mut egui::Ui, mut ctx: WcsTabCtx<'_, '_>) {
             true,
             |ui| {
                 render_setup_model_pose_body(ui, &mut ctx);
+            },
+        );
+    }
+    if !ctx.part_models.is_empty()
+        && let Some(mp) = ctx.multi_part.as_mut()
+        && let Some(nesting_ui) = mp.nesting_ui.as_deref_mut()
+    {
+        section_card(
+            ui,
+            ("setup_nesting_patterns_card", idx),
+            "Patterns & 2D Sheet Nesting",
+            true,
+            |ui| {
+                render_nesting_patterns_card(
+                    ui,
+                    &mut NestingPatternsCardCtx {
+                        setup: ctx.setup,
+                        setup_idx: idx,
+                        part_models: ctx.part_models,
+                        part_cads: mp.part_cads,
+                        display_unit: ctx.display_unit,
+                        nesting_ui,
+                        batch_action: ctx.batch_action,
+                    },
+                );
             },
         );
     }

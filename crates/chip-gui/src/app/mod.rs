@@ -172,6 +172,8 @@ pub(crate) struct SelectionAndPickState {
     pub selected_setup_part: Option<chip_cad::PartKey>,
     /// Interactive 3D Translate / Rotate gizmo state for the selected part in Setup context.
     pub part_gizmo: crate::viewport::gizmos::PartTransformGizmoState,
+    /// Per-tab draft pattern/sheet-nesting UI inputs and last sheet-nest report, keyed by setup ID.
+    pub nesting_ui: crate::panels::setup_inspector::SetupNestingUiState,
 }
 
 impl Default for SelectionAndPickState {
@@ -192,6 +194,7 @@ impl Default for SelectionAndPickState {
             measure_state: MeasureToolState::default(),
             selected_setup_part: None,
             part_gizmo: crate::viewport::gizmos::PartTransformGizmoState::default(),
+            nesting_ui: crate::panels::setup_inspector::SetupNestingUiState::default(),
         }
     }
 }
@@ -1873,6 +1876,9 @@ impl ChipCutterApp {
             self.sync_active_machine_tools();
             self.sync_loaded_model_transform();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.assets.invalidate_composed_cache();
+                tab.assets
+                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
                 if let Some((_, cad_rev)) = tab.effective_cad_arc() {
                     tab.workers
                         .dispatcher
@@ -1900,6 +1906,9 @@ impl ChipCutterApp {
             self.sync_active_machine_tools();
             self.sync_loaded_model_transform();
             if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.assets.invalidate_composed_cache();
+                tab.assets
+                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
                 if let Some((_, cad_rev)) = tab.effective_cad_arc() {
                     tab.workers
                         .dispatcher

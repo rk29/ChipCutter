@@ -13,6 +13,7 @@ use crate::{
 pub(super) fn emit_tab_marker_visual(
     tab: &TabMarker3D,
     wcs_frame: &RigidFrame3,
+    theme: crate::theme::AppTheme,
     is_hover_preview: bool,
     alpha_scale: f32,
     overlay_tris: &mut Vec<OverlayVertexGpu>,
@@ -26,20 +27,15 @@ pub(super) fn emit_tab_marker_visual(
     };
     let n2 = DVec2::new(-t2.y, t2.x);
     let half_w = 0.5 * tab.width_mm.max(0.8);
-    let half_t = 1.1; // visual bridge thickness across contour edge
+    let half_t = if tab.is_shared_bridge { 1.6 } else { 1.1 };
+    let wire_width = if tab.is_shared_bridge { 2.8 } else { 2.3 };
     let z0 = tab.center_wcs.z;
     let z1 = z0 + tab.height_mm.max(0.3);
 
-    let fill_col = if is_hover_preview {
-        [0.24, 0.98, 0.72, 0.36 * alpha_scale]
-    } else {
-        [0.98, 0.76, 0.22, 0.28 * alpha_scale]
-    };
-    let wire_col = if is_hover_preview {
-        [0.24, 0.98, 0.72, 0.98 * alpha_scale]
-    } else {
-        [1.0, 0.82, 0.26, 0.95 * alpha_scale]
-    };
+    let (mut fill_col, mut wire_col) =
+        theme.tab_marker_colors(tab.is_shared_bridge, is_hover_preview);
+    fill_col[3] *= alpha_scale;
+    wire_col[3] *= alpha_scale;
 
     let c2 = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
     let to_w = |xy: DVec2, z: f64| wcs_frame.local_to_world_point(DVec3::new(xy.x, xy.y, z));
@@ -68,7 +64,7 @@ pub(super) fn emit_tab_marker_visual(
                 p0_mm: dvec3_f32(a),
                 p1_mm: dvec3_f32(b),
                 color: wire_col,
-                width_px: 2.3,
+                width_px: wire_width,
             });
         }
     } else {
@@ -97,8 +93,29 @@ pub(super) fn emit_tab_marker_visual(
                 p0_mm: dvec3_f32(a),
                 p1_mm: dvec3_f32(b),
                 color: wire_col,
-                width_px: 2.3,
+                width_px: wire_width,
             });
+        }
+    }
+
+    // Shared holding-tab bridge accent: dual-end cross-span bridge brackets on both opposing sides
+    // so shared bridges are visually distinct from single-contour tabs even without color cues.
+    if tab.is_shared_bridge {
+        let cap_t = half_t + 0.85;
+        let z_mid = 0.5 * (z0 + z1);
+        for side in [-1.0_f64, 1.0_f64] {
+            let cap_a = to_w(c2 - t2 * half_w + n2 * (side * cap_t), z_mid);
+            let cap_b = to_w(c2 + t2 * half_w + n2 * (side * cap_t), z_mid);
+            let tie_l = to_w(c2 - t2 * half_w + n2 * (side * half_t), z_mid);
+            let tie_r = to_w(c2 + t2 * half_w + n2 * (side * half_t), z_mid);
+            for (a, b) in [(cap_a, cap_b), (tie_l, cap_a), (tie_r, cap_b)] {
+                edges.push(EdgeInstanceGpu {
+                    p0_mm: dvec3_f32(a),
+                    p1_mm: dvec3_f32(b),
+                    color: wire_col,
+                    width_px: wire_width,
+                });
+            }
         }
     }
 }

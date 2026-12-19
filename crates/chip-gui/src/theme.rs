@@ -39,6 +39,33 @@ impl AppTheme {
     pub const fn is_light(self) -> bool {
         matches!(self, Self::Light)
     }
+
+    /// Returns `(fill_rgba, wire_rgba)` for 3D viewport holding-tab markers in this theme,
+    /// giving shared holding-tab bridges (`is_shared_bridge == true`) a distinct cyan/teal
+    /// accent against standard amber perimeter tabs in both Dark and Light themes.
+    pub const fn tab_marker_colors(
+        self,
+        is_shared_bridge: bool,
+        is_hover_preview: bool,
+    ) -> ([f32; 4], [f32; 4]) {
+        if is_hover_preview {
+            return match self {
+                Self::Dark => ([0.24, 0.98, 0.72, 0.36], [0.24, 0.98, 0.72, 0.98]),
+                Self::Light => ([0.06, 0.68, 0.46, 0.36], [0.04, 0.56, 0.36, 0.98]),
+            };
+        }
+        if is_shared_bridge {
+            match self {
+                Self::Dark => ([0.12, 0.88, 0.98, 0.42], [0.20, 0.96, 1.0, 0.98]),
+                Self::Light => ([0.02, 0.56, 0.72, 0.38], [0.02, 0.44, 0.64, 0.98]),
+            }
+        } else {
+            match self {
+                Self::Dark => ([0.98, 0.76, 0.22, 0.28], [1.0, 0.82, 0.26, 0.95]),
+                Self::Light => ([0.86, 0.54, 0.04, 0.30], [0.76, 0.42, 0.02, 0.96]),
+            }
+        }
+    }
 }
 
 /// Centralized semantic design-system tokens for `chip-gui` (`08-ui-viewport.md` §Design System).
