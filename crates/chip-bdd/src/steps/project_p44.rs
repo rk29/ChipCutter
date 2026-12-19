@@ -908,6 +908,7 @@ fn given_builtin_sample_catalog_available(world: &mut BddWorld) -> Result<(), St
     st.opened_samples.clear();
     st.sample_validation_reports.clear();
     st.sample_generated_op_counts.clear();
+    world.p47.sample_audit_records.clear();
     Ok(())
 }
 
@@ -964,9 +965,10 @@ fn when_validate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), Step
     }
     let mut combined = ProjectValidationReport::default();
     let mut per_sample = Vec::with_capacity(count);
+    let mut audit_records = Vec::with_capacity(count);
 
     for idx in 0..count {
-        let (slug, project, proj_dir, cad_doc, model_bytes) = {
+        let (slug, mut project, proj_dir, cad_doc, model_bytes, extra_files) = {
             let (sid, loaded) = &world.project_state.p44_m4.opened_samples[idx];
             (
                 sid.spec().canonical_slug.to_string(),
@@ -974,6 +976,7 @@ fn when_validate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), Step
                 loaded.project_dir.clone(),
                 loaded.cad_doc.clone(),
                 loaded.model_bytes.clone(),
+                loaded.extra_model_files.clone(),
             )
         };
         let model_ref = model_bytes
@@ -991,10 +994,27 @@ fn when_validate_opened_builtin_samples(world: &mut BddWorld) -> Result<(), Step
         for d in &report.diagnostics {
             combined.diagnostics.push(d.clone());
         }
-        per_sample.push((slug, report));
+        per_sample.push((slug.clone(), report));
+
+        let mut audit_files = extra_files;
+        if let Some((name, bytes)) = model_bytes {
+            audit_files.insert(name, bytes);
+        }
+        let audit_out = world.driver.p47_execute(
+            &mut project,
+            &audit_files,
+            crate::driver::p47_types::P47CoreRequest::AuditSample {
+                slug,
+                project_dir: proj_dir,
+            },
+        )?;
+        if let crate::driver::p47_types::P47CoreOutcome::SampleAudited(rec) = audit_out {
+            audit_records.push(rec);
+        }
     }
 
     world.project_state.p44_m4.sample_validation_reports = per_sample;
+    world.p47.sample_audit_records = audit_records;
     world.cam_2d.validation_report = Some(combined);
     Ok(())
 }

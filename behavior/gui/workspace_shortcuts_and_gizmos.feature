@@ -1,5 +1,5 @@
 @workspace
-Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Dialog, Gizmos, and Viewport Overlays
+Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen, Gizmos, and Viewport Overlays
   As a CNC Machinist
   I want simulation playback, G-code preview, diagnostics filtering, Backplot Inspector overrides, Command Palette and keyboard shortcuts, Welcome sample launching, 3D part transform gizmos, Keep-Out Inspector edits, and viewport overlays to behave smoothly and reversibly
   So that I can inspect simulations, navigate the workspace quickly, and position parts and holding tabs interactively without surprises
@@ -25,10 +25,10 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Dialog,
     Then Command Palette actions, keyboard shortcuts, top menus, toolbar actions, help dialogs, and the Escape cancellation cascade execute cleanly
 
   @gui
-  Scenario: Welcome dialog opens a built-in sample project into the workspace, tracks recent projects, and fits the 3D viewport camera
-    Given an open desktop workspace
-    When I open the Welcome dialog and launch a built-in sample project
-    Then launching a built-in sample from the Welcome dialog loads the project cleanly, records it in recent projects, and fits the 3D viewport camera
+  Scenario: Welcome screen opens a built-in sample project into the first workspace tab, tracks recent projects, and fits the 3D viewport camera
+    Given a freshly launched desktop workspace with no open project tabs
+    When I launch a built-in sample project from the main-window Welcome screen
+    Then launching a built-in sample from the Welcome screen creates the first workspace tab, loads the project cleanly, records it in recent projects, and fits the 3D viewport camera
 
   @gui
   Scenario: Dragging a placed part with the 3D translate and rotate transform gizmo supports snap, snap-bypass, single atomic Undo, and Keep-Out Inspector clearance edits

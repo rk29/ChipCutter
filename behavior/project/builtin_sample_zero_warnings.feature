@@ -4,7 +4,6 @@ Feature: Built-In Sample Project Zero-Warning Material and Validation Hygiene
   I want every built-in sample project to ship with matching workpiece materials and sound machining parameters
   So that opening built-in examples never triggers distracting material mismatch warnings, validation warnings, or unintended machinability warnings
 
-  @ignore
   Scenario: Opening built-in hardwood V-carve and badge sign samples resolves hardwood workpiece material with zero preset material mismatch warnings
     Given the built-in sample project catalog is available
     When I open the built-in hardwood V-carve and badge sign sample projects
@@ -12,7 +11,6 @@ Feature: Built-In Sample Project Zero-Warning Material and Validation Hygiene
     Then every opened hardwood sign sample resolves a hardwood workpiece material
     And every opened built-in sample project reports zero material mismatch warnings
 
-  @ignore
   Scenario: Opening built-in sample projects across the catalog reports zero validation warnings, zero preset material mismatches, and zero unintended machinability warnings
     Given the built-in sample project catalog is available
     When I open all 2d-milling built-in sample projects

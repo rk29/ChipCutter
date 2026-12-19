@@ -15,7 +15,6 @@ use chip_cam::{
     ReachAnalysisResult, SetupModelTransform, SetupPartPlacement, SharedAvoidRegion, StockConfig,
     StrategyParams, TabPlacementMode, WcsOriginMode,
 };
-use chip_demos::SampleId;
 use chip_fixtures::sample_sculpted_dome_stl_bytes;
 use chip_gui::{
     PartGizmoMode, WorkspacePane,
@@ -51,7 +50,6 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(100);
 const WIN_COMMAND_PALETTE: &str = "chipcutter_command_palette";
 const WIN_SHORTCUTS_CHEATSHEET: &str = "chipcutter_shortcut_cheatsheet";
 const WIN_ABOUT: &str = "chipcutter_about_modal";
-const WIN_WELCOME_VIEW: &str = "chipcutter_welcome_view";
 
 #[derive(Debug, Clone)]
 pub struct BottomPanesCapture {
@@ -166,13 +164,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_shortcuts_and_palette,
     );
 
-    // Scenario 13: WelcomeModal
+    // Scenario 13: Embedded Main-Window Welcome Screen
     reg.when(
-        "I open the Welcome dialog and launch a built-in sample project",
+        "I launch a built-in sample project from the main-window Welcome screen",
         when_open_welcome_and_launch_sample,
     );
     reg.then(
-        "launching a built-in sample from the Welcome dialog loads the project cleanly, records it in recent projects, and fits the 3D viewport camera",
+        "launching a built-in sample from the Welcome screen creates the first workspace tab, loads the project cleanly, records it in recent projects, and fits the 3D viewport camera",
         then_verify_welcome_modal,
     );
 
@@ -795,71 +793,45 @@ fn then_verify_shortcuts_and_palette(world: &mut BddWorld) -> Result<(), StepErr
     verify_shortcuts_palette_capture(cap)
 }
 
-// ── Scenario 13: WelcomeModal & Sample Launch ────────────────────────────────────────────────────
+// ── Scenario 13: Embedded Main-Window Welcome Screen & Sample Launch ─────────────────────────────
 
 fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepError> {
     world.require_gui("when_open_welcome_and_launch_sample")?;
     let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
     let app = world
         .gui_state
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    app.close_all_modals();
-    app.clear_all_tabs_headless();
-
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let out = world.driver.p47_gui_execute(
+        app,
         &ctx,
-        "welcome-view",
-        WIN_WELCOME_VIEW,
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| {
-            egui::Area::new(egui::Id::unique(WIN_WELCOME_VIEW))
-                .fixed_pos(egui::Pos2::ZERO)
-                .show(ui.ctx(), |ui| {
-                    ui.set_min_size(egui::vec2(1280.0, 900.0));
-                    ui.set_max_size(egui::vec2(1280.0, 900.0));
-                    let _ =
-                        chip_gui::panels::welcome_gallery::show_welcome_view(ui, app.prefs_mut());
-                });
-        },
+        crate::driver::p47_types::P47GuiRequest::WelcomeScreenLaunchSample,
     )?;
-    app.close_all_modals();
-
-    app.load_catalog_sample_headless(&ctx, SampleId::ReachMeasureBosses)
-        .map_err(StepError::Execution)?;
-    let sample_loaded_cleanly =
-        app.effective_cad_doc_and_rev().is_some() && !app.project().project_name.is_empty();
-
-    let recent_path = std::path::PathBuf::from("samples/reach_measure_bosses.chip.toml");
-    app.record_recent_file_headless(&recent_path);
-    let recent_project_tracked = app.prefs().recent_files.iter().any(|p| p == &recent_path);
-
-    let _ = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "welcome_view_with_recent",
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_welcome_view(ui),
-    )?;
-    app.close_all_modals();
-
-    app.reset_and_fit_isometric_workspace_camera();
-    let ws_bounds = app.compute_active_workspace_bounds_world();
-    let camera_fitted_to_workspace = ws_bounds.is_some_and(|b| {
-        (app.camera().target_mm - b.center()).length() < 1e-3 && app.camera().distance_mm > 1.0
-    });
-
-    world.gui_state.workspace_gizmos.frame_time = ft;
+    world.mark_driver_exercised();
+    let crate::driver::p47_types::P47GuiOutcome::WelcomeLaunch(obs) = out else {
+        return Err(StepError::Execution(
+            "expected WelcomeLaunch outcome".to_string(),
+        ));
+    };
+    if obs.initial_tab_count != 0
+        || obs.post_launch_tab_count != 1
+        || !obs.no_floating_welcome_modal
+        || !obs.entered_workspace
+    {
+        return Err(StepError::Assertion(format!(
+            "Welcome screen first-tab transition failed: initial_tabs={} post_tabs={} no_modal={} entered_ws={}",
+            obs.initial_tab_count,
+            obs.post_launch_tab_count,
+            obs.no_floating_welcome_modal,
+            obs.entered_workspace
+        )));
+    }
     world.gui_state.workspace_gizmos.welcome_modal = Some(WelcomeModalCapture {
-        stability,
-        sample_loaded_cleanly,
-        recent_project_tracked,
-        camera_fitted_to_workspace,
+        stability: obs.stability,
+        sample_loaded_cleanly: obs.sample_loaded_cleanly,
+        recent_project_tracked: obs.recent_project_tracked,
+        camera_fitted_to_workspace: obs.camera_fitted_to_workspace,
     });
     Ok(())
 }

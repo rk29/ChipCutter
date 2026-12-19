@@ -233,3 +233,16 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - Adds boxed `Commands::VerifyGcode(Box<VerifyGcodeArgs>)` (bringing `chipcutter` from `25` → `26` top-level subcommands while strictly preserving `size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`, and the Windows `768 KiB` stack guard).
    - Defaults to volumetric `TriDexel`, supports `--stock-box` / `--stock-cyl` / `--stock-origin`, repeatable `--tool T#:spec`, `--tools-file`, `--target` (STEP/STL/OBJ/3MF reference solid), `--machine`, `--engine`, `--backend`, `--resolution`, `--tolerance`, `--export-stock-stl`, `--report`, and `--json`, exiting non-zero on parse errors or any critical 6-rule crash/gouge diagnostic.
    - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`).
+
+---
+
+## Phase 47 (Completed — p47-m1, p47-m4) — Instancing, Sheet Nesting, & Shared Holding Tabs Persistence & CLI Parity
+
+1. **Backward-Compatible `schema_version = 3` Persistence:**
+   - Adds optional `#[serde(default, skip_serializing_if = ...)]` fields for `Setup.part_patterns: Vec<PartPatternSpec>`, `SetupPartPlacement.{instance_id, pattern_id, mirror_x, mirror_y}`, `GeometrySelectionItem::PartOuterSilhouettes { part_keys }`, and `HoldingTabsConfig.{shared_tabs, shared_tab_max_gap_mm}`—preserving lossless `schema_version = 1 / 2 / 3` `.chip.toml` and `.chipz` round-trip compatibility with zero golden drift.
+2. **CLI Pattern, Nesting, & Shared-Tab Commands (`crates/chip-cli/src/commands/setup/nesting_patterns.rs`, `commands/op/`, `p47-m1`, `p47-m4`):**
+   - `chipcutter setup pattern-parts <project> [--setup <sel>] (--rect ... | --polar ... | --mirror ... | --clear <id>) [-o <out>] [--json]`
+   - `chipcutter setup set-part-pose <project> --model <id> [--body <idx>] [--instance <id>] [--mirror-x [true|false]] [--mirror-y [true|false]] ...` (with `<model>[:<body>][#<instance_id>]` selectors)
+   - `chipcutter setup nest-sheet <project> [--setup <sel>] --sheet-width <mm> --sheet-height <mm> [--margin <mm>] [--spacing <mm>] [--tool-diameter <mm>] [--grain locked|grain-parallel|orthogonal|angle-step] [--angle-step <deg>] [--allow-mirror] [--sync-stock] [--qty <part=N>...] [-o <out>] [--json]`
+   - `chipcutter op configure <project> ... [--part-outer-silhouettes] [--shared-tabs [true|false]] [--shared-tab-max-gap <mm>]`
+   - Preserves Windows `768 KiB` CLI stack boxing (`size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`) and full `docs/cli-reference.{html,md}` (`cli_docs_parity`) + `skills/chipcutter-cli/` (`cli_skill_parity`) parity.

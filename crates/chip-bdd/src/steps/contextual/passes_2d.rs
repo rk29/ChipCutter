@@ -454,32 +454,41 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
     let tool_id = tool.id.clone();
     let preset_id = tool.presets.first().map(|p| p.id.clone());
 
-    let loop_binding = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let bottom_face = doc
-            .faces
-            .iter()
-            .find(|f| {
-                matches!(
-                    f.surface,
-                    SurfaceKind::Plane { origin_mm, normal }
-                    if normal.z < -0.99 && origin_mm.z.abs() < 0.05
-                )
-            })
-            .ok_or_else(|| {
-                StepError::Execution(
-                    "could not find bottom planar face for contour tabs".to_string(),
-                )
+    let use_silhouettes = world
+        .project
+        .as_ref()
+        .is_some_and(crate::driver::project_uses_multimodel_composition);
+
+    let loop_binding =
+        if use_silhouettes {
+            None
+        } else {
+            let doc = world
+                .cad_doc
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+            let bottom_face = doc
+                .faces
+                .iter()
+                .find(|f| {
+                    matches!(
+                        f.surface,
+                        SurfaceKind::Plane { origin_mm, normal }
+                        if normal.z < -0.99 && origin_mm.z.abs() < 0.05
+                    )
+                })
+                .ok_or_else(|| {
+                    StepError::Execution(
+                        "could not find bottom planar face for contour tabs".to_string(),
+                    )
+                })?;
+            let outer_loop_id = bottom_face.outer_loop.ok_or_else(|| {
+                StepError::Execution("bottom planar face has no outer_loop".to_string())
             })?;
-        let outer_loop_id = bottom_face.outer_loop.ok_or_else(|| {
-            StepError::Execution("bottom planar face has no outer_loop".to_string())
-        })?;
-        doc.bind_loop(outer_loop_id)
-            .ok_or_else(|| StepError::Execution("failed to bind outer contour loop".to_string()))?
-    };
+            Some(doc.bind_loop(outer_loop_id).ok_or_else(|| {
+                StepError::Execution("failed to bind outer contour loop".to_string())
+            })?)
+        };
 
     let xy_margin = tool_d + 4.0;
     {
@@ -516,11 +525,17 @@ fn apply_outer_perimeter_profile(world: &mut BddWorld) -> Result<(), StepError> 
     let op = active_op_mut(world)?;
     op.tool_id = Some(tool_id);
     op.preset_id = preset_id;
-    op.selections = vec![GeometrySelectionItem::ClosedLoop {
-        binding: loop_binding,
-        reverse: false,
-        side_flip: false,
-    }];
+    op.selections = if let Some(binding) = loop_binding {
+        vec![GeometrySelectionItem::ClosedLoop {
+            binding,
+            reverse: false,
+            side_flip: false,
+        }]
+    } else {
+        vec![GeometrySelectionItem::PartOuterSilhouettes {
+            part_keys: Vec::new(),
+        }]
+    };
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op.passes.multiple_depths = true;

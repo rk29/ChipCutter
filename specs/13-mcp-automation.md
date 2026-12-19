@@ -243,3 +243,14 @@ sequenceDiagram
 
 - **New Core Tools (`+2` -> `51` Core / `60` GUI Tools):** `setup_arrange_parts` (`linear_x` / `linear_y` / `grid_xy`, `gap_mm`, `max_row_width_mm`, `ground_z`, optional `parts[]`) and `setup_align_parts` (`bottoms` / `tops` / `center_x` / `center_y`, `reference_part`, optional `parts[]`).
 - **Pose & 2D Group Transform Parity:** Extends `setup_set_model_pose` (`center_xy`, `drop_z0`, `align_top_z0`), `setup_set_part_pose` (`rot_axis`, `rot_angle_deg`, `y_up_to_z_up`, `lay_flat_face`), `cad_import_2d` (`scale`, `fit_width_mm`, `fit_height_mm`, `center_origin`, `rotation_deg`), and `sketch_manage` (`action: "transform"` and `bounding_box_2d` in `action: "inspect"`).
+
+---
+
+## 13. Phase 47 Extensions — Pattern Instancing, Sheet Nesting, Shared Tabs, & Tabbed GUI Session State (`53` Core / `62` GUI Tools, `p47-m1`, `p47-m3`–`p47-m4`)
+
+- **New Core Tools (`+2` -> `53` Core / `62` GUI Tools, `crates/chip-mcp/src/executor/nesting_patterns.rs`):**
+  - `setup_pattern_parts` — creates/replaces/clears `Rectangular2D`, `Polar2D`, and `Mirror` part patterns on a Setup and reports generated instance keys and transforms.
+  - `setup_nest_sheet` — runs deterministic pure-Rust true-shape 2D sheet nesting (`sheet_width_mm`, `sheet_height_mm`, `border_margin_mm`, `min_spacing_mm`, `tool_diameter_mm`, `grain_rule`, `angle_step_deg`, `allow_mirror`, `sync_stock`, `quantities`) and returns structured `SheetNestReport` (`placed_count`, `requested_count`, `utilization_pct`, `unplaced_overflow`, `shared_tab_pair_count`).
+- **Part Pose, Contour2D Shared Tabs, & Tab-Safe GUI Bridge:**
+  - Extends `setup_set_part_pose` with `instance_id`, `mirror_x`, and `mirror_y`, and extends `op_configure` with `part_outer_silhouettes`, `shared_tabs`, and `shared_tab_max_gap_mm`.
+  - Pins `tab_id` on `PendingMcpJob` in `chip-gui` so background/in-flight live GUI MCP calls never cross-contaminate another workspace tab, and extends `gui_get_session_state` (`chipcutter://gui/state`) with `tabs[]`, `active_tab_id`, and `welcome_view: bool` (reporting `tabs: []` and `welcome_view: true` at `0` open tabs).

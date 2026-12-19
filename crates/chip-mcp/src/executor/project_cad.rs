@@ -2064,7 +2064,12 @@ pub(crate) fn tool_samples_manage(
             let empty_project = arg_bool(args, "empty_project").unwrap_or(false);
 
             let catalog = load_global_catalog_for_session(ctx, None);
-            let mut avail_tools = catalog.library.tools;
+            let mut avail_tools = chip_tools::default_starter_tool_library().tools;
+            for t in catalog.library.tools {
+                if !avail_tools.iter().any(|x| x.id == t.id) {
+                    avail_tools.push(t);
+                }
+            }
             for t in starter_undercut_tools() {
                 if !avail_tools.iter().any(|x| x.id == t.id) {
                     avail_tools.push(t);

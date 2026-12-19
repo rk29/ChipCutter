@@ -54,6 +54,21 @@ impl GuiDriver {
             .map_err(|e| StepError::Execution(format!("GUI generate_project failed: {e}")))?;
         *req.project = self.app.project().clone();
         *req.cache = self.app.toolpath_cache().clone();
+        for (s_idx, setup) in req.project.setups.iter().enumerate() {
+            for (o_idx, op) in setup.operations.iter().enumerate() {
+                if let Some((_, _, tp)) = out.generated.iter().find(|(_, id, _)| id == &op.id)
+                    && let Some(hash) = chip_project::compute_operation_input_hash(
+                        req.project,
+                        s_idx,
+                        o_idx,
+                        req.cad_revision,
+                    )
+                {
+                    req.cache
+                        .insert(op.id.clone(), hash, std::sync::Arc::clone(tp));
+                }
+            }
+        }
         Ok(DriverGenerateOutcome {
             generated: out.generated,
             errors: out.errors,

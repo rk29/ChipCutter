@@ -8,6 +8,7 @@ mod heights;
 mod helpers;
 pub mod multi_model;
 pub(crate) mod p46_multimodel;
+pub(crate) mod p47_nesting_patterns;
 mod rotary;
 mod state;
 mod stock;
@@ -43,6 +44,7 @@ pub fn register(reg: &mut StepRegistry) {
     rotary::register(reg);
     multi_model::register(reg);
     p46_multimodel::register(reg);
+    p47_nesting_patterns::register(reg);
 }
 
 pub(crate) fn when_run_stock_simulation_across_all_setups(

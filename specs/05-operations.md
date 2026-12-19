@@ -298,3 +298,12 @@ Phase 18 adds four specialized machining strategies built on exact `f64` B-Rep t
   - Snaps exact `f64` B-Rep vertices, circular/linear edges, planar faces, cylindrical holes, and 2D sketch entities (falling back to `f64`-promoted mesh hits) in Setup WCS coordinates, returning exact 3D Euclidean distance, `ΔX`/`ΔY`/`ΔZ`, parallel plane gap, dihedral angle, hole diameter/depth, and coaxial center-to-center pitch.
 - **Minimum-Radius & Cutter Reach Analysis (`crates/chip-cam/src/reach_analysis.rs`):**
   - Background-cached B-Rep/mesh analysis classifying tight internal concave corners (`r < R_tool`, amber), narrow blocked slots (`width < D_tool`, amber), flute-length rub zones (`depth > flute_length`, amber), and stickout/collet reach violations (`depth > stickout_length`, crimson) relative to the active cutter and Setup `+Z` axis.
+
+---
+
+## Multi-Part Silhouettes & Shared Holding Tabs *(Phase 47 — p47-m4)*
+- **All-Part Outer Silhouette Binding (`GeometrySelectionItem::PartOuterSilhouettes { part_keys: Vec<String> }`):**
+  - Resolves outer XY silhouettes across all included (or filtered) composed Setup parts/instances in `Contour2D` (`crates/chip-cam/src/selection/`), allowing a single `Contour2D` profile operation to cut every nested sheet part or patterned instance without manual per-body edge picking.
+- **Shared Holding Tabs (`HoldingTabsConfig.{shared_tabs, shared_tab_max_gap_mm}`, `crates/chip-cam/src/strategies/shared_tabs.rs`, `TabMarker3D.is_shared_bridge`):**
+  - Pairs opposing perimeter segments across adjacent nested parts/instances whose inter-contour clearance lies within `shared_tab_max_gap_mm` (defaulting to tool-diameter-derived bridge clearance when unset), places aligned opposing holding tabs (`TabMarker3D.is_shared_bridge = true`) on both contours so neither adjacent cut severs the shared bridge, and rotates contour entry/exit seams away from shared-tab spans.
+  - Verified in `chip-sim` (`verify_tabs`) across CPU and GPU volumetric `TriDexel` simulation confirming intact shared bridge material, zero `G0` rapid-into-stock collisions, and zero target B-Rep gouges.

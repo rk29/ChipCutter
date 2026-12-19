@@ -16,6 +16,8 @@ mod orientation_workholding;
 mod p44_m4_ops;
 mod p45_m3_ops;
 mod p46_ops;
+mod p47_ops;
+mod p47_tabs_ui;
 pub(crate) mod remediation_r3;
 pub(crate) mod remediation_r4;
 mod sim_post_bundle;
@@ -245,6 +247,13 @@ impl BddDriver for GuiDriver {
         };
         app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
         Ok((ctx, app))
+    }
+
+    fn open_welcome_desktop_session(
+        &mut self,
+        theme: Option<chip_gui::theme::AppTheme>,
+    ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
+        self.open_welcome_desktop_session_impl(theme)
     }
 
     fn export_catalog_sample_project_file(
@@ -1360,5 +1369,23 @@ impl BddDriver for GuiDriver {
         req: crate::driver::p46_types::P46GuiRequest,
     ) -> Result<crate::driver::p46_types::P46GuiOutcome, StepError> {
         self.p46_gui_execute_impl(app, ctx, req)
+    }
+
+    fn p47_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        req: crate::driver::p47_types::P47CoreRequest,
+    ) -> Result<crate::driver::p47_types::P47CoreOutcome, StepError> {
+        self.p47_execute_impl(project, model_files, req)
+    }
+
+    fn p47_gui_execute(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        req: crate::driver::p47_types::P47GuiRequest,
+    ) -> Result<crate::driver::p47_types::P47GuiOutcome, StepError> {
+        self.p47_gui_execute_impl(app, ctx, req)
     }
 }

@@ -10,6 +10,7 @@ mod cli_mcp_p45;
 mod contextual;
 mod gui_bridge_viewport_p45;
 mod gui_mcp;
+mod p47_params;
 mod remediation_r1_p45;
 mod remediation_r2_p45;
 mod remediation_r3_p45;
@@ -23,6 +24,7 @@ pub use cli_mcp_p45::*;
 pub use contextual::*;
 pub use gui_bridge_viewport_p45::*;
 pub use gui_mcp::*;
+pub use p47_params::*;
 pub use remediation_r1_p45::*;
 pub use remediation_r2_p45::*;
 pub use remediation_r3_p45::*;
@@ -41,4 +43,5 @@ pub fn register_all(reg: &mut StepRegistry) {
     setups_sim::register(reg);
     cad_cam_post::register(reg);
     contextual::register(reg);
+    p47_params::register(reg);
 }

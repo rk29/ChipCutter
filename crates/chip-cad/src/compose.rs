@@ -156,6 +156,31 @@ impl ComposedCadProvenance {
             .copied()
     }
 
+    fn resolve_composed_entry<Id: Copy + Eq + Ord>(
+        map: &BTreeMap<(PartKey, Id), Id>,
+        primary_model_id: Option<&str>,
+        model_id: Option<&str>,
+        local_body_id: BodyId,
+        local_id: Id,
+    ) -> Option<Id> {
+        let effective_mid = model_id.or(primary_model_id)?;
+        let by_body = PartKey::model_body(effective_mid, local_body_id.0);
+        if let Some(&id) = map.get(&(by_body, local_id)) {
+            return Some(id);
+        }
+        let whole = PartKey::whole_model(effective_mid);
+        if let Some(&id) = map.get(&(whole, local_id)) {
+            return Some(id);
+        }
+        map.iter()
+            .find(|((k, lid), _)| {
+                *lid == local_id
+                    && k.model_id == effective_mid
+                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
+            })
+            .map(|(_, &id)| id)
+    }
+
     /// Resolves a part-local `(model_id, local_body_id, local_face_id)` triple to its composed
     /// [`FaceId`], honoring per-body STEP placements (`body_index: Some(...)`), whole-model
     /// placements (`body_index: None`), and deterministic instanced fallback when only instanced
@@ -166,23 +191,13 @@ impl ComposedCadProvenance {
         local_body_id: BodyId,
         local_face_id: FaceId,
     ) -> Option<FaceId> {
-        let effective_mid = model_id.or(self.primary_model_id.as_deref())?;
-        let by_body = PartKey::model_body(effective_mid, local_body_id.0);
-        if let Some(&fid) = self.local_to_face.get(&(by_body, local_face_id)) {
-            return Some(fid);
-        }
-        let whole = PartKey::whole_model(effective_mid);
-        if let Some(&fid) = self.local_to_face.get(&(whole, local_face_id)) {
-            return Some(fid);
-        }
-        self.local_to_face
-            .iter()
-            .find(|((k, lf), _)| {
-                *lf == local_face_id
-                    && k.model_id == effective_mid
-                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
-            })
-            .map(|(_, &fid)| fid)
+        Self::resolve_composed_entry(
+            &self.local_to_face,
+            self.primary_model_id.as_deref(),
+            model_id,
+            local_body_id,
+            local_face_id,
+        )
     }
 
     /// Resolves a part-local `(model_id, local_body_id, local_loop_id)` triple to its composed
@@ -193,23 +208,13 @@ impl ComposedCadProvenance {
         local_body_id: BodyId,
         local_loop_id: LoopId,
     ) -> Option<LoopId> {
-        let effective_mid = model_id.or(self.primary_model_id.as_deref())?;
-        let by_body = PartKey::model_body(effective_mid, local_body_id.0);
-        if let Some(&lid) = self.local_to_loop.get(&(by_body, local_loop_id)) {
-            return Some(lid);
-        }
-        let whole = PartKey::whole_model(effective_mid);
-        if let Some(&lid) = self.local_to_loop.get(&(whole, local_loop_id)) {
-            return Some(lid);
-        }
-        self.local_to_loop
-            .iter()
-            .find(|((k, ll), _)| {
-                *ll == local_loop_id
-                    && k.model_id == effective_mid
-                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
-            })
-            .map(|(_, &lid)| lid)
+        Self::resolve_composed_entry(
+            &self.local_to_loop,
+            self.primary_model_id.as_deref(),
+            model_id,
+            local_body_id,
+            local_loop_id,
+        )
     }
 
     /// Resolves a part-local `(model_id, local_body_id, local_edge_id)` triple to its composed
@@ -220,23 +225,13 @@ impl ComposedCadProvenance {
         local_body_id: BodyId,
         local_edge_id: EdgeId,
     ) -> Option<EdgeId> {
-        let effective_mid = model_id.or(self.primary_model_id.as_deref())?;
-        let by_body = PartKey::model_body(effective_mid, local_body_id.0);
-        if let Some(&eid) = self.local_to_edge.get(&(by_body, local_edge_id)) {
-            return Some(eid);
-        }
-        let whole = PartKey::whole_model(effective_mid);
-        if let Some(&eid) = self.local_to_edge.get(&(whole, local_edge_id)) {
-            return Some(eid);
-        }
-        self.local_to_edge
-            .iter()
-            .find(|((k, le), _)| {
-                *le == local_edge_id
-                    && k.model_id == effective_mid
-                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
-            })
-            .map(|(_, &eid)| eid)
+        Self::resolve_composed_entry(
+            &self.local_to_edge,
+            self.primary_model_id.as_deref(),
+            model_id,
+            local_body_id,
+            local_edge_id,
+        )
     }
 
     /// Resolves a part-local `(model_id, local_body_id)` pair to its composed [`BodyId`].
@@ -245,23 +240,13 @@ impl ComposedCadProvenance {
         model_id: Option<&str>,
         local_body_id: BodyId,
     ) -> Option<BodyId> {
-        let effective_mid = model_id.or(self.primary_model_id.as_deref())?;
-        let by_body = PartKey::model_body(effective_mid, local_body_id.0);
-        if let Some(&bid) = self.local_to_body.get(&(by_body, local_body_id)) {
-            return Some(bid);
-        }
-        let whole = PartKey::whole_model(effective_mid);
-        if let Some(&bid) = self.local_to_body.get(&(whole, local_body_id)) {
-            return Some(bid);
-        }
-        self.local_to_body
-            .iter()
-            .find(|((k, lb), _)| {
-                *lb == local_body_id
-                    && k.model_id == effective_mid
-                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
-            })
-            .map(|(_, &bid)| bid)
+        Self::resolve_composed_entry(
+            &self.local_to_body,
+            self.primary_model_id.as_deref(),
+            model_id,
+            local_body_id,
+            local_body_id,
+        )
     }
 
     /// Returns the human-readable display name for a composed [`BodyId`].

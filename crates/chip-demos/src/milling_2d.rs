@@ -594,7 +594,16 @@ pub fn build_adaptive_rest_demo_project(
             if normal.z > 0.99 && approx_eq(origin_mm.z, 14.0, 1e-2)
         )
     }) && let Some(bind) = doc.bind_face(open_floor.id)
-        && let Some(t1) = available_tools.first()
+        && let Some(t1) = available_tools
+            .iter()
+            .find(|t| {
+                matches!(
+                    t.geometry,
+                    CutterGeometry::FlatEndmill { diameter_mm, .. }
+                        if (diameter_mm - 6.0).abs() < 0.25
+                )
+            })
+            .or_else(|| available_tools.first())
     {
         let mut op_open = Operation::new_adaptive_2d(
             "op_3_open_shoulder_adaptive",

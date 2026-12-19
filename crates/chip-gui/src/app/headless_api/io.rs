@@ -876,4 +876,89 @@ impl ChipCutterApp {
         self.sync_viewport_scene_state();
         Ok(())
     }
+
+    /// Applies a parametric part pattern to the active tab's `project.setups[setup_idx]` with
+    /// atomic Undo, composed CAD invalidation, and viewport sync.
+    pub fn apply_part_pattern_headless(
+        &mut self,
+        setup_idx: usize,
+        spec: chip_cam::PartPatternSpec,
+    ) -> Result<chip_project::PartPatternReport, String> {
+        let part_cads = self.part_cad_docs_headless();
+        let report = {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or_else(|| "no active project tab".to_string())?;
+            let before = tab.project.clone();
+            let report =
+                chip_project::apply_part_pattern(&mut tab.project, setup_idx, &part_cads, spec)
+                    .map_err(|e| e.to_string())?;
+            tab.history
+                .record_before_edit("Apply Part Pattern", None, &before);
+            tab.assets.invalidate_composed_cache();
+            tab.assets
+                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            report
+        };
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(report)
+    }
+
+    /// Clears derived part pattern instances on the active tab's `project.setups[setup_idx]` with
+    /// atomic Undo, composed CAD invalidation, and viewport sync.
+    pub fn remove_part_pattern_headless(
+        &mut self,
+        setup_idx: usize,
+        pattern_id: Option<&str>,
+    ) -> Result<chip_project::RemovePatternReport, String> {
+        let report = {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or_else(|| "no active project tab".to_string())?;
+            let before = tab.project.clone();
+            let report = chip_project::remove_part_pattern(&mut tab.project, setup_idx, pattern_id)
+                .map_err(|e| e.to_string())?;
+            tab.history
+                .record_before_edit("Clear Part Pattern", None, &before);
+            tab.assets.invalidate_composed_cache();
+            tab.assets
+                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            report
+        };
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(report)
+    }
+
+    /// Runs 2D true-shape sheet nesting on the active tab's `project.setups[setup_idx]` with
+    /// atomic Undo, composed CAD invalidation, and viewport sync.
+    pub fn nest_setup_sheet_headless(
+        &mut self,
+        setup_idx: usize,
+        spec: &chip_cam::SheetNestSpec,
+    ) -> Result<chip_cam::SheetNestReport, String> {
+        let part_cads = self.part_cad_docs_headless();
+        let report = {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or_else(|| "no active project tab".to_string())?;
+            let before = tab.project.clone();
+            let report =
+                chip_project::nest_setup_sheet(&mut tab.project, setup_idx, &part_cads, spec)
+                    .map_err(|e| e.to_string())?;
+            tab.history
+                .record_before_edit("Nest Sheet Parts", None, &before);
+            tab.assets.invalidate_composed_cache();
+            tab.assets
+                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            report
+        };
+        self.invalidate_headless_preview_caches();
+        self.sync_viewport_scene_state();
+        Ok(report)
+    }
 }
