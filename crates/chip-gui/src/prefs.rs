@@ -71,6 +71,8 @@ pub struct UserPreferences {
     #[serde(default = "default_true")]
     pub sim_mesh_skinning: bool,
     pub layout_shares: WorkspaceLayoutShares,
+    /// Legacy compatibility field retained for backward-compatible deserialization of older
+    /// `prefs.toml` files; bare startup and zero-tab state always render the embedded Welcome View.
     #[serde(default = "default_true")]
     pub show_welcome_on_startup: bool,
     pub recent_files: Vec<PathBuf>,

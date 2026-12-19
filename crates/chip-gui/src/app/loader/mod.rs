@@ -16,7 +16,10 @@ use chip_project::{
 };
 
 use crate::{
-    app::ChipCutterApp,
+    app::{
+        ChipCutterApp,
+        tabs::{TabId, TabManager},
+    },
     panels::{InspectorFocus, OperationTab, SetupTab, ViewportPickMode},
 };
 
@@ -61,68 +64,72 @@ pub(crate) enum LoadJobResult {
 }
 
 impl ChipCutterApp {
-    pub(crate) fn begin_model_load_generation(&mut self) -> u64 {
-        self.workers.load_generation = self.workers.load_generation.wrapping_add(1);
-        self.workers.loading_in_flight = true;
-        self.workers.last_load_error = None;
-        self.workers.load_generation
-    }
-
     pub(crate) fn cancel_in_flight_model_loads(&mut self) {
-        self.workers.load_generation = self.workers.load_generation.wrapping_add(1);
-        self.workers.loading_in_flight = false;
-        while self.workers.job_rx.try_recv().is_ok() {}
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.cancel_in_flight_model_loads();
+        }
     }
 
-    /// Cancels all background work and resets every piece of project-scoped runtime state
-    /// (loaded 3D model, toolpath cache, simulation results, G-code preview, undo history,
-    /// viewport selections/overlays, bundle extract dir, and machine/post definitions) before
-    /// installing a replacement `ProjectDocument`.
+    /// Cancels all background work and resets every piece of project-scoped runtime state on a
+    /// specific tab before installing a replacement `ProjectDocument`.
+    pub(crate) fn prepare_tab_for_project_replacement(
+        &mut self,
+        tab_id: TabId,
+        project_dir: Option<&Path>,
+        new_bundle_extract_dir: Option<PathBuf>,
+    ) {
+        if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+            tab.cancel_in_flight_model_loads();
+            tab.workers.dispatcher.reset();
+            tab.toolpath_cache.clear();
+            tab.sim_panel.reset_for_new_project();
+            tab.gcode_panel.reset_for_project(project_dir);
+            tab.overlay_prefs.auto_sim_after_gen = false;
+            tab.clear_bundle_extract_dir();
+            tab.session.bundle_extract_dir = new_bundle_extract_dir;
+            tab.history.clear();
+            tab.session.clean_undo_len = Some(0);
+            tab.session.external_step_modified = false;
+            tab.session.last_reload_banner = None;
+            tab.session.last_reload_report = None;
+            tab.workers.last_load_error = None;
+            tab.assets.clear_parts();
+            tab.assets.fixture_models.clear();
+            tab.assets.fixture_models_revision = tab.assets.alloc_revision();
+            tab.selection.selected_fixture_idx = None;
+            tab.selection.selected_setup_part = None;
+            tab.selection.part_gizmo.active_drag = None;
+            tab.workers.cached_frame_geo = None;
+            tab.workers.boundary_preview_cache.clear();
+            tab.selection.active_setup_idx = 0;
+            tab.overlay_prefs.hidden_operation_ids.clear();
+            tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: 0 };
+            tab.selection.setup_tab = SetupTab::Wcs;
+            tab.selection.op_tab = OperationTab::Passes;
+            tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+            tab.selection.selected_sketch_entity_idx = None;
+            tab.selection.sketch_author_start_xy = None;
+            tab.selection.measure_state.reset_all();
+            tab.workers.reach_cache_key = None;
+            tab.workers.reach_in_flight_key = None;
+            tab.workers.reach_result = None;
+            tab.highlight.clear_project_scene_state();
+        }
+        if self.tab_manager.active_tab_id() == Some(tab_id) {
+            self.modals.mesh_import.open = false;
+            self.modals.vector_import.open = false;
+            self.invalidate_viewport_for_tab_change();
+        }
+        self.machines = chip_machines::load_available_machines(project_dir);
+    }
+
     pub(crate) fn prepare_for_project_replacement(
         &mut self,
         project_dir: Option<&Path>,
         new_bundle_extract_dir: Option<PathBuf>,
     ) {
-        self.cancel_in_flight_model_loads();
-        self.workers.dispatcher.reset();
-        self.toolpath_cache.clear();
-        self.sim_panel.reset_for_new_project();
-        self.gcode_panel.reset_for_project(project_dir);
-        self.overlay_prefs.auto_sim_after_gen = false;
-        self.clear_bundle_extract_dir();
-        self.session.bundle_extract_dir = new_bundle_extract_dir;
-        self.history.clear();
-        self.session.clean_undo_len = Some(0);
-        self.modals.show_unsaved_close = false;
-        self.session.allow_close_without_prompt = false;
-        self.session.external_step_modified = false;
-        self.session.last_reload_banner = None;
-        self.session.last_reload_report = None;
-        self.workers.last_load_error = None;
-        self.assets.clear_parts();
-        self.assets.fixture_models.clear();
-        self.assets.fixture_models_revision = self.assets.fixture_models_revision.wrapping_add(1);
-        self.selection.selected_fixture_idx = None;
-        self.selection.selected_setup_part = None;
-        self.selection.part_gizmo.active_drag = None;
-        self.workers.cached_frame_geo = None;
-        self.workers.boundary_preview_cache.clear();
-        self.selection.active_setup_idx = 0;
-        self.overlay_prefs.hidden_operation_ids.clear();
-        self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: 0 };
-        self.selection.setup_tab = SetupTab::Wcs;
-        self.selection.op_tab = OperationTab::Passes;
-        self.selection.pick_mode = ViewportPickMode::InspectEntity;
-        self.selection.selected_sketch_entity_idx = None;
-        self.selection.sketch_author_start_xy = None;
-        self.selection.measure_state.reset_all();
-        self.workers.reach_cache_key = None;
-        self.workers.reach_in_flight_key = None;
-        self.workers.reach_result = None;
-        self.highlight.clear_project_scene_state();
-        self.modals.mesh_import.open = false;
-        self.modals.vector_import.open = false;
-        self.machines = chip_machines::load_available_machines(project_dir);
+        let tab_id = self.ensure_active_tab();
+        self.prepare_tab_for_project_replacement(tab_id, project_dir, new_bundle_extract_dir);
     }
 
     pub(crate) fn open_step_dialog(&mut self, ctx: &egui::Context) {
@@ -130,11 +137,15 @@ impl ChipCutterApp {
             .add_filter("STEP 3D Models", &["step", "stp", "STEP", "STP"])
             .pick_file()
         {
+            self.ensure_active_tab();
             self.spawn_step_file_load(path, ctx.clone());
         }
     }
 
     pub(crate) fn open_add_model_dialog(&mut self, ctx: &egui::Context) {
+        if self.tab_manager.is_welcome_view() {
+            return;
+        }
         if let Some(path) = rfd::FileDialog::new()
             .add_filter(
                 "3D Part Models (.step, .stp, .stl, .obj, .3mf)",
@@ -176,19 +187,23 @@ impl ChipCutterApp {
             }
             return;
         }
-        let Some(entry) = self.project.model_by_id(&model_id).cloned() else {
-            return;
-        };
-        let proj_dir = self
-            .session
-            .project_file_path
-            .as_deref()
-            .and_then(Path::parent)
-            .or(self.session.bundle_extract_dir.as_deref());
-        if is_builtin_asset_uri(&entry.path) {
-            self.spawn_builtin_model_load(
-                entry.path,
+        let (entry_path, unit_override, proj_dir) = {
+            let Some(tab) = self.tab_manager.active_tab() else {
+                return;
+            };
+            let Some(entry) = tab.project.model_by_id(&model_id) else {
+                return;
+            };
+            (
+                entry.path.clone(),
                 entry.unit_override,
+                tab.active_project_dir().map(Path::to_path_buf),
+            )
+        };
+        if is_builtin_asset_uri(&entry_path) {
+            self.spawn_builtin_model_load(
+                entry_path,
+                unit_override,
                 LoadPurpose::ReloadRebind {
                     update_path: false,
                     model_id: Some(model_id),
@@ -196,10 +211,10 @@ impl ChipCutterApp {
                 ctx.clone(),
             );
         } else {
-            let resolved = resolve_model_path(proj_dir, &entry.path);
+            let resolved = resolve_model_path(proj_dir.as_deref(), &entry_path);
             self.spawn_model_file_load_with_options(
                 resolved,
-                entry.unit_override,
+                unit_override,
                 LoadPurpose::ReloadRebind {
                     update_path: false,
                     model_id: Some(model_id),
@@ -226,8 +241,15 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn save_project_dialog(&mut self) -> bool {
-        if let Some(existing) = self.session.project_file_path.clone() {
-            self.save_project_to_disk(&existing);
+        let Some(existing) = self
+            .tab_manager
+            .active_tab()
+            .map(|t| t.session.project_file_path.clone())
+        else {
+            return false;
+        };
+        if let Some(existing_path) = existing {
+            self.save_project_to_disk(&existing_path);
         } else if let Some(path) = rfd::FileDialog::new()
             .set_file_name("job.chip.toml")
             .save_file()
@@ -237,21 +259,39 @@ impl ChipCutterApp {
         !self.is_project_dirty()
     }
 
+    /// Loads a `.chip.toml` project file into a new workspace tab, or focuses its existing tab
+    /// if a tab with the same canonical file path is already open.
     pub(crate) fn load_project_from_disk(&mut self, path: &Path, egui_ctx: egui::Context) {
+        if let Some(existing_id) = self.tab_manager.find_by_canonical_path(path) {
+            let _ = self.switch_to_tab(existing_id);
+            self.push_log(format!(
+                "Focused already-open tab for '{}'.",
+                path.display()
+            ));
+            return;
+        }
         match ProjectDocument::load_from_path(path) {
             Ok(doc) => {
-                self.prepare_for_project_replacement(path.parent(), None);
-                self.project = doc;
-                self.session.project_file_path = Some(path.to_path_buf());
+                let canonical = TabManager::canonicalize_path(path);
+                let title = doc.project_name.clone();
+                let tab_id = self.open_new_blank_tab(&title);
+                self.prepare_tab_for_project_replacement(tab_id, path.parent(), None);
+                let primary_model_info = doc
+                    .primary_part_model()
+                    .map(|m| (m.path.clone(), m.unit_override));
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    tab.project = doc;
+                    tab.session.project_file_path = Some(path.to_path_buf());
+                    tab.session.canonical_source_path = Some(canonical);
+                    tab.session.clean_undo_len = Some(0);
+                    tab.logs
+                        .push(format!("Opened project '{}'.", path.display()));
+                }
                 self.record_recent_file(path);
                 self.sync_active_machine_tools();
                 self.refresh_dependent_expressions();
                 self.reload_fixture_models_from_disk();
-                self.logs
-                    .push(format!("Opened project '{}'.", path.display()));
-                if let Some(first_model) = self.project.primary_part_model() {
-                    let stored_path = first_model.path.clone();
-                    let unit_override = first_model.unit_override;
+                if let Some((stored_path, unit_override)) = primary_model_info {
                     if is_builtin_asset_uri(&stored_path) {
                         self.spawn_builtin_model_load(
                             stored_path,
@@ -277,17 +317,26 @@ impl ChipCutterApp {
                 }
             }
             Err(err) => {
-                self.logs
-                    .push(format!("ERROR opening project '{}': {err}", path.display()));
+                self.push_log(format!("ERROR opening project '{}': {err}", path.display()));
             }
         }
     }
 
+    /// Unpacks a `.chipz` portable bundle into a new workspace tab, or focuses its existing tab
+    /// if the same canonical archive path is already open.
     pub(crate) fn load_chipz_from_disk(&mut self, archive_path: &Path, egui_ctx: egui::Context) {
+        if let Some(existing_id) = self.tab_manager.find_by_canonical_path(archive_path) {
+            let _ = self.switch_to_tab(existing_id);
+            self.push_log(format!(
+                "Focused already-open bundle tab for '{}'.",
+                archive_path.display()
+            ));
+            return;
+        }
         let extract_dir = match create_private_temp_extract_dir("chipcutter_gui_chipz") {
             Ok(dir) => dir,
             Err(err) => {
-                self.logs.push(format!(
+                self.push_log(format!(
                     "ERROR creating private temp directory for '{}': {err}",
                     archive_path.display()
                 ));
@@ -296,21 +345,34 @@ impl ChipCutterApp {
         };
         match unpack_chipz_bundle(archive_path, &extract_dir) {
             Ok(unpacked) => {
-                self.prepare_for_project_replacement(Some(&extract_dir), Some(extract_dir.clone()));
-                self.project = unpacked.project;
-                self.session.project_file_path = None;
+                let canonical = TabManager::canonicalize_path(archive_path);
+                let title = unpacked.project.project_name.clone();
+                let file_count = unpacked.extracted_files.len();
+                let primary_model_info = unpacked
+                    .project
+                    .primary_part_model()
+                    .map(|m| (m.path.clone(), m.unit_override));
+                let tab_id = self.open_new_blank_tab(&title);
+                self.prepare_tab_for_project_replacement(
+                    tab_id,
+                    Some(&extract_dir),
+                    Some(extract_dir.clone()),
+                );
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    tab.project = unpacked.project;
+                    tab.session.project_file_path = None;
+                    tab.session.canonical_source_path = Some(canonical);
+                    tab.session.clean_undo_len = Some(0);
+                    tab.logs.push(format!(
+                        "Unpacked portable bundle '{}' ({file_count} file(s)).",
+                        archive_path.display(),
+                    ));
+                }
                 self.record_recent_file(archive_path);
                 self.sync_active_machine_tools();
                 self.refresh_dependent_expressions();
                 self.reload_fixture_models_from_disk();
-                self.logs.push(format!(
-                    "Unpacked portable bundle '{}' ({} file(s)).",
-                    archive_path.display(),
-                    unpacked.extracted_files.len()
-                ));
-                if let Some(first_model) = self.project.primary_part_model() {
-                    let stored_path = first_model.path.clone();
-                    let unit_override = first_model.unit_override;
+                if let Some((stored_path, unit_override)) = primary_model_info {
                     if is_builtin_asset_uri(&stored_path) {
                         self.spawn_builtin_model_load(
                             stored_path,
@@ -337,7 +399,7 @@ impl ChipCutterApp {
             }
             Err(err) => {
                 let _ = std::fs::remove_dir_all(&extract_dir);
-                self.logs.push(format!(
+                self.push_log(format!(
                     "ERROR unpacking portable bundle '{}': {err}",
                     archive_path.display()
                 ));
@@ -348,7 +410,10 @@ impl ChipCutterApp {
     /// Rewrites absolute model and sketch source-asset paths into project-relative portable paths
     /// prior to saving the `.chip.toml` manifest to `path`, preserving `builtin://` URIs verbatim.
     pub(crate) fn normalize_project_paths_for_save(&mut self, path: &Path) {
-        for entry in &mut self.project.models {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        for entry in &mut tab.project.models {
             if is_builtin_asset_uri(&entry.path) {
                 continue;
             }
@@ -357,7 +422,7 @@ impl ChipCutterApp {
                 entry.path = portable_model_path(Some(path), &cur);
             }
         }
-        for sk in &mut self.project.sketches {
+        for sk in &mut tab.project.sketches {
             if let Some(asset) = &mut sk.source_asset {
                 if is_builtin_asset_uri(&asset.path) {
                     continue;
@@ -372,23 +437,33 @@ impl ChipCutterApp {
 
     pub(crate) fn save_project_to_disk(&mut self, path: &Path) {
         self.normalize_project_paths_for_save(path);
-        match self.project.save_to_path(path) {
+        let save_res = match self.tab_manager.active_tab() {
+            Some(tab) => tab.project.save_to_path(path),
+            None => return,
+        };
+        match save_res {
             Ok(()) => {
-                self.session.project_file_path = Some(path.to_path_buf());
+                let canonical = TabManager::canonicalize_path(path);
+                if let Some(tab) = self.tab_manager.active_tab_mut() {
+                    tab.session.project_file_path = Some(path.to_path_buf());
+                    tab.session.canonical_source_path = Some(canonical);
+                    tab.session.clean_undo_len = Some(tab.history.undo_len());
+                    tab.logs
+                        .push(format!("Saved project to '{}'.", path.display()));
+                }
                 self.record_recent_file(path);
-                self.session.clean_undo_len = Some(self.history.undo_len());
-                self.logs
-                    .push(format!("Saved project to '{}'.", path.display()));
             }
             Err(err) => {
-                self.logs
-                    .push(format!("ERROR saving project '{}': {err}", path.display()));
+                self.push_log(format!("ERROR saving project '{}': {err}", path.display()));
             }
         }
     }
 
     pub(crate) fn export_chipz_dialog(&mut self) {
-        let default_stem = self
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        let default_stem = tab
             .session
             .project_file_path
             .as_deref()
@@ -405,8 +480,8 @@ impl ChipCutterApp {
         };
 
         let mut fallback: Vec<(&str, &[u8])> = Vec::new();
-        for m_entry in self.project.models.iter().filter(|m| m.role.is_part()) {
-            if let Some(loaded) = self.assets.part_cads.get(&m_entry.id)
+        for m_entry in tab.project.models.iter().filter(|m| m.role.is_part()) {
+            if let Some(loaded) = tab.assets.part_cads.get(&m_entry.id)
                 && !loaded.raw_step_bytes.is_empty()
             {
                 fallback.push((m_entry.id.as_str(), loaded.raw_step_bytes.as_slice()));
@@ -414,38 +489,38 @@ impl ChipCutterApp {
             }
         }
         if fallback.is_empty()
-            && let (Some(m), Some(first)) = (&self.assets.model, self.project.primary_part_model())
+            && let (Some(m), Some(first)) = (&tab.assets.model, tab.project.primary_part_model())
             && !m.raw_step_bytes.is_empty()
         {
             fallback.push((first.id.as_str(), m.raw_step_bytes.as_slice()));
             fallback.push((first.path.as_str(), m.raw_step_bytes.as_slice()));
         }
-        let proj_dir = self
+        let proj_dir = tab
             .session
             .project_file_path
             .as_deref()
             .and_then(Path::parent)
-            .or(self.session.bundle_extract_dir.as_deref());
-        let external_assets = external_or_suspicious_assets_referenced(&self.project, proj_dir);
+            .or(tab.session.bundle_extract_dir.as_deref());
+        let external_assets = external_or_suspicious_assets_referenced(&tab.project, proj_dir);
         if !external_assets.is_empty() {
             let names: Vec<String> = external_assets
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect();
-            self.logs.push(format!(
+            tab.logs.push(format!(
                 "WARN exporting .chipz: project references external/non-standard local file(s): {}",
                 names.join(", ")
             ));
         }
         match export_chipz_bundle(
-            &self.project,
+            &tab.project,
             proj_dir,
             &fallback,
-            self.gcode_panel.custom_profiles(),
+            tab.gcode_panel.custom_profiles(),
             &dest_path,
         ) {
             Ok(sum) => {
-                self.logs.push(format!(
+                tab.logs.push(format!(
                     "Exported portable bundle '{}' ({} bytes, {} model(s), {} vector(s), {} custom post(s), {} custom machine(s)).",
                     dest_path.display(),
                     sum.archive_size_bytes,
@@ -456,7 +531,7 @@ impl ChipCutterApp {
                 ));
             }
             Err(err) => {
-                self.logs.push(format!(
+                tab.logs.push(format!(
                     "ERROR exporting portable bundle '{}': {err}",
                     dest_path.display()
                 ));
@@ -465,16 +540,17 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn reload_active_step_model(&mut self, egui_ctx: &egui::Context) {
-        let disk_path = self
-            .assets
-            .model
-            .as_ref()
-            .and_then(|m| m.source_path.clone())
-            .or_else(|| {
-                let first = self.project.primary_part_model()?;
-                let resolved = resolve_model_path(self.active_project_dir(), &first.path);
-                resolved.is_file().then_some(resolved)
-            });
+        let disk_path = self.tab_manager.active_tab().and_then(|tab| {
+            tab.assets
+                .model
+                .as_ref()
+                .and_then(|m| m.source_path.clone())
+                .or_else(|| {
+                    let first = tab.project.primary_part_model()?;
+                    let resolved = resolve_model_path(tab.active_project_dir(), &first.path);
+                    resolved.is_file().then_some(resolved)
+                })
+        });
 
         if let Some(step_path) = disk_path {
             self.spawn_step_file_load_with_purpose(
@@ -486,9 +562,8 @@ impl ChipCutterApp {
                 egui_ctx.clone(),
             );
         } else {
-            self.logs.push(
-                "Current STEP model is an in-memory sample; choose a STEP file on disk to associatively re-bind (or try '-> Rev v2')."
-                    .to_string(),
+            self.push_log(
+                "Current STEP model is an in-memory sample; choose a STEP file on disk to associatively re-bind (or try '-> Rev v2').",
             );
             self.replace_step_dialog(egui_ctx);
         }
@@ -537,11 +612,12 @@ impl ChipCutterApp {
         purpose: LoadPurpose,
         egui_ctx: egui::Context,
     ) {
-        let generation = self.begin_model_load_generation();
-        self.logs.push(format!(
-            "Loading built-in 3D model '{builtin_uri}' on background worker…"
+        let tab = self.ensure_active_tab_mut();
+        let generation = tab.begin_model_load_generation();
+        tab.logs.push(format!(
+            "Loading built-in 3D model '{builtin_uri}' on background worker..."
         ));
-        let tx = self.workers.job_tx.clone();
+        let tx = tab.workers.job_tx.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
             let res = match resolve_builtin_sample_asset_bytes(&builtin_uri) {
@@ -572,12 +648,13 @@ impl ChipCutterApp {
         purpose: LoadPurpose,
         egui_ctx: egui::Context,
     ) {
-        let generation = self.begin_model_load_generation();
-        self.logs.push(format!(
-            "Loading 3D model '{}' on background worker…",
+        let tab = self.ensure_active_tab_mut();
+        let generation = tab.begin_model_load_generation();
+        tab.logs.push(format!(
+            "Loading 3D model '{}' on background worker...",
             path.display()
         ));
-        let tx = self.workers.job_tx.clone();
+        let tx = tab.workers.job_tx.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
             let res = match std::fs::read(&path) {
@@ -619,11 +696,12 @@ impl ChipCutterApp {
         if let Some(p) = &source_path {
             self.record_recent_file(p);
         }
-        let generation = self.begin_model_load_generation();
-        self.logs.push(format!(
-            "Importing 3D mesh '{source_name}' on background worker…"
+        let tab = self.ensure_active_tab_mut();
+        let generation = tab.begin_model_load_generation();
+        tab.logs.push(format!(
+            "Importing 3D mesh '{source_name}' on background worker..."
         ));
-        let tx = self.workers.job_tx.clone();
+        let tx = tab.workers.job_tx.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
             let mut res = parse_model_bytes_job(
@@ -653,12 +731,13 @@ impl ChipCutterApp {
         unit_override: Option<MeshUnitKind>,
         egui_ctx: egui::Context,
     ) {
-        let generation = self.begin_model_load_generation();
+        let tab = self.ensure_active_tab_mut();
+        let generation = tab.begin_model_load_generation();
         let unit_lbl = unit_override.map_or("Auto-Detect", |u| u.label());
-        self.logs.push(format!(
+        tab.logs.push(format!(
             "Reloading 3D mesh '{source_name}' with import units '{unit_lbl}' on background worker..."
         ));
-        let tx = self.workers.job_tx.clone();
+        let tx = tab.workers.job_tx.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
             let res = parse_model_bytes_job(
@@ -675,80 +754,117 @@ impl ChipCutterApp {
         });
     }
 
+    /// Polls background workers across **all** open project tabs (active and inactive alike) so
+    /// switching tabs mid-load, mid-generation, or mid-simulation never drops results or steals
+    /// active focus.
     pub(crate) fn poll_background_jobs(&mut self, egui_ctx: &egui::Context) {
-        self.poll_backplot_worker(egui_ctx);
-        while let Ok(msg) = self.workers.job_rx.try_recv() {
-            let msg_gen = match &msg {
-                LoadJobResult::Loaded { generation, .. }
-                | LoadJobResult::Failed { generation, .. } => *generation,
-            };
-            if !self.workers.loading_in_flight || msg_gen != self.workers.load_generation {
-                continue;
+        let tab_ids: Vec<TabId> = self.tab_manager.tabs.iter().map(|t| t.id).collect();
+        let mut any_progress = false;
+
+        for tab_id in tab_ids {
+            if self.poll_backplot_worker_for_tab(tab_id, egui_ctx) {
+                any_progress = true;
             }
-            self.workers.loading_in_flight = false;
-            match msg {
-                LoadJobResult::Loaded {
-                    payload,
-                    elapsed_ms,
-                    ..
-                } => {
-                    self.workers.last_load_error = None;
-                    self.apply_loaded_cad_payload(*payload, elapsed_ms);
+
+            // 1. Drain completed model-load messages for this tab
+            let mut loaded_payloads: Vec<(LoadedPayload, u128)> = Vec::new();
+            if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                while let Ok(msg) = tab.workers.job_rx.try_recv() {
+                    let msg_gen = match &msg {
+                        LoadJobResult::Loaded { generation, .. }
+                        | LoadJobResult::Failed { generation, .. } => *generation,
+                    };
+                    if !tab.workers.loading_in_flight || msg_gen != tab.workers.load_generation {
+                        continue;
+                    }
+                    tab.workers.loading_in_flight = false;
+                    any_progress = true;
+                    match msg {
+                        LoadJobResult::Loaded {
+                            payload,
+                            elapsed_ms,
+                            ..
+                        } => {
+                            tab.workers.last_load_error = None;
+                            loaded_payloads.push((*payload, elapsed_ms));
+                        }
+                        LoadJobResult::Failed { error, .. } => {
+                            tab.workers.last_load_error = Some(error.clone());
+                            tab.logs.push(format!("ERROR loading 3D model: {error}"));
+                        }
+                    }
                 }
-                LoadJobResult::Failed { error, .. } => {
-                    self.workers.last_load_error = Some(error.clone());
-                    self.logs.push(format!("ERROR loading 3D model: {error}"));
+            }
+            for (payload, elapsed_ms) in loaded_payloads {
+                self.apply_loaded_cad_payload_to_tab(tab_id, payload, elapsed_ms);
+            }
+
+            // 2. Throttled (every 2s) external STEP modification check on disk
+            let mut trigger_auto_sim = false;
+            if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                if !tab.workers.loading_in_flight
+                    && tab.session.last_disk_check.elapsed().as_secs_f32() >= 2.0
+                {
+                    tab.session.last_disk_check = Instant::now();
+                    if let (Some(m), Some(first)) =
+                        (&tab.assets.model, tab.project.primary_part_model())
+                        && let Some(disk_path) = &m.source_path
+                        && let Ok(meta) = std::fs::metadata(disk_path)
+                        && meta.is_file()
+                        && meta.len() <= 64 * 1024 * 1024
+                        && let Ok(bytes) = std::fs::read(disk_path)
+                    {
+                        let disk_sha = compute_sha256_hex(&bytes);
+                        tab.session.external_step_modified = disk_sha != first.sha256;
+                    }
+                }
+
+                // 3. Poll background toolpath generation worker events (`JobDispatcher`)
+                if let Some((_, cad_rev)) = tab.effective_cad_arc() {
+                    tab.workers
+                        .dispatcher
+                        .cancel_stale_jobs(&tab.project, cad_rev);
+                    let gen_logs = tab.workers.dispatcher.poll_events(
+                        &mut tab.project,
+                        &mut tab.toolpath_cache,
+                        cad_rev,
+                    );
+                    let had_gen_completion = !gen_logs.is_empty();
+                    if had_gen_completion {
+                        any_progress = true;
+                    }
+                    tab.logs.extend(gen_logs);
+
+                    if tab.overlay_prefs.auto_sim_after_gen
+                        && had_gen_completion
+                        && !tab.workers.dispatcher.is_busy()
+                    {
+                        tab.overlay_prefs.auto_sim_after_gen = false;
+                        trigger_auto_sim = true;
+                    }
+                }
+
+                // 4. Poll simulation worker & reach-heatmap worker for this tab
+                if tab.sim_panel.poll_worker(&mut tab.logs) {
+                    any_progress = true;
+                }
+
+                while let Ok((key, res)) = tab.workers.reach_job_rx.try_recv() {
+                    if tab.workers.reach_in_flight_key == Some(key) {
+                        tab.workers.reach_in_flight_key = None;
+                    }
+                    tab.workers.reach_cache_key = Some(key);
+                    tab.workers.reach_result = Some(res);
+                    any_progress = true;
                 }
             }
-        }
 
-        // Throttled (every 2s) external STEP modification check on disk (`09-persistence-cli.md` §1)
-        if !self.workers.loading_in_flight
-            && self.session.last_disk_check.elapsed().as_secs_f32() >= 2.0
-        {
-            self.session.last_disk_check = Instant::now();
-            if let (Some(m), Some(first)) = (&self.assets.model, self.project.primary_part_model())
-                && let Some(disk_path) = &m.source_path
-                && let Ok(meta) = std::fs::metadata(disk_path)
-                && meta.is_file()
-                && meta.len() <= 64 * 1024 * 1024
-                && let Ok(bytes) = std::fs::read(disk_path)
-            {
-                let disk_sha = compute_sha256_hex(&bytes);
-                self.session.external_step_modified = disk_sha != first.sha256;
+            if trigger_auto_sim {
+                self.trigger_simulation_for_tab_id(tab_id, egui_ctx);
             }
         }
 
-        // Poll background toolpath generation worker events (`JobDispatcher`)
-        if let Some((_, cad_rev)) = self.effective_cad_arc() {
-            self.workers
-                .dispatcher
-                .cancel_stale_jobs(&self.project, cad_rev);
-            let gen_logs = self.workers.dispatcher.poll_events(
-                &mut self.project,
-                &mut self.toolpath_cache,
-                cad_rev,
-            );
-            let had_gen_completion = !gen_logs.is_empty();
-            self.logs.extend(gen_logs);
-
-            if self.overlay_prefs.auto_sim_after_gen
-                && had_gen_completion
-                && !self.workers.dispatcher.is_busy()
-            {
-                self.overlay_prefs.auto_sim_after_gen = false;
-                self.trigger_active_setup_simulation(egui_ctx);
-            }
-        }
-
-        let _ = self.sim_panel.poll_worker(&mut self.logs);
-
-        while let Ok((key, res)) = self.workers.reach_job_rx.try_recv() {
-            if self.workers.reach_in_flight_key == Some(key) {
-                self.workers.reach_in_flight_key = None;
-            }
-            self.workers.reach_cache_key = Some(key);
-            self.workers.reach_result = Some(res);
+        if any_progress {
             egui_ctx.request_repaint();
         }
     }
@@ -874,13 +990,18 @@ mod tests {
 
     fn wait_for_model_load(app: &mut ChipCutterApp, ctx: &egui::Context) {
         let deadline = Instant::now() + Duration::from_secs(15);
-        while app.workers.loading_in_flight && Instant::now() < deadline {
+        while app
+            .active_tab()
+            .is_some_and(|t| t.workers.loading_in_flight)
+            && Instant::now() < deadline
+        {
             app.poll_background_jobs(ctx);
             std::thread::sleep(Duration::from_millis(5));
         }
         app.poll_background_jobs(ctx);
         assert!(
-            !app.workers.loading_in_flight,
+            !app.active_tab()
+                .is_some_and(|t| t.workers.loading_in_flight),
             "background model load did not finish before timeout"
         );
     }
@@ -897,7 +1018,9 @@ mod tests {
         );
         wait_for_model_load(app, ctx);
         assert_eq!(
-            app.assets
+            app.active_tab()
+                .unwrap()
+                .assets
                 .model
                 .as_ref()
                 .expect("STL should load")
@@ -906,12 +1029,13 @@ mod tests {
             "previous_part.stl"
         );
 
-        // Populate history, highlights, G-code cache, and active simulation result from the STL project.
-        app.history
-            .record_before_edit("STL Edit", None, &app.project);
-        app.highlight.selected = Some(PickTarget::Face(FaceId(0)));
-        app.highlight.hovered = Some(PickTarget::Face(FaceId(0)));
-        app.gcode_panel.cached_files.push(PostOutputFile {
+        let tool = app.global_tools.tools[0].clone();
+        let tab = app.active_tab_mut().unwrap();
+        tab.history
+            .record_before_edit("STL Edit", None, &tab.project);
+        tab.highlight.selected = Some(PickTarget::Face(FaceId(0)));
+        tab.highlight.hovered = Some(PickTarget::Face(FaceId(0)));
+        tab.gcode_panel.cached_files.push(PostOutputFile {
             filename: "previous_part.nc".to_string(),
             content: "G0 Z10\nM30\n".to_string(),
             line_count: 2,
@@ -921,13 +1045,12 @@ mod tests {
             est_time_sec: 12.0,
             warnings: Vec::new(),
         });
-        app.overlay_prefs.auto_sim_after_gen = true;
+        tab.overlay_prefs.auto_sim_after_gen = true;
 
-        let tool = app.global_tools.tools[0].clone();
-        app.project.ensure_tool_embedded(&tool);
-        let doc = Arc::clone(&app.assets.model.as_ref().unwrap().doc);
-        let resolved = app.project.setups[0]
-            .resolve(&doc, app.project.display_units)
+        tab.project.ensure_tool_embedded(&tool);
+        let doc = Arc::clone(&tab.assets.model.as_ref().unwrap().doc);
+        let resolved = tab.project.setups[0]
+            .resolve(&doc, tab.project.display_units)
             .unwrap();
         let mut b = ToolpathBuilder::new("stl_op");
         b.rapid_to(DVec3::new(0.0, 0.0, 45.0));
@@ -958,11 +1081,11 @@ mod tests {
             ..SetupSimulationInput::new(&doc, &resolved, &[])
         })
         .unwrap();
-        app.sim_panel.active_result = Some(Arc::new(sim));
+        tab.sim_panel.active_result = Some(Arc::new(sim));
         app.sync_viewport_scene_state();
-        app.sim_panel.flush_remesh_sync();
+        app.active_tab_mut().unwrap().sim_panel.flush_remesh_sync();
         app.sync_viewport_scene_state();
-        assert!(app.highlight.sim_stock_source.is_some());
+        assert!(app.highlight().sim_stock_source.is_some());
     }
 
     #[test]
@@ -972,7 +1095,7 @@ mod tests {
         seed_active_stl_project_with_sim(&mut app, &ctx);
 
         // Queue a stale in-flight STL result from the previous generation to ensure it cannot resurrect.
-        let stale_gen = app.workers.load_generation;
+        let stale_gen = app.active_tab().unwrap().workers.load_generation;
         let stale_stl = sample_sculpted_dome_stl_bytes();
         let stale_msg = parse_model_bytes_job(
             stale_gen,
@@ -992,24 +1115,25 @@ mod tests {
         pure2d.save_to_path(&toml_path).unwrap();
 
         app.load_project_from_disk(&toml_path, ctx.clone());
-        let _ = app.workers.job_tx.send(stale_msg);
+        let _ = app.active_tab().unwrap().workers.job_tx.send(stale_msg);
         app.poll_background_jobs(&ctx);
         app.sync_viewport_scene_state();
 
+        let tab = app.active_tab().unwrap();
         assert!(
-            app.assets.model.is_none(),
+            tab.assets.model.is_none(),
             "previous STL model must be cleared when loading a Pure-2D .chip.toml"
         );
-        assert_eq!(app.project.project_name, pure2d.project_name);
-        assert!(app.project.models.is_empty());
-        assert!(app.sim_panel.active_result.is_none());
-        assert!(app.highlight.sim_stock_source.is_none());
-        assert!(app.highlight.sim_tool_mesh.is_none());
-        assert!(app.highlight.selected.is_none());
-        assert!(app.highlight.hovered.is_none());
-        assert!(app.gcode_panel.cached_files.is_empty());
-        assert!(!app.history.can_undo());
-        assert!(!app.overlay_prefs.auto_sim_after_gen);
+        assert_eq!(tab.project.project_name, pure2d.project_name);
+        assert!(tab.project.models.is_empty());
+        assert!(tab.sim_panel.active_result.is_none());
+        assert!(tab.highlight.sim_stock_source.is_none());
+        assert!(tab.highlight.sim_tool_mesh.is_none());
+        assert!(tab.highlight.selected.is_none());
+        assert!(tab.highlight.hovered.is_none());
+        assert!(tab.gcode_panel.cached_files.is_empty());
+        assert!(!tab.history.can_undo());
+        assert!(!tab.overlay_prefs.auto_sim_after_gen);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -1035,25 +1159,26 @@ mod tests {
 
         app.load_project_from_disk(&toml_path, ctx.clone());
         assert!(
-            app.assets.model.is_none(),
+            app.active_tab().unwrap().assets.model.is_none(),
             "previous STL model must be cleared immediately before spawning the new project's model load"
         );
-        assert!(app.sim_panel.active_result.is_none());
+        assert!(app.active_tab().unwrap().sim_panel.active_result.is_none());
 
         wait_for_model_load(&mut app, &ctx);
         app.sync_viewport_scene_state();
 
+        let tab = app.active_tab().unwrap();
         assert!(
-            app.assets.model.is_none(),
+            tab.assets.model.is_none(),
             "previous STL must stay cleared even when the new project's referenced model fails to load"
         );
-        assert!(app.highlight.sim_stock_source.is_none());
+        assert!(tab.highlight.sim_stock_source.is_none());
         assert!(
-            app.logs
+            tab.logs
                 .iter()
                 .any(|l| l.contains("ERROR loading 3D model")),
             "expected model load error in logs, got: {:?}",
-            app.logs
+            tab.logs
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1087,30 +1212,39 @@ mod tests {
 
         app.load_chipz_from_disk(&obj_chipz, ctx.clone());
         assert!(
-            app.assets.model.is_none(),
+            app.active_tab().unwrap().assets.model.is_none(),
             "previous STL must be cleared immediately when opening a .chipz bundle"
         );
-        assert!(app.sim_panel.active_result.is_none());
-        assert!(app.gcode_panel.cached_files.is_empty());
+        assert!(app.active_tab().unwrap().sim_panel.active_result.is_none());
+        assert!(
+            app.active_tab()
+                .unwrap()
+                .gcode_panel
+                .cached_files
+                .is_empty()
+        );
 
         wait_for_model_load(&mut app, &ctx);
         app.sync_viewport_scene_state();
 
-        assert_eq!(
-            app.assets
-                .model
-                .as_ref()
-                .expect("bundled OBJ should load")
-                .doc
-                .source_name,
-            "relief_wave.obj"
-        );
-        assert!(
-            app.sim_panel.active_result.is_none(),
-            "previous STL simulation must not remain active after loading a .chipz bundle"
-        );
-        assert!(app.highlight.sim_stock_source.is_none());
-        assert!(app.highlight.sim_tool_mesh.is_none());
+        {
+            let tab = app.active_tab().unwrap();
+            assert_eq!(
+                tab.assets
+                    .model
+                    .as_ref()
+                    .expect("bundled OBJ should load")
+                    .doc
+                    .source_name,
+                "relief_wave.obj"
+            );
+            assert!(
+                tab.sim_panel.active_result.is_none(),
+                "previous STL simulation must not remain active after loading a .chipz bundle"
+            );
+            assert!(tab.highlight.sim_stock_source.is_none());
+            assert!(tab.highlight.sim_tool_mesh.is_none());
+        }
 
         // 2. Now load a Pure-2D .chipz bundle and confirm the 3D model is completely cleared
         let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
@@ -1121,10 +1255,11 @@ mod tests {
         app.poll_background_jobs(&ctx);
         app.sync_viewport_scene_state();
 
-        assert!(app.assets.model.is_none());
-        assert!(app.project.models.is_empty());
-        assert!(app.sim_panel.active_result.is_none());
-        assert!(app.highlight.sim_stock_source.is_none());
+        let tab = app.active_tab().unwrap();
+        assert!(tab.assets.model.is_none());
+        assert!(tab.project.models.is_empty());
+        assert!(tab.sim_panel.active_result.is_none());
+        assert!(tab.highlight.sim_stock_source.is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -1139,8 +1274,9 @@ mod tests {
         wait_for_model_load(&mut app, &ctx);
         app.sync_viewport_scene_state();
 
+        let tab = app.active_tab().unwrap();
         assert_eq!(
-            app.assets
+            tab.assets
                 .model
                 .as_ref()
                 .expect("sample plate should load")
@@ -1148,14 +1284,14 @@ mod tests {
                 .source_name,
             "sample_machined_plate.step"
         );
-        assert_eq!(app.project.models.len(), 1);
+        assert_eq!(tab.project.models.len(), 1);
         assert_eq!(
-            app.project.models[0].path,
+            tab.project.models[0].path,
             "builtin://sample/machined-plate/sample_machined_plate.step"
         );
-        assert!(app.sim_panel.active_result.is_none());
-        assert!(app.highlight.sim_stock_source.is_none());
-        assert!(app.gcode_panel.cached_files.is_empty());
+        assert!(tab.sim_panel.active_result.is_none());
+        assert!(tab.highlight.sim_stock_source.is_none());
+        assert!(tab.gcode_panel.cached_files.is_empty());
     }
 
     fn flatpak_manifest_finish_args(manifest: &str) -> Vec<&str> {

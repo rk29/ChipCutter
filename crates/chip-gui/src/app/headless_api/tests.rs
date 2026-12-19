@@ -60,7 +60,7 @@ fn headless_generate_simulate_preview_mesh_and_post_pipeline() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
-    app.project = pure2d;
+    *app.project_mut() = pure2d;
 
     // Resolve active setup via frame cache
     let resolved = app
@@ -260,7 +260,7 @@ fn headless_step_rebind_mesh_transform_wizards_and_reach() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     for t in app.global_tools.tools.clone() {
-        app.project.ensure_tool_embedded(&t);
+        app.project_mut().ensure_tool_embedded(&t);
     }
 
     // STEP v1 -> associative reload/rebind to v2
@@ -355,7 +355,14 @@ fn headless_step_rebind_mesh_transform_wizards_and_reach() {
     );
     app.add_fixture_model_headless(fix_entry)
         .expect("add fixture model entry");
-    assert!(app.assets.fixture_models.contains_key("fixture_dome"));
+    assert!(
+        app.tab_manager
+            .active_tab()
+            .expect("active tab")
+            .assets
+            .fixture_models
+            .contains_key("fixture_dome")
+    );
 }
 
 #[test]
@@ -459,11 +466,11 @@ fn headless_fusion_import_validation_machinability_and_zero_home_mutation() {
 
     // Validation & machinability advisor + one-click fix
     let tool = app.global_tools.tools[0].clone();
-    app.project.ensure_tool_embedded(&tool);
+    app.project_mut().ensure_tool_embedded(&tool);
     let mut op = Operation::new("op_adv", "Advisor Test Op", OperationKind::Facing);
     op.tool_id = Some(tool.id.clone());
     op.feed_overrides.spindle_rpm = Some(999_999.0);
-    app.project.setups[0].operations.push(op);
+    app.project_mut().setups[0].operations.push(op);
 
     let val_report = app.validate_active_project_headless(None, None);
     assert!(val_report.error_count() + val_report.warning_count() > 0);
@@ -499,7 +506,7 @@ fn headless_m104b_op_edit_suppress_feeds_typography_and_filtered_generate() {
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless(&ctx);
     let pure2d = build_pure2d_router_panel_demo_project(None, &app.global_tools.tools);
-    app.project = pure2d;
+    *app.project_mut() = pure2d;
 
     // Filtered generation of a single operation
     let first_op_id = app.project().setups[0].operations[0].id.clone();
@@ -592,7 +599,7 @@ fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
     let f_idx = app
         .add_fixture_plate_headless(0, FixturePlatePreset::SmwImperialHalfInch)
         .unwrap();
-    let plate_id = app.project.setups[0].fixtures[f_idx].id.clone();
+    let plate_id = app.project().setups[0].fixtures[f_idx].id.clone();
 
     // 2. Add reference pin (with snap from threaded (2,0) -> valid reamed hole) + clamp
     let p_idx = app
@@ -611,7 +618,7 @@ fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
             true,
         )
         .unwrap();
-    let pin_id = match &app.project.setups[0].fixtures[f_idx].kind {
+    let pin_id = match &app.project().setups[0].fixtures[f_idx].kind {
         FixtureKind::FixturePlate { pins, clamps, .. } => {
             let p = &pins[p_idx];
             assert_eq!((p.grid.col + p.grid.row).rem_euclid(2), 1);
@@ -626,13 +633,13 @@ fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
     app.set_probed_pin_wcs_headless(0, &plate_id, &pin_id, PinWcsZDatum::PlateTop, true)
         .unwrap();
     assert!(matches!(
-        app.project.setups[0].wcs.origin,
+        app.project().setups[0].wcs.origin,
         WcsOriginMode::FixtureDatumPin {
             z_datum: PinWcsZDatum::PlateTop,
             ..
         }
     ));
-    assert!(app.project.setups[0].emit_probe_datum_macro);
+    assert!(app.project().setups[0].emit_probe_datum_macro);
 
     let resolved = app.resolve_active_setup_headless().unwrap();
     let datum = resolved
@@ -645,9 +652,13 @@ fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
 
     // 4. Sync viewport scene state and verify plate grid overlay + probed datum visual populate
     app.sync_viewport_scene_state();
-    assert_eq!(app.highlight.fixture_meshes.len(), 1);
-    assert!(app.highlight.fixture_meshes[0].plate_grid_overlay.is_some());
-    assert!(app.highlight.probed_pin_datum.is_some());
+    assert_eq!(app.highlight().fixture_meshes.len(), 1);
+    assert!(
+        app.highlight().fixture_meshes[0]
+            .plate_grid_overlay
+            .is_some()
+    );
+    assert!(app.highlight().probed_pin_datum.is_some());
 
     // 5. Run Vise-to-Fixture-Plate Dowel Flip Wizard headlessly on a fresh app
     let ctx2 = egui::Context::default();
@@ -661,12 +672,12 @@ fn m109_headless_fixture_plate_pins_clamps_probed_wcs_and_wizard() {
     assert_eq!(report.vise_prep_setup_idx, Some(0));
     assert_eq!(report.setup1_idx, 1);
     assert_eq!(report.setup2_idx, 2);
-    assert_eq!(app2.project.setups.len(), 3);
-    assert_eq!(app2.selection.active_setup_idx, 1);
+    assert_eq!(app2.project().setups.len(), 3);
+    assert_eq!(app2.active_setup_idx(), 1);
 
     // Atomic undo reverts wizard cleanly
     assert!(app2.undo_headless());
-    assert_eq!(app2.project.setups.len(), 1);
+    assert_eq!(app2.project().setups.len(), 1);
 }
 
 #[test]
@@ -678,7 +689,7 @@ fn m128_headless_add_rotary_module_fixture_syncs_viewport_and_supports_undo() {
         .add_rotary_module_fixture_headless(0, RotaryFixturePreset::MakeraZ14thAxis, true)
         .unwrap();
     assert_eq!(f_idx, 0);
-    match &app.project.setups[0].fixtures[f_idx].kind {
+    match &app.project().setups[0].fixtures[f_idx].kind {
         FixtureKind::RotaryModule(rot) => {
             assert_eq!(rot.preset, RotaryFixturePreset::MakeraZ14thAxis);
             assert_eq!(rot.chuck_kind, RotaryChuckKind::FourJaw);
@@ -689,11 +700,11 @@ fn m128_headless_add_rotary_module_fixture_syncs_viewport_and_supports_undo() {
     }
 
     app.sync_viewport_scene_state();
-    assert_eq!(app.highlight.fixture_meshes.len(), 1);
-    assert!(app.highlight.fixture_meshes[0].mesh.vertices.len() > 20);
+    assert_eq!(app.highlight().fixture_meshes.len(), 1);
+    assert!(app.highlight().fixture_meshes[0].mesh.vertices.len() > 20);
 
     assert!(app.undo_headless());
-    assert!(app.project.setups[0].fixtures.is_empty());
+    assert!(app.project().setups[0].fixtures.is_empty());
 }
 
 #[test]
@@ -864,7 +875,7 @@ fn p45_m7_all_setup_stock_fixture_and_wcs_variants_render_cleanly_without_exotic
     )
     .unwrap();
     app.set_setup_tab(SetupTab::Fixtures);
-    for idx in 0..app.project.setups[0].fixtures.len() {
+    for idx in 0..app.project().setups[0].fixtures.len() {
         app.set_selected_fixture_idx(Some(idx));
         t += 0.05;
         let texts = pump_inspector(&ctx, &mut app, t);
@@ -891,7 +902,7 @@ fn p45_m7_all_setup_stock_fixture_and_wcs_variants_render_cleanly_without_exotic
             z_datum: PinWcsZDatum::PlateTop,
         },
     ] {
-        let mut wcs = app.project.setups[0].wcs.clone();
+        let mut wcs = app.project().setups[0].wcs.clone();
         wcs.origin = origin;
         app.set_setup_wcs_headless(0, wcs).unwrap();
         t += 0.05;

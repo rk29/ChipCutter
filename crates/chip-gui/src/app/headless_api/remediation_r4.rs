@@ -100,28 +100,38 @@ impl ChipCutterApp {
     /// Returns the most recent asynchronous model-load error banner text, if any.
     #[must_use]
     pub fn last_load_error(&self) -> Option<&str> {
-        self.workers.last_load_error.as_deref()
+        self.tab_manager
+            .active_tab()
+            .and_then(|t| t.workers.last_load_error.as_deref())
     }
 
     /// Returns `true` while a background CAD/mesh load worker is still in flight.
     #[must_use]
     pub fn is_loading_in_flight(&self) -> bool {
-        self.workers.loading_in_flight
+        self.tab_manager
+            .active_tab()
+            .is_some_and(|t| t.workers.loading_in_flight)
     }
 
     /// Sets the active geometry pick sub-target (`CuttingArea` vs `AvoidKeepOut`).
     pub fn set_geometry_pick_target_headless(&mut self, target: GeometryPickTarget) {
-        self.selection.geometry_pick_target = target;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.selection.geometry_pick_target = target;
+        }
     }
 
     /// Sets or clears the actively edited shared keep-out region ID for viewport picking.
     pub fn set_editing_shared_avoid_headless(&mut self, avoid_id: Option<String>) {
-        self.selection.editing_shared_avoid_id = avoid_id;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.selection.editing_shared_avoid_id = avoid_id;
+        }
     }
 
     /// Sets translucent Ghost Part mode in the 3D viewport and syncs scene state.
     pub fn set_ghost_part_headless(&mut self, ghost: bool) {
-        self.highlight.ghost_part = ghost;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.highlight.ghost_part = ghost;
+        }
         self.sync_viewport_scene_state();
     }
 
@@ -138,9 +148,11 @@ impl ChipCutterApp {
         mode: PartGizmoMode,
         hovered: Option<GizmoHandle>,
     ) {
-        self.selection.part_gizmo.enabled = enabled;
-        self.selection.part_gizmo.mode = mode;
-        self.selection.part_gizmo.hovered_handle = hovered;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.selection.part_gizmo.enabled = enabled;
+            tab.selection.part_gizmo.mode = mode;
+            tab.selection.part_gizmo.hovered_handle = hovered;
+        }
         self.sync_viewport_scene_state();
     }
 
@@ -151,8 +163,10 @@ impl ChipCutterApp {
         polys: Vec<(RigidFrame3, ArcPolyline2D)>,
         snap_marker: Option<(DVec3, &'static str, DVec2)>,
     ) {
-        self.highlight.sketch_preview_polys = polys;
-        self.highlight.sketch_snap_marker = snap_marker;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.highlight.sketch_preview_polys = polys;
+            tab.highlight.sketch_snap_marker = snap_marker;
+        }
     }
 
     /// Opens inline G-code text in standalone Backplot Mode using the real background worker.
@@ -174,7 +188,11 @@ impl ChipCutterApp {
         self.poll_until_settled(
             ctx,
             timeout,
-            |app| app.backplot.worker_in_flight,
+            |app| {
+                app.tab_manager
+                    .active_tab()
+                    .is_some_and(|t| t.backplot.worker_in_flight)
+            },
             "G-code backplot verification",
         )
     }
@@ -182,7 +200,9 @@ impl ChipCutterApp {
     /// Returns `true` when the workspace is currently in standalone G-Code Backplot Mode.
     #[must_use]
     pub fn is_gcode_backplot_mode(&self) -> bool {
-        self.workspace_mode == WorkspaceMode::GCodeBackplot
+        self.tab_manager
+            .active_tab()
+            .is_some_and(|t| t.workspace_mode == WorkspaceMode::GCodeBackplot)
     }
 
     /// Exits standalone G-Code Backplot Mode back to the open CAM project.
@@ -192,7 +212,9 @@ impl ChipCutterApp {
 
     /// Sets `show_all_setup_toolpaths` overlay preference and syncs viewport state.
     pub fn set_show_all_setup_toolpaths_headless(&mut self, show_all: bool) {
-        self.overlay_prefs.show_all_setup_toolpaths = show_all;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.overlay_prefs.show_all_setup_toolpaths = show_all;
+        }
         self.sync_viewport_scene_state();
     }
 
@@ -221,9 +243,12 @@ impl ChipCutterApp {
         anchor2: Option<MeasureSnapTarget>,
         result: Option<MeasurementResult>,
     ) {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
         if anchor1.is_none() && anchor2.is_none() && result.is_none() {
-            self.selection.measure_state.reset_all();
-            self.highlight.measure_state = None;
+            tab.selection.measure_state.reset_all();
+            tab.highlight.measure_state = None;
         } else {
             let st = crate::viewport::MeasureToolState {
                 hovered_snap: None,
@@ -231,8 +256,8 @@ impl ChipCutterApp {
                 anchor2,
                 result,
             };
-            self.selection.measure_state = st.clone();
-            self.highlight.measure_state = Some(st);
+            tab.selection.measure_state = st.clone();
+            tab.highlight.measure_state = Some(st);
         }
     }
 

@@ -713,22 +713,49 @@ pub(super) fn when_configure_application_settings_dialog(
     });
     let display_units_switched = app.display_unit() == next_units;
 
-    let before_welcome = app.prefs().show_welcome_on_startup;
+    let before_default_units = app.prefs().default_units;
+    let next_default_units = if before_default_units == DisplayUnit::Millimeter {
+        DisplayUnit::Inch
+    } else {
+        DisplayUnit::Millimeter
+    };
+    let next_default_label = match next_default_units {
+        DisplayUnit::Millimeter => "Millimeters (mm)",
+        DisplayUnit::Inch => "Inches (in)",
+    };
     ft += 0.05;
-    let welcome_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+    let pref_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
-    let welcome_cb = find_text_rect(&welcome_shapes, "Show Welcome Gallery on startup")
-        .ok_or_else(|| {
+    let default_units_lbl =
+        find_text_rect(&pref_shapes, "Default for New Projects").ok_or_else(|| {
             StepError::Assertion(
-                "Settings modal missing 'Show Welcome Gallery on startup' checkbox".to_string(),
+                "Settings modal missing 'Default for New Projects' row".to_string(),
             )
         })?;
+    let default_unit_btn = find_text_rect_near_row(
+        &pref_shapes,
+        next_default_label,
+        default_units_lbl.center().y,
+        default_units_lbl.right(),
+        16.0,
+    )
+    .ok_or_else(|| {
+        StepError::Assertion(format!(
+            "Settings modal missing '{next_default_label}' selector on 'Default for New Projects' row"
+        ))
+    })?;
     ft += 0.05;
-    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(welcome_cb.center()), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
-    let prefs_toggled = app.prefs().show_welcome_on_startup != before_welcome;
+    let _ = pump_ui_frame(
+        &ctx,
+        screen,
+        ft,
+        click_primary(default_unit_btn.center()),
+        |ui| {
+            app.render_headless_modals_frame(ui.ctx());
+        },
+    );
+    let prefs_toggled = app.prefs().default_units != before_default_units;
     app.close_all_modals();
 
     world.gui_state.inspectors_modals.frame_time = ft;

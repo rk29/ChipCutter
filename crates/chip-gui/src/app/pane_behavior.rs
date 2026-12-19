@@ -71,10 +71,12 @@ impl egui_tiles::Behavior<WorkspacePane> for PaneBehavior<'_> {
 
 impl PaneBehavior<'_> {
     fn ui_cam_browser(&mut self, ui: &mut egui::Ui) {
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return;
+        };
         let ctx = ui.ctx().clone();
         let active_machine = self.app.active_machine().cloned();
-        let resolved_active_setup = self
-            .app
+        let resolved_active_setup = self.app.tab_manager.tabs[tab_idx]
             .workers
             .cached_frame_geo
             .as_ref()
@@ -82,51 +84,57 @@ impl PaneBehavior<'_> {
             .and_then(|r| r.as_ref().ok())
             .cloned();
         egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
-            let eff_cad = self.app.effective_cad_arc();
-            let cad_ref = self.app.assets.model.as_ref().map(|m| m.doc.as_ref());
-            let part_cad_arcs: std::collections::BTreeMap<
-                String,
-                std::sync::Arc<chip_cad::CadDocument>,
-            > = self
-                .app
-                .assets
-                .part_cads
-                .iter()
-                .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
-                .collect();
+            let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
-            let action = show_cam_browser(
-                ui,
-                CamBrowserCtx {
-                    project: &mut self.app.project,
-                    global_tools: &self.app.global_tools,
-                    active_machine: active_machine.as_ref(),
-                    resolved_active_setup: resolved_active_setup.as_ref(),
-                    history: &mut self.app.history,
-                    toolpath_cache: &self.app.toolpath_cache,
-                    cad_doc: cad_ref,
-                    part_cads: &part_cad_arcs,
-                    cad_revision: cad_rev,
-                    active_setup_idx: &mut self.app.selection.active_setup_idx,
-                    focus: &mut self.app.selection.inspector_focus,
-                    setup_tab: &mut self.app.selection.setup_tab,
-                    op_tab: &mut self.app.selection.op_tab,
-                    pick_mode: &mut self.app.selection.pick_mode,
-                    hidden_operation_ids: &mut self.app.overlay_prefs.hidden_operation_ids,
-                    editing_shared_avoid_id: &mut self.app.selection.editing_shared_avoid_id,
-                    selected_sketch_entity_idx: &mut self.app.selection.selected_sketch_entity_idx,
-                    selected_fixture_idx: &mut self.app.selection.selected_fixture_idx,
-                    selected_setup_part: &mut self.app.selection.selected_setup_part,
-                },
-            );
+            let action = {
+                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+                let part_cad_arcs: std::collections::BTreeMap<
+                    String,
+                    std::sync::Arc<chip_cad::CadDocument>,
+                > = tab
+                    .assets
+                    .part_cads
+                    .iter()
+                    .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                    .collect();
+                show_cam_browser(
+                    ui,
+                    CamBrowserCtx {
+                        project: &mut tab.project,
+                        global_tools: &self.app.global_tools,
+                        active_machine: active_machine.as_ref(),
+                        resolved_active_setup: resolved_active_setup.as_ref(),
+                        history: &mut tab.history,
+                        toolpath_cache: &tab.toolpath_cache,
+                        cad_doc: cad_ref,
+                        part_cads: &part_cad_arcs,
+                        cad_revision: cad_rev,
+                        active_setup_idx: &mut tab.selection.active_setup_idx,
+                        focus: &mut tab.selection.inspector_focus,
+                        setup_tab: &mut tab.selection.setup_tab,
+                        op_tab: &mut tab.selection.op_tab,
+                        pick_mode: &mut tab.selection.pick_mode,
+                        hidden_operation_ids: &mut tab.overlay_prefs.hidden_operation_ids,
+                        editing_shared_avoid_id: &mut tab.selection.editing_shared_avoid_id,
+                        selected_sketch_entity_idx: &mut tab.selection.selected_sketch_entity_idx,
+                        selected_fixture_idx: &mut tab.selection.selected_fixture_idx,
+                        selected_setup_part: &mut tab.selection.selected_setup_part,
+                    },
+                )
+            };
 
             if let Some(act) = action {
                 match act {
                     BrowserAction::OpenProjectProperties => {
+                        let project_name = self.app.tab_manager.tabs[tab_idx]
+                            .project
+                            .project_name
+                            .clone();
                         self.app
                             .modals
                             .project_properties
-                            .open_for_project(&self.app.project.project_name);
+                            .open_for_project(&project_name);
                     }
                     BrowserAction::OpenToolLibrary { select_tool_id } => {
                         self.app.open_tool_library_for_tool(select_tool_id.as_ref());
@@ -165,9 +173,11 @@ impl PaneBehavior<'_> {
                         self.app.create_new_setup_xy_sketch();
                     }
                     BrowserAction::StartPickSketchHostFace => {
-                        self.app.selection.pick_mode = ViewportPickMode::PickSketchHostFace {
-                            setup_idx: self.app.selection.active_setup_idx,
-                        };
+                        if let Some(tab) = self.app.tab_manager.active_tab_mut() {
+                            tab.selection.pick_mode = ViewportPickMode::PickSketchHostFace {
+                                setup_idx: tab.selection.active_setup_idx,
+                            };
+                        }
                     }
                     BrowserAction::LookAtSketch(sk_idx) => {
                         self.app.align_camera_to_sketch(sk_idx);
@@ -192,10 +202,12 @@ impl PaneBehavior<'_> {
                             .trigger_generate_dirty(Some(setup_idx), Some(&op_id));
                     }
                     BrowserAction::InvalidateFrameCache => {
-                        self.app.workers.cached_frame_geo = None;
+                        if let Some(tab) = self.app.tab_manager.active_tab_mut() {
+                            tab.workers.cached_frame_geo = None;
+                        }
                     }
                     BrowserAction::Log(msg) => {
-                        self.app.logs.push(msg);
+                        self.app.push_log(msg);
                     }
                 }
             }
@@ -203,6 +215,9 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_viewport_3d(&mut self, ui: &mut egui::Ui) {
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return;
+        };
         let avail = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(avail, egui::Sense::click_and_drag());
 
@@ -212,24 +227,32 @@ impl PaneBehavior<'_> {
         let camera_navigating = if gizmo_owned {
             false
         } else {
-            self.app.camera.handle_viewport_input(ui, &response)
+            self.app.tab_manager.tabs[tab_idx]
+                .camera
+                .handle_viewport_input(ui, &response)
         };
         let skip_hover_pick = gizmo_owned
             || (camera_navigating
                 && !response.clicked_by(egui::PointerButton::Primary)
                 && !response.clicked_by(egui::PointerButton::Secondary));
-        self.app.highlight.preview_tab_marker_wcs = None;
-        self.app.highlight.sketch_preview_polys.clear();
-        self.app.highlight.sketch_snap_marker = None;
+        {
+            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            tab.highlight.preview_tab_marker_wcs = None;
+            tab.highlight.sketch_preview_polys.clear();
+            tab.highlight.sketch_snap_marker = None;
+        }
 
+        let pick_mode = self.app.tab_manager.tabs[tab_idx].selection.pick_mode;
         if skip_hover_pick {
             // Skip CPU hover raycasting and sketch hit-testing during active orbit, pan, or zoom
             // so camera motion stays fluid and GPU highlight buffers remain cached.
-        } else if let ViewportPickMode::Measure = self.app.selection.pick_mode {
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
-                let mm_per_px = self.app.camera.mm_per_pixel(avail.height());
+        } else if let ViewportPickMode::Measure = pick_mode {
+            let ray_info = response.hover_pos().and_then(|cursor_pos| {
+                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                cam.screen_ray(cursor_pos, avail)
+                    .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
+            });
+            if let Some((ray, mm_per_px)) = ray_info {
                 let primary_click = response.clicked_by(egui::PointerButton::Primary);
                 let right_click = response.clicked_by(egui::PointerButton::Secondary);
                 self.app.handle_measure_viewport_interaction(
@@ -239,16 +262,17 @@ impl PaneBehavior<'_> {
                     right_click,
                 );
             } else {
-                self.app.selection.measure_state.hovered_snap = None;
-                self.app.highlight.measure_state = Some(self.app.selection.measure_state.clone());
+                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                tab.selection.measure_state.hovered_snap = None;
+                tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
             }
-        } else if let ViewportPickMode::PlaceContourTab { setup_idx, op_idx } =
-            self.app.selection.pick_mode
-        {
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
-                let mm_per_px = self.app.camera.mm_per_pixel(avail.height());
+        } else if let ViewportPickMode::PlaceContourTab { setup_idx, op_idx } = pick_mode {
+            let ray_info = response.hover_pos().and_then(|cursor_pos| {
+                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                cam.screen_ray(cursor_pos, avail)
+                    .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
+            });
+            if let Some((ray, mm_per_px)) = ray_info {
                 let primary_click = response.clicked_by(egui::PointerButton::Primary);
                 let right_click = response.clicked_by(egui::PointerButton::Secondary);
                 self.app.handle_manual_tab_viewport_interaction(
@@ -260,13 +284,13 @@ impl PaneBehavior<'_> {
                     right_click,
                 );
             }
-        } else if let ViewportPickMode::SketchAuthor { sketch_idx, tool } =
-            self.app.selection.pick_mode
-        {
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
-                let mm_per_px = self.app.camera.mm_per_pixel(avail.height());
+        } else if let ViewportPickMode::SketchAuthor { sketch_idx, tool } = pick_mode {
+            let ray_info = response.hover_pos().and_then(|cursor_pos| {
+                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                cam.screen_ray(cursor_pos, avail)
+                    .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
+            });
+            if let Some((ray, mm_per_px)) = ray_info {
                 let primary_click = response.clicked_by(egui::PointerButton::Primary);
                 let right_click = response.clicked_by(egui::PointerButton::Secondary);
                 self.app
@@ -282,12 +306,13 @@ impl PaneBehavior<'_> {
                     self.app.sync_viewport_scene_state();
                 }
             }
-        } else if let ViewportPickMode::PlaceFixtureClamp { setup_idx, kind } =
-            self.app.selection.pick_mode
-        {
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
+        } else if let ViewportPickMode::PlaceFixtureClamp { setup_idx, kind } = pick_mode {
+            let ray_opt = response.hover_pos().and_then(|cursor_pos| {
+                self.app.tab_manager.tabs[tab_idx]
+                    .camera
+                    .screen_ray(cursor_pos, avail)
+            });
+            if let Some(ray) = ray_opt {
                 let primary_click = response.clicked_by(egui::PointerButton::Primary);
                 let right_click = response.clicked_by(egui::PointerButton::Secondary);
                 self.app.handle_fixture_place_viewport_interaction(
@@ -301,54 +326,72 @@ impl PaneBehavior<'_> {
                     self.app.sync_viewport_scene_state();
                 }
             }
-        } else if let ViewportPickMode::PickSetupLayFlatFace { setup_idx } =
-            self.app.selection.pick_mode
-        {
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
-                let mm_per_px = self.app.camera.mm_per_pixel(avail.height());
-                if let Some(m) = &self.app.assets.model {
-                    let pick_ray = self.app.highlight.world_ray_to_cad_model_space(&ray);
-                    let hit = m
-                        .picker
-                        .pick(&m.doc, &pick_ray, mm_per_px, PickFilter::FacesOnly);
-                    self.app.highlight.hovered = hit.map(|h| h.target);
-                    if response.clicked_by(egui::PointerButton::Primary)
-                        && let Some((_, normal_cad)) =
-                            m.picker.pick_surface_normal(&m.doc, &pick_ray)
-                    {
-                        self.app
-                            .apply_setup_lay_flat_face_normal(setup_idx, normal_cad);
+        } else if let ViewportPickMode::PickSetupLayFlatFace { setup_idx } = pick_mode {
+            let ray_info = response.hover_pos().and_then(|cursor_pos| {
+                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                cam.screen_ray(cursor_pos, avail)
+                    .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
+            });
+            if let Some((ray, mm_per_px)) = ray_info {
+                let clicked_normal = {
+                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    if let Some(m) = &tab.assets.model {
+                        let pick_ray = tab.highlight.world_ray_to_cad_model_space(&ray);
+                        let hit =
+                            m.picker
+                                .pick(&m.doc, &pick_ray, mm_per_px, PickFilter::FacesOnly);
+                        tab.highlight.hovered = hit.map(|h| h.target);
+                        if response.clicked_by(egui::PointerButton::Primary) {
+                            m.picker
+                                .pick_surface_normal(&m.doc, &pick_ray)
+                                .map(|(_, n)| n)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
                     }
+                };
+                if let Some(normal_cad) = clicked_normal {
+                    self.app
+                        .apply_setup_lay_flat_face_normal(setup_idx, normal_cad);
                 }
             }
-        } else if let ViewportPickMode::PickStockAlignFace { setup_idx } =
-            self.app.selection.pick_mode
-        {
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
-                let mm_per_px = self.app.camera.mm_per_pixel(avail.height());
-                if let Some(m) = &self.app.assets.model {
-                    let pick_ray = self.app.highlight.world_ray_to_cad_model_space(&ray);
-                    let hit = m
-                        .picker
-                        .pick(&m.doc, &pick_ray, mm_per_px, PickFilter::FacesOnly);
-                    self.app.highlight.hovered = hit.map(|h| h.target);
-                    if response.clicked_by(egui::PointerButton::Primary)
-                        && let Some((_, normal_cad)) =
-                            m.picker.pick_surface_normal(&m.doc, &pick_ray)
-                    {
-                        self.app
-                            .apply_stock_align_face_normal(setup_idx, normal_cad);
+        } else if let ViewportPickMode::PickStockAlignFace { setup_idx } = pick_mode {
+            let ray_info = response.hover_pos().and_then(|cursor_pos| {
+                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                cam.screen_ray(cursor_pos, avail)
+                    .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
+            });
+            if let Some((ray, mm_per_px)) = ray_info {
+                let clicked_normal = {
+                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    if let Some(m) = &tab.assets.model {
+                        let pick_ray = tab.highlight.world_ray_to_cad_model_space(&ray);
+                        let hit =
+                            m.picker
+                                .pick(&m.doc, &pick_ray, mm_per_px, PickFilter::FacesOnly);
+                        tab.highlight.hovered = hit.map(|h| h.target);
+                        if response.clicked_by(egui::PointerButton::Primary) {
+                            m.picker
+                                .pick_surface_normal(&m.doc, &pick_ray)
+                                .map(|(_, n)| n)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
                     }
+                };
+                if let Some(normal_cad) = clicked_normal {
+                    self.app
+                        .apply_stock_align_face_normal(setup_idx, normal_cad);
                 }
             }
         } else {
             let filter = self.app.effective_pick_filter();
             let picking_3d_host_face = matches!(
-                self.app.selection.pick_mode,
+                pick_mode,
                 ViewportPickMode::PickSketchHostFace { .. }
                     | ViewportPickMode::RebindSketchHostFace { .. }
             );
@@ -356,39 +399,45 @@ impl PaneBehavior<'_> {
             let mut clicked_sketch = None;
             let mut was_primary_click = false;
 
-            if let Some(cursor_pos) = response.hover_pos()
-                && let Some(ray) = self.app.camera.screen_ray(cursor_pos, avail)
-            {
-                let mm_per_px = self.app.camera.mm_per_pixel(avail.height());
+            let ray_info = response.hover_pos().and_then(|cursor_pos| {
+                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                cam.screen_ray(cursor_pos, avail)
+                    .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
+            });
+            if let Some((ray, mm_per_px)) = ray_info {
                 let sketch_hit = if picking_3d_host_face {
                     None
                 } else {
                     self.app.pick_sketch_in_viewport(&ray, mm_per_px)
                 };
-                self.app.highlight.hovered_sketch = sketch_hit;
+                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                tab.highlight.hovered_sketch = sketch_hit;
 
-                if let Some(m) = &self.app.assets.model {
-                    let pick_ray = self.app.highlight.world_ray_to_cad_model_space(&ray);
+                if let Some(m) = &tab.assets.model {
+                    let pick_ray = tab.highlight.world_ray_to_cad_model_space(&ray);
                     let hit = m.picker.pick(&m.doc, &pick_ray, mm_per_px, filter);
-                    self.app.highlight.hovered = hit.map(|h| h.target);
+                    tab.highlight.hovered = hit.map(|h| h.target);
                 } else {
-                    self.app.highlight.hovered = None;
+                    tab.highlight.hovered = None;
                 }
             }
 
             if response.clicked_by(egui::PointerButton::Primary) {
                 was_primary_click = true;
-                clicked_sketch = self.app.highlight.hovered_sketch.clone();
-                clicked_target = self.app.highlight.hovered.clone();
+                let tab = &self.app.tab_manager.tabs[tab_idx];
+                clicked_sketch = tab.highlight.hovered_sketch.clone();
+                clicked_target = tab.highlight.hovered.clone();
             }
 
             if was_primary_click {
                 if let Some(sk_hit) = clicked_sketch {
                     self.app.handle_viewport_sketch_click(sk_hit);
-                } else if self.app.assets.model.is_some() {
+                } else if self.app.tab_manager.tabs[tab_idx].assets.model.is_some() {
                     self.app.handle_viewport_pick_click(clicked_target);
-                } else if self.app.selection.pick_mode == ViewportPickMode::InspectEntity {
-                    self.app.highlight.selected_sketch = None;
+                } else if self.app.tab_manager.tabs[tab_idx].selection.pick_mode
+                    == ViewportPickMode::InspectEntity
+                {
+                    self.app.tab_manager.tabs[tab_idx].highlight.selected_sketch = None;
                 }
                 self.app.sync_viewport_scene_state();
             }
@@ -402,8 +451,8 @@ impl PaneBehavior<'_> {
             self.app.viewport_renderer.as_mut(),
             self.app.wgpu_render_state.as_ref(),
         ) {
-            let doc_ref = self
-                .app
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let doc_ref = tab
                 .assets
                 .model
                 .as_ref()
@@ -411,10 +460,10 @@ impl PaneBehavior<'_> {
             let tex_id = vp.render_for_egui(
                 rs,
                 [width_px, height_px],
-                &self.app.camera,
+                &tab.camera,
                 doc_ref,
-                &self.app.highlight,
-                self.app.project.display_units,
+                &tab.highlight,
+                tab.project.display_units,
             );
             ui.painter().image(
                 tex_id,
@@ -424,212 +473,220 @@ impl PaneBehavior<'_> {
             );
         }
 
-        if self.app.overlay_prefs.show_27pt_dots
-            && let InspectorFocus::Setup { setup_idx } = self.app.selection.inspector_focus
-            && self.app.selection.setup_tab == SetupTab::Wcs
-            && setup_idx == self.app.selection.active_setup_idx
+        if self.app.tab_manager.tabs[tab_idx]
+            .overlay_prefs
+            .show_27pt_dots
+            && let InspectorFocus::Setup { setup_idx } =
+                self.app.tab_manager.tabs[tab_idx].selection.inspector_focus
+            && self.app.tab_manager.tabs[tab_idx].selection.setup_tab == SetupTab::Wcs
+            && setup_idx
+                == self.app.tab_manager.tabs[tab_idx]
+                    .selection
+                    .active_setup_idx
             && let Some(Ok(rs)) = self.app.active_resolved_setup()
-            && let Some(setup) = self.app.project.setups.get(setup_idx)
         {
-            let target_and_anchor = match setup.wcs.origin {
-                WcsOriginMode::StockBoxPoint { anchor } => {
-                    Some((Wcs27PtOverlayTarget::Stock(&rs.stock), anchor, true))
-                }
-                WcsOriginMode::ModelBoxPoint { anchor } => Some((
-                    Wcs27PtOverlayTarget::ModelAabb(&rs.model_aabb_wcs),
-                    anchor,
-                    false,
-                )),
-                WcsOriginMode::SelectedCadFeature { .. }
-                | WcsOriginMode::FixtureDatumPin { .. } => None,
-            };
-            if let Some((target, active_anc, is_stock)) = target_and_anchor
-                && let Some(new_anchor) = draw_wcs_origin_27pt_overlay(
-                    ui,
-                    avail,
-                    &self.app.camera,
-                    &self.app.highlight.wcs_frame,
-                    target,
-                    active_anc,
-                )
-            {
-                self.app.history.record_before_edit(
-                    format!("Set WCS Origin to {}", new_anchor.label()),
-                    None,
-                    &self.app.project,
-                );
-                self.app.project.setups[setup_idx].wcs.origin = if is_stock {
-                    WcsOriginMode::StockBoxPoint { anchor: new_anchor }
-                } else {
-                    WcsOriginMode::ModelBoxPoint { anchor: new_anchor }
+            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            if let Some(setup) = tab.project.setups.get(setup_idx) {
+                let target_and_anchor = match setup.wcs.origin {
+                    WcsOriginMode::StockBoxPoint { anchor } => {
+                        Some((Wcs27PtOverlayTarget::Stock(&rs.stock), anchor, true))
+                    }
+                    WcsOriginMode::ModelBoxPoint { anchor } => Some((
+                        Wcs27PtOverlayTarget::ModelAabb(&rs.model_aabb_wcs),
+                        anchor,
+                        false,
+                    )),
+                    WcsOriginMode::SelectedCadFeature { .. }
+                    | WcsOriginMode::FixtureDatumPin { .. } => None,
                 };
+                if let Some((target, active_anc, is_stock)) = target_and_anchor
+                    && let Some(new_anchor) = draw_wcs_origin_27pt_overlay(
+                        ui,
+                        avail,
+                        &tab.camera,
+                        &tab.highlight.wcs_frame,
+                        target,
+                        active_anc,
+                    )
+                {
+                    tab.history.record_before_edit(
+                        format!("Set WCS Origin to {}", new_anchor.label()),
+                        None,
+                        &tab.project,
+                    );
+                    tab.project.setups[setup_idx].wcs.origin = if is_stock {
+                        WcsOriginMode::StockBoxPoint { anchor: new_anchor }
+                    } else {
+                        WcsOriginMode::ModelBoxPoint { anchor: new_anchor }
+                    };
+                }
             }
         }
 
-        draw_view_cube_overlay(ui, avail, &mut self.app.camera);
+        draw_view_cube_overlay(ui, avail, &mut self.app.tab_manager.tabs[tab_idx].camera);
 
-        if self.app.highlight.show_fixtures
-            && let Some(ref datum) = self.app.highlight.probed_pin_datum
         {
-            draw_probed_pin_callout_overlay(
-                ui,
-                avail,
-                &self.app.camera,
-                &self.app.highlight.wcs_frame,
-                datum,
-                self.app.project.display_units,
-            );
-        }
-
-        let tok = crate::theme::ThemeTokens::from_ui(ui);
-        if let Some((snap_world, badge, xy_mm)) = self.app.highlight.sketch_snap_marker
-            && let Some(screen_pt) = self.app.camera.project_world_to_screen(snap_world, avail)
-        {
-            let u = self.app.project.display_units;
-            let lbl = format!(
-                "[{badge}] X={} Y={}",
-                u.format_length(xy_mm.x),
-                u.format_length(xy_mm.y)
-            );
-            ui.painter().text(
-                egui::pos2(screen_pt.x + 12.0, screen_pt.y - 12.0),
-                egui::Align2::LEFT_BOTTOM,
-                lbl,
-                egui::FontId::monospace(12.0),
-                tok.snap_badge_fg,
-            );
-        }
-
-        let is_op_geom_pick = matches!(
-            self.app.selection.pick_mode,
-            ViewportPickMode::OpPlanarFaces { .. }
-                | ViewportPickMode::OpClosedLoops { .. }
-                | ViewportPickMode::OpOpenChain { .. }
-                | ViewportPickMode::OpCylindricalHoles { .. }
-        );
-        let avoid_target_label: Option<String> =
-            if let ViewportPickMode::PickKeepOutGeometry { region_idx } =
-                self.app.selection.pick_mode
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            if tab.highlight.show_fixtures
+                && let Some(ref datum) = tab.highlight.probed_pin_datum
             {
-                self.app
+                draw_probed_pin_callout_overlay(
+                    ui,
+                    avail,
+                    &tab.camera,
+                    &tab.highlight.wcs_frame,
+                    datum,
+                    tab.project.display_units,
+                );
+            }
+
+            let tok = crate::theme::ThemeTokens::from_ui(ui);
+            if let Some((snap_world, badge, xy_mm)) = tab.highlight.sketch_snap_marker
+                && let Some(screen_pt) = tab.camera.project_world_to_screen(snap_world, avail)
+            {
+                let u = tab.project.display_units;
+                let lbl = format!(
+                    "[{badge}] X={} Y={}",
+                    u.format_length(xy_mm.x),
+                    u.format_length(xy_mm.y)
+                );
+                ui.painter().text(
+                    egui::pos2(screen_pt.x + 12.0, screen_pt.y - 12.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    lbl,
+                    egui::FontId::monospace(12.0),
+                    tok.snap_badge_fg,
+                );
+            }
+        }
+
+        let (avoid_target_label, guidance_badge, cur_pick_mode) = {
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let is_op_geom_pick = matches!(
+                tab.selection.pick_mode,
+                ViewportPickMode::OpPlanarFaces { .. }
+                    | ViewportPickMode::OpClosedLoops { .. }
+                    | ViewportPickMode::OpOpenChain { .. }
+                    | ViewportPickMode::OpCylindricalHoles { .. }
+            );
+            let avoid_target_label: Option<String> =
+                if let ViewportPickMode::PickKeepOutGeometry { region_idx } =
+                    tab.selection.pick_mode
+                {
+                    tab.project
+                        .avoid_regions
+                        .get(region_idx)
+                        .map(|sr| format!("Avoid: {}", sr.name))
+                } else if is_op_geom_pick {
+                    if let Some(eid) = tab.selection.editing_shared_avoid_id.as_deref() {
+                        tab.project
+                            .avoid_region(eid)
+                            .map(|sr| format!("Avoid: {}", sr.name))
+                    } else if tab.selection.geometry_pick_target
+                        == crate::panels::GeometryPickTarget::AvoidKeepOut
+                    {
+                        Some("Avoid / Keep-Out".to_string())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+            let guidance_badge = match tab.selection.pick_mode {
+                ViewportPickMode::PickKeepOutGeometry { region_idx } => tab
                     .project
                     .avoid_regions
                     .get(region_idx)
-                    .map(|sr| format!("Avoid: {}", sr.name))
-            } else if is_op_geom_pick {
-                if let Some(eid) = self.app.selection.editing_shared_avoid_id.as_deref() {
-                    self.app
-                        .project
-                        .avoid_region(eid)
-                        .map(|sr| format!("Avoid: {}", sr.name))
-                } else if self.app.selection.geometry_pick_target
-                    == crate::panels::GeometryPickTarget::AvoidKeepOut
-                {
-                    Some("Avoid / Keep-Out".to_string())
-                } else {
-                    None
+                    .map(|sr| format!("{} avoid", sr.selections.len())),
+                ViewportPickMode::OpPlanarFaces { setup_idx, op_idx }
+                | ViewportPickMode::OpClosedLoops { setup_idx, op_idx }
+                | ViewportPickMode::OpOpenChain {
+                    setup_idx, op_idx, ..
                 }
-            } else {
-                None
-            };
-        let guidance_badge = match self.app.selection.pick_mode {
-            ViewportPickMode::PickKeepOutGeometry { region_idx } => self
-                .app
-                .project
-                .avoid_regions
-                .get(region_idx)
-                .map(|sr| format!("{} avoid", sr.selections.len())),
-            ViewportPickMode::OpPlanarFaces { setup_idx, op_idx }
-            | ViewportPickMode::OpClosedLoops { setup_idx, op_idx }
-            | ViewportPickMode::OpOpenChain {
-                setup_idx, op_idx, ..
-            }
-            | ViewportPickMode::OpCylindricalHoles { setup_idx, op_idx } => {
-                if let Some(eid) = self.app.selection.editing_shared_avoid_id.as_deref()
-                    && let Some(sr) = self.app.project.avoid_region(eid)
-                {
-                    Some(format!("{} avoid", sr.selections.len()))
-                } else if self.app.selection.geometry_pick_target
-                    == crate::panels::GeometryPickTarget::AvoidKeepOut
-                {
-                    self.app
-                        .project
-                        .setups
-                        .get(setup_idx)
-                        .and_then(|s| s.operations.get(op_idx))
-                        .map(|op| format!("{} avoid", op.avoid.selections.len()))
-                } else {
-                    self.app
-                        .project
-                        .setups
-                        .get(setup_idx)
-                        .and_then(|s| s.operations.get(op_idx))
-                        .map(|op| format!("{} selected", op.selections.len()))
-                }
-            }
-            ViewportPickMode::PlaceContourTab { setup_idx, op_idx } => self
-                .app
-                .project
-                .setups
-                .get(setup_idx)
-                .and_then(|s| s.operations.get(op_idx))
-                .and_then(|op| match &op.strategy {
-                    Some(chip_cam::StrategyParams::Contour2D(p)) => {
-                        Some(format!("{} tab(s)", p.tabs.manual_anchors.len()))
+                | ViewportPickMode::OpCylindricalHoles { setup_idx, op_idx } => {
+                    if let Some(eid) = tab.selection.editing_shared_avoid_id.as_deref()
+                        && let Some(sr) = tab.project.avoid_region(eid)
+                    {
+                        Some(format!("{} avoid", sr.selections.len()))
+                    } else if tab.selection.geometry_pick_target
+                        == crate::panels::GeometryPickTarget::AvoidKeepOut
+                    {
+                        tab.project
+                            .setups
+                            .get(setup_idx)
+                            .and_then(|s| s.operations.get(op_idx))
+                            .map(|op| format!("{} avoid", op.avoid.selections.len()))
+                    } else {
+                        tab.project
+                            .setups
+                            .get(setup_idx)
+                            .and_then(|s| s.operations.get(op_idx))
+                            .map(|op| format!("{} selected", op.selections.len()))
                     }
-                    _ => None,
-                }),
-            ViewportPickMode::SketchAuthor { .. } => {
-                if self.app.selection.sketch_author_start_xy.is_some() {
-                    Some("1st point set".to_string())
-                } else {
-                    self.app
-                        .selection
-                        .sketch_snap_grid_mm
-                        .map(|g| format!("Grid: {g} mm"))
                 }
-            }
-            ViewportPickMode::PlaceFixtureClamp { setup_idx, .. } => self
-                .app
-                .project
-                .setups
-                .get(setup_idx)
-                .map(|s| format!("{} fixture(s)", s.fixtures.len())),
-            ViewportPickMode::Measure => {
-                if self.app.selection.measure_state.anchor2.is_some() {
-                    Some("2 picks".to_string())
-                } else if self.app.selection.measure_state.anchor1.is_some() {
-                    Some("1st set - click 2nd".to_string())
-                } else {
-                    Some("Ready".to_string())
+                ViewportPickMode::PlaceContourTab { setup_idx, op_idx } => tab
+                    .project
+                    .setups
+                    .get(setup_idx)
+                    .and_then(|s| s.operations.get(op_idx))
+                    .and_then(|op| match &op.strategy {
+                        Some(chip_cam::StrategyParams::Contour2D(p)) => {
+                            Some(format!("{} tab(s)", p.tabs.manual_anchors.len()))
+                        }
+                        _ => None,
+                    }),
+                ViewportPickMode::SketchAuthor { .. } => {
+                    if tab.selection.sketch_author_start_xy.is_some() {
+                        Some("1st point set".to_string())
+                    } else {
+                        tab.selection
+                            .sketch_snap_grid_mm
+                            .map(|g| format!("Grid: {g} mm"))
+                    }
                 }
-            }
-            _ => None,
+                ViewportPickMode::PlaceFixtureClamp { setup_idx, .. } => tab
+                    .project
+                    .setups
+                    .get(setup_idx)
+                    .map(|s| format!("{} fixture(s)", s.fixtures.len())),
+                ViewportPickMode::Measure => {
+                    if tab.selection.measure_state.anchor2.is_some() {
+                        Some("2 picks".to_string())
+                    } else if tab.selection.measure_state.anchor1.is_some() {
+                        Some("1st set - click 2nd".to_string())
+                    } else {
+                        Some("Ready".to_string())
+                    }
+                }
+                _ => None,
+            };
+            (avoid_target_label, guidance_badge, tab.selection.pick_mode)
         };
         if let Some(g_act) = draw_viewport_guidance_hud(
             ui,
             avail,
-            self.app.selection.pick_mode,
+            cur_pick_mode,
             guidance_badge.as_deref(),
             avoid_target_label.as_deref(),
         ) {
+            let tab = &mut self.app.tab_manager.tabs[tab_idx];
             match g_act {
                 GuidanceHudAction::Done | GuidanceHudAction::Cancel => {
-                    self.app.selection.sketch_author_start_xy = None;
-                    self.app.selection.measure_state.reset_all();
-                    self.app.highlight.measure_state = None;
-                    self.app.selection.pick_mode = ViewportPickMode::InspectEntity;
-                    self.app.selection.geometry_pick_target =
+                    tab.selection.sketch_author_start_xy = None;
+                    tab.selection.measure_state.reset_all();
+                    tab.highlight.measure_state = None;
+                    tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+                    tab.selection.geometry_pick_target =
                         crate::panels::GeometryPickTarget::CuttingArea;
-                    self.app.selection.editing_shared_avoid_id = None;
-                    self.app.highlight.preview_tab_marker_wcs = None;
+                    tab.selection.editing_shared_avoid_id = None;
+                    tab.highlight.preview_tab_marker_wcs = None;
                 }
                 GuidanceHudAction::ResetChainStart => {
                     if let ViewportPickMode::OpOpenChain {
                         setup_idx, op_idx, ..
-                    } = self.app.selection.pick_mode
+                    } = tab.selection.pick_mode
                     {
-                        self.app.selection.pick_mode = ViewportPickMode::OpOpenChain {
+                        tab.selection.pick_mode = ViewportPickMode::OpOpenChain {
                             setup_idx,
                             op_idx,
                             start_edge: None,
@@ -638,91 +695,99 @@ impl PaneBehavior<'_> {
                 }
             }
         }
-        if let Some(drag_delta) = self.app.selection.part_gizmo.active_drag_delta() {
-            let _ =
-                draw_part_gizmo_drag_hud(ui, avail, &drag_delta, self.app.project.display_units);
+        {
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            if let Some(drag_delta) = tab.selection.part_gizmo.active_drag_delta() {
+                let _ = draw_part_gizmo_drag_hud(ui, avail, &drag_delta, tab.project.display_units);
+            }
         }
 
-        let sim_active = self.app.highlight.is_sim_active();
-        let focused_active_op = match self.app.selection.inspector_focus {
-            InspectorFocus::Operation { setup_idx, op_idx }
-                if setup_idx == self.app.selection.active_setup_idx =>
-            {
-                self.app
-                    .project
-                    .setups
-                    .get(setup_idx)
-                    .and_then(|s| s.operations.get(op_idx))
-            }
-            _ => None,
-        };
-        let (_, indexed_badge) = crate::app::viewport_controller::resolve_effective_viewport_rotary(
-            sim_active,
-            self.app.highlight.sim_rotary_deg,
-            self.app.session.prefs.auto_rotate_indexed_op,
-            focused_active_op,
-            self.app.highlight.rotary,
-        );
-        let setup_lbl = self
-            .app
-            .project
-            .setups
-            .get(self.app.selection.active_setup_idx)
-            .map(|s| {
-                let code = s.wcs_slot.short_code();
-                let idx_str = indexed_badge
-                    .map(|(axis_letter, angle_deg)| {
-                        format!(" — Indexed {axis_letter} = {angle_deg:.1}°")
-                    })
-                    .unwrap_or_default();
-                if s.name.contains(code) {
-                    format!(
-                        "{}{} · {}",
-                        s.name,
-                        idx_str,
-                        self.app.project.display_units.suffix()
-                    )
-                } else {
-                    format!(
-                        "{}{} [{}] · {}",
-                        s.name,
-                        idx_str,
-                        code,
-                        self.app.project.display_units.suffix()
-                    )
+        let (setup_lbl, focused_op_name) = {
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let sim_active = tab.highlight.is_sim_active();
+            let focused_active_op = match tab.selection.inspector_focus {
+                InspectorFocus::Operation { setup_idx, op_idx }
+                    if setup_idx == tab.selection.active_setup_idx =>
+                {
+                    tab.project
+                        .setups
+                        .get(setup_idx)
+                        .and_then(|s| s.operations.get(op_idx))
                 }
-            })
-            .unwrap_or_else(|| "No Setup".to_string());
+                _ => None,
+            };
+            let (_, indexed_badge) =
+                crate::app::viewport_controller::resolve_effective_viewport_rotary(
+                    sim_active,
+                    tab.highlight.sim_rotary_deg,
+                    self.app.session.prefs.auto_rotate_indexed_op,
+                    focused_active_op,
+                    tab.highlight.rotary,
+                );
+            let setup_lbl = tab
+                .project
+                .setups
+                .get(tab.selection.active_setup_idx)
+                .map(|s| {
+                    let code = s.wcs_slot.short_code();
+                    let idx_str = indexed_badge
+                        .map(|(axis_letter, angle_deg)| {
+                            format!(" — Indexed {axis_letter} = {angle_deg:.1}°")
+                        })
+                        .unwrap_or_default();
+                    if s.name.contains(code) {
+                        format!(
+                            "{}{} · {}",
+                            s.name,
+                            idx_str,
+                            tab.project.display_units.suffix()
+                        )
+                    } else {
+                        format!(
+                            "{}{} [{}] · {}",
+                            s.name,
+                            idx_str,
+                            code,
+                            tab.project.display_units.suffix()
+                        )
+                    }
+                })
+                .unwrap_or_else(|| "No Setup".to_string());
+            (setup_lbl, focused_active_op.map(|op| op.name.clone()))
+        };
 
         // Floating Measure hover snap label + Readout Card
-        if self.app.selection.pick_mode == ViewportPickMode::Measure {
-            if let Some(hov) = &self.app.selection.measure_state.hovered_snap {
-                draw_measure_hover_label(
+        if self.app.tab_manager.tabs[tab_idx].selection.pick_mode == ViewportPickMode::Measure {
+            let m_act = {
+                let tab = &self.app.tab_manager.tabs[tab_idx];
+                if let Some(hov) = &tab.selection.measure_state.hovered_snap {
+                    draw_measure_hover_label(
+                        ui,
+                        avail,
+                        &tab.camera,
+                        &tab.highlight.wcs_frame,
+                        hov,
+                        tab.project.display_units,
+                    );
+                }
+                draw_measure_readout_card(
                     ui,
                     avail,
-                    &self.app.camera,
-                    &self.app.highlight.wcs_frame,
-                    hov,
-                    self.app.project.display_units,
-                );
-            }
-            let focused_op_name = focused_active_op.map(|op| op.name.as_str());
-            if let Some(m_act) = draw_measure_readout_card(
-                ui,
-                avail,
-                &self.app.selection.measure_state,
-                self.app.project.display_units,
-                focused_op_name,
-            ) {
+                    &tab.selection.measure_state,
+                    tab.project.display_units,
+                    focused_op_name.as_deref(),
+                )
+            };
+            if let Some(m_act) = m_act {
                 match m_act {
                     MeasureCardAction::CopyText(txt) => {
                         ui.ctx().copy_text(txt.clone());
-                        self.app.logs.push(format!("Copied measurement: {txt}"));
+                        self.app.push_log(format!("Copied measurement: {txt}"));
                     }
                     MeasureCardAction::Clear => {
-                        self.app.selection.measure_state.clear_measurement();
-                        self.app.highlight.measure_state =
-                            Some(self.app.selection.measure_state.clone());
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        tab.selection.measure_state.clear_measurement();
+                        tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
                     }
                     MeasureCardAction::SetOperationBottomZ(z_wcs) => {
                         self.app.apply_measure_bottom_z_to_focused_op(z_wcs);
@@ -733,20 +798,24 @@ impl PaneBehavior<'_> {
         }
 
         // Compact Reach / Min-R Legend Pill below top-right ViewCube
-        if self.app.highlight.show_reach_heatmap {
-            draw_reach_legend_overlay(
-                ui,
-                avail,
-                self.app.workers.reach_result.as_deref(),
-                self.app.workers.reach_in_flight_key.is_some(),
-                self.app.project.display_units,
-            );
+        {
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            if tab.highlight.show_reach_heatmap {
+                draw_reach_legend_overlay(
+                    ui,
+                    avail,
+                    tab.workers.reach_result.as_deref(),
+                    tab.workers.reach_in_flight_key.is_some(),
+                    tab.project.display_units,
+                );
+            }
         }
 
         // Compact bottom-left Stock Heatmap Legend Pill (Error / Cutting Speed / Finish Estimate)
         if let Some(legend) = self.app.active_sim_heatmap_legend() {
-            let measure_card_offset = if self.app.selection.pick_mode == ViewportPickMode::Measure
-                && self.app.selection.measure_state.result.is_some()
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let measure_card_offset = if tab.selection.pick_mode == ViewportPickMode::Measure
+                && tab.selection.measure_state.result.is_some()
             {
                 172.0
             } else {
@@ -755,14 +824,18 @@ impl PaneBehavior<'_> {
             let _ = draw_sim_heatmap_legend_overlay(ui, avail, &legend, measure_card_offset);
         }
 
-        if let Some(hud_act) = draw_viewport_bottom_hud(
-            ui,
-            avail,
-            &mut self.app.camera,
-            &mut self.app.highlight,
-            self.app.selection.pick_mode,
-            &setup_lbl,
-        ) {
+        let hud_act = {
+            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            draw_viewport_bottom_hud(
+                ui,
+                avail,
+                &mut tab.camera,
+                &mut tab.highlight,
+                tab.selection.pick_mode,
+                &setup_lbl,
+            )
+        };
+        if let Some(hud_act) = hud_act {
             match hud_act {
                 ViewportHudAction::FitToViewport => self.app.fit_scene_to_viewport(),
                 ViewportHudAction::AlignToSetupTop => self.app.align_camera_to_active_setup(),
@@ -772,13 +845,18 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_inspector(&mut self, ui: &mut egui::Ui) {
-        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return;
+        };
+        if self.app.tab_manager.tabs[tab_idx].workspace_mode
+            == crate::app::WorkspaceMode::GCodeBackplot
+        {
             let ctx = ui.ctx().clone();
             let mut bp_action: Option<BackplotInspectorAction> = None;
             egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
                 bp_action = show_backplot_inspector(
                     ui,
-                    &mut self.app.backplot,
+                    &mut self.app.tab_manager.tabs[tab_idx].backplot,
                     &self.app.global_tools,
                     &self.app.machines,
                 );
@@ -789,16 +867,17 @@ impl PaneBehavior<'_> {
                         self.app.trigger_backplot_reverify(&ctx);
                     }
                     BackplotInspectorAction::CancelVerify => {
-                        self.app.backplot.cancel_in_flight();
+                        self.app.tab_manager.tabs[tab_idx]
+                            .backplot
+                            .cancel_in_flight();
                     }
                     BackplotInspectorAction::LoadTargetCad(path) => {
                         match self.app.load_backplot_target_cad_file(&path) {
                             Ok(()) => self.app.trigger_backplot_reverify(&ctx),
                             Err(err) => {
-                                self.app.backplot.last_error = Some(err.clone());
-                                self.app
-                                    .logs
-                                    .push(format!("Backplot target CAD error: {err}"));
+                                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                tab.backplot.last_error = Some(err.clone());
+                                tab.logs.push(format!("Backplot target CAD error: {err}"));
                             }
                         }
                     }
@@ -814,63 +893,18 @@ impl PaneBehavior<'_> {
             return;
         }
         let _ = self.app.ensure_frame_geo_cached();
-        // Temporarily take `cached_frame_geo` out of `self.app` so we can borrow its pre-computed
-        // `ResolvedSetup` & `ExtractedSelectionSummary` alongside `&mut self.app.project` with zero clones!
-        let mut frame_geo = self.app.workers.cached_frame_geo.take();
+        // Temporarily take `cached_frame_geo` out of the active tab so we can borrow its pre-computed
+        // `ResolvedSetup` & `ExtractedSelectionSummary` alongside `&mut tab.project` with zero clones!
+        let mut frame_geo = self.app.tab_manager.tabs[tab_idx]
+            .workers
+            .cached_frame_geo
+            .take();
 
+        let focus = self.app.tab_manager.tabs[tab_idx].selection.inspector_focus;
         egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
-            match self.app.selection.inspector_focus {
+            match focus {
                 InspectorFocus::Setup { setup_idx } => {
-                    let cad_ref = self.app.assets.model.as_ref().map(|m| m.doc.as_ref());
-                    let resolved_ref = frame_geo
-                        .as_ref()
-                        .and_then(|fg| fg.resolved_setup.as_ref())
-                        .map(|r| r.as_ref().map_err(String::as_str));
-                    let resolved_fixtures_ref: &[chip_cam::ResolvedFixtureSolid] = frame_geo
-                        .as_ref()
-                        .map_or(&[], |fg| fg.resolved_fixtures.as_slice());
-                    let fixture_safety = {
-                        let mut lifts = 0usize;
-                        let mut max_z = f64::NEG_INFINITY;
-                        if let Some((_, cad_rev)) = self.app.effective_cad_arc()
-                            && let Some(setup) = self.app.project.setups.get(setup_idx)
-                        {
-                            let hash_snap = self
-                                .app
-                                .toolpath_cache
-                                .snapshot_hashes(&self.app.project, cad_rev);
-                            for (o_idx, op) in setup.operations.iter().enumerate() {
-                                if op.suppressed {
-                                    continue;
-                                }
-                                if let Some((_, tp)) =
-                                    self.app.toolpath_cache.get_for_operation_with_snapshot(
-                                        &hash_snap,
-                                        &self.app.project,
-                                        setup_idx,
-                                        o_idx,
-                                    )
-                                    && tp.rapid_lifts_inserted > 0
-                                {
-                                    lifts += tp.rapid_lifts_inserted;
-                                    max_z = max_z.max(tp.max_lifted_z_wcs);
-                                }
-                            }
-                        }
-                        let colliding_ids: std::collections::HashSet<&str> = self
-                            .app
-                            .sim_panel
-                            .active_result
-                            .as_ref()
-                            .filter(|_| self.app.sim_panel.active_setup_idx == setup_idx)
-                            .map(|res| res.colliding_fixture_ids().collect())
-                            .unwrap_or_default();
-                        FixtureSafetySummary {
-                            rapid_lifts_inserted: lifts,
-                            max_lifted_z_wcs: if max_z.is_finite() { max_z } else { 0.0 },
-                            colliding_fixture_count: colliding_ids.len(),
-                        }
-                    };
+                    let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
                     let mut open_machine_manager = false;
                     let mut open_post_inspector: Option<String> = None;
                     let mut machine_changed = false;
@@ -879,96 +913,147 @@ impl PaneBehavior<'_> {
                     let mut open_flip_jig_wizard = false;
                     let mut open_fixture_plate_wizard = false;
                     let mut open_soft_jaw_wizard = false;
-                    let project_dir = self
-                        .app
-                        .session
-                        .project_file_path
-                        .as_deref()
-                        .and_then(std::path::Path::parent);
-                    let pre_model_pose = self
-                        .app
-                        .project
-                        .setups
-                        .get(setup_idx)
-                        .map(|s| s.model_transform);
-                    let pre_stock_pose = self
-                        .app
-                        .project
-                        .setups
-                        .get(setup_idx)
-                        .map(|s| s.stock_transform);
-                    let part_cad_arcs: std::collections::BTreeMap<
-                        String,
-                        std::sync::Arc<chip_cad::CadDocument>,
-                    > = self
-                        .app
-                        .assets
-                        .part_cads
-                        .iter()
-                        .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
-                        .collect();
-                    let setup_res = show_setup_inspector(
-                        ui,
-                        SetupInspectorCtx {
-                            project: &mut self.app.project,
-                            setup_idx,
-                            history: &mut self.app.history,
-                            project_dir,
-                            cad_doc: cad_ref,
-                            resolved: resolved_ref,
-                            resolved_fixtures: resolved_fixtures_ref,
-                            fixture_safety,
-                            tab: &mut self.app.selection.setup_tab,
-                            pick_mode: &mut self.app.selection.pick_mode,
-                            selected_fixture_idx: &mut self.app.selection.selected_fixture_idx,
-                            show_fixtures: &mut self.app.highlight.show_fixtures,
-                            show_27pt_dots: &mut self.app.overlay_prefs.show_27pt_dots,
-                            show_z_planes: &mut self.app.overlay_prefs.show_z_planes,
-                            machines: &self.app.machines,
-                            open_machine_manager: &mut open_machine_manager,
-                            open_post_inspector: &mut open_post_inspector,
-                            machine_changed: &mut machine_changed,
-                            switch_machine_id: &mut switch_machine_id,
-                            import_fixture_requested: &mut import_fixture_requested,
-                            open_flip_jig_wizard: &mut open_flip_jig_wizard,
-                            open_fixture_plate_wizard: &mut open_fixture_plate_wizard,
-                            open_soft_jaw_wizard: &mut open_soft_jaw_wizard,
-                            multi_part: Some(SetupMultiPartCtx {
-                                part_cads: &part_cad_arcs,
-                                selected_setup_part: &mut self.app.selection.selected_setup_part,
-                                part_gizmo: &mut self.app.selection.part_gizmo,
-                            }),
-                        },
-                    );
-                    let post_model_pose = self
-                        .app
-                        .project
-                        .setups
-                        .get(setup_idx)
-                        .map(|s| s.model_transform);
-                    let post_stock_pose = self
-                        .app
-                        .project
-                        .setups
-                        .get(setup_idx)
-                        .map(|s| s.stock_transform);
+                    let (setup_res, pre_model_pose, pre_stock_pose, post_model_pose, post_stock_pose) = {
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+                        let resolved_ref = frame_geo
+                            .as_ref()
+                            .and_then(|fg| fg.resolved_setup.as_ref())
+                            .map(|r| r.as_ref().map_err(String::as_str));
+                        let resolved_fixtures_ref: &[chip_cam::ResolvedFixtureSolid] = frame_geo
+                            .as_ref()
+                            .map_or(&[], |fg| fg.resolved_fixtures.as_slice());
+                        let fixture_safety = {
+                            let mut lifts = 0usize;
+                            let mut max_z = f64::NEG_INFINITY;
+                            if let Some((_, cad_rev)) = eff_cad.as_ref()
+                                && let Some(setup) = tab.project.setups.get(setup_idx)
+                            {
+                                let hash_snap =
+                                    tab.toolpath_cache.snapshot_hashes(&tab.project, *cad_rev);
+                                for (o_idx, op) in setup.operations.iter().enumerate() {
+                                    if op.suppressed {
+                                        continue;
+                                    }
+                                    if let Some((_, tp)) =
+                                        tab.toolpath_cache.get_for_operation_with_snapshot(
+                                            &hash_snap,
+                                            &tab.project,
+                                            setup_idx,
+                                            o_idx,
+                                        )
+                                        && tp.rapid_lifts_inserted > 0
+                                    {
+                                        lifts += tp.rapid_lifts_inserted;
+                                        max_z = max_z.max(tp.max_lifted_z_wcs);
+                                    }
+                                }
+                            }
+                            let colliding_ids: std::collections::HashSet<&str> = tab
+                                .sim_panel
+                                .active_result
+                                .as_ref()
+                                .filter(|_| tab.sim_panel.active_setup_idx == setup_idx)
+                                .map(|res| res.colliding_fixture_ids().collect())
+                                .unwrap_or_default();
+                            FixtureSafetySummary {
+                                rapid_lifts_inserted: lifts,
+                                max_lifted_z_wcs: if max_z.is_finite() { max_z } else { 0.0 },
+                                colliding_fixture_count: colliding_ids.len(),
+                            }
+                        };
+                        let project_dir = tab
+                            .session
+                            .project_file_path
+                            .as_deref()
+                            .and_then(std::path::Path::parent);
+                        let pre_model_pose = tab
+                            .project
+                            .setups
+                            .get(setup_idx)
+                            .map(|s| s.model_transform);
+                        let pre_stock_pose = tab
+                            .project
+                            .setups
+                            .get(setup_idx)
+                            .map(|s| s.stock_transform);
+                        let part_cad_arcs: std::collections::BTreeMap<
+                            String,
+                            std::sync::Arc<chip_cad::CadDocument>,
+                        > = tab
+                            .assets
+                            .part_cads
+                            .iter()
+                            .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                            .collect();
+                        let setup_res = show_setup_inspector(
+                            ui,
+                            SetupInspectorCtx {
+                                project: &mut tab.project,
+                                setup_idx,
+                                history: &mut tab.history,
+                                project_dir,
+                                cad_doc: cad_ref,
+                                resolved: resolved_ref,
+                                resolved_fixtures: resolved_fixtures_ref,
+                                fixture_safety,
+                                tab: &mut tab.selection.setup_tab,
+                                pick_mode: &mut tab.selection.pick_mode,
+                                selected_fixture_idx: &mut tab.selection.selected_fixture_idx,
+                                show_fixtures: &mut tab.highlight.show_fixtures,
+                                show_27pt_dots: &mut tab.overlay_prefs.show_27pt_dots,
+                                show_z_planes: &mut tab.overlay_prefs.show_z_planes,
+                                machines: &self.app.machines,
+                                open_machine_manager: &mut open_machine_manager,
+                                open_post_inspector: &mut open_post_inspector,
+                                machine_changed: &mut machine_changed,
+                                switch_machine_id: &mut switch_machine_id,
+                                import_fixture_requested: &mut import_fixture_requested,
+                                open_flip_jig_wizard: &mut open_flip_jig_wizard,
+                                open_fixture_plate_wizard: &mut open_fixture_plate_wizard,
+                                open_soft_jaw_wizard: &mut open_soft_jaw_wizard,
+                                multi_part: Some(SetupMultiPartCtx {
+                                    part_cads: &part_cad_arcs,
+                                    selected_setup_part: &mut tab.selection.selected_setup_part,
+                                    part_gizmo: &mut tab.selection.part_gizmo,
+                                }),
+                            },
+                        );
+                        let post_model_pose = tab
+                            .project
+                            .setups
+                            .get(setup_idx)
+                            .map(|s| s.model_transform);
+                        let post_stock_pose = tab
+                            .project
+                            .setups
+                            .get(setup_idx)
+                            .map(|s| s.stock_transform);
+                        (
+                            setup_res,
+                            pre_model_pose,
+                            pre_stock_pose,
+                            post_model_pose,
+                            post_stock_pose,
+                        )
+                    };
                     if setup_res.model_transform_changed {
                         self.app.sync_loaded_model_transform();
                         frame_geo = None;
-                        self.app.workers.cached_frame_geo = None;
+                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
                         self.app.sync_viewport_scene_state();
                     } else if setup_res.part_placements_changed {
-                        self.app.assets.invalidate_composed_cache();
-                        self.app
-                            .assets
-                            .sync_active_setup_composed_model(&self.app.project, setup_idx);
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        tab.assets.invalidate_composed_cache();
+                        tab.assets
+                            .sync_active_setup_composed_model(&tab.project, setup_idx);
                         frame_geo = None;
-                        self.app.workers.cached_frame_geo = None;
+                        tab.workers.cached_frame_geo = None;
                         self.app.sync_viewport_scene_state();
                     } else if post_model_pose != pre_model_pose || post_stock_pose != pre_stock_pose
                     {
                         frame_geo = None;
-                        self.app.workers.cached_frame_geo = None;
+                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
                         self.app.sync_viewport_scene_state();
                     }
                     if import_fixture_requested {
@@ -993,7 +1078,10 @@ impl PaneBehavior<'_> {
                         self.app.sync_active_machine_tools();
                     }
                     if open_machine_manager {
-                        let active_mid = self.app.project.effective_machine_id().to_string();
+                        let active_mid = self.app.tab_manager.tabs[tab_idx]
+                            .project
+                            .effective_machine_id()
+                            .to_string();
                         self.app
                             .modals
                             .machine_manager
@@ -1003,104 +1091,106 @@ impl PaneBehavior<'_> {
                         self.app.open_post_profile_inspector(Some(&pid));
                     }
                     if setup_res.fit_camera_requested {
-                        self.app.workers.cached_frame_geo = frame_geo.take();
+                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo =
+                            frame_geo.take();
                         self.app.fit_scene_to_viewport();
                     }
                     if setup_res.align_camera_requested {
-                        self.app.workers.cached_frame_geo = frame_geo.take();
+                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo =
+                            frame_geo.take();
                         self.app.align_camera_to_active_setup();
                     }
                 }
                 InspectorFocus::Operation { setup_idx, op_idx } => {
-                    let cad_ref = self.app.assets.model.as_ref().map(|m| m.doc.as_ref());
-                    let resolved_opt = frame_geo
-                        .as_ref()
-                        .and_then(|fg| fg.resolved_setup.as_ref())
-                        .and_then(|r| r.as_ref().ok());
-                    let extracted_ref = frame_geo
-                        .as_ref()
-                        .and_then(|fg| fg.focused_extracted.as_ref())
-                        .map(|r| r.as_ref().map_err(String::as_str));
-                    let selected_face_normal_wcs =
-                        match (&self.app.highlight.selected, cad_ref, resolved_opt) {
-                            (Some(chip_cad::PickTarget::Face(fid)), Some(doc), Some(rs)) => {
-                                doc.face(*fid).and_then(|f| match f.surface {
-                                    chip_cad::SurfaceKind::Plane { normal, .. } => Some(
-                                        rs.frame.world_to_local_dir(normal).normalize_or_zero(),
-                                    ),
-                                    _ => None,
-                                })
-                            }
-                            _ => None,
-                        };
-                    let sim_active = self.app.highlight.is_sim_active();
-                    let eff_resolved = resolved_opt.map(|rs| {
-                        if setup_idx == self.app.selection.active_setup_idx
-                            && let Some(op) = self
-                                .app
-                                .project
-                                .setups
-                                .get(setup_idx)
-                                .and_then(|s| s.operations.get(op_idx))
-                        {
-                            crate::app::viewport_controller::effective_setup_for_indexed_preview(
-                                rs,
-                                self.app.session.prefs.auto_rotate_indexed_op,
-                                sim_active,
-                                op,
-                            )
-                        } else {
-                            std::borrow::Cow::Borrowed(rs)
-                        }
-                    });
                     let active_machine = self.app.active_machine().cloned();
                     let force_expand_machinability = self
                         .app
                         .self_test
                         .as_ref()
                         .is_some_and(|st| st.capture.expand_machinability);
-                    let op_action = show_operation_inspector(
-                        ui,
-                        OperationInspectorCtx {
-                            project: &mut self.app.project,
-                            setup_idx,
-                            op_idx,
-                            global_tools: &self.app.global_tools,
-                            active_machine: active_machine.as_ref(),
-                            history: &mut self.app.history,
-                            cad_doc: cad_ref,
-                            resolved_setup: eff_resolved.as_deref(),
-                            surface_mesh: self.app.workers.boundary_preview_cache.cached_surface(),
-                            boundary_preview: self.app.highlight.boundary_preview.as_deref(),
-                            selected_face_normal_wcs,
-                            extracted: extracted_ref,
-                            tab: &mut self.app.selection.op_tab,
-                            pick_mode: &mut self.app.selection.pick_mode,
-                            pick_target: &mut self.app.selection.geometry_pick_target,
-                            editing_shared_avoid_id: &mut self
-                                .app
-                                .selection
-                                .editing_shared_avoid_id,
-                            lock_chipload: &mut self.app.overlay_prefs.lock_chipload,
-                            show_z_planes: &mut self.app.overlay_prefs.show_z_planes,
-                            show_reach_heatmap: &mut self.app.highlight.show_reach_heatmap,
-                            force_expand_machinability,
-                            auto_rotate_indexed_op: &mut self
-                                .app
-                                .session
-                                .prefs
-                                .auto_rotate_indexed_op,
-                            open_tool_manager: &mut self.app.modals.tool_library.open,
-                            sim_engine: self.app.sim_panel.engine,
-                        },
-                    );
+                    let op_action = {
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+                        let resolved_opt = frame_geo
+                            .as_ref()
+                            .and_then(|fg| fg.resolved_setup.as_ref())
+                            .and_then(|r| r.as_ref().ok());
+                        let extracted_ref = frame_geo
+                            .as_ref()
+                            .and_then(|fg| fg.focused_extracted.as_ref())
+                            .map(|r| r.as_ref().map_err(String::as_str));
+                        let selected_face_normal_wcs =
+                            match (&tab.highlight.selected, cad_ref, resolved_opt) {
+                                (Some(chip_cad::PickTarget::Face(fid)), Some(doc), Some(rs)) => {
+                                    doc.face(*fid).and_then(|f| match f.surface {
+                                        chip_cad::SurfaceKind::Plane { normal, .. } => Some(
+                                            rs.frame.world_to_local_dir(normal).normalize_or_zero(),
+                                        ),
+                                        _ => None,
+                                    })
+                                }
+                                _ => None,
+                            };
+                        let sim_active = tab.highlight.is_sim_active();
+                        let eff_resolved = resolved_opt.map(|rs| {
+                            if setup_idx == tab.selection.active_setup_idx
+                                && let Some(op) = tab
+                                    .project
+                                    .setups
+                                    .get(setup_idx)
+                                    .and_then(|s| s.operations.get(op_idx))
+                            {
+                                crate::app::viewport_controller::effective_setup_for_indexed_preview(
+                                    rs,
+                                    self.app.session.prefs.auto_rotate_indexed_op,
+                                    sim_active,
+                                    op,
+                                )
+                            } else {
+                                std::borrow::Cow::Borrowed(rs)
+                            }
+                        });
+                        show_operation_inspector(
+                            ui,
+                            OperationInspectorCtx {
+                                project: &mut tab.project,
+                                setup_idx,
+                                op_idx,
+                                global_tools: &self.app.global_tools,
+                                active_machine: active_machine.as_ref(),
+                                history: &mut tab.history,
+                                cad_doc: cad_ref,
+                                resolved_setup: eff_resolved.as_deref(),
+                                surface_mesh: tab.workers.boundary_preview_cache.cached_surface(),
+                                boundary_preview: tab.highlight.boundary_preview.as_deref(),
+                                selected_face_normal_wcs,
+                                extracted: extracted_ref,
+                                tab: &mut tab.selection.op_tab,
+                                pick_mode: &mut tab.selection.pick_mode,
+                                pick_target: &mut tab.selection.geometry_pick_target,
+                                editing_shared_avoid_id: &mut tab.selection.editing_shared_avoid_id,
+                                lock_chipload: &mut tab.overlay_prefs.lock_chipload,
+                                show_z_planes: &mut tab.overlay_prefs.show_z_planes,
+                                show_reach_heatmap: &mut tab.highlight.show_reach_heatmap,
+                                force_expand_machinability,
+                                auto_rotate_indexed_op: &mut self
+                                    .app
+                                    .session
+                                    .prefs
+                                    .auto_rotate_indexed_op,
+                                open_tool_manager: &mut self.app.modals.tool_library.open,
+                                sim_engine: tab.sim_panel.engine,
+                            },
+                        )
+                    };
                     match op_action {
                         Some(OperationInspectorAction::CreateSketch) => {
                             self.app.create_new_setup_xy_sketch();
                             frame_geo = None;
                         }
                         Some(OperationInspectorAction::OpenProjectMaterial) => {
-                            self.app.selection.inspector_focus = InspectorFocus::Project;
+                            self.app.tab_manager.tabs[tab_idx].selection.inspector_focus =
+                                InspectorFocus::Project;
                             frame_geo = None;
                         }
                         None => {}
@@ -1110,27 +1200,28 @@ impl PaneBehavior<'_> {
                     self.ui_cad_entity_inspector(ui);
                 }
                 InspectorFocus::Model { model_idx } => {
-                    let cad_ref = self.app.assets.model.as_ref().map(|m| m.doc.as_ref());
-                    let res = show_model_inspector(
-                        ui,
-                        ModelInspectorCtx {
-                            project: &mut self.app.project,
-                            model_idx,
-                            history: &mut self.app.history,
-                            cad_doc: cad_ref,
-                            lock_uniform_scale: &mut self
-                                .app
-                                .overlay_prefs
-                                .lock_model_uniform_scale,
-                            pick_mode: &mut self.app.selection.pick_mode,
-                            focus: &mut self.app.selection.inspector_focus,
-                        },
-                    );
+                    let res = {
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+                        show_model_inspector(
+                            ui,
+                            ModelInspectorCtx {
+                                project: &mut tab.project,
+                                model_idx,
+                                history: &mut tab.history,
+                                cad_doc: cad_ref,
+                                lock_uniform_scale: &mut tab.overlay_prefs.lock_model_uniform_scale,
+                                pick_mode: &mut tab.selection.pick_mode,
+                                focus: &mut tab.selection.inspector_focus,
+                            },
+                        )
+                    };
                     if res.role_changed {
                         self.app.reload_fixture_models_from_disk();
-                        self.app.sim_panel.cancel_in_flight();
-                        self.app.sim_panel.active_result = None;
-                        self.app.gcode_panel.invalidate_preview();
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        tab.sim_panel.cancel_in_flight();
+                        tab.sim_panel.active_result = None;
+                        tab.gcode_panel.invalidate_preview();
                         frame_geo = None;
                     }
                     if res.mesh_reload_requested {
@@ -1142,73 +1233,81 @@ impl PaneBehavior<'_> {
                         self.app.sync_loaded_model_transform();
                         frame_geo = None;
                     }
-                    if res.open_active_setup_requested && !self.app.project.setups.is_empty() {
-                        let target_setup = self
-                            .app
-                            .selection
-                            .active_setup_idx
-                            .min(self.app.project.setups.len().saturating_sub(1));
-                        self.app.selection.active_setup_idx = target_setup;
-                        self.app.selection.inspector_focus = InspectorFocus::Setup {
-                            setup_idx: target_setup,
-                        };
-                        self.app.selection.setup_tab = SetupTab::Wcs;
-                        frame_geo = None;
+                    if res.open_active_setup_requested {
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        if !tab.project.setups.is_empty() {
+                            let target_setup = tab
+                                .selection
+                                .active_setup_idx
+                                .min(tab.project.setups.len().saturating_sub(1));
+                            tab.selection.active_setup_idx = target_setup;
+                            tab.selection.inspector_focus = InspectorFocus::Setup {
+                                setup_idx: target_setup,
+                            };
+                            tab.selection.setup_tab = SetupTab::Wcs;
+                            frame_geo = None;
+                        }
                     }
                     if res.fit_camera_requested {
                         self.app.fit_scene_to_viewport();
                     }
                 }
                 InspectorFocus::Project => {
-                    let pp_actions = show_project_inspector(
-                        ui,
-                        ProjectPropertiesCtx {
-                            project: &self.app.project,
-                            project_file_path: self.app.session.project_file_path.as_deref(),
-                            machines: &self.app.machines,
-                        },
-                    );
+                    let pp_actions = {
+                        let tab = &self.app.tab_manager.tabs[tab_idx];
+                        show_project_inspector(
+                            ui,
+                            ProjectPropertiesCtx {
+                                project: &tab.project,
+                                project_file_path: tab.session.project_file_path.as_deref(),
+                                machines: &self.app.machines,
+                            },
+                        )
+                    };
                     self.app.apply_project_properties_actions(pp_actions);
                 }
                 InspectorFocus::KeepOutRegion { region_idx } => {
-                    let eval_ctx = self.app.eval_context();
-                    let act = show_keepout_inspector(
-                        ui,
-                        KeepOutInspectorCtx {
-                            project: &mut self.app.project,
-                            region_idx,
-                            active_setup_idx: self.app.selection.active_setup_idx,
-                            history: &mut self.app.history,
-                            eval_ctx: &eval_ctx,
-                            pick_mode: &mut self.app.selection.pick_mode,
-                            editing_shared_avoid_id: &mut self
-                                .app
-                                .selection
-                                .editing_shared_avoid_id,
-                            focus: &mut self.app.selection.inspector_focus,
-                        },
-                    );
+                    let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
+                    let act = {
+                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        show_keepout_inspector(
+                            ui,
+                            KeepOutInspectorCtx {
+                                project: &mut tab.project,
+                                region_idx,
+                                active_setup_idx: tab.selection.active_setup_idx,
+                                history: &mut tab.history,
+                                eval_ctx: &eval_ctx,
+                                pick_mode: &mut tab.selection.pick_mode,
+                                editing_shared_avoid_id: &mut tab.selection.editing_shared_avoid_id,
+                                focus: &mut tab.selection.inspector_focus,
+                            },
+                        )
+                    };
                     if let Some(action) = act {
                         match action {
                             KeepOutInspectorAction::InvalidateFrameCache => {
                                 frame_geo = None;
                             }
                             KeepOutInspectorAction::Log(msg) => {
-                                self.app.logs.push(msg);
+                                self.app.push_log(msg);
                                 frame_geo = None;
                             }
                         }
                     }
                 }
                 InspectorFocus::ProjectTool { tool_idx } => {
-                    let act = show_project_tool_inspector(
-                        ui,
-                        ProjectToolInspectorCtx {
-                            project: &self.app.project,
-                            global_tools: &self.app.global_tools,
-                            tool_idx,
-                        },
-                    );
+                    let act = {
+                        let tab = &self.app.tab_manager.tabs[tab_idx];
+                        show_project_tool_inspector(
+                            ui,
+                            ProjectToolInspectorCtx {
+                                project: &tab.project,
+                                global_tools: &self.app.global_tools,
+                                tool_idx,
+                            },
+                        )
+                    };
                     if let Some(action) = act {
                         match action {
                             ProjectToolInspectorAction::EditInToolLibrary(tid) => {
@@ -1216,35 +1315,36 @@ impl PaneBehavior<'_> {
                             }
                             ProjectToolInspectorAction::SyncFromMachineLibrary(tid) => {
                                 if let Some(gt) = self.app.global_tools.tool(&tid).cloned() {
-                                    self.app.history.record_before_edit(
+                                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                    tab.history.record_before_edit(
                                         "Sync Tool from Machine Library",
                                         None,
-                                        &self.app.project,
+                                        &tab.project,
                                     );
                                     let lbl = gt.summary_label();
-                                    self.app.project.sync_tool_from_global(&gt);
-                                    self.app
-                                        .logs
+                                    tab.project.sync_tool_from_global(&gt);
+                                    tab.logs
                                         .push(format!("Synced project tool from machine: {lbl}."));
                                     frame_geo = None;
                                 }
                             }
                             ProjectToolInspectorAction::RemoveFromProject(tid) => {
-                                self.app.history.record_before_edit(
+                                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                tab.history.record_before_edit(
                                     "Remove Project Tool",
                                     None,
-                                    &self.app.project,
+                                    &tab.project,
                                 );
-                                if self.app.project.remove_tool_if_unused(&tid) {
-                                    self.app.logs.push(format!(
+                                if tab.project.remove_tool_if_unused(&tid) {
+                                    tab.logs.push(format!(
                                         "Removed unused tool '{}' from project.",
                                         tid.0
                                     ));
-                                    self.app.selection.inspector_focus =
-                                        if !self.app.project.tools.is_empty() {
+                                    tab.selection.inspector_focus =
+                                        if !tab.project.tools.is_empty() {
                                             InspectorFocus::ProjectTool {
                                                 tool_idx: tool_idx
-                                                    .min(self.app.project.tools.len() - 1),
+                                                    .min(tab.project.tools.len() - 1),
                                             }
                                         } else {
                                             InspectorFocus::Project
@@ -1253,11 +1353,12 @@ impl PaneBehavior<'_> {
                                 }
                             }
                             ProjectToolInspectorAction::FocusOperation { setup_idx, op_idx } => {
-                                self.app.selection.active_setup_idx = setup_idx;
-                                self.app.selection.inspector_focus =
+                                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                tab.selection.active_setup_idx = setup_idx;
+                                tab.selection.inspector_focus =
                                     InspectorFocus::Operation { setup_idx, op_idx };
-                                self.app.selection.op_tab = OperationTab::Tool;
-                                self.app.selection.pick_mode = ViewportPickMode::InspectEntity;
+                                tab.selection.op_tab = OperationTab::Tool;
+                                tab.selection.pick_mode = ViewportPickMode::InspectEntity;
                                 frame_geo = None;
                             }
                         }
@@ -1272,21 +1373,27 @@ impl PaneBehavior<'_> {
             }
         });
 
-        if self.app.workers.cached_frame_geo.is_none() {
-            self.app.workers.cached_frame_geo = frame_geo;
+        if let Some(tab) = self.app.tab_manager.tabs.get_mut(tab_idx)
+            && tab.workers.cached_frame_geo.is_none()
+        {
+            tab.workers.cached_frame_geo = frame_geo;
         }
     }
 
     fn ui_cad_entity_inspector(&mut self, ui: &mut egui::Ui) {
-        let u = self.app.project.display_units;
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return;
+        };
+        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+        let u = tab.project.display_units;
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("B-Rep Entity Inspector");
                 egui::ComboBox::from_id_salt("cad_pick_filter")
-                    .selected_text(self.app.selection.pick_filter.label())
+                    .selected_text(tab.selection.pick_filter.label())
                     .show_ui(ui, |ui| {
                         for f in PickFilter::ALL {
-                            ui.selectable_value(&mut self.app.selection.pick_filter, f, f.label())
+                            ui.selectable_value(&mut tab.selection.pick_filter, f, f.label())
                                 .on_hover_text(format!("Restrict 3D inspection picking to {}", f.label()));
                         }
                     })
@@ -1295,7 +1402,7 @@ impl PaneBehavior<'_> {
             });
             ui.separator();
 
-            if let Some(m) = &self.app.assets.model
+            if let Some(m) = &tab.assets.model
                 && !m.doc.meshes.is_empty()
                 && m.doc.bodies.is_empty()
             {
@@ -1346,7 +1453,7 @@ impl PaneBehavior<'_> {
                 return;
             }
 
-            match (&self.app.assets.model, &self.app.highlight.selected) {
+            match (&tab.assets.model, &tab.highlight.selected) {
                 (Some(m), Some(PickTarget::Face(fid))) => {
                     if let Some(face) = m.doc.face(*fid) {
                         ui.strong(format!("Face #{} — {}", fid.0, face.surface.short_label()));
@@ -1443,59 +1550,65 @@ impl PaneBehavior<'_> {
             ui.heading("Parametric Expression Scratchpad");
             ui.separator();
 
-            let mut ctx = self.app.eval_context();
+            let mut ctx = tab.eval_context();
             ui.label("Tool Diameter (`tool_d`):");
-            if self.app.workbench.wb_tool_dia.show(ui, "wb_tool_dia", &ctx) {
-                self.app.refresh_dependent_expressions();
-                ctx = self.app.eval_context();
+            if tab.workbench.wb_tool_dia.show(ui, "wb_tool_dia", &ctx) {
+                tab.refresh_dependent_expressions();
+                ctx = tab.eval_context();
             }
             ui.add_space(4.0);
             ui.label("Stepover (`ae`):");
-            let _ = self.app.workbench.wb_stepover.show(ui, "wb_stepover", &ctx);
+            let _ = tab.workbench.wb_stepover.show(ui, "wb_stepover", &ctx);
             ui.add_space(4.0);
             ui.label("Clearance Height (`Z`):");
-            let _ = self.app.workbench.wb_clearance_z.show(ui, "wb_clearance_z", &ctx);
+            let _ = tab.workbench.wb_clearance_z.show(ui, "wb_clearance_z", &ctx);
         });
     }
 
     fn ui_sketch_inspector(&mut self, ui: &mut egui::Ui, sketch_idx: usize) -> bool {
-        let eval_ctx = self.app.eval_context();
-        let has_cad_model = self.app.assets.model.is_some();
-        let proj_path = self.app.virtual_project_file_path();
-        let act = show_sketch_inspector(
-            ui,
-            SketchInspectorCtx {
-                project: &mut self.app.project,
-                sketch_idx,
-                active_setup_idx: self.app.selection.active_setup_idx,
-                selected_entity_idx: &mut self.app.selection.selected_sketch_entity_idx,
-                snap_grid_mm: &mut self.app.selection.sketch_snap_grid_mm,
-                author_start_xy: &mut self.app.selection.sketch_author_start_xy,
-                history: &mut self.app.history,
-                pick_mode: &mut self.app.selection.pick_mode,
-                eval_ctx: &eval_ctx,
-                has_cad_model,
-                project_file: proj_path.as_deref(),
-            },
-        );
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return false;
+        };
+        let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
+        let has_cad_model = self.app.tab_manager.tabs[tab_idx].assets.model.is_some();
+        let proj_path = self.app.tab_manager.tabs[tab_idx].virtual_project_file_path();
+        let act = {
+            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            show_sketch_inspector(
+                ui,
+                SketchInspectorCtx {
+                    project: &mut tab.project,
+                    sketch_idx,
+                    active_setup_idx: tab.selection.active_setup_idx,
+                    selected_entity_idx: &mut tab.selection.selected_sketch_entity_idx,
+                    snap_grid_mm: &mut tab.selection.sketch_snap_grid_mm,
+                    author_start_xy: &mut tab.selection.sketch_author_start_xy,
+                    history: &mut tab.history,
+                    pick_mode: &mut tab.selection.pick_mode,
+                    eval_ctx: &eval_ctx,
+                    has_cad_model,
+                    project_file: proj_path.as_deref(),
+                },
+            )
+        };
         let mut invalidated = false;
         if let Some(action) = act {
             match action {
                 SketchInspectorAction::LookAtSketch(idx) => {
-                    self.app.workers.cached_frame_geo = None;
+                    self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
                     invalidated = true;
                     self.app.align_camera_to_sketch(idx);
                 }
                 SketchInspectorAction::InvalidateFrameCache => {
-                    self.app.workers.cached_frame_geo = None;
+                    self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
                     invalidated = true;
                 }
                 SketchInspectorAction::FocusOperation { setup_idx, op_idx } => {
-                    self.app.workers.cached_frame_geo = None;
+                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    tab.workers.cached_frame_geo = None;
                     invalidated = true;
-                    self.app.selection.inspector_focus =
-                        InspectorFocus::Operation { setup_idx, op_idx };
-                    self.app.selection.op_tab = OperationTab::Geometry;
+                    tab.selection.inspector_focus = InspectorFocus::Operation { setup_idx, op_idx };
+                    tab.selection.op_tab = OperationTab::Geometry;
                 }
             }
         }
@@ -1503,9 +1616,14 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_simulation(&mut self, ui: &mut egui::Ui) {
-        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return;
+        };
+        if self.app.tab_manager.tabs[tab_idx].workspace_mode
+            == crate::app::WorkspaceMode::GCodeBackplot
+        {
             egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-                let bp = &mut self.app.backplot;
+                let bp = &mut self.app.tab_manager.tabs[tab_idx].backplot;
                 let total_sec = bp
                     .sim_panel
                     .active_result
@@ -1583,27 +1701,27 @@ impl PaneBehavior<'_> {
         }
         let mut pending_action: Option<SimulationUiAction> = None;
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-            let eff_cad = self.app.effective_cad_arc();
+            let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
             let cad_doc = eff_cad.as_ref().map(|(d, _)| d);
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
-            let proj_dir = self
-                .app
+            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let proj_dir = tab
                 .session
                 .project_file_path
                 .as_deref()
                 .and_then(Path::parent)
-                .or(self.app.session.bundle_extract_dir.as_deref());
-            pending_action = self.app.sim_panel.show_ui(
+                .or(tab.session.bundle_extract_dir.as_deref());
+            pending_action = tab.sim_panel.show_ui(
                 ui,
                 SimPanelCtx {
-                    project: &self.app.project,
-                    setup_idx: self.app.selection.active_setup_idx,
+                    project: &tab.project,
+                    setup_idx: tab.selection.active_setup_idx,
                     cad_doc,
                     cad_revision: cad_rev,
-                    cache: &self.app.toolpath_cache,
+                    cache: &tab.toolpath_cache,
                     project_dir: proj_dir,
-                    preloaded_fixture_models: Some(&self.app.assets.fixture_models),
-                    logs: &mut self.app.logs,
+                    preloaded_fixture_models: Some(&tab.assets.fixture_models),
+                    logs: &mut tab.logs,
                 },
             );
         });
@@ -1614,7 +1732,8 @@ impl PaneBehavior<'_> {
                 }
                 SimulationUiAction::CenterCameraWcs(pt_wcs) => {
                     if let Some(Ok(rs)) = self.app.active_resolved_setup() {
-                        self.app.camera.target_mm = rs.frame.local_to_world_point(pt_wcs);
+                        self.app.tab_manager.tabs[tab_idx].camera.target_mm =
+                            rs.frame.local_to_world_point(pt_wcs);
                     }
                 }
                 SimulationUiAction::OpenSimulationSettings => {
@@ -1628,10 +1747,18 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_gcode_preview(&mut self, ui: &mut egui::Ui) {
-        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return;
+        };
+        if self.app.tab_manager.tabs[tab_idx].workspace_mode
+            == crate::app::WorkspaceMode::GCodeBackplot
+        {
             let mut bp_act: Option<BackplotGCodeUiAction> = None;
             egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-                bp_act = show_backplot_gcode_preview_ui(ui, &mut self.app.backplot);
+                bp_act = show_backplot_gcode_preview_ui(
+                    ui,
+                    &mut self.app.tab_manager.tabs[tab_idx].backplot,
+                );
             });
             if let Some(BackplotGCodeUiAction::SelectLine(ln)) = bp_act {
                 self.app.jump_to_backplot_line(ln);
@@ -1641,22 +1768,23 @@ impl PaneBehavior<'_> {
         let ctx = ui.ctx().clone();
         let mut pending_action: Option<GCodeUiAction> = None;
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-            let eff_cad = self.app.effective_cad_arc();
+            let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
             let cad_doc = eff_cad.as_ref().map(|(d, _)| d);
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
-            let virtual_proj_path = self.app.virtual_project_file_path();
-            pending_action = self.app.gcode_panel.show_ui(
+            let virtual_proj_path = self.app.tab_manager.tabs[tab_idx].virtual_project_file_path();
+            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            pending_action = tab.gcode_panel.show_ui(
                 ui,
                 GCodePanelCtx {
-                    project: &mut self.app.project,
-                    history: &mut self.app.history,
-                    setup_idx: self.app.selection.active_setup_idx,
+                    project: &mut tab.project,
+                    history: &mut tab.history,
+                    setup_idx: tab.selection.active_setup_idx,
                     cad_doc,
                     cad_revision: cad_rev,
-                    cache: &self.app.toolpath_cache,
+                    cache: &tab.toolpath_cache,
                     project_file_path: virtual_proj_path.as_deref(),
-                    sim_state: &self.app.sim_panel,
-                    logs: &mut self.app.logs,
+                    sim_state: &tab.sim_panel,
+                    logs: &mut tab.logs,
                 },
             );
         });
@@ -1677,10 +1805,16 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_diagnostics(&mut self, ui: &mut egui::Ui) {
-        if self.app.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
+        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+            return;
+        };
+        if self.app.tab_manager.tabs[tab_idx].workspace_mode
+            == crate::app::WorkspaceMode::GCodeBackplot
+        {
             let mut bp_act: Option<BackplotDiagnosticsAction> = None;
             egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-                bp_act = show_backplot_diagnostics_panel(ui, &self.app.backplot, &self.app.logs);
+                let tab = &self.app.tab_manager.tabs[tab_idx];
+                bp_act = show_backplot_diagnostics_panel(ui, &tab.backplot, &tab.logs);
             });
             if let Some(act) = bp_act {
                 match act {
@@ -1697,20 +1831,21 @@ impl PaneBehavior<'_> {
         }
         let mut diag_action: Option<DiagnosticsPanelAction> = None;
         let active_machine = self.app.active_machine().cloned();
-        let loaded_cad = self.app.assets.model.as_ref().map(|m| m.doc.as_ref());
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-            let cad_rev = self.app.effective_cad_arc().map_or(0, |(_, r)| r);
+            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let loaded_cad = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+            let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
             diag_action = show_diagnostics_panel(
                 ui,
-                &self.app.project,
-                self.app.selection.active_setup_idx,
+                &tab.project,
+                tab.selection.active_setup_idx,
                 &self.app.global_tools,
-                &self.app.toolpath_cache,
+                &tab.toolpath_cache,
                 cad_rev,
-                self.app.sim_panel.active_result.as_deref(),
+                tab.sim_panel.active_result.as_deref(),
                 active_machine.as_ref(),
                 loaded_cad,
-                &self.app.logs,
+                &tab.logs,
             );
         });
         if let Some(action) = diag_action {
@@ -1719,41 +1854,38 @@ impl PaneBehavior<'_> {
                     self.app.jump_to_sim_diagnostic(&diag);
                 }
                 DiagnosticsPanelAction::FocusOperation { setup_idx, op_idx } => {
-                    self.app.selection.active_setup_idx = setup_idx;
-                    self.app.selection.inspector_focus =
-                        InspectorFocus::Operation { setup_idx, op_idx };
-                    self.app.selection.op_tab = OperationTab::Tool;
-                    self.app.selection.pick_mode = ViewportPickMode::InspectEntity;
-                    self.app.workers.cached_frame_geo = None;
+                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    tab.selection.active_setup_idx = setup_idx;
+                    tab.selection.inspector_focus = InspectorFocus::Operation { setup_idx, op_idx };
+                    tab.selection.op_tab = OperationTab::Tool;
+                    tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+                    tab.workers.cached_frame_geo = None;
                 }
                 DiagnosticsPanelAction::ApplyMachinabilityFix {
                     setup_idx,
                     op_idx,
                     fix,
                 } => {
-                    if let Some(setup) = self.app.project.setups.get(setup_idx)
+                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    if let Some(setup) = tab.project.setups.get(setup_idx)
                         && op_idx < setup.operations.len()
                     {
                         let op_name = setup.operations[op_idx].name.clone();
                         let fix_desc = fix.label();
-                        let pre_doc = self.app.project.clone();
+                        let pre_doc = tab.project.clone();
                         if apply_machinability_fix(
-                            &mut self.app.project.setups[setup_idx].operations[op_idx],
+                            &mut tab.project.setups[setup_idx].operations[op_idx],
                             &fix,
                         ) {
-                            self.app.history.record_before_edit(
+                            tab.history.record_before_edit(
                                 "Apply Safe Machinability Fix",
                                 None,
                                 &pre_doc,
                             );
-                            mark_ops_dirty_with_rest(
-                                &mut self.app.project.setups[setup_idx],
-                                &[op_idx],
-                            );
-                            self.app
-                                .logs
+                            mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
+                            tab.logs
                                 .push(format!("Applied safe fix to '{op_name}': {fix_desc}."));
-                            self.app.workers.cached_frame_geo = None;
+                            tab.workers.cached_frame_geo = None;
                         }
                     }
                 }

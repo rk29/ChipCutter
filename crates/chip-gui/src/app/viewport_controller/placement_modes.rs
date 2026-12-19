@@ -22,10 +22,13 @@ impl ChipCutterApp {
         let Some(Ok(rs)) = self.active_resolved_setup() else {
             return;
         };
-        let Some((cad_doc, _)) = self.effective_cad_arc() else {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        let Some(setup) = self.project.setups.get(setup_idx) else {
+        let Some((cad_doc, _)) = tab.effective_cad_arc() else {
+            return;
+        };
+        let Some(setup) = tab.project.setups.get(setup_idx) else {
             return;
         };
         let Some(op) = setup.operations.get(op_idx) else {
@@ -33,7 +36,7 @@ impl ChipCutterApp {
         };
         let Ok(sum) = extract_selection_features_with_sketches(
             &cad_doc,
-            &self.project.sketches,
+            &tab.project.sketches,
             &rs,
             &op.selections,
         ) else {
@@ -105,7 +108,7 @@ impl ChipCutterApp {
             _ => return,
         };
 
-        self.highlight.preview_tab_marker_wcs = Some(TabMarker3D {
+        tab.highlight.preview_tab_marker_wcs = Some(TabMarker3D {
             center_wcs: DVec3::new(pt_xy.x, pt_xy.y, z_wcs),
             tangent_xy: tan_xy,
             width_mm,
@@ -119,9 +122,9 @@ impl ChipCutterApp {
             let world_pt = rs
                 .frame
                 .local_to_world_point(DVec3::new(pt_xy.x, pt_xy.y, z_wcs));
-            self.history
-                .record_before_edit("Add Manual Holding Tab", None, &self.project);
-            let op_mut = &mut self.project.setups[setup_idx].operations[op_idx];
+            tab.history
+                .record_before_edit("Add Manual Holding Tab", None, &tab.project);
+            let op_mut = &mut tab.project.setups[setup_idx].operations[op_idx];
             if let StrategyParams::Contour2D(p) = op_mut.strategy_mut() {
                 p.tabs.enabled = true;
                 p.tabs.placement = TabPlacementMode::Manual;
@@ -133,10 +136,10 @@ impl ChipCutterApp {
             }
             op_mut.mark_dirty();
         } else if right_click {
-            let pre_op = self.project.setups[setup_idx].operations[op_idx].clone();
+            let pre_op = tab.project.setups[setup_idx].operations[op_idx].clone();
             let mut removed = false;
             {
-                let op_mut = &mut self.project.setups[setup_idx].operations[op_idx];
+                let op_mut = &mut tab.project.setups[setup_idx].operations[op_idx];
                 if let StrategyParams::Contour2D(p) = op_mut.strategy_mut()
                     && let Some(pos) = p.tabs.manual_anchors.iter().position(|a| {
                         a.contour_index == contour_index && (a.s_norm - s_norm).abs() <= 0.06
@@ -147,11 +150,11 @@ impl ChipCutterApp {
                 }
             }
             if removed {
-                let mut pre_doc = self.project.clone();
+                let mut pre_doc = tab.project.clone();
                 pre_doc.setups[setup_idx].operations[op_idx] = pre_op;
-                self.history
+                tab.history
                     .record_before_edit("Remove Manual Holding Tab", None, &pre_doc);
-                self.project.setups[setup_idx].operations[op_idx].mark_dirty();
+                tab.project.setups[setup_idx].operations[op_idx].mark_dirty();
             }
         }
     }
@@ -170,14 +173,25 @@ impl ChipCutterApp {
         right_click: bool,
     ) {
         if right_click {
-            self.selection.pick_mode = ViewportPickMode::InspectEntity;
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+            }
             return;
         }
-        if setup_idx >= self.project.setups.len() {
-            self.selection.pick_mode = ViewportPickMode::InspectEntity;
+        if self
+            .tab_manager
+            .active_tab()
+            .is_none_or(|t| setup_idx >= t.project.setups.len())
+        {
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+            }
             return;
         }
         let Some(Ok(rs)) = self.active_resolved_setup() else {
+            return;
+        };
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
 
@@ -206,7 +220,7 @@ impl ChipCutterApp {
             FixturePlaceKind::ToeClamp => "CLAMP",
             FixturePlaceKind::CylinderKeepOut => "PIN",
         };
-        self.highlight.sketch_snap_marker = Some((world_pt, badge, click_xy));
+        tab.highlight.sketch_snap_marker = Some((world_pt, badge, click_xy));
 
         if !primary_click {
             return;
@@ -223,7 +237,6 @@ impl ChipCutterApp {
             let nx = rel.x / half.x;
             let ny = rel.y / half.y;
             if nx.abs() >= 0.75 && ny.abs() >= 0.75 {
-                // Corner diagonal (45°, 135°, 225°, 315°)
                 let raw = ny.atan2(nx).to_degrees();
                 (raw / 45.0).round() * 45.0
             } else if nx.abs() >= ny.abs() {
@@ -237,12 +250,12 @@ impl ChipCutterApp {
             0.0
         };
 
-        self.history.record_before_edit(
+        tab.history.record_before_edit(
             format!("Place {} in Viewport", kind.label()),
             None,
-            &self.project,
+            &tab.project,
         );
-        let setup = &mut self.project.setups[setup_idx];
+        let setup = &mut tab.project.setups[setup_idx];
         let mut num = setup.fixtures.len() + 1;
         let prefix = match kind {
             FixturePlaceKind::ToeClamp => "clamp",
@@ -292,8 +305,8 @@ impl ChipCutterApp {
         for op in &mut setup.operations {
             op.mark_dirty();
         }
-        self.selection.selected_fixture_idx = Some(setup.fixtures.len() - 1);
-        self.highlight.show_fixtures = true;
-        self.workers.cached_frame_geo = None;
+        tab.selection.selected_fixture_idx = Some(setup.fixtures.len() - 1);
+        tab.highlight.show_fixtures = true;
+        tab.workers.cached_frame_geo = None;
     }
 }

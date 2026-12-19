@@ -9,6 +9,8 @@ pub mod pane_behavior;
 mod self_test;
 pub mod shortcuts;
 pub mod status_bar;
+pub mod tab_bar;
+pub mod tabs;
 pub mod toolbar;
 pub mod viewport_controller;
 
@@ -18,12 +20,17 @@ pub use mcp_bridge::{
     URI_GUI_STATE, format_mcp_client_config_json, gui_state_resource_definition,
     gui_tool_definitions, parse_mcp_launch_override,
 };
+pub use tab_bar::{PROJECT_TAB_BAR_HEIGHT, PROJECT_TAB_BAR_PANEL_ID};
+pub use tabs::{PendingCloseAction, PendingCloseKind, ProjectTab, TabId, TabManager, TabSummary};
 
 use std::{
     collections::{BTreeMap, HashMap},
     hash::{Hash as _, Hasher as _},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Instant,
 };
 
@@ -32,13 +39,11 @@ use chip_cad::{
 };
 use chip_cam::{
     BoundaryPreviewCache, ExtractedSelectionSummary, FixtureBody, FixturePlateGridOverlay,
-    OperationStatus, ReachAnalysisResult, ResolvedFixtureSolid, ResolvedSetup, TriMesh3D,
-    extract_selection_features_with_sketches, resolve_fixture_body_for_stock,
+    ReachAnalysisResult, ResolvedFixtureSolid, ResolvedSetup, TriMesh3D,
 };
-use chip_math::EvalContext;
 use chip_project::{
-    JobDispatcher, ModelEntry, ProjectDocument, ToolpathCache, UndoHistory, compute_sha256_hex,
-    is_chipz_path, portable_model_path,
+    JobDispatcher, ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex, is_chipz_path,
+    portable_model_path,
 };
 use chip_sim::SimDiagnostic;
 use chip_tools::{ToolLibrary, load_user_global_tool_library};
@@ -47,7 +52,7 @@ use crossbeam_channel::{Receiver, Sender};
 use crate::{
     app::{loader::LoadJobResult, modals::ModalStates, pane_behavior::PaneBehavior},
     camera::CadCamera,
-    capture::CaptureSpec,
+    capture::{CaptureModal, CaptureSpec},
     layout::{
         WorkspacePane, create_workspace_tree_with_shares, extract_workspace_shares,
         focus_workspace_pane,
@@ -55,9 +60,8 @@ use crate::{
     panels::{
         GeometryPickTarget, InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
         about::APP_VERSION,
-        gcode_preview::GCodePreviewPanelState,
-        simulation::{SimTriggerArgs, SimulationPanelState},
-        welcome_gallery::SampleProjectId,
+        simulation::SimTriggerArgs,
+        welcome_gallery::{SampleProjectId, show_welcome_view},
     },
     prefs::{UserPreferences, load_or_default_prefs, save_prefs},
     theme::{AppTheme, ThemeTokens, apply_theme},
@@ -140,18 +144,11 @@ impl SelfTestConfig {
     }
 }
 
-/// Persistent file/session state, window title cache, external STEP watcher, and user prefs.
+/// Global desktop session state, window title cache, close guard flag, and persistent user prefs.
 pub(crate) struct WorkspaceSession {
-    pub project_file_path: Option<PathBuf>,
-    pub bundle_extract_dir: Option<PathBuf>,
-    pub clean_undo_len: Option<usize>,
     pub allow_close_without_prompt: bool,
     pub suppress_prefs_save: bool,
     pub last_window_title: String,
-    pub last_disk_check: Instant,
-    pub external_step_modified: bool,
-    pub last_reload_banner: Option<(String, bool)>,
-    pub last_reload_report: Option<chip_project::CadReloadReport>,
     pub prefs: UserPreferences,
     pub last_saved_prefs: UserPreferences,
 }
@@ -211,7 +208,7 @@ pub(crate) struct ViewportOverlayPrefs {
 }
 
 impl ViewportOverlayPrefs {
-    fn new(auto_sim_after_gen: bool) -> Self {
+    pub(crate) fn new(auto_sim_after_gen: bool) -> Self {
         Self {
             lock_chipload: true,
             lock_model_uniform_scale: true,
@@ -242,7 +239,8 @@ pub(crate) struct BackgroundWorkers {
 }
 
 /// Loaded per-model CAD documents (`part_cads`), cached per-Setup composed CAD documents,
-/// active Setup model view (`model`), imported fixture CAD documents, and revision counters.
+/// active Setup model view (`model`), imported fixture CAD documents, and shared monotonic
+/// cross-tab revision counter.
 pub(crate) struct CadAssetsState {
     pub model: Option<LoadedModelState>,
     pub part_cads: BTreeMap<String, LoadedModelState>,
@@ -250,11 +248,17 @@ pub(crate) struct CadAssetsState {
     pub fixture_models: HashMap<String, Arc<CadDocument>>,
     pub fixture_models_revision: u64,
     pub empty_cad: Arc<CadDocument>,
-    pub next_revision: u64,
+    pub revision_counter: Arc<AtomicU64>,
 }
 
 impl Default for CadAssetsState {
     fn default() -> Self {
+        Self::with_revision_counter(Arc::new(AtomicU64::new(1)))
+    }
+}
+
+impl CadAssetsState {
+    pub(crate) fn with_revision_counter(revision_counter: Arc<AtomicU64>) -> Self {
         Self {
             model: None,
             part_cads: BTreeMap::new(),
@@ -262,12 +266,23 @@ impl Default for CadAssetsState {
             fixture_models: HashMap::new(),
             fixture_models_revision: 0,
             empty_cad: Arc::new(CadDocument::empty()),
-            next_revision: 1,
+            revision_counter,
         }
     }
-}
 
-impl CadAssetsState {
+    pub(crate) fn alloc_revision(&self) -> u64 {
+        self.revision_counter.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub(crate) fn bump_fixture_models_revision(&mut self) {
+        self.fixture_models_revision = self.alloc_revision();
+    }
+
+    pub(crate) fn bump_revision_above(&self, min_rev: u64) {
+        self.revision_counter
+            .fetch_max(min_rev.saturating_add(1), Ordering::Relaxed);
+    }
+
     /// Returns the primary `ModelRole::Part` model state (or first loaded part when unnamed).
     pub(crate) fn primary_part_model(
         &self,
@@ -415,8 +430,7 @@ impl CadAssetsState {
         let doc_arc = Arc::new(composed.doc);
         let picker_arc = Arc::new(CadPicker::build(&doc_arc));
         let topo_arc = Arc::new(TopologyGraph::build(&doc_arc));
-        let rev = self.next_revision;
-        self.next_revision = self.next_revision.saturating_add(1);
+        let rev = self.alloc_revision();
 
         let entry = CachedComposedSetup {
             sig,
@@ -463,37 +477,45 @@ impl Default for WorkbenchEvalInputs {
     }
 }
 
+fn fallback_empty_project() -> &'static ProjectDocument {
+    static EMPTY: OnceLock<ProjectDocument> = OnceLock::new();
+    EMPTY.get_or_init(|| ProjectDocument::new("Untitled Job"))
+}
+
+fn fallback_camera() -> &'static CadCamera {
+    static CAM: OnceLock<CadCamera> = OnceLock::new();
+    CAM.get_or_init(CadCamera::default)
+}
+
+fn fallback_highlight() -> &'static HighlightState {
+    static HL: OnceLock<HighlightState> = OnceLock::new();
+    HL.get_or_init(HighlightState::default)
+}
+
+fn fallback_measure_state() -> &'static MeasureToolState {
+    static MS: OnceLock<MeasureToolState> = OnceLock::new();
+    MS.get_or_init(MeasureToolState::default)
+}
+
 /// Main ChipCutter desktop application state (`eframe` + `wgpu` + `egui_tiles`).
 pub struct ChipCutterApp {
+    pub(crate) egui_ctx: egui::Context,
+    pub(crate) tab_manager: TabManager,
     pub(crate) tree: egui_tiles::Tree<WorkspacePane>,
     pub(crate) theme: AppTheme,
-    pub(crate) camera: CadCamera,
     pub(crate) viewport_renderer: Option<ViewportRenderer>,
     pub(crate) wgpu_render_state: Option<egui_wgpu::RenderState>,
-    pub(crate) highlight: HighlightState,
+    #[cfg(feature = "gpu-compute")]
+    pub(crate) shared_gpu_ctx: Option<Arc<chip_sim::GpuSimContext>>,
 
-    pub(crate) project: ProjectDocument,
-    pub(crate) history: UndoHistory,
-    pub(crate) toolpath_cache: ToolpathCache,
     pub(crate) machines: Vec<chip_machines::MachineDefinition>,
     pub(crate) user_global_tools: ToolLibrary,
     pub(crate) global_tool_catalog: chip_machines::GlobalToolCatalog,
     pub(crate) global_tools: ToolLibrary,
 
     pub(crate) modals: ModalStates,
-    pub(crate) sim_panel: SimulationPanelState,
-    pub(crate) gcode_panel: GCodePreviewPanelState,
-
     pub(crate) session: WorkspaceSession,
-    pub(crate) selection: SelectionAndPickState,
-    pub(crate) overlay_prefs: ViewportOverlayPrefs,
-    pub(crate) workers: BackgroundWorkers,
-    pub(crate) assets: CadAssetsState,
-    pub(crate) workbench: WorkbenchEvalInputs,
-
-    pub(crate) logs: Vec<String>,
-    pub(crate) workspace_mode: WorkspaceMode,
-    pub(crate) backplot: BackplotSessionState,
+    pub(crate) global_logs: Vec<String>,
     pub(crate) self_test: Option<SelfTestConfig>,
     pub(crate) mcp: mcp_bridge::GuiMcpRuntime,
 }
@@ -501,9 +523,10 @@ pub struct ChipCutterApp {
 impl Drop for ChipCutterApp {
     fn drop(&mut self) {
         self.stop_embedded_mcp_server();
-        if let Some(dir) = self.session.bundle_extract_dir.take() {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        // Drops every open `ProjectTab`, cancelling background workers and removing each tab's
+        // temporary `.chipz` extraction directory (`TabSessionState::drop`).
+        self.tab_manager.tabs.clear();
+        self.tab_manager.active_tab_idx = None;
     }
 }
 
@@ -543,8 +566,6 @@ impl ChipCutterApp {
             ))
         });
 
-        let (job_tx, job_rx) = crossbeam_channel::unbounded();
-        let (reach_job_tx, reach_job_rx) = crossbeam_channel::unbounded();
         let machines = chip_machines::load_available_machines(None);
         let default_mid = prefs.default_machine_id.clone();
         let initial_machine = machines
@@ -571,120 +592,36 @@ impl ChipCutterApp {
             active_mid_str,
         );
         let global_tools = global_tool_catalog.library.clone();
-        let repaint_ctx = cc.egui_ctx.clone();
-        let dispatcher = JobDispatcher::new(Some(Arc::new(move || {
-            repaint_ctx.request_repaint();
-        })));
 
-        let mut camera = CadCamera {
-            mouse_preset: prefs.mouse_preset,
-            ..CadCamera::default()
-        };
-        camera.set_orbit_mode(prefs.orbit_mode);
-        if !prefs.orthographic && camera.projection.is_orthographic() {
-            camera.toggle_projection();
-        }
-
-        let mut initial_project = ProjectDocument::new("Untitled Job");
-        initial_project.display_units = prefs.default_units;
-        if let Some(m) = initial_machine
-            && m.id != chip_machines::DEFAULT_MACHINE_ID
-        {
-            initial_project.apply_machine_defaults(m, true);
-        }
+        let wants_welcome_capture = self_test
+            .as_ref()
+            .is_some_and(|st| st.capture.modal == Some(CaptureModal::Welcome));
 
         let mut app = Self {
+            egui_ctx: cc.egui_ctx.clone(),
+            tab_manager: TabManager::new(),
             tree: create_workspace_tree_with_shares(prefs.layout_shares),
             theme: active_theme,
-            camera,
             viewport_renderer,
             wgpu_render_state,
-            highlight: HighlightState {
-                theme: active_theme,
-                show_toolpaths: true,
-                show_rapids: true,
-                show_stock: true,
-                ghost_part: false,
-                ..HighlightState::default()
-            },
-            project: initial_project,
-            history: UndoHistory::new(100),
-            toolpath_cache: ToolpathCache::new(128),
+            #[cfg(feature = "gpu-compute")]
+            shared_gpu_ctx,
             machines,
             user_global_tools,
             global_tool_catalog,
             global_tools,
             modals: ModalStates::new(),
-            #[cfg(feature = "gpu-compute")]
-            sim_panel: SimulationPanelState::with_prefs_and_gpu(
-                prefs.sim_engine,
-                prefs.sim_backend,
-                shared_gpu_ctx.clone(),
-            ),
-            #[cfg(not(feature = "gpu-compute"))]
-            sim_panel: SimulationPanelState::with_prefs(prefs.sim_engine, prefs.sim_backend),
-            gcode_panel: GCodePreviewPanelState::default(),
             session: WorkspaceSession {
-                project_file_path: None,
-                bundle_extract_dir: None,
-                clean_undo_len: Some(0),
                 allow_close_without_prompt: false,
                 suppress_prefs_save: false,
                 last_window_title: String::new(),
-                last_disk_check: Instant::now(),
-                external_step_modified: false,
-                last_reload_banner: None,
-                last_reload_report: None,
                 last_saved_prefs: prefs.clone(),
                 prefs,
             },
-            selection: SelectionAndPickState::default(),
-            overlay_prefs: ViewportOverlayPrefs::new(true),
-            workers: BackgroundWorkers {
-                dispatcher,
-                loading_in_flight: false,
-                load_generation: 0,
-                last_load_error: None,
-                job_tx,
-                job_rx,
-                cached_frame_geo: None,
-                boundary_preview_cache: BoundaryPreviewCache::default(),
-                reach_cache_key: None,
-                reach_in_flight_key: None,
-                reach_job_tx,
-                reach_job_rx,
-                reach_result: None,
-            },
-            assets: CadAssetsState::default(),
-            workbench: WorkbenchEvalInputs::default(),
-            logs: vec![format!("ChipCutter v{APP_VERSION} initialized.")],
-            workspace_mode: WorkspaceMode::CamProject,
-            backplot: BackplotSessionState::new(
-                #[cfg(feature = "gpu-compute")]
-                shared_gpu_ctx,
-            ),
+            global_logs: vec![format!("ChipCutter v{APP_VERSION} initialized.")],
             self_test,
             mcp: mcp_bridge::GuiMcpRuntime::default(),
         };
-        app.highlight.show_toolpaths = app.session.prefs.show_toolpaths;
-        app.highlight.show_rapids = app.session.prefs.show_rapids;
-        app.highlight.show_stock = app.session.prefs.show_stock;
-        app.highlight.show_fixtures = app.session.prefs.show_fixtures;
-        app.highlight.ghost_part = app.session.prefs.ghost_part;
-        app.sim_panel.resolution = app.session.prefs.sim_resolution;
-        app.sim_panel.mesh_skinning = app.session.prefs.sim_mesh_skinning;
-        if let Some(st) = &app.self_test {
-            if let Some(eng) = st.capture.sim_engine {
-                app.sim_panel.engine = eng;
-            }
-            if let Some(backend) = st.capture.sim_backend {
-                app.sim_panel.backend_choice = backend;
-            }
-            if let Some(res) = st.capture.sim_resolution {
-                app.sim_panel.resolution = res;
-            }
-            app.sim_panel.show_error_heatmap = st.capture.sim_heatmap;
-        }
 
         if let Some(path) = initial_path {
             app.open_any_path(&path, cc.egui_ctx.clone());
@@ -702,14 +639,13 @@ impl ChipCutterApp {
                     app.load_sample_project(sample_id, &cc.egui_ctx)
                 }
                 StartupDemoMode::WelcomeScreen => {
-                    app.modals.welcome.open = true;
+                    // Bare zero-tab state: embedded Welcome View renders in CentralPanel.
                 }
                 StartupDemoMode::None => {
-                    if app.self_test.is_some() {
+                    if app.self_test.is_some() && !wants_welcome_capture {
                         app.spawn_cam_torture_sample_load(true, cc.egui_ctx.clone());
-                    } else if app.session.prefs.show_welcome_on_startup {
-                        app.modals.welcome.open = true;
                     }
+                    // Otherwise stay at 0 tabs so the embedded main-window Welcome View displays.
                 }
             }
         }
@@ -728,7 +664,7 @@ impl ChipCutterApp {
     pub(crate) fn open_any_path(&mut self, path: &Path, egui_ctx: egui::Context) {
         if is_gcode_backplot_path(path) {
             if let Err(err) = self.open_gcode_backplot_file(path, &egui_ctx) {
-                self.logs.push(format!("Backplot open error: {err}"));
+                self.push_log(format!("Backplot open error: {err}"));
             }
             return;
         }
@@ -754,6 +690,7 @@ impl ChipCutterApp {
                 self.modals.vector_import.open = true;
             } else if is_mesh_path(path) {
                 if self.self_test.is_some() {
+                    self.ensure_active_tab();
                     self.spawn_step_file_load(path.to_path_buf(), egui_ctx);
                 } else {
                     self.record_recent_file(path);
@@ -763,18 +700,17 @@ impl ChipCutterApp {
                     self.modals.mesh_import.open = true;
                 }
             } else {
+                self.ensure_active_tab();
                 self.spawn_step_file_load(path.to_path_buf(), egui_ctx);
             }
         }
     }
 
-    /// Creates a headless [`ChipCutterApp`] instance without an OS window or presentation surface,
-    /// suitable for automated UI/viewport verification.
-    pub fn new_headless(egui_ctx: &egui::Context) -> Self {
+    /// Creates a headless [`ChipCutterApp`] starting in the zero-tab embedded Welcome View
+    /// (`tabs.is_empty()`, `active_tab_idx == None`), matching real bare desktop startup.
+    pub fn new_headless_welcome(egui_ctx: &egui::Context) -> Self {
         let prefs = UserPreferences::default();
         let active_theme = prefs.theme;
-        let (job_tx, job_rx) = crossbeam_channel::unbounded();
-        let (reach_job_tx, reach_job_rx) = crossbeam_channel::unbounded();
         let machines = chip_machines::load_available_machines(None);
         let user_global_tools = ToolLibrary {
             schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
@@ -787,80 +723,44 @@ impl ChipCutterApp {
             machines.first().map(|m| m.id.as_str()),
         );
         let global_tools = global_tool_catalog.library.clone();
-        let repaint_ctx = egui_ctx.clone();
-        let dispatcher = JobDispatcher::new(Some(Arc::new(move || {
-            repaint_ctx.request_repaint();
-        })));
-        let initial_project = ProjectDocument::new("Untitled Job");
         Self {
+            egui_ctx: egui_ctx.clone(),
+            tab_manager: TabManager::new(),
             tree: create_workspace_tree_with_shares(prefs.layout_shares),
             theme: active_theme,
-            camera: CadCamera::default(),
             viewport_renderer: None,
             wgpu_render_state: None,
-            highlight: HighlightState {
-                theme: active_theme,
-                show_toolpaths: true,
-                show_rapids: true,
-                show_stock: true,
-                ghost_part: false,
-                ..HighlightState::default()
-            },
-            project: initial_project,
-            history: UndoHistory::new(100),
-            toolpath_cache: ToolpathCache::new(128),
+            #[cfg(feature = "gpu-compute")]
+            shared_gpu_ctx: None,
             machines,
             user_global_tools,
             global_tool_catalog,
             global_tools,
             modals: ModalStates::new(),
-            sim_panel: SimulationPanelState::with_prefs(prefs.sim_engine, prefs.sim_backend),
-            gcode_panel: GCodePreviewPanelState::default(),
             session: WorkspaceSession {
-                project_file_path: None,
-                bundle_extract_dir: None,
-                clean_undo_len: Some(0),
                 allow_close_without_prompt: false,
                 suppress_prefs_save: true,
                 last_window_title: String::new(),
-                last_disk_check: Instant::now(),
-                external_step_modified: false,
-                last_reload_banner: None,
-                last_reload_report: None,
                 last_saved_prefs: prefs.clone(),
                 prefs,
             },
-            selection: SelectionAndPickState::default(),
-            overlay_prefs: ViewportOverlayPrefs::new(false),
-            workers: BackgroundWorkers {
-                dispatcher,
-                loading_in_flight: false,
-                load_generation: 0,
-                last_load_error: None,
-                job_tx,
-                job_rx,
-                cached_frame_geo: None,
-                boundary_preview_cache: BoundaryPreviewCache::default(),
-                reach_cache_key: None,
-                reach_in_flight_key: None,
-                reach_job_tx,
-                reach_job_rx,
-                reach_result: None,
-            },
-            assets: CadAssetsState::default(),
-            workbench: WorkbenchEvalInputs::default(),
-            logs: Vec::new(),
-            workspace_mode: WorkspaceMode::CamProject,
-            backplot: BackplotSessionState::new(
-                #[cfg(feature = "gpu-compute")]
-                None,
-            ),
+            global_logs: Vec::new(),
             self_test: None,
             mcp: mcp_bridge::GuiMcpRuntime::default(),
         }
     }
 
-    /// Loads a project, CAD document, and toolpath cache into a headless [`ChipCutterApp`].
+    /// Creates a headless [`ChipCutterApp`] instance with one initial blank `"Untitled Job"` tab
+    /// open, preserving ergonomic compatibility with headless viewport and CAM pipeline tests.
+    /// Use [`Self::new_headless_welcome`] to test bare zero-tab Welcome View startup.
+    pub fn new_headless(egui_ctx: &egui::Context) -> Self {
+        let mut app = Self::new_headless_welcome(egui_ctx);
+        app.open_new_blank_tab("Untitled Job");
+        app
+    }
+
+    /// Loads a project, CAD document, and toolpath cache into the active headless tab (creating
+    /// one if currently in the Welcome View).
     pub fn install_headless_scene(
         &mut self,
         project: ProjectDocument,
@@ -869,47 +769,49 @@ impl ChipCutterApp {
         cache: ToolpathCache,
         active_setup_idx: usize,
     ) {
-        self.assets.next_revision = cad_revision.saturating_add(1);
-        let picker = Arc::new(CadPicker::build(&cad_doc));
-        let topo = Arc::new(TopologyGraph::build(&cad_doc));
-        let state = LoadedModelState {
-            raw_doc: Arc::clone(&cad_doc),
-            applied_transform: chip_cad::ModelTransform::IDENTITY,
-            applied_unit_override: None,
-            doc: cad_doc,
-            picker,
-            topo,
-            raw_step_bytes: Vec::new(),
-            source_path: None,
-            revision: cad_revision,
-        };
-        let primary_id = project
-            .primary_part_model()
-            .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
-        self.assets.clear_parts();
-        self.assets.insert_part(primary_id, state.clone());
-        self.assets.model = Some(state);
-        self.project = project;
-        self.toolpath_cache = cache;
-        self.selection.active_setup_idx =
-            active_setup_idx.min(self.project.setups.len().saturating_sub(1));
-        self.selection.inspector_focus = InspectorFocus::Setup {
-            setup_idx: self.selection.active_setup_idx,
-        };
-        if self
-            .project
+        self.ensure_active_tab();
+        let has_builtin_fixtures = project
             .fixture_models()
-            .any(|m| chip_project::is_builtin_asset_uri(&m.path))
-        {
-            self.reload_fixture_models_from_disk();
+            .any(|m| chip_project::is_builtin_asset_uri(&m.path));
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.assets.bump_revision_above(cad_revision);
+            let picker = Arc::new(CadPicker::build(&cad_doc));
+            let topo = Arc::new(TopologyGraph::build(&cad_doc));
+            let state = LoadedModelState {
+                raw_doc: Arc::clone(&cad_doc),
+                applied_transform: chip_cad::ModelTransform::IDENTITY,
+                applied_unit_override: None,
+                doc: cad_doc,
+                picker,
+                topo,
+                raw_step_bytes: Vec::new(),
+                source_path: None,
+                revision: cad_revision,
+            };
+            let primary_id = project
+                .primary_part_model()
+                .map_or_else(|| "model_1".to_string(), |m| m.id.clone());
+            tab.assets.clear_parts();
+            tab.assets.insert_part(primary_id, state.clone());
+            tab.assets.model = Some(state);
+            tab.project = project;
+            tab.toolpath_cache = cache;
+            tab.selection.active_setup_idx =
+                active_setup_idx.min(tab.project.setups.len().saturating_sub(1));
+            tab.selection.inspector_focus = InspectorFocus::Setup {
+                setup_idx: tab.selection.active_setup_idx,
+            };
+            if has_builtin_fixtures {
+                tab.reload_fixture_models_from_disk();
+            }
+            tab.workers.cached_frame_geo = None;
         }
-        self.workers.cached_frame_geo = None;
+        self.invalidate_viewport_for_tab_change();
         self.reset_and_fit_isometric_workspace_camera();
     }
 
     /// Installs a multi-part project and its per-model [`CadDocument`] map (`model_id -> doc`)
-    /// directly into the headless GUI app, synchronizing composed Setup CAD, simulation, and
-    /// background generation worker state.
+    /// directly into the active headless GUI tab.
     pub fn install_headless_multimodel_scene(
         &mut self,
         project: ProjectDocument,
@@ -918,51 +820,54 @@ impl ChipCutterApp {
         cache: ToolpathCache,
         active_setup_idx: usize,
     ) {
-        self.assets.next_revision = cad_revision;
-        self.assets.clear_parts();
-        let mut first_state: Option<LoadedModelState> = None;
-        for (model_id, doc) in &part_cads {
-            let doc_arc = Arc::new(doc.clone());
-            let picker = Arc::new(CadPicker::build(&doc_arc));
-            let topo = Arc::new(TopologyGraph::build(&doc_arc));
-            let state = LoadedModelState {
-                raw_doc: Arc::clone(&doc_arc),
-                applied_transform: chip_cad::ModelTransform::IDENTITY,
-                applied_unit_override: None,
-                doc: doc_arc,
-                picker,
-                topo,
-                raw_step_bytes: Vec::new(),
-                source_path: None,
-                revision: cad_revision,
-            };
-            if first_state.is_none() {
-                first_state = Some(state.clone());
+        self.ensure_active_tab();
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.assets.bump_revision_above(cad_revision);
+            tab.assets.clear_parts();
+            let mut first_state: Option<LoadedModelState> = None;
+            for (model_id, doc) in &part_cads {
+                let doc_arc = Arc::new(doc.clone());
+                let picker = Arc::new(CadPicker::build(&doc_arc));
+                let topo = Arc::new(TopologyGraph::build(&doc_arc));
+                let state = LoadedModelState {
+                    raw_doc: Arc::clone(&doc_arc),
+                    applied_transform: chip_cad::ModelTransform::IDENTITY,
+                    applied_unit_override: None,
+                    doc: doc_arc,
+                    picker,
+                    topo,
+                    raw_step_bytes: Vec::new(),
+                    source_path: None,
+                    revision: cad_revision,
+                };
+                if first_state.is_none() {
+                    first_state = Some(state.clone());
+                }
+                tab.assets.insert_part(model_id.clone(), state);
             }
-            self.assets.insert_part(model_id.clone(), state);
+            tab.assets.model = first_state;
+            tab.project = project;
+            tab.toolpath_cache = cache;
+            tab.selection.active_setup_idx =
+                active_setup_idx.min(tab.project.setups.len().saturating_sub(1));
+            tab.selection.inspector_focus = InspectorFocus::Setup {
+                setup_idx: tab.selection.active_setup_idx,
+            };
+            tab.assets
+                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            let docs_map = tab.assets.part_cad_docs(&tab.project);
+            tab.sim_panel
+                .set_part_cads((!docs_map.is_empty()).then_some(docs_map.clone()));
+            tab.workers
+                .dispatcher
+                .set_part_cads((!docs_map.is_empty()).then_some(docs_map));
+            tab.workers.cached_frame_geo = None;
         }
-        self.assets.model = first_state;
-        self.project = project;
-        self.toolpath_cache = cache;
-        self.selection.active_setup_idx =
-            active_setup_idx.min(self.project.setups.len().saturating_sub(1));
-        self.selection.inspector_focus = InspectorFocus::Setup {
-            setup_idx: self.selection.active_setup_idx,
-        };
-        self.assets
-            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
-        let docs_map = self.assets.part_cad_docs(&self.project);
-        self.sim_panel
-            .set_part_cads((!docs_map.is_empty()).then_some(docs_map.clone()));
-        self.workers
-            .dispatcher
-            .set_part_cads((!docs_map.is_empty()).then_some(docs_map));
-        self.workers.cached_frame_geo = None;
+        self.invalidate_viewport_for_tab_change();
         self.reset_and_fit_isometric_workspace_camera();
     }
 
-    /// Installs a completed simulation result and optional GPU compute context for headless
-    /// viewport rendering.
+    /// Installs a completed simulation result and optional GPU compute context into the active tab.
     #[cfg(feature = "gpu-compute")]
     pub fn install_headless_simulation(
         &mut self,
@@ -970,55 +875,69 @@ impl ChipCutterApp {
         sim_result: Arc<chip_sim::SetupSimulationResult>,
         gpu_ctx: Option<Arc<chip_sim::GpuSimContext>>,
     ) {
-        self.sim_panel.set_gpu_context(gpu_ctx);
-        self.sim_panel
-            .install_headless_result(setup_idx, sim_result);
-        // Resolve the initial stock mesh/GPU handle synchronously once so steady-state navigation
-        // frames exercise the exact cached GPU/CPU viewport path without background worker delay.
-        let _ = self
+        self.shared_gpu_ctx = gpu_ctx.clone();
+        let tab = self.ensure_active_tab_mut();
+        tab.sim_panel.set_gpu_context(gpu_ctx);
+        tab.sim_panel.install_headless_result(setup_idx, sim_result);
+        let _ = tab
             .sim_panel
-            .resolve_viewport_visuals_sync(&self.project, setup_idx);
+            .resolve_viewport_visuals_sync(&tab.project, setup_idx);
     }
 
-    /// Read-only access to the 3D viewport camera for programmatic navigation tests.
+    /// Read-only access to the active tab's 3D viewport camera for programmatic navigation tests.
     pub fn camera(&self) -> &CadCamera {
-        &self.camera
+        match self.tab_manager.active_tab() {
+            Some(t) => &t.camera,
+            None => fallback_camera(),
+        }
     }
 
-    /// Mutable access to the 3D viewport camera for programmatic navigation tests.
+    /// Mutable access to the active tab's 3D viewport camera for programmatic navigation tests.
     pub fn camera_mut(&mut self) -> &mut CadCamera {
-        &mut self.camera
+        &mut self.ensure_active_tab_mut().camera
     }
 
-    /// Read-only access to the current synchronized [`HighlightState`].
+    /// Read-only access to the active tab's [`HighlightState`].
     pub fn highlight(&self) -> &HighlightState {
-        &self.highlight
+        match self.tab_manager.active_tab() {
+            Some(t) => &t.highlight,
+            None => fallback_highlight(),
+        }
     }
 
-    /// Returns the active primary CAD document and its revision counter.
+    /// Returns the active tab's primary CAD document and its revision counter.
     pub fn effective_cad_doc_and_rev(&self) -> Option<(&CadDocument, u64)> {
-        self.assets
-            .model
-            .as_ref()
-            .map(|m| (m.doc.as_ref(), m.revision))
+        self.tab_manager.active_tab().and_then(|t| {
+            t.assets
+                .model
+                .as_ref()
+                .map(|m| (m.doc.as_ref(), m.revision))
+        })
     }
 
-    /// Returns the project's active display unit.
+    /// Returns the active project's display unit (or default user preference unit when no tab is open).
     pub fn display_unit(&self) -> chip_math::DisplayUnit {
-        self.project.display_units
+        self.tab_manager
+            .active_tab()
+            .map_or(self.session.prefs.default_units, |t| {
+                t.project.display_units
+            })
     }
 
     /// Read-only access to the active [`ProjectDocument`] for headless verification.
     pub fn project(&self) -> &ProjectDocument {
-        &self.project
+        match self.tab_manager.active_tab() {
+            Some(t) => &t.project,
+            None => fallback_empty_project(),
+        }
     }
 
     /// Mutable access to the active [`ProjectDocument`] for headless verification.
     pub fn project_mut(&mut self) -> &mut ProjectDocument {
-        &mut self.project
+        &mut self.ensure_active_tab_mut().project
     }
 
-    /// Returns whether the project has unsaved edits relative to its last save/open point.
+    /// Returns whether the active tab has unsaved edits relative to its last save/open point.
     pub fn has_unsaved_changes(&self) -> bool {
         self.is_project_dirty()
     }
@@ -1033,14 +952,15 @@ impl ChipCutterApp {
         self.modals.show_unsaved_close
     }
 
-    /// Records a project rename edit into Undo history for headless session testing.
+    /// Records a project rename edit into Undo history on the active tab for headless testing.
     pub fn record_project_rename_edit(&mut self, description: &str, new_name: String) {
-        self.history
-            .record_before_edit(description, None, &self.project);
-        self.project.project_name = new_name;
+        let tab = self.ensure_active_tab_mut();
+        tab.history
+            .record_before_edit(description, None, &tab.project);
+        tab.project.project_name = new_name;
     }
 
-    /// Requests closing the desktop application, activating the unsaved-changes prompt if dirty.
+    /// Requests closing the desktop application, activating the unsaved-changes prompt if any tab is dirty.
     pub fn trigger_app_close(&mut self, ctx: &egui::Context) {
         self.request_app_close(ctx);
     }
@@ -1050,12 +970,12 @@ impl ChipCutterApp {
         self.session.allow_close_without_prompt = true;
     }
 
-    /// Saves the active project to `path` on disk and clears the unsaved-changes guard on success.
+    /// Saves the active project tab to `path` on disk and clears its unsaved-changes guard on success.
     pub fn save_project_file(&mut self, path: &Path) {
         self.save_project_to_disk(path);
     }
 
-    /// Loads a `.chip.toml` project file from disk and kicks off loading any referenced CAD model.
+    /// Loads a `.chip.toml` project file from disk (into a new tab or focusing an already-open tab).
     pub fn open_project_file(&mut self, path: &Path, egui_ctx: egui::Context) {
         self.load_project_from_disk(path, egui_ctx);
     }
@@ -1072,19 +992,27 @@ impl ChipCutterApp {
         );
     }
 
-    /// Polls background model-load jobs until idle or `timeout` elapses; returns `true` if settled.
+    /// Polls background model-load jobs until the active tab is idle or `timeout` elapses.
     pub fn wait_for_model_load_settled(
         &mut self,
         ctx: &egui::Context,
         timeout: std::time::Duration,
     ) -> bool {
         let deadline = Instant::now() + timeout;
-        while self.workers.loading_in_flight && Instant::now() < deadline {
+        while self
+            .tab_manager
+            .active_tab()
+            .is_some_and(|t| t.workers.loading_in_flight)
+            && Instant::now() < deadline
+        {
             self.poll_background_jobs(ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         self.poll_background_jobs(ctx);
-        !self.workers.loading_in_flight
+        !self
+            .tab_manager
+            .active_tab()
+            .is_some_and(|t| t.workers.loading_in_flight)
     }
 
     /// Switches the active machine definition (optionally syncing setups) for headless testing.
@@ -1119,7 +1047,7 @@ impl ChipCutterApp {
         self.execute_palette_command(cmd, ctx);
     }
 
-    /// Processes global keyboard shortcuts (such as `Escape` and `M`) for the current egui frame.
+    /// Processes global keyboard shortcuts (such as `Escape`, `M`, `Ctrl+T`, `Ctrl+W`) for the current egui frame.
     pub fn process_global_shortcuts(&mut self, ctx: &egui::Context) {
         self.handle_global_shortcuts(ctx);
     }
@@ -1129,29 +1057,38 @@ impl ChipCutterApp {
         self.apply_measure_bottom_z_to_focused_op(z_wcs);
     }
 
-    /// Invokes document-level Undo on the active application state.
+    /// Invokes document-level Undo on the active tab.
     pub fn undo(&mut self) {
         self.perform_undo();
     }
 
-    /// Returns the active inspector focus.
+    /// Returns the active tab's inspector focus.
     pub fn inspector_focus(&self) -> InspectorFocus {
-        self.selection.inspector_focus
+        self.tab_manager
+            .active_tab()
+            .map_or(InspectorFocus::Setup { setup_idx: 0 }, |t| {
+                t.selection.inspector_focus
+            })
     }
 
-    /// Returns the active viewport pick mode.
+    /// Returns the active tab's viewport pick mode.
     pub fn pick_mode(&self) -> ViewportPickMode {
-        self.selection.pick_mode
+        self.tab_manager
+            .active_tab()
+            .map_or(ViewportPickMode::InspectEntity, |t| t.selection.pick_mode)
     }
 
-    /// Read-only access to the viewport measurement tool state.
+    /// Read-only access to the active tab's viewport measurement tool state.
     pub fn measure_state(&self) -> &MeasureToolState {
-        &self.selection.measure_state
+        match self.tab_manager.active_tab() {
+            Some(t) => &t.selection.measure_state,
+            None => fallback_measure_state(),
+        }
     }
 
-    /// Mutable access to the viewport measurement tool state.
+    /// Mutable access to the active tab's viewport measurement tool state.
     pub fn measure_state_mut(&mut self) -> &mut MeasureToolState {
-        &mut self.selection.measure_state
+        &mut self.ensure_active_tab_mut().selection.measure_state
     }
 
     /// Sets the active viewport pick mode and cutting/keep-out pick target for headless picking tests.
@@ -1160,8 +1097,9 @@ impl ChipCutterApp {
         pick_mode: ViewportPickMode,
         pick_target: GeometryPickTarget,
     ) {
-        self.selection.pick_mode = pick_mode;
-        self.selection.geometry_pick_target = pick_target;
+        let tab = self.ensure_active_tab_mut();
+        tab.selection.pick_mode = pick_mode;
+        tab.selection.geometry_pick_target = pick_target;
     }
 
     /// Casts a viewport picking ray using the active pick filter, dispatches the resulting CAD pick
@@ -1172,11 +1110,13 @@ impl ChipCutterApp {
         mm_per_px: f64,
     ) -> Option<chip_cad::PickTarget> {
         let filter = self.effective_pick_filter();
-        let picked = self.assets.model.as_ref().and_then(|m| {
-            let pick_ray = self.highlight.world_ray_to_cad_model_space(ray);
-            m.picker
-                .pick(&m.doc, &pick_ray, mm_per_px, filter)
-                .map(|h| h.target)
+        let picked = self.tab_manager.active_tab().and_then(|tab| {
+            tab.assets.model.as_ref().and_then(|m| {
+                let pick_ray = tab.highlight.world_ray_to_cad_model_space(ray);
+                m.picker
+                    .pick(&m.doc, &pick_ray, mm_per_px, filter)
+                    .map(|h| h.target)
+            })
         });
         self.handle_viewport_pick_click(picked.clone());
         self.sync_viewport_scene_state();
@@ -1312,18 +1252,20 @@ impl ChipCutterApp {
             return;
         }
         self.session.prefs.theme = self.theme;
-        self.session.prefs.mouse_preset = self.camera.mouse_preset;
-        self.session.prefs.orbit_mode = self.camera.orbit_mode;
-        self.session.prefs.orthographic = self.camera.projection.is_orthographic();
-        self.session.prefs.show_toolpaths = self.highlight.show_toolpaths;
-        self.session.prefs.show_rapids = self.highlight.show_rapids;
-        self.session.prefs.show_stock = self.highlight.show_stock;
-        self.session.prefs.show_fixtures = self.highlight.show_fixtures;
-        self.session.prefs.ghost_part = self.highlight.ghost_part;
-        self.session.prefs.sim_engine = self.sim_panel.engine;
-        self.session.prefs.sim_resolution = self.sim_panel.resolution;
-        self.session.prefs.sim_backend = self.sim_panel.backend_choice;
-        self.session.prefs.sim_mesh_skinning = self.sim_panel.mesh_skinning;
+        if let Some(tab) = self.tab_manager.active_tab() {
+            self.session.prefs.mouse_preset = tab.camera.mouse_preset;
+            self.session.prefs.orbit_mode = tab.camera.orbit_mode;
+            self.session.prefs.orthographic = tab.camera.projection.is_orthographic();
+            self.session.prefs.show_toolpaths = tab.highlight.show_toolpaths;
+            self.session.prefs.show_rapids = tab.highlight.show_rapids;
+            self.session.prefs.show_stock = tab.highlight.show_stock;
+            self.session.prefs.show_fixtures = tab.highlight.show_fixtures;
+            self.session.prefs.ghost_part = tab.highlight.ghost_part;
+            self.session.prefs.sim_engine = tab.sim_panel.engine;
+            self.session.prefs.sim_resolution = tab.sim_panel.resolution;
+            self.session.prefs.sim_backend = tab.sim_panel.backend_choice;
+            self.session.prefs.sim_mesh_skinning = tab.sim_panel.mesh_skinning;
+        }
         let shares = extract_workspace_shares(&self.tree);
         if !shares.approx_eq(self.session.prefs.layout_shares) {
             self.session.prefs.layout_shares = shares;
@@ -1336,282 +1278,79 @@ impl ChipCutterApp {
 
     pub fn set_theme(&mut self, ctx: &egui::Context, theme: AppTheme) {
         self.theme = theme;
-        self.highlight.theme = theme;
+        self.session.prefs.theme = theme;
+        for tab in &mut self.tab_manager.tabs {
+            tab.highlight.theme = theme;
+        }
         apply_theme(ctx, theme);
         ctx.request_repaint();
     }
 
     pub(crate) fn active_project_dir(&self) -> Option<&Path> {
-        self.session
-            .project_file_path
-            .as_deref()
-            .and_then(Path::parent)
-            .or(self.session.bundle_extract_dir.as_deref())
+        self.tab_manager
+            .active_tab()
+            .and_then(ProjectTab::active_project_dir)
     }
 
     pub(crate) fn virtual_project_file_path(&self) -> Option<PathBuf> {
-        self.session.project_file_path.clone().or_else(|| {
-            self.session
-                .bundle_extract_dir
-                .as_ref()
-                .map(|d| d.join("project.chip.toml"))
-        })
+        self.tab_manager
+            .active_tab()
+            .and_then(ProjectTab::virtual_project_file_path)
     }
 
     pub(crate) fn clear_bundle_extract_dir(&mut self) {
-        if let Some(dir) = self.session.bundle_extract_dir.take() {
-            let _ = std::fs::remove_dir_all(dir);
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.clear_bundle_extract_dir();
         }
-    }
-
-    pub(crate) fn eval_context(&self) -> EvalContext {
-        let (stock_x, stock_y, stock_z, top_z, bot_z) = match &self.assets.model {
-            Some(m) if m.doc.aabb_mm.is_valid() => {
-                let sz = m.doc.aabb_mm.size();
-                (sz.x, sz.y, sz.z, m.doc.aabb_mm.max.z, m.doc.aabb_mm.min.z)
-            }
-            _ => (90.0, 70.0, 20.0, 20.0, 0.0),
-        };
-        let tool_d = self.workbench.wb_tool_dia.value_mm();
-        EvalContext::new(self.project.display_units)
-            .with_var("tool_d", tool_d)
-            .with_var("tool_r", 0.5 * tool_d)
-            .with_var("stock_x", stock_x)
-            .with_var("stock_y", stock_y)
-            .with_var("stock_z", stock_z)
-            .with_var("model_top_z", top_z)
-            .with_var("model_bottom_z", bot_z)
     }
 
     pub(crate) fn refresh_dependent_expressions(&mut self) {
-        let ctx = self.eval_context();
-        self.workbench.wb_stepover.refresh(&ctx);
-        self.workbench.wb_clearance_z.refresh(&ctx);
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.refresh_dependent_expressions();
+        }
     }
 
     pub(crate) fn has_geometry(&self) -> bool {
-        self.assets.model.is_some() || !self.project.sketches.is_empty()
+        self.tab_manager
+            .active_tab()
+            .is_some_and(ProjectTab::has_geometry)
     }
 
-    /// Returns `(Arc<CadDocument>, cad_revision)` for either the loaded 3D STEP model OR Pure-2D (`empty_cad`).
+    /// Returns `(Arc<CadDocument>, cad_revision)` for either the active tab's 3D model or Pure-2D (`empty_cad`).
     pub(crate) fn effective_cad_arc(&self) -> Option<(Arc<CadDocument>, u64)> {
-        if let Some(m) = &self.assets.model {
-            Some((Arc::clone(&m.doc), m.revision))
-        } else if !self.project.sketches.is_empty() {
-            Some((Arc::clone(&self.assets.empty_cad), 0))
-        } else {
-            None
-        }
+        self.tab_manager
+            .active_tab()
+            .and_then(ProjectTab::effective_cad_arc)
     }
 
     pub(crate) fn fit_scene_to_viewport(&mut self) {
-        if let Some(bounds) = self.compute_active_workspace_bounds_world() {
-            self.camera.fit_aabb(&bounds);
-        } else if let Some(m) = &self.assets.model
-            && m.doc.aabb_mm.is_valid()
-        {
-            self.camera.fit_aabb(&m.doc.aabb_mm);
-        }
-    }
-
-    fn compute_frame_geo_signature(&self) -> u64 {
-        use chip_project::hash_serde;
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.assets
-            .model
-            .as_ref()
-            .map_or(0, |m| m.revision)
-            .hash(&mut h);
-        self.assets.fixture_models_revision.hash(&mut h);
-        self.selection.active_setup_idx.hash(&mut h);
-        match self.project.display_units {
-            chip_math::DisplayUnit::Millimeter => 0_u8,
-            chip_math::DisplayUnit::Inch => 1_u8,
-        }
-        .hash(&mut h);
-        match self.selection.inspector_focus {
-            InspectorFocus::Project => 0_u8.hash(&mut h),
-            InspectorFocus::CadEntity => 1_u8.hash(&mut h),
-            InspectorFocus::Model { model_idx } => {
-                2_u8.hash(&mut h);
-                model_idx.hash(&mut h);
-            }
-            InspectorFocus::Sketch { sketch_idx } => {
-                3_u8.hash(&mut h);
-                sketch_idx.hash(&mut h);
-            }
-            InspectorFocus::Setup { setup_idx } => {
-                4_u8.hash(&mut h);
-                setup_idx.hash(&mut h);
-            }
-            InspectorFocus::Operation { setup_idx, op_idx } => {
-                5_u8.hash(&mut h);
-                setup_idx.hash(&mut h);
-                op_idx.hash(&mut h);
-            }
-            InspectorFocus::KeepOutRegion { region_idx } => {
-                6_u8.hash(&mut h);
-                region_idx.hash(&mut h);
-            }
-            InspectorFocus::ProjectTool { tool_idx } => {
-                7_u8.hash(&mut h);
-                tool_idx.hash(&mut h);
+        let bounds = self.compute_active_workspace_bounds_world();
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            if let Some(b) = bounds {
+                tab.camera.fit_aabb(&b);
+            } else if let Some(m) = &tab.assets.model
+                && m.doc.aabb_mm.is_valid()
+            {
+                tab.camera.fit_aabb(&m.doc.aabb_mm);
             }
         }
-        hash_serde(&self.project.sketches, &mut h);
-        if let Some(setup) = self.project.setups.get(self.selection.active_setup_idx) {
-            for b in &setup.target_bodies {
-                b.0.hash(&mut h);
-            }
-            hash_serde(&setup.model_transform, &mut h);
-            hash_serde(&setup.wcs, &mut h);
-            hash_serde(&setup.stock, &mut h);
-            hash_serde(&setup.heights, &mut h);
-            hash_serde(&setup.rotary, &mut h);
-            hash_serde(&setup.fixtures, &mut h);
-            setup.auto_avoid_fixtures_on_rapids.hash(&mut h);
-            setup.emit_probe_datum_macro.hash(&mut h);
-        }
-        self.session.prefs.auto_rotate_indexed_op.hash(&mut h);
-        let sim_active = self.highlight.is_sim_active();
-        sim_active.hash(&mut h);
-        if let InspectorFocus::Operation { setup_idx, op_idx } = self.selection.inspector_focus
-            && let Some(setup) = self.project.setups.get(setup_idx)
-            && let Some(op) = setup.operations.get(op_idx)
-        {
-            hash_serde(&op.selections, &mut h);
-            hash_serde(&op.rotary, &mut h);
-            matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }).hash(&mut h);
-        }
-        if let InspectorFocus::KeepOutRegion { region_idx } = self.selection.inspector_focus
-            && let Some(sr) = self.project.avoid_regions.get(region_idx)
-        {
-            hash_serde(sr, &mut h);
-        }
-        h.finish()
     }
 
     pub(crate) fn ensure_frame_geo_cached(&mut self) -> Arc<CachedFrameGeo> {
-        let sig = self.compute_frame_geo_signature();
-        if self.workers.cached_frame_geo.as_ref().map(|c| c.sig) != Some(sig) {
-            let eff_cad = self.effective_cad_arc();
-            let resolved_setup = match self.project.setups.get(self.selection.active_setup_idx) {
-                Some(setup) => {
-                    let has_explicit_stock = matches!(
-                        setup.stock,
-                        chip_cam::StockConfig::FixedBox { .. }
-                            | chip_cam::StockConfig::FixedCylinder { .. }
-                    );
-                    let doc_ref: Option<&CadDocument> = match eff_cad.as_ref() {
-                        Some((doc, _)) => Some(doc.as_ref()),
-                        None if setup.fixtures.iter().any(|f| f.enabled) || has_explicit_stock => {
-                            Some(self.assets.empty_cad.as_ref())
-                        }
-                        None => None,
-                    };
-                    doc_ref.map(|doc| {
-                        setup
-                            .resolve_with_sketches(
-                                doc,
-                                &self.project.sketches,
-                                self.project.display_units,
-                            )
-                            .map_err(|e| e.to_string())
-                    })
-                }
-                None => None,
-            };
-
-            let mut resolved_fixtures = Vec::new();
-            let mut fixture_mesh_arcs = Vec::new();
-            let mut fixture_plate_overlays = Vec::new();
-            if let (Some(Ok(rs)), Some(setup)) = (
-                &resolved_setup,
-                self.project.setups.get(self.selection.active_setup_idx),
-            ) && !setup.fixtures.is_empty()
-            {
-                let eval_ctx = rs.eval_context(self.project.display_units);
-                for fix in &setup.fixtures {
-                    if !fix.enabled {
-                        continue;
-                    }
-                    if let Ok(sol) = resolve_fixture_body_for_stock(
-                        fix,
-                        &rs.stock,
-                        &eval_ctx,
-                        rs.fixture_plate_wcs_shift_xy_mm,
-                        &mut |id| self.assets.fixture_models.get(id).map(Arc::as_ref),
-                    ) {
-                        let mesh_arc = Arc::new(sol.mesh_wcs.clone());
-                        let plate_ov = sol.plate_grid_overlay.clone().map(Arc::new);
-                        fixture_mesh_arcs.push(mesh_arc);
-                        fixture_plate_overlays.push(plate_ov);
-                        resolved_fixtures.push(sol);
-                    }
-                }
-            }
-
-            let sketch_arcs: Vec<Arc<chip_sketch::SketchLayer>> = self
-                .project
-                .sketches
-                .iter()
-                .map(|sk| Arc::new(sk.clone()))
-                .collect();
-
-            let sim_active = self.highlight.is_sim_active();
-            let focused_extracted = match (
-                eff_cad.as_ref(),
-                &resolved_setup,
-                self.selection.inspector_focus,
-            ) {
-                (Some((doc, _)), Some(Ok(rs)), InspectorFocus::Operation { setup_idx, op_idx }) => {
-                    if let Some(setup) = self.project.setups.get(setup_idx)
-                        && let Some(op) = setup.operations.get(op_idx)
-                        && !matches!(op.runtime_status, OperationStatus::NeedsRepick { .. })
-                    {
-                        let eff_rs = if setup_idx == self.selection.active_setup_idx {
-                            viewport_controller::effective_setup_for_indexed_preview(
-                                rs,
-                                self.session.prefs.auto_rotate_indexed_op,
-                                sim_active,
-                                op,
-                            )
-                        } else {
-                            std::borrow::Cow::Borrowed(rs)
-                        };
-                        Some(
-                            extract_selection_features_with_sketches(
-                                doc,
-                                &self.project.sketches,
-                                eff_rs.as_ref(),
-                                &op.selections,
-                            )
-                            .map_err(|e| e.to_string()),
-                        )
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            };
-
-            self.workers.cached_frame_geo = Some(Arc::new(CachedFrameGeo {
-                sig,
-                resolved_setup,
-                resolved_fixtures,
-                fixture_mesh_arcs,
-                fixture_plate_overlays,
-                sketch_arcs,
-                focused_extracted,
-            }));
+        let auto_rot = self.session.prefs.auto_rotate_indexed_op;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.ensure_frame_geo_cached(auto_rot)
+        } else {
+            Arc::new(CachedFrameGeo {
+                sig: 0,
+                resolved_setup: None,
+                resolved_fixtures: Vec::new(),
+                fixture_mesh_arcs: Vec::new(),
+                fixture_plate_overlays: Vec::new(),
+                sketch_arcs: Vec::new(),
+                focused_extracted: None,
+            })
         }
-        // Safe: populated immediately above when None or stale
-        Arc::clone(
-            self.workers
-                .cached_frame_geo
-                .as_ref()
-                .unwrap_or_else(|| unreachable!()),
-        )
     }
 
     pub(crate) fn active_resolved_setup(&mut self) -> Option<Result<ResolvedSetup, String>> {
@@ -1619,8 +1358,10 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn align_camera_to_active_setup(&mut self) {
-        if let Some(Ok(rs)) = self.active_resolved_setup() {
-            self.camera
+        if let Some(Ok(rs)) = self.active_resolved_setup()
+            && let Some(tab) = self.tab_manager.active_tab_mut()
+        {
+            tab.camera
                 .align_to_setup_top(&rs.frame, &rs.stock.aabb_wcs());
         }
     }
@@ -1629,10 +1370,13 @@ impl ChipCutterApp {
         let Some(Ok(rs)) = self.active_resolved_setup() else {
             return;
         };
-        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };
-        let wf = if let Some(m) = &self.assets.model {
+        let Some(sk) = tab.project.sketches.get(sketch_idx) else {
+            return;
+        };
+        let wf = if let Some(m) = &tab.assets.model {
             chip_cam::resolve_sketch_world_frame_with_doc(&m.doc, sk, &rs)
         } else {
             chip_cam::resolve_sketch_world_frame(false, sk, &rs)
@@ -1647,70 +1391,94 @@ impl ChipCutterApp {
                 ]);
             }
         }
-        self.camera.align_to_sketch_plane(&wf, &bounds_2d);
+        tab.camera.align_to_sketch_plane(&wf, &bounds_2d);
     }
 
     pub(crate) fn create_new_setup_xy_sketch(&mut self) {
-        self.history
-            .record_before_edit("New 2D Sketch", None, &self.project);
-        let setup_id = self
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        tab.history
+            .record_before_edit("New 2D Sketch", None, &tab.project);
+        let setup_id = tab
             .project
             .setups
-            .get(self.selection.active_setup_idx)
+            .get(tab.selection.active_setup_idx)
             .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
-        let n = self.project.sketches.len() + 1;
+        let n = tab.project.sketches.len() + 1;
         let sk = chip_sketch::SketchLayer::new(
             format!("sketch_{n}"),
             format!("Sketch {n} (Setup XY)"),
             setup_id,
         );
-        self.project.sketches.push(sk);
-        let sk_idx = self.project.sketches.len() - 1;
-        self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
-        self.selection.selected_sketch_entity_idx = None;
-        self.selection.pick_mode = ViewportPickMode::InspectEntity;
-        self.workers.cached_frame_geo = None;
+        tab.project.sketches.push(sk);
+        let sk_idx = tab.project.sketches.len() - 1;
+        tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: sk_idx };
+        tab.selection.selected_sketch_entity_idx = None;
+        tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+        tab.workers.cached_frame_geo = None;
     }
 
-    pub(crate) fn trigger_active_setup_simulation(&mut self, egui_ctx: &egui::Context) {
-        self.assets
-            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
-        let Some((cad_doc, cad_rev)) = self.effective_cad_arc() else {
-            self.logs
+    pub(crate) fn trigger_simulation_for_tab_id(
+        &mut self,
+        tab_id: TabId,
+        egui_ctx: &egui::Context,
+    ) {
+        let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) else {
+            return;
+        };
+        tab.assets
+            .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+        let Some((cad_doc, cad_rev)) = tab.effective_cad_arc() else {
+            tab.logs
                 .push("Cannot simulate: load a STEP model or 2D Sketch first.".to_string());
             return;
         };
-        let part_cads = self.assets.part_cad_docs(&self.project);
-        self.sim_panel
+        let part_cads = tab.assets.part_cad_docs(&tab.project);
+        tab.sim_panel
             .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
-        let proj_dir = self
+        let proj_dir = tab
             .session
             .project_file_path
             .as_deref()
             .and_then(Path::parent)
-            .or(self.session.bundle_extract_dir.as_deref());
-        self.sim_panel.trigger_simulation(SimTriggerArgs {
-            project: &self.project,
-            setup_idx: self.selection.active_setup_idx,
+            .or(tab.session.bundle_extract_dir.as_deref());
+        tab.sim_panel.trigger_simulation(SimTriggerArgs {
+            project: &tab.project,
+            setup_idx: tab.selection.active_setup_idx,
             cad_doc,
             cad_revision: cad_rev,
-            cache: &self.toolpath_cache,
+            cache: &tab.toolpath_cache,
             project_dir: proj_dir,
-            preloaded_fixture_models: Some(&self.assets.fixture_models),
+            preloaded_fixture_models: Some(&tab.assets.fixture_models),
             egui_ctx: egui_ctx.clone(),
-            logs: &mut self.logs,
+            logs: &mut tab.logs,
         });
     }
 
+    pub(crate) fn trigger_active_setup_simulation(&mut self, egui_ctx: &egui::Context) {
+        if let Some(tab_id) = self.tab_manager.active_tab_id() {
+            self.trigger_simulation_for_tab_id(tab_id, egui_ctx);
+        }
+    }
+
     pub(crate) fn jump_to_sim_diagnostic(&mut self, diag: &SimDiagnostic) {
-        if self.workspace_mode == WorkspaceMode::GCodeBackplot {
+        if self
+            .tab_manager
+            .active_tab()
+            .is_some_and(|t| t.workspace_mode == WorkspaceMode::GCodeBackplot)
+        {
             self.jump_to_backplot_diagnostic(diag);
             return;
         }
-        self.sim_panel.jump_to_time(diag.timeline_time_sec);
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.sim_panel.jump_to_time(diag.timeline_time_sec);
+        }
         focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
-        if let Some(Ok(rs)) = self.active_resolved_setup() {
-            self.camera.target_mm = rs.frame.local_to_world_point(diag.location_wcs);
+        if let Some(Ok(rs)) = self.active_resolved_setup()
+            && let Some(tab) = self.tab_manager.active_tab_mut()
+        {
+            tab.camera.target_mm = rs.frame.local_to_world_point(diag.location_wcs);
         }
     }
 
@@ -1719,48 +1487,56 @@ impl ChipCutterApp {
         only_setup_idx: Option<usize>,
         only_op_id: Option<&str>,
     ) {
-        self.assets
-            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
-        let Some((cad_doc, cad_rev)) = self.effective_cad_arc() else {
-            self.logs.push(
+        let machine_z = self.active_machine().map(|m| m.travel_mm.z_mm);
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        tab.assets
+            .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+        let Some((cad_doc, cad_rev)) = tab.effective_cad_arc() else {
+            tab.logs.push(
                 "Cannot generate toolpaths: load a STEP model or 2D Sketch first.".to_string(),
             );
             return;
         };
-        let machine_z = self.active_machine().map(|m| m.travel_mm.z_mm);
-        let fix_docs: std::collections::BTreeMap<String, Arc<CadDocument>> = self
+        let fix_docs: std::collections::BTreeMap<String, Arc<CadDocument>> = tab
             .assets
             .fixture_models
             .iter()
             .map(|(k, v)| (k.clone(), Arc::clone(v)))
             .collect();
-        self.workers
+        tab.workers
             .dispatcher
             .set_workholding_context(fix_docs, machine_z);
-        let part_cads = self.assets.part_cad_docs(&self.project);
-        self.workers
+        let part_cads = tab.assets.part_cad_docs(&tab.project);
+        tab.workers
             .dispatcher
             .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
-        let spawned = self.workers.dispatcher.dispatch_operations(
-            &mut self.project,
+        let spawned = tab.workers.dispatcher.dispatch_operations(
+            &mut tab.project,
             cad_doc,
             cad_rev,
-            &self.toolpath_cache,
+            &tab.toolpath_cache,
             only_setup_idx,
             only_op_id,
         );
         if spawned > 0 {
-            self.logs.push(format!(
-                "Dispatched {spawned} operation(s) onto background rayon pool…"
+            tab.logs.push(format!(
+                "Dispatched {spawned} operation(s) onto background rayon pool..."
             ));
         } else {
-            self.logs
+            tab.logs
                 .push("All enabled operations are already up-to-date (Clean).".to_string());
         }
     }
 
     pub(crate) fn active_machine(&self) -> Option<&chip_machines::MachineDefinition> {
-        let mid = self.project.effective_machine_id();
+        let mid = self
+            .tab_manager
+            .active_tab()
+            .map_or(self.session.prefs.default_machine_id.as_str(), |t| {
+                t.project.effective_machine_id()
+            });
         self.machines
             .iter()
             .find(|m| m.id.eq_ignore_ascii_case(mid))
@@ -1768,7 +1544,10 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn sync_active_machine_tools(&mut self) {
-        let active_mid = self.project.effective_machine_id().to_string();
+        let active_mid = self.tab_manager.active_tab().map_or_else(
+            || self.session.prefs.default_machine_id.clone(),
+            |t| t.project.effective_machine_id().to_string(),
+        );
         self.global_tool_catalog = chip_machines::build_global_tool_catalog(
             Some(&self.user_global_tools),
             &self.machines,
@@ -1817,27 +1596,26 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn reload_fixture_models_from_disk(&mut self) {
-        self.assets.fixture_models.clear();
-        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
-        for (id, doc) in self.project.load_fixture_cad_documents(proj_dir.as_deref()) {
-            self.assets.fixture_models.insert(id, Arc::new(doc));
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.reload_fixture_models_from_disk();
         }
-        self.assets.fixture_models_revision = self.assets.fixture_models_revision.wrapping_add(1);
-        self.workers.cached_frame_geo = None;
     }
 
-    /// Removes `project.models[model_idx]` with atomic Undo, clearing loaded CAD or fixture state
-    /// and marking operations Dirty cleanly.
+    /// Removes `project.models[model_idx]` with atomic Undo on the active tab, clearing loaded CAD
+    /// or fixture state and marking operations Dirty cleanly.
     pub(crate) fn remove_project_model(&mut self, model_idx: usize) {
-        if model_idx >= self.project.models.len() {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        if model_idx >= tab.project.models.len() {
             return;
         }
-        let is_primary = self.project.primary_part_model_index() == Some(model_idx);
-        let removed_entry = self.project.models[model_idx].clone();
-        self.history
-            .record_before_edit("Remove Model", None, &self.project);
-        self.project.models.remove(model_idx);
-        for setup in &mut self.project.setups {
+        let is_primary = tab.project.primary_part_model_index() == Some(model_idx);
+        let removed_entry = tab.project.models[model_idx].clone();
+        tab.history
+            .record_before_edit("Remove Model", None, &tab.project);
+        tab.project.models.remove(model_idx);
+        for setup in &mut tab.project.setups {
             setup
                 .part_placements
                 .retain(|p| p.model_id != removed_entry.id);
@@ -1855,45 +1633,46 @@ impl ChipCutterApp {
             }
         }
         if removed_entry.role.is_part() {
-            self.assets.remove_part(&removed_entry.id);
-            if self.assets.part_cads.is_empty() {
-                self.assets.model = None;
+            tab.assets.remove_part(&removed_entry.id);
+            if tab.assets.part_cads.is_empty() {
+                tab.assets.model = None;
             } else {
-                self.assets.sync_active_setup_composed_model(
-                    &self.project,
-                    self.selection.active_setup_idx,
-                );
+                tab.assets
+                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
             }
-            if is_primary || self.assets.model.is_none() {
-                self.highlight.hovered = None;
-                self.highlight.selected = None;
+            if is_primary || tab.assets.model.is_none() {
+                tab.highlight.hovered = None;
+                tab.highlight.selected = None;
             }
         }
         if removed_entry.role.is_fixture() {
-            self.reload_fixture_models_from_disk();
+            tab.reload_fixture_models_from_disk();
         }
-        self.sim_panel.cancel_in_flight();
-        self.sim_panel.active_result = None;
-        self.gcode_panel.invalidate_preview();
-        self.workers.boundary_preview_cache.clear();
-        self.workers.cached_frame_geo = None;
+        tab.sim_panel.cancel_in_flight();
+        tab.sim_panel.active_result = None;
+        tab.gcode_panel.invalidate_preview();
+        tab.workers.boundary_preview_cache.clear();
+        tab.workers.cached_frame_geo = None;
         if matches!(
-            self.selection.inspector_focus,
+            tab.selection.inspector_focus,
             InspectorFocus::Model { .. } | InspectorFocus::CadEntity
         ) {
-            self.selection.inspector_focus = InspectorFocus::Setup {
-                setup_idx: self
+            tab.selection.inspector_focus = InspectorFocus::Setup {
+                setup_idx: tab
                     .selection
                     .active_setup_idx
-                    .min(self.project.setups.len().saturating_sub(1)),
+                    .min(tab.project.setups.len().saturating_sub(1)),
             };
         }
-        self.logs
+        tab.logs
             .push(format!("Removed model '{}'.", removed_entry.path));
     }
 
     pub(crate) fn import_fixture_model_dialog(&mut self, setup_idx: usize) {
-        if setup_idx >= self.project.setups.len() {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        if setup_idx >= tab.project.setups.len() {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
@@ -1911,7 +1690,7 @@ impl ChipCutterApp {
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(err) => {
-                self.logs.push(format!(
+                tab.logs.push(format!(
                     "ERROR reading fixture model '{}': {err}",
                     path.display()
                 ));
@@ -1929,32 +1708,32 @@ impl ChipCutterApp {
         let cad_doc = match cad_doc_res {
             Ok(d) => d,
             Err(err) => {
-                self.logs.push(format!(
+                tab.logs.push(format!(
                     "ERROR parsing fixture model '{}': {err}",
                     path.display()
                 ));
                 return;
             }
         };
-        let rel_path = portable_model_path(self.session.project_file_path.as_deref(), &path);
+        let rel_path = portable_model_path(tab.session.project_file_path.as_deref(), &path);
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Fixture")
             .to_string();
 
-        let mut m_num = self.project.models.len() + 1;
+        let mut m_num = tab.project.models.len() + 1;
         let model_id = loop {
             let cand = format!("fixture_model_{m_num}");
-            if self.project.model_by_id(&cand).is_none() {
+            if tab.project.model_by_id(&cand).is_none() {
                 break cand;
             }
             m_num += 1;
         };
-        let mut f_num = self.project.setups[setup_idx].fixtures.len() + 1;
+        let mut f_num = tab.project.setups[setup_idx].fixtures.len() + 1;
         let fix_id = loop {
             let cand = format!("imported_{f_num}");
-            if !self.project.setups[setup_idx]
+            if !tab.project.setups[setup_idx]
                 .fixtures
                 .iter()
                 .any(|f| f.id == cand)
@@ -1964,130 +1743,62 @@ impl ChipCutterApp {
             f_num += 1;
         };
 
-        self.history
-            .record_before_edit("Import 3D Fixture Model", None, &self.project);
-        self.project
+        tab.history
+            .record_before_edit("Import 3D Fixture Model", None, &tab.project);
+        tab.project
             .models
             .push(ModelEntry::new_fixture(model_id.clone(), rel_path, sha));
-        self.project.setups[setup_idx]
+        tab.project.setups[setup_idx]
             .fixtures
             .push(FixtureBody::default_imported_model(
                 fix_id,
                 stem.clone(),
                 model_id.clone(),
             ));
-        for op in &mut self.project.setups[setup_idx].operations {
+        for op in &mut tab.project.setups[setup_idx].operations {
             op.mark_dirty();
         }
-        self.selection.selected_fixture_idx =
-            Some(self.project.setups[setup_idx].fixtures.len() - 1);
-        self.highlight.show_fixtures = true;
-        self.assets
+        tab.selection.selected_fixture_idx = Some(tab.project.setups[setup_idx].fixtures.len() - 1);
+        tab.highlight.show_fixtures = true;
+        tab.assets
             .fixture_models
             .insert(model_id, Arc::new(cad_doc));
-        self.assets.fixture_models_revision = self.assets.fixture_models_revision.wrapping_add(1);
-        self.workers.cached_frame_geo = None;
-        self.logs
+        tab.assets.fixture_models_revision = tab.assets.alloc_revision();
+        tab.workers.cached_frame_geo = None;
+        tab.logs
             .push(format!("Imported 3D fixture model '{stem}'."));
     }
 
     pub(crate) fn sync_loaded_model_transform(&mut self) -> bool {
-        let mut any_rebuilt = false;
-        let mut latest_rev = self.assets.model.as_ref().map_or(0, |m| m.revision);
-
-        if !self.assets.part_cads.is_empty() {
-            let desired_list: Vec<(String, chip_cad::ModelTransform)> = self
-                .project
-                .models
-                .iter()
-                .filter(|m| m.role.is_part())
-                .map(|m| (m.id.clone(), m.transform))
-                .collect();
-            for (mid, desired_xf) in desired_list {
-                let needs_rebuild = self
-                    .assets
-                    .part_cads
-                    .get(&mid)
-                    .is_some_and(|m| m.applied_transform != desired_xf);
-                if !needs_rebuild {
-                    continue;
-                }
-                if let Some(loaded) = self.assets.part_cads.get_mut(&mid) {
-                    let new_doc = if desired_xf.is_identity() {
-                        Arc::clone(&loaded.raw_doc)
-                    } else {
-                        Arc::new(loaded.raw_doc.transformed(&desired_xf))
-                    };
-                    loaded.picker = Arc::new(CadPicker::build(&new_doc));
-                    loaded.topo = Arc::new(TopologyGraph::build(&new_doc));
-                    loaded.doc = new_doc;
-                    loaded.applied_transform = desired_xf;
-                    loaded.revision = self.assets.next_revision;
-                    self.assets.next_revision += 1;
-                    latest_rev = loaded.revision;
-                    any_rebuilt = true;
-                }
-            }
-            if any_rebuilt {
-                self.assets.invalidate_composed_cache();
-                self.assets.sync_active_setup_composed_model(
-                    &self.project,
-                    self.selection.active_setup_idx,
-                );
-            }
-        } else if let Some(desired_xf) = self.project.primary_part_model().map(|m| m.transform)
-            && let Some(loaded) = self.assets.model.as_mut()
-            && loaded.applied_transform != desired_xf
-        {
-            let new_doc = if desired_xf.is_identity() {
-                Arc::clone(&loaded.raw_doc)
-            } else {
-                Arc::new(loaded.raw_doc.transformed(&desired_xf))
-            };
-            loaded.picker = Arc::new(CadPicker::build(&new_doc));
-            loaded.topo = Arc::new(TopologyGraph::build(&new_doc));
-            loaded.doc = new_doc;
-            loaded.applied_transform = desired_xf;
-            loaded.revision = self.assets.next_revision;
-            self.assets.next_revision += 1;
-            latest_rev = loaded.revision;
-            any_rebuilt = true;
-        }
-
-        if !any_rebuilt {
-            return false;
-        }
-
-        self.workers
-            .dispatcher
-            .cancel_stale_jobs(&self.project, latest_rev);
-        self.sim_panel.cancel_in_flight();
-        self.sim_panel.active_result = None;
-        self.gcode_panel.invalidate_preview();
-        self.highlight.hovered = None;
-        self.highlight.selected = None;
-        self.workers.cached_frame_geo = None;
-        self.refresh_dependent_expressions();
-        true
+        self.tab_manager
+            .active_tab_mut()
+            .is_some_and(ProjectTab::sync_loaded_model_transform)
     }
 
-    /// Re-parses the loaded primary triangle mesh on a background `rayon` worker whenever
-    /// `ModelEntry::unit_override` changes (including after Undo/Redo) without touching the
-    /// project's model list or losing `ModelTransform`.
+    /// Re-parses the active tab's primary triangle mesh on a background `rayon` worker whenever
+    /// `ModelEntry::unit_override` changes.
     pub(crate) fn reload_active_mesh_unit_override(&mut self, egui_ctx: &egui::Context) -> bool {
-        let Some(entry) = self.project.primary_part_model() else {
-            return false;
+        let (source_name, raw_bytes, source_path, desired_unit) = {
+            let Some(tab) = self.tab_manager.active_tab() else {
+                return false;
+            };
+            let Some(entry) = tab.project.primary_part_model() else {
+                return false;
+            };
+            let desired_unit = entry.unit_override;
+            let Some(loaded) = &tab.assets.model else {
+                return false;
+            };
+            if loaded.doc.meshes.is_empty() && !is_mesh_path(Path::new(&entry.path)) {
+                return false;
+            }
+            (
+                loaded.doc.source_name.clone(),
+                loaded.raw_step_bytes.clone(),
+                loaded.source_path.clone(),
+                desired_unit,
+            )
         };
-        let desired_unit = entry.unit_override;
-        let Some(loaded) = &self.assets.model else {
-            return false;
-        };
-        if loaded.doc.meshes.is_empty() && !is_mesh_path(Path::new(&entry.path)) {
-            return false;
-        }
-        let source_name = loaded.doc.source_name.clone();
-        let raw_bytes = loaded.raw_step_bytes.clone();
-        let source_path = loaded.source_path.clone();
         if raw_bytes.is_empty() {
             if let Some(path) = source_path {
                 self.spawn_model_file_load_with_options(
@@ -2111,16 +1822,18 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn sync_loaded_model_unit_override(&mut self, egui_ctx: &egui::Context) -> bool {
-        if self.workers.loading_in_flight {
-            return false;
-        }
-        let Some(desired_unit) = self.project.primary_part_model().map(|m| m.unit_override) else {
-            return false;
-        };
-        let needs_reload =
-            self.assets.model.as_ref().is_some_and(|m| {
+        let needs_reload = self.tab_manager.active_tab().is_some_and(|tab| {
+            if tab.workers.loading_in_flight {
+                return false;
+            }
+            let Some(desired_unit) = tab.project.primary_part_model().map(|m| m.unit_override)
+            else {
+                return false;
+            };
+            tab.assets.model.as_ref().is_some_and(|m| {
                 !m.doc.meshes.is_empty() && m.applied_unit_override != desired_unit
-            });
+            })
+        });
         if !needs_reload {
             return false;
         }
@@ -2128,67 +1841,108 @@ impl ChipCutterApp {
     }
 
     pub fn is_project_dirty(&self) -> bool {
-        self.session.clean_undo_len != Some(self.history.undo_len())
+        self.tab_manager
+            .active_tab()
+            .is_some_and(ProjectTab::is_dirty)
     }
 
     pub(crate) fn should_intercept_close(&self) -> bool {
-        self.is_project_dirty()
+        self.tab_manager.any_dirty()
             && !self.session.allow_close_without_prompt
             && self.self_test.is_none()
     }
 
     pub(crate) fn request_app_close(&mut self, ctx: &egui::Context) {
-        if self.should_intercept_close() {
-            self.modals.show_unsaved_close = true;
-        } else {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+        self.begin_quit_close_flow(ctx);
     }
 
     pub(crate) fn handle_viewport_close_guard(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && self.should_intercept_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.modals.show_unsaved_close = true;
+            self.begin_quit_close_flow(ctx);
         }
     }
 
     pub(crate) fn perform_undo(&mut self) {
-        if let Some(lbl) = self.history.undo(&mut self.project) {
+        let undone_label = if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.history.undo(&mut tab.project)
+        } else {
+            None
+        };
+        if let Some(lbl) = undone_label {
             self.sync_active_machine_tools();
             self.sync_loaded_model_transform();
-            if let Some((_, cad_rev)) = self.effective_cad_arc() {
-                self.workers
-                    .dispatcher
-                    .cancel_stale_jobs(&self.project, cad_rev);
-                let inflight = self.workers.dispatcher.in_flight_ids();
-                self.toolpath_cache.reconcile_project_statuses(
-                    &mut self.project,
-                    cad_rev,
-                    &inflight,
-                );
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                if let Some((_, cad_rev)) = tab.effective_cad_arc() {
+                    tab.workers
+                        .dispatcher
+                        .cancel_stale_jobs(&tab.project, cad_rev);
+                    let inflight = tab.workers.dispatcher.in_flight_ids();
+                    tab.toolpath_cache.reconcile_project_statuses(
+                        &mut tab.project,
+                        cad_rev,
+                        &inflight,
+                    );
+                }
+                tab.workers.cached_frame_geo = None;
+                tab.logs.push(format!("Undo: {lbl}"));
             }
-            self.workers.cached_frame_geo = None;
-            self.logs.push(format!("Undo: {lbl}"));
         }
     }
 
     pub(crate) fn perform_redo(&mut self) {
-        if let Some(lbl) = self.history.redo(&mut self.project) {
+        let redone_label = if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.history.redo(&mut tab.project)
+        } else {
+            None
+        };
+        if let Some(lbl) = redone_label {
             self.sync_active_machine_tools();
             self.sync_loaded_model_transform();
-            if let Some((_, cad_rev)) = self.effective_cad_arc() {
-                self.workers
-                    .dispatcher
-                    .cancel_stale_jobs(&self.project, cad_rev);
-                let inflight = self.workers.dispatcher.in_flight_ids();
-                self.toolpath_cache.reconcile_project_statuses(
-                    &mut self.project,
-                    cad_rev,
-                    &inflight,
-                );
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                if let Some((_, cad_rev)) = tab.effective_cad_arc() {
+                    tab.workers
+                        .dispatcher
+                        .cancel_stale_jobs(&tab.project, cad_rev);
+                    let inflight = tab.workers.dispatcher.in_flight_ids();
+                    tab.toolpath_cache.reconcile_project_statuses(
+                        &mut tab.project,
+                        cad_rev,
+                        &inflight,
+                    );
+                }
+                tab.workers.cached_frame_geo = None;
+                tab.logs.push(format!("Redo: {lbl}"));
             }
-            self.workers.cached_frame_geo = None;
-            self.logs.push(format!("Redo: {lbl}"));
+        }
+    }
+
+    /// Renders either the embedded zero-tab Welcome View or the tiled CAM workspace inside
+    /// `egui::CentralPanel`.
+    pub(crate) fn draw_central_workspace(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let tok = ThemeTokens::for_theme(self.theme);
+        if self.tab_manager.is_welcome_view() {
+            let mut welcome_action = None;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(tok.app_bg))
+                .show(ui, |ui| {
+                    welcome_action = show_welcome_view(ui, &mut self.session.prefs);
+                });
+            if let Some(act) = welcome_action {
+                self.handle_welcome_action(act, ctx);
+            }
+        } else {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(tok.app_bg))
+                .show(ui, |ui| {
+                    let mut tree = std::mem::replace(
+                        &mut self.tree,
+                        egui_tiles::Tree::empty(egui::Id::unique("placeholder")),
+                    );
+                    let mut behavior = PaneBehavior { app: self };
+                    tree.ui(&mut behavior, ui);
+                    self.tree = tree;
+                });
         }
     }
 }
@@ -2208,40 +1962,31 @@ impl eframe::App for ChipCutterApp {
         for path in dropped_paths {
             self.open_any_path(&path, ctx.clone());
         }
-        self.sync_loaded_model_unit_override(&ctx);
-        self.sync_loaded_model_transform();
-        if self
-            .assets
-            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx)
-        {
-            self.workers.cached_frame_geo = None;
-        }
-        self.sync_reach_heatmap_worker(&ctx);
-        match self.workspace_mode {
-            WorkspaceMode::CamProject => self.sim_panel.update_playback_and_shortcuts(&ctx),
-            WorkspaceMode::GCodeBackplot => {
-                self.backplot.sim_panel.update_playback_and_shortcuts(&ctx);
-                self.backplot.sync_active_line_from_scrubber();
+        if !self.tab_manager.is_welcome_view() {
+            self.sync_loaded_model_unit_override(&ctx);
+            self.sync_loaded_model_transform();
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                if tab
+                    .assets
+                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx)
+                {
+                    tab.workers.cached_frame_geo = None;
+                }
+                match tab.workspace_mode {
+                    WorkspaceMode::CamProject => tab.sim_panel.update_playback_and_shortcuts(&ctx),
+                    WorkspaceMode::GCodeBackplot => {
+                        tab.backplot.sim_panel.update_playback_and_shortcuts(&ctx);
+                        tab.backplot.sync_active_line_from_scrubber();
+                    }
+                }
             }
+            self.sync_reach_heatmap_worker(&ctx);
+            self.sync_viewport_scene_state();
         }
-        self.sync_viewport_scene_state();
         self.draw_top_bars(ui);
         self.draw_bottom_status_bar(ui);
         self.show_primary_modals(&ctx);
-
-        let tok = ThemeTokens::for_theme(self.theme);
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(tok.app_bg))
-            .show(ui, |ui| {
-                let mut tree = std::mem::replace(
-                    &mut self.tree,
-                    egui_tiles::Tree::empty(egui::Id::unique("placeholder")),
-                );
-                let mut behavior = PaneBehavior { app: self };
-                tree.ui(&mut behavior, ui);
-                self.tree = tree;
-            });
-
+        self.draw_central_workspace(ui, &ctx);
         self.show_overlay_modals(&ctx);
         self.handle_viewport_close_guard(&ctx);
         self.show_unsaved_close_prompt(&ctx);
@@ -2264,18 +2009,21 @@ mod phase21_ui_tests {
     fn active_setup_receives_top_bar_operations_and_undo_restores() {
         let ctx = egui::Context::default();
         let mut app = ChipCutterApp::new_headless_for_test(&ctx);
-        app.project.setups.push(Setup::new(
-            "setup_2",
-            "Setup 2 — Flip Op",
-            WorkOffsetSlot::G55,
-        ));
-        app.selection.active_setup_idx = 1;
+        {
+            let tab = app.active_tab_mut().unwrap();
+            tab.project.setups.push(Setup::new(
+                "setup_2",
+                "Setup 2 — Flip Op",
+                WorkOffsetSlot::G55,
+            ));
+            tab.selection.active_setup_idx = 1;
+        }
 
         app.add_standard_operation(OperationKind::Contour2D);
-        assert_eq!(app.project.setups[0].operations.len(), 0);
-        assert_eq!(app.project.setups[1].operations.len(), 1);
+        assert_eq!(app.project().setups[0].operations.len(), 0);
+        assert_eq!(app.project().setups[1].operations.len(), 1);
         assert_eq!(
-            app.selection.inspector_focus,
+            app.inspector_focus(),
             InspectorFocus::Operation {
                 setup_idx: 1,
                 op_idx: 0
@@ -2283,11 +2031,11 @@ mod phase21_ui_tests {
         );
 
         app.create_new_adaptive_operation();
-        assert_eq!(app.project.setups[1].operations.len(), 2);
-        assert!(app.project.setups[1].operations[1].is_adaptive_2d());
+        assert_eq!(app.project().setups[1].operations.len(), 2);
+        assert!(app.project().setups[1].operations[1].is_adaptive_2d());
 
         app.perform_undo();
-        assert_eq!(app.project.setups[1].operations.len(), 1);
+        assert_eq!(app.project().setups[1].operations.len(), 1);
     }
 
     #[test]
@@ -2304,13 +2052,13 @@ mod phase21_ui_tests {
             .iter()
             .find(|m| {
                 !m.id
-                    .eq_ignore_ascii_case(app.project.effective_machine_id())
+                    .eq_ignore_ascii_case(app.project().effective_machine_id())
             })
             .map(|m| m.id.clone());
         if let Some(mid) = other_mid {
             app.request_machine_switch(mid.clone(), false);
             assert!(!app.modals.machine_tool_swap.open);
-            assert_eq!(app.project.effective_machine_id(), mid);
+            assert_eq!(app.project().effective_machine_id(), mid);
         }
     }
 

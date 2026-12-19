@@ -29,9 +29,9 @@ pub type HeadlessCadPickHit = (Option<(PickTarget, DVec3, f64)>, Option<(DVec3, 
 impl ChipCutterApp {
     fn snap_brep_face_target(&self, face_id: FaceId) -> Result<MeasureSnapTarget, String> {
         let model = self
-            .assets
-            .model
-            .as_ref()
+            .tab_manager
+            .active_tab()
+            .and_then(|t| t.assets.model.as_ref())
             .ok_or_else(|| "no loaded CAD model".to_string())?;
         let face = model
             .doc
@@ -97,11 +97,15 @@ impl ChipCutterApp {
     ) -> Result<MeasurementResult, String> {
         let ta = self.snap_brep_face_target(face_a)?;
         let tb = self.snap_brep_face_target(face_b)?;
-        self.selection.pick_mode = ViewportPickMode::Measure;
-        self.selection.measure_state.reset_all();
-        self.selection.measure_state.on_click_target(ta);
-        self.selection.measure_state.on_click_target(tb);
-        let result = self
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.selection.pick_mode = ViewportPickMode::Measure;
+        tab.selection.measure_state.reset_all();
+        tab.selection.measure_state.on_click_target(ta);
+        tab.selection.measure_state.on_click_target(tb);
+        let result = tab
             .selection
             .measure_state
             .result
@@ -113,8 +117,10 @@ impl ChipCutterApp {
 
     /// Exits interactive Measure mode and clears active measurement anchors.
     pub fn clear_measure_mode_headless(&mut self) {
-        self.selection.measure_state.reset_all();
-        self.selection.pick_mode = ViewportPickMode::InspectEntity;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.selection.measure_state.reset_all();
+            tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+        }
         self.sync_viewport_scene_state();
     }
 
@@ -185,21 +191,25 @@ impl ChipCutterApp {
         tool: &Tool,
     ) -> Result<ReachAnalysisResult, CamError> {
         let (cad_doc, cad_rev) = self.effective_cad_arc().ok_or(CamError::EmptyCadDocument)?;
-        let setup = self
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or(CamError::EmptyCadDocument)?;
+        let setup = tab
             .project
             .setups
             .get(setup_idx)
             .ok_or(CamError::EmptyCadDocument)?;
         let rs = setup.resolve_with_sketches(
             &cad_doc,
-            &self.project.sketches,
-            self.project.display_units,
+            &tab.project.sketches,
+            tab.project.display_units,
         )?;
-        let key = compute_reach_cache_key(cad_rev, setup, &rs, tool, &self.project.sketches);
-        let res = analyze_machinability_reach(&cad_doc, &self.project.sketches, setup, &rs, tool);
-        self.workers.reach_cache_key = Some(key);
-        self.workers.reach_in_flight_key = None;
-        self.workers.reach_result = Some(Arc::new(res.clone()));
+        let key = compute_reach_cache_key(cad_rev, setup, &rs, tool, &tab.project.sketches);
+        let res = analyze_machinability_reach(&cad_doc, &tab.project.sketches, setup, &rs, tool);
+        tab.workers.reach_cache_key = Some(key);
+        tab.workers.reach_in_flight_key = None;
+        tab.workers.reach_result = Some(Arc::new(res.clone()));
         Ok(res)
     }
 
@@ -211,17 +221,21 @@ impl ChipCutterApp {
         machine_override: Option<&MachineDefinition>,
     ) -> ProjectValidationReport {
         let dir = project_dir.or_else(|| self.active_project_dir());
-        if !self.assets.part_cads.is_empty() {
-            let parts = self.assets.part_cad_docs(&self.project);
+        let Some(tab) = self.tab_manager.active_tab() else {
+            let empty = chip_project::ProjectDocument::new("Untitled");
+            return validate_project_with_machine(&empty, dir, None, machine_override);
+        };
+        if !tab.assets.part_cads.is_empty() {
+            let parts = tab.assets.part_cad_docs(&tab.project);
             validate_project_with_machine_and_parts(
-                &self.project,
+                &tab.project,
                 dir,
                 Some(&parts),
                 machine_override,
             )
         } else {
-            let cad_doc = self.assets.model.as_ref().map(|m| m.doc.as_ref());
-            validate_project_with_machine(&self.project, dir, cad_doc, machine_override)
+            let cad_doc = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+            validate_project_with_machine(&tab.project, dir, cad_doc, machine_override)
         }
     }
 
@@ -239,13 +253,17 @@ impl ChipCutterApp {
             fallback_machine = builtin_generic_machine();
             &fallback_machine
         };
-        let cad_doc = self.assets.model.as_ref().map(|m| m.doc.as_ref());
-        analyze_project_machinability(&self.project, resolved_machine, cad_doc)
+        let Some(tab) = self.tab_manager.active_tab() else {
+            let empty = chip_project::ProjectDocument::new("Untitled");
+            return analyze_project_machinability(&empty, resolved_machine, None);
+        };
+        let cad_doc = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+        analyze_project_machinability(&tab.project, resolved_machine, cad_doc)
     }
 
     /// Applies a one-click safe [`MachinabilityFix`] to
-    /// `self.project.setups[setup_idx].operations[op_idx]` with atomic Undo and marks affected
-    /// operations (plus downstream Rest operations) dirty.
+    /// the active tab's `project.setups[setup_idx].operations[op_idx]` with atomic Undo and marks
+    /// affected operations (plus downstream Rest operations) dirty.
     pub fn apply_machinability_fix_headless(
         &mut self,
         setup_idx: usize,
@@ -255,18 +273,22 @@ impl ChipCutterApp {
         let (_, op) = self.setup_op_checked(setup_idx, op_idx)?;
         let op_name = op.name.clone();
         let fix_desc = fix.label();
-        let pre_doc = self.project.clone();
-        if !apply_machinability_fix(&mut self.project.setups[setup_idx].operations[op_idx], fix) {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let pre_doc = tab.project.clone();
+        if !apply_machinability_fix(&mut tab.project.setups[setup_idx].operations[op_idx], fix) {
             return Err(format!(
                 "machinability fix '{fix_desc}' was not applicable to operation '{op_name}'"
             ));
         }
-        self.history
+        tab.history
             .record_before_edit("Apply Safe Machinability Fix", None, &pre_doc);
-        mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
-        self.logs
+        mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
+        tab.logs
             .push(format!("Applied safe fix to '{op_name}': {fix_desc}."));
-        self.workers.cached_frame_geo = None;
+        tab.workers.cached_frame_geo = None;
         Ok(())
     }
 }

@@ -29,12 +29,16 @@ impl ChipCutterApp {
     pub fn resolve_active_setup_headless(&mut self) -> Result<ResolvedSetup, CamError> {
         let _ = self.ensure_frame_geo_cached();
         let (doc, _) = self.effective_cad_arc().ok_or(CamError::EmptyCadDocument)?;
-        let setup = self
+        let tab = self
+            .tab_manager
+            .active_tab()
+            .ok_or(CamError::EmptyCadDocument)?;
+        let setup = tab
             .project
             .setups
-            .get(self.selection.active_setup_idx)
+            .get(tab.selection.active_setup_idx)
             .ok_or(CamError::EmptyCadDocument)?;
-        setup.resolve_with_sketches(&doc, &self.project.sketches, self.project.display_units)
+        setup.resolve_with_sketches(&doc, &tab.project.sketches, tab.project.display_units)
     }
 
     /// Updates `stock` on `self.project.setups[setup_idx]` with atomic Undo and invalidates
@@ -57,12 +61,16 @@ impl ChipCutterApp {
         stock_transform: chip_cam::StockTransform,
     ) -> Result<(), String> {
         stock_transform.validate().map_err(|e| e.to_string())?;
-        if setup_idx >= self.project.setups.len() {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        if setup_idx >= tab.project.setups.len() {
             return Err(format!("invalid setup index {setup_idx}"));
         }
-        self.history
-            .record_before_edit("Set Setup Stock Transform", None, &self.project);
-        self.project
+        tab.history
+            .record_before_edit("Set Setup Stock Transform", None, &tab.project);
+        tab.project
             .apply_setup_stock_transform(setup_idx, stock_transform);
         self.invalidate_headless_preview_caches();
         self.sync_viewport_scene_state();
@@ -95,9 +103,13 @@ impl ChipCutterApp {
 
     /// Appends a configured [`Setup`] to the project, returning its index.
     pub fn push_setup_headless(&mut self, setup: Setup) -> usize {
-        self.project.setups.push(setup);
+        let idx = {
+            let tab = self.ensure_active_tab_mut();
+            tab.project.setups.push(setup);
+            tab.project.setups.len().saturating_sub(1)
+        };
         self.invalidate_headless_preview_caches();
-        self.project.setups.len().saturating_sub(1)
+        idx
     }
 
     /// Updates the clearance height plane on `self.project.setups[setup_idx]` with atomic Undo.
@@ -137,14 +149,18 @@ impl ChipCutterApp {
 
     /// Appends a [`SharedAvoidRegion`] to the project with atomic Undo, returning its index.
     pub fn add_shared_avoid_region_headless(&mut self, region: SharedAvoidRegion) -> usize {
-        self.history
-            .record_before_edit("Add Shared Keep-Out", None, &self.project);
-        self.project.avoid_regions.push(region);
+        let idx = {
+            let tab = self.ensure_active_tab_mut();
+            tab.history
+                .record_before_edit("Add Shared Keep-Out", None, &tab.project);
+            tab.project.avoid_regions.push(region);
+            tab.project.avoid_regions.len().saturating_sub(1)
+        };
         self.invalidate_headless_scene_caches();
-        self.project.avoid_regions.len().saturating_sub(1)
+        idx
     }
 
-    /// Updates radial and axial clearances on `self.project.avoid_regions[region_idx]` with atomic
+    /// Updates radial and axial clearances on the active tab's `project.avoid_regions[region_idx]` with atomic
     /// Undo.
     pub fn set_shared_avoid_clearances_headless(
         &mut self,
@@ -152,12 +168,16 @@ impl ChipCutterApp {
         radial_mm: Option<f64>,
         axial_mm: Option<f64>,
     ) -> Result<(), String> {
-        if region_idx >= self.project.avoid_regions.len() {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        if region_idx >= tab.project.avoid_regions.len() {
             return Err(format!("invalid shared keep-out region index {region_idx}"));
         }
-        self.history
-            .record_before_edit("Edit Keep-Out Clearances", None, &self.project);
-        if let Some(reg) = self.project.avoid_regions.get_mut(region_idx) {
+        tab.history
+            .record_before_edit("Edit Keep-Out Clearances", None, &tab.project);
+        if let Some(reg) = tab.project.avoid_regions.get_mut(region_idx) {
             reg.radial_clearance = radial_mm.map(ParamLength::from_mm);
             reg.axial_clearance = axial_mm.map(ParamLength::from_mm);
         }
@@ -165,7 +185,7 @@ impl ChipCutterApp {
         Ok(())
     }
 
-    /// Appends a configured [`Operation`] to `self.project.setups[setup_idx]` with atomic Undo,
+    /// Appends a configured [`Operation`] to the active tab's `project.setups[setup_idx]` with atomic Undo,
     /// returning its index.
     pub fn add_operation_with_config_headless(
         &mut self,
@@ -173,16 +193,26 @@ impl ChipCutterApp {
         op: Operation,
     ) -> Result<usize, String> {
         self.validate_setup_idx(setup_idx)?;
-        self.history
-            .record_before_edit("Add Operation", None, &self.project);
-        let setup = self.setup_mut_checked(setup_idx)?;
-        setup.operations.push(op);
-        let idx = setup.operations.len().saturating_sub(1);
+        let idx = {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or_else(|| "no active project tab".to_string())?;
+            tab.history
+                .record_before_edit("Add Operation", None, &tab.project);
+            let setup = tab
+                .project
+                .setups
+                .get_mut(setup_idx)
+                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
+            setup.operations.push(op);
+            setup.operations.len().saturating_sub(1)
+        };
         self.invalidate_headless_preview_caches();
         Ok(idx)
     }
 
-    /// Updates `Parallel3D` stepover on `self.project.setups[setup_idx].operations[op_idx]` with
+    /// Updates `Parallel3D` stepover on the active tab's `project.setups[setup_idx].operations[op_idx]` with
     /// atomic Undo and marks dependent operations dirty.
     pub fn edit_operation_parallel3d_stepover_headless(
         &mut self,
@@ -191,9 +221,17 @@ impl ChipCutterApp {
         stepover_mm: f64,
     ) -> Result<(), String> {
         let _ = self.setup_op_checked(setup_idx, op_idx)?;
-        self.history
-            .record_before_edit("Edit 3D Stepover", None, &self.project);
-        let setup = self.setup_mut_checked(setup_idx)?;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.history
+            .record_before_edit("Edit 3D Stepover", None, &tab.project);
+        let setup = tab
+            .project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
         let op = &mut setup.operations[op_idx];
         match op.strategy_mut() {
             StrategyParams::Parallel3D(p) => {
@@ -211,14 +249,18 @@ impl ChipCutterApp {
         Ok(())
     }
 
-    /// Renames `self.project.sketches[sketch_idx].entities[entity_idx]` with atomic Undo.
+    /// Renames the active tab's `project.sketches[sketch_idx].entities[entity_idx]` with atomic Undo.
     pub fn rename_sketch_entity_headless(
         &mut self,
         sketch_idx: usize,
         entity_idx: usize,
         new_name: String,
     ) -> Result<(), String> {
-        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let Some(sk) = tab.project.sketches.get(sketch_idx) else {
             return Err(format!("invalid sketch index {sketch_idx}"));
         };
         if entity_idx >= sk.entities.len() {
@@ -226,13 +268,13 @@ impl ChipCutterApp {
                 "invalid sketch entity index {entity_idx} for sketch {sketch_idx}"
             ));
         }
-        self.history
-            .record_before_edit("Edit Sketch Entity Name", None, &self.project);
-        self.project.sketches[sketch_idx].entities[entity_idx].name = new_name;
+        tab.history
+            .record_before_edit("Edit Sketch Entity Name", None, &tab.project);
+        tab.project.sketches[sketch_idx].entities[entity_idx].name = new_name;
         Ok(())
     }
 
-    /// Suppresses operation `op_id` in `self.project.setups[setup_idx]` with atomic Undo and
+    /// Suppresses operation `op_id` in the active tab's `project.setups[setup_idx]` with atomic Undo and
     /// invalidates dependent preview caches.
     pub fn suppress_operation_headless(
         &mut self,
@@ -240,14 +282,18 @@ impl ChipCutterApp {
         op_id: &str,
     ) -> Result<(), String> {
         let op_idx = self.find_setup_op_idx(setup_idx, op_id)?;
-        self.history
-            .record_before_edit("Suppress Operation", None, &self.project);
-        self.project.setups[setup_idx].operations[op_idx].suppressed = true;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.history
+            .record_before_edit("Suppress Operation", None, &tab.project);
+        tab.project.setups[setup_idx].operations[op_idx].suppressed = true;
         self.invalidate_headless_preview_caches();
         Ok(())
     }
 
-    /// Updates `passes.max_stepdown` on operation `op_id` in `self.project.setups[setup_idx]`
+    /// Updates `passes.max_stepdown` on operation `op_id` in the active tab's `project.setups[setup_idx]`
     /// with atomic Undo, propagates dirty status to downstream Rest Machining dependents, and
     /// returns all dirty operation IDs in that setup.
     pub fn edit_operation_stepdown_headless(
@@ -257,24 +303,38 @@ impl ChipCutterApp {
         stepdown_mm: f64,
     ) -> Result<Vec<String>, String> {
         let op_idx = self.find_setup_op_idx(setup_idx, op_id)?;
-        self.history
-            .record_before_edit("Edit Operation Stepdown", None, &self.project);
-        let setup = self.setup_mut_checked(setup_idx)?;
-        setup.operations[op_idx].passes.max_stepdown = ParamLength::from_mm(stepdown_mm);
-        mark_ops_dirty_with_rest(setup, &[op_idx]);
-        let dirty_ids = setup
-            .operations
-            .iter()
-            .filter(|o| o.runtime_status == OperationStatus::Dirty)
-            .map(|o| o.id.clone())
-            .collect();
+        let dirty_ids = {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or_else(|| "no active project tab".to_string())?;
+            tab.history
+                .record_before_edit("Edit Operation Stepdown", None, &tab.project);
+            let setup = tab
+                .project
+                .setups
+                .get_mut(setup_idx)
+                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
+            setup.operations[op_idx].passes.max_stepdown = ParamLength::from_mm(stepdown_mm);
+            mark_ops_dirty_with_rest(setup, &[op_idx]);
+            setup
+                .operations
+                .iter()
+                .filter(|o| o.runtime_status == OperationStatus::Dirty)
+                .map(|o| o.id.clone())
+                .collect()
+        };
         self.invalidate_headless_preview_caches();
         Ok(dirty_ids)
     }
 
     /// Reverts the most recent recorded Undo snapshot headlessly and invalidates viewport caches.
     pub fn undo_headless(&mut self) -> bool {
-        if self.history.undo(&mut self.project).is_some() {
+        let undone = self
+            .tab_manager
+            .active_tab_mut()
+            .is_some_and(|tab| tab.history.undo(&mut tab.project).is_some());
+        if undone {
             self.invalidate_headless_preview_caches();
             true
         } else {
@@ -283,19 +343,20 @@ impl ChipCutterApp {
     }
 
     /// Appends `sketch` to the active project with atomic Undo, focuses it in the inspector, and
-    /// returns its index in `self.project.sketches`.
+    /// returns its index in the active tab's `project.sketches`.
     pub fn add_sketch_headless(&mut self, sketch: SketchLayer) -> usize {
-        self.history
-            .record_before_edit("Add 2D Sketch", None, &self.project);
-        self.project.sketches.push(sketch);
-        let idx = self.project.sketches.len().saturating_sub(1);
-        self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: idx };
-        self.selection.selected_sketch_entity_idx = None;
-        self.workers.cached_frame_geo = None;
+        let tab = self.ensure_active_tab_mut();
+        tab.history
+            .record_before_edit("Add 2D Sketch", None, &tab.project);
+        tab.project.sketches.push(sketch);
+        let idx = tab.project.sketches.len().saturating_sub(1);
+        tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: idx };
+        tab.selection.selected_sketch_entity_idx = None;
+        tab.workers.cached_frame_geo = None;
         idx
     }
 
-    /// Sets the `is_construction` flag on `self.project.sketches[sketch_idx].entities[entity_idx]`,
+    /// Sets the `is_construction` flag on the active tab's `project.sketches[sketch_idx].entities[entity_idx]`,
     /// rebuilds closed planar regions, and marks sketch-dependent operations dirty.
     pub fn set_sketch_entity_construction_headless(
         &mut self,
@@ -303,7 +364,11 @@ impl ChipCutterApp {
         entity_idx: usize,
         is_construction: bool,
     ) -> Result<(), String> {
-        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let Some(sk) = tab.project.sketches.get(sketch_idx) else {
             return Err(format!("invalid sketch index {sketch_idx}"));
         };
         if entity_idx >= sk.entities.len() {
@@ -311,44 +376,57 @@ impl ChipCutterApp {
                 "invalid sketch entity index {entity_idx} for sketch {sketch_idx}"
             ));
         }
-        self.history
-            .record_before_edit("Set Sketch Entity Construction", None, &self.project);
-        self.project.sketches[sketch_idx].entities[entity_idx].is_construction = is_construction;
-        self.project.sketches[sketch_idx].rebuild_regions(None);
-        let sk_id = self.project.sketches[sketch_idx].id.clone();
-        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
-        self.workers.cached_frame_geo = None;
+        tab.history
+            .record_before_edit("Set Sketch Entity Construction", None, &tab.project);
+        tab.project.sketches[sketch_idx].entities[entity_idx].is_construction = is_construction;
+        tab.project.sketches[sketch_idx].rebuild_regions(None);
+        let sk_id = tab.project.sketches[sketch_idx].id.clone();
+        mark_sketch_dependent_ops_dirty(&mut tab.project, &sk_id);
+        tab.workers.cached_frame_geo = None;
         Ok(())
     }
 
-    /// Appends a [`SketchEntityEntry`] to `self.project.sketches[sketch_idx]` with atomic Undo,
+    /// Appends a [`SketchEntityEntry`] to the active tab's `project.sketches[sketch_idx]` with atomic Undo,
     /// reevaluates parametric expressions against the owning setup, and rebuilds closed regions.
     pub fn add_sketch_entity_headless(
         &mut self,
         sketch_idx: usize,
         entry: SketchEntityEntry,
     ) -> Result<(), String> {
-        if sketch_idx >= self.project.sketches.len() {
-            return Err(format!("invalid sketch index {sketch_idx}"));
-        }
-        self.history
-            .record_before_edit("Add Sketch Entity", None, &self.project);
-        self.project.sketches[sketch_idx].entities.push(entry);
-        let setup_id = self.project.sketches[sketch_idx]
-            .anchor
-            .setup_id()
-            .to_string();
-        let sk_id = self.project.sketches[sketch_idx].id.clone();
-        if let Some(s_idx) = self.project.setups.iter().position(|s| s.id == setup_id) {
-            self.selection.active_setup_idx = s_idx;
-            if let Ok(resolved) = self.resolve_active_setup_headless() {
-                let eval_ctx = resolved.eval_context(self.project.display_units);
-                self.project.sketches[sketch_idx].reevaluate(&eval_ctx);
+        let (setup_idx_opt, sk_id) = {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or_else(|| "no active project tab".to_string())?;
+            if sketch_idx >= tab.project.sketches.len() {
+                return Err(format!("invalid sketch index {sketch_idx}"));
             }
+            tab.history
+                .record_before_edit("Add Sketch Entity", None, &tab.project);
+            tab.project.sketches[sketch_idx].entities.push(entry);
+            let setup_id = tab.project.sketches[sketch_idx]
+                .anchor
+                .setup_id()
+                .to_string();
+            let sk_id = tab.project.sketches[sketch_idx].id.clone();
+            let s_idx = tab.project.setups.iter().position(|s| s.id == setup_id);
+            if let Some(idx) = s_idx {
+                tab.selection.active_setup_idx = idx;
+            }
+            (s_idx, sk_id)
+        };
+        if setup_idx_opt.is_some()
+            && let Ok(resolved) = self.resolve_active_setup_headless()
+            && let Some(tab) = self.tab_manager.active_tab_mut()
+        {
+            let eval_ctx = resolved.eval_context(tab.project.display_units);
+            tab.project.sketches[sketch_idx].reevaluate(&eval_ctx);
         }
-        self.project.sketches[sketch_idx].rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
-        self.workers.cached_frame_geo = None;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.project.sketches[sketch_idx].rebuild_regions(None);
+            mark_sketch_dependent_ops_dirty(&mut tab.project, &sk_id);
+            tab.workers.cached_frame_geo = None;
+        }
         Ok(())
     }
 
@@ -360,19 +438,29 @@ impl ChipCutterApp {
         sketch_id: &str,
         region_id: &str,
     ) -> Result<(), CamError> {
-        if setup_idx >= self.project.setups.len() {
-            return Err(CamError::EmptyCadDocument);
+        {
+            let tab = self
+                .tab_manager
+                .active_tab_mut()
+                .ok_or(CamError::EmptyCadDocument)?;
+            if setup_idx >= tab.project.setups.len() {
+                return Err(CamError::EmptyCadDocument);
+            }
+            tab.selection.active_setup_idx = setup_idx;
         }
-        self.selection.active_setup_idx = setup_idx;
         let resolved = self.resolve_active_setup_headless()?;
         let (cad_doc, _) = self.effective_cad_arc().ok_or(CamError::EmptyCadDocument)?;
         let sel = GeometrySelectionItem::SketchRegion {
             sketch_id: sketch_id.to_string(),
             region_id: region_id.to_string(),
         };
+        let tab = self
+            .tab_manager
+            .active_tab()
+            .ok_or(CamError::EmptyCadDocument)?;
         extract_selection_features_with_sketches(
             cad_doc.as_ref(),
-            &self.project.sketches,
+            &tab.project.sketches,
             &resolved,
             &[sel],
         )?;
@@ -388,7 +476,11 @@ impl ChipCutterApp {
         dx_mm: f64,
         dy_mm: f64,
     ) -> Result<(), String> {
-        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let Some(sk) = tab.project.sketches.get(sketch_idx) else {
             return Err(format!("invalid sketch index {sketch_idx}"));
         };
         let Some(ent_idx) = sk.entities.iter().position(|e| e.id == entity_id) else {
@@ -396,9 +488,9 @@ impl ChipCutterApp {
                 "entity '{entity_id}' not found in sketch {sketch_idx}"
             ));
         };
-        self.history
-            .record_before_edit("Move Sketch Entity", None, &self.project);
-        match &mut self.project.sketches[sketch_idx].entities[ent_idx].entity {
+        tab.history
+            .record_before_edit("Move Sketch Entity", None, &tab.project);
+        match &mut tab.project.sketches[sketch_idx].entities[ent_idx].entity {
             SketchEntity::Rectangle { x, y, .. } | SketchEntity::Slot { x, y, .. } => {
                 *x = ParamLength::from_mm(x.value_mm + dx_mm);
                 *y = ParamLength::from_mm(y.value_mm + dy_mm);
@@ -451,21 +543,25 @@ impl ChipCutterApp {
                 spec.y = ParamLength::from_mm(spec.y.value_mm + dy_mm);
             }
         }
-        let sk_id = self.project.sketches[sketch_idx].id.clone();
-        self.project.sketches[sketch_idx].rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
-        self.workers.cached_frame_geo = None;
+        let sk_id = tab.project.sketches[sketch_idx].id.clone();
+        tab.project.sketches[sketch_idx].rebuild_regions(None);
+        mark_sketch_dependent_ops_dirty(&mut tab.project, &sk_id);
+        tab.workers.cached_frame_geo = None;
         Ok(())
     }
 
-    /// Removes `entity_id` from `self.project.sketches[sketch_idx]` with atomic Undo and rebuilds
+    /// Removes `entity_id` from the active tab's `project.sketches[sketch_idx]` with atomic Undo and rebuilds
     /// planar regions.
     pub fn remove_sketch_entity_headless(
         &mut self,
         sketch_idx: usize,
         entity_id: &str,
     ) -> Result<(), String> {
-        let Some(sk) = self.project.sketches.get(sketch_idx) else {
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let Some(sk) = tab.project.sketches.get(sketch_idx) else {
             return Err(format!("invalid sketch index {sketch_idx}"));
         };
         if !sk.entities.iter().any(|e| e.id == entity_id) {
@@ -473,15 +569,15 @@ impl ChipCutterApp {
                 "entity '{entity_id}' not found in sketch {sketch_idx}"
             ));
         }
-        self.history
-            .record_before_edit("Remove Sketch Entity", None, &self.project);
-        self.project.sketches[sketch_idx]
+        tab.history
+            .record_before_edit("Remove Sketch Entity", None, &tab.project);
+        tab.project.sketches[sketch_idx]
             .entities
             .retain(|e| e.id != entity_id);
-        let sk_id = self.project.sketches[sketch_idx].id.clone();
-        self.project.sketches[sketch_idx].rebuild_regions(None);
-        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
-        self.workers.cached_frame_geo = None;
+        let sk_id = tab.project.sketches[sketch_idx].id.clone();
+        tab.project.sketches[sketch_idx].rebuild_regions(None);
+        mark_sketch_dependent_ops_dirty(&mut tab.project, &sk_id);
+        tab.workers.cached_frame_geo = None;
         Ok(())
     }
 
@@ -493,7 +589,12 @@ impl ChipCutterApp {
         sketch_id: &str,
         spec: SketchTextSpec,
     ) -> Result<Vec<ArcPolyline2D>, String> {
-        let Some(sk_idx) = self.project.sketches.iter().position(|s| s.id == sketch_id) else {
+        let active_dir = self.active_project_dir().map(std::path::Path::to_path_buf);
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let Some(sk_idx) = tab.project.sketches.iter().position(|s| s.id == sketch_id) else {
             return Err(format!("unknown sketch '{sketch_id}'"));
         };
         if let SketchFontSource::CustomFile {
@@ -502,7 +603,7 @@ impl ChipCutterApp {
             ..
         } = spec.font
         {
-            let resolved = chip_project::resolve_model_path(self.active_project_dir(), path);
+            let resolved = chip_project::resolve_model_path(active_dir.as_deref(), path);
             let bytes = std::fs::read(&resolved)
                 .map_err(|e| format!("failed to read custom font '{}': {e}", resolved.display()))?;
             validate_ttf_font_bytes(&bytes, face_index).map_err(|e| {
@@ -514,11 +615,11 @@ impl ChipCutterApp {
         }
         let ent_id = format!(
             "ent_text_{}",
-            self.project.sketches[sk_idx].entities.len() + 1
+            tab.project.sketches[sk_idx].entities.len() + 1
         );
-        self.history
-            .record_before_edit("Add Typography Sketch Entity", None, &self.project);
-        self.project.sketches[sk_idx]
+        tab.history
+            .record_before_edit("Add Typography Sketch Entity", None, &tab.project);
+        tab.project.sketches[sk_idx]
             .entities
             .push(SketchEntityEntry {
                 id: ent_id,
@@ -527,12 +628,12 @@ impl ChipCutterApp {
                 is_construction: false,
                 entity: SketchEntity::Text(spec.clone()),
             });
-        let custom_fonts = self.project.load_custom_fonts(self.active_project_dir());
+        let custom_fonts = tab.project.load_custom_fonts(active_dir.as_deref());
         let font_ref = (!custom_fonts.is_empty()).then_some(&custom_fonts);
         let strokes = spec.evaluate_polylines(font_ref);
-        self.project.sketches[sk_idx].rebuild_regions(font_ref);
-        mark_sketch_dependent_ops_dirty(&mut self.project, sketch_id);
-        self.workers.cached_frame_geo = None;
+        tab.project.sketches[sk_idx].rebuild_regions(font_ref);
+        mark_sketch_dependent_ops_dirty(&mut tab.project, sketch_id);
+        tab.workers.cached_frame_geo = None;
         Ok(strokes)
     }
 }

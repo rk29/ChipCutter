@@ -24,62 +24,101 @@ use crate::{
     },
 };
 
+const NO_TAB_OPEN_ERR: &str =
+    "No project tab is currently open (Welcome View is active). Open or create a project first.";
+
 // ─────────────────────────────────────────────────────────────────────────────
-// 6 Live Desktop GUI Extension Tools
+// Live Desktop GUI Extension Tools
 // ─────────────────────────────────────────────────────────────────────────────
 
 impl ChipCutterApp {
     pub(crate) fn build_gui_session_state_json(&self) -> Value {
-        let active_setup = self.project.setups.get(self.selection.active_setup_idx);
-        let (eye, _, _, _) = self.camera.basis();
-        let total_sim_sec = self
+        let tabs_json: Vec<Value> = self
+            .tab_manager
+            .summaries()
+            .into_iter()
+            .map(|t| {
+                json!({
+                    "tab_id": t.tab_id,
+                    "title": t.title,
+                    "path": t.path,
+                    "dirty": t.dirty,
+                    "active": t.active,
+                })
+            })
+            .collect();
+        let active_tab_id = self.tab_manager.active_tab_id().map(|id| id.0);
+        let welcome_view = self.tab_manager.is_welcome_view();
+
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return json!({
+                "welcome_view": welcome_view,
+                "active_tab_id": active_tab_id,
+                "tabs": tabs_json,
+                "workspace_mode": "welcome",
+                "backplot_file": Value::Null,
+                "active_gcode_line": Value::Null,
+                "backplot_passed": Value::Null,
+                "project_path": Value::Null,
+                "project_name": Value::Null,
+                "part_model_ids": [],
+                "selected_setup_part": Value::Null,
+                "is_dirty": false,
+                "active_setup_idx": Value::Null,
+                "active_setup_id": Value::Null,
+            });
+        };
+
+        let active_setup = tab.project.setups.get(tab.selection.active_setup_idx);
+        let (eye, _, _, _) = tab.camera.basis();
+        let total_sim_sec = tab
             .sim_panel
             .active_result
             .as_ref()
             .map_or(0.0, |r| r.timeline.total_time_sec);
         let progress = if total_sim_sec > 1e-9 {
-            (self.sim_panel.current_time_sec / total_sim_sec).clamp(0.0, 1.0)
+            (tab.sim_panel.current_time_sec / total_sim_sec).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let diag_count = self
+        let diag_count = tab
             .sim_panel
             .active_result
             .as_ref()
             .map_or(0, |r| r.diagnostics.len());
-        let active_stock_mode = self.sim_panel.effective_stock_display_mode();
+        let active_stock_mode = tab.sim_panel.effective_stock_display_mode();
 
-        let backplot_file = if self.workspace_mode == WorkspaceMode::GCodeBackplot {
-            self.backplot
+        let backplot_file = if tab.workspace_mode == WorkspaceMode::GCodeBackplot {
+            tab.backplot
                 .file_path
                 .as_ref()
                 .map(|p| p.display().to_string())
                 .or_else(|| {
-                    (!self.backplot.source_label.is_empty())
-                        .then(|| self.backplot.source_label.clone())
+                    (!tab.backplot.source_label.is_empty())
+                        .then(|| tab.backplot.source_label.clone())
                 })
         } else {
             None
         };
-        let active_gcode_line = if self.workspace_mode == WorkspaceMode::GCodeBackplot {
-            self.backplot.active_line
+        let active_gcode_line = if tab.workspace_mode == WorkspaceMode::GCodeBackplot {
+            tab.backplot.active_line
         } else {
             None
         };
-        let backplot_passed = if self.workspace_mode == WorkspaceMode::GCodeBackplot {
-            self.backplot.passed()
+        let backplot_passed = if tab.workspace_mode == WorkspaceMode::GCodeBackplot {
+            tab.backplot.passed()
         } else {
             None
         };
 
-        let part_model_ids: Vec<&str> = self
+        let part_model_ids: Vec<&str> = tab
             .project
             .models
             .iter()
             .filter(|m| m.role.is_part())
             .map(|m| m.id.as_str())
             .collect();
-        let selected_setup_part = self.selection.selected_setup_part.as_ref().map(|pk| {
+        let selected_setup_part = tab.selection.selected_setup_part.as_ref().map(|pk| {
             json!({
                 "model_id": pk.model_id,
                 "body_index": pk.body_index,
@@ -87,57 +126,60 @@ impl ChipCutterApp {
         });
 
         json!({
-            "workspace_mode": self.workspace_mode.as_slug(),
+            "welcome_view": welcome_view,
+            "active_tab_id": active_tab_id,
+            "tabs": tabs_json,
+            "workspace_mode": tab.workspace_mode.as_slug(),
             "backplot_file": backplot_file,
             "active_gcode_line": active_gcode_line,
             "backplot_passed": backplot_passed,
-            "project_path": self.session.project_file_path.as_ref().map(|p| p.display().to_string()),
-            "project_name": self.project.project_name,
+            "project_path": tab.session.project_file_path.as_ref().map(|p| p.display().to_string()),
+            "project_name": tab.project.project_name,
             "part_model_ids": part_model_ids,
             "selected_setup_part": selected_setup_part,
-            "is_dirty": self.is_project_dirty(),
-            "active_setup_idx": self.selection.active_setup_idx,
+            "is_dirty": tab.is_dirty(),
+            "active_setup_idx": tab.selection.active_setup_idx,
             "active_setup_id": active_setup.map(|s| s.id.as_str()),
-            "inspector_focus": format_inspector_focus(&self.project, self.selection.inspector_focus),
-            "setup_tab": format_setup_tab(self.selection.setup_tab),
-            "op_tab": format_op_tab(self.selection.op_tab),
+            "inspector_focus": format_inspector_focus(&tab.project, tab.selection.inspector_focus),
+            "setup_tab": format_setup_tab(tab.selection.setup_tab),
+            "op_tab": format_op_tab(tab.selection.op_tab),
             "camera": {
                 "eye_mm": [eye.x, eye.y, eye.z],
-                "target_mm": [self.camera.target_mm.x, self.camera.target_mm.y, self.camera.target_mm.z],
-                "distance_mm": self.camera.distance_mm,
-                "yaw_rad": self.camera.yaw_rad,
-                "pitch_rad": self.camera.pitch_rad,
-                "orthographic": self.camera.projection.is_orthographic(),
+                "target_mm": [tab.camera.target_mm.x, tab.camera.target_mm.y, tab.camera.target_mm.z],
+                "distance_mm": tab.camera.distance_mm,
+                "yaw_rad": tab.camera.yaw_rad,
+                "pitch_rad": tab.camera.pitch_rad,
+                "orthographic": tab.camera.projection.is_orthographic(),
             },
             "visibility": {
-                "toolpaths": self.highlight.show_toolpaths,
-                "rapids": self.highlight.show_rapids,
-                "stock": self.highlight.show_stock,
-                "fixtures": self.highlight.show_fixtures,
-                "ghost_part": self.highlight.ghost_part,
-                "sim_stock": self.sim_panel.show_machined_stock,
-                "sim_cutter": self.sim_panel.show_cutter_assembly,
+                "toolpaths": tab.highlight.show_toolpaths,
+                "rapids": tab.highlight.show_rapids,
+                "stock": tab.highlight.show_stock,
+                "fixtures": tab.highlight.show_fixtures,
+                "ghost_part": tab.highlight.ghost_part,
+                "sim_stock": tab.sim_panel.show_machined_stock,
+                "sim_cutter": tab.sim_panel.show_cutter_assembly,
                 "sim_heatmap": active_stock_mode == SimStockDisplayMode::ErrorHeatmap,
                 "cutting_speed_heatmap": active_stock_mode == SimStockDisplayMode::CuttingSpeedHeatmap,
                 "finish_heatmap": active_stock_mode == SimStockDisplayMode::FinishEstimateHeatmap,
-                "reach_heatmap": self.highlight.show_reach_heatmap,
-                "z_planes": self.overlay_prefs.show_z_planes,
-                "grid": self.highlight.show_grid,
+                "reach_heatmap": tab.highlight.show_reach_heatmap,
+                "z_planes": tab.overlay_prefs.show_z_planes,
+                "grid": tab.highlight.show_grid,
             },
             "sim": {
-                "engine": self.sim_panel.engine,
-                "resolution": self.sim_panel.resolution,
-                "show_simulation": self.sim_panel.show_simulation,
+                "engine": tab.sim_panel.engine,
+                "resolution": tab.sim_panel.resolution,
+                "show_simulation": tab.sim_panel.show_simulation,
                 "stock_display_mode": active_stock_mode.as_slug(),
-                "current_time_sec": self.sim_panel.current_time_sec,
+                "current_time_sec": tab.sim_panel.current_time_sec,
                 "total_time_sec": total_sim_sec,
                 "progress": progress,
-                "is_busy": self.sim_panel.is_busy(),
+                "is_busy": tab.sim_panel.is_busy(),
                 "diagnostics_count": diag_count,
             },
             "history": {
-                "undo_len": self.history.undo_len(),
-                "redo_len": self.history.redo_len(),
+                "undo_len": tab.history.undo_len(),
+                "redo_len": tab.history.redo_len(),
             },
         })
     }
@@ -147,10 +189,15 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         args: &Value,
     ) -> Result<CallToolResult, McpError> {
-        if let Some(ortho) = args.get("orthographic").and_then(Value::as_bool)
-            && ortho != self.camera.projection.is_orthographic()
-        {
-            self.camera.toggle_projection();
+        if self.tab_manager.is_welcome_view() {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        }
+        if let Some(ortho) = args.get("orthographic").and_then(Value::as_bool) {
+            if let Some(tab) = self.tab_manager.active_tab_mut()
+                && ortho != tab.camera.projection.is_orthographic()
+            {
+                tab.camera.toggle_projection();
+            }
             self.session.prefs.orthographic = ortho;
         }
 
@@ -164,13 +211,19 @@ impl ChipCutterApp {
                     Err(e) => return Ok(CallToolResult::error(e)),
                 };
                 match parsed {
-                    CaptureView::Standard(sv) => self.camera.set_standard_view(sv),
+                    CaptureView::Standard(sv) => {
+                        if let Some(tab) = self.tab_manager.active_tab_mut() {
+                            tab.camera.set_standard_view(sv);
+                        }
+                    }
                     CaptureView::SetupTop => self.align_camera_to_active_setup(),
                     CaptureView::ActiveSketch => {
-                        let sk_idx = match self.selection.inspector_focus {
-                            InspectorFocus::Sketch { sketch_idx } => sketch_idx,
-                            _ => 0,
-                        };
+                        let sk_idx = self.tab_manager.active_tab().map_or(0, |t| {
+                            match t.selection.inspector_focus {
+                                InspectorFocus::Sketch { sketch_idx } => sketch_idx,
+                                _ => 0,
+                            }
+                        });
                         self.align_camera_to_sketch(sk_idx);
                     }
                 }
@@ -198,39 +251,41 @@ impl ChipCutterApp {
             Err(e) => return Ok(CallToolResult::error(e)),
         };
 
-        if let Some(t) = explicit_target {
-            self.camera.target_mm = DVec3::new(t[0], t[1], t[2]);
-        }
-        if let Some(e) = explicit_eye {
-            let eye = DVec3::new(e[0], e[1], e[2]);
-            let offset = eye - self.camera.target_mm;
-            let dist = offset.length();
-            if !dist.is_finite() || dist < 1e-4 {
-                return Ok(CallToolResult::error(
-                    "eye_mm must be distinct from target_mm (distance > 1e-4 mm)",
-                ));
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            if let Some(t) = explicit_target {
+                tab.camera.target_mm = DVec3::new(t[0], t[1], t[2]);
             }
-            let dir_local = self
-                .camera
-                .turntable_frame
-                .world_to_local_dir(offset / dist)
-                .normalize_or_zero();
-            let prev_mode = self.camera.orbit_mode;
-            self.camera.set_orbit_mode(OrbitMode::TurntableZUp);
-            self.camera.distance_mm = dist.clamp(5.0, 1e6);
-            self.camera.pitch_rad = dir_local.z.clamp(-1.0, 1.0).asin();
-            self.camera.yaw_rad = dir_local.y.atan2(dir_local.x);
-            if prev_mode == OrbitMode::FreeTrackball {
-                self.camera.set_orbit_mode(OrbitMode::FreeTrackball);
+            if let Some(e) = explicit_eye {
+                let eye = DVec3::new(e[0], e[1], e[2]);
+                let offset = eye - tab.camera.target_mm;
+                let dist = offset.length();
+                if !dist.is_finite() || dist < 1e-4 {
+                    return Ok(CallToolResult::error(
+                        "eye_mm must be distinct from target_mm (distance > 1e-4 mm)",
+                    ));
+                }
+                let dir_local = tab
+                    .camera
+                    .turntable_frame
+                    .world_to_local_dir(offset / dist)
+                    .normalize_or_zero();
+                let prev_mode = tab.camera.orbit_mode;
+                tab.camera.set_orbit_mode(OrbitMode::TurntableZUp);
+                tab.camera.distance_mm = dist.clamp(5.0, 1e6);
+                tab.camera.pitch_rad = dir_local.z.clamp(-1.0, 1.0).asin();
+                tab.camera.yaw_rad = dir_local.y.atan2(dir_local.x);
+                if prev_mode == OrbitMode::FreeTrackball {
+                    tab.camera.set_orbit_mode(OrbitMode::FreeTrackball);
+                }
             }
-        }
-        if let Some(dist) = args.get("distance_mm").and_then(Value::as_f64) {
-            if !dist.is_finite() || dist <= 0.0 {
-                return Ok(CallToolResult::error(
-                    "distance_mm must be a positive finite number",
-                ));
+            if let Some(dist) = args.get("distance_mm").and_then(Value::as_f64) {
+                if !dist.is_finite() || dist <= 0.0 {
+                    return Ok(CallToolResult::error(
+                        "distance_mm must be a positive finite number",
+                    ));
+                }
+                tab.camera.distance_mm = dist.clamp(5.0, 1e6);
             }
-            self.camera.distance_mm = dist.clamp(5.0, 1e6);
         }
         if args.get("fit").and_then(Value::as_bool).unwrap_or(false) {
             self.fit_scene_to_viewport();
@@ -239,15 +294,18 @@ impl ChipCutterApp {
         self.sync_viewport_scene_state();
         ctx.request_repaint();
 
-        let (eye, _, _, _) = self.camera.basis();
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
+        let (eye, _, _, _) = tab.camera.basis();
         CallToolResult::json(&json!({
             "camera": {
                 "eye_mm": [eye.x, eye.y, eye.z],
-                "target_mm": [self.camera.target_mm.x, self.camera.target_mm.y, self.camera.target_mm.z],
-                "distance_mm": self.camera.distance_mm,
-                "yaw_rad": self.camera.yaw_rad,
-                "pitch_rad": self.camera.pitch_rad,
-                "orthographic": self.camera.projection.is_orthographic(),
+                "target_mm": [tab.camera.target_mm.x, tab.camera.target_mm.y, tab.camera.target_mm.z],
+                "distance_mm": tab.camera.distance_mm,
+                "yaw_rad": tab.camera.yaw_rad,
+                "pitch_rad": tab.camera.pitch_rad,
+                "orthographic": tab.camera.projection.is_orthographic(),
             }
         }))
     }
@@ -257,98 +315,104 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         args: &Value,
     ) -> Result<CallToolResult, McpError> {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
         if let Some(v) = json_bool_any(args, &["toolpaths", "paths"]) {
-            self.highlight.show_toolpaths = v;
+            tab.highlight.show_toolpaths = v;
             self.session.prefs.show_toolpaths = v;
         }
         if let Some(v) = json_bool_any(args, &["rapids"]) {
-            self.highlight.show_rapids = v;
+            tab.highlight.show_rapids = v;
             self.session.prefs.show_rapids = v;
         }
         if let Some(v) = json_bool_any(args, &["stock"]) {
-            self.highlight.show_stock = v;
+            tab.highlight.show_stock = v;
             self.session.prefs.show_stock = v;
         }
         if let Some(v) = json_bool_any(args, &["fixtures"]) {
-            self.highlight.show_fixtures = v;
+            tab.highlight.show_fixtures = v;
             self.session.prefs.show_fixtures = v;
         }
         if let Some(v) = json_bool_any(args, &["ghost_part", "ghost"]) {
-            self.highlight.ghost_part = v;
+            tab.highlight.ghost_part = v;
             self.session.prefs.ghost_part = v;
         }
         if let Some(v) = json_bool_any(args, &["sim"]) {
-            self.sim_panel.show_simulation = v;
-            self.sim_panel.show_machined_stock = v;
+            tab.sim_panel.show_simulation = v;
+            tab.sim_panel.show_machined_stock = v;
         }
         if let Some(v) = json_bool_any(args, &["sim_stock"]) {
-            self.sim_panel.show_machined_stock = v;
+            tab.sim_panel.show_machined_stock = v;
         }
         if let Some(v) = json_bool_any(args, &["sim_cutter"]) {
-            self.sim_panel.show_cutter_assembly = v;
+            tab.sim_panel.show_cutter_assembly = v;
         }
         if let Some(v) = json_bool_any(args, &["sim_heatmap", "heatmap"]) {
             if v {
-                self.sim_panel
+                tab.sim_panel
                     .set_stock_display_mode(SimStockDisplayMode::ErrorHeatmap);
-            } else if self.sim_panel.effective_stock_display_mode()
+            } else if tab.sim_panel.effective_stock_display_mode()
                 == SimStockDisplayMode::ErrorHeatmap
             {
-                let fallback = self.sim_panel.non_heatmap_fallback_mode();
-                self.sim_panel.set_stock_display_mode(fallback);
+                let fallback = tab.sim_panel.non_heatmap_fallback_mode();
+                tab.sim_panel.set_stock_display_mode(fallback);
             }
         }
         if let Some(v) = json_bool_any(args, &["cutting_speed_heatmap"]) {
             if v {
-                self.sim_panel
+                tab.sim_panel
                     .set_stock_display_mode(SimStockDisplayMode::CuttingSpeedHeatmap);
-            } else if self.sim_panel.effective_stock_display_mode()
+            } else if tab.sim_panel.effective_stock_display_mode()
                 == SimStockDisplayMode::CuttingSpeedHeatmap
             {
-                let fallback = self.sim_panel.non_heatmap_fallback_mode();
-                self.sim_panel.set_stock_display_mode(fallback);
+                let fallback = tab.sim_panel.non_heatmap_fallback_mode();
+                tab.sim_panel.set_stock_display_mode(fallback);
             }
         }
         if let Some(v) = json_bool_any(args, &["finish_heatmap"]) {
             if v {
-                self.sim_panel
+                tab.sim_panel
                     .set_stock_display_mode(SimStockDisplayMode::FinishEstimateHeatmap);
-            } else if self.sim_panel.effective_stock_display_mode()
+            } else if tab.sim_panel.effective_stock_display_mode()
                 == SimStockDisplayMode::FinishEstimateHeatmap
             {
-                let fallback = self.sim_panel.non_heatmap_fallback_mode();
-                self.sim_panel.set_stock_display_mode(fallback);
+                let fallback = tab.sim_panel.non_heatmap_fallback_mode();
+                tab.sim_panel.set_stock_display_mode(fallback);
             }
         }
         if let Some(v) = json_bool_any(args, &["reach_heatmap"]) {
-            self.highlight.show_reach_heatmap = v;
+            tab.highlight.show_reach_heatmap = v;
         }
         if let Some(v) = json_bool_any(args, &["z_planes"]) {
-            self.overlay_prefs.show_z_planes = v;
+            tab.overlay_prefs.show_z_planes = v;
         }
         if let Some(v) = json_bool_any(args, &["grid"]) {
-            self.highlight.show_grid = v;
+            tab.highlight.show_grid = v;
         }
 
         self.sync_viewport_scene_state();
         ctx.request_repaint();
 
-        let active_stock_mode = self.sim_panel.effective_stock_display_mode();
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
+        let active_stock_mode = tab.sim_panel.effective_stock_display_mode();
         CallToolResult::json(&json!({
             "visibility": {
-                "toolpaths": self.highlight.show_toolpaths,
-                "rapids": self.highlight.show_rapids,
-                "stock": self.highlight.show_stock,
-                "fixtures": self.highlight.show_fixtures,
-                "ghost_part": self.highlight.ghost_part,
-                "sim_stock": self.sim_panel.show_machined_stock,
-                "sim_cutter": self.sim_panel.show_cutter_assembly,
+                "toolpaths": tab.highlight.show_toolpaths,
+                "rapids": tab.highlight.show_rapids,
+                "stock": tab.highlight.show_stock,
+                "fixtures": tab.highlight.show_fixtures,
+                "ghost_part": tab.highlight.ghost_part,
+                "sim_stock": tab.sim_panel.show_machined_stock,
+                "sim_cutter": tab.sim_panel.show_cutter_assembly,
                 "sim_heatmap": active_stock_mode == SimStockDisplayMode::ErrorHeatmap,
                 "cutting_speed_heatmap": active_stock_mode == SimStockDisplayMode::CuttingSpeedHeatmap,
                 "finish_heatmap": active_stock_mode == SimStockDisplayMode::FinishEstimateHeatmap,
-                "reach_heatmap": self.highlight.show_reach_heatmap,
-                "z_planes": self.overlay_prefs.show_z_planes,
-                "grid": self.highlight.show_grid,
+                "reach_heatmap": tab.highlight.show_reach_heatmap,
+                "z_planes": tab.overlay_prefs.show_z_planes,
+                "grid": tab.highlight.show_grid,
             }
         }))
     }
@@ -358,6 +422,9 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         args: &Value,
     ) -> Result<CallToolResult, McpError> {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
         let Some(kind) = json_str(args, "kind") else {
             return Ok(CallToolResult::error(
                 "gui_focus_item requires a non-empty 'kind' argument",
@@ -371,48 +438,48 @@ impl ChipCutterApp {
             .and_then(|v| usize::try_from(v).ok());
         let tab_raw = json_str(args, "tab");
 
-        let prev_setup = self.selection.active_setup_idx;
+        let prev_setup = tab.selection.active_setup_idx;
         match kind.to_ascii_lowercase().as_str() {
             "project" => {
-                self.selection.inspector_focus = InspectorFocus::Project;
+                tab.selection.inspector_focus = InspectorFocus::Project;
             }
             "setup" => {
                 let si = if let Some(idx) = explicit_idx {
-                    if idx >= self.project.setups.len() {
+                    if idx >= tab.project.setups.len() {
                         return Ok(CallToolResult::error(format!(
                             "setup index {idx} out of range (count = {})",
-                            self.project.setups.len()
+                            tab.project.setups.len()
                         )));
                     }
                     idx
                 } else {
                     let sel = item_selector.as_deref().or(setup_selector.as_deref());
-                    match resolve_setup_idx(&self.project, sel) {
+                    match resolve_setup_idx(&tab.project, sel) {
                         Ok(si) => si,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
                 };
-                self.selection.active_setup_idx = si;
-                self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
-                if let Some(tab) = tab_raw {
-                    match parse_setup_tab_str(tab) {
-                        Ok(t) => self.selection.setup_tab = t,
+                tab.selection.active_setup_idx = si;
+                tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
+                if let Some(t_str) = tab_raw {
+                    match parse_setup_tab_str(t_str) {
+                        Ok(t) => tab.selection.setup_tab = t,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
                 }
             }
             "operation" | "op" => {
                 let si = if let Some(sf) = setup_selector.as_deref() {
-                    match resolve_setup_idx(&self.project, Some(sf)) {
+                    match resolve_setup_idx(&tab.project, Some(sf)) {
                         Ok(si) => si,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
                 } else {
-                    self.selection
+                    tab.selection
                         .active_setup_idx
-                        .min(self.project.setups.len().saturating_sub(1))
+                        .min(tab.project.setups.len().saturating_sub(1))
                 };
-                let Some(setup) = self.project.setups.get(si) else {
+                let Some(setup) = tab.project.setups.get(si) else {
                     return Ok(CallToolResult::error("project contains no setups"));
                 };
                 let oi = if let Some(idx) = explicit_idx {
@@ -436,56 +503,56 @@ impl ChipCutterApp {
                         setup.id
                     )));
                 };
-                self.selection.active_setup_idx = si;
-                self.selection.inspector_focus = InspectorFocus::Operation {
+                tab.selection.active_setup_idx = si;
+                tab.selection.inspector_focus = InspectorFocus::Operation {
                     setup_idx: si,
                     op_idx: oi,
                 };
-                if let Some(tab) = tab_raw {
-                    match parse_op_tab_str(tab) {
-                        Ok(t) => self.selection.op_tab = t,
+                if let Some(t_str) = tab_raw {
+                    match parse_op_tab_str(t_str) {
+                        Ok(t) => tab.selection.op_tab = t,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
                 }
             }
             "sketch" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= self.project.sketches.len() {
+                    if i >= tab.project.sketches.len() {
                         return Ok(CallToolResult::error(format!(
                             "sketch index {i} out of range (count = {})",
-                            self.project.sketches.len()
+                            tab.project.sketches.len()
                         )));
                     }
                     i
                 } else if let Some(sel) = item_selector.as_deref() {
-                    match resolve_sketch_idx(&self.project, sel) {
+                    match resolve_sketch_idx(&tab.project, sel) {
                         Ok(i) => i,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
-                } else if !self.project.sketches.is_empty() {
+                } else if !tab.project.sketches.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error("project contains no sketches"));
                 };
-                self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: idx };
-                self.selection.selected_sketch_entity_idx = None;
+                tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: idx };
+                tab.selection.selected_sketch_entity_idx = None;
             }
             "model" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= self.project.models.len() {
+                    if i >= tab.project.models.len() {
                         return Ok(CallToolResult::error(format!(
                             "model index {i} out of range (count = {})",
-                            self.project.models.len()
+                            tab.project.models.len()
                         )));
                     }
                     i
                 } else if let Some(sel) = item_selector.as_deref() {
-                    match self.project.models.iter().position(|m| {
+                    match tab.project.models.iter().position(|m| {
                         m.id.eq_ignore_ascii_case(sel) || m.path.eq_ignore_ascii_case(sel)
                     }) {
                         Some(i) => i,
                         None => match sel.parse::<usize>() {
-                            Ok(i) if i < self.project.models.len() => i,
+                            Ok(i) if i < tab.project.models.len() => i,
                             _ => {
                                 return Ok(CallToolResult::error(format!(
                                     "model '{sel}' not found"
@@ -493,25 +560,25 @@ impl ChipCutterApp {
                             }
                         },
                     }
-                } else if !self.project.models.is_empty() {
+                } else if !tab.project.models.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error("project contains no models"));
                 };
-                self.selection.inspector_focus = InspectorFocus::Model { model_idx: idx };
+                tab.selection.inspector_focus = InspectorFocus::Model { model_idx: idx };
             }
             "fixture" => {
                 let si = if let Some(sf) = setup_selector.as_deref() {
-                    match resolve_setup_idx(&self.project, Some(sf)) {
+                    match resolve_setup_idx(&tab.project, Some(sf)) {
                         Ok(si) => si,
                         Err(e) => return Ok(CallToolResult::error(e)),
                     }
                 } else {
-                    self.selection
+                    tab.selection
                         .active_setup_idx
-                        .min(self.project.setups.len().saturating_sub(1))
+                        .min(tab.project.setups.len().saturating_sub(1))
                 };
-                let Some(setup) = self.project.setups.get(si) else {
+                let Some(setup) = tab.project.setups.get(si) else {
                     return Ok(CallToolResult::error("project contains no setups"));
                 };
                 let fi = if let Some(i) = explicit_idx {
@@ -545,27 +612,27 @@ impl ChipCutterApp {
                         setup.id
                     )));
                 };
-                self.selection.active_setup_idx = si;
-                self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
-                self.selection.setup_tab = SetupTab::Fixtures;
-                self.selection.selected_fixture_idx = Some(fi);
+                tab.selection.active_setup_idx = si;
+                tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
+                tab.selection.setup_tab = SetupTab::Fixtures;
+                tab.selection.selected_fixture_idx = Some(fi);
             }
             "keepout" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= self.project.avoid_regions.len() {
+                    if i >= tab.project.avoid_regions.len() {
                         return Ok(CallToolResult::error(format!(
                             "keep-out region index {i} out of range (count = {})",
-                            self.project.avoid_regions.len()
+                            tab.project.avoid_regions.len()
                         )));
                     }
                     i
                 } else if let Some(sel) = item_selector.as_deref() {
-                    match self.project.avoid_regions.iter().position(|r| {
+                    match tab.project.avoid_regions.iter().position(|r| {
                         r.id.eq_ignore_ascii_case(sel) || r.name.eq_ignore_ascii_case(sel)
                     }) {
                         Some(i) => i,
                         None => match sel.parse::<usize>() {
-                            Ok(i) if i < self.project.avoid_regions.len() => i,
+                            Ok(i) if i < tab.project.avoid_regions.len() => i,
                             _ => {
                                 return Ok(CallToolResult::error(format!(
                                     "keep-out region '{sel}' not found"
@@ -573,21 +640,21 @@ impl ChipCutterApp {
                             }
                         },
                     }
-                } else if !self.project.avoid_regions.is_empty() {
+                } else if !tab.project.avoid_regions.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error(
                         "project contains no keep-out regions",
                     ));
                 };
-                self.selection.inspector_focus = InspectorFocus::KeepOutRegion { region_idx: idx };
+                tab.selection.inspector_focus = InspectorFocus::KeepOutRegion { region_idx: idx };
             }
             "tool" => {
                 let idx = if let Some(i) = explicit_idx {
-                    if i >= self.project.tools.len() {
+                    if i >= tab.project.tools.len() {
                         return Ok(CallToolResult::error(format!(
                             "tool index {i} out of range (count = {})",
-                            self.project.tools.len()
+                            tab.project.tools.len()
                         )));
                     }
                     i
@@ -596,14 +663,14 @@ impl ChipCutterApp {
                         .strip_prefix('T')
                         .or_else(|| sel.strip_prefix('t'))
                         .unwrap_or(sel);
-                    match self.project.tools.iter().position(|t| {
+                    match tab.project.tools.iter().position(|t| {
                         t.id.0.eq_ignore_ascii_case(sel)
                             || t.name.eq_ignore_ascii_case(sel)
                             || num_str.parse::<u32>().is_ok_and(|n| t.tool_number == n)
                     }) {
                         Some(i) => i,
                         None => match sel.parse::<usize>() {
-                            Ok(i) if i < self.project.tools.len() => i,
+                            Ok(i) if i < tab.project.tools.len() => i,
                             _ => {
                                 return Ok(CallToolResult::error(format!(
                                     "project tool '{sel}' not found"
@@ -611,12 +678,12 @@ impl ChipCutterApp {
                             }
                         },
                     }
-                } else if !self.project.tools.is_empty() {
+                } else if !tab.project.tools.is_empty() {
                     0
                 } else {
                     return Ok(CallToolResult::error("project contains no embedded tools"));
                 };
-                self.selection.inspector_focus = InspectorFocus::ProjectTool { tool_idx: idx };
+                tab.selection.inspector_focus = InspectorFocus::ProjectTool { tool_idx: idx };
             }
             other => {
                 return Ok(CallToolResult::error(format!(
@@ -625,91 +692,86 @@ impl ChipCutterApp {
             }
         }
 
-        if self.selection.active_setup_idx != prev_setup {
-            self.workers.cached_frame_geo = None;
+        if tab.selection.active_setup_idx != prev_setup {
+            tab.workers.cached_frame_geo = None;
         }
         self.sync_viewport_scene_state();
         ctx.request_repaint();
 
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
         CallToolResult::json(&json!({
-            "active_setup_idx": self.selection.active_setup_idx,
-            "inspector_focus": format_inspector_focus(&self.project, self.selection.inspector_focus),
-            "setup_tab": format_setup_tab(self.selection.setup_tab),
-            "op_tab": format_op_tab(self.selection.op_tab),
-            "selected_fixture_idx": self.selection.selected_fixture_idx,
+            "active_setup_idx": tab.selection.active_setup_idx,
+            "inspector_focus": format_inspector_focus(&tab.project, tab.selection.inspector_focus),
+            "setup_tab": format_setup_tab(tab.selection.setup_tab),
+            "op_tab": format_op_tab(tab.selection.op_tab),
+            "selected_fixture_idx": tab.selection.selected_fixture_idx,
         }))
     }
 
-    /// Renders the active live 3D CAD/CAM viewport offscreen via `wgpu` (reusing `wgpu_render_state`
-    /// or `sim_panel`'s shared `GpuSimContext` device when present so zero-readback `GpuGrid`
-    /// handles stay on their owning device, otherwise falling back to a headless `wgpu` device)
-    /// and returns `(rgba_pixels, png_bytes)`.
+    /// Renders the active live 3D CAD/CAM viewport offscreen via `wgpu` and returns `(rgba, png)`.
     pub fn capture_viewport_offscreen_headless(
         &mut self,
         width: u32,
         height: u32,
     ) -> Result<(Vec<u8>, Vec<u8>), String> {
+        if self.tab_manager.is_welcome_view() {
+            return Err(NO_TAB_OPEN_ERR.to_string());
+        }
         let width = width.clamp(64, 1920);
         let height = height.clamp(64, 1080);
 
         self.sync_viewport_scene_state();
-        if self.workspace_mode == WorkspaceMode::CamProject
-            && self.sim_panel.show_simulation
-            && self.sim_panel.active_result.is_some()
+        if let Some(tab) = self.tab_manager.active_tab_mut()
+            && tab.workspace_mode == WorkspaceMode::CamProject
+            && tab.sim_panel.show_simulation
+            && tab.sim_panel.active_result.is_some()
         {
-            let vis = self
+            let vis = tab
                 .sim_panel
-                .resolve_viewport_visuals_sync(&self.project, self.selection.active_setup_idx);
-            self.highlight.sim_active = vis.sim_active;
-            self.highlight.sim_stock_source = vis.stock;
-            self.highlight.sim_tool_mesh = vis.cutter;
-            self.highlight.sim_trail_limit = vis.trail_limit;
-            self.highlight.sim_rotary_deg = vis.rotary_deg;
+                .resolve_viewport_visuals_sync(&tab.project, tab.selection.active_setup_idx);
+            tab.highlight.sim_active = vis.sim_active;
+            tab.highlight.sim_stock_source = vis.stock;
+            tab.highlight.sim_tool_mesh = vis.cutter;
+            tab.highlight.sim_trail_limit = vis.trail_limit;
+            tab.highlight.sim_rotary_deg = vis.rotary_deg;
         }
-        let doc_opt = self.assets.model.as_ref().map(|m| m.doc.as_ref());
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return Err(NO_TAB_OPEN_ERR.to_string());
+        };
+        let doc_opt = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
 
         let pixels = if let Some(rs) = &self.wgpu_render_state {
             render_offscreen_rgba_on_device(
                 &rs.device,
                 &rs.queue,
                 doc_opt,
-                &self.camera,
-                &self.highlight,
+                &tab.camera,
+                &tab.highlight,
                 width,
                 height,
             )?
         } else {
             #[cfg(feature = "gpu-compute")]
-            let shared_gpu = self.sim_panel.gpu_context().cloned();
+            let shared_gpu = tab.sim_panel.gpu_context().cloned();
             #[cfg(feature = "gpu-compute")]
             if let Some(gpu_ctx) = shared_gpu {
                 render_offscreen_rgba_on_device(
                     gpu_ctx.device(),
                     gpu_ctx.queue(),
                     doc_opt,
-                    &self.camera,
-                    &self.highlight,
+                    &tab.camera,
+                    &tab.highlight,
                     width,
                     height,
                 )?
             } else {
-                render_offscreen_rgba_headless(
-                    doc_opt,
-                    &self.camera,
-                    &self.highlight,
-                    width,
-                    height,
-                )?
+                render_offscreen_rgba_headless(doc_opt, &tab.camera, &tab.highlight, width, height)?
             }
             #[cfg(not(feature = "gpu-compute"))]
             {
-                render_offscreen_rgba_headless(
-                    doc_opt,
-                    &self.camera,
-                    &self.highlight,
-                    width,
-                    height,
-                )?
+                render_offscreen_rgba_headless(doc_opt, &tab.camera, &tab.highlight, width, height)?
             }
         };
 
@@ -721,6 +783,9 @@ impl ChipCutterApp {
         &mut self,
         args: &Value,
     ) -> Result<CallToolResult, McpError> {
+        if self.tab_manager.is_welcome_view() {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        }
         let width = args
             .get("width")
             .and_then(Value::as_u64)
@@ -743,15 +808,18 @@ impl ChipCutterApp {
             }
         };
 
-        let (eye, _, _, _) = self.camera.basis();
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
+        let (eye, _, _, _) = tab.camera.basis();
         let meta = serde_json::to_string_pretty(&json!({
             "width": width,
             "height": height,
             "png_bytes": png_bytes.len(),
             "camera": {
                 "eye_mm": [eye.x, eye.y, eye.z],
-                "target_mm": [self.camera.target_mm.x, self.camera.target_mm.y, self.camera.target_mm.z],
-                "orthographic": self.camera.projection.is_orthographic(),
+                "target_mm": [tab.camera.target_mm.x, tab.camera.target_mm.y, tab.camera.target_mm.z],
+                "orthographic": tab.camera.projection.is_orthographic(),
             }
         }))
         .ok();
@@ -764,22 +832,29 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         args: &Value,
     ) -> Result<CallToolResult, McpError> {
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
         let Some(action) = json_str(args, "action") else {
             return Ok(CallToolResult::error(
                 "gui_undo_redo requires 'action' ('undo' or 'redo')",
             ));
         };
-        let before_undo = self.history.undo_len();
-        let before_redo = self.history.redo_len();
+        let before_undo = tab.history.undo_len();
+        let before_redo = tab.history.redo_len();
         let norm = action.to_ascii_lowercase();
         let applied = match norm.as_str() {
             "undo" => {
                 self.perform_undo();
-                self.history.undo_len() != before_undo
+                self.tab_manager
+                    .active_tab()
+                    .is_some_and(|t| t.history.undo_len() != before_undo)
             }
             "redo" => {
                 self.perform_redo();
-                self.history.redo_len() != before_redo
+                self.tab_manager
+                    .active_tab()
+                    .is_some_and(|t| t.history.redo_len() != before_redo)
             }
             other => {
                 return Ok(CallToolResult::error(format!(
@@ -792,11 +867,15 @@ impl ChipCutterApp {
         self.sync_viewport_scene_state();
         ctx.request_repaint();
 
+        let (undo_len, redo_len) = self
+            .tab_manager
+            .active_tab()
+            .map_or((0, 0), |t| (t.history.undo_len(), t.history.redo_len()));
         CallToolResult::json(&json!({
             "action": norm,
             "applied": applied,
-            "undo_len": self.history.undo_len(),
-            "redo_len": self.history.redo_len(),
+            "undo_len": undo_len,
+            "redo_len": redo_len,
             "is_dirty": self.is_project_dirty(),
         }))
     }
@@ -896,6 +975,8 @@ impl ChipCutterApp {
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
+        self.ensure_active_tab();
+
         if let Some(target_raw) = json_str(args, "target_path")
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -908,30 +989,35 @@ impl ChipCutterApp {
             self.clear_backplot_target_cad();
         }
 
-        self.backplot.tool_overrides = tool_overrides;
-        self.backplot.stock_spec = stock_spec;
-        self.backplot.engine = engine;
-        self.backplot.resolution = resolution;
-        self.backplot.backend_choice = backend_choice;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.backplot.tool_overrides = tool_overrides;
+            tab.backplot.stock_spec = stock_spec;
+            tab.backplot.engine = engine;
+            tab.backplot.resolution = resolution;
+            tab.backplot.backend_choice = backend_choice;
+        }
         self.open_gcode_backplot_text(source_label.clone(), file_path.clone(), gcode_text, ctx);
 
-        if wait_for_completion {
-            self.backplot
-                .pending_mcp_replies
-                .push(PendingBackplotMcpReply {
-                    generation: self.backplot.job_generation,
-                    strict,
-                    engine,
-                    resolution,
-                    reply_tx,
-                });
-        } else {
-            let _ = reply_tx.send(GuiMcpResponse::Tool(CallToolResult::json(&json!({
-                "workspace_mode": self.workspace_mode.as_slug(),
-                "backplot_file": file_path.as_ref().map(|p| p.display().to_string()).unwrap_or(source_label),
-                "in_flight": self.backplot.worker_in_flight,
-                "generation": self.backplot.job_generation,
-            }))));
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            if wait_for_completion {
+                let job_gen = tab.backplot.job_generation;
+                tab.backplot
+                    .pending_mcp_replies
+                    .push(PendingBackplotMcpReply {
+                        generation: job_gen,
+                        strict,
+                        engine,
+                        resolution,
+                        reply_tx,
+                    });
+            } else {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(CallToolResult::json(&json!({
+                    "workspace_mode": tab.workspace_mode.as_slug(),
+                    "backplot_file": file_path.as_ref().map(|p| p.display().to_string()).unwrap_or(source_label),
+                    "in_flight": tab.backplot.worker_in_flight,
+                    "generation": tab.backplot.job_generation,
+                }))));
+            }
         }
         ctx.request_repaint();
     }
@@ -941,6 +1027,9 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         args: &Value,
     ) -> Result<CallToolResult, McpError> {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
         let model_id = json_str(args, "model_id")
             .map(str::trim)
             .filter(|s| !s.is_empty());
@@ -949,7 +1038,7 @@ impl ChipCutterApp {
                 "gui_select_model requires 'model_id'",
             ));
         };
-        let Some(model_idx) = self
+        let Some(model_idx) = tab
             .project
             .models
             .iter()
@@ -963,22 +1052,22 @@ impl ChipCutterApp {
             .get("body_index")
             .and_then(Value::as_u64)
             .and_then(|v| u32::try_from(v).ok());
-        self.workspace_mode = WorkspaceMode::CamProject;
-        self.selection.inspector_focus = InspectorFocus::Model { model_idx };
+        tab.workspace_mode = WorkspaceMode::CamProject;
+        tab.selection.inspector_focus = InspectorFocus::Model { model_idx };
         if let Some(bi) = body_index {
-            self.selection.selected_setup_part = Some(chip_cad::PartKey::model_body(
-                self.project.models[model_idx].id.clone(),
+            tab.selection.selected_setup_part = Some(chip_cad::PartKey::model_body(
+                tab.project.models[model_idx].id.clone(),
                 bi,
             ));
-        } else if self.project.models[model_idx].role.is_part() {
-            self.selection.selected_setup_part = Some(chip_cad::PartKey::whole_model(
-                self.project.models[model_idx].id.clone(),
+        } else if tab.project.models[model_idx].role.is_part() {
+            tab.selection.selected_setup_part = Some(chip_cad::PartKey::whole_model(
+                tab.project.models[model_idx].id.clone(),
             ));
         }
         ctx.request_repaint();
         CallToolResult::json(&json!({
             "model_idx": model_idx,
-            "model_id": self.project.models[model_idx].id,
+            "model_id": tab.project.models[model_idx].id,
             "body_index": body_index,
         }))
     }
@@ -988,15 +1077,18 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         args: &Value,
     ) -> Result<CallToolResult, McpError> {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return Ok(CallToolResult::error(NO_TAB_OPEN_ERR));
+        };
         let setup_idx = if let Some(s_sel) = json_str_or_usize(args, "setup") {
-            match resolve_setup_idx(&self.project, Some(&s_sel)) {
+            match resolve_setup_idx(&tab.project, Some(&s_sel)) {
                 Ok(idx) => idx,
                 Err(e) => return Ok(CallToolResult::error(e)),
             }
         } else {
-            self.selection.active_setup_idx
+            tab.selection.active_setup_idx
         };
-        if setup_idx >= self.project.setups.len() {
+        if setup_idx >= tab.project.setups.len() {
             return Ok(CallToolResult::error(format!(
                 "invalid setup index {setup_idx}"
             )));
@@ -1013,28 +1105,28 @@ impl ChipCutterApp {
             .get("body_index")
             .and_then(Value::as_u64)
             .and_then(|v| u32::try_from(v).ok());
-        self.workspace_mode = WorkspaceMode::CamProject;
-        self.selection.active_setup_idx = setup_idx;
-        self.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
-        self.selection.setup_tab = SetupTab::Wcs;
-        self.selection.selected_setup_part = Some(chip_cad::PartKey {
+        tab.workspace_mode = WorkspaceMode::CamProject;
+        tab.selection.active_setup_idx = setup_idx;
+        tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
+        tab.selection.setup_tab = SetupTab::Wcs;
+        tab.selection.selected_setup_part = Some(chip_cad::PartKey {
             model_id: mid.to_string(),
             body_index,
             instance_id: None,
         });
         if let Some(enable_gizmo) = args.get("enable_gizmo").and_then(Value::as_bool) {
-            self.selection.part_gizmo.enabled = enable_gizmo;
+            tab.selection.part_gizmo.enabled = enable_gizmo;
         }
-        self.assets
-            .sync_active_setup_composed_model(&self.project, setup_idx);
-        self.workers.cached_frame_geo = None;
+        tab.assets
+            .sync_active_setup_composed_model(&tab.project, setup_idx);
+        tab.workers.cached_frame_geo = None;
         ctx.request_repaint();
         CallToolResult::json(&json!({
             "setup_idx": setup_idx,
-            "setup_id": self.project.setups[setup_idx].id,
+            "setup_id": tab.project.setups[setup_idx].id,
             "model_id": mid,
             "body_index": body_index,
-            "gizmo_enabled": self.selection.part_gizmo.enabled,
+            "gizmo_enabled": tab.selection.part_gizmo.enabled,
         }))
     }
 }

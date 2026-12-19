@@ -184,7 +184,8 @@ pub(super) fn run_m8_palette_status_diagnostics(
         CommandId::OpenToolLibrary,
         CommandId::OpenMachineManager,
         CommandId::OpenProjectProperties,
-        CommandId::OpenWelcomeScreen,
+        CommandId::NewTab,
+        CommandId::CloseTab,
         CommandId::OpenSampleGallery,
         CommandId::ResetWorkspaceLayout,
     ];

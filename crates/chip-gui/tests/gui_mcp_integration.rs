@@ -467,7 +467,7 @@ fn embedded_gui_mcp_live_roundtrip_tools_undo_camera_visibility_and_focus() {
 
     let tools_list = call(&mut app, 2, "tools/list", json!({}));
     let tools = tools_list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 60, "expected 51 core + 9 GUI = 60 tools");
+    assert_eq!(tools.len(), 61, "expected 52 core + 9 GUI = 61 tools");
     for expected_gui_tool in [
         "gui_get_session_state",
         "gui_set_camera",

@@ -1,5 +1,7 @@
+use chip_project::{ProjectDocument, UndoHistory};
+
 use crate::{
-    app::ChipCutterApp,
+    app::{ChipCutterApp, tabs::PendingCloseKind},
     panels::{
         InspectorFocus,
         about::{AboutModalState, show_about_modal},
@@ -18,8 +20,7 @@ use crate::{
         tool_library::{ToolLibraryMachineContext, ToolLibraryModalState},
         vector_import_modal::{VectorImportModalState, VectorModalAction, VectorModalCtx},
         welcome_gallery::{
-            SampleGalleryModalState, WelcomeGalleryAction, WelcomeModalState,
-            show_sample_gallery_modal, show_welcome_modal,
+            SampleGalleryModalState, WelcomeGalleryAction, show_sample_gallery_modal,
         },
         workholding_wizards::{
             FixturePlateWizardModalState, FlipJigWizardModalState, SoftJawWizardModalState,
@@ -40,7 +41,6 @@ pub struct ModalStates {
     pub(crate) settings: SettingsModalState,
     pub(crate) mesh_import: MeshImportModalState,
     pub(crate) vector_import: VectorImportModalState,
-    pub(crate) welcome: WelcomeModalState,
     pub(crate) sample_gallery: SampleGalleryModalState,
     pub(crate) command_palette: CommandPaletteState,
     pub(crate) shortcut_cheatsheet: ShortcutCheatsheetState,
@@ -68,7 +68,6 @@ impl ModalStates {
             settings: SettingsModalState::default(),
             mesh_import: MeshImportModalState::default(),
             vector_import: VectorImportModalState::default(),
-            welcome: WelcomeModalState::default(),
             sample_gallery: SampleGalleryModalState::default(),
             command_palette: CommandPaletteState::default(),
             shortcut_cheatsheet: ShortcutCheatsheetState::default(),
@@ -82,72 +81,122 @@ impl ModalStates {
 }
 
 impl ChipCutterApp {
+    /// Dispatches actions emitted by the embedded zero-tab Welcome View (`show_welcome_view`).
+    pub(crate) fn handle_welcome_action(
+        &mut self,
+        action: WelcomeGalleryAction,
+        ctx: &egui::Context,
+    ) {
+        match action {
+            WelcomeGalleryAction::NewProject => {
+                self.open_new_blank_tab("Untitled Job");
+            }
+            WelcomeGalleryAction::OpenProjectDialog => self.open_project_dialog(ctx),
+            WelcomeGalleryAction::OpenGCodeBackplot => self.open_gcode_backplot_dialog(ctx),
+            WelcomeGalleryAction::ImportStepDialog => self.open_step_dialog(ctx),
+            WelcomeGalleryAction::ImportMeshDialog => {
+                self.modals.mesh_import.open_with_file_picker();
+            }
+            WelcomeGalleryAction::ImportVectorDialog => {
+                self.modals.vector_import.open_with_file_picker();
+            }
+            WelcomeGalleryAction::StartPure2dSketchJob => {
+                self.open_new_blank_tab("Pure-2D Sketch Job");
+                self.create_new_setup_xy_sketch();
+                self.fit_scene_to_viewport();
+            }
+            WelcomeGalleryAction::OpenSampleGallery => {
+                self.modals.sample_gallery.open = true;
+            }
+            WelcomeGalleryAction::LoadSample(id) => self.load_sample_project(id, ctx),
+            WelcomeGalleryAction::OpenRecentPath(path) => {
+                self.open_any_path(&path, ctx.clone());
+            }
+            WelcomeGalleryAction::ClearRecentFiles => {
+                self.session.prefs.clear_recent_files();
+                if self.self_test.is_none() && !self.session.suppress_prefs_save && !cfg!(test) {
+                    let _ = save_prefs(&self.session.prefs);
+                    self.session.last_saved_prefs = self.session.prefs.clone();
+                }
+            }
+        }
+    }
+
     /// Applies side-effect actions emitted by either the `Edit -> Project Properties...` modal
     /// or the right-hand **Project Inspector** pane (`InspectorFocus::Project`).
     pub(crate) fn apply_project_properties_actions(
         &mut self,
         pp_actions: crate::panels::project_properties::ProjectPropertiesActions,
     ) {
-        if let Some(new_name) = pp_actions.rename_project {
-            let trimmed = new_name.trim();
-            if !trimmed.is_empty() && trimmed != self.project.project_name {
-                self.history
-                    .record_before_edit("Rename Project", None, &self.project);
-                self.project.project_name = trimmed.to_string();
-                self.logs.push(format!(
-                    "Renamed project to '{}'.",
-                    self.project.project_name
-                ));
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            if let Some(new_name) = pp_actions.rename_project {
+                let trimmed = new_name.trim();
+                if !trimmed.is_empty() && trimmed != tab.project.project_name {
+                    tab.history
+                        .record_before_edit("Rename Project", None, &tab.project);
+                    tab.project.project_name = trimmed.to_string();
+                    tab.logs.push(format!(
+                        "Renamed project to '{}'.",
+                        tab.project.project_name
+                    ));
+                }
             }
-        }
-        if let Some(new_units) = pp_actions.display_units_changed
-            && new_units != self.project.display_units
-        {
-            self.history
-                .record_before_edit("Change Display Units", None, &self.project);
-            self.project.display_units = new_units;
-            self.refresh_dependent_expressions();
+            if let Some(new_units) = pp_actions.display_units_changed
+                && new_units != tab.project.display_units
+            {
+                tab.history
+                    .record_before_edit("Change Display Units", None, &tab.project);
+                tab.project.display_units = new_units;
+                tab.refresh_dependent_expressions();
+            }
+            if let Some(new_mat) = pp_actions.workpiece_material_changed
+                && tab.project.workpiece_material.as_ref() != Some(&new_mat)
+            {
+                let coalesce_key = pp_actions
+                    .workpiece_material_coalesce
+                    .then_some("project_workpiece_material_custom");
+                tab.history.record_before_edit(
+                    "Change Workpiece Material",
+                    coalesce_key,
+                    &tab.project,
+                );
+                tab.project.workpiece_material = Some(new_mat);
+                let mat_name = tab.project.effective_workpiece_material().name;
+                tab.logs
+                    .push(format!("Set project workpiece material to '{mat_name}'."));
+            }
+            if pp_actions.apply_matching_presets_to_ops {
+                let (needing, _) = tab.project.count_operations_needing_preset_match();
+                if needing > 0 {
+                    tab.history.record_before_edit(
+                        "Apply Matching Material Presets",
+                        None,
+                        &tab.project,
+                    );
+                    let updated = tab.project.apply_matching_presets_for_material();
+                    let mat_name = tab.project.effective_workpiece_material().name;
+                    tab.logs.push(format!(
+                        "Applied matching '{mat_name}' presets to {updated} operation(s) (user overrides preserved)."
+                    ));
+                }
+            }
         }
         if let Some(new_mid) = pp_actions.switch_machine_id {
             self.request_machine_switch(new_mid, false);
         }
-        if let Some(new_mat) = pp_actions.workpiece_material_changed
-            && self.project.workpiece_material.as_ref() != Some(&new_mat)
-        {
-            let coalesce_key = pp_actions
-                .workpiece_material_coalesce
-                .then_some("project_workpiece_material_custom");
-            self.history.record_before_edit(
-                "Change Workpiece Material",
-                coalesce_key,
-                &self.project,
-            );
-            self.project.workpiece_material = Some(new_mat);
-            let mat_name = self.project.effective_workpiece_material().name;
-            self.logs
-                .push(format!("Set project workpiece material to '{mat_name}'."));
-        }
-        if pp_actions.apply_matching_presets_to_ops {
-            let (needing, _) = self.project.count_operations_needing_preset_match();
-            if needing > 0 {
-                self.history.record_before_edit(
-                    "Apply Matching Material Presets",
-                    None,
-                    &self.project,
-                );
-                let updated = self.project.apply_matching_presets_for_material();
-                let mat_name = self.project.effective_workpiece_material().name;
-                self.logs.push(format!(
-                    "Applied matching '{mat_name}' presets to {updated} operation(s) (user overrides preserved)."
-                ));
-            }
-        }
         if pp_actions.open_machine_manager {
-            let cur_id = self.project.effective_machine_id().to_string();
+            let cur_id = self.active_machine_id_string();
             self.modals
                 .machine_manager
                 .open_selecting(&self.machines, &cur_id);
         }
+    }
+
+    pub(crate) fn active_machine_id_string(&self) -> String {
+        self.tab_manager.active_tab().map_or_else(
+            || self.session.prefs.default_machine_id.clone(),
+            |t| t.project.effective_machine_id().to_string(),
+        )
     }
 
     /// Opens the Tool Library Manager, optionally focusing and scrolling to `select_tool_id`.
@@ -158,7 +207,10 @@ impl ChipCutterApp {
         self.modals.tool_library.open = true;
         if let Some(tid) = select_tool_id {
             if !self.global_tools.tools.iter().any(|t| &t.id == tid)
-                && let Some(pt) = self.project.tool(tid).cloned()
+                && let Some(pt) = self
+                    .tab_manager
+                    .active_tab()
+                    .and_then(|t| t.project.tool(tid).cloned())
             {
                 self.global_tools.tools.push(pt);
             }
@@ -176,7 +228,15 @@ impl ChipCutterApp {
     /// Tool Library. If existing operations use tools absent from the target machine, opens the
     /// interactive **Swap Machine Tools** dialog; otherwise switches immediately.
     pub(crate) fn request_machine_switch(&mut self, target_machine_id: String, sync_setups: bool) {
-        let current_mid = self.project.effective_machine_id().to_string();
+        let Some(current_mid) = self
+            .tab_manager
+            .active_tab()
+            .map(|t| t.project.effective_machine_id().to_string())
+        else {
+            self.session.prefs.default_machine_id = target_machine_id;
+            self.sync_active_machine_tools();
+            return;
+        };
         if current_mid.eq_ignore_ascii_case(&target_machine_id) && !sync_setups {
             return;
         }
@@ -186,14 +246,19 @@ impl ChipCutterApp {
             .find(|m| m.id.eq_ignore_ascii_case(&target_machine_id))
             .cloned()
         else {
-            self.history
-                .record_before_edit("Change Target Machine", None, &self.project);
-            self.project.machine_id = Some(target_machine_id);
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.history
+                    .record_before_edit("Change Target Machine", None, &tab.project);
+                tab.project.machine_id = Some(target_machine_id);
+            }
             self.sync_active_machine_tools();
             return;
         };
 
-        let plan = self.project.plan_machine_tool_swap(&target_machine);
+        let plan = match self.tab_manager.active_tab() {
+            Some(tab) => tab.project.plan_machine_tool_swap(&target_machine),
+            None => return,
+        };
         if plan.needs_user_prompt() {
             let source_name = self
                 .machines
@@ -207,35 +272,59 @@ impl ChipCutterApp {
                 sync_setups,
             );
         } else {
-            self.history
-                .record_before_edit("Change Target Machine", None, &self.project);
-            self.project
-                .apply_machine_defaults(&target_machine, sync_setups);
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.history
+                    .record_before_edit("Change Target Machine", None, &tab.project);
+                tab.project
+                    .apply_machine_defaults(&target_machine, sync_setups);
+                tab.workers.cached_frame_geo = None;
+                tab.logs.push(format!(
+                    "[MACHINES] Switched project machine to '{}'.",
+                    target_machine.name
+                ));
+            }
             self.sync_active_machine_tools();
-            self.workers.cached_frame_geo = None;
-            self.logs.push(format!(
-                "[MACHINES] Switched project machine to '{}'.",
-                target_machine.name
-            ));
         }
     }
 
     pub(crate) fn show_primary_modals(&mut self, ctx: &egui::Context) {
-        let active_mid = self.project.effective_machine_id().to_string();
-        let tl_actions = self.modals.tool_library.show_with_machine(
-            ctx,
-            &mut self.global_tools,
-            &mut self.project,
-            &mut self.history,
-            &mut self.logs,
-            Some(ToolLibraryMachineContext {
-                machines: &self.machines,
-                active_machine_id: &active_mid,
-                preferred_tool_ids: &self.global_tool_catalog.preferred_tool_ids,
-                user_tool_ids: &mut self.global_tool_catalog.user_tool_ids,
-                builtin_tool_ids: &self.global_tool_catalog.builtin_tool_ids,
-            }),
-        );
+        let active_mid = self.active_machine_id_string();
+        let tl_actions = if let Some(tab) = self.tab_manager.active_tab_mut() {
+            self.modals.tool_library.show_with_machine(
+                ctx,
+                &mut self.global_tools,
+                &mut tab.project,
+                &mut tab.history,
+                &mut tab.logs,
+                Some(ToolLibraryMachineContext {
+                    machines: &self.machines,
+                    active_machine_id: &active_mid,
+                    preferred_tool_ids: &self.global_tool_catalog.preferred_tool_ids,
+                    user_tool_ids: &mut self.global_tool_catalog.user_tool_ids,
+                    builtin_tool_ids: &self.global_tool_catalog.builtin_tool_ids,
+                }),
+            )
+        } else if self.modals.tool_library.open {
+            let mut scratch_proj = ProjectDocument::new("Untitled Job");
+            let mut scratch_hist = UndoHistory::new(4);
+            self.modals.tool_library.show_with_machine(
+                ctx,
+                &mut self.global_tools,
+                &mut scratch_proj,
+                &mut scratch_hist,
+                &mut self.global_logs,
+                Some(ToolLibraryMachineContext {
+                    machines: &self.machines,
+                    active_machine_id: &active_mid,
+                    preferred_tool_ids: &self.global_tool_catalog.preferred_tool_ids,
+                    user_tool_ids: &mut self.global_tool_catalog.user_tool_ids,
+                    builtin_tool_ids: &self.global_tool_catalog.builtin_tool_ids,
+                }),
+            )
+        } else {
+            Default::default()
+        };
+
         if tl_actions.save_user_global_tools {
             let selected_id = self
                 .global_tools
@@ -272,7 +361,7 @@ impl ChipCutterApp {
             self.request_machine_switch(new_mid, false);
         }
         if tl_actions.clone_active_machine {
-            let src_id = self.project.effective_machine_id().to_string();
+            let src_id = self.active_machine_id_string();
             if let Some(src) = self
                 .machines
                 .iter()
@@ -293,9 +382,11 @@ impl ChipCutterApp {
                             "Cloned '{}' -> editable custom machine '{}' ({}).",
                             src.name, cloned.name, cloned.id
                         );
-                        self.logs.push(format!("[MACHINES] {msg}"));
+                        self.push_log(format!("[MACHINES] {msg}"));
                         self.modals.tool_library.status_banner = Some(msg);
-                        self.project.machine_id = Some(cloned.id.clone());
+                        if let Some(tab) = self.tab_manager.active_tab_mut() {
+                            tab.project.machine_id = Some(cloned.id.clone());
+                        }
                         self.machines.push(cloned);
                         self.sync_active_machine_tools();
                     }
@@ -307,7 +398,7 @@ impl ChipCutterApp {
             }
         }
         if tl_actions.save_active_machine_tools {
-            let cur_id = self.project.effective_machine_id().to_string();
+            let cur_id = self.active_machine_id_string();
             if let Some(m) = self
                 .machines
                 .iter_mut()
@@ -322,21 +413,31 @@ impl ChipCutterApp {
             }
         }
         if tl_actions.open_machine_manager {
-            let cur_id = self.project.effective_machine_id().to_string();
+            let cur_id = self.active_machine_id_string();
             self.modals
                 .machine_manager
                 .open_selecting(&self.machines, &cur_id);
         }
 
-        let active_mid_now = self.project.effective_machine_id().to_string();
+        let active_mid_now = self.active_machine_id_string();
         let default_pref_mid = self.session.prefs.default_machine_id.clone();
-        let mm_actions = self.modals.machine_manager.show(
-            ctx,
-            &mut self.machines,
-            &active_mid_now,
-            &default_pref_mid,
-            &mut self.logs,
-        );
+        let mm_actions = if let Some(tab) = self.tab_manager.active_tab_mut() {
+            self.modals.machine_manager.show(
+                ctx,
+                &mut self.machines,
+                &active_mid_now,
+                &default_pref_mid,
+                &mut tab.logs,
+            )
+        } else {
+            self.modals.machine_manager.show(
+                ctx,
+                &mut self.machines,
+                &active_mid_now,
+                &default_pref_mid,
+                &mut self.global_logs,
+            )
+        };
         if let Some((mid, sync_setups)) = mm_actions.select_project_machine {
             self.request_machine_switch(mid, sync_setups);
         }
@@ -344,7 +445,11 @@ impl ChipCutterApp {
             self.session.prefs.default_machine_id = def_mid;
         }
         if let Some(tl_mid) = mm_actions.open_tool_library_for_machine {
-            self.project.machine_id = Some(tl_mid);
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.project.machine_id = Some(tl_mid);
+            } else {
+                self.session.prefs.default_machine_id = tl_mid;
+            }
             self.sync_active_machine_tools();
             self.modals.tool_library.open = true;
         }
@@ -352,116 +457,189 @@ impl ChipCutterApp {
             self.sync_active_machine_tools();
         }
 
-        if self.modals.post_profile_inspector.open {
-            let proj_dir = self.active_project_dir().map(std::path::Path::to_path_buf);
-            self.gcode_panel.ensure_profiles_loaded(proj_dir.as_deref());
-            let active_post_id = self
+        if self.modals.post_profile_inspector.open
+            && let Some(tab) = self.tab_manager.active_tab_mut()
+        {
+            let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
+            tab.gcode_panel.ensure_profiles_loaded(proj_dir.as_deref());
+            let active_post_id = tab
                 .project
                 .setups
-                .get(self.selection.active_setup_idx)
+                .get(tab.selection.active_setup_idx)
                 .map_or_else(|| "grbl".to_string(), |s| s.post_profile.clone());
             let post_actions = self.modals.post_profile_inspector.show(
                 ctx,
-                self.gcode_panel.available_profiles_mut(),
+                tab.gcode_panel.available_profiles_mut(),
                 &active_post_id,
-                &mut self.logs,
+                &mut tab.logs,
             );
             if let Some(new_pid) = post_actions.select_setup_post_id
-                && self.selection.active_setup_idx < self.project.setups.len()
+                && tab.selection.active_setup_idx < tab.project.setups.len()
             {
-                self.history
-                    .record_before_edit("Change Post Profile", None, &self.project);
-                self.project.setups[self.selection.active_setup_idx].post_profile = new_pid;
-                self.gcode_panel.invalidate_preview();
+                tab.history
+                    .record_before_edit("Change Post Profile", None, &tab.project);
+                tab.project.setups[tab.selection.active_setup_idx].post_profile = new_pid;
+                tab.gcode_panel.invalidate_preview();
             }
             if post_actions.profiles_modified {
-                self.gcode_panel.refresh_profiles(proj_dir.as_deref());
-                self.gcode_panel.invalidate_preview();
+                tab.gcode_panel.refresh_profiles(proj_dir.as_deref());
+                tab.gcode_panel.invalidate_preview();
             }
         }
 
         if let Some(commit) = self.modals.machine_tool_swap.show(ctx, self.theme) {
-            self.history
-                .record_before_edit("Switch Machine & Swap Tools", None, &self.project);
-            let summary = self.project.apply_machine_tool_swap(
-                &commit.target_machine,
-                commit.sync_setups,
-                &commit.choices,
-                commit.prune_replaced_unused,
-            );
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.history
+                    .record_before_edit("Switch Machine & Swap Tools", None, &tab.project);
+                let summary = tab.project.apply_machine_tool_swap(
+                    &commit.target_machine,
+                    commit.sync_setups,
+                    &commit.choices,
+                    commit.prune_replaced_unused,
+                );
+                tab.workers.cached_frame_geo = None;
+                tab.logs.push(format!(
+                    "[MACHINES] Switched to '{}': swapped {} tool(s), updated {} op(s), removed {} unused tool(s).",
+                    commit.target_machine.name,
+                    summary.replaced_tool_count,
+                    summary.updated_operation_count,
+                    summary.pruned_unused_count
+                ));
+            }
             self.sync_active_machine_tools();
-            self.workers.cached_frame_geo = None;
-            self.logs.push(format!(
-                "[MACHINES] Switched to '{}': swapped {} tool(s), updated {} op(s), removed {} unused tool(s).",
-                commit.target_machine.name,
-                summary.replaced_tool_count,
-                summary.updated_operation_count,
-                summary.pruned_unused_count
-            ));
         }
 
-        let pp_actions = show_project_properties_modal(
-            ctx,
-            &mut self.modals.project_properties,
-            ProjectPropertiesCtx {
-                project: &self.project,
-                project_file_path: self.session.project_file_path.as_deref(),
-                machines: &self.machines,
-            },
-        );
-        self.apply_project_properties_actions(pp_actions);
+        if let Some(tab) = self.tab_manager.active_tab() {
+            let pp_actions = show_project_properties_modal(
+                ctx,
+                &mut self.modals.project_properties,
+                ProjectPropertiesCtx {
+                    project: &tab.project,
+                    project_file_path: tab.session.project_file_path.as_deref(),
+                    machines: &self.machines,
+                },
+            );
+            self.apply_project_properties_actions(pp_actions);
+        }
 
-        let gpu_info_owned = self.sim_panel.gpu_adapter_info().cloned();
         let mcp_telemetry = self.mcp_telemetry_snapshot();
         let mcp_override_owned = self.mcp.launch_override.clone();
-        let settings_actions = show_settings_modal(
-            ctx,
-            &mut self.modals.settings,
-            SettingsModalCtx {
-                theme: self.theme,
-                project_units: self.project.display_units,
-                prefs: &mut self.session.prefs,
-                mouse_preset: &mut self.camera.mouse_preset,
-                orbit_mode: &mut self.camera.orbit_mode,
-                orthographic: self.camera.projection.is_orthographic(),
-                show_z_planes: &mut self.overlay_prefs.show_z_planes,
-                show_all_setup_toolpaths: &mut self.overlay_prefs.show_all_setup_toolpaths,
-                show_grid: &mut self.highlight.show_grid,
-                sim_engine: &mut self.sim_panel.engine,
-                sim_resolution: &mut self.sim_panel.resolution,
-                sim_backend: &mut self.sim_panel.backend_choice,
-                sim_mesh_skinning: &mut self.sim_panel.mesh_skinning,
-                gpu_adapter_info: gpu_info_owned.as_ref(),
-                machines: &self.machines,
-                mcp_telemetry: &mcp_telemetry,
-                mcp_launch_override: mcp_override_owned.as_ref(),
-            },
-        );
+        let settings_actions = if let Some(tab) = self.tab_manager.active_tab_mut() {
+            let gpu_info_owned = tab.sim_panel.gpu_adapter_info().cloned();
+            show_settings_modal(
+                ctx,
+                &mut self.modals.settings,
+                SettingsModalCtx {
+                    theme: self.theme,
+                    project_units: tab.project.display_units,
+                    prefs: &mut self.session.prefs,
+                    mouse_preset: &mut tab.camera.mouse_preset,
+                    orbit_mode: &mut tab.camera.orbit_mode,
+                    orthographic: tab.camera.projection.is_orthographic(),
+                    show_z_planes: &mut tab.overlay_prefs.show_z_planes,
+                    show_all_setup_toolpaths: &mut tab.overlay_prefs.show_all_setup_toolpaths,
+                    show_grid: &mut tab.highlight.show_grid,
+                    sim_engine: &mut tab.sim_panel.engine,
+                    sim_resolution: &mut tab.sim_panel.resolution,
+                    sim_backend: &mut tab.sim_panel.backend_choice,
+                    sim_mesh_skinning: &mut tab.sim_panel.mesh_skinning,
+                    gpu_adapter_info: gpu_info_owned.as_ref(),
+                    machines: &self.machines,
+                    mcp_telemetry: &mcp_telemetry,
+                    mcp_launch_override: mcp_override_owned.as_ref(),
+                },
+            )
+        } else if self.modals.settings.open {
+            let mut mouse_preset = self.session.prefs.mouse_preset;
+            let mut orbit_mode = self.session.prefs.orbit_mode;
+            let orthographic = self.session.prefs.orthographic;
+            let mut show_z_planes = true;
+            let mut show_all_setup_toolpaths = true;
+            let mut show_grid = true;
+            let mut sim_engine = self.session.prefs.sim_engine;
+            let mut sim_resolution = self.session.prefs.sim_resolution;
+            let mut sim_backend = self.session.prefs.sim_backend;
+            let mut sim_mesh_skinning = self.session.prefs.sim_mesh_skinning;
+            #[cfg(feature = "gpu-compute")]
+            let gpu_info_owned = self
+                .shared_gpu_ctx
+                .as_ref()
+                .map(|g| g.adapter_info().clone());
+            #[cfg(not(feature = "gpu-compute"))]
+            let gpu_info_owned: Option<chip_sim::ActiveSimBackendInfo> = None;
+            let act = show_settings_modal(
+                ctx,
+                &mut self.modals.settings,
+                SettingsModalCtx {
+                    theme: self.theme,
+                    project_units: self.session.prefs.default_units,
+                    prefs: &mut self.session.prefs,
+                    mouse_preset: &mut mouse_preset,
+                    orbit_mode: &mut orbit_mode,
+                    orthographic,
+                    show_z_planes: &mut show_z_planes,
+                    show_all_setup_toolpaths: &mut show_all_setup_toolpaths,
+                    show_grid: &mut show_grid,
+                    sim_engine: &mut sim_engine,
+                    sim_resolution: &mut sim_resolution,
+                    sim_backend: &mut sim_backend,
+                    sim_mesh_skinning: &mut sim_mesh_skinning,
+                    gpu_adapter_info: gpu_info_owned.as_ref(),
+                    machines: &self.machines,
+                    mcp_telemetry: &mcp_telemetry,
+                    mcp_launch_override: mcp_override_owned.as_ref(),
+                },
+            );
+            self.session.prefs.mouse_preset = mouse_preset;
+            self.session.prefs.orbit_mode = orbit_mode;
+            self.session.prefs.sim_engine = sim_engine;
+            self.session.prefs.sim_resolution = sim_resolution;
+            self.session.prefs.sim_backend = sim_backend;
+            self.session.prefs.sim_mesh_skinning = sim_mesh_skinning;
+            act
+        } else {
+            Default::default()
+        };
+
         self.sync_mcp_read_only_flag();
         if let Some(new_theme) = settings_actions.theme_changed {
             self.set_theme(ctx, new_theme);
         }
         if let Some(new_units) = settings_actions.project_units_changed {
-            self.history
-                .record_before_edit("Change Display Units", None, &self.project);
-            self.project.display_units = new_units;
-            self.refresh_dependent_expressions();
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.history
+                    .record_before_edit("Change Display Units", None, &tab.project);
+                tab.project.display_units = new_units;
+                tab.refresh_dependent_expressions();
+            } else {
+                self.session.prefs.default_units = new_units;
+            }
         }
         if let Some(new_orbit) = settings_actions.orbit_mode_changed {
-            self.camera.set_orbit_mode(new_orbit);
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.camera.set_orbit_mode(new_orbit);
+            } else {
+                self.session.prefs.orbit_mode = new_orbit;
+            }
         }
-        if let Some(want_ortho) = settings_actions.projection_changed
-            && want_ortho != self.camera.projection.is_orthographic()
-        {
-            self.camera.toggle_projection();
+        if let Some(want_ortho) = settings_actions.projection_changed {
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                if want_ortho != tab.camera.projection.is_orthographic() {
+                    tab.camera.toggle_projection();
+                }
+            } else {
+                self.session.prefs.orthographic = want_ortho;
+            }
         }
         if settings_actions.reset_workspace_layout {
             self.tree = crate::layout::create_default_workspace_tree();
             self.session.prefs.layout_shares = Default::default();
         }
         if settings_actions.sim_rerun_requested
-            && !self.sim_panel.is_busy()
-            && self.sim_panel.active_result.is_some()
+            && self
+                .tab_manager
+                .active_tab()
+                .is_some_and(|t| !t.sim_panel.is_busy() && t.sim_panel.active_result.is_some())
         {
             self.trigger_active_setup_simulation(ctx);
         }
@@ -469,7 +647,7 @@ impl ChipCutterApp {
             ctx.request_repaint();
         }
         if settings_actions.open_machine_manager {
-            let cur_id = self.project.effective_machine_id().to_string();
+            let cur_id = self.active_machine_id_string();
             self.modals
                 .machine_manager
                 .open_selecting(&self.machines, &cur_id);
@@ -500,11 +678,9 @@ impl ChipCutterApp {
             ctx.request_repaint();
         }
 
-        if let Some(mesh_commit) = self
-            .modals
-            .mesh_import
-            .show(ctx, self.project.display_units)
-        {
+        let display_units = self.display_unit();
+        if let Some(mesh_commit) = self.modals.mesh_import.show(ctx, display_units) {
+            self.ensure_active_tab();
             self.spawn_mesh_bytes_load(
                 mesh_commit.source_name,
                 mesh_commit.raw_bytes,
@@ -515,133 +691,132 @@ impl ChipCutterApp {
             );
         }
 
-        let proj_path_clone = self.session.project_file_path.clone();
-        if let Some(vec_act) = self.modals.vector_import.show(
-            ctx,
-            VectorModalCtx {
-                project: &mut self.project,
-                project_file_path: proj_path_clone.as_deref(),
-                active_setup_idx: self.selection.active_setup_idx,
-                global_tools: &self.global_tools,
-                history: &mut self.history,
-                logs: &mut self.logs,
-            },
-        ) {
-            match vec_act {
-                VectorModalAction::AppendedSketch { .. } => {
-                    self.workers.cached_frame_geo = None;
-                    if self.assets.model.is_none() {
-                        self.fit_scene_to_viewport();
+        if self.modals.vector_import.open {
+            let was_welcome = self.tab_manager.is_welcome_view();
+            if was_welcome {
+                let mut scratch_proj = ProjectDocument::new("Pure-2D Job");
+                scratch_proj.display_units = self.session.prefs.default_units;
+                let mut scratch_hist = UndoHistory::new(10);
+                let mut scratch_logs = Vec::new();
+                if let Some(vec_act) = self.modals.vector_import.show(
+                    ctx,
+                    VectorModalCtx {
+                        project: &mut scratch_proj,
+                        project_file_path: None,
+                        active_setup_idx: 0,
+                        global_tools: &self.global_tools,
+                        history: &mut scratch_hist,
+                        logs: &mut scratch_logs,
+                    },
+                ) {
+                    let tab_name = scratch_proj.project_name.clone();
+                    self.open_new_blank_tab(&tab_name);
+                    if let Some(tab) = self.tab_manager.active_tab_mut() {
+                        tab.project = scratch_proj;
+                        tab.logs.extend(scratch_logs);
+                        tab.workers.cached_frame_geo = None;
+                        if matches!(vec_act, VectorModalAction::CreatedPure2dJob { .. }) {
+                            tab.selection.inspector_focus =
+                                InspectorFocus::Sketch { sketch_idx: 0 };
+                        }
                     }
-                }
-                VectorModalAction::CreatedPure2dJob { .. } => {
-                    self.prepare_for_project_replacement(None, None);
-                    self.session.project_file_path = None;
-                    self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx: 0 };
                     self.sync_active_machine_tools();
                     self.refresh_dependent_expressions();
                     self.fit_scene_to_viewport();
+                }
+            } else if let Some(tab) = self.tab_manager.active_tab_mut() {
+                let proj_path_clone = tab.session.project_file_path.clone();
+                if let Some(vec_act) = self.modals.vector_import.show(
+                    ctx,
+                    VectorModalCtx {
+                        project: &mut tab.project,
+                        project_file_path: proj_path_clone.as_deref(),
+                        active_setup_idx: tab.selection.active_setup_idx,
+                        global_tools: &self.global_tools,
+                        history: &mut tab.history,
+                        logs: &mut tab.logs,
+                    },
+                ) {
+                    match vec_act {
+                        VectorModalAction::AppendedSketch { .. } => {
+                            tab.workers.cached_frame_geo = None;
+                            let no_model = tab.assets.model.is_none();
+                            if no_model {
+                                self.fit_scene_to_viewport();
+                            }
+                        }
+                        VectorModalAction::CreatedPure2dJob { .. } => {
+                            self.prepare_for_project_replacement(None, None);
+                            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                                tab.session.project_file_path = None;
+                                tab.session.canonical_source_path = None;
+                                tab.selection.inspector_focus =
+                                    InspectorFocus::Sketch { sketch_idx: 0 };
+                            }
+                            self.sync_active_machine_tools();
+                            self.refresh_dependent_expressions();
+                            self.fit_scene_to_viewport();
+                        }
+                    }
                 }
             }
         }
 
         // Workholding Automation Wizards (Flip-Jig Dowel Pins & Auto Soft-Jaws)
-        let wizard_cad = self
-            .assets
-            .model
-            .as_ref()
-            .map(|m| std::sync::Arc::clone(&m.doc))
-            .unwrap_or_else(|| std::sync::Arc::clone(&self.assets.empty_cad));
-        if let Some(res) = self.modals.flip_jig_wizard.show(
-            ctx,
-            &mut self.project,
-            wizard_cad.as_ref(),
-            &mut self.history,
-        ) {
-            self.selection.active_setup_idx = res.new_setup_idx;
-            self.selection.inspector_focus = InspectorFocus::Setup {
-                setup_idx: res.new_setup_idx,
-            };
-            self.highlight.show_fixtures = true;
-            self.workers.cached_frame_geo = None;
-            self.logs.push(res.log_message);
-        }
-        if let Some(res) = self.modals.fixture_plate_wizard.show(
-            ctx,
-            &mut self.project,
-            wizard_cad.as_ref(),
-            &mut self.history,
-        ) {
-            self.selection.active_setup_idx = res.focus_setup_idx;
-            self.selection.inspector_focus = InspectorFocus::Setup {
-                setup_idx: res.focus_setup_idx,
-            };
-            self.highlight.show_fixtures = true;
-            self.workers.cached_frame_geo = None;
-            self.workers.boundary_preview_cache.clear();
-            self.gcode_panel.invalidate_preview();
-            self.logs.push(res.log_message);
-        }
-        if let Some(res) = self.modals.soft_jaw_wizard.show(
-            ctx,
-            &mut self.project,
-            wizard_cad.as_ref(),
-            &mut self.history,
-        ) {
-            if let Some(s_idx) = res.new_setup_idx {
-                self.selection.active_setup_idx = s_idx;
-                self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: s_idx };
-                self.workers.cached_frame_geo = None;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            let wizard_cad = tab
+                .assets
+                .model
+                .as_ref()
+                .map(|m| std::sync::Arc::clone(&m.doc))
+                .unwrap_or_else(|| std::sync::Arc::clone(&tab.assets.empty_cad));
+            if let Some(res) = self.modals.flip_jig_wizard.show(
+                ctx,
+                &mut tab.project,
+                wizard_cad.as_ref(),
+                &mut tab.history,
+            ) {
+                tab.selection.active_setup_idx = res.new_setup_idx;
+                tab.selection.inspector_focus = InspectorFocus::Setup {
+                    setup_idx: res.new_setup_idx,
+                };
+                tab.highlight.show_fixtures = true;
+                tab.workers.cached_frame_geo = None;
+                tab.logs.push(res.log_message);
             }
-            self.logs.push(res.log_message);
+            if let Some(res) = self.modals.fixture_plate_wizard.show(
+                ctx,
+                &mut tab.project,
+                wizard_cad.as_ref(),
+                &mut tab.history,
+            ) {
+                tab.selection.active_setup_idx = res.focus_setup_idx;
+                tab.selection.inspector_focus = InspectorFocus::Setup {
+                    setup_idx: res.focus_setup_idx,
+                };
+                tab.highlight.show_fixtures = true;
+                tab.workers.cached_frame_geo = None;
+                tab.workers.boundary_preview_cache.clear();
+                tab.gcode_panel.invalidate_preview();
+                tab.logs.push(res.log_message);
+            }
+            if let Some(res) = self.modals.soft_jaw_wizard.show(
+                ctx,
+                &mut tab.project,
+                wizard_cad.as_ref(),
+                &mut tab.history,
+            ) {
+                if let Some(s_idx) = res.new_setup_idx {
+                    tab.selection.active_setup_idx = s_idx;
+                    tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: s_idx };
+                    tab.workers.cached_frame_geo = None;
+                }
+                tab.logs.push(res.log_message);
+            }
         }
     }
 
     pub(crate) fn show_overlay_modals(&mut self, ctx: &egui::Context) {
-        // Welcome Overlay, Sample Projects Gallery, Command Palette (Ctrl+K), & Shortcut Cheat-Sheet (F1 / ?)
-        if let Some(w_act) =
-            show_welcome_modal(ctx, &mut self.modals.welcome, &mut self.session.prefs)
-        {
-            match w_act {
-                WelcomeGalleryAction::OpenProjectDialog => self.open_project_dialog(ctx),
-                WelcomeGalleryAction::OpenGCodeBackplot => self.open_gcode_backplot_dialog(ctx),
-                WelcomeGalleryAction::ImportStepDialog => self.open_step_dialog(ctx),
-                WelcomeGalleryAction::ImportMeshDialog => {
-                    self.modals.mesh_import.open_with_file_picker();
-                }
-                WelcomeGalleryAction::ImportVectorDialog => {
-                    self.modals.vector_import.open_with_file_picker();
-                }
-                WelcomeGalleryAction::StartPure2dSketchJob => {
-                    self.reset_blank_project("Pure-2D Sketch Job");
-                    self.create_new_setup_xy_sketch();
-                    self.fit_scene_to_viewport();
-                }
-                WelcomeGalleryAction::OpenSampleGallery => {
-                    self.modals.sample_gallery.open = true;
-                }
-                WelcomeGalleryAction::LoadSample(id) => self.load_sample_project(id, ctx),
-                WelcomeGalleryAction::OpenRecentPath(path) => {
-                    self.open_any_path(&path, ctx.clone());
-                }
-                WelcomeGalleryAction::ClearRecentFiles => {
-                    self.session.prefs.clear_recent_files();
-                    if self.self_test.is_none() && !self.session.suppress_prefs_save && !cfg!(test)
-                    {
-                        let _ = save_prefs(&self.session.prefs);
-                        self.session.last_saved_prefs = self.session.prefs.clone();
-                    }
-                }
-                WelcomeGalleryAction::PrefsChanged => {
-                    if self.self_test.is_none() && !self.session.suppress_prefs_save && !cfg!(test)
-                    {
-                        let _ = save_prefs(&self.session.prefs);
-                        self.session.last_saved_prefs = self.session.prefs.clone();
-                    }
-                }
-            }
-        }
-
         if let Some(sample_id) = show_sample_gallery_modal(ctx, &mut self.modals.sample_gallery) {
             self.load_sample_project(sample_id, ctx);
         }
@@ -663,17 +838,30 @@ impl ChipCutterApp {
         if !self.modals.show_unsaved_close {
             return;
         }
+        let Some(pending) = self.tab_manager.pending_close.clone() else {
+            self.modals.show_unsaved_close = false;
+            return;
+        };
+        let Some(target_tab) = self.tab_manager.tab_by_id(pending.current_tab_id) else {
+            self.tab_manager.pending_close = None;
+            self.modals.show_unsaved_close = false;
+            return;
+        };
 
         let tok = ThemeTokens::for_theme(self.theme);
         let mut keep_open = self.modals.show_unsaved_close;
         let mut save_and_close = false;
         let mut discard_and_close = false;
+        let mut discard_all_and_close = false;
         let mut cancel_clicked = false;
-        let project_name = self.project.project_name.clone();
-        let target_path = self.session.project_file_path.clone();
+
+        let project_name = target_tab.display_title();
+        let target_path = target_tab.session.project_file_path.clone();
+        let dirty_count = pending.dirty_count(&self.tab_manager);
+        let is_quit = pending.kind == PendingCloseKind::QuitApp;
 
         let _ = ModalShell::new("chipcutter_unsaved_close_modal", "Unsaved Changes")
-            .fixed_width(420.0)
+            .fixed_width(440.0)
             .resizable(false)
             .show(
                 ctx,
@@ -687,6 +875,16 @@ impl ChipCutterApp {
                         .size(14.0),
                     );
                     ui.add_space(4.0);
+                    if dirty_count > 1 {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{dirty_count} open tabs have unsaved changes."
+                            ))
+                            .small()
+                            .color(tok.warn_fg),
+                        );
+                        ui.add_space(2.0);
+                    }
                     if let Some(path) = &target_path {
                         ui.label(
                             egui::RichText::new(format!("Target file: {}", path.display()))
@@ -708,27 +906,36 @@ impl ChipCutterApp {
                     modal_footer(
                         ui,
                         |ui| {
-                            if danger_button(ui, "Discard & Close")
-                                .on_hover_text(
-                                    "Exit ChipCutter immediately without saving unsaved project edits.",
-                                )
+                            if danger_button(ui, "Discard")
+                                .on_hover_text(if is_quit {
+                                    "Close this tab without saving unsaved project edits."
+                                } else {
+                                    "Close this tab immediately without saving unsaved edits."
+                                })
                                 .clicked()
                             {
                                 discard_and_close = true;
                             }
+                            if dirty_count > 1
+                                && danger_button(ui, "Discard All & Close")
+                                    .on_hover_text(
+                                        "Discard unsaved edits across all remaining tabs in this batch.",
+                                    )
+                                    .clicked()
+                            {
+                                discard_all_and_close = true;
+                            }
                         },
                         |ui| {
                             if primary_button(ui, "Save & Close")
-                                .on_hover_text(
-                                    "Save the current project to disk and then exit ChipCutter.",
-                                )
+                                .on_hover_text("Save this project tab to disk and close it.")
                                 .clicked()
                             {
                                 save_and_close = true;
                             }
                             if ui
                                 .button("Cancel")
-                                .on_hover_text("Keep ChipCutter open and return to the workspace.")
+                                .on_hover_text("Keep this project tab open and return to the workspace.")
                                 .clicked()
                             {
                                 cancel_clicked = true;
@@ -738,20 +945,20 @@ impl ChipCutterApp {
                 },
             );
 
-        if save_and_close && self.save_project_dialog() {
-            self.modals.show_unsaved_close = false;
-            self.session.allow_close_without_prompt = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if save_and_close {
+            let _ = self.resolve_pending_close_save(ctx);
+            return;
+        }
+        if discard_all_and_close {
+            self.resolve_pending_close_discard_all(ctx);
             return;
         }
         if discard_and_close {
-            self.modals.show_unsaved_close = false;
-            self.session.allow_close_without_prompt = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.resolve_pending_close_discard(ctx);
             return;
         }
         if cancel_clicked || !keep_open {
-            self.modals.show_unsaved_close = false;
+            self.resolve_pending_close_cancel();
         }
     }
 }

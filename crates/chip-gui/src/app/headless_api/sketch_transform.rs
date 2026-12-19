@@ -17,11 +17,16 @@ impl ChipCutterApp {
         rotation_deg: f64,
     ) -> Result<(f64, f64), String> {
         let setup_id = self
-            .project
-            .setups
-            .get(self.selection.active_setup_idx)
-            .or_else(|| self.project.setups.first())
-            .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
+            .tab_manager
+            .active_tab()
+            .and_then(|tab| {
+                tab.project
+                    .setups
+                    .get(tab.selection.active_setup_idx)
+                    .or_else(|| tab.project.setups.first())
+                    .map(|s| s.id.clone())
+            })
+            .unwrap_or_else(|| "setup_1".to_string());
         let proj_path = self.virtual_project_file_path();
         let stored_path = proj_path.as_deref().and_then(|p| {
             self.modals
@@ -54,6 +59,9 @@ impl ChipCutterApp {
         sketch_idx: usize,
     ) -> Result<Option<(f64, f64)>, String> {
         let sk = self
+            .tab_manager
+            .active_tab()
+            .ok_or_else(|| "no active project tab".to_string())?
             .project
             .sketches
             .get(sketch_idx)
@@ -61,7 +69,7 @@ impl ChipCutterApp {
         Ok(sk.bounding_box_2d().map(|b| (b.size().x, b.size().y)))
     }
 
-    /// Applies a whole-layer [`SketchTransform2D`] to `self.project.sketches[sketch_idx]` with a
+    /// Applies a whole-layer [`SketchTransform2D`] to the active tab's `project.sketches[sketch_idx]` with a
     /// single atomic `"Transform Sketch Layer"` Undo snapshot, marks sketch-dependent CAM
     /// operations dirty, and returns the post-transform `(width_mm, height_mm)`.
     pub fn transform_sketch_layer_headless(
@@ -69,24 +77,28 @@ impl ChipCutterApp {
         sketch_idx: usize,
         transform: SketchTransform2D,
     ) -> Result<(f64, f64), String> {
-        if sketch_idx >= self.project.sketches.len() {
-            return Err(format!("invalid sketch index {sketch_idx}"));
-        }
         let proj_file = self.virtual_project_file_path();
         let dir = proj_file.as_deref().and_then(std::path::Path::parent);
-        let fonts = self.project.load_custom_fonts(dir);
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        if sketch_idx >= tab.project.sketches.len() {
+            return Err(format!("invalid sketch index {sketch_idx}"));
+        }
+        let fonts = tab.project.load_custom_fonts(dir);
         let fonts_opt = (!fonts.is_empty()).then_some(&fonts);
 
-        let mut candidate = self.project.sketches[sketch_idx].clone();
+        let mut candidate = tab.project.sketches[sketch_idx].clone();
         let post_bbox = candidate
             .transform_entities(&transform, fonts_opt)
             .map_err(|e| e.to_string())?;
 
-        self.history
-            .record_before_edit("Transform Sketch Layer", None, &self.project);
-        let sk_id = self.project.sketches[sketch_idx].id.clone();
-        self.project.sketches[sketch_idx] = candidate;
-        mark_sketch_dependent_ops_dirty(&mut self.project, &sk_id);
+        tab.history
+            .record_before_edit("Transform Sketch Layer", None, &tab.project);
+        let sk_id = tab.project.sketches[sketch_idx].id.clone();
+        tab.project.sketches[sketch_idx] = candidate;
+        mark_sketch_dependent_ops_dirty(&mut tab.project, &sk_id);
         self.invalidate_headless_preview_caches();
 
         let sz = post_bbox.size();
@@ -119,17 +131,21 @@ impl ChipCutterApp {
 
     /// Focuses the first sketch in the Inspector for headless UI stability checks.
     pub fn focus_first_sketch_inspector_headless(&mut self) {
-        if !self.project.sketches.is_empty() {
-            self.selection.inspector_focus = crate::app::InspectorFocus::Sketch { sketch_idx: 0 };
+        if let Some(tab) = self.tab_manager.active_tab_mut()
+            && !tab.project.sketches.is_empty()
+        {
+            tab.selection.inspector_focus = crate::app::InspectorFocus::Sketch { sketch_idx: 0 };
         }
     }
 
     /// Focuses the active Setup's WCS tab in the Inspector for headless UI checks.
     pub fn focus_active_setup_wcs_inspector_headless(&mut self) {
-        self.selection.inspector_focus = crate::app::InspectorFocus::Setup {
-            setup_idx: self.selection.active_setup_idx,
-        };
-        self.selection.setup_tab = crate::panels::SetupTab::Wcs;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.selection.inspector_focus = crate::app::InspectorFocus::Setup {
+                setup_idx: tab.selection.active_setup_idx,
+            };
+            tab.selection.setup_tab = crate::panels::SetupTab::Wcs;
+        }
     }
 
     /// Renders the Inspector pane in a headless `egui::Ui` frame.

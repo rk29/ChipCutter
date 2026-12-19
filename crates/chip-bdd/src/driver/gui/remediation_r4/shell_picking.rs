@@ -28,7 +28,7 @@ use chip_gui::{
         ViewportPickMode,
         command_palette::CommandId,
         welcome_gallery::{
-            SAMPLE_GALLERY_WINDOW_ID, SampleCategory, show_sample_gallery_modal, show_welcome_modal,
+            SAMPLE_GALLERY_WINDOW_ID, SampleCategory, show_sample_gallery_modal, show_welcome_view,
         },
     },
 };
@@ -1785,18 +1785,23 @@ pub(super) fn run_welcome_and_sample_gallery(
     app.save_project_file(&recent_path);
     app.record_recent_file_headless(&recent_path);
 
-    // 1. Open Welcome modal and verify 10-frame layout stability + recent file text.
-    app.open_welcome_modal();
+    // 1. Render embedded zero-tab Welcome View and verify 10-frame layout stability + recent file text.
     let welcome_report = assert_modal_stability_and_ascii_glyphs(
         ctx,
-        "Welcome Modal",
-        "chipcutter_welcome_modal",
+        "Welcome View",
+        "chipcutter_welcome_view",
         MODAL_SCREEN,
         &mut ft,
         STABILITY_FRAMES,
         |ui| {
             let mut prefs = app.prefs().clone();
-            let _ = show_welcome_modal(ui.ctx(), app.welcome_modal_mut(), &mut prefs);
+            egui::Area::new(egui::Id::unique("chipcutter_welcome_view"))
+                .fixed_pos(egui::Pos2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    ui.set_min_size(MODAL_SCREEN);
+                    ui.set_max_size(MODAL_SCREEN);
+                    let _ = show_welcome_view(ui, &mut prefs);
+                });
         },
     )?;
     cap.welcome_rendered_recent_file = welcome_report

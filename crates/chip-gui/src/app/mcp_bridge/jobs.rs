@@ -11,29 +11,41 @@ use super::{
     GuiMcpResponse,
     helpers::{json_str, resolve_op_id_in_project, resolve_setup_idx, setup_matches},
 };
-use crate::app::ChipCutterApp;
+use crate::app::{ChipCutterApp, tabs::TabId};
+
+const TAB_CLOSED_ERROR: &str = "Target project tab was closed before job completed";
+const NO_TAB_OPEN_ERROR: &str =
+    "No project tab is currently open (Welcome View is active). Open or create a project first.";
 
 /// Pending asynchronous MCP job parked across frames while background workers execute.
+///
+/// Project-scoped background jobs pin their originating `tab_id` so switching tabs mid-job
+/// completes against the originating tab, and closing that tab before completion returns a clean
+/// structured error instead of completing against a different tab.
 pub(crate) enum PendingMcpJob {
     Generate {
+        tab_id: TabId,
         reply_tx: Sender<GuiMcpResponse>,
         setup_filter: Option<String>,
         op_filter: Option<String>,
         emit_cl_path: Option<String>,
     },
     SimulateAfterGenerate {
+        tab_id: TabId,
         reply_tx: Sender<GuiMcpResponse>,
         setup_idx: usize,
         export_stock_stl: Option<String>,
         report_path: Option<String>,
     },
     Simulate {
+        tab_id: TabId,
         reply_tx: Sender<GuiMcpResponse>,
         setup_idx: usize,
         export_stock_stl: Option<String>,
         report_path: Option<String>,
     },
     BackgroundResult {
+        tab_id: TabId,
         reply_tx: Sender<GuiMcpResponse>,
         result_rx: Receiver<Result<CallToolResult, McpError>>,
     },
@@ -54,22 +66,33 @@ impl ChipCutterApp {
         for job in pending {
             match job {
                 PendingMcpJob::Generate {
+                    tab_id,
                     reply_tx,
                     setup_filter,
                     op_filter,
                     emit_cl_path,
                 } => {
-                    if self.workers.dispatcher.is_busy() {
+                    let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+                        let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                            TAB_CLOSED_ERROR.to_string(),
+                        ))));
+                        continue;
+                    };
+                    if tab.workers.dispatcher.is_busy() {
                         still_pending.push(PendingMcpJob::Generate {
+                            tab_id,
                             reply_tx,
                             setup_filter,
                             op_filter,
                             emit_cl_path,
                         });
                     } else {
-                        self.sync_viewport_scene_state();
+                        if self.tab_manager.active_tab_id() == Some(tab_id) {
+                            self.sync_viewport_scene_state();
+                        }
                         ctx.request_repaint();
                         let res = self.build_generate_mcp_response(
+                            tab_id,
                             setup_filter.as_deref(),
                             op_filter.as_deref(),
                             emit_cl_path.as_deref(),
@@ -78,20 +101,28 @@ impl ChipCutterApp {
                     }
                 }
                 PendingMcpJob::SimulateAfterGenerate {
+                    tab_id,
                     reply_tx,
                     setup_idx,
                     export_stock_stl,
                     report_path,
                 } => {
-                    if self.workers.dispatcher.is_busy() {
+                    let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+                        let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                            TAB_CLOSED_ERROR.to_string(),
+                        ))));
+                        continue;
+                    };
+                    if tab.workers.dispatcher.is_busy() {
                         still_pending.push(PendingMcpJob::SimulateAfterGenerate {
+                            tab_id,
                             reply_tx,
                             setup_idx,
                             export_stock_stl,
                             report_path,
                         });
                     } else {
-                        let gen_errors = self.collect_setup_op_errors(setup_idx);
+                        let gen_errors = self.collect_setup_op_errors(tab_id, setup_idx);
                         if !gen_errors.is_empty() {
                             let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
                                 format!(
@@ -99,9 +130,12 @@ impl ChipCutterApp {
                                 ),
                             ))));
                         } else {
-                            self.selection.active_setup_idx = setup_idx;
-                            self.trigger_active_setup_simulation(ctx);
+                            if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                                tab.selection.active_setup_idx = setup_idx;
+                            }
+                            self.trigger_simulation_for_tab_id(tab_id, ctx);
                             still_pending.push(PendingMcpJob::Simulate {
+                                tab_id,
                                 reply_tx,
                                 setup_idx,
                                 export_stock_stl,
@@ -111,22 +145,33 @@ impl ChipCutterApp {
                     }
                 }
                 PendingMcpJob::Simulate {
+                    tab_id,
                     reply_tx,
                     setup_idx,
                     export_stock_stl,
                     report_path,
                 } => {
-                    if self.sim_panel.is_busy() {
+                    let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+                        let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                            TAB_CLOSED_ERROR.to_string(),
+                        ))));
+                        continue;
+                    };
+                    if tab.sim_panel.is_busy() {
                         still_pending.push(PendingMcpJob::Simulate {
+                            tab_id,
                             reply_tx,
                             setup_idx,
                             export_stock_stl,
                             report_path,
                         });
                     } else {
-                        self.sync_viewport_scene_state();
+                        if self.tab_manager.active_tab_id() == Some(tab_id) {
+                            self.sync_viewport_scene_state();
+                        }
                         ctx.request_repaint();
                         let res = self.build_simulate_mcp_response(
+                            tab_id,
                             setup_idx,
                             export_stock_stl.as_deref(),
                             report_path.as_deref(),
@@ -135,24 +180,34 @@ impl ChipCutterApp {
                     }
                 }
                 PendingMcpJob::BackgroundResult {
+                    tab_id,
                     reply_tx,
                     result_rx,
-                } => match result_rx.try_recv() {
-                    Ok(res) => {
-                        let _ = reply_tx.send(GuiMcpResponse::Tool(res));
-                    }
-                    Err(crossbeam_channel::TryRecvError::Empty) => {
-                        still_pending.push(PendingMcpJob::BackgroundResult {
-                            reply_tx,
-                            result_rx,
-                        });
-                    }
-                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                } => {
+                    if self.tab_manager.tab_by_id(tab_id).is_none() {
                         let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
-                            "background MCP worker terminated unexpectedly".to_string(),
+                            TAB_CLOSED_ERROR.to_string(),
                         ))));
+                        continue;
                     }
-                },
+                    match result_rx.try_recv() {
+                        Ok(res) => {
+                            let _ = reply_tx.send(GuiMcpResponse::Tool(res));
+                        }
+                        Err(crossbeam_channel::TryRecvError::Empty) => {
+                            still_pending.push(PendingMcpJob::BackgroundResult {
+                                tab_id,
+                                reply_tx,
+                                result_rx,
+                            });
+                        }
+                        Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                            let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                                "background MCP worker terminated unexpectedly".to_string(),
+                            ))));
+                        }
+                    }
+                }
             }
         }
 
@@ -168,6 +223,12 @@ impl ChipCutterApp {
         args: &Value,
         reply_tx: Sender<GuiMcpResponse>,
     ) {
+        let Some(tab_id) = self.tab_manager.active_tab_id() else {
+            let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
+                NO_TAB_OPEN_ERROR,
+            ))));
+            return;
+        };
         if self.effective_cad_arc().is_none() {
             let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
                 "Cannot generate toolpaths: load a STEP model or 2D Sketch first.",
@@ -179,38 +240,53 @@ impl ChipCutterApp {
         let op_filter = json_str(args, "op").map(str::to_string);
         let emit_cl_path = json_str(args, "emit_cl_path").map(str::to_string);
 
-        let only_setup_idx = match setup_filter.as_deref() {
-            Some(sf) => match resolve_setup_idx(&self.project, Some(sf)) {
-                Ok(si) => Some(si),
-                Err(e) => {
-                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
-                    return;
+        let (only_setup_idx, resolved_op_id) = {
+            let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                    TAB_CLOSED_ERROR.to_string(),
+                ))));
+                return;
+            };
+            let only_setup_idx = match setup_filter.as_deref() {
+                Some(sf) => match resolve_setup_idx(&tab.project, Some(sf)) {
+                    Ok(si) => Some(si),
+                    Err(e) => {
+                        let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                        return;
+                    }
+                },
+                None => None,
+            };
+            let resolved_op_id = if let Some(of) = op_filter.as_deref() {
+                match resolve_op_id_in_project(&tab.project, of, only_setup_idx) {
+                    Ok((si, op_id)) => Some((si, op_id)),
+                    Err(e) => {
+                        let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                        return;
+                    }
                 }
-            },
-            None => None,
+            } else {
+                None
+            };
+            (only_setup_idx, resolved_op_id)
         };
 
-        let resolved_op_id = if let Some(of) = op_filter.as_deref() {
-            match resolve_op_id_in_project(&self.project, of, only_setup_idx) {
-                Ok((si, op_id)) => Some((si, op_id)),
-                Err(e) => {
-                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-
-        self.overlay_prefs.auto_sim_after_gen = false;
+        if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+            tab.overlay_prefs.auto_sim_after_gen = false;
+        }
         if let Some((si, op_id)) = resolved_op_id {
             self.trigger_generate_dirty(Some(si), Some(&op_id));
         } else {
             self.trigger_generate_dirty(only_setup_idx, None);
         }
 
-        if self.workers.dispatcher.is_busy() {
+        let is_busy = self
+            .tab_manager
+            .tab_by_id(tab_id)
+            .is_some_and(|t| t.workers.dispatcher.is_busy());
+        if is_busy {
             self.mcp.pending_jobs.push(PendingMcpJob::Generate {
+                tab_id,
                 reply_tx,
                 setup_filter,
                 op_filter,
@@ -220,6 +296,7 @@ impl ChipCutterApp {
         } else {
             self.sync_viewport_scene_state();
             let res = self.build_generate_mcp_response(
+                tab_id,
                 setup_filter.as_deref(),
                 op_filter.as_deref(),
                 emit_cl_path.as_deref(),
@@ -230,11 +307,15 @@ impl ChipCutterApp {
 
     fn build_generate_mcp_response(
         &self,
+        tab_id: TabId,
         setup_filter: Option<&str>,
         op_filter: Option<&str>,
         emit_cl_path: Option<&str>,
     ) -> Result<CallToolResult, McpError> {
-        let Some((_, cad_rev)) = self.effective_cad_arc() else {
+        let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+            return Err(McpError::Internal(TAB_CLOSED_ERROR.to_string()));
+        };
+        let Some((_, cad_rev)) = tab.effective_cad_arc() else {
             return Ok(CallToolResult::error("no CAD model or sketch loaded"));
         };
 
@@ -244,7 +325,7 @@ impl ChipCutterApp {
         let mut generated_count = 0usize;
         let mut total_est_sec = 0.0_f64;
 
-        for (si, setup) in self.project.setups.iter().enumerate() {
+        for (si, setup) in tab.project.setups.iter().enumerate() {
             if let Some(sf) = setup_filter
                 && !setup_matches(setup, si, sf)
             {
@@ -264,8 +345,8 @@ impl ChipCutterApp {
                     errors.push(format!("{}/{}: {message}", setup.id, op.id));
                 }
                 if let Some((_, tp)) =
-                    self.toolpath_cache
-                        .get_for_operation(&self.project, si, oi, cad_rev)
+                    tab.toolpath_cache
+                        .get_for_operation(&tab.project, si, oi, cad_rev)
                 {
                     generated_count += 1;
                     total_est_sec += tp.stats.total_est_time_sec;
@@ -304,7 +385,7 @@ impl ChipCutterApp {
             }
             let bundle = json!({
                 "schema_version": 1,
-                "project_name": self.project.project_name,
+                "project_name": tab.project.project_name,
                 "operations": cl_ops,
             });
             let text = serde_json::to_string_pretty(&bundle)
@@ -321,7 +402,7 @@ impl ChipCutterApp {
         };
 
         CallToolResult::json(&json!({
-            "project_name": self.project.project_name,
+            "project_name": tab.project.project_name,
             "passed": errors.is_empty(),
             "generated_count": generated_count,
             "error_count": errors.len(),
@@ -338,6 +419,12 @@ impl ChipCutterApp {
         args: &Value,
         reply_tx: Sender<GuiMcpResponse>,
     ) {
+        let Some(tab_id) = self.tab_manager.active_tab_id() else {
+            let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
+                NO_TAB_OPEN_ERROR,
+            ))));
+            return;
+        };
         if self.effective_cad_arc().is_none() {
             let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
                 "Cannot simulate: load a STEP model or 2D Sketch first.",
@@ -350,10 +437,15 @@ impl ChipCutterApp {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if all_setups {
-            // Run multi-setup simulation on a dedicated background worker thread so the UI never freezes.
-            let mut project_clone = self.project.clone();
+            let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                    TAB_CLOSED_ERROR.to_string(),
+                ))));
+                return;
+            };
+            let mut project_clone = tab.project.clone();
             let mut assets_clone = self.snapshot_mcp_cad_assets();
-            let mut cache_clone = self.toolpath_cache.clone();
+            let mut cache_clone = tab.toolpath_cache.clone();
             let mut mcp_ctx = self.build_mcp_session_context();
             let args_clone = args.clone();
             let egui_ctx = ctx.clone();
@@ -373,62 +465,77 @@ impl ChipCutterApp {
                 egui_ctx.request_repaint();
             });
             self.mcp.pending_jobs.push(PendingMcpJob::BackgroundResult {
+                tab_id,
                 reply_tx,
                 result_rx: res_rx,
             });
             return;
         }
 
-        let setup_idx = match resolve_setup_idx(&self.project, json_str(args, "setup")) {
-            Ok(si) => si,
-            Err(e) => {
-                let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+        let (setup_idx, needs_gen) = {
+            let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) else {
+                let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                    TAB_CLOSED_ERROR.to_string(),
+                ))));
                 return;
-            }
-        };
+            };
+            let setup_idx = match resolve_setup_idx(&tab.project, json_str(args, "setup")) {
+                Ok(si) => si,
+                Err(e) => {
+                    let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(e))));
+                    return;
+                }
+            };
 
-        if let Some(eng) = json_str(args, "engine") {
-            self.sim_panel.engine = match eng.to_ascii_lowercase().as_str() {
-                "tri-dexel" | "tri_dexel" => SimEngineKind::TriDexel,
-                _ => SimEngineKind::Heightmap,
-            };
-        }
-        if let Some(res) = json_str(args, "resolution") {
-            self.sim_panel.resolution = match res.to_ascii_lowercase().as_str() {
-                "fine" => SimResolution::Fine,
-                "ultra" => SimResolution::Ultra,
-                _ => SimResolution::Standard,
-            };
-        }
-        if let Some(bk) = json_str(args, "backend") {
-            self.sim_panel.backend_choice = match bk.to_ascii_lowercase().as_str() {
-                "auto" => SimComputeBackendChoice::Auto,
-                "gpu" => SimComputeBackendChoice::Gpu,
-                _ => SimComputeBackendChoice::Cpu,
-            };
-        }
-        if let Some(gt) = args.get("gouge_tol_mm").and_then(Value::as_f64)
-            && gt.is_finite()
-        {
-            self.sim_panel.verify_config.gouge_tol_mm = gt.max(1e-4);
-        }
+            if let Some(eng) = json_str(args, "engine") {
+                tab.sim_panel.engine = match eng.to_ascii_lowercase().as_str() {
+                    "tri-dexel" | "tri_dexel" => SimEngineKind::TriDexel,
+                    _ => SimEngineKind::Heightmap,
+                };
+            }
+            if let Some(res) = json_str(args, "resolution") {
+                tab.sim_panel.resolution = match res.to_ascii_lowercase().as_str() {
+                    "fine" => SimResolution::Fine,
+                    "ultra" => SimResolution::Ultra,
+                    _ => SimResolution::Standard,
+                };
+            }
+            if let Some(bk) = json_str(args, "backend") {
+                tab.sim_panel.backend_choice = match bk.to_ascii_lowercase().as_str() {
+                    "auto" => SimComputeBackendChoice::Auto,
+                    "gpu" => SimComputeBackendChoice::Gpu,
+                    _ => SimComputeBackendChoice::Cpu,
+                };
+            }
+            if let Some(gt) = args.get("gouge_tol_mm").and_then(Value::as_f64)
+                && gt.is_finite()
+            {
+                tab.sim_panel.verify_config.gouge_tol_mm = gt.max(1e-4);
+            }
+
+            let needs_gen = tab.project.setups[setup_idx]
+                .operations
+                .iter()
+                .any(|o| !o.suppressed && !matches!(o.runtime_status, OperationStatus::Clean));
+            tab.overlay_prefs.auto_sim_after_gen = false;
+            (setup_idx, needs_gen)
+        };
 
         let export_stock_stl = json_str(args, "export_stock_stl").map(str::to_string);
         let report_path = json_str(args, "report_path").map(str::to_string);
 
-        // Ensure setup toolpaths are generated first via the non-blocking JobDispatcher.
-        let needs_gen = self.project.setups[setup_idx]
-            .operations
-            .iter()
-            .any(|o| !o.suppressed && !matches!(o.runtime_status, OperationStatus::Clean));
-        self.overlay_prefs.auto_sim_after_gen = false;
         if needs_gen {
             self.trigger_generate_dirty(Some(setup_idx), None);
         }
-        if self.workers.dispatcher.is_busy() {
+        let gen_busy = self
+            .tab_manager
+            .tab_by_id(tab_id)
+            .is_some_and(|t| t.workers.dispatcher.is_busy());
+        if gen_busy {
             self.mcp
                 .pending_jobs
                 .push(PendingMcpJob::SimulateAfterGenerate {
+                    tab_id,
                     reply_tx,
                     setup_idx,
                     export_stock_stl,
@@ -438,7 +545,7 @@ impl ChipCutterApp {
             return;
         }
 
-        let gen_errors = self.collect_setup_op_errors(setup_idx);
+        let gen_errors = self.collect_setup_op_errors(tab_id, setup_idx);
         if !gen_errors.is_empty() {
             let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(format!(
                 "toolpath generation failed before simulation: {gen_errors:?}"
@@ -446,10 +553,17 @@ impl ChipCutterApp {
             return;
         }
 
-        self.selection.active_setup_idx = setup_idx;
-        self.trigger_active_setup_simulation(ctx);
-        if self.sim_panel.is_busy() {
+        if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+            tab.selection.active_setup_idx = setup_idx;
+        }
+        self.trigger_simulation_for_tab_id(tab_id, ctx);
+        let sim_busy = self
+            .tab_manager
+            .tab_by_id(tab_id)
+            .is_some_and(|t| t.sim_panel.is_busy());
+        if sim_busy {
             self.mcp.pending_jobs.push(PendingMcpJob::Simulate {
+                tab_id,
                 reply_tx,
                 setup_idx,
                 export_stock_stl,
@@ -458,6 +572,7 @@ impl ChipCutterApp {
             ctx.request_repaint();
         } else {
             let res = self.build_simulate_mcp_response(
+                tab_id,
                 setup_idx,
                 export_stock_stl.as_deref(),
                 report_path.as_deref(),
@@ -466,8 +581,11 @@ impl ChipCutterApp {
         }
     }
 
-    fn collect_setup_op_errors(&self, setup_idx: usize) -> Vec<String> {
-        let Some(setup) = self.project.setups.get(setup_idx) else {
+    fn collect_setup_op_errors(&self, tab_id: TabId, setup_idx: usize) -> Vec<String> {
+        let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+            return Vec::new();
+        };
+        let Some(setup) = tab.project.setups.get(setup_idx) else {
             return Vec::new();
         };
         setup
@@ -484,19 +602,23 @@ impl ChipCutterApp {
 
     fn build_simulate_mcp_response(
         &self,
+        tab_id: TabId,
         setup_idx: usize,
         export_stock_stl: Option<&str>,
         report_path: Option<&str>,
     ) -> Result<CallToolResult, McpError> {
-        if let Some(err) = &self.sim_panel.last_error {
+        let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+            return Err(McpError::Internal(TAB_CLOSED_ERROR.to_string()));
+        };
+        if let Some(err) = &tab.sim_panel.last_error {
             return Ok(CallToolResult::error(err.clone()));
         }
-        let Some(res) = &self.sim_panel.active_result else {
+        let Some(res) = &tab.sim_panel.active_result else {
             return Ok(CallToolResult::error(
                 "simulation completed without producing a result",
             ));
         };
-        let setup = self
+        let setup = tab
             .project
             .setups
             .get(setup_idx)
@@ -550,7 +672,7 @@ impl ChipCutterApp {
         };
 
         let report = json!({
-            "project_name": self.project.project_name,
+            "project_name": tab.project.project_name,
             "passed": counts.passed(),
             "setups": [{
                 "setup_id": setup.id,
@@ -582,5 +704,64 @@ impl ChipCutterApp {
         }
 
         CallToolResult::json(&report)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tab_job_tests {
+    use super::*;
+    use crate::app::tabs::TabId;
+
+    #[test]
+    fn pending_mcp_job_returns_error_if_pinned_tab_was_closed() {
+        let ctx = egui::Context::default();
+        let mut app = ChipCutterApp::new_headless_welcome(&ctx);
+        let tab_a = app.open_new_blank_tab("Tab A");
+        let _tab_b = app.open_new_blank_tab("Tab B");
+
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        app.mcp.pending_jobs.push(PendingMcpJob::Generate {
+            tab_id: tab_a,
+            reply_tx: tx,
+            setup_filter: None,
+            op_filter: None,
+            emit_cl_path: None,
+        });
+
+        // Close Tab A while Tab B remains active — job MUST error instead of targeting Tab B!
+        app.request_close_tab(tab_a);
+        assert_eq!(app.tab_count(), 1);
+        assert_ne!(app.active_tab_id(), Some(tab_a));
+
+        app.poll_pending_mcp_jobs(&ctx);
+
+        let reply = rx.try_recv().expect("expected closed-tab MCP reply");
+        match reply {
+            GuiMcpResponse::Tool(Err(McpError::Internal(msg))) => {
+                assert!(
+                    msg.contains("closed before job completed"),
+                    "unexpected error message: {msg}"
+                );
+            }
+            _ => panic!("expected Internal closed-tab error"),
+        }
+
+        // Also test a completely bogus tab ID when zero tabs are open.
+        app.clear_all_tabs_headless();
+        let (tx2, rx2) = crossbeam_channel::bounded(1);
+        app.mcp.pending_jobs.push(PendingMcpJob::Simulate {
+            tab_id: TabId(9999),
+            reply_tx: tx2,
+            setup_idx: 0,
+            export_stock_stl: None,
+            report_path: None,
+        });
+        app.poll_pending_mcp_jobs(&ctx);
+        let reply2 = rx2.try_recv().expect("expected closed-tab sim reply");
+        assert!(matches!(
+            reply2,
+            GuiMcpResponse::Tool(Err(McpError::Internal(ref m))) if m.contains("closed")
+        ));
     }
 }

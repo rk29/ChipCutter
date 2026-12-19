@@ -469,6 +469,37 @@ impl ViewportRenderer {
         }
     }
 
+    /// Clears all per-document cached GPU buffers and revision keys so switching or closing
+    /// project tabs can never alias or flash stale CAD, toolpath, fixture, simulation, or
+    /// face-state geometry from another tab.
+    pub(crate) fn invalidate_scene_caches(&mut self) {
+        self.uploaded_cad = None;
+        self.uploaded_toolpaths = None;
+        self.uploaded_sim_stock.clear();
+        self.uploaded_sim_tool.clear();
+        self.uploaded_fixtures.clear();
+        self.uploaded_fixtures_sig = None;
+        self.uploaded_face_states_sig = None;
+        self.cached_hov_face = u32::MAX;
+        self.uploaded_scene_edges_sig = None;
+        self.overlay_buf.clear();
+        self.edge_buf.clear();
+        self.gizmo_overlay_buf.clear();
+        self.gizmo_edge_buf.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_cached_scene_state(&self) -> bool {
+        self.uploaded_cad.is_some()
+            || self.uploaded_toolpaths.is_some()
+            || self.uploaded_sim_stock.uploaded_revision().is_some()
+            || self.uploaded_sim_tool.uploaded_revision().is_some()
+            || self.uploaded_fixtures.uploaded_revision().is_some()
+            || self.uploaded_fixtures_sig.is_some()
+            || self.uploaded_face_states_sig.is_some()
+            || self.uploaded_scene_edges_sig.is_some()
+    }
+
     pub fn render_for_egui(
         &mut self,
         render_state: &egui_wgpu::RenderState,
@@ -1454,3 +1485,59 @@ pub fn render_offscreen_png(
 #[cfg(test)]
 #[path = "pipeline_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tab_cache_tests {
+    use super::*;
+    use chip_cad::{CadKernel as _, MonstertruckKernel};
+    use chip_fixtures::sample_machined_plate_step;
+    use chip_math::DEFAULT_TESS_CHORD_TOL_MM;
+
+    #[test]
+    fn invalidate_scene_caches_clears_all_uploaded_tab_state() {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("wgpu adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("wgpu device");
+
+        let step = sample_machined_plate_step().expect("sample plate step");
+        let doc = MonstertruckKernel
+            .load_step_bytes("plate.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+            .expect("load plate");
+        let mut cam = CadCamera::default();
+        cam.fit_aabb(&doc.aabb_mm);
+        let hl = HighlightState::default();
+
+        let mut vp = ViewportRenderer::new(&device);
+        vp.targets = Some(FrameTargets::create(&device, 128, 128));
+        assert!(!vp.has_cached_scene_state());
+
+        vp.render_internal(
+            &device,
+            &queue,
+            &cam,
+            Some((&doc, 1)),
+            &hl,
+            DisplayUnit::Millimeter,
+        );
+        assert!(
+            vp.has_cached_scene_state(),
+            "rendering a CAD document must populate GPU scene caches"
+        );
+
+        vp.invalidate_scene_caches();
+        assert!(
+            !vp.has_cached_scene_state(),
+            "invalidate_scene_caches must clear every cached per-tab GPU key"
+        );
+    }
+}

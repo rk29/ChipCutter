@@ -1,0 +1,1253 @@
+//! Multi-project tabbed desktop workspace state, per-tab isolation, and unsaved-changes close
+//! orchestration (`p47-m3`).
+//!
+//! Invariants:
+//! - [`TabManager::tabs`] may be **empty (`0` tabs)**, in which case `active_tab_idx == None` and
+//!   the main window renders the embedded Welcome View directly inside `egui::CentralPanel`.
+//! - Whenever `tabs` is non-empty, `active_tab_idx` is guaranteed `Some(idx)` with
+//!   `idx < tabs.len()`.
+//! - Every [`ProjectTab`] owns completely isolated document, undo history, CAD asset, toolpath
+//!   cache, selection, camera, highlight, simulation, G-code preview, backplot, background worker,
+//!   and temporary `.chipz` extraction directory state (`Drop` cancels workers and cleans up
+//!   `bundle_extract_dir`).
+//! - A single monotonic `global_cad_revision` counter shared across all tabs ensures GPU scene
+//!   revisions never alias across tab switches.
+
+use std::{
+    hash::{Hash as _, Hasher as _},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
+};
+
+use chip_cad::{CadDocument, CadPicker, TopologyGraph};
+use chip_cam::{
+    BoundaryPreviewCache, ExtractedSelectionSummary, OperationStatus, ResolvedFixtureSolid,
+    ResolvedSetup, TriMesh3D, extract_selection_features_with_sketches,
+    resolve_fixture_body_for_stock,
+};
+use chip_math::EvalContext;
+use chip_project::{JobDispatcher, ProjectDocument, ToolpathCache, UndoHistory};
+
+use crate::{
+    app::{
+        BackgroundWorkers, BackplotSessionState, CachedFrameGeo, CadAssetsState, ChipCutterApp,
+        SelectionAndPickState, ViewportOverlayPrefs, WorkbenchEvalInputs, WorkspaceMode,
+        viewport_controller,
+    },
+    camera::CadCamera,
+    panels::{
+        InspectorFocus, about::APP_VERSION, gcode_preview::GCodePreviewPanelState,
+        simulation::SimulationPanelState,
+    },
+    viewport::HighlightState,
+};
+
+/// Unique monotonic identifier assigned to each open [`ProjectTab`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(pub u64);
+
+/// Per-tab file/bundle session metadata and external STEP change-tracking state.
+///
+/// Dropping a [`TabSessionState`] automatically removes its private temporary `.chipz` extraction
+/// directory (`bundle_extract_dir`), guaranteeing zero orphaned temp directories when tabs close
+/// or the application exits.
+pub(crate) struct TabSessionState {
+    pub project_file_path: Option<PathBuf>,
+    /// Canonical path of the opened `.chip.toml`, `.chipz`, or backplot file for duplicate-tab
+    /// detection & focus.
+    pub canonical_source_path: Option<PathBuf>,
+    pub bundle_extract_dir: Option<PathBuf>,
+    pub clean_undo_len: Option<usize>,
+    pub last_disk_check: Instant,
+    pub external_step_modified: bool,
+    pub last_reload_banner: Option<(String, bool)>,
+    pub last_reload_report: Option<chip_project::CadReloadReport>,
+}
+
+impl Default for TabSessionState {
+    fn default() -> Self {
+        Self {
+            project_file_path: None,
+            canonical_source_path: None,
+            bundle_extract_dir: None,
+            clean_undo_len: Some(0),
+            last_disk_check: Instant::now(),
+            external_step_modified: false,
+            last_reload_banner: None,
+            last_reload_report: None,
+        }
+    }
+}
+
+impl Drop for TabSessionState {
+    fn drop(&mut self) {
+        if let Some(dir) = self.bundle_extract_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Completely isolated per-project workspace tab.
+pub struct ProjectTab {
+    pub id: TabId,
+    pub(crate) project: ProjectDocument,
+    pub(crate) history: UndoHistory,
+    pub(crate) toolpath_cache: ToolpathCache,
+    pub(crate) assets: CadAssetsState,
+    pub(crate) workers: BackgroundWorkers,
+    pub(crate) selection: SelectionAndPickState,
+    pub(crate) camera: CadCamera,
+    pub(crate) highlight: HighlightState,
+    pub(crate) sim_panel: SimulationPanelState,
+    pub(crate) gcode_panel: GCodePreviewPanelState,
+    pub(crate) logs: Vec<String>,
+    pub(crate) workspace_mode: WorkspaceMode,
+    pub(crate) backplot: BackplotSessionState,
+    pub(crate) overlay_prefs: ViewportOverlayPrefs,
+    pub(crate) workbench: WorkbenchEvalInputs,
+    pub(crate) session: TabSessionState,
+}
+
+impl Drop for ProjectTab {
+    fn drop(&mut self) {
+        self.workers.load_generation = self.workers.load_generation.wrapping_add(1);
+        self.workers.loading_in_flight = false;
+        self.workers.dispatcher.reset();
+        self.sim_panel.cancel_in_flight();
+        self.backplot.cancel_in_flight();
+        // `self.session` drops immediately after this, removing `bundle_extract_dir`.
+    }
+}
+
+impl ProjectTab {
+    /// Returns this tab's unique [`TabId`].
+    #[must_use]
+    pub const fn id(&self) -> TabId {
+        self.id
+    }
+
+    /// Read-only access to this tab's [`ProjectDocument`].
+    #[must_use]
+    pub fn project(&self) -> &ProjectDocument {
+        &self.project
+    }
+
+    /// Returns `true` when this tab has unsaved document edits relative to its clean save/open point.
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.session.clean_undo_len != Some(self.history.undo_len())
+    }
+
+    /// Human-readable short title rendered in the top tab strip (plain ASCII safe).
+    #[must_use]
+    pub fn display_title(&self) -> String {
+        if self.workspace_mode == WorkspaceMode::GCodeBackplot
+            && !self.backplot.source_label.trim().is_empty()
+        {
+            return self.backplot.source_label.clone();
+        }
+        if let Some(path) = &self.session.project_file_path
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            let trimmed = stem.strip_suffix(".chip").unwrap_or(stem);
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        let name = self.project.project_name.trim();
+        if !name.is_empty() {
+            name.to_string()
+        } else {
+            "Untitled".to_string()
+        }
+    }
+
+    /// Full hover tooltip text for this tab pill (full path or unsaved label + dirty status).
+    #[must_use]
+    pub fn tooltip_text(&self) -> String {
+        let base = self
+            .session
+            .project_file_path
+            .as_ref()
+            .or(self.session.canonical_source_path.as_ref())
+            .map_or_else(
+                || format!("{} (unsaved)", self.display_title()),
+                |p| p.display().to_string(),
+            );
+        if self.is_dirty() {
+            format!("{base} - unsaved changes")
+        } else {
+            base
+        }
+    }
+
+    pub(crate) fn matches_canonical_path(&self, canonical: &Path) -> bool {
+        if let Some(src) = &self.session.canonical_source_path
+            && src == canonical
+        {
+            return true;
+        }
+        if let Some(p) = &self.session.project_file_path
+            && TabManager::canonicalize_path(p) == canonical
+        {
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn active_project_dir(&self) -> Option<&Path> {
+        self.session
+            .project_file_path
+            .as_deref()
+            .and_then(Path::parent)
+            .or(self.session.bundle_extract_dir.as_deref())
+    }
+
+    pub(crate) fn virtual_project_file_path(&self) -> Option<PathBuf> {
+        self.session.project_file_path.clone().or_else(|| {
+            self.session
+                .bundle_extract_dir
+                .as_ref()
+                .map(|d| d.join("project.chip.toml"))
+        })
+    }
+
+    pub(crate) fn clear_bundle_extract_dir(&mut self) {
+        if let Some(dir) = self.session.bundle_extract_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    pub(crate) fn eval_context(&self) -> EvalContext {
+        let (stock_x, stock_y, stock_z, top_z, bot_z) = match &self.assets.model {
+            Some(m) if m.doc.aabb_mm.is_valid() => {
+                let sz = m.doc.aabb_mm.size();
+                (sz.x, sz.y, sz.z, m.doc.aabb_mm.max.z, m.doc.aabb_mm.min.z)
+            }
+            _ => (90.0, 70.0, 20.0, 20.0, 0.0),
+        };
+        let tool_d = self.workbench.wb_tool_dia.value_mm();
+        EvalContext::new(self.project.display_units)
+            .with_var("tool_d", tool_d)
+            .with_var("tool_r", 0.5 * tool_d)
+            .with_var("stock_x", stock_x)
+            .with_var("stock_y", stock_y)
+            .with_var("stock_z", stock_z)
+            .with_var("model_top_z", top_z)
+            .with_var("model_bottom_z", bot_z)
+    }
+
+    pub(crate) fn refresh_dependent_expressions(&mut self) {
+        let ctx = self.eval_context();
+        self.workbench.wb_stepover.refresh(&ctx);
+        self.workbench.wb_clearance_z.refresh(&ctx);
+    }
+
+    pub(crate) fn has_geometry(&self) -> bool {
+        self.assets.model.is_some() || !self.project.sketches.is_empty()
+    }
+
+    /// Returns `(Arc<CadDocument>, cad_revision)` for either the loaded 3D model or Pure-2D (`empty_cad`).
+    pub(crate) fn effective_cad_arc(&self) -> Option<(Arc<CadDocument>, u64)> {
+        if let Some(m) = &self.assets.model {
+            Some((Arc::clone(&m.doc), m.revision))
+        } else if !self.project.sketches.is_empty() {
+            Some((Arc::clone(&self.assets.empty_cad), 0))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn begin_model_load_generation(&mut self) -> u64 {
+        self.workers.load_generation = self.workers.load_generation.wrapping_add(1);
+        self.workers.loading_in_flight = true;
+        self.workers.last_load_error = None;
+        self.workers.load_generation
+    }
+
+    pub(crate) fn cancel_in_flight_model_loads(&mut self) {
+        self.workers.load_generation = self.workers.load_generation.wrapping_add(1);
+        self.workers.loading_in_flight = false;
+        while self.workers.job_rx.try_recv().is_ok() {}
+    }
+
+    pub(crate) fn reload_fixture_models_from_disk(&mut self) {
+        self.assets.fixture_models.clear();
+        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
+        for (id, doc) in self.project.load_fixture_cad_documents(proj_dir.as_deref()) {
+            self.assets.fixture_models.insert(id, Arc::new(doc));
+        }
+        self.assets.fixture_models_revision = self.assets.alloc_revision();
+        self.workers.cached_frame_geo = None;
+    }
+
+    pub(crate) fn sync_loaded_model_transform(&mut self) -> bool {
+        let mut any_rebuilt = false;
+        let mut latest_rev = self.assets.model.as_ref().map_or(0, |m| m.revision);
+
+        if !self.assets.part_cads.is_empty() {
+            let desired_list: Vec<(String, chip_cad::ModelTransform)> = self
+                .project
+                .models
+                .iter()
+                .filter(|m| m.role.is_part())
+                .map(|m| (m.id.clone(), m.transform))
+                .collect();
+            for (mid, desired_xf) in desired_list {
+                let needs_rebuild = self
+                    .assets
+                    .part_cads
+                    .get(&mid)
+                    .is_some_and(|m| m.applied_transform != desired_xf);
+                if !needs_rebuild {
+                    continue;
+                }
+                let next_rev = self.assets.alloc_revision();
+                if let Some(loaded) = self.assets.part_cads.get_mut(&mid) {
+                    let new_doc = if desired_xf.is_identity() {
+                        Arc::clone(&loaded.raw_doc)
+                    } else {
+                        Arc::new(loaded.raw_doc.transformed(&desired_xf))
+                    };
+                    loaded.picker = Arc::new(CadPicker::build(&new_doc));
+                    loaded.topo = Arc::new(TopologyGraph::build(&new_doc));
+                    loaded.doc = new_doc;
+                    loaded.applied_transform = desired_xf;
+                    loaded.revision = next_rev;
+                    latest_rev = loaded.revision;
+                    any_rebuilt = true;
+                }
+            }
+            if any_rebuilt {
+                self.assets.invalidate_composed_cache();
+                self.assets.sync_active_setup_composed_model(
+                    &self.project,
+                    self.selection.active_setup_idx,
+                );
+            }
+        } else if let Some(desired_xf) = self.project.primary_part_model().map(|m| m.transform)
+            && self
+                .assets
+                .model
+                .as_ref()
+                .is_some_and(|m| m.applied_transform != desired_xf)
+        {
+            let next_rev = self.assets.alloc_revision();
+            if let Some(loaded) = self.assets.model.as_mut() {
+                let new_doc = if desired_xf.is_identity() {
+                    Arc::clone(&loaded.raw_doc)
+                } else {
+                    Arc::new(loaded.raw_doc.transformed(&desired_xf))
+                };
+                loaded.picker = Arc::new(CadPicker::build(&new_doc));
+                loaded.topo = Arc::new(TopologyGraph::build(&new_doc));
+                loaded.doc = new_doc;
+                loaded.applied_transform = desired_xf;
+                loaded.revision = next_rev;
+                latest_rev = loaded.revision;
+                any_rebuilt = true;
+            }
+        }
+
+        if !any_rebuilt {
+            return false;
+        }
+
+        self.workers
+            .dispatcher
+            .cancel_stale_jobs(&self.project, latest_rev);
+        self.sim_panel.cancel_in_flight();
+        self.sim_panel.active_result = None;
+        self.gcode_panel.invalidate_preview();
+        self.highlight.hovered = None;
+        self.highlight.selected = None;
+        self.workers.cached_frame_geo = None;
+        self.refresh_dependent_expressions();
+        true
+    }
+
+    pub(crate) fn compute_frame_geo_signature(&self, auto_rotate_indexed_op: bool) -> u64 {
+        use chip_project::hash_serde;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.assets
+            .model
+            .as_ref()
+            .map_or(0, |m| m.revision)
+            .hash(&mut h);
+        self.assets.fixture_models_revision.hash(&mut h);
+        self.selection.active_setup_idx.hash(&mut h);
+        match self.project.display_units {
+            chip_math::DisplayUnit::Millimeter => 0_u8,
+            chip_math::DisplayUnit::Inch => 1_u8,
+        }
+        .hash(&mut h);
+        match self.selection.inspector_focus {
+            InspectorFocus::Project => 0_u8.hash(&mut h),
+            InspectorFocus::CadEntity => 1_u8.hash(&mut h),
+            InspectorFocus::Model { model_idx } => {
+                2_u8.hash(&mut h);
+                model_idx.hash(&mut h);
+            }
+            InspectorFocus::Sketch { sketch_idx } => {
+                3_u8.hash(&mut h);
+                sketch_idx.hash(&mut h);
+            }
+            InspectorFocus::Setup { setup_idx } => {
+                4_u8.hash(&mut h);
+                setup_idx.hash(&mut h);
+            }
+            InspectorFocus::Operation { setup_idx, op_idx } => {
+                5_u8.hash(&mut h);
+                setup_idx.hash(&mut h);
+                op_idx.hash(&mut h);
+            }
+            InspectorFocus::KeepOutRegion { region_idx } => {
+                6_u8.hash(&mut h);
+                region_idx.hash(&mut h);
+            }
+            InspectorFocus::ProjectTool { tool_idx } => {
+                7_u8.hash(&mut h);
+                tool_idx.hash(&mut h);
+            }
+        }
+        hash_serde(&self.project.sketches, &mut h);
+        if let Some(setup) = self.project.setups.get(self.selection.active_setup_idx) {
+            for b in &setup.target_bodies {
+                b.0.hash(&mut h);
+            }
+            hash_serde(&setup.model_transform, &mut h);
+            hash_serde(&setup.wcs, &mut h);
+            hash_serde(&setup.stock, &mut h);
+            hash_serde(&setup.heights, &mut h);
+            hash_serde(&setup.rotary, &mut h);
+            hash_serde(&setup.fixtures, &mut h);
+            setup.auto_avoid_fixtures_on_rapids.hash(&mut h);
+            setup.emit_probe_datum_macro.hash(&mut h);
+        }
+        auto_rotate_indexed_op.hash(&mut h);
+        let sim_active = self.highlight.is_sim_active();
+        sim_active.hash(&mut h);
+        if let InspectorFocus::Operation { setup_idx, op_idx } = self.selection.inspector_focus
+            && let Some(setup) = self.project.setups.get(setup_idx)
+            && let Some(op) = setup.operations.get(op_idx)
+        {
+            hash_serde(&op.selections, &mut h);
+            hash_serde(&op.rotary, &mut h);
+            matches!(op.runtime_status, OperationStatus::NeedsRepick { .. }).hash(&mut h);
+        }
+        if let InspectorFocus::KeepOutRegion { region_idx } = self.selection.inspector_focus
+            && let Some(sr) = self.project.avoid_regions.get(region_idx)
+        {
+            hash_serde(sr, &mut h);
+        }
+        h.finish()
+    }
+
+    pub(crate) fn ensure_frame_geo_cached(
+        &mut self,
+        auto_rotate_indexed_op: bool,
+    ) -> Arc<CachedFrameGeo> {
+        let sig = self.compute_frame_geo_signature(auto_rotate_indexed_op);
+        if self.workers.cached_frame_geo.as_ref().map(|c| c.sig) != Some(sig) {
+            let eff_cad = self.effective_cad_arc();
+            let resolved_setup = match self.project.setups.get(self.selection.active_setup_idx) {
+                Some(setup) => {
+                    let has_explicit_stock = matches!(
+                        setup.stock,
+                        chip_cam::StockConfig::FixedBox { .. }
+                            | chip_cam::StockConfig::FixedCylinder { .. }
+                    );
+                    let doc_ref: Option<&CadDocument> = match eff_cad.as_ref() {
+                        Some((doc, _)) => Some(doc.as_ref()),
+                        None if setup.fixtures.iter().any(|f| f.enabled) || has_explicit_stock => {
+                            Some(self.assets.empty_cad.as_ref())
+                        }
+                        None => None,
+                    };
+                    doc_ref.map(|doc| {
+                        setup
+                            .resolve_with_sketches(
+                                doc,
+                                &self.project.sketches,
+                                self.project.display_units,
+                            )
+                            .map_err(|e| e.to_string())
+                    })
+                }
+                None => None,
+            };
+
+            let mut resolved_fixtures: Vec<ResolvedFixtureSolid> = Vec::new();
+            let mut fixture_mesh_arcs: Vec<Arc<TriMesh3D>> = Vec::new();
+            let mut fixture_plate_overlays = Vec::new();
+            if let (Some(Ok(rs)), Some(setup)) = (
+                &resolved_setup,
+                self.project.setups.get(self.selection.active_setup_idx),
+            ) && !setup.fixtures.is_empty()
+            {
+                let eval_ctx = rs.eval_context(self.project.display_units);
+                for fix in &setup.fixtures {
+                    if !fix.enabled {
+                        continue;
+                    }
+                    if let Ok(sol) = resolve_fixture_body_for_stock(
+                        fix,
+                        &rs.stock,
+                        &eval_ctx,
+                        rs.fixture_plate_wcs_shift_xy_mm,
+                        &mut |id| self.assets.fixture_models.get(id).map(Arc::as_ref),
+                    ) {
+                        let mesh_arc = Arc::new(sol.mesh_wcs.clone());
+                        let plate_ov = sol.plate_grid_overlay.clone().map(Arc::new);
+                        fixture_mesh_arcs.push(mesh_arc);
+                        fixture_plate_overlays.push(plate_ov);
+                        resolved_fixtures.push(sol);
+                    }
+                }
+            }
+
+            let sketch_arcs: Vec<Arc<chip_sketch::SketchLayer>> = self
+                .project
+                .sketches
+                .iter()
+                .map(|sk| Arc::new(sk.clone()))
+                .collect();
+
+            let sim_active = self.highlight.is_sim_active();
+            let focused_extracted: Option<Result<ExtractedSelectionSummary, String>> = match (
+                eff_cad.as_ref(),
+                &resolved_setup,
+                self.selection.inspector_focus,
+            ) {
+                (Some((doc, _)), Some(Ok(rs)), InspectorFocus::Operation { setup_idx, op_idx }) => {
+                    if let Some(setup) = self.project.setups.get(setup_idx)
+                        && let Some(op) = setup.operations.get(op_idx)
+                        && !matches!(op.runtime_status, OperationStatus::NeedsRepick { .. })
+                    {
+                        let eff_rs = if setup_idx == self.selection.active_setup_idx {
+                            viewport_controller::effective_setup_for_indexed_preview(
+                                rs,
+                                auto_rotate_indexed_op,
+                                sim_active,
+                                op,
+                            )
+                        } else {
+                            std::borrow::Cow::Borrowed(rs)
+                        };
+                        Some(
+                            extract_selection_features_with_sketches(
+                                doc,
+                                &self.project.sketches,
+                                eff_rs.as_ref(),
+                                &op.selections,
+                            )
+                            .map_err(|e| e.to_string()),
+                        )
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+
+            let built = Arc::new(CachedFrameGeo {
+                sig,
+                resolved_setup,
+                resolved_fixtures,
+                fixture_mesh_arcs,
+                fixture_plate_overlays,
+                sketch_arcs,
+                focused_extracted,
+            });
+            self.workers.cached_frame_geo = Some(Arc::clone(&built));
+            return built;
+        }
+        // Safe: just verified `cached_frame_geo` is `Some` with matching signature above.
+        if let Some(cached) = &self.workers.cached_frame_geo {
+            Arc::clone(cached)
+        } else {
+            Arc::new(CachedFrameGeo {
+                sig,
+                resolved_setup: None,
+                resolved_fixtures: Vec::new(),
+                fixture_mesh_arcs: Vec::new(),
+                fixture_plate_overlays: Vec::new(),
+                sketch_arcs: Vec::new(),
+                focused_extracted: None,
+            })
+        }
+    }
+
+    pub(crate) fn active_resolved_setup(
+        &mut self,
+        auto_rotate_indexed_op: bool,
+    ) -> Option<Result<ResolvedSetup, String>> {
+        self.ensure_frame_geo_cached(auto_rotate_indexed_op)
+            .resolved_setup
+            .clone()
+    }
+}
+
+/// Read-only structured metadata describing one open workspace tab (for MCP, tests, and UI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabSummary {
+    pub tab_id: u64,
+    pub title: String,
+    pub path: Option<String>,
+    pub dirty: bool,
+    pub active: bool,
+}
+
+/// Scope of an interactive unsaved-changes close flow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingCloseKind {
+    CloseTab,
+    CloseOtherTabs { keep_id: TabId },
+    CloseAllTabs,
+    QuitApp,
+}
+
+/// State machine driving sequential unsaved-changes prompts across 1 or many dirty tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingCloseAction {
+    pub kind: PendingCloseKind,
+    pub current_tab_id: TabId,
+    pub remaining_tab_ids: Vec<TabId>,
+}
+
+impl PendingCloseAction {
+    /// Counts how many dirty tabs (including `current_tab_id`) remain in this close batch.
+    #[must_use]
+    pub fn dirty_count(&self, manager: &TabManager) -> usize {
+        let cur = usize::from(
+            manager
+                .tab_by_id(self.current_tab_id)
+                .is_some_and(ProjectTab::is_dirty),
+        );
+        let rest = self
+            .remaining_tab_ids
+            .iter()
+            .filter(|&&id| manager.tab_by_id(id).is_some_and(ProjectTab::is_dirty))
+            .count();
+        cur + rest
+    }
+}
+
+/// Manages zero or more open [`ProjectTab`]s, active tab focus, global monotonic CAD revision
+/// allocation, and the unsaved-changes close queue.
+pub struct TabManager {
+    pub tabs: Vec<ProjectTab>,
+    pub active_tab_idx: Option<usize>,
+    pub next_tab_id: u64,
+    pub global_cad_revision: Arc<AtomicU64>,
+    pub pending_close: Option<PendingCloseAction>,
+}
+
+impl Default for TabManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TabManager {
+    /// Creates an empty [`TabManager`] (`0` tabs, `active_tab_idx == None`, Welcome View active).
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active_tab_idx: None,
+            next_tab_id: 1,
+            global_cad_revision: Arc::new(AtomicU64::new(1)),
+            pending_close: None,
+        }
+    }
+
+    pub fn alloc_tab_id(&mut self) -> TabId {
+        let id = TabId(self.next_tab_id);
+        self.next_tab_id = self.next_tab_id.saturating_add(1);
+        id
+    }
+
+    /// Allocates the next globally unique CAD/fixture revision across all open tabs.
+    #[must_use]
+    pub fn alloc_revision(&self) -> u64 {
+        self.global_cad_revision.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Returns `true` when zero project tabs are open and the main window shows the Welcome View.
+    #[must_use]
+    pub fn is_welcome_view(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    #[must_use]
+    pub fn tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    #[must_use]
+    pub fn active_tab(&self) -> Option<&ProjectTab> {
+        self.active_tab_idx.and_then(|idx| self.tabs.get(idx))
+    }
+
+    pub fn active_tab_mut(&mut self) -> Option<&mut ProjectTab> {
+        self.active_tab_idx.and_then(|idx| self.tabs.get_mut(idx))
+    }
+
+    #[must_use]
+    pub fn active_tab_id(&self) -> Option<TabId> {
+        self.active_tab().map(ProjectTab::id)
+    }
+
+    #[must_use]
+    pub fn tab_by_id(&self, id: TabId) -> Option<&ProjectTab> {
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    pub fn tab_by_id_mut(&mut self, id: TabId) -> Option<&mut ProjectTab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    #[must_use]
+    pub fn index_of(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    #[must_use]
+    pub fn canonicalize_path(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    #[must_use]
+    pub fn find_by_canonical_path(&self, path: &Path) -> Option<TabId> {
+        let canonical = Self::canonicalize_path(path);
+        self.tabs
+            .iter()
+            .find(|t| t.matches_canonical_path(&canonical))
+            .map(ProjectTab::id)
+    }
+
+    pub fn push_and_activate(&mut self, tab: ProjectTab) -> TabId {
+        let id = tab.id;
+        self.tabs.push(tab);
+        self.active_tab_idx = Some(self.tabs.len() - 1);
+        id
+    }
+
+    pub fn switch_to_index(&mut self, idx: usize) -> bool {
+        if idx >= self.tabs.len() {
+            return false;
+        }
+        let changed = self.active_tab_idx != Some(idx);
+        self.active_tab_idx = Some(idx);
+        changed
+    }
+
+    pub fn switch_to_id(&mut self, id: TabId) -> bool {
+        let Some(idx) = self.index_of(id) else {
+            return false;
+        };
+        self.switch_to_index(idx)
+    }
+
+    pub fn cycle_tab(&mut self, delta: isize) -> Option<TabId> {
+        let len = self.tabs.len();
+        if len <= 1 {
+            return None;
+        }
+        let cur = self.active_tab_idx.unwrap_or(0) as isize;
+        let next = (cur + delta).rem_euclid(len as isize) as usize;
+        self.active_tab_idx = Some(next);
+        self.tabs.get(next).map(ProjectTab::id)
+    }
+
+    /// Removes the tab with `id`, adjusting `active_tab_idx` to the nearest remaining tab or `None`
+    /// if the last tab was closed.
+    pub fn remove_tab_by_id(&mut self, id: TabId) -> Option<ProjectTab> {
+        let idx = self.index_of(id)?;
+        let removed = self.tabs.remove(idx);
+        if self.tabs.is_empty() {
+            self.active_tab_idx = None;
+        } else {
+            let new_idx = match self.active_tab_idx {
+                Some(active) if active > idx => active - 1,
+                Some(active) if active >= self.tabs.len() => self.tabs.len() - 1,
+                Some(active) => active,
+                None => 0,
+            };
+            self.active_tab_idx = Some(new_idx);
+        }
+        Some(removed)
+    }
+
+    #[must_use]
+    pub fn any_dirty(&self) -> bool {
+        self.tabs.iter().any(ProjectTab::is_dirty)
+    }
+
+    #[must_use]
+    pub fn summaries(&self) -> Vec<TabSummary> {
+        let active_idx = self.active_tab_idx;
+        self.tabs
+            .iter()
+            .enumerate()
+            .map(|(idx, tab)| TabSummary {
+                tab_id: tab.id.0,
+                title: tab.display_title(),
+                path: tab
+                    .session
+                    .project_file_path
+                    .as_ref()
+                    .or(tab.session.canonical_source_path.as_ref())
+                    .map(|p| p.display().to_string()),
+                dirty: tab.is_dirty(),
+                active: active_idx == Some(idx),
+            })
+            .collect()
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// High-Level Tab Lifecycle & Unsaved-Close Orchestration on `ChipCutterApp`
+// ─────────────────────────────────────────────────────────────────────────────
+
+impl ChipCutterApp {
+    /// Returns `true` when zero project tabs are open and the embedded Welcome View is active.
+    #[must_use]
+    pub fn is_welcome_view(&self) -> bool {
+        self.tab_manager.is_welcome_view()
+    }
+
+    /// Returns the number of currently open project tabs (`0` in the Welcome View).
+    #[must_use]
+    pub fn tab_count(&self) -> usize {
+        self.tab_manager.tab_count()
+    }
+
+    /// Read-only access to the active [`ProjectTab`], or `None` in the zero-tab Welcome View.
+    #[must_use]
+    pub fn active_tab(&self) -> Option<&ProjectTab> {
+        self.tab_manager.active_tab()
+    }
+
+    /// Mutable access to the active [`ProjectTab`], or `None` in the zero-tab Welcome View.
+    pub fn active_tab_mut(&mut self) -> Option<&mut ProjectTab> {
+        self.tab_manager.active_tab_mut()
+    }
+
+    /// Returns the active tab's [`TabId`], or `None` in the zero-tab Welcome View.
+    #[must_use]
+    pub fn active_tab_id(&self) -> Option<TabId> {
+        self.tab_manager.active_tab_id()
+    }
+
+    /// Returns structured metadata for every open tab in display order.
+    #[must_use]
+    pub fn tab_summaries(&self) -> Vec<TabSummary> {
+        self.tab_manager.summaries()
+    }
+
+    /// Returns the currently pending unsaved-changes close action, if any.
+    #[must_use]
+    pub fn pending_close_action(&self) -> Option<&PendingCloseAction> {
+        self.tab_manager.pending_close.as_ref()
+    }
+
+    /// Clears GPU scene caches so a tab switch or closing the last tab never flashes stale geometry.
+    pub(crate) fn invalidate_viewport_for_tab_change(&mut self) {
+        if let Some(vp) = &mut self.viewport_renderer {
+            vp.invalidate_scene_caches();
+        }
+    }
+
+    /// Appends a log line to the active tab's log (or the global app log when in Welcome View).
+    pub(crate) fn push_log(&mut self, msg: impl Into<String>) {
+        let text = msg.into();
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.logs.push(text);
+        } else {
+            self.global_logs.push(text);
+        }
+    }
+
+    /// Constructs a fresh, isolated blank [`ProjectTab`] inheriting global user preferences,
+    /// active theme, default machine, and shared GPU compute context.
+    pub(crate) fn build_blank_tab(&mut self, name: &str, auto_sim_after_gen: bool) -> ProjectTab {
+        let id = self.tab_manager.alloc_tab_id();
+        let rev_counter = Arc::clone(&self.tab_manager.global_cad_revision);
+        let prefs = &self.session.prefs;
+        let (job_tx, job_rx) = crossbeam_channel::unbounded();
+        let (reach_job_tx, reach_job_rx) = crossbeam_channel::unbounded();
+        let repaint_ctx = self.egui_ctx.clone();
+        let dispatcher = JobDispatcher::new(Some(Arc::new(move || {
+            repaint_ctx.request_repaint();
+        })));
+
+        let mut camera = CadCamera {
+            mouse_preset: prefs.mouse_preset,
+            ..CadCamera::default()
+        };
+        camera.set_orbit_mode(prefs.orbit_mode);
+        if !prefs.orthographic && camera.projection.is_orthographic() {
+            camera.toggle_projection();
+        }
+
+        let mut project = ProjectDocument::new(name);
+        project.display_units = prefs.default_units;
+        let default_mid = &prefs.default_machine_id;
+        if let Some(m) = self
+            .machines
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(default_mid))
+            .or_else(|| self.machines.first())
+            && m.id != chip_machines::DEFAULT_MACHINE_ID
+        {
+            project.apply_machine_defaults(m, true);
+        }
+
+        #[cfg(feature = "gpu-compute")]
+        let mut sim_panel = SimulationPanelState::with_prefs_and_gpu(
+            prefs.sim_engine,
+            prefs.sim_backend,
+            self.shared_gpu_ctx.clone(),
+        );
+        #[cfg(not(feature = "gpu-compute"))]
+        let mut sim_panel = SimulationPanelState::with_prefs(prefs.sim_engine, prefs.sim_backend);
+        sim_panel.resolution = prefs.sim_resolution;
+        sim_panel.mesh_skinning = prefs.sim_mesh_skinning;
+        if let Some(st) = &self.self_test {
+            if let Some(eng) = st.capture.sim_engine {
+                sim_panel.engine = eng;
+            }
+            if let Some(backend) = st.capture.sim_backend {
+                sim_panel.backend_choice = backend;
+            }
+            if let Some(res) = st.capture.sim_resolution {
+                sim_panel.resolution = res;
+            }
+            sim_panel.show_error_heatmap = st.capture.sim_heatmap;
+        }
+
+        let highlight = HighlightState {
+            theme: self.theme,
+            show_toolpaths: prefs.show_toolpaths,
+            show_rapids: prefs.show_rapids,
+            show_stock: prefs.show_stock,
+            show_fixtures: prefs.show_fixtures,
+            ghost_part: prefs.ghost_part,
+            ..HighlightState::default()
+        };
+
+        let backplot = BackplotSessionState::new(
+            #[cfg(feature = "gpu-compute")]
+            self.shared_gpu_ctx.clone(),
+        );
+
+        let logs = if self.session.suppress_prefs_save {
+            Vec::new()
+        } else {
+            vec![format!("ChipCutter v{APP_VERSION} initialized.")]
+        };
+
+        ProjectTab {
+            id,
+            project,
+            history: UndoHistory::new(100),
+            toolpath_cache: ToolpathCache::new(128),
+            assets: CadAssetsState::with_revision_counter(rev_counter),
+            workers: BackgroundWorkers {
+                dispatcher,
+                loading_in_flight: false,
+                load_generation: 0,
+                last_load_error: None,
+                job_tx,
+                job_rx,
+                cached_frame_geo: None,
+                boundary_preview_cache: BoundaryPreviewCache::default(),
+                reach_cache_key: None,
+                reach_in_flight_key: None,
+                reach_job_tx,
+                reach_job_rx,
+                reach_result: None,
+            },
+            selection: SelectionAndPickState::default(),
+            camera,
+            highlight,
+            sim_panel,
+            gcode_panel: GCodePreviewPanelState::default(),
+            logs,
+            workspace_mode: WorkspaceMode::CamProject,
+            backplot,
+            overlay_prefs: ViewportOverlayPrefs::new(auto_sim_after_gen),
+            workbench: WorkbenchEvalInputs::default(),
+            session: TabSessionState::default(),
+        }
+    }
+
+    /// Creates a new blank project tab, activates it, invalidates GPU scene caches, and syncs
+    /// active machine tools.
+    pub fn open_new_blank_tab(&mut self, name: &str) -> TabId {
+        let auto_sim = !self.session.suppress_prefs_save;
+        let tab = self.build_blank_tab(name, auto_sim);
+        let id = self.tab_manager.push_and_activate(tab);
+        self.invalidate_viewport_for_tab_change();
+        self.sync_active_machine_tools();
+        self.egui_ctx.request_repaint();
+        id
+    }
+
+    /// Ensures at least one project tab is active, creating `"Untitled Job"` if currently in the
+    /// zero-tab Welcome View.
+    pub(crate) fn ensure_active_tab(&mut self) -> TabId {
+        if let Some(id) = self.tab_manager.active_tab_id() {
+            id
+        } else {
+            self.open_new_blank_tab("Untitled Job")
+        }
+    }
+
+    /// Returns a mutable reference to the active [`ProjectTab`], creating a blank tab first if
+    /// `tabs` is currently empty.
+    pub(crate) fn ensure_active_tab_mut(&mut self) -> &mut ProjectTab {
+        let id = self.ensure_active_tab();
+        let idx = self.tab_manager.index_of(id).unwrap_or(0);
+        &mut self.tab_manager.tabs[idx]
+    }
+
+    /// Focuses the open tab with `target_id`, invalidating GPU scene caches, clearing transient
+    /// hover/drag highlights, and synchronizing active machine tools.
+    pub fn switch_to_tab(&mut self, target_id: TabId) -> bool {
+        let Some(idx) = self.tab_manager.index_of(target_id) else {
+            return false;
+        };
+        let changed = self.tab_manager.switch_to_index(idx);
+        if changed {
+            self.invalidate_viewport_for_tab_change();
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.highlight.hovered = None;
+                tab.selection.part_gizmo.active_drag = None;
+                tab.selection.part_gizmo.hovered_handle = None;
+                tab.workers.cached_frame_geo = None;
+            }
+            self.sync_active_machine_tools();
+            self.egui_ctx.request_repaint();
+        }
+        changed
+    }
+
+    /// Cycles the active tab forward (`+1`) or backward (`-1`), wrapping around.
+    pub fn cycle_active_tab(&mut self, delta: isize) -> bool {
+        if let Some(next_id) = self.tab_manager.cycle_tab(delta) {
+            self.invalidate_viewport_for_tab_change();
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.highlight.hovered = None;
+                tab.selection.part_gizmo.active_drag = None;
+                tab.selection.part_gizmo.hovered_handle = None;
+                tab.workers.cached_frame_geo = None;
+            }
+            self.sync_active_machine_tools();
+            self.egui_ctx.request_repaint();
+            let _ = next_id;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Initiates closing a single tab (`id`). Clean tabs close immediately; dirty tabs focus that
+    /// tab and open the unsaved-changes confirmation modal.
+    pub fn request_close_tab(&mut self, id: TabId) {
+        if self.tab_manager.index_of(id).is_none() {
+            return;
+        }
+        let ctx = self.egui_ctx.clone();
+        self.begin_close_queue(PendingCloseKind::CloseTab, vec![id], &ctx);
+    }
+
+    /// Initiates closing every open tab except `keep_id`.
+    pub fn request_close_other_tabs(&mut self, keep_id: TabId) {
+        let targets: Vec<TabId> = self
+            .tab_manager
+            .tabs
+            .iter()
+            .map(ProjectTab::id)
+            .filter(|&id| id != keep_id)
+            .collect();
+        let ctx = self.egui_ctx.clone();
+        self.begin_close_queue(PendingCloseKind::CloseOtherTabs { keep_id }, targets, &ctx);
+    }
+
+    /// Initiates closing all open tabs, returning to the embedded Welcome View once complete.
+    pub fn request_close_all_tabs(&mut self) {
+        let targets: Vec<TabId> = self.tab_manager.tabs.iter().map(ProjectTab::id).collect();
+        let ctx = self.egui_ctx.clone();
+        self.begin_close_queue(PendingCloseKind::CloseAllTabs, targets, &ctx);
+    }
+
+    /// Initiates closing the desktop application, walking dirty tabs before exiting.
+    pub(crate) fn begin_quit_close_flow(&mut self, ctx: &egui::Context) {
+        if !self.should_intercept_close() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        let targets: Vec<TabId> = self.tab_manager.tabs.iter().map(ProjectTab::id).collect();
+        self.begin_close_queue(PendingCloseKind::QuitApp, targets, ctx);
+    }
+
+    fn begin_close_queue(
+        &mut self,
+        kind: PendingCloseKind,
+        targets: Vec<TabId>,
+        ctx: &egui::Context,
+    ) {
+        self.advance_close_queue(kind, targets, ctx);
+    }
+
+    fn advance_close_queue(
+        &mut self,
+        kind: PendingCloseKind,
+        mut queue: Vec<TabId>,
+        ctx: &egui::Context,
+    ) {
+        let mut closed_any = false;
+        while !queue.is_empty() {
+            let next_id = queue.remove(0);
+            let Some(tab) = self.tab_manager.tab_by_id(next_id) else {
+                continue;
+            };
+            let needs_prompt = tab.is_dirty()
+                && !self.session.allow_close_without_prompt
+                && self.self_test.is_none();
+            if needs_prompt {
+                self.switch_to_tab(next_id);
+                self.tab_manager.pending_close = Some(PendingCloseAction {
+                    kind,
+                    current_tab_id: next_id,
+                    remaining_tab_ids: queue,
+                });
+                self.modals.show_unsaved_close = true;
+                ctx.request_repaint();
+                return;
+            }
+            if self.tab_manager.remove_tab_by_id(next_id).is_some() {
+                closed_any = true;
+            }
+        }
+
+        // Queue completed cleanly!
+        self.tab_manager.pending_close = None;
+        self.modals.show_unsaved_close = false;
+        if let PendingCloseKind::CloseOtherTabs { keep_id } = kind {
+            let _ = self.tab_manager.switch_to_id(keep_id);
+        }
+        if closed_any {
+            self.invalidate_viewport_for_tab_change();
+            self.sync_active_machine_tools();
+            ctx.request_repaint();
+        }
+        if kind == PendingCloseKind::QuitApp {
+            self.session.allow_close_without_prompt = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Resolves the active unsaved-changes prompt by saving the prompted tab via Save dialog
+    /// (or existing file path) and advancing the close queue if saving succeeds.
+    pub fn resolve_pending_close_save(&mut self, ctx: &egui::Context) -> bool {
+        let Some(pending) = self.tab_manager.pending_close.clone() else {
+            return false;
+        };
+        self.switch_to_tab(pending.current_tab_id);
+        if !self.save_project_dialog() {
+            return false;
+        }
+        self.finish_current_pending_close_tab(pending, ctx);
+        true
+    }
+
+    /// Headless-friendly variant of [`Self::resolve_pending_close_save`] saving the prompted tab
+    /// directly to `path` (or its existing file path when `path` is `None`).
+    pub fn resolve_pending_close_save_to_path(
+        &mut self,
+        path: Option<&Path>,
+        ctx: &egui::Context,
+    ) -> bool {
+        let Some(pending) = self.tab_manager.pending_close.clone() else {
+            return false;
+        };
+        self.switch_to_tab(pending.current_tab_id);
+        let target_path = path.map(Path::to_path_buf).or_else(|| {
+            self.tab_manager
+                .tab_by_id(pending.current_tab_id)
+                .and_then(|t| t.session.project_file_path.clone())
+        });
+        let Some(save_path) = target_path else {
+            return false;
+        };
+        self.save_project_to_disk(&save_path);
+        if self
+            .tab_manager
+            .tab_by_id(pending.current_tab_id)
+            .is_some_and(ProjectTab::is_dirty)
+        {
+            return false;
+        }
+        self.finish_current_pending_close_tab(pending, ctx);
+        true
+    }
+
+    /// Resolves the active unsaved-changes prompt by discarding edits in the prompted tab and
+    /// advancing to any remaining tabs in the queue.
+    pub fn resolve_pending_close_discard(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.tab_manager.pending_close.clone() else {
+            return;
+        };
+        self.finish_current_pending_close_tab(pending, ctx);
+    }
+
+    /// Resolves a multi-tab unsaved-changes prompt by discarding all remaining dirty tabs in the
+    /// current close batch immediately.
+    pub fn resolve_pending_close_discard_all(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.tab_manager.pending_close.take() else {
+            return;
+        };
+        self.modals.show_unsaved_close = false;
+        let _ = self.tab_manager.remove_tab_by_id(pending.current_tab_id);
+        for id in pending.remaining_tab_ids {
+            let _ = self.tab_manager.remove_tab_by_id(id);
+        }
+        if let PendingCloseKind::CloseOtherTabs { keep_id } = pending.kind {
+            let _ = self.tab_manager.switch_to_id(keep_id);
+        }
+        self.invalidate_viewport_for_tab_change();
+        self.sync_active_machine_tools();
+        if pending.kind == PendingCloseKind::QuitApp {
+            self.session.allow_close_without_prompt = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Cancels the active unsaved-changes close flow without closing the prompted tab.
+    pub fn resolve_pending_close_cancel(&mut self) {
+        self.tab_manager.pending_close = None;
+        self.modals.show_unsaved_close = false;
+    }
+
+    fn finish_current_pending_close_tab(
+        &mut self,
+        pending: PendingCloseAction,
+        ctx: &egui::Context,
+    ) {
+        self.tab_manager.pending_close = None;
+        self.modals.show_unsaved_close = false;
+        let _ = self.tab_manager.remove_tab_by_id(pending.current_tab_id);
+        self.invalidate_viewport_for_tab_change();
+        self.sync_active_machine_tools();
+        self.advance_close_queue(pending.kind, pending.remaining_tab_ids, ctx);
+    }
+}

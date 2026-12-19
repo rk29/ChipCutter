@@ -34,37 +34,40 @@ use crate::app::{ChipCutterApp, modals::ModalStates};
 impl ChipCutterApp {
     /// Clears cached frame geometry and 2D/3D selection boundary previews after scene edits.
     pub(super) fn invalidate_headless_scene_caches(&mut self) {
-        self.workers.cached_frame_geo = None;
-        self.workers.boundary_preview_cache.clear();
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.workers.cached_frame_geo = None;
+            tab.workers.boundary_preview_cache.clear();
+        }
     }
 
     /// Clears scene caches plus the cached G-code preview panel output.
     pub(super) fn invalidate_headless_preview_caches(&mut self) {
         self.invalidate_headless_scene_caches();
-        self.gcode_panel.invalidate_preview();
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.gcode_panel.invalidate_preview();
+        }
     }
 
-    /// Validates that `setup_idx` refers to an existing setup in `self.project.setups`.
+    /// Validates that `setup_idx` refers to an existing setup in the active tab's project.
     pub(super) fn validate_setup_idx(&self, setup_idx: usize) -> Result<(), String> {
-        if setup_idx >= self.project.setups.len() {
+        let tab = self
+            .tab_manager
+            .active_tab()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        if setup_idx >= tab.project.setups.len() {
             return Err(format!("invalid setup index {setup_idx}"));
         }
         Ok(())
     }
 
-    /// Returns a shared reference to `self.project.setups[setup_idx]` or an indexed error.
+    /// Returns a shared reference to the active tab's `project.setups[setup_idx]` or an indexed error.
     pub(super) fn setup_checked(&self, setup_idx: usize) -> Result<&Setup, String> {
-        self.project
+        self.tab_manager
+            .active_tab()
+            .ok_or_else(|| "no active project tab".to_string())?
+            .project
             .setups
             .get(setup_idx)
-            .ok_or_else(|| format!("invalid setup index {setup_idx}"))
-    }
-
-    /// Returns a mutable reference to `self.project.setups[setup_idx]` or an indexed error.
-    pub(super) fn setup_mut_checked(&mut self, setup_idx: usize) -> Result<&mut Setup, String> {
-        self.project
-            .setups
-            .get_mut(setup_idx)
             .ok_or_else(|| format!("invalid setup index {setup_idx}"))
     }
 
@@ -94,8 +97,16 @@ impl ChipCutterApp {
         F: FnOnce(&mut Setup),
     {
         self.validate_setup_idx(setup_idx)?;
-        self.history.record_before_edit(label, None, &self.project);
-        let setup = self.setup_mut_checked(setup_idx)?;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.history.record_before_edit(label, None, &tab.project);
+        let setup = tab
+            .project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
         f(setup);
         for op in &mut setup.operations {
             op.mark_dirty();
@@ -119,16 +130,21 @@ impl ChipCutterApp {
         let (cad_doc, _) = self
             .effective_cad_arc()
             .ok_or_else(|| "Load a STEP/mesh model or 2D Sketch first.".to_string())?;
-        let setup_idx = self
+        let tab_idx = self
+            .tab_manager
+            .active_tab_idx
+            .ok_or_else(|| "no active project tab".to_string())?;
+        let tab = &mut self.tab_manager.tabs[tab_idx];
+        let setup_idx = tab
             .selection
             .active_setup_idx
-            .min(self.project.setups.len().saturating_sub(1));
+            .min(tab.project.setups.len().saturating_sub(1));
         let result = run(
             &mut self.modals,
-            &mut self.project,
+            &mut tab.project,
             cad_doc.as_ref(),
             setup_idx,
-            &mut self.history,
+            &mut tab.history,
         )?;
         self.invalidate_headless_scene_caches();
         Ok(result)

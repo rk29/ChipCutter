@@ -16,45 +16,49 @@ use crate::{
 impl ChipCutterApp {
     /// Toggles [`ViewportPickMode::Measure`] on or off cleanly.
     pub(crate) fn toggle_measure_mode(&mut self) {
-        if self.selection.pick_mode == ViewportPickMode::Measure {
-            self.selection.measure_state.reset_all();
-            self.selection.pick_mode = ViewportPickMode::InspectEntity;
-            self.highlight.measure_state = None;
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        if tab.selection.pick_mode == ViewportPickMode::Measure {
+            tab.selection.measure_state.reset_all();
+            tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+            tab.highlight.measure_state = None;
         } else {
-            self.selection.sketch_author_start_xy = None;
-            self.selection.measure_state.reset_all();
-            self.selection.pick_mode = ViewportPickMode::Measure;
-            self.highlight.hovered = None;
-            self.highlight.hovered_sketch = None;
-            self.highlight.measure_state = Some(self.selection.measure_state.clone());
+            tab.selection.sketch_author_start_xy = None;
+            tab.selection.measure_state.reset_all();
+            tab.selection.pick_mode = ViewportPickMode::Measure;
+            tab.highlight.hovered = None;
+            tab.highlight.hovered_sketch = None;
+            tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
         }
     }
 
     /// Resolves the active cutter used for Minimum-Radius & Reach Heatmap analysis.
     pub(crate) fn active_tool_for_reach(&self) -> Option<chip_tools::Tool> {
-        if let InspectorFocus::Operation { setup_idx, op_idx } = self.selection.inspector_focus
-            && let Some(op) = self
+        let tab = self.tab_manager.active_tab()?;
+        if let InspectorFocus::Operation { setup_idx, op_idx } = tab.selection.inspector_focus
+            && let Some(op) = tab
                 .project
                 .setups
                 .get(setup_idx)
                 .and_then(|s| s.operations.get(op_idx))
             && let Some(tid) = &op.tool_id
-            && let Some(t) = self
+            && let Some(t) = tab
                 .project
                 .tool(tid)
                 .or_else(|| self.global_tools.tool(tid))
         {
             return Some(t.clone());
         }
-        if let InspectorFocus::ProjectTool { tool_idx } = self.selection.inspector_focus
-            && let Some(t) = self.project.tools.get(tool_idx)
+        if let InspectorFocus::ProjectTool { tool_idx } = tab.selection.inspector_focus
+            && let Some(t) = tab.project.tools.get(tool_idx)
         {
             return Some(t.clone());
         }
-        if let Some(setup) = self.project.setups.get(self.selection.active_setup_idx) {
+        if let Some(setup) = tab.project.setups.get(tab.selection.active_setup_idx) {
             for op in &setup.operations {
                 if let Some(tid) = &op.tool_id
-                    && let Some(t) = self
+                    && let Some(t) = tab
                         .project
                         .tool(tid)
                         .or_else(|| self.global_tools.tool(tid))
@@ -63,7 +67,7 @@ impl ChipCutterApp {
                 }
             }
         }
-        self.project
+        tab.project
             .tools
             .first()
             .or_else(|| self.global_tools.tools.first())
@@ -74,41 +78,51 @@ impl ChipCutterApp {
     /// Min-R overlay is enabled and the `(cad_revision, setup_hash, tool_hash)` cache key changed.
     /// Idle frames with a matching cache key do zero work.
     pub(crate) fn sync_reach_heatmap_worker(&mut self, egui_ctx: &egui::Context) {
-        if !self.highlight.show_reach_heatmap {
+        if !self
+            .tab_manager
+            .active_tab()
+            .is_some_and(|t| t.highlight.show_reach_heatmap)
+        {
             return;
         }
         let Some((cad_doc, cad_rev)) = self.effective_cad_arc() else {
-            self.workers.reach_result = None;
-            self.workers.reach_cache_key = None;
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.workers.reach_result = None;
+                tab.workers.reach_cache_key = None;
+            }
             return;
         };
         let Some(tool) = self.active_tool_for_reach() else {
-            self.workers.reach_result = None;
-            self.workers.reach_cache_key = None;
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.workers.reach_result = None;
+                tab.workers.reach_cache_key = None;
+            }
             return;
         };
         let Some(Ok(rs)) = self.active_resolved_setup() else {
             return;
         };
-        let Some(setup) = self
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        let Some(setup) = tab
             .project
             .setups
-            .get(self.selection.active_setup_idx)
+            .get(tab.selection.active_setup_idx)
             .cloned()
         else {
             return;
         };
 
-        let key = compute_reach_cache_key(cad_rev, &setup, &rs, &tool, &self.project.sketches);
-        if self.workers.reach_cache_key == Some(key)
-            || self.workers.reach_in_flight_key == Some(key)
+        let key = compute_reach_cache_key(cad_rev, &setup, &rs, &tool, &tab.project.sketches);
+        if tab.workers.reach_cache_key == Some(key) || tab.workers.reach_in_flight_key == Some(key)
         {
             return;
         }
 
-        self.workers.reach_in_flight_key = Some(key);
-        let sketches = self.project.sketches.clone();
-        let tx = self.workers.reach_job_tx.clone();
+        tab.workers.reach_in_flight_key = Some(key);
+        let sketches = tab.project.sketches.clone();
+        let tx = tab.workers.reach_job_tx.clone();
         let repaint_ctx = egui_ctx.clone();
         rayon::spawn(move || {
             let res = analyze_machinability_reach(&cad_doc, &sketches, &setup, &rs, &tool);
@@ -126,9 +140,15 @@ impl ChipCutterApp {
         right_click: bool,
     ) {
         if right_click {
-            if self.selection.measure_state.result.is_some() {
-                self.selection.measure_state.clear_measurement();
-                self.highlight.measure_state = Some(self.selection.measure_state.clone());
+            let has_res = self
+                .tab_manager
+                .active_tab()
+                .is_some_and(|t| t.selection.measure_state.result.is_some());
+            if has_res {
+                if let Some(tab) = self.tab_manager.active_tab_mut() {
+                    tab.selection.measure_state.clear_measurement();
+                    tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
+                }
             } else {
                 self.toggle_measure_mode();
             }
@@ -136,6 +156,9 @@ impl ChipCutterApp {
         }
 
         let resolved_opt = self.active_resolved_setup().and_then(Result::ok);
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
         let setup_frame = resolved_opt
             .as_ref()
             .map_or(RigidFrame3::IDENTITY, |rs| rs.frame);
@@ -145,8 +168,8 @@ impl ChipCutterApp {
         let mut best_target = None;
 
         // 1. Exact B-Rep pick + vertex/edge/plane/cylinder snap
-        if let Some(m) = &self.assets.model {
-            let pick_ray = self.highlight.world_ray_to_cad_model_space(ray);
+        if let Some(m) = &tab.assets.model {
+            let pick_ray = tab.highlight.world_ray_to_cad_model_space(ray);
             if let Some(hit) = m.picker.pick(&m.doc, &pick_ray, mm_per_px, PickFilter::Any)
                 && let Some(t) = snap_brep_pick_to_measure_target(
                     &m.doc,
@@ -163,25 +186,25 @@ impl ChipCutterApp {
 
         // 2. Exact 2D Sketch vertex / circle center snap (wins if closer along camera ray)
         if let Some(rs) = &resolved_opt {
-            let doc_has_bodies = self.assets.model.is_some();
-            let has_cad_xf = self.highlight.has_active_cad_world_transform();
+            let doc_has_bodies = tab.assets.model.is_some();
+            let has_cad_xf = tab.highlight.has_active_cad_world_transform();
             let cad_xf = if has_cad_xf {
-                self.highlight.cad_world_transform()
+                tab.highlight.cad_world_transform()
             } else {
                 DMat4::IDENTITY
             };
-            let has_cad_pose = self.highlight.has_active_cad_model_pose();
+            let has_cad_pose = tab.highlight.has_active_cad_model_pose();
             let pose_xf = if has_cad_pose {
-                self.highlight.cad_model_pose.to_dmat4_local_to_world()
+                tab.highlight.cad_model_pose.to_dmat4_local_to_world()
             } else {
                 DMat4::IDENTITY
             };
             let posed_wcs_frame = rs.wcs_frame_posed();
-            for sk in &self.project.sketches {
+            for sk in &tab.project.sketches {
                 if !sk.visible {
                     continue;
                 }
-                let mut wf = if let Some(m) = &self.assets.model {
+                let mut wf = if let Some(m) = &tab.assets.model {
                     resolve_sketch_world_frame_with_doc(&m.doc, sk, rs)
                 } else {
                     resolve_sketch_world_frame(doc_has_bodies, sk, rs)
@@ -220,9 +243,9 @@ impl ChipCutterApp {
 
         // 3. Fallback to triangle mesh surface point for STL/OBJ/3MF when no B-Rep/Sketch target hit
         if best_target.is_none()
-            && let Some(m) = &self.assets.model
+            && let Some(m) = &tab.assets.model
         {
-            let pick_ray = self.highlight.world_ray_to_cad_model_space(ray);
+            let pick_ray = tab.highlight.world_ray_to_cad_model_space(ray);
             if let Some((pt_world, normal_world)) = m.picker.pick_surface_normal(&m.doc, &pick_ray)
             {
                 best_target = Some(snap_mesh_hit_to_measure_target(
@@ -233,11 +256,11 @@ impl ChipCutterApp {
             }
         }
 
-        self.selection.measure_state.hovered_snap = best_target.clone();
+        tab.selection.measure_state.hovered_snap = best_target.clone();
         if primary_click && let Some(target) = best_target {
-            self.selection.measure_state.on_click_target(target);
+            tab.selection.measure_state.on_click_target(target);
         }
-        self.highlight.measure_state = Some(self.selection.measure_state.clone());
+        tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
     }
 
     /// Applies a measured WCS Z coordinate to the focused Operation's Bottom Height with atomic Undo.
@@ -245,27 +268,30 @@ impl ChipCutterApp {
         if !z_wcs.is_finite() {
             return;
         }
-        if let InspectorFocus::Operation { setup_idx, op_idx } = self.selection.inspector_focus
-            && setup_idx < self.project.setups.len()
-            && op_idx < self.project.setups[setup_idx].operations.len()
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        if let InspectorFocus::Operation { setup_idx, op_idx } = tab.selection.inspector_focus
+            && setup_idx < tab.project.setups.len()
+            && op_idx < tab.project.setups[setup_idx].operations.len()
         {
-            let op_name = self.project.setups[setup_idx].operations[op_idx]
+            let op_name = tab.project.setups[setup_idx].operations[op_idx]
                 .name
                 .clone();
-            self.history.record_before_edit(
+            tab.history.record_before_edit(
                 "Set Operation Bottom Z from Measure",
                 None,
-                &self.project,
+                &tab.project,
             );
-            self.project.setups[setup_idx].operations[op_idx]
+            tab.project.setups[setup_idx].operations[op_idx]
                 .heights
                 .bottom = HeightSpec::new(HeightReference::WcsOrigin, z_wcs);
-            mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
-            self.workers.cached_frame_geo = None;
-            self.logs.push(format!(
+            mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
+            tab.workers.cached_frame_geo = None;
+            tab.logs.push(format!(
                 "Set Bottom Height of '{}' to WCS Z = {}.",
                 op_name,
-                self.project.display_units.format_length(z_wcs)
+                tab.project.display_units.format_length(z_wcs)
             ));
         }
     }

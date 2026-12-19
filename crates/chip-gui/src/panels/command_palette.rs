@@ -14,6 +14,9 @@ use crate::{
 pub enum CommandId {
     // Project & Import
     NewProject,
+    NewTab,
+    CloseTab,
+    CloseAllTabs,
     OpenProject,
     SaveProject,
     OpenProjectProperties,
@@ -23,7 +26,6 @@ pub enum CommandId {
     ImportMesh3D,
     ReloadStepModel,
     ImportVector2D,
-    OpenWelcomeScreen,
     OpenSampleGallery,
 
     // Authoring & Operations
@@ -542,15 +544,29 @@ pub const PALETTE_COMMANDS: &[PaletteEntry] = &[
     PaletteEntry {
         id: CommandId::OpenSampleGallery,
         category: "Samples",
-        label: "Browse Sample Projects Gallery…",
+        label: "Browse Sample Projects Gallery...",
         keywords: "samples demos examples gallery",
         shortcut: None,
     },
     PaletteEntry {
-        id: CommandId::OpenWelcomeScreen,
-        category: "Help",
-        label: "Open Welcome & Quick-Start Screen",
-        keywords: "welcome start recent help",
+        id: CommandId::NewTab,
+        category: "Project",
+        label: "New Project Tab",
+        keywords: "new tab blank project workspace",
+        shortcut: Some("Ctrl+T"),
+    },
+    PaletteEntry {
+        id: CommandId::CloseTab,
+        category: "Project",
+        label: "Close Active Project Tab",
+        keywords: "close tab workspace",
+        shortcut: Some("Ctrl+W"),
+    },
+    PaletteEntry {
+        id: CommandId::CloseAllTabs,
+        category: "Project",
+        label: "Close All Project Tabs (Return to Welcome View)",
+        keywords: "close all tabs welcome screen workspace",
         shortcut: None,
     },
     PaletteEntry {
@@ -970,6 +986,9 @@ pub fn show_shortcut_cheatsheet_modal(ctx: &egui::Context, state: &mut ShortcutC
                         &[
                             ("Ctrl+K", "Open Command Palette"),
                             ("F1 / ?", "Keyboard Shortcut Cheat-Sheet"),
+                            ("Ctrl+T", "New Project Tab"),
+                            ("Ctrl+W", "Close Active Project Tab"),
+                            ("Ctrl+Tab", "Switch Next / Previous Tab"),
                             ("Ctrl+O", "Open .chip.toml / .chipz"),
                             ("Ctrl+S", "Save .chip.toml Project"),
                             ("Ctrl+R", "Reload Active STEP & Re-Match"),

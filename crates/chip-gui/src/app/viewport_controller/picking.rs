@@ -13,7 +13,7 @@ use chip_sketch::{
 };
 
 use crate::{
-    app::ChipCutterApp,
+    app::{ChipCutterApp, tabs::ProjectTab},
     panels::{
         AlignEdgeTarget, GeometryPickTarget, InspectorFocus, ViewportPickMode,
         operation_inspector::avoid_card::{
@@ -22,7 +22,125 @@ use crate::{
     },
 };
 
+#[derive(Default)]
+struct PickPostAction {
+    sync_viewport: bool,
+    fit_scene: bool,
+    align_sketch: Option<usize>,
+}
+
 impl ChipCutterApp {
+    pub(crate) fn effective_pick_filter(&self) -> PickFilter {
+        self.tab_manager
+            .active_tab()
+            .map_or(PickFilter::Any, ProjectTab::effective_pick_filter)
+    }
+
+    /// Ray-plane hit-testing against visible 2D [`chip_sketch::SketchLayer`]s in the active Setup.
+    pub(crate) fn pick_sketch_in_viewport(
+        &mut self,
+        ray: &Ray3,
+        mm_per_px: f64,
+    ) -> Option<SketchPickHit> {
+        let auto_rot = self.session.prefs.auto_rotate_indexed_op;
+        self.tab_manager
+            .active_tab_mut()?
+            .pick_sketch_in_viewport(ray, mm_per_px, auto_rot)
+    }
+
+    pub(crate) fn handle_viewport_sketch_click(&mut self, hit: SketchPickHit) {
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.handle_viewport_sketch_click(hit);
+        }
+    }
+
+    pub(crate) fn handle_viewport_pick_click(&mut self, picked: Option<PickTarget>) {
+        let Some(action) = self
+            .tab_manager
+            .active_tab_mut()
+            .map(|tab| tab.handle_viewport_pick_click(picked))
+        else {
+            return;
+        };
+        if let Some(sk_idx) = action.align_sketch {
+            self.align_camera_to_sketch(sk_idx);
+        }
+        if action.sync_viewport {
+            self.sync_viewport_scene_state();
+        }
+        if action.fit_scene {
+            self.fit_scene_to_viewport();
+        }
+    }
+
+    pub(crate) fn apply_setup_lay_flat_face_normal(&mut self, setup_idx: usize, normal_cad: DVec3) {
+        let Some(action) = self
+            .tab_manager
+            .active_tab_mut()
+            .map(|tab| tab.apply_setup_lay_flat_face_normal(setup_idx, normal_cad))
+        else {
+            return;
+        };
+        if action.sync_viewport {
+            self.sync_viewport_scene_state();
+        }
+        if action.fit_scene {
+            self.fit_scene_to_viewport();
+        }
+    }
+
+    pub(crate) fn apply_setup_align_edge_dir(
+        &mut self,
+        setup_idx: usize,
+        edge_dir_cad: DVec3,
+        target_axis: AlignEdgeTarget,
+    ) {
+        let Some(action) = self
+            .tab_manager
+            .active_tab_mut()
+            .map(|tab| tab.apply_setup_align_edge_dir(setup_idx, edge_dir_cad, target_axis))
+        else {
+            return;
+        };
+        if action.sync_viewport {
+            self.sync_viewport_scene_state();
+        }
+    }
+
+    pub(crate) fn apply_stock_align_face_normal(&mut self, setup_idx: usize, normal_cad: DVec3) {
+        let Some(action) = self
+            .tab_manager
+            .active_tab_mut()
+            .map(|tab| tab.apply_stock_align_face_normal(setup_idx, normal_cad))
+        else {
+            return;
+        };
+        if action.sync_viewport {
+            self.sync_viewport_scene_state();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_stock_align_edge_dir(
+        &mut self,
+        setup_idx: usize,
+        edge_dir_cad: DVec3,
+        target_axis: AlignEdgeTarget,
+    ) {
+        let Some(action) = self
+            .tab_manager
+            .active_tab_mut()
+            .map(|tab| tab.apply_stock_align_edge_dir(setup_idx, edge_dir_cad, target_axis))
+        else {
+            return;
+        };
+        if action.sync_viewport {
+            self.sync_viewport_scene_state();
+        }
+    }
+}
+
+impl ProjectTab {
     pub(crate) fn effective_pick_filter(&self) -> PickFilter {
         match self.selection.pick_mode {
             ViewportPickMode::InspectEntity => self.selection.pick_filter,
@@ -55,11 +173,12 @@ impl ChipCutterApp {
         &mut self,
         ray: &Ray3,
         mm_per_px: f64,
+        auto_rotate_indexed_op: bool,
     ) -> Option<SketchPickHit> {
         if self.project.sketches.is_empty() {
             return None;
         }
-        let Some(Ok(rs)) = self.active_resolved_setup() else {
+        let Some(Ok(rs)) = self.active_resolved_setup(auto_rotate_indexed_op) else {
             return None;
         };
         let doc_has_bodies = self.assets.model.is_some();
@@ -437,16 +556,17 @@ impl ChipCutterApp {
         doc.bind_loop(lid)
     }
 
-    pub(crate) fn handle_viewport_pick_click(&mut self, picked: Option<PickTarget>) {
+    fn handle_viewport_pick_click(&mut self, picked: Option<PickTarget>) -> PickPostAction {
+        let mut post = PickPostAction::default();
         let Some(target) = picked else {
             if self.selection.pick_mode == ViewportPickMode::InspectEntity {
                 self.highlight.selected = None;
             }
-            return;
+            return post;
         };
 
         let Some(m) = &self.assets.model else {
-            return;
+            return post;
         };
         let doc = std::sync::Arc::clone(&m.doc);
         let topo = std::sync::Arc::clone(&m.topo);
@@ -749,7 +869,7 @@ impl ChipCutterApp {
                     self.selection.selected_sketch_entity_idx = None;
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     self.workers.cached_frame_geo = None;
-                    self.align_camera_to_sketch(sk_idx);
+                    post.align_sketch = Some(sk_idx);
                     self.logs.push(format!(
                         "Attached associative 2D Sketch '{}' to planar B-Rep Face #{}.",
                         self.project.sketches[sk_idx].name, fid.0
@@ -785,7 +905,7 @@ impl ChipCutterApp {
                     };
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     self.workers.cached_frame_geo = None;
-                    self.align_camera_to_sketch(sketch_idx);
+                    post.align_sketch = Some(sketch_idx);
                 }
             }
             ViewportPickMode::PickKeepOutGeometry { region_idx } => match target {
@@ -873,7 +993,8 @@ impl ChipCutterApp {
                 if let Some(eid) = eid_opt
                     && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(&doc, eid)
                 {
-                    self.apply_setup_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
+                    let sub = self.apply_setup_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
+                    post.sync_viewport |= sub.sync_viewport;
                 } else {
                     self.logs.push(
                         "Align Setup Model Edge requires clicking a straight 3D edge.".to_string(),
@@ -891,7 +1012,8 @@ impl ChipCutterApp {
                 if let Some(eid) = eid_opt
                     && let Some(edge_dir_cad) = Self::extract_edge_direction_cad(&doc, eid)
                 {
-                    self.apply_stock_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
+                    let sub = self.apply_stock_align_edge_dir(setup_idx, edge_dir_cad, target_axis);
+                    post.sync_viewport |= sub.sync_viewport;
                 } else {
                     self.logs
                         .push("Align Stock Edge requires clicking a straight 3D edge.".to_string());
@@ -902,6 +1024,7 @@ impl ChipCutterApp {
             | ViewportPickMode::PlaceFixtureClamp { .. }
             | ViewportPickMode::Measure => {}
         }
+        post
     }
 
     fn extract_edge_direction_cad(doc: &chip_cad::CadDocument, eid: EdgeId) -> Option<DVec3> {
@@ -923,12 +1046,17 @@ impl ChipCutterApp {
         }
     }
 
-    pub(crate) fn apply_setup_lay_flat_face_normal(&mut self, setup_idx: usize, normal_cad: DVec3) {
+    fn apply_setup_lay_flat_face_normal(
+        &mut self,
+        setup_idx: usize,
+        normal_cad: DVec3,
+    ) -> PickPostAction {
+        let mut post = PickPostAction::default();
         if setup_idx >= self.project.setups.len() {
-            return;
+            return post;
         }
         let Some(m) = &self.assets.model else {
-            return;
+            return post;
         };
         let is_composed = m.doc.composed_provenance.is_some();
         if let Some(sel_key) = self.selection.selected_setup_part.clone()
@@ -969,7 +1097,7 @@ impl ChipCutterApp {
                 old_pose.transform_dir(normal_cad).normalize_or_zero()
             };
             if normal_posed.length_squared() <= 1e-12 {
-                return;
+                return post;
             }
             let local_aabb = crate::panels::setup_inspector::part_placements_card::part_local_aabb(
                 &sel_key, &part_docs,
@@ -994,7 +1122,7 @@ impl ChipCutterApp {
                 laid
             };
             if final_pose.validate().is_err() {
-                return;
+                return post;
             }
             self.history
                 .record_before_edit("Lay Setup Part Flat on Face", None, &self.project);
@@ -1018,18 +1146,18 @@ impl ChipCutterApp {
                 .sync_active_setup_composed_model(&self.project, setup_idx);
             self.selection.pick_mode = ViewportPickMode::InspectEntity;
             self.workers.cached_frame_geo = None;
-            self.sync_viewport_scene_state();
+            post.sync_viewport = true;
             self.logs.push(format!(
                 "Laid part '{}' flat on clicked face in Setup '{}' and dropped bottom to Z = 0.",
                 sel_key.model_id, self.project.setups[setup_idx].name
             ));
-            return;
+            return post;
         }
         let setup = &self.project.setups[setup_idx];
         let old_pose = setup.model_transform;
         let normal_posed = old_pose.transform_dir(normal_cad).normalize_or_zero();
         if normal_posed.length_squared() <= 1e-12 {
-            return;
+            return post;
         }
         let posed_aabb = old_pose.posed_aabb_for_doc(&m.doc, &setup.target_bodies);
         let pivot = if posed_aabb.is_valid() {
@@ -1045,7 +1173,7 @@ impl ChipCutterApp {
             laid
         };
         if final_pose.validate().is_err() {
-            return;
+            return post;
         }
         self.history
             .record_before_edit("Lay Setup Model Flat on Face", None, &self.project);
@@ -1053,25 +1181,27 @@ impl ChipCutterApp {
             .apply_setup_model_transform(setup_idx, final_pose);
         self.selection.pick_mode = ViewportPickMode::InspectEntity;
         self.workers.cached_frame_geo = None;
-        self.sync_viewport_scene_state();
-        self.fit_scene_to_viewport();
+        post.sync_viewport = true;
+        post.fit_scene = true;
         self.logs.push(format!(
             "Laid Setup '{}' model flat on clicked face (normal {:+.3}, {:+.3}, {:+.3}) and dropped bottom to Z = 0.",
             self.project.setups[setup_idx].name, normal_posed.x, normal_posed.y, normal_posed.z
         ));
+        post
     }
 
-    pub(crate) fn apply_setup_align_edge_dir(
+    fn apply_setup_align_edge_dir(
         &mut self,
         setup_idx: usize,
         edge_dir_cad: DVec3,
         target_axis: AlignEdgeTarget,
-    ) {
+    ) -> PickPostAction {
+        let mut post = PickPostAction::default();
         if setup_idx >= self.project.setups.len() {
-            return;
+            return post;
         }
         let Some(m) = &self.assets.model else {
-            return;
+            return post;
         };
         let is_composed = m.doc.composed_provenance.is_some();
         if let Some(sel_key) = self.selection.selected_setup_part.clone()
@@ -1147,7 +1277,7 @@ impl ChipCutterApp {
                         .sync_active_setup_composed_model(&self.project, setup_idx);
                     self.selection.pick_mode = ViewportPickMode::InspectEntity;
                     self.workers.cached_frame_geo = None;
-                    self.sync_viewport_scene_state();
+                    post.sync_viewport = true;
                     self.logs.push(format!(
                         "Aligned part '{}' edge along {} in Setup '{}'.",
                         sel_key.model_id,
@@ -1160,7 +1290,7 @@ impl ChipCutterApp {
                         .push(format!("Could not align Setup part edge: {err}"));
                 }
             }
-            return;
+            return post;
         }
         let setup = &self.project.setups[setup_idx];
         let old_pose = setup.model_transform;
@@ -1179,7 +1309,7 @@ impl ChipCutterApp {
                     .apply_setup_model_transform(setup_idx, next_pose);
                 self.selection.pick_mode = ViewportPickMode::InspectEntity;
                 self.workers.cached_frame_geo = None;
-                self.sync_viewport_scene_state();
+                post.sync_viewport = true;
                 self.logs.push(format!(
                     "Aligned Setup '{}' model edge along {}.",
                     self.project.setups[setup_idx].name,
@@ -1191,24 +1321,30 @@ impl ChipCutterApp {
                     .push(format!("Could not align Setup model edge: {err}"));
             }
         }
+        post
     }
 
-    pub(crate) fn apply_stock_align_face_normal(&mut self, setup_idx: usize, normal_cad: DVec3) {
+    fn apply_stock_align_face_normal(
+        &mut self,
+        setup_idx: usize,
+        normal_cad: DVec3,
+    ) -> PickPostAction {
+        let mut post = PickPostAction::default();
         if setup_idx >= self.project.setups.len() {
-            return;
+            return post;
         }
         let Some(m) = &self.assets.model else {
-            return;
+            return post;
         };
         let setup = &self.project.setups[setup_idx];
         let Ok(rs) =
             setup.resolve_with_sketches(&m.doc, &self.project.sketches, self.project.display_units)
         else {
-            return;
+            return post;
         };
         let target_z_wcs = rs.frame.world_to_local_dir(normal_cad).normalize_or_zero();
         if target_z_wcs.length_squared() <= 1e-12 {
-            return;
+            return post;
         }
         let old_xf = setup.stock_transform;
         let old_r = old_xf.rotation_matrix();
@@ -1232,44 +1368,46 @@ impl ChipCutterApp {
             old_xf.translate_mm,
         );
         if next_xf.validate().is_err() {
-            return;
+            return post;
         }
         self.history
             .record_before_edit("Align Stock +Z to Face", None, &self.project);
         self.project.apply_setup_stock_transform(setup_idx, next_xf);
         self.selection.pick_mode = ViewportPickMode::InspectEntity;
         self.workers.cached_frame_geo = None;
-        self.sync_viewport_scene_state();
+        post.sync_viewport = true;
         self.logs.push(format!(
             "Aligned Setup '{}' stock +Z to clicked face normal ({:+.3}, {:+.3}, {:+.3}).",
             self.project.setups[setup_idx].name, target_z_wcs.x, target_z_wcs.y, target_z_wcs.z
         ));
+        post
     }
 
-    pub(crate) fn apply_stock_align_edge_dir(
+    fn apply_stock_align_edge_dir(
         &mut self,
         setup_idx: usize,
         edge_dir_cad: DVec3,
         target_axis: AlignEdgeTarget,
-    ) {
+    ) -> PickPostAction {
+        let mut post = PickPostAction::default();
         if setup_idx >= self.project.setups.len() {
-            return;
+            return post;
         }
         let Some(m) = &self.assets.model else {
-            return;
+            return post;
         };
         let setup = &self.project.setups[setup_idx];
         let Ok(rs) =
             setup.resolve_with_sketches(&m.doc, &self.project.sketches, self.project.display_units)
         else {
-            return;
+            return post;
         };
         let edge_dir_wcs = rs
             .frame
             .world_to_local_dir(edge_dir_cad)
             .normalize_or_zero();
         if edge_dir_wcs.length_squared() <= 1e-12 {
-            return;
+            return post;
         }
         let old_xf = setup.stock_transform;
         let old_r = old_xf.rotation_matrix();
@@ -1280,7 +1418,7 @@ impl ChipCutterApp {
             self.logs.push(
                 "Selected edge is parallel to stock +Z axis and cannot clock stock XY.".to_string(),
             );
-            return;
+            return post;
         }
         let proj_u = proj.normalize();
         let sin_a = stock_axis_wcs.cross(proj_u).dot(stock_z_wcs);
@@ -1292,7 +1430,7 @@ impl ChipCutterApp {
             self.project.apply_setup_stock_transform(setup_idx, next_xf);
             self.selection.pick_mode = ViewportPickMode::InspectEntity;
             self.workers.cached_frame_geo = None;
-            self.sync_viewport_scene_state();
+            post.sync_viewport = true;
             self.logs.push(format!(
                 "Aligned Setup '{}' stock {} axis to clicked edge ({:+.2} deg).",
                 self.project.setups[setup_idx].name,
@@ -1300,5 +1438,6 @@ impl ChipCutterApp {
                 angle_deg
             ));
         }
+        post
     }
 }

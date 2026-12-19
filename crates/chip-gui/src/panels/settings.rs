@@ -303,19 +303,6 @@ fn show_general_section(
                 );
                 grid_row(
                     ui,
-                    "Startup Screen",
-                    Some(
-                        "Show the Welcome & Quick-Start overlay when launching with no file argument",
-                    ),
-                    |ui| {
-                        ui.checkbox(
-                            &mut sctx.prefs.show_welcome_on_startup,
-                            "Show Welcome Gallery on startup",
-                        );
-                    },
-                );
-                grid_row(
-                    ui,
                     "Workspace Layout",
                     Some(
                         "Restore default Browser, Viewport, Inspector, and Bottom Dock pane shares",

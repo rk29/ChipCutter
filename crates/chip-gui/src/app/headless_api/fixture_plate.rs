@@ -41,17 +41,21 @@ impl ChipCutterApp {
         preset: FixturePlatePreset,
     ) -> Result<usize, String> {
         self.validate_setup_idx(setup_idx)?;
-        self.history
-            .record_before_edit("Add Fixture Plate", None, &self.project);
-        let f_idx = add_fixture_plate_in_setup(&mut self.project, setup_idx, preset)
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.history
+            .record_before_edit("Add Fixture Plate", None, &tab.project);
+        let f_idx = add_fixture_plate_in_setup(&mut tab.project, setup_idx, preset)
             .ok_or_else(|| format!("failed to add fixture plate to setup {setup_idx}"))?;
-        self.selection.selected_fixture_idx = Some(f_idx);
-        self.highlight.show_fixtures = true;
+        tab.selection.selected_fixture_idx = Some(f_idx);
+        tab.highlight.show_fixtures = true;
         self.invalidate_headless_preview_caches();
         Ok(f_idx)
     }
 
-    /// Adds a grid-snapped [`FixturePlatePin`] to `self.project.setups[setup_idx].fixtures[fixture_idx]`
+    /// Adds a grid-snapped [`FixturePlatePin`] to the active tab's `project.setups[setup_idx].fixtures[fixture_idx]`
     /// with atomic Undo, optionally snapping to the nearest valid in-bounds reamed dowel hole.
     pub fn add_plate_pin_headless(
         &mut self,
@@ -61,10 +65,14 @@ impl ChipCutterApp {
         snap_to_nearest_valid: bool,
     ) -> Result<usize, String> {
         self.validate_fixture_plate_slot(setup_idx, fixture_idx)?;
-        self.history
-            .record_before_edit("Add Plate Dowel Pin", None, &self.project);
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.history
+            .record_before_edit("Add Plate Dowel Pin", None, &tab.project);
         let pin_idx = add_plate_dowel_pin(
-            &mut self.project,
+            &mut tab.project,
             setup_idx,
             fixture_idx,
             pin,
@@ -75,7 +83,7 @@ impl ChipCutterApp {
         Ok(pin_idx)
     }
 
-    /// Adds a grid-snapped [`FixturePlateClamp`] to `self.project.setups[setup_idx].fixtures[fixture_idx]`
+    /// Adds a grid-snapped [`FixturePlateClamp`] to the active tab's `project.setups[setup_idx].fixtures[fixture_idx]`
     /// with atomic Undo, optionally snapping to the nearest valid in-bounds threaded hole.
     pub fn add_plate_clamp_headless(
         &mut self,
@@ -85,10 +93,14 @@ impl ChipCutterApp {
         snap_to_nearest_valid: bool,
     ) -> Result<usize, String> {
         self.validate_fixture_plate_slot(setup_idx, fixture_idx)?;
-        self.history
-            .record_before_edit("Add Plate Bolt-Down Clamp", None, &self.project);
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.history
+            .record_before_edit("Add Plate Bolt-Down Clamp", None, &tab.project);
         let clamp_idx = add_plate_clamp(
-            &mut self.project,
+            &mut tab.project,
             setup_idx,
             fixture_idx,
             clamp,
@@ -147,11 +159,19 @@ impl ChipCutterApp {
         emit_probe_datum_macro: bool,
     ) -> Result<(), String> {
         self.validate_setup_idx(setup_idx)?;
-        self.history
-            .record_before_edit("Toggle Emit Probe Datum Macro", None, &self.project);
-        let setup_mut = self.setup_mut_checked(setup_idx)?;
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        tab.history
+            .record_before_edit("Toggle Emit Probe Datum Macro", None, &tab.project);
+        let setup_mut = tab
+            .project
+            .setups
+            .get_mut(setup_idx)
+            .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
         setup_mut.emit_probe_datum_macro = emit_probe_datum_macro;
-        self.gcode_panel.invalidate_preview();
+        tab.gcode_panel.invalidate_preview();
         Ok(())
     }
 
@@ -168,12 +188,14 @@ impl ChipCutterApp {
                     .fixture_plate_wizard
                     .run_headless(project, cad_doc, setup_idx, cfg, history)
             })?;
-        self.selection.active_setup_idx = report.setup1_idx;
-        self.selection.inspector_focus = InspectorFocus::Setup {
-            setup_idx: report.setup1_idx,
-        };
-        self.highlight.show_fixtures = true;
-        self.gcode_panel.invalidate_preview();
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.selection.active_setup_idx = report.setup1_idx;
+            tab.selection.inspector_focus = InspectorFocus::Setup {
+                setup_idx: report.setup1_idx,
+            };
+            tab.highlight.show_fixtures = true;
+            tab.gcode_panel.invalidate_preview();
+        }
         Ok(report)
     }
 }

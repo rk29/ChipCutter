@@ -117,64 +117,107 @@ impl ChipCutterApp {
     }
 
     fn status_bar_snapshot_with_telemetry(&self, telemetry: &GuiMcpTelemetry) -> StatusBarSnapshot {
-        let dirty = self.is_project_dirty();
-        let active_setup = self.project.setups.get(self.selection.active_setup_idx);
-        let setup_name = active_setup.map_or_else(|| "No Setup".to_string(), |s| s.name.clone());
-        let wcs_label = active_setup.map_or_else(
-            || "G54".to_string(),
-            |s| s.wcs_slot.short_code().to_string(),
-        );
-        let units_label = match self.project.display_units {
-            DisplayUnit::Millimeter => "mm",
-            DisplayUnit::Inch => "in",
-        };
+        let (dirty, setup_name, wcs_label, units_label, sim_summary, active_job, active_job_label) =
+            if let Some(tab) = self.tab_manager.active_tab() {
+                let dirty = tab.is_dirty();
+                let active_setup = tab.project.setups.get(tab.selection.active_setup_idx);
+                let setup_name =
+                    active_setup.map_or_else(|| "No Setup".to_string(), |s| s.name.clone());
+                let wcs_label = active_setup.map_or_else(
+                    || "G54".to_string(),
+                    |s| s.wcs_slot.short_code().to_string(),
+                );
+                let units_label = match tab.project.display_units {
+                    DisplayUnit::Millimeter => "mm",
+                    DisplayUnit::Inch => "in",
+                };
 
-        let engine_label = match self.sim_panel.engine {
-            SimEngineKind::Heightmap if active_setup.is_some_and(|s| s.rotary.is_enabled()) => {
-                "Cylindrical"
-            }
-            SimEngineKind::Heightmap => "Heightmap",
-            SimEngineKind::TriDexel => "Tri-Dexel",
-        };
-        let backend_label = if let Some(res) = &self.sim_panel.active_result
-            && self.sim_panel.active_setup_idx == self.selection.active_setup_idx
-        {
-            if res.active_backend.is_gpu {
-                "GPU"
+                let engine_label = match tab.sim_panel.engine {
+                    SimEngineKind::Heightmap
+                        if active_setup.is_some_and(|s| s.rotary.is_enabled()) =>
+                    {
+                        "Cylindrical"
+                    }
+                    SimEngineKind::Heightmap => "Heightmap",
+                    SimEngineKind::TriDexel => "Tri-Dexel",
+                };
+                let backend_label = if let Some(res) = &tab.sim_panel.active_result
+                    && tab.sim_panel.active_setup_idx == tab.selection.active_setup_idx
+                {
+                    if res.active_backend.is_gpu {
+                        "GPU"
+                    } else {
+                        "CPU"
+                    }
+                } else if tab.sim_panel.backend_choice == SimComputeBackendChoice::Cpu {
+                    "CPU"
+                } else if tab.sim_panel.gpu_adapter_info().is_some() {
+                    "GPU"
+                } else {
+                    "CPU"
+                };
+                let sim_summary = format!("{engine_label} ({backend_label})");
+
+                let (active_job, active_job_label) = if tab.workers.dispatcher.is_busy() {
+                    let label = match tab.workers.dispatcher.batch_progress() {
+                        Some(p) if p.total > 0 => {
+                            format!("Generating {}/{}...", p.completed, p.total)
+                        }
+                        _ => "Generating...".to_string(),
+                    };
+                    (Some(StatusBarJobKind::Generating), Some(label))
+                } else if tab.sim_panel.is_busy() {
+                    let label = match tab.sim_panel.in_flight_progress() {
+                        Some(p) => format!("Simulating {}%...", p.percent_rounded()),
+                        None => "Simulating...".to_string(),
+                    };
+                    (Some(StatusBarJobKind::Simulating), Some(label))
+                } else if tab.workers.loading_in_flight {
+                    (
+                        Some(StatusBarJobKind::LoadingCad),
+                        Some("Loading CAD...".to_string()),
+                    )
+                } else {
+                    (None, None)
+                };
+                (
+                    dirty,
+                    setup_name,
+                    wcs_label,
+                    units_label,
+                    sim_summary,
+                    active_job,
+                    active_job_label,
+                )
             } else {
-                "CPU"
-            }
-        } else if self.sim_panel.backend_choice == SimComputeBackendChoice::Cpu {
-            "CPU"
-        } else if self.sim_panel.gpu_adapter_info().is_some() {
-            "GPU"
-        } else {
-            "CPU"
-        };
-        let sim_summary = format!("{engine_label} ({backend_label})");
-
-        let (active_job, active_job_label) = if self.workers.dispatcher.is_busy() {
-            let label = match self.workers.dispatcher.batch_progress() {
-                Some(p) if p.total > 0 => {
-                    format!("Generating {}/{}...", p.completed, p.total)
-                }
-                _ => "Generating...".to_string(),
+                let units_label = match self.session.prefs.default_units {
+                    DisplayUnit::Millimeter => "mm",
+                    DisplayUnit::Inch => "in",
+                };
+                let engine_label = match self.session.prefs.sim_engine {
+                    SimEngineKind::Heightmap => "Heightmap",
+                    SimEngineKind::TriDexel => "Tri-Dexel",
+                };
+                let backend_label =
+                    if self.session.prefs.sim_backend == SimComputeBackendChoice::Cpu {
+                        "CPU"
+                    } else {
+                        #[cfg(feature = "gpu-compute")]
+                        let has_gpu = self.shared_gpu_ctx.is_some();
+                        #[cfg(not(feature = "gpu-compute"))]
+                        let has_gpu = false;
+                        if has_gpu { "GPU" } else { "CPU" }
+                    };
+                (
+                    false,
+                    "Welcome".to_string(),
+                    "-".to_string(),
+                    units_label,
+                    format!("{engine_label} ({backend_label})"),
+                    None,
+                    None,
+                )
             };
-            (Some(StatusBarJobKind::Generating), Some(label))
-        } else if self.sim_panel.is_busy() {
-            let label = match self.sim_panel.in_flight_progress() {
-                Some(p) => format!("Simulating {}%...", p.percent_rounded()),
-                None => "Simulating...".to_string(),
-            };
-            (Some(StatusBarJobKind::Simulating), Some(label))
-        } else if self.workers.loading_in_flight {
-            (
-                Some(StatusBarJobKind::LoadingCad),
-                Some("Loading CAD...".to_string()),
-            )
-        } else {
-            (None, None)
-        };
 
         let (mcp_state, mcp_pill_label) = classify_mcp_pill(telemetry);
         let mcp_tooltip = format_mcp_pill_tooltip(
@@ -241,7 +284,7 @@ impl ChipCutterApp {
                 self.modals
                     .settings
                     .open_section(SettingsSection::McpServer);
-                self.logs.push(format!(
+                self.push_log(format!(
                     "[MCP] Cannot start embedded MCP server ({err}). Opened Application Settings -> MCP Server."
                 ));
                 false
@@ -300,30 +343,36 @@ impl ChipCutterApp {
                 next_expiry.clamp(Duration::from_millis(250), Duration::from_secs(5)),
             );
         }
-        let job_progress = resolve_toolbar_job_progress(
-            self.workers.dispatcher.batch_progress(),
-            self.sim_panel.in_flight_progress(),
-        );
-        let project_tooltip = match &self.session.project_file_path {
-            Some(p) if snap.dirty => {
-                format!(
-                    "Project '{}' has unsaved changes ({})",
-                    self.project.project_name,
+        let job_progress = self.tab_manager.active_tab().and_then(|tab| {
+            resolve_toolbar_job_progress(
+                tab.workers.dispatcher.batch_progress(),
+                tab.sim_panel.in_flight_progress(),
+            )
+        });
+        let project_tooltip = if let Some(tab) = self.tab_manager.active_tab() {
+            match &tab.session.project_file_path {
+                Some(p) if snap.dirty => {
+                    format!(
+                        "Project '{}' has unsaved changes ({})",
+                        tab.project.project_name,
+                        p.display()
+                    )
+                }
+                Some(p) => format!(
+                    "Project '{}' saved at {}",
+                    tab.project.project_name,
                     p.display()
-                )
+                ),
+                None if snap.dirty => {
+                    format!(
+                        "Project '{}' has unsaved changes (not saved to disk yet)",
+                        tab.project.project_name
+                    )
+                }
+                None => format!("Project '{}' (clean)", tab.project.project_name),
             }
-            Some(p) => format!(
-                "Project '{}' saved at {}",
-                self.project.project_name,
-                p.display()
-            ),
-            None if snap.dirty => {
-                format!(
-                    "Project '{}' has unsaved changes (not saved to disk yet)",
-                    self.project.project_name
-                )
-            }
-            None => format!("Project '{}' (clean)", self.project.project_name),
+        } else {
+            "No project tab open (Welcome View)".to_string()
         };
 
         let mut toggle_mcp_clicked = false;
@@ -374,7 +423,7 @@ impl ChipCutterApp {
                     )
                     .on_hover_text(format!(
                         "Project display units: {}",
-                        match self.project.display_units {
+                        match self.display_unit() {
                             DisplayUnit::Millimeter => "Millimeters (mm)",
                             DisplayUnit::Inch => "Inches (in)",
                         }
@@ -450,19 +499,20 @@ impl ChipCutterApp {
             match kind {
                 StatusBarJobKind::Generating => self.cancel_generation_with_log(),
                 StatusBarJobKind::Simulating => {
-                    if let Some(d) = self.sim_panel.cancel_in_flight() {
-                        self.logs.push(format!(
-                            "Cancelled in-flight simulation after {}.",
-                            chip_project::format_exec_duration(d)
-                        ));
-                    } else {
-                        self.logs
-                            .push("Cancelled in-flight simulation.".to_string());
+                    if let Some(tab) = self.tab_manager.active_tab_mut() {
+                        if let Some(d) = tab.sim_panel.cancel_in_flight() {
+                            tab.logs.push(format!(
+                                "Cancelled in-flight simulation after {}.",
+                                chip_project::format_exec_duration(d)
+                            ));
+                        } else {
+                            tab.logs.push("Cancelled in-flight simulation.".to_string());
+                        }
                     }
                 }
                 StatusBarJobKind::LoadingCad => {
                     self.cancel_in_flight_model_loads();
-                    self.logs.push("Cancelled in-flight CAD load.".to_string());
+                    self.push_log("Cancelled in-flight CAD load.");
                 }
             }
         }
@@ -852,9 +902,19 @@ mod tests {
             let mut heights = Vec::with_capacity(30);
             for frame in 0..30 {
                 match frame {
-                    5 => app.workers.loading_in_flight = true,
+                    5 => {
+                        app.tab_manager
+                            .active_tab_mut()
+                            .expect("active tab")
+                            .workers
+                            .loading_in_flight = true;
+                    }
                     10 => {
-                        app.workers.loading_in_flight = false;
+                        app.tab_manager
+                            .active_tab_mut()
+                            .expect("active tab")
+                            .workers
+                            .loading_in_flight = false;
                         assert!(app.toggle_mcp_server_from_status_bar(&ctx));
                     }
                     18 => {
@@ -915,7 +975,11 @@ mod tests {
     fn status_bar_cancel_button_cancels_in_flight_load() {
         let ctx = egui::Context::default();
         let mut app = ChipCutterApp::new_headless_for_test(&ctx);
-        app.workers.loading_in_flight = true;
+        app.tab_manager
+            .active_tab_mut()
+            .expect("active tab")
+            .workers
+            .loading_in_flight = true;
 
         let run_frame = |app: &mut ChipCutterApp, events: Vec<egui::Event>, t: f64| {
             let mut out = ctx.run_ui(
@@ -947,7 +1011,11 @@ mod tests {
             .center();
         let _ = run_frame(&mut app, click_at(cancel_pos), 0.2);
         assert!(
-            !app.workers.loading_in_flight,
+            !app.tab_manager
+                .active_tab()
+                .expect("active tab")
+                .workers
+                .loading_in_flight,
             "clicking inline Cancel button must cancel in-flight CAD load"
         );
     }

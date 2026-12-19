@@ -70,15 +70,18 @@ impl ChipCutterApp {
     /// Cancels all in-flight background toolpath generation jobs and appends a formatted entry to
     /// the Activity Log.
     pub(crate) fn cancel_generation_with_log(&mut self) {
-        let elapsed = self.workers.dispatcher.batch_elapsed();
-        let n = self.workers.dispatcher.cancel_all();
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        let elapsed = tab.workers.dispatcher.batch_elapsed();
+        let n = tab.workers.dispatcher.cancel_all();
         if let Some(d) = elapsed {
-            self.logs.push(format!(
+            tab.logs.push(format!(
                 "Cancelled {n} in-flight generation job(s) after {}.",
                 chip_project::format_exec_duration(d)
             ));
         } else {
-            self.logs
+            tab.logs
                 .push(format!("Cancelled {n} in-flight generation job(s)."));
         }
     }
@@ -129,11 +132,53 @@ impl ChipCutterApp {
         self.handle_global_shortcuts(&ctx);
         self.draw_menu_bar(ui, &ctx);
         self.draw_quick_toolbar(ui, &ctx);
+        self.draw_project_tab_bar(ui, &ctx);
         self.draw_status_banners(ui, &ctx);
     }
 
     fn draw_quick_toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let tok = ThemeTokens::for_theme(self.theme);
+        let has_tab = !self.tab_manager.is_welcome_view();
+        let (
+            has_model,
+            can_undo,
+            can_redo,
+            active_setup_idx,
+            active_setup_name,
+            gen_busy,
+            sim_busy,
+            job_progress,
+        ) = if let Some(tab) = self.tab_manager.active_tab() {
+            (
+                tab.assets.model.is_some(),
+                tab.history.can_undo(),
+                tab.history.can_redo(),
+                tab.selection.active_setup_idx,
+                tab.project
+                    .setups
+                    .get(tab.selection.active_setup_idx)
+                    .map_or("Active Setup", |s| s.name.as_str())
+                    .to_string(),
+                tab.workers.dispatcher.is_busy(),
+                tab.sim_panel.is_busy(),
+                resolve_toolbar_job_progress(
+                    tab.workers.dispatcher.batch_progress(),
+                    tab.sim_panel.in_flight_progress(),
+                ),
+            )
+        } else {
+            (
+                false,
+                false,
+                false,
+                0,
+                "Active Setup".to_string(),
+                false,
+                false,
+                None,
+            )
+        };
+
         egui::Panel::top("chip_toolbar")
             .frame(
                 egui::Frame::NONE
@@ -155,26 +200,28 @@ impl ChipCutterApp {
                     {
                         self.open_project_dialog(ctx);
                     }
-                    if icon_button(
-                        ui,
-                        IconKind::Save,
-                        Some("Save"),
-                        "Save .chip.toml Project (Ctrl+S)",
-                    )
-                    .clicked()
-                    {
-                        self.save_project_dialog();
-                    }
-                    if icon_button(
-                        ui,
-                        IconKind::BundleZip,
-                        Some(".chipz"),
-                        "Export Self-Contained Portable Bundle (.chipz)",
-                    )
-                    .clicked()
-                    {
-                        self.export_chipz_dialog();
-                    }
+                    ui.add_enabled_ui(has_tab, |ui| {
+                        if icon_button(
+                            ui,
+                            IconKind::Save,
+                            Some("Save"),
+                            "Save .chip.toml Project (Ctrl+S)",
+                        )
+                        .clicked()
+                        {
+                            self.save_project_dialog();
+                        }
+                        if icon_button(
+                            ui,
+                            IconKind::BundleZip,
+                            Some(".chipz"),
+                            "Export Self-Contained Portable Bundle (.chipz)",
+                        )
+                        .clicked()
+                        {
+                            self.export_chipz_dialog();
+                        }
+                    });
                     if icon_button(
                         ui,
                         IconKind::VectorImport,
@@ -185,7 +232,7 @@ impl ChipCutterApp {
                     {
                         self.modals.vector_import.open = true;
                     }
-                    if self.assets.model.is_some()
+                    if has_model
                         && icon_button(
                             ui,
                             IconKind::Reload,
@@ -197,12 +244,12 @@ impl ChipCutterApp {
                         self.reload_active_step_model(ctx);
                     }
 
-                    ui.add_enabled_ui(self.history.can_undo(), |ui| {
+                    ui.add_enabled_ui(can_undo, |ui| {
                         if icon_button(ui, IconKind::Undo, None, "Undo (Ctrl+Z)").clicked() {
                             self.perform_undo();
                         }
                     });
-                    ui.add_enabled_ui(self.history.can_redo(), |ui| {
+                    ui.add_enabled_ui(can_redo, |ui| {
                         if icon_button(ui, IconKind::Redo, None, "Redo (Ctrl+Y)").clicked() {
                             self.perform_redo();
                         }
@@ -210,141 +257,138 @@ impl ChipCutterApp {
 
                     ui.separator();
 
-                    let active_setup_name = self
-                        .project
-                        .setups
-                        .get(self.selection.active_setup_idx)
-                        .map_or("Active Setup", |s| s.name.as_str())
-                        .to_string();
-                    if icon_button(
-                        ui,
-                        IconKind::Sketch2D,
-                        Some("+ Sketch"),
-                        &format!("Create a New 2D Sketch Layer on {active_setup_name} XY"),
-                    )
-                    .clicked()
-                    {
-                        self.create_new_setup_xy_sketch();
-                    }
-                    if icon_button(
-                        ui,
-                        IconKind::Adaptive2D,
-                        Some("+ Adaptive"),
-                        &format!("Add 2D Adaptive / Trochoidal Clearing to {active_setup_name}"),
-                    )
-                    .clicked()
-                    {
-                        self.create_new_adaptive_operation();
-                    }
-                    if icon_button(
-                        ui,
-                        IconKind::Contour2D,
-                        Some("+ Contour"),
-                        &format!("Add 2D Contour / Profile operation to {active_setup_name}"),
-                    )
-                    .clicked()
-                    {
-                        self.add_standard_operation(OperationKind::Contour2D);
-                    }
-                    if icon_button(
-                        ui,
-                        IconKind::VCarve,
-                        Some("+ V-Carve"),
-                        &format!("Add 3D Medial-Axis V-Carve / Inlay operation to {active_setup_name}"),
-                    )
-                    .clicked()
-                    {
-                        self.create_new_vcarve_operation();
-                    }
-                    ui.menu_button("+ Op…", |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("Add to {active_setup_name}"))
-                                .small()
-                                .strong()
-                                .color(tok.text_muted),
-                        );
-                        ui.separator();
-                        self.draw_add_operation_menu_items(ui, false);
-                    })
-                    .response
-                    .on_hover_text(format!(
-                        "Add another 2.5D, 3D surfacing, or 4th-axis operation to {active_setup_name}"
-                    ));
+                    ui.add_enabled_ui(has_tab, |ui| {
+                        if icon_button(
+                            ui,
+                            IconKind::Sketch2D,
+                            Some("+ Sketch"),
+                            &format!("Create a New 2D Sketch Layer on {active_setup_name} XY"),
+                        )
+                        .clicked()
+                        {
+                            self.create_new_setup_xy_sketch();
+                        }
+                        if icon_button(
+                            ui,
+                            IconKind::Adaptive2D,
+                            Some("+ Adaptive"),
+                            &format!(
+                                "Add 2D Adaptive / Trochoidal Clearing to {active_setup_name}"
+                            ),
+                        )
+                        .clicked()
+                        {
+                            self.create_new_adaptive_operation();
+                        }
+                        if icon_button(
+                            ui,
+                            IconKind::Contour2D,
+                            Some("+ Contour"),
+                            &format!("Add 2D Contour / Profile operation to {active_setup_name}"),
+                        )
+                        .clicked()
+                        {
+                            self.add_standard_operation(OperationKind::Contour2D);
+                        }
+                        if icon_button(
+                            ui,
+                            IconKind::VCarve,
+                            Some("+ V-Carve"),
+                            &format!(
+                                "Add 3D Medial-Axis V-Carve / Inlay operation to {active_setup_name}"
+                            ),
+                        )
+                        .clicked()
+                        {
+                            self.create_new_vcarve_operation();
+                        }
+                        ui.menu_button("+ Op...", |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("Add to {active_setup_name}"))
+                                    .small()
+                                    .strong()
+                                    .color(tok.text_muted),
+                            );
+                            ui.separator();
+                            self.draw_add_operation_menu_items(ui, false);
+                        })
+                        .response
+                        .on_hover_text(format!(
+                            "Add another 2.5D, 3D surfacing, or 4th-axis operation to {active_setup_name}"
+                        ));
+                    });
 
                     ui.separator();
 
-                    if self.workers.dispatcher.is_busy() {
-                        if icon_button(
-                            ui,
-                            IconKind::CancelStop,
-                            Some("Cancel"),
-                            "Cancel In-Flight Toolpath Generation (Esc)",
-                        )
-                        .clicked()
-                        {
-                            self.cancel_generation_with_log();
-                        }
-                    } else if primary_icon_button(
-                        ui,
-                        IconKind::Generate,
-                        "Generate",
-                        "Generate Dirty Toolpaths in Active Setup (Ctrl+G)",
-                    )
-                    .clicked()
-                    {
-                        self.trigger_generate_dirty(Some(self.selection.active_setup_idx), None);
-                    }
-
-                    if self.sim_panel.is_busy() {
-                        if icon_button(
-                            ui,
-                            IconKind::CancelStop,
-                            Some("Cancel"),
-                            "Cancel In-Flight Simulation (Esc)",
-                        )
-                        .clicked()
-                        {
-                            if let Some(d) = self.sim_panel.cancel_in_flight() {
-                                self.logs.push(format!(
-                                    "Cancelled in-flight simulation after {}.",
-                                    chip_project::format_exec_duration(d)
-                                ));
-                            } else {
-                                self.logs
-                                    .push("Cancelled in-flight simulation.".to_string());
+                    ui.add_enabled_ui(has_tab, |ui| {
+                        if gen_busy {
+                            if icon_button(
+                                ui,
+                                IconKind::CancelStop,
+                                Some("Cancel"),
+                                "Cancel In-Flight Toolpath Generation (Esc)",
+                            )
+                            .clicked()
+                            {
+                                self.cancel_generation_with_log();
                             }
+                        } else if primary_icon_button(
+                            ui,
+                            IconKind::Generate,
+                            "Generate",
+                            "Generate Dirty Toolpaths in Active Setup (Ctrl+G)",
+                        )
+                        .clicked()
+                        {
+                            self.trigger_generate_dirty(Some(active_setup_idx), None);
                         }
-                    } else if icon_button(
-                        ui,
-                        IconKind::Simulate,
-                        Some("Simulate"),
-                        "Run Stock Removal Simulation & 6-Rule Crash/Gouge/Fixture Verification",
-                    )
-                    .clicked()
-                    {
-                        focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
-                        self.trigger_active_setup_simulation(ctx);
-                    }
-                    if icon_button(
-                        ui,
-                        IconKind::PostGCode,
-                        Some("Post"),
-                        "Open G-Code Preview & Safety-Gated Export",
-                    )
-                    .clicked()
-                    {
-                        focus_workspace_pane(&mut self.tree, WorkspacePane::GCodePreview);
-                    }
 
-                    let job_progress = resolve_toolbar_job_progress(
-                        self.workers.dispatcher.batch_progress(),
-                        self.sim_panel.in_flight_progress(),
-                    );
-                    if toolbar_progress_bar(ui, job_progress.as_ref()).clicked()
-                        && self.sim_panel.is_busy()
-                    {
-                        focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
-                    }
+                        if sim_busy {
+                            if icon_button(
+                                ui,
+                                IconKind::CancelStop,
+                                Some("Cancel"),
+                                "Cancel In-Flight Simulation (Esc)",
+                            )
+                            .clicked()
+                                && let Some(tab) = self.tab_manager.active_tab_mut()
+                            {
+                                if let Some(d) = tab.sim_panel.cancel_in_flight() {
+                                    tab.logs.push(format!(
+                                        "Cancelled in-flight simulation after {}.",
+                                        chip_project::format_exec_duration(d)
+                                    ));
+                                } else {
+                                    tab.logs
+                                        .push("Cancelled in-flight simulation.".to_string());
+                                }
+                            }
+                        } else if icon_button(
+                            ui,
+                            IconKind::Simulate,
+                            Some("Simulate"),
+                            "Run Stock Removal Simulation & 6-Rule Crash/Gouge/Fixture Verification",
+                        )
+                        .clicked()
+                        {
+                            focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
+                            self.trigger_active_setup_simulation(ctx);
+                        }
+                        if icon_button(
+                            ui,
+                            IconKind::PostGCode,
+                            Some("Post"),
+                            "Open G-Code Preview & Safety-Gated Export",
+                        )
+                        .clicked()
+                        {
+                            focus_workspace_pane(&mut self.tree, WorkspacePane::GCodePreview);
+                        }
+
+                        if toolbar_progress_bar(ui, job_progress.as_ref()).clicked() && sim_busy {
+                            focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
+                        }
+                    });
 
                     ui.separator();
 
@@ -391,8 +435,19 @@ impl ChipCutterApp {
     }
 
     fn draw_status_banners(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(tab) = self.tab_manager.active_tab() else {
+            return;
+        };
+        let external_step_modified = tab.session.external_step_modified;
+        let is_backplot = tab.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot;
+        let bp_in_flight = tab.backplot.worker_in_flight;
+        let bp_passed = tab.backplot.passed();
+        let bp_warn_count = tab.backplot.warning_count();
+        let bp_source_label = tab.backplot.source_label.clone();
+        let reload_banner = tab.session.last_reload_banner.clone();
+
         let tok = ThemeTokens::for_theme(self.theme);
-        if self.session.external_step_modified {
+        if external_step_modified {
             egui::Panel::top("chip_external_step_banner")
                 .frame(
                     egui::Frame::NONE
@@ -405,7 +460,7 @@ impl ChipCutterApp {
                         status_badge_icon(ui, StatusBadgeKind::Dirty, None);
                         ui.colored_label(
                             tok.dirty_fg,
-                            "External STEP file updated on disk — CAD revision change detected.",
+                            "External STEP file updated on disk - CAD revision change detected.",
                         );
                         if ui
                             .small_button("Reload & Re-Match (Ctrl+R)")
@@ -418,25 +473,24 @@ impl ChipCutterApp {
                             .small_button("Dismiss")
                             .on_hover_text("Hide this file-change notification without reloading")
                             .clicked()
+                            && let Some(tab) = self.tab_manager.active_tab_mut()
                         {
-                            self.session.external_step_modified = false;
+                            tab.session.external_step_modified = false;
                         }
                     });
                 });
         }
 
-        if self.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot {
-            let (bg, border, fg, status_text) = if self.backplot.worker_in_flight {
+        if is_backplot {
+            let (bg, border, fg, status_text) = if bp_in_flight {
                 (tok.card_bg, tok.accent, tok.text_primary, "VERIFYING...")
-            } else if self.backplot.passed() == Some(true) {
+            } else if bp_passed == Some(true) {
                 (tok.clean_bg, tok.clean_border, tok.clean_fg, "PASS")
-            } else if self.backplot.passed() == Some(false) {
+            } else if bp_passed == Some(false) {
                 (tok.error_bg, tok.error_border, tok.error_fg, "FAIL")
             } else {
                 (tok.card_bg, tok.border, tok.text_primary, "READY")
             };
-            let warn_count = self.backplot.warning_count();
-            let source_label = self.backplot.source_label.clone();
             egui::Panel::top("chip_backplot_mode_banner")
                 .frame(
                     egui::Frame::NONE
@@ -446,22 +500,22 @@ impl ChipCutterApp {
                 )
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(fg, format!("Backplot Mode: {source_label}"));
+                        ui.colored_label(fg, format!("Backplot Mode: {bp_source_label}"));
                         crate::widgets::badge_pill(
                             ui,
                             status_text,
-                            if self.backplot.passed() == Some(true) {
+                            if bp_passed == Some(true) {
                                 crate::widgets::BadgeTone::Clean
-                            } else if self.backplot.passed() == Some(false) {
+                            } else if bp_passed == Some(false) {
                                 crate::widgets::BadgeTone::Error
                             } else {
                                 crate::widgets::BadgeTone::Info
                             },
                         );
-                        if warn_count > 0 {
+                        if bp_warn_count > 0 {
                             crate::widgets::badge_pill(
                                 ui,
-                                &format!("{warn_count} WARN"),
+                                &format!("{bp_warn_count} WARN"),
                                 crate::widgets::BadgeTone::Warn,
                             );
                         }
@@ -478,7 +532,7 @@ impl ChipCutterApp {
                 });
         }
 
-        if let Some((msg, has_warn)) = self.session.last_reload_banner.clone() {
+        if let Some((msg, has_warn)) = reload_banner {
             let (bg, border, fg, badge) = if has_warn {
                 (
                     tok.warn_bg,
@@ -510,15 +564,18 @@ impl ChipCutterApp {
                             .on_hover_text("Recompute all toolpaths invalidated by the CAD reload and refresh simulation")
                             .clicked()
                         {
-                            self.overlay_prefs.auto_sim_after_gen = true;
+                            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                                tab.overlay_prefs.auto_sim_after_gen = true;
+                            }
                             self.trigger_generate_dirty(None, None);
                         }
                         if ui
                             .small_button("Dismiss")
                             .on_hover_text("Close this reload summary banner")
                             .clicked()
+                            && let Some(tab) = self.tab_manager.active_tab_mut()
                         {
-                            self.session.last_reload_banner = None;
+                            tab.session.last_reload_banner = None;
                         }
                     });
                 });

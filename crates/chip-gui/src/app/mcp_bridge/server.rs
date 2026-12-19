@@ -284,8 +284,7 @@ impl ChipCutterApp {
     pub fn stop_embedded_mcp_server(&mut self) {
         if let Some(mut handle) = self.mcp.handle.take() {
             handle.shutdown();
-            self.logs
-                .push("Stopped embedded MCP HTTP server.".to_string());
+            self.push_log("Stopped embedded MCP HTTP server.");
         }
         self.mcp.pending_jobs.clear();
         if let Ok(mut guard) = self.mcp.telemetry.lock() {
@@ -310,8 +309,7 @@ impl ChipCutterApp {
                     guard.status = GuiMcpStatus::Error(msg.clone());
                     guard.active_config = None;
                 }
-                self.logs
-                    .push(format!("[MCP] Security validation error: {msg}"));
+                self.push_log(format!("[MCP] Security validation error: {msg}"));
                 return Err(msg);
             }
         };
@@ -346,7 +344,7 @@ impl ChipCutterApp {
                     };
                     guard.active_config = Some(config.clone());
                 }
-                self.logs.push(format!(
+                self.push_log(format!(
                     "[MCP] Embedded GUI MCP server listening on {endpoint_url}{}",
                     if requires_bearer_auth {
                         " (Bearer auth required)"
@@ -367,8 +365,7 @@ impl ChipCutterApp {
                     guard.status = GuiMcpStatus::Error(msg.clone());
                     guard.active_config = None;
                 }
-                self.logs
-                    .push(format!("[MCP] Failed to start server: {msg}"));
+                self.push_log(format!("[MCP] Failed to start server: {msg}"));
                 Err(msg)
             }
         }

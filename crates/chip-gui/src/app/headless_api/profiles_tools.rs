@@ -59,7 +59,10 @@ impl ChipCutterApp {
         fallback_discovered: Option<Vec<PostProfile>>,
         select_if_inserted: bool,
     ) {
-        let profiles = self.gcode_panel.available_profiles_mut();
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        let profiles = tab.gcode_panel.available_profiles_mut();
         if profiles.is_empty()
             && let Some(discovered) = fallback_discovered
         {
@@ -76,7 +79,7 @@ impl ChipCutterApp {
                 self.modals.post_profile_inspector.selected_idx = profiles.len().saturating_sub(1);
             }
         }
-        self.gcode_panel.invalidate_preview();
+        tab.gcode_panel.invalidate_preview();
     }
 
     /// Imports a Fusion 360 `.json` or `.tools` archive through
@@ -88,11 +91,15 @@ impl ChipCutterApp {
         bytes: &[u8],
         lib_name: &str,
     ) -> Result<FusionImportReport, FusionImportError> {
+        let logs_target = match self.tab_manager.active_tab_mut() {
+            Some(tab) => &mut tab.logs,
+            None => &mut self.global_logs,
+        };
         let rep = self.modals.tool_library.import_fusion_bytes_headless(
             bytes,
             lib_name,
             &mut self.global_tools,
-            &mut self.logs,
+            logs_target,
         )?;
         for t in &rep.library.tools {
             if self.global_tool_catalog.is_builtin(&t.id) {
@@ -146,7 +153,7 @@ impl ChipCutterApp {
             cloned.id,
             cloned.tools.len()
         );
-        self.logs.push(format!("[MACHINES] {msg}"));
+        self.push_log(format!("[MACHINES] {msg}"));
         self.modals.machine_manager.status_banner = Some((false, msg));
         Ok(cloned)
     }
@@ -177,8 +184,7 @@ impl ChipCutterApp {
         if self.modals.machine_manager.selected_idx >= self.machines.len() {
             self.modals.machine_manager.selected_idx = self.machines.len().saturating_sub(1);
         }
-        self.logs
-            .push(format!("[MACHINES] Deleted custom machine '{id}'."));
+        self.push_log(format!("[MACHINES] Deleted custom machine '{id}'."));
         Ok(())
     }
 
@@ -218,7 +224,7 @@ impl ChipCutterApp {
             .collect();
         let imported = import_machine_from_path_in(src, config_dir, &existing, None)?;
         self.upsert_custom_machine(&imported, true);
-        self.logs.push(format!(
+        self.push_log(format!(
             "[MACHINES] Imported custom machine '{}' ({}).",
             imported.name, imported.id
         ));
@@ -239,10 +245,14 @@ impl ChipCutterApp {
         let discovered =
             load_available_post_profiles_in(Some(config_dir), self.active_project_dir());
         let source = self
-            .gcode_panel
-            .available_profiles()
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(source_id))
+            .tab_manager
+            .active_tab()
+            .and_then(|t| {
+                t.gcode_panel
+                    .available_profiles()
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(source_id))
+            })
             .or_else(|| {
                 discovered
                     .iter()
@@ -264,7 +274,7 @@ impl ChipCutterApp {
             cloned.id,
             dest.display()
         );
-        self.logs.push(format!("[POST] {msg}"));
+        self.push_log(format!("[POST] {msg}"));
         self.modals.post_profile_inspector.status_banner = Some((false, msg));
         Ok(cloned)
     }
@@ -290,14 +300,15 @@ impl ChipCutterApp {
         config_dir: &Path,
     ) -> Result<(), PostError> {
         delete_user_post_profile_in(id, config_dir)?;
-        let profiles = self.gcode_panel.available_profiles_mut();
-        profiles.retain(|p| p.is_builtin || !p.id.eq_ignore_ascii_case(id));
-        if self.modals.post_profile_inspector.selected_idx >= profiles.len() {
-            self.modals.post_profile_inspector.selected_idx = profiles.len().saturating_sub(1);
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            let profiles = tab.gcode_panel.available_profiles_mut();
+            profiles.retain(|p| p.is_builtin || !p.id.eq_ignore_ascii_case(id));
+            if self.modals.post_profile_inspector.selected_idx >= profiles.len() {
+                self.modals.post_profile_inspector.selected_idx = profiles.len().saturating_sub(1);
+            }
+            tab.gcode_panel.invalidate_preview();
         }
-        self.gcode_panel.invalidate_preview();
-        self.logs
-            .push(format!("[POST] Deleted custom post profile '{id}'."));
+        self.push_log(format!("[POST] Deleted custom post profile '{id}'."));
         Ok(())
     }
 
@@ -337,7 +348,7 @@ impl ChipCutterApp {
             .collect();
         let imported = import_post_profile_from_path_in(src, config_dir, &existing)?;
         self.upsert_custom_post_profile(&imported, None, true);
-        self.logs.push(format!(
+        self.push_log(format!(
             "[POST] Imported custom post profile '{}' ({}).",
             imported.name, imported.id
         ));
@@ -372,31 +383,32 @@ impl ChipCutterApp {
             coolant_override: None,
         });
 
-        self.overlay_prefs.lock_chipload = true;
+        let tab = self.ensure_active_tab_mut();
+        tab.overlay_prefs.lock_chipload = true;
         let mut preset_after_vc_lock = base.clone();
         preset_after_vc_lock.set_surface_speed_m_min(
             vc_updated_m_min,
             diameter_mm,
             flutes,
-            self.overlay_prefs.lock_chipload,
+            tab.overlay_prefs.lock_chipload,
         );
 
-        self.overlay_prefs.lock_chipload = false;
+        tab.overlay_prefs.lock_chipload = false;
         let mut preset_after_vc_unlock = base.clone();
         preset_after_vc_unlock.set_surface_speed_m_min(
             vc_updated_m_min,
             diameter_mm,
             flutes,
-            self.overlay_prefs.lock_chipload,
+            tab.overlay_prefs.lock_chipload,
         );
 
-        self.overlay_prefs.lock_chipload = true;
+        tab.overlay_prefs.lock_chipload = true;
         let mut preset_after_rpm = base.clone();
         preset_after_rpm.set_spindle_rpm(
             rpm_updated,
             diameter_mm,
             flutes,
-            self.overlay_prefs.lock_chipload,
+            tab.overlay_prefs.lock_chipload,
         );
 
         let mut preset_after_fz = base.clone();
@@ -467,8 +479,9 @@ impl ChipCutterApp {
         tool_id: &ToolId,
     ) -> Result<(), String> {
         let tool = self
-            .project
-            .tool(tool_id)
+            .tab_manager
+            .active_tab()
+            .and_then(|t| t.project.tool(tool_id))
             .or_else(|| self.global_tools.tool(tool_id))
             .cloned()
             .ok_or_else(|| {
@@ -478,7 +491,11 @@ impl ChipCutterApp {
                 )
             })?;
 
-        if self
+        let tab = self
+            .tab_manager
+            .active_tab_mut()
+            .ok_or_else(|| "no active project tab".to_string())?;
+        if tab
             .project
             .setups
             .get(setup_idx)
@@ -488,15 +505,15 @@ impl ChipCutterApp {
             return Err(format!("operation ({setup_idx}, {op_idx}) out of bounds"));
         }
 
-        self.history
-            .record_before_edit("Assign Operation Tool", None, &self.project);
-        self.project.ensure_tool_embedded(&tool);
-        let proj_mat = self.project.effective_workpiece_material();
+        tab.history
+            .record_before_edit("Assign Operation Tool", None, &tab.project);
+        tab.project.ensure_tool_embedded(&tool);
+        let proj_mat = tab.project.effective_workpiece_material();
         let next_preset_id = match match_best_preset_with_quality(&tool, &proj_mat) {
             Some(m) if m.quality != PresetMatchQuality::Mismatch => m.preset.id.clone(),
             _ => AUTO_MATERIAL_PRESET_ID.to_string(),
         };
-        if let Some(op) = self
+        if let Some(op) = tab
             .project
             .setups
             .get_mut(setup_idx)
@@ -505,7 +522,7 @@ impl ChipCutterApp {
             op.tool_id = Some(tool.id.clone());
             op.preset_id = Some(next_preset_id);
         }
-        if let Some(setup) = self.project.setups.get_mut(setup_idx) {
+        if let Some(setup) = tab.project.setups.get_mut(setup_idx) {
             mark_ops_dirty_with_rest(setup, &[op_idx]);
         }
         Ok(())
@@ -519,30 +536,31 @@ impl ChipCutterApp {
         setup_idx: usize,
         op_idx: usize,
     ) -> Option<String> {
-        self.project
+        let max_rpm = self.active_machine().map(|m| m.spindle.max_rpm);
+        let tab = self.tab_manager.active_tab_mut()?;
+        tab.project
             .setups
             .get(setup_idx)
             .and_then(|s| s.operations.get(op_idx))?;
 
-        self.history
-            .record_before_edit("Save Derived Material Preset", None, &self.project);
-        let maybe_embed = self.project.setups[setup_idx].operations[op_idx]
+        tab.history
+            .record_before_edit("Save Derived Material Preset", None, &tab.project);
+        let maybe_embed = tab.project.setups[setup_idx].operations[op_idx]
             .tool_id
             .as_ref()
-            .filter(|tid| self.project.tool(tid).is_none())
+            .filter(|tid| tab.project.tool(tid).is_none())
             .and_then(|tid| self.global_tools.tool(tid))
             .cloned();
         if let Some(gt) = maybe_embed {
-            self.project.ensure_tool_embedded(&gt);
+            tab.project.ensure_tool_embedded(&gt);
         }
-        let max_rpm = self.active_machine().map(|m| m.spindle.max_rpm);
-        let new_id = self
+        let new_id = tab
             .project
             .materialize_derived_preset_for_op(setup_idx, op_idx, max_rpm)?;
-        self.project.setups[setup_idx].operations[op_idx]
+        tab.project.setups[setup_idx].operations[op_idx]
             .feed_overrides
             .clear_all();
-        mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
+        mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
         Some(new_id)
     }
 
@@ -553,16 +571,19 @@ impl ChipCutterApp {
         let Some(commit) = self.modals.machine_tool_swap.take_commit_keep_tools() else {
             return false;
         };
-        self.history
-            .record_before_edit("Switch Machine (Keep Tools)", None, &self.project);
-        let _ = self.project.apply_machine_tool_swap(
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return false;
+        };
+        tab.history
+            .record_before_edit("Switch Machine (Keep Tools)", None, &tab.project);
+        let _ = tab.project.apply_machine_tool_swap(
             &commit.target_machine,
             commit.sync_setups,
             &commit.choices,
             commit.prune_replaced_unused,
         );
+        tab.workers.cached_frame_geo = None;
         self.sync_active_machine_tools();
-        self.workers.cached_frame_geo = None;
         true
     }
 }

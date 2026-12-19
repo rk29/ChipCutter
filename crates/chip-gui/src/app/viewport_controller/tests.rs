@@ -154,12 +154,11 @@ fn m95_measure_and_reach_hud_cards_render_plain_ascii_across_themes() {
 
     let ctx = egui::Context::default();
     let mut app = ChipCutterApp::new_headless_for_test(&ctx);
-    assert!(!app.highlight.show_reach_heatmap);
+    assert!(!app.highlight().show_reach_heatmap);
     app.execute_palette_command(CommandId::ToggleReachHeatmap, &ctx);
-    assert!(app.highlight.show_reach_heatmap);
+    assert!(app.highlight().show_reach_heatmap);
 
-    app.selection
-        .measure_state
+    app.measure_state_mut()
         .on_click_target(MeasureSnapTarget::BRepPlanarFace {
             face_id: FaceId(2),
             point_wcs: DVec3::new(10.0, 10.0, -12.5),
@@ -198,7 +197,7 @@ fn m95_measure_and_reach_hud_cards_render_plain_ascii_across_themes() {
                 let _ = draw_measure_readout_card(
                     ui,
                     rect,
-                    &app.selection.measure_state,
+                    app.measure_state(),
                     DisplayUnit::Millimeter,
                     Some("Pocket 1"),
                 );
@@ -362,10 +361,10 @@ fn m130_set_setup_stock_transform_headless_updates_and_undoes_cleanly() {
     let mut app = crate::app::ChipCutterApp::new_headless_for_test(&ctx);
     let xf = StockTransform::with_euler_deg([10.0, 5.0, 30.0], [4.0, -2.0, 1.0]);
     app.set_setup_stock_transform_headless(0, xf).unwrap();
-    assert_eq!(app.project.setups[0].stock_transform, xf);
+    assert_eq!(app.project().setups[0].stock_transform, xf);
     assert!(app.undo_headless());
     assert_eq!(
-        app.project.setups[0].stock_transform,
+        app.project().setups[0].stock_transform,
         StockTransform::IDENTITY
     );
 }
@@ -385,15 +384,15 @@ fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo(
     let step_path = tmp.join("plate.step");
     std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
     app.import_step_headless(&step_path).unwrap();
-    app.project
+    app.project_mut()
         .setups
         .push(Setup::new("setup_2", "Setup 2", WorkOffsetSlot::G55));
 
     // 1. Setup Model face pick (Lay Flat on +X face -> rotates +X to -Z and drops bottom to Z=0)
-    app.selection.pick_mode = ViewportPickMode::PickSetupLayFlatFace { setup_idx: 0 };
+    app.set_pick_mode(ViewportPickMode::PickSetupLayFlatFace { setup_idx: 0 });
     app.apply_setup_lay_flat_face_normal(0, DVec3::X);
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
-    let posed_n = app.project.setups[0]
+    assert_eq!(app.pick_mode(), ViewportPickMode::InspectEntity);
+    let posed_n = app.project().setups[0]
         .model_transform
         .transform_dir(DVec3::X)
         .normalize();
@@ -402,23 +401,23 @@ fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo(
         "picked +X face must map to -Z, got {posed_n:?}"
     );
     assert_eq!(
-        app.project.setups[1].model_transform,
+        app.project().setups[1].model_transform,
         SetupModelTransform::IDENTITY
     );
     assert!(app.undo_headless());
     assert_eq!(
-        app.project.setups[0].model_transform,
+        app.project().setups[0].model_transform,
         SetupModelTransform::IDENTITY
     );
 
     // 2. Setup Model edge pick (Align +Y edge -> +X via pure Z yaw)
-    app.selection.pick_mode = ViewportPickMode::PickSetupAlignEdge {
+    app.set_pick_mode(ViewportPickMode::PickSetupAlignEdge {
         setup_idx: 0,
         target_axis: AlignEdgeTarget::PosX,
-    };
+    });
     app.apply_setup_align_edge_dir(0, DVec3::Y, AlignEdgeTarget::PosX);
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
-    let aligned_e = app.project.setups[0]
+    assert_eq!(app.pick_mode(), ViewportPickMode::InspectEntity);
+    let aligned_e = app.project().setups[0]
         .model_transform
         .transform_dir(DVec3::Y)
         .normalize();
@@ -426,36 +425,36 @@ fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo(
         aligned_e.dot(DVec3::X) > 1.0 - 1e-6,
         "picked +Y edge must align with +X, got {aligned_e:?}"
     );
-    let preserved_z = app.project.setups[0]
+    let preserved_z = app.project().setups[0]
         .model_transform
         .transform_dir(DVec3::Z)
         .normalize();
     assert!(preserved_z.dot(DVec3::Z) > 1.0 - 1e-6);
     assert!(app.undo_headless());
     assert_eq!(
-        app.project.setups[0].model_transform,
+        app.project().setups[0].model_transform,
         SetupModelTransform::IDENTITY
     );
 
     // 3. Setup Stock face pick (Align stock +Z to tilted normal) + edge pick (clock stock +X)
     let tilted_normal = DVec3::new(0.0, 0.25, 1.0).normalize();
-    app.selection.pick_mode = ViewportPickMode::PickStockAlignFace { setup_idx: 0 };
+    app.set_pick_mode(ViewportPickMode::PickStockAlignFace { setup_idx: 0 });
     app.apply_stock_align_face_normal(0, tilted_normal);
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
-    assert!(app.project.setups[0].stock_transform.has_xy_tilt());
-    let stock_z = app.project.setups[0].stock_transform.rotation_matrix() * DVec3::Z;
+    assert_eq!(app.pick_mode(), ViewportPickMode::InspectEntity);
+    assert!(app.project().setups[0].stock_transform.has_xy_tilt());
+    let stock_z = app.project().setups[0].stock_transform.rotation_matrix() * DVec3::Z;
     assert!(
         stock_z.dot(tilted_normal) > 1.0 - 1e-6,
         "stock +Z must align to clicked face normal, got {stock_z:?}"
     );
 
-    app.selection.pick_mode = ViewportPickMode::PickStockAlignEdge {
+    app.set_pick_mode(ViewportPickMode::PickStockAlignEdge {
         setup_idx: 0,
         target_axis: AlignEdgeTarget::PosX,
-    };
+    });
     app.apply_stock_align_edge_dir(0, DVec3::Y, AlignEdgeTarget::PosX);
-    assert_eq!(app.selection.pick_mode, ViewportPickMode::InspectEntity);
-    let stock_z_after = app.project.setups[0].stock_transform.rotation_matrix() * DVec3::Z;
+    assert_eq!(app.pick_mode(), ViewportPickMode::InspectEntity);
+    let stock_z_after = app.project().setups[0].stock_transform.rotation_matrix() * DVec3::Z;
     assert!(
         stock_z_after.dot(tilted_normal) > 1.0 - 1e-6,
         "clocking stock +X must preserve tilted stock +Z normal"
@@ -463,7 +462,7 @@ fn m131_viewport_face_and_edge_picking_for_setup_model_and_stock_pose_with_undo(
     assert!(app.undo_headless());
     assert!(app.undo_headless());
     assert_eq!(
-        app.project.setups[0].stock_transform,
+        app.project().setups[0].stock_transform,
         StockTransform::IDENTITY
     );
 }
@@ -492,23 +491,23 @@ fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
 
     let mut op1 = Operation::new("op_1", "Face 1", OperationKind::Facing);
     op1.runtime_status = OperationStatus::Clean;
-    app.project.setups[0].operations.push(op1);
+    app.project_mut().setups[0].operations.push(op1);
 
     let mut setup2 = Setup::new("setup_2", "Setup 2 (Carryover)", WorkOffsetSlot::G55);
-    setup2.carryover_from_setup_id = Some(app.project.setups[0].id.clone());
+    setup2.carryover_from_setup_id = Some(app.project().setups[0].id.clone());
     let mut op2 = Operation::new("op_2", "Face 2", OperationKind::Facing);
     op2.runtime_status = OperationStatus::Clean;
     setup2.operations.push(op2);
-    app.project.setups.push(setup2);
+    app.project_mut().setups.push(setup2);
 
     let mut setup3 = Setup::new("setup_3", "Setup 3 (Independent)", WorkOffsetSlot::G56);
     let mut op3 = Operation::new("op_3", "Face 3", OperationKind::Facing);
     op3.runtime_status = OperationStatus::Clean;
     setup3.operations.push(op3);
-    app.project.setups.push(setup3);
+    app.project_mut().setups.push(setup3);
 
-    app.selection.part_gizmo.enabled = true;
-    app.selection.part_gizmo.mode = PartGizmoMode::Translate;
+    app.part_gizmo_state_mut().enabled = true;
+    app.part_gizmo_state_mut().mode = PartGizmoMode::Translate;
     assert!(app.ensure_gizmo_part_selected());
     let (sel_key, start_pose, _) = app.active_gizmo_part_context().expect("gizmo part ctx");
     let moved_pose = SetupModelTransform::with_euler_deg(
@@ -519,7 +518,7 @@ fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
             start_pose.translate_mm[2],
         ],
     );
-    app.selection.part_gizmo.active_drag = Some(PartGizmoDrag {
+    app.part_gizmo_state_mut().active_drag = Some(PartGizmoDrag {
         setup_idx: 0,
         part_key: sel_key,
         handle: GizmoHandle::TranslateX,
@@ -569,19 +568,19 @@ fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
     ]);
     assert!(handled, "active gizmo drag release must be handled");
 
-    assert!(app.selection.part_gizmo.active_drag.is_none());
+    assert!(app.part_gizmo_state().active_drag.is_none());
     assert_eq!(
-        app.project.setups[0].operations[0].runtime_status,
+        app.project().setups[0].operations[0].runtime_status,
         OperationStatus::Dirty,
         "dragged Setup 1 operation must be marked Dirty"
     );
     assert_eq!(
-        app.project.setups[1].operations[0].runtime_status,
+        app.project().setups[1].operations[0].runtime_status,
         OperationStatus::Dirty,
         "downstream carryover Setup 2 operation must be marked Dirty on gizmo release"
     );
     assert_eq!(
-        app.project.setups[2].operations[0].runtime_status,
+        app.project().setups[2].operations[0].runtime_status,
         OperationStatus::Clean,
         "unrelated Setup 3 operation must remain Clean"
     );
@@ -609,14 +608,14 @@ fn gizmo_rotation_drag_keeps_bottom_center_visual_pivot_anchored() {
     std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
     app.import_step_headless(&step_path).unwrap();
 
-    app.selection.part_gizmo.enabled = true;
-    app.selection.part_gizmo.mode = PartGizmoMode::Rotate;
-    app.selection.part_gizmo.pivot_mode = PartGizmoPivotMode::BottomCenter;
+    app.part_gizmo_state_mut().enabled = true;
+    app.part_gizmo_state_mut().mode = PartGizmoMode::Rotate;
+    app.part_gizmo_state_mut().pivot_mode = PartGizmoPivotMode::BottomCenter;
     assert!(app.ensure_gizmo_part_selected());
     app.sync_viewport_scene_state();
 
     let pivot0 = app
-        .highlight
+        .highlight()
         .part_transform_gizmo
         .as_ref()
         .expect("gizmo visual must be active")
@@ -635,7 +634,7 @@ fn gizmo_rotation_drag_keeps_bottom_center_visual_pivot_anchored() {
         "rotated AABB BottomCenter should differ from fixed drag pivot"
     );
 
-    app.selection.part_gizmo.active_drag = Some(PartGizmoDrag {
+    app.part_gizmo_state_mut().active_drag = Some(PartGizmoDrag {
         setup_idx: 0,
         part_key: sel_key,
         handle: GizmoHandle::RotateX,
@@ -651,7 +650,7 @@ fn gizmo_rotation_drag_keeps_bottom_center_visual_pivot_anchored() {
     app.sync_viewport_scene_state();
 
     let visual_pivot = app
-        .highlight
+        .highlight()
         .part_transform_gizmo
         .as_ref()
         .expect("gizmo visual during rotation drag")

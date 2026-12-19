@@ -14,13 +14,19 @@ use crate::{
 
 impl ChipCutterApp {
     pub(crate) fn handle_self_test(&mut self, ctx: &egui::Context) {
-        let is_busy = self.workers.dispatcher.is_busy()
-            || self.sim_panel.is_busy()
-            || self.sim_panel.is_remeshing()
-            || self.workers.reach_in_flight_key.is_some();
+        let (is_busy, loading_in_flight) =
+            self.tab_manager.active_tab().map_or((false, false), |tab| {
+                (
+                    tab.workers.dispatcher.is_busy()
+                        || tab.sim_panel.is_busy()
+                        || tab.sim_panel.is_remeshing()
+                        || tab.workers.reach_in_flight_key.is_some(),
+                    tab.workers.loading_in_flight,
+                )
+            });
         let has_geo = self.has_geometry();
         let ready = has_geo
-            || self.modals.welcome.open
+            || self.tab_manager.is_welcome_view()
             || self.modals.sample_gallery.open
             || self.modals.tool_library.open
             || self.modals.machine_manager.open
@@ -33,7 +39,7 @@ impl ChipCutterApp {
             }
             return;
         };
-        if self.workers.loading_in_flight || is_busy {
+        if loading_in_flight || is_busy {
             ctx.request_repaint();
             return;
         }
@@ -44,24 +50,31 @@ impl ChipCutterApp {
         }
         if st.capture.auto_generate && !st.generate_triggered && has_geo {
             st.generate_triggered = true;
-            if let Some(si) = st.capture.setup_idx
-                && si < self.project.setups.len()
-            {
-                self.selection.active_setup_idx = si;
-                self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
-                self.workers.cached_frame_geo = None;
+            let setup_override = st.capture.setup_idx;
+            let sim_engine = st.capture.sim_engine;
+            let sim_backend = st.capture.sim_backend;
+            let sim_resolution = st.capture.sim_resolution;
+            let sim_heatmap = st.capture.sim_heatmap;
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                if let Some(si) = setup_override
+                    && si < tab.project.setups.len()
+                {
+                    tab.selection.active_setup_idx = si;
+                    tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
+                    tab.workers.cached_frame_geo = None;
+                }
+                if let Some(eng) = sim_engine {
+                    tab.sim_panel.engine = eng;
+                }
+                if let Some(backend) = sim_backend {
+                    tab.sim_panel.backend_choice = backend;
+                }
+                if let Some(res) = sim_resolution {
+                    tab.sim_panel.resolution = res;
+                }
+                tab.sim_panel.show_error_heatmap = sim_heatmap;
+                tab.overlay_prefs.auto_sim_after_gen = true;
             }
-            if let Some(eng) = st.capture.sim_engine {
-                self.sim_panel.engine = eng;
-            }
-            if let Some(backend) = st.capture.sim_backend {
-                self.sim_panel.backend_choice = backend;
-            }
-            if let Some(res) = st.capture.sim_resolution {
-                self.sim_panel.resolution = res;
-            }
-            self.sim_panel.show_error_heatmap = st.capture.sim_heatmap;
-            self.overlay_prefs.auto_sim_after_gen = true;
             self.trigger_generate_dirty(None, None);
             ctx.request_repaint();
             return;
@@ -145,93 +158,118 @@ impl ChipCutterApp {
     fn apply_capture_spec(&mut self, capture: &crate::capture::CaptureSpec) -> bool {
         use crate::capture::{CaptureFocus, CaptureModal, CapturePane, CaptureView};
         let mut needs_resim = false;
-        let prev_setup_idx = self.selection.active_setup_idx;
 
-        if let Some(si) = capture.setup_idx
-            && si < self.project.setups.len()
-        {
-            self.selection.active_setup_idx = si;
-            if capture.focus.is_none() {
-                self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
+        if capture.modal == Some(CaptureModal::Welcome) {
+            // Zero-tab embedded Welcome View in the main window replaces the old Welcome modal.
+            self.tab_manager.tabs.clear();
+            self.tab_manager.active_tab_idx = None;
+            self.invalidate_viewport_for_tab_change();
+            self.modals.sample_gallery.open = false;
+            self.modals.tool_library.open = false;
+            self.modals.machine_manager.open = false;
+            self.modals.flip_jig_wizard.open = false;
+            self.modals.soft_jaw_wizard.open = false;
+            self.modals.shortcut_cheatsheet.open = false;
+            self.modals.about.open = false;
+            return false;
+        }
+
+        let prev_setup_idx = self
+            .tab_manager
+            .active_tab()
+            .map_or(0, |t| t.selection.active_setup_idx);
+
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            if let Some(si) = capture.setup_idx
+                && si < tab.project.setups.len()
+            {
+                tab.selection.active_setup_idx = si;
+                if capture.focus.is_none() {
+                    tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: si };
+                }
+                tab.workers.cached_frame_geo = None;
             }
-            self.workers.cached_frame_geo = None;
-        }
 
-        if let Some(focus) = capture.focus {
-            match focus {
-                CaptureFocus::Project => {
-                    self.selection.inspector_focus = InspectorFocus::Project;
-                    self.workers.cached_frame_geo = None;
-                }
-                CaptureFocus::Setup { setup_idx, tab } => {
-                    if setup_idx < self.project.setups.len() {
-                        self.selection.active_setup_idx = setup_idx;
-                        self.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
-                        self.selection.setup_tab = tab;
-                        self.workers.cached_frame_geo = None;
+            if let Some(focus) = capture.focus {
+                match focus {
+                    CaptureFocus::Project => {
+                        tab.selection.inspector_focus = InspectorFocus::Project;
+                        tab.workers.cached_frame_geo = None;
                     }
-                }
-                CaptureFocus::Operation {
-                    setup_idx,
-                    op_idx,
-                    tab,
-                } => {
-                    if let Some(setup) = self.project.setups.get(setup_idx)
-                        && op_idx < setup.operations.len()
-                    {
-                        self.selection.active_setup_idx = setup_idx;
-                        self.selection.inspector_focus =
-                            InspectorFocus::Operation { setup_idx, op_idx };
-                        self.selection.op_tab = tab;
-                        self.workers.cached_frame_geo = None;
+                    CaptureFocus::Setup { setup_idx, tab: st } => {
+                        if setup_idx < tab.project.setups.len() {
+                            tab.selection.active_setup_idx = setup_idx;
+                            tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
+                            tab.selection.setup_tab = st;
+                            tab.workers.cached_frame_geo = None;
+                        }
                     }
-                }
-                CaptureFocus::Sketch { sketch_idx } => {
-                    if sketch_idx < self.project.sketches.len() {
-                        self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
-                        self.workers.cached_frame_geo = None;
+                    CaptureFocus::Operation {
+                        setup_idx,
+                        op_idx,
+                        tab: ot,
+                    } => {
+                        if let Some(setup) = tab.project.setups.get(setup_idx)
+                            && op_idx < setup.operations.len()
+                        {
+                            tab.selection.active_setup_idx = setup_idx;
+                            tab.selection.inspector_focus =
+                                InspectorFocus::Operation { setup_idx, op_idx };
+                            tab.selection.op_tab = ot;
+                            tab.workers.cached_frame_geo = None;
+                        }
                     }
-                }
-                CaptureFocus::Model { model_idx } => {
-                    if model_idx < self.project.models.len() {
-                        self.selection.inspector_focus = InspectorFocus::Model { model_idx };
-                        self.workers.cached_frame_geo = None;
+                    CaptureFocus::Sketch { sketch_idx } => {
+                        if sketch_idx < tab.project.sketches.len() {
+                            tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
+                            tab.workers.cached_frame_geo = None;
+                        }
+                    }
+                    CaptureFocus::Model { model_idx } => {
+                        if model_idx < tab.project.models.len() {
+                            tab.selection.inspector_focus = InspectorFocus::Model { model_idx };
+                            tab.workers.cached_frame_geo = None;
+                        }
                     }
                 }
             }
+
+            let wants_sim = capture.auto_generate
+                || capture.sim_after_op.is_some()
+                || capture.sim_progress.is_some();
+            let sim_matches_setup = tab.sim_panel.active_result.is_some()
+                && tab.sim_panel.active_setup_idx == tab.selection.active_setup_idx;
+            if (tab.selection.active_setup_idx != prev_setup_idx
+                && tab.sim_panel.active_result.is_some())
+                || (wants_sim && !sim_matches_setup)
+            {
+                needs_resim = true;
+            }
+            if capture.isolate_op {
+                tab.overlay_prefs.show_all_setup_toolpaths = false;
+            }
+            if let Some(z_planes) = capture.show_z_planes {
+                tab.overlay_prefs.show_z_planes = z_planes;
+            }
+            if let Some(dots) = capture.show_27pt_dots {
+                tab.overlay_prefs.show_27pt_dots = dots;
+            }
+            if let Some(show_fix) = capture.show_fixtures {
+                tab.highlight.show_fixtures = show_fix;
+            }
+            if let Some(ghost) = capture.ghost_part {
+                tab.highlight.ghost_part = ghost;
+            }
+            if capture.reach_heatmap {
+                tab.highlight.show_reach_heatmap = true;
+            }
         }
 
-        let wants_sim = capture.auto_generate
-            || capture.sim_after_op.is_some()
-            || capture.sim_progress.is_some();
-        let sim_matches_setup = self.sim_panel.active_result.is_some()
-            && self.sim_panel.active_setup_idx == self.selection.active_setup_idx;
-        if (self.selection.active_setup_idx != prev_setup_idx
-            && self.sim_panel.active_result.is_some())
-            || (wants_sim && !sim_matches_setup)
-        {
-            needs_resim = true;
-        }
-        if capture.isolate_op {
-            self.overlay_prefs.show_all_setup_toolpaths = false;
-        }
-        if let Some(z_planes) = capture.show_z_planes {
-            self.overlay_prefs.show_z_planes = z_planes;
-        }
-        if let Some(dots) = capture.show_27pt_dots {
-            self.overlay_prefs.show_27pt_dots = dots;
-        }
-        if let Some(show_fix) = capture.show_fixtures {
-            self.highlight.show_fixtures = show_fix;
-        }
-        if let Some(ghost) = capture.ghost_part {
-            self.highlight.ghost_part = ghost;
-        }
-        if capture.reach_heatmap {
-            self.highlight.show_reach_heatmap = true;
-        }
         if capture.apply_safe_fixes
-            && let InspectorFocus::Operation { setup_idx, op_idx } = self.selection.inspector_focus
+            && let Some(InspectorFocus::Operation { setup_idx, op_idx }) = self
+                .tab_manager
+                .active_tab()
+                .map(|t| t.selection.inspector_focus)
         {
             let active_machine = self.active_machine().cloned();
             let rs_opt = self
@@ -240,127 +278,128 @@ impl ChipCutterApp {
                 .as_ref()
                 .and_then(|r| r.as_ref().ok())
                 .cloned();
-            for _ in 0..4 {
-                let cad_ref = self.assets.model.as_ref().map(|m| m.doc.as_ref());
-                let fix_opt = evaluate_operation_machinability(
-                    &self.project,
-                    setup_idx,
-                    op_idx,
-                    &self.global_tools,
-                    active_machine.as_ref(),
-                    rs_opt.as_ref(),
-                    cad_ref,
-                )
-                .and_then(|rep| {
-                    rep.primary_fixable_finding()
-                        .and_then(|f| f.suggested_fix.clone())
-                });
-                let Some(fix) = fix_opt else {
-                    break;
-                };
-                if !apply_machinability_fix(
-                    &mut self.project.setups[setup_idx].operations[op_idx],
-                    &fix,
-                ) {
-                    break;
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                for _ in 0..4 {
+                    let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+                    let fix_opt = evaluate_operation_machinability(
+                        &tab.project,
+                        setup_idx,
+                        op_idx,
+                        &self.global_tools,
+                        active_machine.as_ref(),
+                        rs_opt.as_ref(),
+                        cad_ref,
+                    )
+                    .and_then(|rep| {
+                        rep.primary_fixable_finding()
+                            .and_then(|f| f.suggested_fix.clone())
+                    });
+                    let Some(fix) = fix_opt else {
+                        break;
+                    };
+                    if !apply_machinability_fix(
+                        &mut tab.project.setups[setup_idx].operations[op_idx],
+                        &fix,
+                    ) {
+                        break;
+                    }
+                    mark_ops_dirty_with_rest(&mut tab.project.setups[setup_idx], &[op_idx]);
                 }
-                mark_ops_dirty_with_rest(&mut self.project.setups[setup_idx], &[op_idx]);
+                tab.workers.cached_frame_geo = None;
             }
-            self.workers.cached_frame_geo = None;
         }
         if capture.measure_demo {
             self.seed_capture_measure_demo();
         }
-        if let Some(show_stock) = capture.show_sim_stock {
-            self.sim_panel.show_machined_stock = show_stock;
-        }
-        if let Some(show_cutter) = capture.show_sim_cutter {
-            self.sim_panel.show_cutter_assembly = show_cutter;
-        }
-        self.sim_panel.show_error_heatmap = capture.sim_heatmap;
-        if let Some(eng) = capture.sim_engine
-            && self.sim_panel.engine != eng
-        {
-            self.sim_panel.engine = eng;
-            if self.sim_panel.active_result.is_some() {
-                needs_resim = true;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            if let Some(show_stock) = capture.show_sim_stock {
+                tab.sim_panel.show_machined_stock = show_stock;
             }
-        }
-        if let Some(backend) = capture.sim_backend
-            && self.sim_panel.backend_choice != backend
-        {
-            self.sim_panel.backend_choice = backend;
-            if self.sim_panel.active_result.is_some() {
-                needs_resim = true;
+            if let Some(show_cutter) = capture.show_sim_cutter {
+                tab.sim_panel.show_cutter_assembly = show_cutter;
             }
-        }
-        if let Some(sim_res) = capture.sim_resolution
-            && self.sim_panel.resolution != sim_res
-        {
-            self.sim_panel.resolution = sim_res;
-            if self.sim_panel.active_result.is_some() {
-                needs_resim = true;
-            }
-        }
-        if let Some(res) = &self.sim_panel.active_result {
+            tab.sim_panel.show_error_heatmap = capture.sim_heatmap;
             if let Some(eng) = capture.sim_engine
-                && res.engine != eng
+                && tab.sim_panel.engine != eng
             {
-                needs_resim = true;
-            }
-            if let Some(sim_res) = capture.sim_resolution
-                && res.resolution != sim_res
-            {
-                needs_resim = true;
-            }
-            if let Some(backend) = capture.sim_backend {
-                let want_gpu = backend != chip_sim::SimComputeBackendChoice::Cpu
-                    && self.sim_panel.has_gpu_context();
-                if res.active_backend.is_gpu != want_gpu {
+                tab.sim_panel.engine = eng;
+                if tab.sim_panel.active_result.is_some() {
                     needs_resim = true;
                 }
             }
-            let op_id_for_index = capture.sim_after_op.and_then(|oi| {
-                self.project
-                    .setups
-                    .get(self.selection.active_setup_idx)
-                    .and_then(|s| s.operations.get(oi))
-                    .map(|op| op.id.as_str())
-            });
-            self.sim_panel.current_time_sec =
-                capture.resolve_sim_timestamp(&res.timeline, op_id_for_index);
-            self.sim_panel.is_playing = false;
-        }
-        if let Some(post_id) = &capture.post_profile
-            && let Some(setup) = self.project.setups.get_mut(self.selection.active_setup_idx)
-            && !setup.post_profile.eq_ignore_ascii_case(post_id)
-        {
-            setup.post_profile = post_id.clone();
-            self.gcode_panel.invalidate_preview();
-            needs_resim = self.sim_panel.active_result.is_some();
+            if let Some(backend) = capture.sim_backend
+                && tab.sim_panel.backend_choice != backend
+            {
+                tab.sim_panel.backend_choice = backend;
+                if tab.sim_panel.active_result.is_some() {
+                    needs_resim = true;
+                }
+            }
+            if let Some(sim_res) = capture.sim_resolution
+                && tab.sim_panel.resolution != sim_res
+            {
+                tab.sim_panel.resolution = sim_res;
+                if tab.sim_panel.active_result.is_some() {
+                    needs_resim = true;
+                }
+            }
+            if let Some(res) = &tab.sim_panel.active_result {
+                if let Some(eng) = capture.sim_engine
+                    && res.engine != eng
+                {
+                    needs_resim = true;
+                }
+                if let Some(sim_res) = capture.sim_resolution
+                    && res.resolution != sim_res
+                {
+                    needs_resim = true;
+                }
+                if let Some(backend) = capture.sim_backend {
+                    let want_gpu = backend != chip_sim::SimComputeBackendChoice::Cpu
+                        && tab.sim_panel.has_gpu_context();
+                    if res.active_backend.is_gpu != want_gpu {
+                        needs_resim = true;
+                    }
+                }
+                let op_id_for_index = capture.sim_after_op.and_then(|oi| {
+                    tab.project
+                        .setups
+                        .get(tab.selection.active_setup_idx)
+                        .and_then(|s| s.operations.get(oi))
+                        .map(|op| op.id.as_str())
+                });
+                tab.sim_panel.current_time_sec =
+                    capture.resolve_sim_timestamp(&res.timeline, op_id_for_index);
+                tab.sim_panel.is_playing = false;
+            }
+            if let Some(post_id) = &capture.post_profile
+                && let Some(setup) = tab.project.setups.get_mut(tab.selection.active_setup_idx)
+                && !setup.post_profile.eq_ignore_ascii_case(post_id)
+            {
+                setup.post_profile = post_id.clone();
+                tab.gcode_panel.invalidate_preview();
+                needs_resim = tab.sim_panel.active_result.is_some();
+            }
         }
 
         if let Some(pane) = capture.pane {
             crate::layout::focus_workspace_pane(&mut self.tree, pane.to_workspace_pane());
-            if pane == CapturePane::GCode {
-                let proj_dir = self
-                    .session
-                    .project_file_path
-                    .as_deref()
-                    .and_then(std::path::Path::parent)
-                    .or(self.session.bundle_extract_dir.as_deref());
-                self.gcode_panel.ensure_profiles_loaded(proj_dir);
+            if pane == CapturePane::GCode
+                && let Some(tab) = self.tab_manager.active_tab_mut()
+            {
+                let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
+                tab.gcode_panel.ensure_profiles_loaded(proj_dir.as_deref());
             }
         }
 
         if let Some(modal) = capture.modal {
-            self.modals.welcome.open = modal == CaptureModal::Welcome;
             self.modals.sample_gallery.open = modal == CaptureModal::SampleGallery;
             self.modals.tool_library.open = modal == CaptureModal::ToolLibrary;
             if modal == CaptureModal::ToolLibrary
+                && let Some(tab) = self.tab_manager.active_tab()
                 && let InspectorFocus::Operation { setup_idx, op_idx } =
-                    self.selection.inspector_focus
-                && let Some(op_tool_id) = self
+                    tab.selection.inspector_focus
+                && let Some(op_tool_id) = tab
                     .project
                     .setups
                     .get(setup_idx)
@@ -369,7 +408,7 @@ impl ChipCutterApp {
                     .cloned()
             {
                 if !self.global_tools.tools.iter().any(|t| t.id == op_tool_id) {
-                    for pt in &self.project.tools {
+                    for pt in &tab.project.tools {
                         if !self.global_tools.tools.iter().any(|t| t.id == pt.id) {
                             self.global_tools.tools.push(pt.clone());
                         }
@@ -387,24 +426,24 @@ impl ChipCutterApp {
                 }
             }
             if modal == CaptureModal::Machines {
-                let mid = self.project.effective_machine_id().to_string();
+                let mid = self.active_machine_id_string();
                 self.modals
                     .machine_manager
                     .open_selecting(&self.machines, &mid);
             } else {
                 self.modals.machine_manager.open = false;
             }
+            let active_setup_idx = self
+                .tab_manager
+                .active_tab()
+                .map_or(0, |t| t.selection.active_setup_idx);
             if modal == CaptureModal::FlipJigWizard {
-                self.modals
-                    .flip_jig_wizard
-                    .open_for_setup(self.selection.active_setup_idx);
+                self.modals.flip_jig_wizard.open_for_setup(active_setup_idx);
             } else {
                 self.modals.flip_jig_wizard.open = false;
             }
             if modal == CaptureModal::SoftJawWizard {
-                self.modals
-                    .soft_jaw_wizard
-                    .open_for_setup(self.selection.active_setup_idx);
+                self.modals.soft_jaw_wizard.open_for_setup(active_setup_idx);
             } else {
                 self.modals.soft_jaw_wizard.open = false;
             }
@@ -415,15 +454,19 @@ impl ChipCutterApp {
         if let Some(view) = capture.view {
             match view {
                 CaptureView::Standard(v) => {
-                    self.camera.set_standard_view(v);
+                    if let Some(tab) = self.tab_manager.active_tab_mut() {
+                        tab.camera.set_standard_view(v);
+                    }
                     self.fit_scene_to_viewport();
                 }
                 CaptureView::SetupTop => self.align_camera_to_active_setup(),
                 CaptureView::ActiveSketch => {
-                    let sk_idx = match self.selection.inspector_focus {
-                        InspectorFocus::Sketch { sketch_idx } => sketch_idx,
-                        _ => 0,
-                    };
+                    let sk_idx = self.tab_manager.active_tab().map_or(0, |t| {
+                        match t.selection.inspector_focus {
+                            InspectorFocus::Sketch { sketch_idx } => sketch_idx,
+                            _ => 0,
+                        }
+                    });
                     self.align_camera_to_sketch(sk_idx);
                 }
             }
@@ -432,15 +475,20 @@ impl ChipCutterApp {
     }
 
     fn seed_capture_measure_demo(&mut self) {
-        self.selection.pick_mode = ViewportPickMode::Measure;
-        self.selection.measure_state.reset_all();
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.selection.pick_mode = ViewportPickMode::Measure;
+            tab.selection.measure_state.reset_all();
+        }
         let rs_opt = self
             .ensure_frame_geo_cached()
             .resolved_setup
             .as_ref()
             .and_then(|r| r.as_ref().ok())
             .cloned();
-        let (Some(model), Some(rs)) = (&self.assets.model, rs_opt) else {
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        let (Some(model), Some(rs)) = (&tab.assets.model, rs_opt) else {
             return;
         };
         let doc = &model.doc;
@@ -494,13 +542,13 @@ impl ChipCutterApp {
                     }
                 }
             }
-            self.selection
+            tab.selection
                 .measure_state
                 .on_click_target(holes[best.0].clone());
-            self.selection
+            tab.selection
                 .measure_state
                 .on_click_target(holes[best.1].clone());
-            self.highlight.measure_state = Some(self.selection.measure_state.clone());
+            tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
             return;
         }
 
@@ -531,9 +579,9 @@ impl ChipCutterApp {
         if let (Some(top), Some(bot)) = (planes.first(), planes.last())
             && (top.anchor_wcs().z - bot.anchor_wcs().z).abs() > 0.1
         {
-            self.selection.measure_state.on_click_target(top.clone());
-            self.selection.measure_state.on_click_target(bot.clone());
-            self.highlight.measure_state = Some(self.selection.measure_state.clone());
+            tab.selection.measure_state.on_click_target(top.clone());
+            tab.selection.measure_state.on_click_target(bot.clone());
+            tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
         }
     }
 }

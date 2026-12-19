@@ -4,6 +4,8 @@ mod placement_modes;
 mod sketch_authoring;
 mod viewport_sync;
 
+pub(crate) use viewport_sync::{fit_tab_camera, reset_and_fit_tab_isometric_camera};
+
 use std::borrow::Cow;
 
 use chip_cam::{

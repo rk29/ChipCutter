@@ -21,14 +21,16 @@ impl ChipCutterApp {
         egui_ctx: egui::Context,
     ) {
         let spec = sample_id.spec();
-        let generation = self.begin_model_load_generation();
-        self.logs.push(spec.load_status_message.to_string());
+        self.open_new_blank_tab(spec.canonical_slug);
+        let tab = self.ensure_active_tab_mut();
+        let generation = tab.begin_model_load_generation();
+        tab.logs.push(spec.load_status_message.to_string());
         let purpose = if seed_demo_ops {
             LoadPurpose::SeedSample(sample_id)
         } else {
             LoadPurpose::SeedBlankSample(sample_id)
         };
-        let tx = self.workers.job_tx.clone();
+        let tx = tab.workers.job_tx.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
             let res = match sample_id.generate_asset_bytes() {
@@ -78,9 +80,13 @@ impl ChipCutterApp {
         egui_ctx: &egui::Context,
     ) {
         let spec = sample_id.spec();
+        self.open_new_blank_tab(spec.canonical_slug);
         self.prepare_for_project_replacement(None, None);
-        self.session.project_file_path = None;
-        self.project.machine_id = None;
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.session.project_file_path = None;
+            tab.session.canonical_source_path = None;
+            tab.project.machine_id = None;
+        }
         self.sync_active_machine_tools();
         let seed_tools = self.active_machine_preferred_tools();
         let sha_hex = sample_id
@@ -96,38 +102,41 @@ impl ChipCutterApp {
             sha256_hex: &sha_hex,
             available_tools: &seed_tools,
             empty_project: false,
-        }) {
-            self.project = proj;
+        }) && let Some(tab) = self.tab_manager.active_tab_mut()
+        {
+            tab.project = proj;
         }
         self.sync_active_machine_tools();
-        match spec.focus_hint {
-            SampleFocusHint::Operation {
-                op_idx,
-                geometry_tab,
-            } => {
-                self.selection.inspector_focus = InspectorFocus::Operation {
-                    setup_idx: 0,
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            match spec.focus_hint {
+                SampleFocusHint::Operation {
                     op_idx,
-                };
-                self.selection.op_tab = if geometry_tab {
-                    OperationTab::Geometry
-                } else {
-                    OperationTab::Passes
-                };
+                    geometry_tab,
+                } => {
+                    tab.selection.inspector_focus = InspectorFocus::Operation {
+                        setup_idx: 0,
+                        op_idx,
+                    };
+                    tab.selection.op_tab = if geometry_tab {
+                        OperationTab::Geometry
+                    } else {
+                        OperationTab::Passes
+                    };
+                }
+                SampleFocusHint::SketchEntity {
+                    sketch_idx,
+                    entity_idx,
+                } => {
+                    tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
+                    tab.selection.selected_sketch_entity_idx = Some(entity_idx);
+                }
+                _ => {}
             }
-            SampleFocusHint::SketchEntity {
-                sketch_idx,
-                entity_idx,
-            } => {
-                self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
-                self.selection.selected_sketch_entity_idx = Some(entity_idx);
-            }
-            _ => {}
+            tab.logs.push(spec.load_status_message.to_string());
+            tab.overlay_prefs.auto_sim_after_gen = spec.auto_generate_and_sim;
         }
         self.refresh_dependent_expressions();
         self.reset_and_fit_isometric_workspace_camera();
-        self.logs.push(spec.load_status_message.to_string());
-        self.overlay_prefs.auto_sim_after_gen = spec.auto_generate_and_sim;
         if spec.auto_generate_and_sim {
             self.trigger_generate_dirty(None, None);
         }
@@ -277,20 +286,26 @@ impl ChipCutterApp {
         load_v2_rebind: bool,
         egui_ctx: egui::Context,
     ) {
-        let generation = self.begin_model_load_generation();
-        self.logs.push(if load_v2_rebind {
-            "Reloading CAD Revision v2 STEP fixture (resized pocket, shifted Ø14 bore, 1 deleted Ø6 hole)…"
+        if !load_v2_rebind {
+            self.open_new_blank_tab("CAD Revision v1");
+        } else {
+            self.ensure_active_tab();
+        }
+        let needs_seed_v1 = load_v2_rebind
+            && self
+                .tab_manager
+                .active_tab()
+                .is_some_and(|t| t.project.setups.iter().all(|s| s.operations.is_empty()));
+        let seed_v1_tools = needs_seed_v1.then(|| self.active_machine_preferred_tools());
+        let tab = self.ensure_active_tab_mut();
+        let generation = tab.begin_model_load_generation();
+        tab.logs.push(if load_v2_rebind {
+            "Reloading CAD Revision v2 STEP fixture (resized pocket, shifted 14mm bore, 1 deleted 6mm hole)..."
                 .to_string()
         } else {
-            "Generating Milestone 5 CAD Revision v1 STEP fixture & seeding CAM job…".to_string()
+            "Generating Milestone 5 CAD Revision v1 STEP fixture & seeding CAM job...".to_string()
         });
-        let seed_v1_tools =
-            if load_v2_rebind && self.project.setups.iter().all(|s| s.operations.is_empty()) {
-                Some(self.active_machine_preferred_tools())
-            } else {
-                None
-            };
-        let tx = self.workers.job_tx.clone();
+        let tx = tab.workers.job_tx.clone();
         rayon::spawn(move || {
             let t0 = Instant::now();
             let res = match sample_revised_part_pair_step() {

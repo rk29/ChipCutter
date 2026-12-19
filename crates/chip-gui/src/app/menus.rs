@@ -35,34 +35,38 @@ impl ChipCutterApp {
                     self.draw_help_menu(ui);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.workers.loading_in_flight {
-                            ui.label("Loading 3D Model…");
-                            ui.spinner();
-                        } else if let Some(m) = &self.assets.model {
-                            if let Some(mesh) = m.doc.meshes.first() {
+                        if let Some(tab) = self.tab_manager.active_tab() {
+                            if tab.workers.loading_in_flight {
+                                ui.label("Loading 3D Model...");
+                                ui.spinner();
+                            } else if let Some(m) = &tab.assets.model {
+                                if let Some(mesh) = m.doc.meshes.first() {
+                                    ui.weak(format!(
+                                        "{} | {} tris | {}",
+                                        m.doc.source_name,
+                                        mesh.diagnostics.valid_triangle_count,
+                                        if mesh.diagnostics.is_watertight {
+                                            "Watertight"
+                                        } else {
+                                            "Open edges"
+                                        }
+                                    ));
+                                } else {
+                                    ui.weak(format!(
+                                        "{} | {} faces | {} edges",
+                                        m.doc.source_name,
+                                        m.doc.faces.len(),
+                                        m.doc.edges.len()
+                                    ));
+                                }
+                            } else if !tab.project.sketches.is_empty() {
                                 ui.weak(format!(
-                                    "{} · {} tris · {}",
-                                    m.doc.source_name,
-                                    mesh.diagnostics.valid_triangle_count,
-                                    if mesh.diagnostics.is_watertight {
-                                        "Watertight"
-                                    } else {
-                                        "Open edges"
-                                    }
-                                ));
-                            } else {
-                                ui.weak(format!(
-                                    "{} · {} faces · {} edges",
-                                    m.doc.source_name,
-                                    m.doc.faces.len(),
-                                    m.doc.edges.len()
+                                    "Pure-2D Job | {} sketch layer(s)",
+                                    tab.project.sketches.len()
                                 ));
                             }
-                        } else if !self.project.sketches.is_empty() {
-                            ui.weak(format!(
-                                "Pure-2D Job · {} sketch layer(s)",
-                                self.project.sketches.len()
-                            ));
+                        } else {
+                            ui.weak("Welcome");
                         }
                     });
                 });
@@ -70,25 +74,35 @@ impl ChipCutterApp {
     }
 
     fn draw_file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let has_tab = !self.tab_manager.is_welcome_view();
+        let has_model = self
+            .tab_manager
+            .active_tab()
+            .is_some_and(|t| t.assets.model.is_some());
+        let has_primary_model = self
+            .tab_manager
+            .active_tab()
+            .is_some_and(|t| t.assets.model.is_some() || t.project.primary_part_model().is_some());
+
         ui.menu_button("File", |ui| {
             if ui
-                .button("New Project")
-                .on_hover_text("Start a fresh blank CAM project with your default machine settings")
+                .button("New Project (Ctrl+T)")
+                .on_hover_text("Open a fresh blank CAM project tab with your default machine settings")
                 .clicked()
             {
-                self.reset_blank_project("Untitled Job");
+                self.open_new_blank_tab("Untitled Job");
                 ui.close();
             }
             if ui
-                .button("Open Project / Bundle (.chip.toml, .chipz)… (Ctrl+O)")
-                .on_hover_text("Open an existing ChipCutter project file or self-contained .chipz archive")
+                .button("Open Project / Bundle (.chip.toml, .chipz)... (Ctrl+O)")
+                .on_hover_text("Open an existing ChipCutter project file or self-contained .chipz archive in a new tab")
                 .clicked()
             {
                 ui.close();
                 self.open_project_dialog(ctx);
             }
             if ui
-                .button("Open G-Code for Backplot & Verification…")
+                .button("Open G-Code for Backplot & Verification...")
                 .on_hover_text(
                     "Open an external .nc/.ngc/.tap/.gcode/.cnc file in isolated Backplot Mode without modifying the active project",
                 )
@@ -126,17 +140,41 @@ impl ChipCutterApp {
                     }
                 }
             });
+            ui.separator();
             if ui
-                .button("Save Project (Ctrl+S)")
+                .add_enabled(has_tab, egui::Button::new("Close Tab (Ctrl+W)"))
+                .on_hover_text("Close the active project tab (prompts to save if modified)")
+                .on_disabled_hover_text("No open project tab to close")
+                .clicked()
+            {
+                ui.close();
+                if let Some(id) = self.tab_manager.active_tab_id() {
+                    self.request_close_tab(id);
+                }
+            }
+            if ui
+                .add_enabled(has_tab, egui::Button::new("Close All Tabs"))
+                .on_hover_text("Close all open project tabs and return to the Welcome View")
+                .on_disabled_hover_text("No open project tabs to close")
+                .clicked()
+            {
+                ui.close();
+                self.request_close_all_tabs();
+            }
+            ui.separator();
+            if ui
+                .add_enabled(has_tab, egui::Button::new("Save Project (Ctrl+S)"))
                 .on_hover_text("Save the current project to disk (opens Save As if untitled)")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
                 let _ = self.save_project_dialog();
             }
             if ui
-                .button("Save Project As…")
+                .add_enabled(has_tab, egui::Button::new("Save Project As..."))
                 .on_hover_text("Save the current project to a new .chip.toml file path")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
@@ -148,26 +186,32 @@ impl ChipCutterApp {
                 }
             }
             if ui
-                .button("Export Portable Bundle (.chipz)…")
+                .add_enabled(
+                    has_tab,
+                    egui::Button::new("Export Portable Bundle (.chipz)..."),
+                )
                 .on_hover_text(
                     "Pack project.chip.toml + STEP models + custom .post.toml into a deterministic self-contained .chipz archive",
                 )
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
                 self.export_chipz_dialog();
             }
             if ui
-                .button("Export G-Code (.nc / .ngc)…")
+                .add_enabled(has_tab, egui::Button::new("Export G-Code (.nc / .ngc)..."))
                 .on_hover_text("Post-process the active Setup and save CNC G-code to disk")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
                 self.trigger_gcode_export_from_menu();
             }
             if ui
-                .button("Export All Setups…")
+                .add_enabled(has_tab, egui::Button::new("Export All Setups..."))
                 .on_hover_text("Choose an output directory and batch-export sanitized G-code files for every Setup in this project")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
@@ -175,7 +219,7 @@ impl ChipCutterApp {
             }
             ui.separator();
             if ui
-                .button("Import STEP Model…")
+                .button("Import STEP Model...")
                 .on_hover_text("Import an ISO 10303 STEP AP214/AP203 B-Rep 3D CAD solid")
                 .clicked()
             {
@@ -183,17 +227,18 @@ impl ChipCutterApp {
                 self.open_step_dialog(ctx);
             }
             if ui
-                .button("Add Model to Project...")
+                .add_enabled(has_tab, egui::Button::new("Add Model to Project..."))
                 .on_hover_text(
                     "Append an additional 3D STEP or mesh part model alongside existing project models",
                 )
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
                 self.open_add_model_dialog(ctx);
             }
             if ui
-                .button("Import 3D Mesh (.stl / .obj / .3mf)…")
+                .button("Import 3D Mesh (.stl / .obj / .3mf)...")
                 .on_hover_text(
                     "Import a sculpted 3D triangle mesh with live physical unit & manifold preview",
                 )
@@ -203,7 +248,7 @@ impl ChipCutterApp {
                 self.modals.mesh_import.open_with_file_picker();
             }
             if ui
-                .button("Import 2D Vector (.dxf / .svg)…")
+                .button("Import 2D Vector (.dxf / .svg)...")
                 .on_hover_text(
                     "Import AutoCAD DXF or W3C SVG 2D vector artwork into a Sketch Layer or Pure-2D CNC job",
                 )
@@ -214,7 +259,7 @@ impl ChipCutterApp {
             }
             if ui
                 .add_enabled(
-                    self.assets.model.is_some(),
+                    has_model,
                     egui::Button::new("Reload STEP Model (Ctrl+R)"),
                 )
                 .on_hover_text("Re-read the active STEP model from disk and associatively re-bind CAM selections")
@@ -226,8 +271,8 @@ impl ChipCutterApp {
             }
             if ui
                 .add_enabled(
-                    self.assets.model.is_some() || self.project.primary_part_model().is_some(),
-                    egui::Button::new("Replace STEP Model (Associative Re-Bind)…"),
+                    has_primary_model,
+                    egui::Button::new("Replace STEP Model (Associative Re-Bind)..."),
                 )
                 .on_hover_text("Swap or locate the active project's STEP file while preserving CAM operations and geometry bindings")
                 .on_disabled_hover_text("Import a 3D STEP model or open a 3D project first to replace or locate its model")
@@ -238,19 +283,11 @@ impl ChipCutterApp {
             }
             ui.separator();
             if ui
-                .button("Sample Projects Gallery…")
+                .button("Sample Projects Gallery...")
                 .on_hover_text("Browse and load built-in 2D, 3D, V-Carve, mesh, and 4th-axis sample projects")
                 .clicked()
             {
                 self.modals.sample_gallery.open = true;
-                ui.close();
-            }
-            if ui
-                .button("Welcome & Quick-Start…")
-                .on_hover_text("Open the Welcome overlay with recent projects and quick-start actions")
-                .clicked()
-            {
-                self.modals.welcome.open = true;
                 ui.close();
             }
             ui.separator();
@@ -266,13 +303,62 @@ impl ChipCutterApp {
     }
 
     fn draw_edit_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Edit", |ui| {
-            let undo_lbl = match self.history.peek_undo_label() {
-                Some(l) => format!("Undo {l} (Ctrl+Z)"),
-                None => "Undo (Ctrl+Z)".to_string(),
+        let has_tab = !self.tab_manager.is_welcome_view();
+        let (undo_lbl, can_undo, redo_lbl, can_redo, focused_op, can_delete, can_move_down) =
+            if let Some(tab) = self.tab_manager.active_tab() {
+                let undo_lbl = match tab.history.peek_undo_label() {
+                    Some(l) => format!("Undo {l} (Ctrl+Z)"),
+                    None => "Undo (Ctrl+Z)".to_string(),
+                };
+                let redo_lbl = match tab.history.peek_redo_label() {
+                    Some(l) => format!("Redo {l} (Ctrl+Y)"),
+                    None => "Redo (Ctrl+Y)".to_string(),
+                };
+                let focused_op = match tab.selection.inspector_focus {
+                    InspectorFocus::Operation { setup_idx, op_idx }
+                        if setup_idx < tab.project.setups.len()
+                            && op_idx < tab.project.setups[setup_idx].operations.len() =>
+                    {
+                        Some((setup_idx, op_idx))
+                    }
+                    _ => None,
+                };
+                let can_delete = focused_op.is_some()
+                    || matches!(
+                        (
+                            tab.selection.inspector_focus,
+                            tab.selection.selected_sketch_entity_idx
+                        ),
+                        (InspectorFocus::Sketch { sketch_idx }, Some(e_idx))
+                            if sketch_idx < tab.project.sketches.len()
+                                && e_idx < tab.project.sketches[sketch_idx].entities.len()
+                    );
+                let can_move_down =
+                    focused_op.is_some_and(|(s, o)| o + 1 < tab.project.setups[s].operations.len());
+                (
+                    undo_lbl,
+                    tab.history.can_undo(),
+                    redo_lbl,
+                    tab.history.can_redo(),
+                    focused_op,
+                    can_delete,
+                    can_move_down,
+                )
+            } else {
+                (
+                    "Undo (Ctrl+Z)".to_string(),
+                    false,
+                    "Redo (Ctrl+Y)".to_string(),
+                    false,
+                    None,
+                    false,
+                    false,
+                )
             };
+
+        ui.menu_button("Edit", |ui| {
             if ui
-                .add_enabled(self.history.can_undo(), egui::Button::new(undo_lbl))
+                .add_enabled(can_undo, egui::Button::new(undo_lbl))
                 .on_hover_text("Revert the most recent project edit")
                 .on_disabled_hover_text("Nothing to undo")
                 .clicked()
@@ -280,12 +366,8 @@ impl ChipCutterApp {
                 self.perform_undo();
                 ui.close();
             }
-            let redo_lbl = match self.history.peek_redo_label() {
-                Some(l) => format!("Redo {l} (Ctrl+Y)"),
-                None => "Redo (Ctrl+Y)".to_string(),
-            };
             if ui
-                .add_enabled(self.history.can_redo(), egui::Button::new(redo_lbl))
+                .add_enabled(can_redo, egui::Button::new(redo_lbl))
                 .on_hover_text("Re-apply the most recently undone edit")
                 .on_disabled_hover_text("Nothing to redo")
                 .clicked()
@@ -293,23 +375,6 @@ impl ChipCutterApp {
                 self.perform_redo();
                 ui.close();
             }
-
-            let focused_op = match self.selection.inspector_focus {
-                InspectorFocus::Operation { setup_idx, op_idx }
-                    if setup_idx < self.project.setups.len()
-                        && op_idx < self.project.setups[setup_idx].operations.len() =>
-                {
-                    Some((setup_idx, op_idx))
-                }
-                _ => None,
-            };
-            let can_delete = focused_op.is_some()
-                || matches!(
-                    (self.selection.inspector_focus, self.selection.selected_sketch_entity_idx),
-                    (InspectorFocus::Sketch { sketch_idx }, Some(e_idx))
-                        if sketch_idx < self.project.sketches.len()
-                            && e_idx < self.project.sketches[sketch_idx].entities.len()
-                );
 
             ui.separator();
             if ui
@@ -338,8 +403,7 @@ impl ChipCutterApp {
             }
             if ui
                 .add_enabled(
-                    focused_op
-                        .is_some_and(|(s, o)| o + 1 < self.project.setups[s].operations.len()),
+                    can_move_down,
                     egui::Button::new("Move Operation Down (Ctrl+Down)"),
                 )
                 .on_hover_text("Run the selected operation later in the Setup sequence")
@@ -360,15 +424,18 @@ impl ChipCutterApp {
             }
             ui.separator();
             if ui
-                .button("Project Properties...")
+                .add_enabled(has_tab, egui::Button::new("Project Properties..."))
                 .on_hover_text(
                     "Edit project name, display units, target CNC machine, and inspect project summary",
                 )
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
-                self.modals
-                    .project_properties
-                    .open_for_project(&self.project.project_name);
+                if let Some(tab) = self.tab_manager.active_tab() {
+                    self.modals
+                        .project_properties
+                        .open_for_project(&tab.project.project_name);
+                }
                 ui.close();
             }
             if ui
@@ -394,29 +461,39 @@ impl ChipCutterApp {
     }
 
     fn draw_setup_menu(&mut self, ui: &mut egui::Ui) {
+        let has_tab = !self.tab_manager.is_welcome_view();
+        let has_model = self
+            .tab_manager
+            .active_tab()
+            .is_some_and(|t| t.assets.model.is_some());
+
         ui.menu_button("Setup", |ui| {
             if ui
-                .button("New Setup")
+                .add_enabled(has_tab, egui::Button::new("New Setup"))
                 .on_hover_text("Create a new machining Setup with its own WCS origin, stock, and work offset (G54-G59)")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
-                self.history
-                    .record_before_edit("Add Setup", None, &self.project);
-                let n = self.project.setups.len() + 1;
-                self.project.setups.push(Setup::new(
-                    format!("setup_{n}"),
-                    format!("Setup {n} — Op {n}"),
-                    WorkOffsetSlot::G55,
-                ));
-                self.selection.active_setup_idx = self.project.setups.len() - 1;
-                self.selection.inspector_focus = InspectorFocus::Setup {
-                    setup_idx: self.selection.active_setup_idx,
-                };
+                if let Some(tab) = self.tab_manager.active_tab_mut() {
+                    tab.history
+                        .record_before_edit("Add Setup", None, &tab.project);
+                    let n = tab.project.setups.len() + 1;
+                    tab.project.setups.push(Setup::new(
+                        format!("setup_{n}"),
+                        format!("Setup {n} - Op {n}"),
+                        WorkOffsetSlot::G55,
+                    ));
+                    tab.selection.active_setup_idx = tab.project.setups.len() - 1;
+                    tab.selection.inspector_focus = InspectorFocus::Setup {
+                        setup_idx: tab.selection.active_setup_idx,
+                    };
+                }
                 ui.close();
             }
             if ui
-                .button("+ New 2D Sketch (Setup XY)")
+                .add_enabled(has_tab, egui::Button::new("+ New 2D Sketch (Setup XY)"))
                 .on_hover_text("Add a new 2D vector sketch layer on the active Setup's XY plane")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 self.create_new_setup_xy_sketch();
@@ -424,93 +501,106 @@ impl ChipCutterApp {
             }
             if ui
                 .add_enabled(
-                    self.assets.model.is_some(),
-                    egui::Button::new("+ New 2D Sketch on 3D Face…"),
+                    has_model,
+                    egui::Button::new("+ New 2D Sketch on 3D Face..."),
                 )
                 .on_hover_text("Pick a planar 3D CAD face in the viewport to host a new 2D sketch plane")
                 .on_disabled_hover_text("Import a 3D STEP model first to attach a sketch to a 3D face")
                 .clicked()
             {
-                self.selection.pick_mode = ViewportPickMode::PickSketchHostFace {
-                    setup_idx: self.selection.active_setup_idx,
-                };
+                if let Some(tab) = self.tab_manager.active_tab_mut() {
+                    tab.selection.pick_mode = ViewportPickMode::PickSketchHostFace {
+                        setup_idx: tab.selection.active_setup_idx,
+                    };
+                }
                 ui.close();
             }
             if ui
-                .button("Align View to Active Setup Top")
+                .add_enabled(has_tab, egui::Button::new("Align View to Active Setup Top"))
                 .on_hover_text("Rotate the 3D viewport camera to look straight down the active Setup's +Z spindle axis")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 self.align_camera_to_active_setup();
                 ui.close();
             }
             ui.separator();
-            ui.menu_button("Workholding", |ui| {
-                if ui
-                    .button("Vise-to-Fixture-Plate Dowel Flip Wizard…")
-                    .on_hover_text(
-                        "Automate rough-stock vise dowel prep (Setup 0), SMW/custom modular fixture plate + pins/clamps + probed-pin WCS (Setup 1), and 180°-flipped Setup 2",
-                    )
-                    .clicked()
-                {
-                    self.modals
-                        .fixture_plate_wizard
-                        .open_for_setup(self.selection.active_setup_idx);
-                    ui.close();
-                }
-                if ui
-                    .button("Flip-Jig Wizard…")
-                    .on_hover_text("Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, and a paired 180° Op-2 flip Setup")
-                    .clicked()
-                {
-                    self.modals
-                        .flip_jig_wizard
-                        .open_for_setup(self.selection.active_setup_idx);
-                    ui.close();
-                }
-                if ui
-                    .button("Auto Soft-Jaw Wizard…")
-                    .on_hover_text("Generate contoured CNC aluminum soft-jaw machining ops and/or watertight 3D-printable .stl soft jaws")
-                    .clicked()
-                {
-                    self.modals
-                        .soft_jaw_wizard
-                        .open_for_setup(self.selection.active_setup_idx);
-                    ui.close();
-                }
+            ui.add_enabled_ui(has_tab, |ui| {
+                ui.menu_button("Workholding", |ui| {
+                    let active_setup_idx = self
+                        .tab_manager
+                        .active_tab()
+                        .map_or(0, |t| t.selection.active_setup_idx);
+                    if ui
+                        .button("Vise-to-Fixture-Plate Dowel Flip Wizard...")
+                        .on_hover_text(
+                            "Automate rough-stock vise dowel prep (Setup 0), SMW/custom modular fixture plate + pins/clamps + probed-pin WCS (Setup 1), and 180-deg flipped Setup 2",
+                        )
+                        .clicked()
+                    {
+                        self.modals
+                            .fixture_plate_wizard
+                            .open_for_setup(active_setup_idx);
+                        ui.close();
+                    }
+                    if ui
+                        .button("Flip-Jig Wizard...")
+                        .on_hover_text("Generate symmetric two-sided dowel-pin registration holes, Op-1 pin drilling, and a paired 180-deg Op-2 flip Setup")
+                        .clicked()
+                    {
+                        self.modals
+                            .flip_jig_wizard
+                            .open_for_setup(active_setup_idx);
+                        ui.close();
+                    }
+                    if ui
+                        .button("Auto Soft-Jaw Wizard...")
+                        .on_hover_text("Generate contoured CNC aluminum soft-jaw machining ops and/or watertight 3D-printable .stl soft jaws")
+                        .clicked()
+                    {
+                        self.modals
+                            .soft_jaw_wizard
+                            .open_for_setup(active_setup_idx);
+                        ui.close();
+                    }
+                });
             });
             ui.separator();
             if ui
-                .button("Machine Manager…")
+                .button("Machine Manager...")
                 .on_hover_text(
                     "Configure CNC machine travels, spindle limits, 4th-axis rotary kinematics, and default tool libraries",
                 )
                 .clicked()
             {
-                let active_mid = self.project.effective_machine_id().to_string();
+                let active_mid = self.active_machine_id_string();
                 self.modals
                     .machine_manager
                     .open_selecting(&self.machines, &active_mid);
                 ui.close();
             }
             if ui
-                .button("Validate Project Invariants")
+                .add_enabled(has_tab, egui::Button::new("Validate Project Invariants"))
                 .on_hover_text("Run safety and configuration checks on tools, WCS frames, clearances, and selections")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
-                let rep = validate_project(
-                    &self.project,
-                    self.active_project_dir(),
-                    self.assets.model.as_ref().map(|m| m.doc.as_ref()),
-                );
-                self.logs.push(format!(
-                    "Validation check: {} error(s), {} warning(s).",
-                    rep.error_count(),
-                    rep.warning_count()
-                ));
-                for d in rep.diagnostics {
-                    self.logs
-                        .push(format!("  [{:?}] {}: {}", d.severity, d.scope, d.message));
+                if let Some(tab) = self.tab_manager.active_tab_mut() {
+                    let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
+                    let rep = validate_project(
+                        &tab.project,
+                        proj_dir.as_deref(),
+                        tab.assets.model.as_ref().map(|m| m.doc.as_ref()),
+                    );
+                    tab.logs.push(format!(
+                        "Validation check: {} error(s), {} warning(s).",
+                        rep.error_count(),
+                        rep.warning_count()
+                    ));
+                    for d in rep.diagnostics {
+                        tab.logs
+                            .push(format!("  [{:?}] {}: {}", d.severity, d.scope, d.message));
+                    }
                 }
                 ui.close();
             }
@@ -518,24 +608,34 @@ impl ChipCutterApp {
     }
 
     fn draw_operations_menu(&mut self, ui: &mut egui::Ui) {
+        let has_tab = !self.tab_manager.is_welcome_view();
+        let (active_setup_idx, gen_busy) = self.tab_manager.active_tab().map_or((0, false), |t| {
+            (t.selection.active_setup_idx, t.workers.dispatcher.is_busy())
+        });
+
         ui.menu_button("Operations", |ui| {
             if ui
-                .button("Generate Dirty in Active Setup (Ctrl+G)")
+                .add_enabled(
+                    has_tab,
+                    egui::Button::new("Generate Dirty in Active Setup (Ctrl+G)"),
+                )
                 .on_hover_text("Compute or refresh all out-of-date toolpaths in the active Setup")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
-                self.trigger_generate_dirty(Some(self.selection.active_setup_idx), None);
+                self.trigger_generate_dirty(Some(active_setup_idx), None);
                 ui.close();
             }
             if ui
-                .button("Generate All Setups")
+                .add_enabled(has_tab, egui::Button::new("Generate All Setups"))
                 .on_hover_text("Compute or refresh all out-of-date toolpaths across every Setup in the project")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 self.trigger_generate_dirty(None, None);
                 ui.close();
             }
-            if self.workers.dispatcher.is_busy()
+            if gen_busy
                 && ui
                     .button("Cancel Generation (Esc)")
                     .on_hover_text("Abort all currently running background toolpath calculations")
@@ -545,15 +645,20 @@ impl ChipCutterApp {
                 ui.close();
             }
             ui.separator();
-            self.draw_add_operation_menu_items(ui, true);
+            ui.add_enabled_ui(has_tab, |ui| {
+                self.draw_add_operation_menu_items(ui, true);
+            });
         });
     }
 
     fn draw_simulate_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let has_tab = !self.tab_manager.is_welcome_view();
+
         ui.menu_button("Simulate", |ui| {
             if ui
-                .button("Run / Refresh Simulation")
+                .add_enabled(has_tab, egui::Button::new("Run / Refresh Simulation"))
                 .on_hover_text("Run material removal simulation and 5-rule crash verification for the active Setup")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 focus_workspace_pane(&mut self.tree, WorkspacePane::SimulationTimeline);
@@ -561,7 +666,7 @@ impl ChipCutterApp {
                 ui.close();
             }
             if ui
-                .button("Verify External G-Code…")
+                .button("Verify External G-Code...")
                 .on_hover_text(
                     "Open an external G-code file in isolated Backplot & Tri-Dexel Verification Mode",
                 )
@@ -570,45 +675,47 @@ impl ChipCutterApp {
                 ui.close();
                 self.open_gcode_backplot_dialog(ctx);
             }
-            let play_lbl = if self.sim_panel.is_playing {
-                "Pause Scrubbing (Space)"
-            } else {
-                "Play Scrubbing (Space)"
-            };
-            if ui
-                .add_enabled(
-                    self.sim_panel.active_result.is_some(),
-                    egui::Button::new(play_lbl),
-                )
-                .on_hover_text("Play or pause live cutter and stock-removal playback along the timeline")
-                .on_disabled_hover_text("Run a simulation first to scrub or play back stock removal")
-                .clicked()
-            {
-                self.sim_panel.is_playing = !self.sim_panel.is_playing;
-                if self.sim_panel.is_playing {
-                    self.sim_panel.show_simulation = true;
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                let play_lbl = if tab.sim_panel.is_playing {
+                    "Pause Scrubbing (Space)"
+                } else {
+                    "Play Scrubbing (Space)"
+                };
+                if ui
+                    .add_enabled(
+                        tab.sim_panel.active_result.is_some(),
+                        egui::Button::new(play_lbl),
+                    )
+                    .on_hover_text("Play or pause live cutter and stock-removal playback along the timeline")
+                    .on_disabled_hover_text("Run a simulation first to scrub or play back stock removal")
+                    .clicked()
+                {
+                    tab.sim_panel.is_playing = !tab.sim_panel.is_playing;
+                    if tab.sim_panel.is_playing {
+                        tab.sim_panel.show_simulation = true;
+                    }
+                    ui.close();
                 }
-                ui.close();
-            }
-            if ui
-                .add_enabled(
-                    self.sim_panel.active_result.is_some(),
-                    egui::Button::new("Jump to Final Machined Stock"),
-                )
-                .on_hover_text("Scrub directly to the end of the simulated Setup to inspect the finished part")
-                .on_disabled_hover_text("Run a simulation first to inspect the final machined stock")
-                .clicked()
-            {
-                if let Some(res) = &self.sim_panel.active_result {
-                    self.sim_panel.current_time_sec = res.timeline.total_time_sec;
-                    self.sim_panel.is_playing = false;
-                    self.sim_panel.show_simulation = true;
+                if ui
+                    .add_enabled(
+                        tab.sim_panel.active_result.is_some(),
+                        egui::Button::new("Jump to Final Machined Stock"),
+                    )
+                    .on_hover_text("Scrub directly to the end of the simulated Setup to inspect the finished part")
+                    .on_disabled_hover_text("Run a simulation first to inspect the final machined stock")
+                    .clicked()
+                {
+                    if let Some(res) = &tab.sim_panel.active_result {
+                        tab.sim_panel.current_time_sec = res.timeline.total_time_sec;
+                        tab.sim_panel.is_playing = false;
+                        tab.sim_panel.show_simulation = true;
+                    }
+                    ui.close();
                 }
-                ui.close();
             }
             ui.separator();
             if ui
-                .button("Simulation Settings…")
+                .button("Simulation Settings...")
                 .on_hover_text("Configure Simulation Engine, Detail Level, Compute Backend, and Mesh Skinning")
                 .clicked()
             {
@@ -617,172 +724,181 @@ impl ChipCutterApp {
                     .open_section(SettingsSection::Simulation);
                 ui.close();
             }
-            ui.separator();
-            ui.checkbox(
-                &mut self.sim_panel.show_simulation,
-                "Show Simulation in Viewport",
-            )
-            .on_hover_text(
-                "Show or hide all simulation visuals in the 3D viewport (stock, cutter, progressive trail, and simulated rotary angle)",
-            );
-            ui.add_enabled(
-                self.sim_panel.show_simulation,
-                egui::Checkbox::new(
-                    &mut self.sim_panel.show_machined_stock,
-                    "Show Remaining 3D Stock",
-                ),
-            )
-            .on_hover_text(
-                "Display the simulated remaining carved stock solid while keeping cutter and simulated rotary orientation active",
-            );
-            let active_stock_mode = self.sim_panel.effective_stock_display_mode();
-            let mut by_op = active_stock_mode == SimStockDisplayMode::ByOperation;
-            if ui
-                .add_enabled(
-                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
-                    egui::Checkbox::new(&mut by_op, "Color Cuts by Operation"),
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                ui.separator();
+                ui.checkbox(
+                    &mut tab.sim_panel.show_simulation,
+                    "Show Simulation in Viewport",
                 )
-                .on_hover_text("Tint carved stock faces by the operation that last cut them")
-                .changed()
-            {
-                self.sim_panel.set_stock_display_mode(if by_op {
-                    SimStockDisplayMode::ByOperation
-                } else {
-                    SimStockDisplayMode::Metallic
-                });
-            }
-            let mut err_hm = active_stock_mode == SimStockDisplayMode::ErrorHeatmap;
-            if ui
-                .add_enabled(
-                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
-                    egui::Checkbox::new(&mut err_hm, "Error Deviation Heatmap"),
+                .on_hover_text(
+                    "Show or hide all simulation visuals in the 3D viewport (stock, cutter, progressive trail, and simulated rotary angle)",
+                );
+                ui.add_enabled(
+                    tab.sim_panel.show_simulation,
+                    egui::Checkbox::new(
+                        &mut tab.sim_panel.show_machined_stock,
+                        "Show Remaining 3D Stock",
+                    ),
                 )
-                .on_hover_text("Color machined stock by signed error against the CAD model (red = gouge, green = in-tolerance, blue = rest stock). Uncheck for faster playback.")
-                .changed()
-            {
-                let fallback = self.sim_panel.non_heatmap_fallback_mode();
-                self.sim_panel.set_stock_display_mode(if err_hm {
-                    SimStockDisplayMode::ErrorHeatmap
-                } else {
-                    fallback
-                });
-            }
-            let mut speed_hm = active_stock_mode == SimStockDisplayMode::CuttingSpeedHeatmap;
-            if ui
-                .add_enabled(
-                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
-                    egui::Checkbox::new(&mut speed_hm, "Cutting-Speed Heatmap"),
+                .on_hover_text(
+                    "Display the simulated remaining carved stock solid while keeping cutter and simulated rotary orientation active",
+                );
+                let active_stock_mode = tab.sim_panel.effective_stock_display_mode();
+                let mut by_op = active_stock_mode == SimStockDisplayMode::ByOperation;
+                if ui
+                    .add_enabled(
+                        tab.sim_panel.show_simulation && tab.sim_panel.show_machined_stock,
+                        egui::Checkbox::new(&mut by_op, "Color Cuts by Operation"),
+                    )
+                    .on_hover_text("Tint carved stock faces by the operation that last cut them")
+                    .changed()
+                {
+                    tab.sim_panel.set_stock_display_mode(if by_op {
+                        SimStockDisplayMode::ByOperation
+                    } else {
+                        SimStockDisplayMode::Metallic
+                    });
+                }
+                let mut err_hm = active_stock_mode == SimStockDisplayMode::ErrorHeatmap;
+                if ui
+                    .add_enabled(
+                        tab.sim_panel.show_simulation && tab.sim_panel.show_machined_stock,
+                        egui::Checkbox::new(&mut err_hm, "Error Deviation Heatmap"),
+                    )
+                    .on_hover_text("Color machined stock by signed error against the CAD model (red = gouge, green = in-tolerance, blue = rest stock). Uncheck for faster playback.")
+                    .changed()
+                {
+                    let fallback = tab.sim_panel.non_heatmap_fallback_mode();
+                    tab.sim_panel.set_stock_display_mode(if err_hm {
+                        SimStockDisplayMode::ErrorHeatmap
+                    } else {
+                        fallback
+                    });
+                }
+                let mut speed_hm = active_stock_mode == SimStockDisplayMode::CuttingSpeedHeatmap;
+                if ui
+                    .add_enabled(
+                        tab.sim_panel.show_simulation && tab.sim_panel.show_machined_stock,
+                        egui::Checkbox::new(&mut speed_hm, "Cutting-Speed Heatmap"),
+                    )
+                    .on_hover_text("Color machined stock by effective peripheral cutting speed (violet = rubbing, amber = under-speed, green = optimal SFM, red = speed spike)")
+                    .changed()
+                {
+                    let fallback = tab.sim_panel.non_heatmap_fallback_mode();
+                    tab.sim_panel.set_stock_display_mode(if speed_hm {
+                        SimStockDisplayMode::CuttingSpeedHeatmap
+                    } else {
+                        fallback
+                    });
+                }
+                let mut finish_hm = active_stock_mode == SimStockDisplayMode::FinishEstimateHeatmap;
+                if ui
+                    .add_enabled(
+                        tab.sim_panel.show_simulation && tab.sim_panel.show_machined_stock,
+                        egui::Checkbox::new(&mut finish_hm, "Finish-Estimate Heatmap"),
+                    )
+                    .on_hover_text("Color machined stock by predicted surface finish / cusp height (teal/green = smooth, yellow = moderate, coral/red = rough, rubbing, or dwell)")
+                    .changed()
+                {
+                    let fallback = tab.sim_panel.non_heatmap_fallback_mode();
+                    tab.sim_panel.set_stock_display_mode(if finish_hm {
+                        SimStockDisplayMode::FinishEstimateHeatmap
+                    } else {
+                        fallback
+                    });
+                }
+                ui.add_enabled(
+                    tab.sim_panel.show_simulation,
+                    egui::Checkbox::new(
+                        &mut tab.sim_panel.show_cutter_assembly,
+                        "Show 3D Cutter & Holder",
+                    ),
                 )
-                .on_hover_text("Color machined stock by effective peripheral cutting speed (violet = rubbing, amber = under-speed, green = optimal SFM, red = speed spike)")
-                .changed()
-            {
-                let fallback = self.sim_panel.non_heatmap_fallback_mode();
-                self.sim_panel.set_stock_display_mode(if speed_hm {
-                    SimStockDisplayMode::CuttingSpeedHeatmap
-                } else {
-                    fallback
-                });
+                .on_hover_text("Render the spinning cutter, shank, and tool holder at the active timeline position");
             }
-            let mut finish_hm = active_stock_mode == SimStockDisplayMode::FinishEstimateHeatmap;
-            if ui
-                .add_enabled(
-                    self.sim_panel.show_simulation && self.sim_panel.show_machined_stock,
-                    egui::Checkbox::new(&mut finish_hm, "Finish-Estimate Heatmap"),
-                )
-                .on_hover_text("Color machined stock by predicted surface finish / cusp height (teal/green = smooth, yellow = moderate, coral/red = rough, rubbing, or dwell)")
-                .changed()
-            {
-                let fallback = self.sim_panel.non_heatmap_fallback_mode();
-                self.sim_panel.set_stock_display_mode(if finish_hm {
-                    SimStockDisplayMode::FinishEstimateHeatmap
-                } else {
-                    fallback
-                });
-            }
-            ui.add_enabled(
-                self.sim_panel.show_simulation,
-                egui::Checkbox::new(
-                    &mut self.sim_panel.show_cutter_assembly,
-                    "Show 3D Cutter & Holder",
-                ),
-            )
-            .on_hover_text("Render the spinning cutter, shank, and tool holder at the active timeline position");
         });
     }
 
     fn draw_post_menu(&mut self, ui: &mut egui::Ui) {
+        let has_tab = !self.tab_manager.is_welcome_view();
+
         ui.menu_button("Post", |ui| {
             if ui
-                .button("Open G-Code Preview Tab")
+                .add_enabled(has_tab, egui::Button::new("Open G-Code Preview Tab"))
                 .on_hover_text("Focus the G-Code Preview & Export pane in the lower dock")
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 focus_workspace_pane(&mut self.tree, WorkspacePane::GCodePreview);
                 ui.close();
             }
             if ui
-                .button("Export G-Code (.nc / .ngc)…")
+                .add_enabled(has_tab, egui::Button::new("Export G-Code (.nc / .ngc)..."))
                 .on_hover_text(
                     "Run safety-gated G-code post-processing and save the program to disk",
                 )
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
                 self.trigger_gcode_export_from_menu();
             }
             if ui
-                .button("Export All Setups…")
+                .add_enabled(has_tab, egui::Button::new("Export All Setups..."))
                 .on_hover_text(
                     "Choose an output directory and batch-export sanitized G-code files for every Setup in this project",
                 )
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
                 self.trigger_export_all_setups_from_menu();
             }
             if ui
-                .button("Post Profile Inspector / Customizer…")
+                .add_enabled(
+                    has_tab,
+                    egui::Button::new("Post Profile Inspector / Customizer..."),
+                )
                 .on_hover_text(
                     "Inspect read-only built-in .post.toml profiles or clone & customize profiles in user config space",
                 )
+                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();
                 self.open_post_profile_inspector(None);
             }
-            ui.separator();
-            let proj_dir = self
-                .session.project_file_path
-                .as_deref()
-                .and_then(Path::parent)
-                .or(self.session.bundle_extract_dir.as_deref());
-            self.gcode_panel.ensure_profiles_loaded(proj_dir);
-            if self.selection.active_setup_idx < self.project.setups.len() {
-                ui.label("Active Setup Post Profile:");
-                let cur_id = self.project.setups[self.selection.active_setup_idx]
-                    .post_profile
-                    .clone();
-                let profiles: Vec<(String, String)> = self
-                    .gcode_panel
-                    .available_profiles()
-                    .iter()
-                    .map(|p| (p.id.clone(), p.name.clone()))
-                    .collect();
-                for (pid, pname) in profiles {
-                    let is_sel = cur_id.eq_ignore_ascii_case(&pid);
-                    if ui
-                        .selectable_label(is_sel, &pname)
-                        .on_hover_text(format!(
-                            "Assign '{pname}' as the G-code post-processor for the active Setup"
-                        ))
-                        .clicked()
-                        && !is_sel
-                    {
-                        self.history
-                            .record_before_edit("Change Post Profile", None, &self.project);
-                        self.project.setups[self.selection.active_setup_idx].post_profile = pid;
-                        self.gcode_panel.invalidate_preview();
-                        ui.close();
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                ui.separator();
+                let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
+                tab.gcode_panel.ensure_profiles_loaded(proj_dir.as_deref());
+                if tab.selection.active_setup_idx < tab.project.setups.len() {
+                    ui.label("Active Setup Post Profile:");
+                    let cur_id = tab.project.setups[tab.selection.active_setup_idx]
+                        .post_profile
+                        .clone();
+                    let profiles: Vec<(String, String)> = tab
+                        .gcode_panel
+                        .available_profiles()
+                        .iter()
+                        .map(|p| (p.id.clone(), p.name.clone()))
+                        .collect();
+                    for (pid, pname) in profiles {
+                        let is_sel = cur_id.eq_ignore_ascii_case(&pid);
+                        if ui
+                            .selectable_label(is_sel, &pname)
+                            .on_hover_text(format!(
+                                "Assign '{pname}' as the G-code post-processor for the active Setup"
+                            ))
+                            .clicked()
+                            && !is_sel
+                        {
+                            tab.history
+                                .record_before_edit("Change Post Profile", None, &tab.project);
+                            tab.project.setups[tab.selection.active_setup_idx].post_profile = pid;
+                            tab.gcode_panel.invalidate_preview();
+                            ui.close();
+                        }
                     }
                 }
             }
@@ -790,6 +906,8 @@ impl ChipCutterApp {
     }
 
     fn draw_view_menu(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
+        let has_tab = !self.tab_manager.is_welcome_view();
+
         ui.menu_button("View", |ui| {
             if ui
                 .button("Reset Default Workspace Layout")
@@ -799,76 +917,85 @@ impl ChipCutterApp {
                 self.tree = create_default_workspace_tree();
                 ui.close();
             }
-            ui.separator();
-            ui.checkbox(
-                &mut self.highlight.show_toolpaths,
-                "Show 3D Generated Toolpaths",
-            )
-            .on_hover_text("Toggle visibility of all generated cutting toolpaths in the 3D viewport");
-            ui.checkbox(&mut self.highlight.show_rapids, "Show Rapid Moves (G0)")
-                .on_hover_text("Toggle dashed yellow rapid transit lines (G0) between cuts");
-            ui.checkbox(
-                &mut self.overlay_prefs.show_all_setup_toolpaths,
-                "Show All Operations in Active Setup",
-            )
-            .on_hover_text("When checked, display toolpaths for every visible operation in the Setup; when unchecked, show only the selected operation");
-            ui.separator();
-            ui.checkbox(
-                &mut self.highlight.show_grid,
-                "Show Active Setup WCS XY Grid",
-            )
-            .on_hover_text("Display the reference coordinate grid on the active Setup's Z = 0 plane");
-            ui.checkbox(&mut self.highlight.show_stock, "Show Translucent Stock")
-                .on_hover_text("Overlay the translucent raw stock bounding block around the part");
-            ui.checkbox(&mut self.highlight.ghost_part, "Ghost Part Translucency")
-                .on_hover_text("Render the 3D CAD solid semi-transparent so internal pockets, holes, and toolpaths remain visible");
-            ui.checkbox(
-                &mut self.overlay_prefs.show_z_planes,
-                "Show Z-Height Planes in Heights Tab",
-            )
-            .on_hover_text("Render color-coded Clearance, Retract, Top, and Bottom Z planes when editing Heights");
-            ui.checkbox(
-                &mut self.highlight.show_reach_heatmap,
-                "Show Reach / Min-R Heatmap",
-            )
-            .on_hover_text("Highlight tight internal fillets, blocked narrow slots, and deep pockets exceeding flute or stickout reach");
-            let mut measure_on = self.selection.pick_mode == ViewportPickMode::Measure;
-            if ui
-                .checkbox(&mut measure_on, "Measure Tool (M)")
-                .on_hover_text("Click-to-Measure distances, hole diameters, Z depths, and dihedral angles in active Setup WCS")
-                .changed()
-            {
-                self.toggle_measure_mode();
-                ui.close();
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                ui.separator();
+                ui.checkbox(
+                    &mut tab.highlight.show_toolpaths,
+                    "Show 3D Generated Toolpaths",
+                )
+                .on_hover_text("Toggle visibility of all generated cutting toolpaths in the 3D viewport");
+                ui.checkbox(&mut tab.highlight.show_rapids, "Show Rapid Moves (G0)")
+                    .on_hover_text("Toggle dashed yellow rapid transit lines (G0) between cuts");
+                ui.checkbox(
+                    &mut tab.overlay_prefs.show_all_setup_toolpaths,
+                    "Show All Operations in Active Setup",
+                )
+                .on_hover_text("When checked, display toolpaths for every visible operation in the Setup; when unchecked, show only the selected operation");
+                ui.separator();
+                ui.checkbox(
+                    &mut tab.highlight.show_grid,
+                    "Show Active Setup WCS XY Grid",
+                )
+                .on_hover_text("Display the reference coordinate grid on the active Setup's Z = 0 plane");
+                ui.checkbox(&mut tab.highlight.show_stock, "Show Translucent Stock")
+                    .on_hover_text("Overlay the translucent raw stock bounding block around the part");
+                ui.checkbox(&mut tab.highlight.ghost_part, "Ghost Part Translucency")
+                    .on_hover_text("Render the 3D CAD solid semi-transparent so internal pockets, holes, and toolpaths remain visible");
+                ui.checkbox(
+                    &mut tab.overlay_prefs.show_z_planes,
+                    "Show Z-Height Planes in Heights Tab",
+                )
+                .on_hover_text("Render color-coded Clearance, Retract, Top, and Bottom Z planes when editing Heights");
+                ui.checkbox(
+                    &mut tab.highlight.show_reach_heatmap,
+                    "Show Reach / Min-R Heatmap",
+                )
+                .on_hover_text("Highlight tight internal fillets, blocked narrow slots, and deep pockets exceeding flute or stickout reach");
+            }
+            if has_tab {
+                let mut measure_on = self
+                    .tab_manager
+                    .active_tab()
+                    .is_some_and(|t| t.selection.pick_mode == ViewportPickMode::Measure);
+                if ui
+                    .checkbox(&mut measure_on, "Measure Tool (M)")
+                    .on_hover_text("Click-to-Measure distances, hole diameters, Z depths, and dihedral angles in active Setup WCS")
+                    .changed()
+                {
+                    self.toggle_measure_mode();
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .button("Toggle Orthographic / Perspective (P)")
+                    .on_hover_text("Switch the 3D camera between parallel orthographic and perspective projection")
+                    .clicked()
+                {
+                    if let Some(tab) = self.tab_manager.active_tab_mut() {
+                        tab.camera.toggle_projection();
+                    }
+                    ui.close();
+                }
+                if ui
+                    .button("Fit Model to Viewport (F)")
+                    .on_hover_text("Frame the entire CAD model, stock, and sketches cleanly inside the viewport")
+                    .clicked()
+                {
+                    self.fit_scene_to_viewport();
+                    ui.close();
+                }
+                if ui
+                    .button("Align View to Active Setup Top (+Z)")
+                    .on_hover_text("Orient the camera straight down the active Setup's +Z spindle axis")
+                    .clicked()
+                {
+                    self.align_camera_to_active_setup();
+                    ui.close();
+                }
             }
             ui.separator();
             if ui
-                .button("Toggle Orthographic / Perspective (P)")
-                .on_hover_text("Switch the 3D camera between parallel orthographic and perspective projection")
-                .clicked()
-            {
-                self.camera.toggle_projection();
-                ui.close();
-            }
-            if ui
-                .button("Fit Model to Viewport (F)")
-                .on_hover_text("Frame the entire CAD model, stock, and sketches cleanly inside the viewport")
-                .clicked()
-            {
-                self.fit_scene_to_viewport();
-                ui.close();
-            }
-            if ui
-                .button("Align View to Active Setup Top (+Z)")
-                .on_hover_text("Orient the camera straight down the active Setup's +Z spindle axis")
-                .clicked()
-            {
-                self.align_camera_to_active_setup();
-                ui.close();
-            }
-            ui.separator();
-            if ui
-                .button("Appearance & Navigation Settings…")
+                .button("Appearance & Navigation Settings...")
                 .on_hover_text("Configure workspace theme, mouse navigation preset, and orbit mode")
                 .clicked()
             {
@@ -883,7 +1010,7 @@ impl ChipCutterApp {
     fn draw_help_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("Help", |ui| {
             if ui
-                .button("Command Palette… (Ctrl+K)")
+                .button("Command Palette... (Ctrl+K)")
                 .on_hover_text("Search and invoke any ChipCutter action, sample project, or setting by keyboard")
                 .clicked()
             {
@@ -900,24 +1027,16 @@ impl ChipCutterApp {
             }
             ui.separator();
             if ui
-                .button("Sample Projects Gallery…")
+                .button("Sample Projects Gallery...")
                 .on_hover_text("Browse and load built-in 2D, 3D, V-Carve, mesh, and 4th-axis sample projects")
                 .clicked()
             {
                 self.modals.sample_gallery.open = true;
                 ui.close();
             }
-            if ui
-                .button("Welcome & Quick-Start…")
-                .on_hover_text("Open the Welcome screen with recent projects and quick-start workflows")
-                .clicked()
-            {
-                self.modals.welcome.open = true;
-                ui.close();
-            }
             ui.separator();
             if ui
-                .button("About ChipCutter…")
+                .button("About ChipCutter...")
                 .on_hover_text("Show ChipCutter version, graphics backend, and open-source licensing details")
                 .clicked()
             {

@@ -29,22 +29,33 @@ impl ChipCutterApp {
         } = input;
 
         if right_click {
-            if self.selection.sketch_author_start_xy.take().is_none() {
-                self.selection.pick_mode = ViewportPickMode::InspectEntity;
+            if let Some(tab) = self.tab_manager.active_tab_mut()
+                && tab.selection.sketch_author_start_xy.take().is_none()
+            {
+                tab.selection.pick_mode = ViewportPickMode::InspectEntity;
             }
             return;
         }
-        if sketch_idx >= self.project.sketches.len() {
-            self.selection.pick_mode = ViewportPickMode::InspectEntity;
+        if self
+            .tab_manager
+            .active_tab()
+            .is_none_or(|t| sketch_idx >= t.project.sketches.len())
+        {
+            if let Some(tab) = self.tab_manager.active_tab_mut() {
+                tab.selection.pick_mode = ViewportPickMode::InspectEntity;
+            }
             return;
         }
         let Some(Ok(rs)) = self.active_resolved_setup() else {
             return;
         };
-        let wf = if let Some(m) = &self.assets.model {
-            resolve_sketch_world_frame_with_doc(&m.doc, &self.project.sketches[sketch_idx], &rs)
+        let Some(tab) = self.tab_manager.active_tab_mut() else {
+            return;
+        };
+        let wf = if let Some(m) = &tab.assets.model {
+            resolve_sketch_world_frame_with_doc(&m.doc, &tab.project.sketches[sketch_idx], &rs)
         } else {
-            resolve_sketch_world_frame(false, &self.project.sketches[sketch_idx], &rs)
+            resolve_sketch_world_frame(false, &tab.project.sketches[sketch_idx], &rs)
         };
 
         let denom = ray.dir.dot(wf.z_axis);
@@ -79,7 +90,7 @@ impl ChipCutterApp {
         };
 
         let mut cad_pts_2d: Vec<DVec2> = Vec::new();
-        if let Some(m) = &self.assets.model {
+        if let Some(m) = &tab.assets.model {
             for edge in &m.doc.edges {
                 match edge.curve {
                     CurveKind::Line { start_mm, end_mm } => {
@@ -111,24 +122,24 @@ impl ChipCutterApp {
         let snap_res = snap_sketch_point_2d(
             raw_xy,
             &SketchSnapContext {
-                sketch: &self.project.sketches[sketch_idx],
+                sketch: &tab.project.sketches[sketch_idx],
                 stock_xy_bounds: stock_xy,
                 projected_cad_points: &cad_pts_2d,
                 snap_radius_mm: (12.0 * mm_per_px).clamp(0.5, 10.0),
-                grid_step_mm: self.selection.sketch_snap_grid_mm,
+                grid_step_mm: tab.selection.sketch_snap_grid_mm,
             },
         );
         let pt_xy = snap_res.point_xy;
         let snap_world = wf.local_to_world_point(DVec3::new(pt_xy.x, pt_xy.y, 0.06));
         let badge = snap_res.kind.map_or("XY", |k| k.badge());
-        self.highlight.sketch_snap_marker = Some((snap_world, badge, pt_xy));
+        tab.highlight.sketch_snap_marker = Some((snap_world, badge, pt_xy));
 
         // Build live rubber-band preview when first point is active
-        if let Some(p0) = self.selection.sketch_author_start_xy {
+        if let Some(p0) = tab.selection.sketch_author_start_xy {
             let preview_polys = build_rubber_band_polys(tool, p0, pt_xy);
             for poly in preview_polys {
                 if !poly.segments.is_empty() {
-                    self.highlight.sketch_preview_polys.push((wf, poly));
+                    tab.highlight.sketch_preview_polys.push((wf, poly));
                 }
             }
         }
@@ -138,9 +149,9 @@ impl ChipCutterApp {
         }
 
         if tool == SketchAuthorTool::PlaceText {
-            self.history
-                .record_before_edit("Place CAM Text", None, &self.project);
-            let sk = &mut self.project.sketches[sketch_idx];
+            tab.history
+                .record_before_edit("Place CAM Text", None, &tab.project);
+            let sk = &mut tab.project.sketches[sketch_idx];
             let n = sk.entities.len() + 1;
             let spec = SketchTextSpec {
                 x: ParamLength::from_mm(pt_xy.x),
@@ -155,13 +166,13 @@ impl ChipCutterApp {
                 entity: SketchEntity::Text(spec),
             });
             sk.rebuild_regions(None);
-            self.selection.selected_sketch_entity_idx = Some(sk.entities.len() - 1);
-            self.workers.cached_frame_geo = None;
+            tab.selection.selected_sketch_entity_idx = Some(sk.entities.len() - 1);
+            tab.workers.cached_frame_geo = None;
             return;
         }
 
-        let Some(p0) = self.selection.sketch_author_start_xy else {
-            self.selection.sketch_author_start_xy = Some(pt_xy);
+        let Some(p0) = tab.selection.sketch_author_start_xy else {
+            tab.selection.sketch_author_start_xy = Some(pt_xy);
             return;
         };
 
@@ -170,13 +181,13 @@ impl ChipCutterApp {
         if dist <= 0.25 {
             return;
         }
-        self.selection.sketch_author_start_xy = None;
-        self.history.record_before_edit(
+        tab.selection.sketch_author_start_xy = None;
+        tab.history.record_before_edit(
             format!("Draw Sketch {}", tool.short_label()),
             None,
-            &self.project,
+            &tab.project,
         );
-        let sk = &mut self.project.sketches[sketch_idx];
+        let sk = &mut tab.project.sketches[sketch_idx];
         let n = sk.entities.len() + 1;
         let new_entry = match tool {
             SketchAuthorTool::Rectangle => {
@@ -266,8 +277,8 @@ impl ChipCutterApp {
         };
         sk.entities.push(new_entry);
         sk.rebuild_regions(None);
-        self.selection.selected_sketch_entity_idx = Some(sk.entities.len() - 1);
-        self.workers.cached_frame_geo = None;
+        tab.selection.selected_sketch_entity_idx = Some(sk.entities.len() - 1);
+        tab.workers.cached_frame_geo = None;
     }
 }
 

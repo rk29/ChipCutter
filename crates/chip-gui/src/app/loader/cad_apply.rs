@@ -8,7 +8,7 @@ use chip_project::{
 };
 
 use crate::{
-    app::{ChipCutterApp, LoadedModelState},
+    app::{ChipCutterApp, LoadedModelState, tabs::TabId},
     panels::{InspectorFocus, OperationTab, SetupTab},
 };
 
@@ -16,6 +16,19 @@ use super::{LoadPurpose, LoadedPayload};
 
 impl ChipCutterApp {
     pub(crate) fn apply_loaded_cad_payload(&mut self, payload: LoadedPayload, elapsed_ms: u128) {
+        let tab_id = self.ensure_active_tab();
+        self.apply_loaded_cad_payload_to_tab(tab_id, payload, elapsed_ms);
+    }
+
+    pub(crate) fn apply_loaded_cad_payload_to_tab(
+        &mut self,
+        tab_id: TabId,
+        payload: LoadedPayload,
+        elapsed_ms: u128,
+    ) {
+        if self.tab_manager.tab_by_id(tab_id).is_none() {
+            return;
+        }
         let LoadedPayload {
             doc,
             picker,
@@ -29,94 +42,98 @@ impl ChipCutterApp {
             pre_seeded_project,
         } = payload;
         let size = doc.aabb_mm.size();
-        if let Some(mesh) = doc.meshes.first() {
-            self.logs.push(format!(
-                "Loaded {} '{}' [{}] in {} ms — {} triangles, {} vertices, {} (X={:.2} Y={:.2} Z={:.2} mm).",
-                mesh.format.label(),
-                doc.source_name,
-                mesh.applied_unit.label(),
-                elapsed_ms,
-                mesh.diagnostics.valid_triangle_count,
-                mesh.diagnostics.welded_vertex_count,
-                if mesh.diagnostics.is_watertight {
-                    "Watertight"
-                } else {
-                    "Open/Non-Manifold"
-                },
-                size.x,
-                size.y,
-                size.z,
-            ));
-        } else {
-            self.logs.push(format!(
-                "Loaded '{}' [{}] in {} ms — {} faces, {} loops, {} edges (X={:.2} Y={:.2} Z={:.2} mm).",
-                doc.source_name,
-                doc.detected_unit.label(),
-                elapsed_ms,
-                doc.faces.len(),
-                doc.loops.len(),
-                doc.edges.len(),
-                size.x,
-                size.y,
-                size.z,
-            ));
-        }
-
-        if let Some(diag) = &doc.load_diagnostics {
-            if diag.effective_chord_tol_mm > diag.requested_chord_tol_mm + 1e-6 {
-                self.logs.push(format!(
-                    "INFO: Large STEP assembly ({} faces) — scaled viewport tessellation chord tolerance from {:.3} mm to {:.3} mm for memory/speed balance (exact f64 B-Rep analytic geometry unaffected).",
-                    diag.total_step_faces,
-                    diag.requested_chord_tol_mm,
-                    diag.effective_chord_tol_mm,
-                ));
-            }
-            if diag.refused_step_entities > 0
-                || diag.topology_loss_count > 0
-                || diag.dropped_tessellation_faces > 0
-            {
-                let mut parts = Vec::new();
-                if diag.refused_step_entities > 0 {
-                    parts.push(format!(
-                        "{} refused STEP entities",
-                        diag.refused_step_entities
-                    ));
-                }
-                if diag.topology_loss_count > 0 {
-                    parts.push(format!(
-                        "{} unresolved/lost topology items",
-                        diag.topology_loss_count
-                    ));
-                }
-                if diag.dropped_tessellation_faces > 0 {
-                    parts.push(format!(
-                        "{} unmeshed faces",
-                        diag.dropped_tessellation_faces
-                    ));
-                }
-                self.logs.push(format!(
-                    "WARN: STEP load diagnostics for '{}': {} (run with RUST_LOG=monstertruck_meshing=warn for per-face diagnostics).",
+        if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+            if let Some(mesh) = doc.meshes.first() {
+                tab.logs.push(format!(
+                    "Loaded {} '{}' [{}] in {} ms - {} triangles, {} vertices, {} (X={:.2} Y={:.2} Z={:.2} mm).",
+                    mesh.format.label(),
                     doc.source_name,
-                    parts.join(", "),
+                    mesh.applied_unit.label(),
+                    elapsed_ms,
+                    mesh.diagnostics.valid_triangle_count,
+                    mesh.diagnostics.welded_vertex_count,
+                    if mesh.diagnostics.is_watertight {
+                        "Watertight"
+                    } else {
+                        "Open/Non-Manifold"
+                    },
+                    size.x,
+                    size.y,
+                    size.z,
+                ));
+            } else {
+                tab.logs.push(format!(
+                    "Loaded '{}' [{}] in {} ms - {} faces, {} loops, {} edges (X={:.2} Y={:.2} Z={:.2} mm).",
+                    doc.source_name,
+                    doc.detected_unit.label(),
+                    elapsed_ms,
+                    doc.faces.len(),
+                    doc.loops.len(),
+                    doc.edges.len(),
+                    size.x,
+                    size.y,
+                    size.z,
                 ));
             }
+
+            if let Some(diag) = &doc.load_diagnostics {
+                if diag.effective_chord_tol_mm > diag.requested_chord_tol_mm + 1e-6 {
+                    tab.logs.push(format!(
+                        "INFO: Large STEP assembly ({} faces) - scaled viewport tessellation chord tolerance from {:.3} mm to {:.3} mm for memory/speed balance (exact f64 B-Rep analytic geometry unaffected).",
+                        diag.total_step_faces,
+                        diag.requested_chord_tol_mm,
+                        diag.effective_chord_tol_mm,
+                    ));
+                }
+                if diag.refused_step_entities > 0
+                    || diag.topology_loss_count > 0
+                    || diag.dropped_tessellation_faces > 0
+                {
+                    let mut parts = Vec::new();
+                    if diag.refused_step_entities > 0 {
+                        parts.push(format!(
+                            "{} refused STEP entities",
+                            diag.refused_step_entities
+                        ));
+                    }
+                    if diag.topology_loss_count > 0 {
+                        parts.push(format!(
+                            "{} unresolved/lost topology items",
+                            diag.topology_loss_count
+                        ));
+                    }
+                    if diag.dropped_tessellation_faces > 0 {
+                        parts.push(format!(
+                            "{} unmeshed faces",
+                            diag.dropped_tessellation_faces
+                        ));
+                    }
+                    tab.logs.push(format!(
+                        "WARN: STEP load diagnostics for '{}': {} (run with RUST_LOG=monstertruck_meshing=warn for per-face diagnostics).",
+                        doc.source_name,
+                        parts.join(", "),
+                    ));
+                }
+            }
+
+            tab.workers.dispatcher.reset();
+            tab.session.external_step_modified = false;
         }
 
-        self.workers.dispatcher.reset();
-        self.session.external_step_modified = false;
-        let was_model_empty = self.assets.model.is_none();
+        let was_model_empty = self
+            .tab_manager
+            .tab_by_id(tab_id)
+            .is_some_and(|t| t.assets.model.is_none());
         let mut fit_camera = true;
         let mut reset_isometric_camera = true;
         let mut auto_generate_and_sim = false;
-
         let mut target_model_id: Option<String> = None;
         let mut clear_other_parts = false;
 
         match purpose {
             LoadPurpose::SeedBlankSample(sample_id) => {
                 clear_other_parts = true;
-                self.prepare_for_project_replacement(None, None);
-                self.session.project_file_path = None;
+                self.prepare_tab_for_project_replacement(tab_id, None, None);
                 let mut proj = ProjectDocument::new("Untitled Job");
                 proj.display_units = self.session.prefs.default_units;
                 if self.session.prefs.default_machine_id != chip_machines::DEFAULT_MACHINE_ID
@@ -139,207 +156,225 @@ impl ChipCutterApp {
                     unit_override,
                     transform: chip_cad::ModelTransform::IDENTITY,
                 }];
-                self.project = proj;
-                self.sync_active_machine_tools();
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    tab.session.project_file_path = None;
+                    tab.session.canonical_source_path = None;
+                    tab.project = proj;
+                }
+                if self.tab_manager.active_tab_id() == Some(tab_id) {
+                    self.sync_active_machine_tools();
+                }
             }
             LoadPurpose::SeedSample(sample_id) => {
                 clear_other_parts = true;
                 let spec = sample_id.spec();
-                self.prepare_for_project_replacement(None, None);
-                self.session.project_file_path = None;
-                self.project.machine_id = None;
-                self.sync_active_machine_tools();
+                self.prepare_tab_for_project_replacement(tab_id, None, None);
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    tab.session.project_file_path = None;
+                    tab.session.canonical_source_path = None;
+                    tab.project.machine_id = None;
+                }
+                if self.tab_manager.active_tab_id() == Some(tab_id) {
+                    self.sync_active_machine_tools();
+                }
                 let seed_tools = self.active_machine_preferred_tools();
-                match sample_id.build_project(&SampleBuildContext {
+                let built = sample_id.build_project(&SampleBuildContext {
                     doc: Some(&doc),
                     topo: Some(&topo),
                     asset_path: None,
                     sha256_hex: &sha256_hex,
                     available_tools: &seed_tools,
                     empty_project: false,
-                }) {
-                    Ok(proj) => self.project = proj,
-                    Err(err) => {
-                        self.logs.push(format!(
-                            "Failed to seed sample '{}': {err}",
-                            spec.canonical_slug
-                        ));
-                    }
-                }
-                self.sync_active_machine_tools();
-                // Preload any bundled workholding fixture assets (`ModelRole::Fixture`) directly
-                // into memory so `FixtureKind::ImportedModel` renders and participates in Rule 6
-                // collision checking without requiring files on disk.
-                if let Ok(fixture_assets) = sample_id.generate_fixture_assets()
-                    && !fixture_assets.is_empty()
-                {
-                    for (model_id, filename, bytes) in fixture_assets {
-                        match chip_cad::load_model_bytes_cad_doc(&filename, &bytes, None) {
-                            Ok(fix_doc) => {
-                                self.assets
-                                    .fixture_models
-                                    .insert(model_id, Arc::new(fix_doc));
-                            }
-                            Err(err) => {
-                                self.logs.push(format!(
-                                    "WARN: failed to preload bundled fixture '{filename}': {err}"
-                                ));
-                            }
+                });
+                let fixture_assets = sample_id.generate_fixture_assets().ok();
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    match built {
+                        Ok(proj) => tab.project = proj,
+                        Err(err) => {
+                            tab.logs.push(format!(
+                                "Failed to seed sample '{}': {err}",
+                                spec.canonical_slug
+                            ));
                         }
                     }
-                    self.assets.fixture_models_revision =
-                        self.assets.fixture_models_revision.wrapping_add(1);
-                }
-                if spec.prefer_tridexel_sim {
-                    self.sim_panel.engine = chip_sim::SimEngineKind::TriDexel;
-                }
-                if spec.show_fixtures {
-                    self.highlight.show_fixtures = true;
-                }
-                if spec.hide_27pt_dots {
-                    self.overlay_prefs.show_27pt_dots = false;
-                }
-                let op_count = self
-                    .project
-                    .setups
-                    .first()
-                    .map_or(0, |s| s.operations.len());
-                match spec.focus_hint {
-                    SampleFocusHint::Operation {
-                        op_idx,
-                        geometry_tab,
-                    } if op_idx < op_count => {
-                        self.selection.inspector_focus = InspectorFocus::Operation {
-                            setup_idx: 0,
+                    if let Some(fixtures) = fixture_assets
+                        && !fixtures.is_empty()
+                    {
+                        for (model_id, filename, bytes) in fixtures {
+                            match chip_cad::load_model_bytes_cad_doc(&filename, &bytes, None) {
+                                Ok(fix_doc) => {
+                                    tab.assets
+                                        .fixture_models
+                                        .insert(model_id, Arc::new(fix_doc));
+                                }
+                                Err(err) => {
+                                    tab.logs.push(format!(
+                                        "WARN: failed to preload bundled fixture '{filename}': {err}"
+                                    ));
+                                }
+                            }
+                        }
+                        tab.assets.fixture_models_revision = tab.assets.alloc_revision();
+                    }
+                    if spec.prefer_tridexel_sim {
+                        tab.sim_panel.engine = chip_sim::SimEngineKind::TriDexel;
+                    }
+                    if spec.show_fixtures {
+                        tab.highlight.show_fixtures = true;
+                    }
+                    if spec.hide_27pt_dots {
+                        tab.overlay_prefs.show_27pt_dots = false;
+                    }
+                    let op_count = tab.project.setups.first().map_or(0, |s| s.operations.len());
+                    match spec.focus_hint {
+                        SampleFocusHint::Operation {
                             op_idx,
-                        };
-                        self.selection.op_tab = if geometry_tab {
-                            OperationTab::Geometry
-                        } else {
-                            OperationTab::Passes
-                        };
-                    }
-                    SampleFocusHint::LastOperationPasses if op_count > 0 => {
-                        self.selection.inspector_focus = InspectorFocus::Operation {
-                            setup_idx: 0,
-                            op_idx: op_count.saturating_sub(1),
-                        };
-                        self.selection.op_tab = OperationTab::Passes;
-                    }
-                    SampleFocusHint::SetupFixtures => {
-                        self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: 0 };
-                        self.selection.setup_tab = SetupTab::Fixtures;
-                    }
-                    SampleFocusHint::SketchEntity {
-                        sketch_idx,
-                        entity_idx,
-                    } => {
-                        self.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
-                        self.selection.selected_sketch_entity_idx = Some(entity_idx);
-                    }
-                    _ => {
-                        if op_count == 0
-                            && matches!(
-                                spec.focus_hint,
-                                SampleFocusHint::LastOperationPasses
-                                    | SampleFocusHint::Operation { .. }
-                            )
-                        {
-                            self.selection.inspector_focus = InspectorFocus::Setup { setup_idx: 0 };
-                            self.selection.setup_tab = SetupTab::Wcs;
+                            geometry_tab,
+                        } if op_idx < op_count => {
+                            tab.selection.inspector_focus = InspectorFocus::Operation {
+                                setup_idx: 0,
+                                op_idx,
+                            };
+                            tab.selection.op_tab = if geometry_tab {
+                                OperationTab::Geometry
+                            } else {
+                                OperationTab::Passes
+                            };
+                        }
+                        SampleFocusHint::LastOperationPasses if op_count > 0 => {
+                            tab.selection.inspector_focus = InspectorFocus::Operation {
+                                setup_idx: 0,
+                                op_idx: op_count.saturating_sub(1),
+                            };
+                            tab.selection.op_tab = OperationTab::Passes;
+                        }
+                        SampleFocusHint::SetupFixtures => {
+                            tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx: 0 };
+                            tab.selection.setup_tab = SetupTab::Fixtures;
+                        }
+                        SampleFocusHint::SketchEntity {
+                            sketch_idx,
+                            entity_idx,
+                        } => {
+                            tab.selection.inspector_focus = InspectorFocus::Sketch { sketch_idx };
+                            tab.selection.selected_sketch_entity_idx = Some(entity_idx);
+                        }
+                        _ => {
+                            if op_count == 0
+                                && matches!(
+                                    spec.focus_hint,
+                                    SampleFocusHint::LastOperationPasses
+                                        | SampleFocusHint::Operation { .. }
+                                )
+                            {
+                                tab.selection.inspector_focus =
+                                    InspectorFocus::Setup { setup_idx: 0 };
+                                tab.selection.setup_tab = SetupTab::Wcs;
+                            }
                         }
                     }
+                }
+                if self.tab_manager.active_tab_id() == Some(tab_id) {
+                    self.sync_active_machine_tools();
                 }
                 auto_generate_and_sim = spec.auto_generate_and_sim;
             }
             LoadPurpose::FreshImport { update_model_entry } => {
                 clear_other_parts = update_model_entry;
-                self.sim_panel.reset_for_new_project();
-                self.gcode_panel.invalidate_preview();
-                self.overlay_prefs.auto_sim_after_gen = false;
-                self.session.last_reload_banner = None;
-                self.highlight.preview_tab_marker_wcs = None;
-                let init_xf = initial_transform.unwrap_or(chip_cad::ModelTransform::IDENTITY);
-                if update_model_entry {
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    tab.sim_panel.reset_for_new_project();
+                    tab.gcode_panel.invalidate_preview();
+                    tab.overlay_prefs.auto_sim_after_gen = false;
+                    tab.session.last_reload_banner = None;
+                    tab.highlight.preview_tab_marker_wcs = None;
+                    let init_xf = initial_transform.unwrap_or(chip_cad::ModelTransform::IDENTITY);
+                    if update_model_entry {
+                        let stored_path = if let Some(model_path) = &source_path {
+                            portable_model_path(
+                                tab.session.project_file_path.as_deref(),
+                                model_path,
+                            )
+                        } else {
+                            doc.source_name.clone()
+                        };
+                        let new_part = ModelEntry {
+                            id: "model_1".to_string(),
+                            path: stored_path,
+                            sha256: sha256_hex.clone(),
+                            role: chip_project::ModelRole::Part,
+                            unit_override,
+                            transform: init_xf,
+                        };
+                        tab.project.models.retain(|m| m.role.is_fixture());
+                        tab.project.models.insert(0, new_part);
+                        for setup in &mut tab.project.setups {
+                            for op in &mut setup.operations {
+                                op.mark_dirty();
+                            }
+                        }
+                    } else if tab.project.primary_part_model().is_none() {
+                        tab.project.models.insert(
+                            0,
+                            ModelEntry {
+                                id: "model_1".to_string(),
+                                path: doc.source_name.clone(),
+                                sha256: sha256_hex.clone(),
+                                role: chip_project::ModelRole::Part,
+                                unit_override,
+                                transform: init_xf,
+                            },
+                        );
+                    }
+                }
+            }
+            LoadPurpose::AddPartModel => {
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    tab.history
+                        .record_before_edit("Add Part Model to Project", None, &tab.project);
+                    let mut n = tab.project.models.len() + 1;
+                    let new_id = loop {
+                        let cand = format!("model_{n}");
+                        if tab.project.model_by_id(&cand).is_none() {
+                            break cand;
+                        }
+                        n += 1;
+                    };
                     let stored_path = if let Some(model_path) = &source_path {
-                        portable_model_path(self.session.project_file_path.as_deref(), model_path)
+                        portable_model_path(tab.session.project_file_path.as_deref(), model_path)
                     } else {
                         doc.source_name.clone()
                     };
-                    let new_part = ModelEntry {
-                        id: "model_1".to_string(),
+                    let init_xf = initial_transform.unwrap_or(chip_cad::ModelTransform::IDENTITY);
+                    tab.project.models.push(ModelEntry {
+                        id: new_id.clone(),
                         path: stored_path,
                         sha256: sha256_hex.clone(),
                         role: chip_project::ModelRole::Part,
                         unit_override,
                         transform: init_xf,
-                    };
-                    // Preserve any imported workholding fixture models (`ModelRole::Fixture`)
-                    self.project.models.retain(|m| m.role.is_fixture());
-                    self.project.models.insert(0, new_part);
-                    for setup in &mut self.project.setups {
+                    });
+                    for setup in &mut tab.project.setups {
+                        if !setup.part_placements.is_empty() {
+                            setup
+                                .part_placements
+                                .push(chip_cam::SetupPartPlacement::new(new_id.clone()));
+                        }
                         for op in &mut setup.operations {
                             op.mark_dirty();
                         }
                     }
-                } else if self.project.primary_part_model().is_none() {
-                    self.project.models.insert(
-                        0,
-                        ModelEntry {
-                            id: "model_1".to_string(),
-                            path: doc.source_name.clone(),
-                            sha256: sha256_hex.clone(),
-                            role: chip_project::ModelRole::Part,
-                            unit_override,
-                            transform: init_xf,
-                        },
-                    );
+                    target_model_id = Some(new_id);
                 }
-            }
-            LoadPurpose::AddPartModel => {
-                self.history
-                    .record_before_edit("Add Part Model to Project", None, &self.project);
-                let mut n = self.project.models.len() + 1;
-                let new_id = loop {
-                    let cand = format!("model_{n}");
-                    if self.project.model_by_id(&cand).is_none() {
-                        break cand;
-                    }
-                    n += 1;
-                };
-                let stored_path = if let Some(model_path) = &source_path {
-                    portable_model_path(self.session.project_file_path.as_deref(), model_path)
-                } else {
-                    doc.source_name.clone()
-                };
-                let init_xf = initial_transform.unwrap_or(chip_cad::ModelTransform::IDENTITY);
-                self.project.models.push(ModelEntry {
-                    id: new_id.clone(),
-                    path: stored_path,
-                    sha256: sha256_hex.clone(),
-                    role: chip_project::ModelRole::Part,
-                    unit_override,
-                    transform: init_xf,
-                });
-                for setup in &mut self.project.setups {
-                    if !setup.part_placements.is_empty() {
-                        setup
-                            .part_placements
-                            .push(chip_cam::SetupPartPlacement::new(new_id.clone()));
-                    }
-                    for op in &mut setup.operations {
-                        op.mark_dirty();
-                    }
-                }
-                target_model_id = Some(new_id);
                 fit_camera = true;
                 reset_isometric_camera = was_model_empty;
             }
             LoadPurpose::ReloadMeshUnits => {
-                self.sim_panel.reset_for_new_project();
-                self.gcode_panel.invalidate_preview();
-                self.overlay_prefs.auto_sim_after_gen = false;
-                self.highlight.preview_tab_marker_wcs = None;
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    tab.sim_panel.reset_for_new_project();
+                    tab.gcode_panel.invalidate_preview();
+                    tab.overlay_prefs.auto_sim_after_gen = false;
+                    tab.highlight.preview_tab_marker_wcs = None;
+                }
                 fit_camera = true;
                 reset_isometric_camera = false;
             }
@@ -348,242 +383,274 @@ impl ChipCutterApp {
                 model_id,
             } => {
                 if let Some(seeded) = pre_seeded_project {
-                    self.prepare_for_project_replacement(None, None);
-                    self.session.project_file_path = None;
-                    self.project = seeded;
-                    self.sync_active_machine_tools();
+                    self.prepare_tab_for_project_replacement(tab_id, None, None);
+                    if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                        tab.session.project_file_path = None;
+                        tab.session.canonical_source_path = None;
+                        tab.project = seeded;
+                    }
+                    if self.tab_manager.active_tab_id() == Some(tab_id) {
+                        self.sync_active_machine_tools();
+                    }
                 }
                 fit_camera = was_model_empty;
                 reset_isometric_camera = was_model_empty;
-                let target_idx = model_id
-                    .as_deref()
-                    .and_then(|id| self.project.models.iter().position(|m| m.id == id))
-                    .or_else(|| self.project.primary_part_model_index())
-                    .unwrap_or(0);
-                target_model_id =
-                    model_id.or_else(|| self.project.models.get(target_idx).map(|m| m.id.clone()));
-                let preserved_xf = self
-                    .project
-                    .models
-                    .get(target_idx)
-                    .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
-                if preserved_xf.is_identity() {
-                    self.apply_associative_reload_rebind_for_idx(
-                        target_idx,
-                        &doc,
-                        &topo,
-                        &sha256_hex,
-                        source_path.as_deref(),
-                        update_path,
-                    );
-                } else {
-                    let transformed_for_rebind = doc.transformed(&preserved_xf);
-                    let transformed_topo = TopologyGraph::build(&transformed_for_rebind);
-                    self.apply_associative_reload_rebind_for_idx(
-                        target_idx,
-                        &transformed_for_rebind,
-                        &transformed_topo,
-                        &sha256_hex,
-                        source_path.as_deref(),
-                        update_path,
-                    );
+                if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                    let target_idx = model_id
+                        .as_deref()
+                        .and_then(|id| tab.project.models.iter().position(|m| m.id == id))
+                        .or_else(|| tab.project.primary_part_model_index())
+                        .unwrap_or(0);
+                    target_model_id = model_id
+                        .or_else(|| tab.project.models.get(target_idx).map(|m| m.id.clone()));
+                    let preserved_xf = tab
+                        .project
+                        .models
+                        .get(target_idx)
+                        .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
+                    if preserved_xf.is_identity() {
+                        apply_associative_reload_rebind_on_tab(
+                            tab,
+                            target_idx,
+                            &doc,
+                            &topo,
+                            &sha256_hex,
+                            source_path.as_deref(),
+                            update_path,
+                        );
+                    } else {
+                        let transformed_for_rebind = doc.transformed(&preserved_xf);
+                        let transformed_topo = TopologyGraph::build(&transformed_for_rebind);
+                        apply_associative_reload_rebind_on_tab(
+                            tab,
+                            target_idx,
+                            &transformed_for_rebind,
+                            &transformed_topo,
+                            &sha256_hex,
+                            source_path.as_deref(),
+                            update_path,
+                        );
+                    }
                 }
             }
         }
 
-        let resolved_model_id = target_model_id.unwrap_or_else(|| {
-            self.project
-                .primary_part_model()
-                .map_or_else(|| "model_1".to_string(), |m| m.id.clone())
-        });
-        let raw_doc = Arc::new(doc);
-        let applied_transform = self
-            .project
-            .model_by_id(&resolved_model_id)
-            .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
-        let (final_doc, final_picker, final_topo) = if applied_transform.is_identity() {
-            (Arc::clone(&raw_doc), Arc::new(picker), Arc::new(topo))
-        } else {
-            let td = Arc::new(raw_doc.transformed(&applied_transform));
-            let tp = Arc::new(CadPicker::build(&td));
-            let tt = Arc::new(TopologyGraph::build(&td));
-            (td, tp, tt)
-        };
+        let is_active = self.tab_manager.active_tab_id() == Some(tab_id);
+        let auto_rot = self.session.prefs.auto_rotate_indexed_op;
+        if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+            let resolved_model_id = target_model_id.unwrap_or_else(|| {
+                tab.project
+                    .primary_part_model()
+                    .map_or_else(|| "model_1".to_string(), |m| m.id.clone())
+            });
+            let raw_doc = Arc::new(doc);
+            let applied_transform = tab
+                .project
+                .model_by_id(&resolved_model_id)
+                .map_or(chip_cad::ModelTransform::IDENTITY, |m| m.transform);
+            let (final_doc, final_picker, final_topo) = if applied_transform.is_identity() {
+                (Arc::clone(&raw_doc), Arc::new(picker), Arc::new(topo))
+            } else {
+                let td = Arc::new(raw_doc.transformed(&applied_transform));
+                let tp = Arc::new(CadPicker::build(&td));
+                let tt = Arc::new(TopologyGraph::build(&td));
+                (td, tp, tt)
+            };
 
-        self.highlight.hovered = None;
-        self.highlight.selected = None;
+            tab.highlight.hovered = None;
+            tab.highlight.selected = None;
 
-        if clear_other_parts {
-            self.assets.clear_parts();
-        }
-        let rev = self.assets.next_revision;
-        self.assets.next_revision += 1;
-        let loaded_state = LoadedModelState {
-            raw_doc,
-            applied_transform,
-            applied_unit_override: unit_override,
-            doc: final_doc,
-            picker: final_picker,
-            topo: final_topo,
-            raw_step_bytes,
-            source_path,
-            revision: rev,
-        };
-        self.assets
-            .insert_part(resolved_model_id.clone(), loaded_state);
+            if clear_other_parts {
+                tab.assets.clear_parts();
+            }
+            let rev = tab.assets.alloc_revision();
+            let loaded_state = LoadedModelState {
+                raw_doc,
+                applied_transform,
+                applied_unit_override: unit_override,
+                doc: final_doc,
+                picker: final_picker,
+                topo: final_topo,
+                raw_step_bytes,
+                source_path,
+                revision: rev,
+            };
+            tab.assets
+                .insert_part(resolved_model_id.clone(), loaded_state);
 
-        // Load any sibling `ModelRole::Part` entries from disk/builtin URIs if opening a multi-model project.
-        let proj_dir = self
-            .session
-            .project_file_path
-            .as_deref()
-            .and_then(Path::parent)
-            .or(self.session.bundle_extract_dir.as_deref())
-            .map(Path::to_path_buf);
-        let sibling_entries: Vec<ModelEntry> = self
-            .project
-            .models
-            .iter()
-            .filter(|m| m.role.is_part() && !self.assets.part_cads.contains_key(&m.id))
-            .cloned()
-            .collect();
-        for sib in sibling_entries {
-            if let Ok(raw_sib_doc) =
-                chip_project::load_raw_model_entry_cad_doc_from_project(proj_dir.as_deref(), &sib)
-            {
-                let sib_raw_arc = Arc::new(raw_sib_doc);
-                let sib_doc = if sib.transform.is_identity() {
-                    Arc::clone(&sib_raw_arc)
-                } else {
-                    Arc::new(sib_raw_arc.transformed(&sib.transform))
-                };
-                let sib_picker = Arc::new(CadPicker::build(&sib_doc));
-                let sib_topo = Arc::new(TopologyGraph::build(&sib_doc));
-                let sib_rev = self.assets.next_revision;
-                self.assets.next_revision += 1;
-                let sib_path = if chip_project::is_builtin_asset_uri(&sib.path) {
-                    None
-                } else {
-                    Some(chip_project::resolve_model_path(
-                        proj_dir.as_deref(),
-                        &sib.path,
-                    ))
-                };
-                let sib_bytes = sib_path
-                    .as_deref()
-                    .and_then(|p| std::fs::read(p).ok())
-                    .unwrap_or_default();
-                self.assets.insert_part(
-                    sib.id.clone(),
-                    LoadedModelState {
-                        raw_doc: sib_raw_arc,
-                        applied_transform: sib.transform,
-                        applied_unit_override: sib.unit_override,
-                        doc: sib_doc,
-                        picker: sib_picker,
-                        topo: sib_topo,
-                        raw_step_bytes: sib_bytes,
-                        source_path: sib_path,
-                        revision: sib_rev,
-                    },
-                );
+            // Load any sibling `ModelRole::Part` entries from disk/builtin URIs if opening a multi-model project.
+            let proj_dir = tab.active_project_dir().map(Path::to_path_buf);
+            let sibling_entries: Vec<ModelEntry> = tab
+                .project
+                .models
+                .iter()
+                .filter(|m| m.role.is_part() && !tab.assets.part_cads.contains_key(&m.id))
+                .cloned()
+                .collect();
+            for sib in sibling_entries {
+                if let Ok(raw_sib_doc) = chip_project::load_raw_model_entry_cad_doc_from_project(
+                    proj_dir.as_deref(),
+                    &sib,
+                ) {
+                    let sib_raw_arc = Arc::new(raw_sib_doc);
+                    let sib_doc = if sib.transform.is_identity() {
+                        Arc::clone(&sib_raw_arc)
+                    } else {
+                        Arc::new(sib_raw_arc.transformed(&sib.transform))
+                    };
+                    let sib_picker = Arc::new(CadPicker::build(&sib_doc));
+                    let sib_topo = Arc::new(TopologyGraph::build(&sib_doc));
+                    let sib_rev = tab.assets.alloc_revision();
+                    let sib_path = if chip_project::is_builtin_asset_uri(&sib.path) {
+                        None
+                    } else {
+                        Some(chip_project::resolve_model_path(
+                            proj_dir.as_deref(),
+                            &sib.path,
+                        ))
+                    };
+                    let sib_bytes = sib_path
+                        .as_deref()
+                        .and_then(|p| std::fs::read(p).ok())
+                        .unwrap_or_default();
+                    tab.assets.insert_part(
+                        sib.id.clone(),
+                        LoadedModelState {
+                            raw_doc: sib_raw_arc,
+                            applied_transform: sib.transform,
+                            applied_unit_override: sib.unit_override,
+                            doc: sib_doc,
+                            picker: sib_picker,
+                            topo: sib_topo,
+                            raw_step_bytes: sib_bytes,
+                            source_path: sib_path,
+                            revision: sib_rev,
+                        },
+                    );
+                }
+            }
+
+            tab.assets
+                .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+            tab.workers.cached_frame_geo = None;
+            tab.refresh_dependent_expressions();
+
+            // Fit this tab's own isolated camera cleanly even if the user switched tabs while loading.
+            if reset_isometric_camera {
+                crate::app::viewport_controller::reset_and_fit_tab_isometric_camera(tab, auto_rot);
+            } else if fit_camera {
+                crate::app::viewport_controller::fit_tab_camera(tab, auto_rot);
             }
         }
 
-        self.assets
-            .sync_active_setup_composed_model(&self.project, self.selection.active_setup_idx);
-        self.workers.cached_frame_geo = None;
-        self.refresh_dependent_expressions();
-
-        if reset_isometric_camera {
-            self.reset_and_fit_isometric_workspace_camera();
-        } else if fit_camera {
-            self.fit_scene_to_viewport();
+        if is_active {
+            self.invalidate_viewport_for_tab_change();
         }
 
         if auto_generate_and_sim {
-            self.overlay_prefs.auto_sim_after_gen = true;
-            self.trigger_generate_dirty(None, None);
+            let machine_z = self.active_machine().map(|m| m.travel_mm.z_mm);
+            if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+                tab.overlay_prefs.auto_sim_after_gen = true;
+                tab.assets
+                    .sync_active_setup_composed_model(&tab.project, tab.selection.active_setup_idx);
+                if let Some((cad_doc, cad_rev)) = tab.effective_cad_arc() {
+                    let fix_docs: std::collections::BTreeMap<String, Arc<CadDocument>> = tab
+                        .assets
+                        .fixture_models
+                        .iter()
+                        .map(|(k, v)| (k.clone(), Arc::clone(v)))
+                        .collect();
+                    tab.workers
+                        .dispatcher
+                        .set_workholding_context(fix_docs, machine_z);
+                    let part_cads = tab.assets.part_cad_docs(&tab.project);
+                    tab.workers
+                        .dispatcher
+                        .set_part_cads((!part_cads.is_empty()).then_some(part_cads));
+                    let _ = tab.workers.dispatcher.dispatch_operations(
+                        &mut tab.project,
+                        cad_doc,
+                        cad_rev,
+                        &tab.toolpath_cache,
+                        None,
+                        None,
+                    );
+                }
+            }
         }
     }
+}
 
-    fn apply_associative_reload_rebind_for_idx(
-        &mut self,
-        part_idx: usize,
-        doc: &CadDocument,
-        topo: &TopologyGraph,
-        sha256_hex: &str,
-        source_path: Option<&Path>,
-        update_path: bool,
-    ) {
-        self.history
-            .record_before_edit("Reload STEP Model", None, &self.project);
-        let new_rel = if update_path {
-            source_path.map(|sp| portable_model_path(self.session.project_file_path.as_deref(), sp))
-        } else {
-            None
-        };
-        let report = rebind_project_to_reloaded_cad(
-            &mut self.project,
-            part_idx,
-            doc,
-            topo,
-            sha256_hex,
-            new_rel,
-        );
-        let summary = report.summary_line();
-        let has_warn = report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty();
-        self.logs.push(summary.clone());
-        for w in &report.setup_wcs_warnings {
-            self.logs.push(format!("  [WCS WARN] {w}"));
-        }
-        let mut first_repick: Option<(usize, usize)> = None;
-        for out in &report.operation_outcomes {
-            match out {
-                OperationReloadOutcome::ReboundDirty {
-                    setup_name,
-                    op_name,
-                    updated_indices,
-                    ..
-                } => {
-                    self.logs.push(format!(
-                        "  [REBOUND ] {setup_name} -> {op_name} ({updated_indices} topology update(s))"
-                    ));
-                }
-                OperationReloadOutcome::NeedsRepick {
-                    setup_name,
-                    op_id,
-                    op_name,
-                    reason,
-                } => {
-                    self.logs
-                        .push(format!("  [REPICK! ] {setup_name} -> {op_name}: {reason}"));
-                    if first_repick.is_none() {
-                        for (si, s) in self.project.setups.iter().enumerate() {
-                            if let Some(oi) = s.operations.iter().position(|op| &op.id == op_id) {
-                                first_repick = Some((si, oi));
-                                break;
-                            }
+fn apply_associative_reload_rebind_on_tab(
+    tab: &mut crate::app::tabs::ProjectTab,
+    part_idx: usize,
+    doc: &CadDocument,
+    topo: &TopologyGraph,
+    sha256_hex: &str,
+    source_path: Option<&Path>,
+    update_path: bool,
+) {
+    tab.history
+        .record_before_edit("Reload STEP Model", None, &tab.project);
+    let new_rel = if update_path {
+        source_path.map(|sp| portable_model_path(tab.session.project_file_path.as_deref(), sp))
+    } else {
+        None
+    };
+    let report =
+        rebind_project_to_reloaded_cad(&mut tab.project, part_idx, doc, topo, sha256_hex, new_rel);
+    let summary = report.summary_line();
+    let has_warn = report.needs_repick_count > 0 || !report.setup_wcs_warnings.is_empty();
+    tab.logs.push(summary.clone());
+    for w in &report.setup_wcs_warnings {
+        tab.logs.push(format!("  [WCS WARN] {w}"));
+    }
+    let mut first_repick: Option<(usize, usize)> = None;
+    for out in &report.operation_outcomes {
+        match out {
+            OperationReloadOutcome::ReboundDirty {
+                setup_name,
+                op_name,
+                updated_indices,
+                ..
+            } => {
+                tab.logs.push(format!(
+                    "  [REBOUND ] {setup_name} -> {op_name} ({updated_indices} topology update(s))"
+                ));
+            }
+            OperationReloadOutcome::NeedsRepick {
+                setup_name,
+                op_id,
+                op_name,
+                reason,
+            } => {
+                tab.logs
+                    .push(format!("  [REPICK! ] {setup_name} -> {op_name}: {reason}"));
+                if first_repick.is_none() {
+                    for (si, s) in tab.project.setups.iter().enumerate() {
+                        if let Some(oi) = s.operations.iter().position(|op| &op.id == op_id) {
+                            first_repick = Some((si, oi));
+                            break;
                         }
                     }
                 }
-                OperationReloadOutcome::SuppressedSkipped { .. } => {}
             }
+            OperationReloadOutcome::SuppressedSkipped { .. } => {}
         }
-        if let Some((si, oi)) = first_repick {
-            self.selection.active_setup_idx = si;
-            self.selection.inspector_focus = InspectorFocus::Operation {
-                setup_idx: si,
-                op_idx: oi,
-            };
-            self.selection.op_tab = OperationTab::Geometry;
-        }
-        self.sim_panel.reset_for_new_project();
-        self.gcode_panel.invalidate_preview();
-        self.overlay_prefs.auto_sim_after_gen = false;
-        self.session.last_reload_banner = Some((summary, has_warn));
-        self.session.last_reload_report = Some(report);
     }
+    if let Some((si, oi)) = first_repick {
+        tab.selection.active_setup_idx = si;
+        tab.selection.inspector_focus = InspectorFocus::Operation {
+            setup_idx: si,
+            op_idx: oi,
+        };
+        tab.selection.op_tab = OperationTab::Geometry;
+    }
+    tab.sim_panel.reset_for_new_project();
+    tab.gcode_panel.invalidate_preview();
+    tab.overlay_prefs.auto_sim_after_gen = false;
+    tab.session.last_reload_banner = Some((summary, has_warn));
+    tab.session.last_reload_report = Some(report);
 }
 
 #[cfg(test)]
@@ -621,7 +688,7 @@ mod tests {
         let mut app = ChipCutterApp::new_headless_for_test(&ctx);
 
         // 1. Clean normal STEP part -> no INFO/WARN diagnostic entries
-        app.logs.clear();
+        app.active_tab_mut().unwrap().logs.clear();
         app.apply_loaded_cad_payload(
             make_payload(
                 "clean_part.step",
@@ -636,19 +703,18 @@ mod tests {
             ),
             12,
         );
+        let logs = &app.active_tab().unwrap().logs;
         assert!(
-            !app.logs.iter().any(|l| l.starts_with("INFO:")),
-            "clean small STEP part should not emit adaptive tolerance INFO: {:?}",
-            app.logs
+            !logs.iter().any(|l| l.starts_with("INFO:")),
+            "clean small STEP part should not emit adaptive tolerance INFO: {logs:?}"
         );
         assert!(
-            !app.logs.iter().any(|l| l.starts_with("WARN:")),
-            "clean STEP part should not emit WARN diagnostics: {:?}",
-            app.logs
+            !logs.iter().any(|l| l.starts_with("WARN:")),
+            "clean STEP part should not emit WARN diagnostics: {logs:?}"
         );
 
         // 2. Large STEP assembly with scaled tolerance + partial diagnostics -> concise INFO + WARN
-        app.logs.clear();
+        app.active_tab_mut().unwrap().logs.clear();
         app.apply_loaded_cad_payload(
             make_payload(
                 "huge_assembly.step",
@@ -663,13 +729,14 @@ mod tests {
             ),
             4200,
         );
-        let info_lines: Vec<&String> = app.logs.iter().filter(|l| l.starts_with("INFO:")).collect();
+        let logs = &app.active_tab().unwrap().logs;
+        let info_lines: Vec<&String> = logs.iter().filter(|l| l.starts_with("INFO:")).collect();
         assert_eq!(info_lines.len(), 1);
         assert!(info_lines[0].contains("135000 faces"));
         assert!(info_lines[0].contains("0.020 mm to 0.367 mm"));
         assert!(info_lines[0].contains("exact f64 B-Rep analytic geometry unaffected"));
 
-        let warn_lines: Vec<&String> = app.logs.iter().filter(|l| l.starts_with("WARN:")).collect();
+        let warn_lines: Vec<&String> = logs.iter().filter(|l| l.starts_with("WARN:")).collect();
         assert_eq!(warn_lines.len(), 1);
         assert!(warn_lines[0].contains("4 refused STEP entities"));
         assert!(warn_lines[0].contains("2 unresolved/lost topology items"));

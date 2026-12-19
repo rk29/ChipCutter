@@ -51,7 +51,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(100);
 const WIN_COMMAND_PALETTE: &str = "chipcutter_command_palette";
 const WIN_SHORTCUTS_CHEATSHEET: &str = "chipcutter_shortcut_cheatsheet";
 const WIN_ABOUT: &str = "chipcutter_about_modal";
-const WIN_WELCOME: &str = "chipcutter_welcome_modal";
+const WIN_WELCOME_VIEW: &str = "chipcutter_welcome_view";
 
 #[derive(Debug, Clone)]
 pub struct BottomPanesCapture {
@@ -807,16 +807,25 @@ fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepE
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
     app.close_all_modals();
-    app.open_welcome_modal();
+    app.clear_all_tabs_headless();
 
     let stability = assert_modal_stability_and_ascii_glyphs(
         &ctx,
-        "welcome-modal",
-        WIN_WELCOME,
+        "welcome-view",
+        WIN_WELCOME_VIEW,
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| {
+            egui::Area::new(egui::Id::unique(WIN_WELCOME_VIEW))
+                .fixed_pos(egui::Pos2::ZERO)
+                .show(ui.ctx(), |ui| {
+                    ui.set_min_size(egui::vec2(1280.0, 900.0));
+                    ui.set_max_size(egui::vec2(1280.0, 900.0));
+                    let _ =
+                        chip_gui::panels::welcome_gallery::show_welcome_view(ui, app.prefs_mut());
+                });
+        },
     )?;
     app.close_all_modals();
 
@@ -829,14 +838,13 @@ fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepE
     app.record_recent_file_headless(&recent_path);
     let recent_project_tracked = app.prefs().recent_files.iter().any(|p| p == &recent_path);
 
-    app.open_welcome_modal();
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
-        "welcome_modal_with_recent",
+        "welcome_view_with_recent",
         egui::vec2(1280.0, 900.0),
         &mut ft,
         2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_welcome_view(ui),
     )?;
     app.close_all_modals();
 
