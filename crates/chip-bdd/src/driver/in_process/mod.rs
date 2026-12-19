@@ -772,9 +772,9 @@ impl BddDriver for InProcessDriver {
         let updated = chip_cam::SetupPartPlacement {
             model_id: part_key.model_id.clone(),
             body_index: part_key.body_index,
-            body_name_hint: existing.body_name_hint,
             included: included.unwrap_or(existing.included),
             transform: transform.unwrap_or(existing.transform),
+            ..existing
         };
         updated
             .validate()

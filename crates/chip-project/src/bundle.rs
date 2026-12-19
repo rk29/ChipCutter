@@ -954,22 +954,25 @@ pub fn compose_setup_cad_document(
                 )
             })?;
             let model_entry = project.models.iter().find(|m| m.id == placement.model_id);
-            let display_name = resolve_placement_display_name(
+            let base_display_name = resolve_placement_display_name(
                 placement.body_name_hint.as_deref(),
                 placement.body_index,
                 doc,
                 model_entry.map(|m| m.path.as_str()),
                 &placement.model_id,
             );
+            let display_name = match placement.instance_id.as_deref() {
+                Some(inst) if !inst.is_empty() => format!("{base_display_name} #{inst}"),
+                _ => base_display_name,
+            };
             inputs.push(chip_cad::ComposedPartInput {
-                key: chip_cad::PartKey {
-                    model_id: placement.model_id.clone(),
-                    body_index: placement.body_index,
-                },
+                key: placement.part_key(),
                 display_name,
                 doc,
                 body_filter: placement.body_index.map(chip_cad::BodyId),
                 transform: placement.transform.to_rigid_frame(),
+                mirror_x: placement.mirror_x,
+                mirror_y: placement.mirror_y,
             });
         }
         let mut composed = chip_cad::CadDocument::compose(&inputs);
@@ -1015,6 +1018,8 @@ pub fn compose_setup_cad_document(
                     doc,
                     body_filter: None,
                     transform: chip_math::RigidFrame3::IDENTITY,
+                    mirror_x: false,
+                    mirror_y: false,
                 });
             }
             let mut composed = chip_cad::CadDocument::compose(&inputs);

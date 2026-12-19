@@ -39,6 +39,9 @@ pub enum SetupCommands {
     /// Align selected parts in a Setup to a shared bottom, top, or center reference plane.
     #[command(name = "align-parts")]
     AlignParts(Box<SetupAlignPartsArgs>),
+    /// Create, update, or clear parametric rectangular, polar, or mirror part patterns in a Setup.
+    #[command(name = "pattern-parts")]
+    PatternParts(Box<SetupPatternPartsArgs>),
     /// Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind).
     #[command(name = "set-rotary")]
     SetRotary(Box<SetupSetRotaryArgs>),
@@ -396,7 +399,7 @@ pub struct SetupSetModelPoseArgs {
 pub struct SetupSetPartPoseArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
-    /// Target part selector `<model_id>` or `<model_id>:<body_index>` (e.g. `model_2` or `model_1:1`).
+    /// Target part selector `<model_id>[:<body_index>][#<instance_id>]` (e.g. `model_2`, `model_1:1`, or `model_1#rect_1_r0_c1`).
     #[arg(long)]
     pub part: String,
     /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
@@ -453,7 +456,13 @@ pub struct SetupSetPartPoseArgs {
     /// Align the part's posed top (`max Z`) to `Z = 0`.
     #[arg(long, conflicts_with = "drop_z0")]
     pub align_top_z0: bool,
-    /// Reset this part's rigid pose to identity before applying other flags.
+    /// Mirror this part across its local X axis (YZ plane; `--mirror-x` or `--mirror-x false`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub mirror_x: Option<bool>,
+    /// Mirror this part across its local Y axis (XZ plane; `--mirror-y` or `--mirror-y false`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub mirror_y: Option<bool>,
+    /// Reset this part's rigid pose (and mirror flags) to identity before applying other flags.
     #[arg(long)]
     pub reset: bool,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
@@ -591,6 +600,78 @@ pub struct SetupAlignPartsArgs {
     /// Optional subset of part selectors (`<model_id>` or `<model_id>:<body_index>`); aligns all included parts when omitted.
     #[arg(long, value_delimiter = ',')]
     pub parts: Vec<String>,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupPatternPartsArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Pattern mode (`rect`, `polar`, `mirror`, or `clear`).
+    #[arg(long)]
+    pub mode: Option<String>,
+    /// Source part selector `<model_id>[:<body_index>][#<instance_id>]` (defaults to primary part).
+    #[arg(long, alias = "part")]
+    pub source_part: Option<String>,
+    /// Stable pattern ID used to update or clear an existing pattern (auto-generated when omitted).
+    #[arg(long)]
+    pub pattern_id: Option<String>,
+    /// Rectangular array column count along +X (`rect` mode).
+    #[arg(long)]
+    pub count_x: Option<u32>,
+    /// Rectangular array row count along +Y (`rect` mode).
+    #[arg(long)]
+    pub count_y: Option<u32>,
+    /// Rectangular array X center-to-center spacing in mm (`rect` mode).
+    #[arg(long, allow_hyphen_values = true)]
+    pub spacing_x: Option<f64>,
+    /// Rectangular array Y center-to-center spacing in mm (`rect` mode).
+    #[arg(long, allow_hyphen_values = true)]
+    pub spacing_y: Option<f64>,
+    /// Alternate mirror-X on odd columns (`rect` mode).
+    #[arg(long)]
+    pub alternating_mirror_x: bool,
+    /// Polar array total instance count (`polar` mode).
+    #[arg(long)]
+    pub count: Option<u32>,
+    /// Polar array center `x,y` in mm (`polar` mode; default `0,0`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub center: Option<String>,
+    /// Polar array orbit radius in mm (`polar` mode; `0` orbits at current radial offset).
+    #[arg(long, allow_hyphen_values = true)]
+    pub radius: Option<f64>,
+    /// Polar array start angle in degrees (`polar` mode; default `0.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub start_angle: Option<f64>,
+    /// Polar array angular span in degrees (`polar` mode; default `360.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub sweep_deg: Option<f64>,
+    /// Polar array angular step per instance in degrees (alternative to `--sweep-deg`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub step_angle: Option<f64>,
+    /// Rotate each polar instance around +Z as it orbits (`polar` mode; default `true`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub rotate_instances: Option<bool>,
+    /// Mirror symmetry plane (`yz`/`x` reflects across x = offset; `xz`/`y` reflects across y = offset).
+    #[arg(long)]
+    pub mirror_plane: Option<String>,
+    /// Mirror symmetry plane coordinate offset in mm (`mirror` mode; default `0.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub offset: Option<f64>,
+    /// Keep source part included alongside mirrored copy (`mirror` mode; default `true`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub keep_original: Option<bool>,
+    /// Remove derived instances for `--pattern-id` (or all patterns when `--pattern-id` is omitted).
+    #[arg(long)]
+    pub clear: bool,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,

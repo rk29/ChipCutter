@@ -1317,13 +1317,7 @@ fn effective_setup_part_poses(
     if !setup.part_placements.is_empty() {
         for p in &setup.part_placements {
             if p.included {
-                poses.insert(
-                    PartKey {
-                        model_id: p.model_id.clone(),
-                        body_index: p.body_index,
-                    },
-                    p.transform.to_rigid_frame(),
-                );
+                poses.insert(p.part_key(), p.transform.to_rigid_frame());
             }
         }
     } else {

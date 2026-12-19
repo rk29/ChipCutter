@@ -10,6 +10,7 @@ pub(crate) mod heights;
 pub(crate) mod machinability_advisor;
 pub(crate) mod machinability_physics;
 pub(crate) mod measurement;
+pub(crate) mod nesting;
 pub(crate) mod operation;
 pub(crate) mod params;
 pub(crate) mod reach_analysis;
@@ -46,6 +47,10 @@ pub use machinability_advisor::{
 };
 pub use machinability_physics::{available_spindle_power_watts, effective_core_diameter_mm};
 pub use measurement::snap_sketch_to_measure_target;
+pub use nesting::{
+    GrainDirectionRule, MAX_PATTERN_INSTANCES, MirrorPlane, PartPatternSpec, PartSelector,
+    SheetNestQuantity, SheetNestSpec,
+};
 pub use operation::{
     EffectiveCuttingParams, Operation, OperationFeedOverrides, OperationKind, OperationStatus,
     ToolOperationClass, cutter_supports_operation,

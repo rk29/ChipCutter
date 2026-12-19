@@ -374,11 +374,13 @@ impl ProjectDocument {
         let Some(target) = self.setups.get_mut(setup_idx) else {
             return false;
         };
-        if let Some(existing) = target
-            .part_placements
-            .iter_mut()
-            .find(|p| p.matches_key(&placement.model_id, placement.body_index))
-        {
+        if let Some(existing) = target.part_placements.iter_mut().find(|p| {
+            p.matches_full_key(
+                &placement.model_id,
+                placement.body_index,
+                placement.instance_id.as_deref(),
+            )
+        }) {
             *existing = placement;
         } else {
             target.part_placements.push(placement);
@@ -458,6 +460,7 @@ impl ProjectDocument {
                         },
                         included,
                         transform: setup.model_transform,
+                        ..SetupPartPlacement::default()
                     });
                 }
             } else {
@@ -467,6 +470,7 @@ impl ProjectDocument {
                     body_name_hint: None,
                     included: true,
                     transform: setup.model_transform,
+                    ..SetupPartPlacement::default()
                 });
             }
         }
@@ -504,11 +508,9 @@ impl ProjectDocument {
             && doc.bodies.len() > 1
         {
             let target = &mut self.setups[setup_idx];
-            if let Some(pos) = target
-                .part_placements
-                .iter()
-                .position(|p| p.model_id == target_mid && p.body_index.is_none())
-            {
+            if let Some(pos) = target.part_placements.iter().position(|p| {
+                p.model_id == target_mid && p.body_index.is_none() && p.instance_id.is_none()
+            }) {
                 let base = target.part_placements.remove(pos);
                 let mut expanded = Vec::with_capacity(doc.bodies.len());
                 for body in &doc.bodies {
@@ -520,8 +522,12 @@ impl ProjectDocument {
                         } else {
                             Some(body.name.clone())
                         },
+                        instance_id: base.instance_id.clone(),
+                        pattern_id: base.pattern_id.clone(),
                         included: base.included,
                         transform: base.transform,
+                        mirror_x: base.mirror_x,
+                        mirror_y: base.mirror_y,
                     });
                 }
                 for (offset, item) in expanded.into_iter().enumerate() {

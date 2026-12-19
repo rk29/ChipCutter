@@ -10,9 +10,10 @@ use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, StockConfig};
 use chip_math::ParamLength;
 
 use super::{
-    SetupAlignPartsArgs, SetupArrangePartsArgs, SetupSetModelPoseArgs, SetupSetStockArgs,
-    inspect::build_setup_inspect_json, run_setup_align_parts, run_setup_arrange_parts,
-    run_setup_set_model_pose, run_setup_set_stock,
+    SetupAlignPartsArgs, SetupArrangePartsArgs, SetupPatternPartsArgs, SetupSetModelPoseArgs,
+    SetupSetPartPoseArgs, SetupSetStockArgs, inspect::build_setup_inspect_json,
+    run_setup_align_parts, run_setup_arrange_parts, run_setup_pattern_parts,
+    run_setup_set_model_pose, run_setup_set_part_pose, run_setup_set_stock,
 };
 use crate::commands::transform_model::{TransformModelArgs, run_transform_model};
 use crate::{commands::load_setup_cad_doc, io::CliExitCode};
@@ -394,6 +395,186 @@ fn cli_setup_arrange_and_align_parts_and_json_and_errors() {
     })
     .unwrap_err();
     assert!(err_part.to_string().contains("unknown part"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cli_setup_pattern_parts_and_mirror_set_part_pose_roundtrip() {
+    let (dir, proj_path) = make_two_setup_temp_project("pattern_parts");
+
+    // 1. Rectangular 2x2 array via `setup pattern-parts`
+    let code_rect = run_setup_pattern_parts(SetupPatternPartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("rect".to_string()),
+        source_part: Some("part_1".to_string()),
+        pattern_id: Some("arr_1".to_string()),
+        count_x: Some(2),
+        count_y: Some(2),
+        spacing_x: Some(120.0),
+        spacing_y: Some(90.0),
+        alternating_mirror_x: false,
+        count: None,
+        center: None,
+        radius: None,
+        start_angle: None,
+        sweep_deg: None,
+        step_angle: None,
+        rotate_instances: None,
+        mirror_plane: None,
+        offset: None,
+        keep_original: None,
+        clear: false,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_rect, CliExitCode::SUCCESS);
+
+    let p1 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(p1.setups[0].part_placements.len(), 4);
+    assert_eq!(p1.setups[0].part_patterns.len(), 1);
+    assert!(
+        p1.setups[0]
+            .part_placements
+            .iter()
+            .any(|pl| pl.instance_id.as_deref() == Some("arr_1_r1_c1"))
+    );
+
+    // 2. Toggle --mirror-x on derived instance via `#<instance_id>` selector!
+    let code_mir = run_setup_set_part_pose(SetupSetPartPoseArgs {
+        project: proj_path.clone(),
+        part: "part_1#arr_1_r0_c1".to_string(),
+        setup: Some("setup_1".to_string()),
+        include: false,
+        exclude: false,
+        translate: None,
+        rotate: None,
+        rot_x: None,
+        rot_y: None,
+        rot_z: None,
+        rot_axis: None,
+        rot_angle: None,
+        move_x: None,
+        move_y: None,
+        move_z: None,
+        y_up_to_z_up: false,
+        lay_flat_face: None,
+        center_xy: false,
+        drop_z0: false,
+        align_top_z0: false,
+        mirror_x: Some(true),
+        mirror_y: None,
+        reset: false,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_mir, CliExitCode::SUCCESS);
+    let p2 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    let inst = p2.setups[0]
+        .part_placements
+        .iter()
+        .find(|pl| pl.instance_id.as_deref() == Some("arr_1_r0_c1"))
+        .unwrap();
+    assert!(inst.mirror_x);
+    assert!(!inst.mirror_y);
+
+    // 3. Clear pattern back to source part
+    let code_clear = run_setup_pattern_parts(SetupPatternPartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("clear".to_string()),
+        source_part: None,
+        pattern_id: Some("arr_1".to_string()),
+        count_x: None,
+        count_y: None,
+        spacing_x: None,
+        spacing_y: None,
+        alternating_mirror_x: false,
+        count: None,
+        center: None,
+        radius: None,
+        start_angle: None,
+        sweep_deg: None,
+        step_angle: None,
+        rotate_instances: None,
+        mirror_plane: None,
+        offset: None,
+        keep_original: None,
+        clear: true,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_clear, CliExitCode::SUCCESS);
+    let p3 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(p3.setups[0].part_placements.len(), 1);
+    assert!(p3.setups[0].part_patterns.is_empty());
+
+    // 4. Mirror pattern across YZ plane
+    let code_mpat = run_setup_pattern_parts(SetupPatternPartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("mirror".to_string()),
+        source_part: Some("part_1".to_string()),
+        pattern_id: Some("mir_1".to_string()),
+        count_x: None,
+        count_y: None,
+        spacing_x: None,
+        spacing_y: None,
+        alternating_mirror_x: false,
+        count: None,
+        center: None,
+        radius: None,
+        start_angle: None,
+        sweep_deg: None,
+        step_angle: None,
+        rotate_instances: None,
+        mirror_plane: Some("yz".to_string()),
+        offset: Some(120.0),
+        keep_original: Some(true),
+        clear: false,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code_mpat, CliExitCode::SUCCESS);
+    let p4 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(p4.setups[0].part_placements.len(), 2);
+    assert!(p4.setups[0].part_placements[1].mirror_x);
+
+    // 5. Reject invalid negative spacing without mutating project
+    let err = run_setup_pattern_parts(SetupPatternPartsArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        mode: Some("rect".to_string()),
+        source_part: Some("part_1".to_string()),
+        pattern_id: Some("bad_rect".to_string()),
+        count_x: Some(2),
+        count_y: Some(2),
+        spacing_x: Some(-10.0),
+        spacing_y: Some(50.0),
+        alternating_mirror_x: false,
+        count: None,
+        center: None,
+        radius: None,
+        start_angle: None,
+        sweep_deg: None,
+        step_angle: None,
+        rotate_instances: None,
+        mirror_plane: None,
+        offset: None,
+        keep_original: None,
+        clear: false,
+        output: None,
+        json: false,
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("spacing_x_mm"));
+    let p5 = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(p5.setups[0].part_placements, p4.setups[0].part_placements);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

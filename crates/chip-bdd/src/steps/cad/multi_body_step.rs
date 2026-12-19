@@ -781,6 +781,7 @@ fn given_two_model_project_with_placements_and_ops(world: &mut BddWorld) -> Resu
         body_name_hint: None,
         included: true,
         transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [shift_a_x, 0.0, 0.0]),
+        ..SetupPartPlacement::default()
     };
     let place_b = SetupPartPlacement {
         model_id: "part_b".to_string(),
@@ -791,6 +792,7 @@ fn given_two_model_project_with_placements_and_ops(world: &mut BddWorld) -> Resu
             [0.0, 0.0, 0.0],
             [shift_b_x, shift_b_y, 0.0],
         ),
+        ..SetupPartPlacement::default()
     };
     let mut setup = Setup::new("setup_1", "Setup 1", WorkOffsetSlot::G54);
     setup.part_placements = vec![place_a, place_b.clone()];

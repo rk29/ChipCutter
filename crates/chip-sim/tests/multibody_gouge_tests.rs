@@ -99,6 +99,8 @@ fn multibody_target_gouge_attributes_offending_part_name_across_heightmap_and_tr
             doc: &doc_a,
             body_filter: None,
             transform: RigidFrame3::IDENTITY,
+            mirror_x: false,
+            mirror_y: false,
         },
         ComposedPartInput {
             key: PartKey::whole_model("model_b"),
@@ -106,6 +108,8 @@ fn multibody_target_gouge_attributes_offending_part_name_across_heightmap_and_tr
             doc: &doc_b,
             body_filter: None,
             transform: RigidFrame3::IDENTITY.with_origin(DVec3::new(50.0, 0.0, 0.0)),
+            mirror_x: false,
+            mirror_y: false,
         },
     ]);
 

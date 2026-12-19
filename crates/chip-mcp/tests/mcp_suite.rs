@@ -234,7 +234,7 @@ fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
         json!({"jsonrpc": "2.0", "id": 13, "method": "tools/list"}),
     );
     let tools = tools_res["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 51, "expected all 51 core CAM tools");
+    assert_eq!(tools.len(), 52, "expected all 52 core CAM tools");
     let mut seen_names = BTreeSet::new();
     for t in tools {
         let name = t["name"].as_str().expect("tool name");
@@ -1426,4 +1426,123 @@ fn mcp_multimodel_project_models_cad_inspect_and_setup_set_part_pose() {
         stock_w_one + 50.0 < stock_w_both,
         "excluding part_b must shrink shared stock: {stock_w_one} vs {stock_w_both}"
     );
+}
+
+#[test]
+fn mcp_setup_pattern_parts_rect_polar_mirror_update_clear_and_validation() {
+    let dir = ScopedTempDir::new("mcp_pattern_parts");
+    let step_path = dir.0.join("part_a.step");
+    let step_bytes = chip_fixtures::sample_machined_plate_step().expect("sample plate step");
+    std::fs::write(&step_path, step_bytes.as_bytes()).expect("write step");
+
+    let mut rw = new_server(true, Some(dir.0.clone()));
+    let (err, add_res) = call_tool_json(
+        &mut rw,
+        "project_models",
+        json!({
+            "action": "add",
+            "model_id": "model_1",
+            "path": step_path.display().to_string(),
+        }),
+    );
+    assert!(!err, "add model_1 failed: {add_res}");
+
+    // 1. Rectangular 2x2 array
+    let (err, rect_res) = call_tool_json(
+        &mut rw,
+        "setup_pattern_parts",
+        json!({
+            "mode": "rect",
+            "pattern_id": "grid_1",
+            "count_x": 2,
+            "count_y": 2,
+            "spacing_x_mm": 120.0,
+            "spacing_y_mm": 90.0
+        }),
+    );
+    assert!(!err, "rect pattern failed: {rect_res}");
+    assert_eq!(rect_res["pattern_id"], json!("grid_1"));
+    assert_eq!(rect_res["derived_count"], json!(3));
+    assert_eq!(rect_res["total_instance_count"], json!(4));
+
+    // 2. Toggle mirror_x on derived instance via setup_set_part_pose
+    let (err, pose_res) = call_tool_json(
+        &mut rw,
+        "setup_set_part_pose",
+        json!({
+            "part": "model_1#grid_1_r0_c1",
+            "mirror_x": true
+        }),
+    );
+    assert!(!err, "mirror pose on instance failed: {pose_res}");
+    assert_eq!(pose_res["placement"]["mirror_x"], json!(true));
+    assert_eq!(pose_res["placement"]["instance_id"], json!("grid_1_r0_c1"));
+
+    // 3. Clear rectangular pattern
+    let (err, clear_res) = call_tool_json(
+        &mut rw,
+        "setup_pattern_parts",
+        json!({ "action": "clear", "pattern_id": "grid_1" }),
+    );
+    assert!(!err, "clear pattern failed: {clear_res}");
+    assert_eq!(clear_res["removed_instance_count"], json!(3));
+    assert_eq!(clear_res["remaining_placement_count"], json!(1));
+
+    // 4. Polar array -> update count/sweep -> clear
+    let (err, polar1) = call_tool_json(
+        &mut rw,
+        "setup_pattern_parts",
+        json!({
+            "mode": "polar",
+            "pattern_id": "pol_1",
+            "count": 4,
+            "center_xy_mm": [0.0, 0.0],
+            "radius_mm": 150.0,
+            "sweep_deg": 360.0,
+            "rotate_instances": true
+        }),
+    );
+    assert!(!err, "polar pattern failed: {polar1}");
+    assert_eq!(polar1["total_instance_count"], json!(4));
+
+    let (err, polar2) = call_tool_json(
+        &mut rw,
+        "setup_pattern_parts",
+        json!({
+            "mode": "polar",
+            "pattern_id": "pol_1",
+            "count": 3,
+            "center_xy_mm": [0.0, 0.0],
+            "radius_mm": 150.0,
+            "sweep_deg": 180.0,
+            "rotate_instances": true
+        }),
+    );
+    assert!(!err, "polar update failed: {polar2}");
+    assert_eq!(polar2["total_instance_count"], json!(3));
+
+    // 5. List patterns (read-only)
+    let (err, list_res) =
+        call_tool_json(&mut rw, "setup_pattern_parts", json!({ "action": "list" }));
+    assert!(!err, "list patterns failed: {list_res}");
+    assert_eq!(list_res["pattern_count"], json!(1));
+    assert_eq!(list_res["placement_count"], json!(3));
+
+    // 6. Invalid pattern rejected cleanly without mutating state
+    let (err, bad_res) = call_tool_json(
+        &mut rw,
+        "setup_pattern_parts",
+        json!({
+            "mode": "rect",
+            "count_x": 0,
+            "count_y": 2,
+            "spacing_x_mm": -5.0,
+            "spacing_y_mm": 50.0
+        }),
+    );
+    assert!(err, "invalid pattern must fail, got: {bad_res}");
+    let (err, after_bad) =
+        call_tool_json(&mut rw, "setup_pattern_parts", json!({ "action": "list" }));
+    assert!(!err);
+    assert_eq!(after_bad["placement_count"], json!(3));
 }

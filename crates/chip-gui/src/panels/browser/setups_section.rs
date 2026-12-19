@@ -364,10 +364,7 @@ pub(super) fn show_setups_section(
                             part_idx: p_idx,
                         };
                         let p_nid = node_id_for(tree_scope, &p_key);
-                        let pk = chip_cad::PartKey {
-                            model_id: pl.model_id.clone(),
-                            body_index: pl.body_index,
-                        };
+                        let pk = pl.part_key();
                         let is_p_sel = is_active_setup
                             && *focus == InspectorFocus::Setup { setup_idx: s_idx }
                             && *setup_tab == SetupTab::Wcs

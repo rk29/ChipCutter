@@ -412,8 +412,14 @@ pub fn run_setup_list_parts(
         model_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         body_index: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instance_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pattern_id: Option<String>,
         display_name: String,
         included: bool,
+        mirror_x: bool,
+        mirror_y: bool,
         transform: SetupModelTransformJson,
         #[serde(skip_serializing_if = "Option::is_none")]
         aabb_mm: Option<AabbJson>,
@@ -438,10 +444,7 @@ pub fn run_setup_list_parts(
 
     let mut entries = Vec::with_capacity(effective.len());
     for pl in &effective {
-        let part_key = match pl.body_index {
-            Some(bi) => format!("{}:{bi}", pl.model_id),
-            None => pl.model_id.clone(),
-        };
+        let part_key = pl.part_key().selector_string();
         let doc_opt = part_cads.get(&pl.model_id);
         let display_name = pl
             .body_name_hint
@@ -457,15 +460,19 @@ pub fn run_setup_list_parts(
         let aabb_mm = doc_opt.and_then(|doc| {
             let bodies: Vec<chip_cad::BodyId> =
                 pl.body_index.map(chip_cad::BodyId).into_iter().collect();
-            let aabb = pl.transform.posed_aabb_for_doc(doc, &bodies);
+            let aabb = pl.posed_aabb_for_doc(doc, &bodies);
             aabb.is_valid().then(|| aabb.into())
         });
         entries.push(SetupPartEntryJson {
             part_key,
             model_id: pl.model_id.clone(),
             body_index: pl.body_index,
+            instance_id: pl.instance_id.clone(),
+            pattern_id: pl.pattern_id.clone(),
             display_name,
             included: pl.included,
+            mirror_x: pl.mirror_x,
+            mirror_y: pl.mirror_y,
             transform: pl.transform.into(),
             aabb_mm,
         });

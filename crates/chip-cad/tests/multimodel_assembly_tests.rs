@@ -402,6 +402,8 @@ fn compose_mixes_step_solid_and_two_meshes_with_disjoint_body_ids_sentinels_and_
             doc: &step_doc,
             body_filter: None,
             transform: RigidFrame3::IDENTITY,
+            mirror_x: false,
+            mirror_y: false,
         },
         ComposedPartInput {
             key: PartKey::whole_model("stl_a"),
@@ -409,6 +411,8 @@ fn compose_mixes_step_solid_and_two_meshes_with_disjoint_body_ids_sentinels_and_
             doc: &stl_a,
             body_filter: None,
             transform: shift_a,
+            mirror_x: false,
+            mirror_y: false,
         },
         ComposedPartInput {
             key: PartKey::whole_model("stl_b"),
@@ -416,6 +420,8 @@ fn compose_mixes_step_solid_and_two_meshes_with_disjoint_body_ids_sentinels_and_
             doc: &stl_b,
             body_filter: None,
             transform: shift_b,
+            mirror_x: false,
+            mirror_y: false,
         },
     ]);
 
@@ -472,4 +478,254 @@ fn compose_mixes_step_solid_and_two_meshes_with_disjoint_body_ids_sentinels_and_
         .bind_face_for_model(Some("nonexistent_model"), local_fid)
         .unwrap();
     assert!(doc.resolve_face_binding(&bad_bind).is_none());
+}
+
+fn signed_volume_pick_triangles(doc: &CadDocument, body_id: BodyId) -> f64 {
+    let mut vol6 = 0.0_f64;
+    for tri in &doc.render_mesh.pick_triangles {
+        let Some(f) = doc.face(tri.face_id) else {
+            continue;
+        };
+        if f.body_id != body_id {
+            continue;
+        }
+        vol6 += tri.v0_mm.dot(tri.v1_mm.cross(tri.v2_mm));
+    }
+    vol6 / 6.0
+}
+
+fn signed_volume_mesh_body(mesh: &TriangleMeshBody) -> f64 {
+    let mut vol6 = 0.0_f64;
+    for tri in &mesh.triangles {
+        let v0 = mesh.vertices_mm[tri.indices[0] as usize];
+        let v1 = mesh.vertices_mm[tri.indices[1] as usize];
+        let v2 = mesh.vertices_mm[tri.indices[2] as usize];
+        vol6 += v0.dot(v1.cross(v2));
+    }
+    vol6 / 6.0
+}
+
+#[test]
+fn compose_mirrored_step_brep_preserves_right_handed_solid_loops_arcs_and_provenance() {
+    let step = chip_fixtures::sample_multi_feature_bracket_step(false).unwrap();
+    let step_doc = MonstertruckKernel
+        .load_step_bytes("bracket.step", step.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
+        .unwrap();
+
+    let src_vol = signed_volume_pick_triangles(&step_doc, BodyId(0));
+    assert!(
+        src_vol > 100.0,
+        "source STEP bracket must have positive signed volume, got {src_vol}"
+    );
+
+    let key_orig = PartKey::whole_model("bracket");
+    let key_mx = PartKey::whole_model("bracket").with_instance("mirror_x");
+    let key_mxy = PartKey::whole_model("bracket").with_instance("mirror_xy");
+
+    let composed = CadDocument::compose(&[
+        ComposedPartInput {
+            key: key_orig.clone(),
+            display_name: "Bracket".to_string(),
+            doc: &step_doc,
+            body_filter: None,
+            transform: RigidFrame3::IDENTITY,
+            mirror_x: false,
+            mirror_y: false,
+        },
+        ComposedPartInput {
+            key: key_mx.clone(),
+            display_name: "Bracket #mirror_x".to_string(),
+            doc: &step_doc,
+            body_filter: None,
+            transform: RigidFrame3::IDENTITY.with_origin(DVec3::new(200.0, 0.0, 0.0)),
+            mirror_x: true,
+            mirror_y: false,
+        },
+        ComposedPartInput {
+            key: key_mxy.clone(),
+            display_name: "Bracket #mirror_xy".to_string(),
+            doc: &step_doc,
+            body_filter: None,
+            transform: RigidFrame3::IDENTITY.with_origin(DVec3::new(0.0, 200.0, 0.0)),
+            mirror_x: true,
+            mirror_y: true,
+        },
+    ]);
+
+    let doc = &composed.doc;
+    let prov = &composed.provenance;
+    assert_eq!(doc.bodies.len(), 3);
+
+    // 1. Positive signed volume preserved under both single (det = -1) and double (det = +1) reflection!
+    let vol_orig = signed_volume_pick_triangles(doc, BodyId(0));
+    let vol_mx = signed_volume_pick_triangles(doc, BodyId(1));
+    let vol_mxy = signed_volume_pick_triangles(doc, BodyId(2));
+    assert!(
+        approx_eq(vol_mx, vol_orig, vol_orig * 1e-4),
+        "single-mirror B-Rep signed volume must stay positive and match source: orig={vol_orig}, mx={vol_mx}"
+    );
+    assert!(
+        approx_eq(vol_mxy, vol_orig, vol_orig * 1e-4),
+        "double-mirror B-Rep signed volume must stay positive and match source: orig={vol_orig}, mxy={vol_mxy}"
+    );
+
+    // 2. RenderMesh triangle geometric normals agree with vertex normals on mirrored body!
+    let mx_body = &doc.bodies[1];
+    let mut checked_tris = 0usize;
+    for tri in doc.render_mesh.indices.as_chunks::<3>().0 {
+        let v0 = doc.render_mesh.vertices[tri[0] as usize];
+        if !mx_body.faces.contains(&chip_cad::FaceId(v0.face_id)) {
+            continue;
+        }
+        let v1 = doc.render_mesh.vertices[tri[1] as usize];
+        let v2 = doc.render_mesh.vertices[tri[2] as usize];
+        let p0 = DVec3::new(
+            v0.position_mm[0] as f64,
+            v0.position_mm[1] as f64,
+            v0.position_mm[2] as f64,
+        );
+        let p1 = DVec3::new(
+            v1.position_mm[0] as f64,
+            v1.position_mm[1] as f64,
+            v1.position_mm[2] as f64,
+        );
+        let p2 = DVec3::new(
+            v2.position_mm[0] as f64,
+            v2.position_mm[1] as f64,
+            v2.position_mm[2] as f64,
+        );
+        let geo_n = (p1 - p0).cross(p2 - p0).normalize_or_zero();
+        let avg_n = DVec3::new(
+            (v0.normal[0] + v1.normal[0] + v2.normal[0]) as f64,
+            (v0.normal[1] + v1.normal[1] + v2.normal[1]) as f64,
+            (v0.normal[2] + v1.normal[2] + v2.normal[2]) as f64,
+        )
+        .normalize_or_zero();
+        if geo_n.length() > 1e-6 && avg_n.length() > 1e-6 {
+            assert!(
+                geo_n.dot(avg_n) > 0.5,
+                "mirrored RenderMesh triangle winding disagrees with outward vertex normal: dot={}",
+                geo_n.dot(avg_n)
+            );
+            checked_tris += 1;
+        }
+    }
+    assert!(checked_tris > 10);
+
+    // 3. Exact mirrored AABB: x' = 200 - x => [200 - max_x, 200 - min_x]
+    let expected_min_x = 200.0 - step_doc.aabb_mm.max.x;
+    let expected_max_x = 200.0 - step_doc.aabb_mm.min.x;
+    assert!(approx_eq(mx_body.aabb_mm.min.x, expected_min_x, 1e-3));
+    assert!(approx_eq(mx_body.aabb_mm.max.x, expected_max_x, 1e-3));
+
+    // 4. BRepLoop edge order reversed & forward flipped on mirrored body, and CircleArc normal negated
+    let orig_loop = &step_doc.loops[0];
+    let mx_lid = prov
+        .resolve_composed_loop_for_key(&key_mx, orig_loop.id)
+        .unwrap();
+    let mx_loop = doc.brep_loop(mx_lid).unwrap();
+    assert_eq!(mx_loop.edges.len(), orig_loop.edges.len());
+    for (idx, orig_eu) in orig_loop.edges.iter().enumerate() {
+        let rev_eu = mx_loop.edges[mx_loop.edges.len() - 1 - idx];
+        assert_eq!(rev_eu.forward, !orig_eu.forward);
+    }
+
+    let mut checked_arcs = 0usize;
+    for src_e in &step_doc.edges {
+        if let chip_cad::CurveKind::CircleArc { normal: src_n, .. } = src_e.curve {
+            let mx_eid = prov
+                .resolve_composed_edge_for_key(&key_mx, src_e.id)
+                .unwrap();
+            let mx_e = doc.edge(mx_eid).unwrap();
+            let chip_cad::CurveKind::CircleArc { normal: mx_n, .. } = mx_e.curve else {
+                panic!("expected CircleArc on mirrored edge");
+            };
+            let expected = DVec3::new(-src_n.x, src_n.y, src_n.z).normalize_or_zero();
+            // Odd reflection negates transformed CircleArc normal so arc travel sense matches!
+            assert!(
+                mx_n.distance(-expected) < 1e-6,
+                "expected negated reflected CircleArc normal {:?}, got {:?}",
+                -expected,
+                mx_n
+            );
+            checked_arcs += 1;
+        }
+    }
+    assert!(
+        checked_arcs > 0,
+        "bracket STEP must contain CircleArc edges"
+    );
+
+    // 5. Unique provenance per instance_id!
+    assert_eq!(
+        prov.resolve_composed_body_for_key(&key_orig, BodyId(0)),
+        Some(BodyId(0))
+    );
+    assert_eq!(
+        prov.resolve_composed_body_for_key(&key_mx, BodyId(0)),
+        Some(BodyId(1))
+    );
+    assert_eq!(
+        prov.resolve_composed_body_for_key(&key_mxy, BodyId(0)),
+        Some(BodyId(2))
+    );
+    assert_eq!(key_mx.selector_string(), "bracket#mirror_x");
+}
+
+#[test]
+fn compose_mirrored_stl_mesh_preserves_positive_volume_and_outward_normals() {
+    let raw_mesh = make_box_mesh(
+        "AsymBox",
+        DVec3::new(10.0, 5.0, 0.0),
+        DVec3::new(40.0, 25.0, 12.0),
+    );
+    let src_vol = signed_volume_mesh_body(&raw_mesh);
+    assert!(
+        approx_eq(src_vol, 30.0 * 20.0 * 12.0, 1e-3),
+        "source STL box volume should be 7200 mm^3, got {src_vol}"
+    );
+    let mesh_doc = CadDocument::from_mesh("asym.stl".to_string(), raw_mesh);
+
+    let composed = CadDocument::compose(&[
+        ComposedPartInput {
+            key: PartKey::whole_model("stl_1"),
+            display_name: "AsymBox".to_string(),
+            doc: &mesh_doc,
+            body_filter: None,
+            transform: RigidFrame3::IDENTITY,
+            mirror_x: false,
+            mirror_y: false,
+        },
+        ComposedPartInput {
+            key: PartKey::whole_model("stl_1").with_instance("mirror_y"),
+            display_name: "AsymBox #mirror_y".to_string(),
+            doc: &mesh_doc,
+            body_filter: None,
+            transform: RigidFrame3::IDENTITY.with_origin(DVec3::new(0.0, 60.0, 0.0)),
+            mirror_x: false,
+            mirror_y: true,
+        },
+    ]);
+
+    assert_eq!(composed.doc.meshes.len(), 2);
+    let mirrored = &composed.doc.meshes[1];
+    let mirrored_vol = signed_volume_mesh_body(mirrored);
+    assert!(
+        approx_eq(mirrored_vol, src_vol, 1e-3),
+        "mirrored STL signed volume must stay positive (+7200), got {mirrored_vol}"
+    );
+    for tri in &mirrored.triangles {
+        let v0 = mirrored.vertices_mm[tri.indices[0] as usize];
+        let v1 = mirrored.vertices_mm[tri.indices[1] as usize];
+        let v2 = mirrored.vertices_mm[tri.indices[2] as usize];
+        let geo_n = (v1 - v0).cross(v2 - v0).normalize_or_zero();
+        assert!(
+            geo_n.dot(tri.normal) > 0.99,
+            "mirrored STL triangle winding disagrees with outward normal: geo={geo_n:?} stored={:?}",
+            tri.normal
+        );
+    }
+    // y' = 60 - y => [60 - 25, 60 - 5] = [35, 55]
+    assert!(approx_eq(mirrored.aabb_mm.min.y, 35.0, 1e-6));
+    assert!(approx_eq(mirrored.aabb_mm.max.y, 55.0, 1e-6));
 }

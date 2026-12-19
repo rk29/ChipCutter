@@ -1615,6 +1615,7 @@ fn given_multipart_step_and_rotated_stl_setup(world: &mut BddWorld) -> Result<()
                 [0.0, 0.0, 15.0],
                 [step_x_shift, -14.0, 0.0],
             ),
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "model_mesh".to_string(),
@@ -1625,6 +1626,7 @@ fn given_multipart_step_and_rotated_stl_setup(world: &mut BddWorld) -> Result<()
                 [0.0, 0.0, 30.0],
                 [mesh_x_shift, 0.0, 0.0],
             ),
+            ..SetupPartPlacement::default()
         },
     ];
     project.setups = vec![setup];

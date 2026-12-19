@@ -513,6 +513,8 @@ fn when_apply_featured_step_transforms(world: &mut BddWorld) -> Result<(), StepE
             doc: &doc_ac_uni,
             body_filter: None,
             transform: RigidFrame3::IDENTITY,
+            mirror_x: false,
+            mirror_y: false,
         },
         ComposedPartInput {
             key: PartKey::whole_model("part_b"),
@@ -523,6 +525,8 @@ fn when_apply_featured_step_transforms(world: &mut BddWorld) -> Result<(), StepE
                 origin_mm: chip_math::DVec3::new(60.0, 0.0, 0.0),
                 ..RigidFrame3::IDENTITY
             },
+            mirror_x: false,
+            mirror_y: false,
         },
     ]);
     if let (Some(b), Some(e)) = (doc_ac_uni.bodies.first(), doc_ac_uni.edges.first()) {

@@ -8,6 +8,7 @@ pub(crate) mod dispatcher;
 pub(crate) mod document;
 pub(crate) mod history;
 pub(crate) mod mutations;
+pub(crate) mod patterns;
 pub(crate) mod pipeline;
 pub(crate) mod placement;
 pub(crate) mod reload;
@@ -73,6 +74,10 @@ pub use mutations::{
     snapshot_rest_upstream_ids, toggle_shared_avoid_link, update_plate_clamp,
     update_plate_dowel_pin,
 };
+pub use patterns::{
+    PartPatternReport, PatternError, RemovePatternReport, apply_part_pattern, next_pattern_id,
+    rebuild_pattern_placements, remove_part_pattern,
+};
 pub use pipeline::{
     AllSetupsSimRequest, BatchExportSummary, BatchSetupExportItem, ReadySetupOperation,
     SetupPostRequest, SetupSimRequest, build_post_fixture_datum, collect_ready_setup_operations,
@@ -84,7 +89,7 @@ pub use pipeline::{
 pub use placement::{
     AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, ArrangedPartSummary, PartAlignMode,
     PlacementError, SetupArrangeMode, ZGroundMode, align_setup_parts, arrange_setup_parts,
-    parse_part_selector,
+    parse_part_key_selector, parse_part_selector,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
 pub use toml_io::ProjectIoError;

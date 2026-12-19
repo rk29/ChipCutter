@@ -9,7 +9,7 @@ use chip_math::{DVec3, EvalContext};
 use chip_project::{
     AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, PartAlignMode, ProjectDocument,
     SetupArrangeMode, ZGroundMode, align_setup_parts, arrange_setup_parts,
-    compose_setup_cad_document, load_project_part_cads,
+    compose_setup_cad_document, load_project_part_cads, parse_part_key_selector,
 };
 use serde::Serialize;
 
@@ -311,29 +311,6 @@ pub fn run_setup_set_model_pose(
     Ok(CliExitCode::SUCCESS)
 }
 
-fn parse_part_selector(raw: &str) -> Result<(String, Option<u32>), Box<dyn std::error::Error>> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(
-            "--part must not be empty (expected '<model_id>' or '<model_id>:<body_index>')".into(),
-        );
-    }
-    if let Some((mid, body_str)) = trimmed.split_once(':') {
-        let mid = mid.trim();
-        if mid.is_empty() {
-            return Err(format!("invalid --part '{raw}'; missing model ID before ':'").into());
-        }
-        let body_idx: u32 = body_str.trim().parse().map_err(|_| {
-            format!(
-                "invalid body index '{body_str}' in --part '{raw}'; expected non-negative integer"
-            )
-        })?;
-        Ok((mid.to_string(), Some(body_idx)))
-    } else {
-        Ok((trimmed.to_string(), None))
-    }
-}
-
 #[inline(never)]
 pub fn run_setup_set_part_pose(
     args: SetupSetPartPoseArgs,
@@ -344,7 +321,10 @@ pub fn run_setup_set_part_pose(
         return Err("--rot-axis and --rot-angle must be specified together".into());
     }
 
-    let (model_id, body_index) = parse_part_selector(&args.part)?;
+    let sel = parse_part_key_selector(&args.part)?;
+    let model_id = sel.model_id;
+    let body_index = sel.body_index;
+    let instance_id = sel.instance_id;
     let part_model = proj
         .models
         .iter()
@@ -372,12 +352,21 @@ pub fn run_setup_set_part_pose(
     let expand_mid = body_index.map(|_| model_id.as_str());
     proj.seed_setup_part_placements(idx, &part_cads, expand_mid);
 
-    let existing = proj.setups[idx]
+    let existing = if let Some(found) = proj.setups[idx]
         .part_placements
         .iter()
-        .find(|p| p.matches_key(&model_id, body_index))
+        .find(|p| p.matches_full_key(&model_id, body_index, instance_id.as_deref()))
         .cloned()
-        .unwrap_or_else(|| match body_index {
+    {
+        found
+    } else if let Some(ref inst) = instance_id {
+        return Err(format!(
+            "part instance '{model_id}#{inst}' not found in setup '{}'",
+            proj.setups[idx].id
+        )
+        .into());
+    } else {
+        match body_index {
             Some(bi) => SetupPartPlacement::for_body(
                 model_id.clone(),
                 bi,
@@ -387,7 +376,8 @@ pub fn run_setup_set_part_pose(
                     .map(str::to_string),
             ),
             None => SetupPartPlacement::new(model_id.clone()),
-        });
+        }
+    };
 
     let mut included = existing.included;
     if args.include {
@@ -395,6 +385,13 @@ pub fn run_setup_set_part_pose(
     } else if args.exclude {
         included = false;
     }
+
+    let mirror_x = args
+        .mirror_x
+        .unwrap_or(if args.reset { false } else { existing.mirror_x });
+    let mirror_y = args
+        .mirror_y
+        .unwrap_or(if args.reset { false } else { existing.mirror_y });
 
     let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
     let mut pose = if args.reset {
@@ -411,7 +408,7 @@ pub fn run_setup_set_part_pose(
             return Err(format!("face ID {face_id} in model '{model_id}' is not planar").into());
         };
         let posed_normal = pose.transform_dir(normal);
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let cur_aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
         let pivot = if cur_aabb.is_valid() {
             cur_aabb.center()
         } else {
@@ -421,7 +418,7 @@ pub fn run_setup_set_part_pose(
     }
 
     if args.y_up_to_z_up {
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let cur_aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
         let pivot = if cur_aabb.is_valid() {
             cur_aabb.center()
         } else {
@@ -432,7 +429,7 @@ pub fn run_setup_set_part_pose(
 
     if let (Some(axis_raw), Some(angle_deg)) = (&args.rot_axis, args.rot_angle) {
         let axis = parse_vec3_csv(axis_raw, "--rot-axis")?;
-        let cur_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let cur_aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
         let pivot = if cur_aabb.is_valid() {
             cur_aabb.center()
         } else {
@@ -471,14 +468,14 @@ pub fn run_setup_set_part_pose(
     pose.validate()?;
 
     if args.center_xy {
-        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
         pose = pose.centered_xy_for_aabb(aabb);
     }
     if args.drop_z0 {
-        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
         pose = pose.dropped_bottom_to_z0_for_aabb(aabb);
     } else if args.align_top_z0 {
-        let aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+        let aabb = pose.posed_aabb_for_doc_mirrored(part_doc, &body_filter, mirror_x, mirror_y);
         pose = pose.aligned_top_to_z0_for_aabb(aabb);
     }
     pose.validate()?;
@@ -487,8 +484,12 @@ pub fn run_setup_set_part_pose(
         model_id: model_id.clone(),
         body_index,
         body_name_hint: existing.body_name_hint,
+        instance_id,
+        pattern_id: existing.pattern_id,
         included,
         transform: pose,
+        mirror_x,
+        mirror_y,
     };
     proj.apply_setup_part_placement(idx, updated_placement.clone());
 
@@ -514,14 +515,13 @@ pub fn run_setup_set_part_pose(
             setup: info,
         })?;
     } else {
-        let label = match body_index {
-            Some(bi) => format!("{model_id}:{bi}"),
-            None => model_id,
-        };
+        let label = updated_placement.part_key().selector_string();
         crate::cli_println!(
-            "Updated part placement '{}' (included={}) in setup '{}' -> {}",
+            "Updated part placement '{}' (included={}, mirror_x={}, mirror_y={}) in setup '{}' -> {}",
             label,
             included,
+            mirror_x,
+            mirror_y,
             info.id,
             dest.display()
         );

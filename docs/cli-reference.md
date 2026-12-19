@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.46.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 134 (122 executable leaves) |
-| Documented Arguments & Flags | 1187 |
+| Total Commands & Subcommands | 135 (123 executable leaves) |
+| Documented Arguments & Flags | 1212 |
 
 ## Quick Reference
 
@@ -36,7 +36,7 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 80 total)
+### Authoring (6 top-level · 81 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
@@ -63,6 +63,7 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter setup set-part-pose`](#cmd-setup-set-part-pose) — Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup
   - [`chipcutter setup arrange-parts`](#cmd-setup-arrange-parts) — Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding
   - [`chipcutter setup align-parts`](#cmd-setup-align-parts) — Align selected parts in a Setup to a shared bottom, top, or center reference plane
+  - [`chipcutter setup pattern-parts`](#cmd-setup-pattern-parts) — Create, update, or clear parametric rectangular, polar, or mirror part patterns in a Setup
   - [`chipcutter setup set-rotary`](#cmd-setup-set-rotary) — Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind)
   - [`chipcutter setup set-post`](#cmd-setup-set-post) — Set a Setup's target post-processor profile ID
   - [`chipcutter setup set-target-bodies`](#cmd-setup-set-target-bodies) — Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies)
@@ -463,6 +464,7 @@ chipcutter setup <COMMAND>
 | [`set-part-pose`](#cmd-setup-set-part-pose) | Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup |
 | [`arrange-parts`](#cmd-setup-arrange-parts) | Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding |
 | [`align-parts`](#cmd-setup-align-parts) | Align selected parts in a Setup to a shared bottom, top, or center reference plane |
+| [`pattern-parts`](#cmd-setup-pattern-parts) | Create, update, or clear parametric rectangular, polar, or mirror part patterns in a Setup |
 | [`set-rotary`](#cmd-setup-set-rotary) | Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind) |
 | [`set-post`](#cmd-setup-set-post) | Set a Setup's target post-processor profile ID |
 | [`set-target-bodies`](#cmd-setup-set-target-bodies) | Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies) |
@@ -780,7 +782,7 @@ chipcutter setup set-part-pose [OPTIONS] <PROJECT>
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
-| `--part <PART>` | required, value | — | Target part selector `<model_id>` or `<model_id>:<body_index>` (e.g. `model_2` or `model_1:1`) |
+| `--part <PART>` | required, value | — | Target part selector `<model_id>[:<body_index>][#<instance_id>]` (e.g. `model_2`, `model_1:1`, or `model_1#rect_1_r0_c1`) |
 | `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
 | `--include` | flag | — | Include this part/body in the Setup's stock and machining |
 | `--exclude` | flag | — | Exclude this part/body from the Setup's stock and machining |
@@ -799,7 +801,9 @@ chipcutter setup set-part-pose [OPTIONS] <PROJECT>
 | `--center-xy` | flag | — | Center the part's posed XY bounds on `(0, 0)` |
 | `--drop-z0` | flag | — | Drop the part's posed bottom (`min Z`) to `Z = 0` |
 | `--align-top-z0` | flag | — | Align the part's posed top (`max Z`) to `Z = 0` |
-| `--reset` | flag | — | Reset this part's rigid pose to identity before applying other flags |
+| `--mirror-x <MIRROR_X>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Mirror this part across its local X axis (YZ plane; `--mirror-x` or `--mirror-x false`) |
+| `--mirror-y <MIRROR_Y>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Mirror this part across its local Y axis (XZ plane; `--mirror-y` or `--mirror-y false`) |
+| `--reset` | flag | — | Reset this part's rigid pose (and mirror flags) to identity before applying other flags |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
@@ -854,6 +858,48 @@ chipcutter setup align-parts [OPTIONS] <PROJECT>
 | `--align <ALIGN>` | required, value | — | Alignment mode (`bottoms`, `tops`, `center-x`, or `center-y`) |
 | `--reference <REFERENCE>` | value | — | Optional reference part selector (`<model_id>` or `<model_id>:<body_index>`; defaults to first target part) |
 | `--parts <PARTS>` | repeatable | — | Optional subset of part selectors (`<model_id>` or `<model_id>:<body_index>`); aligns all included parts when omitted |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-setup-pattern-parts"></a>
+##### `chipcutter setup pattern-parts`
+
+Create, update, or clear parametric rectangular, polar, or mirror part patterns in a Setup
+
+```bash
+chipcutter setup pattern-parts [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--mode <MODE>` | value | — | Pattern mode (`rect`, `polar`, `mirror`, or `clear`) |
+| `--source-part <SOURCE_PART>` | value | — | Source part selector `<model_id>[:<body_index>][#<instance_id>]` (defaults to primary part) |
+| `--pattern-id <PATTERN_ID>` | value | — | Stable pattern ID used to update or clear an existing pattern (auto-generated when omitted) |
+| `--count-x <COUNT_X>` | value | — | Rectangular array column count along +X (`rect` mode) |
+| `--count-y <COUNT_Y>` | value | — | Rectangular array row count along +Y (`rect` mode) |
+| `--spacing-x <SPACING_X>` | value | — | Rectangular array X center-to-center spacing in mm (`rect` mode) |
+| `--spacing-y <SPACING_Y>` | value | — | Rectangular array Y center-to-center spacing in mm (`rect` mode) |
+| `--alternating-mirror-x` | flag | — | Alternate mirror-X on odd columns (`rect` mode) |
+| `--count <COUNT>` | value | — | Polar array total instance count (`polar` mode) |
+| `--center <CENTER>` | value | — | Polar array center `x,y` in mm (`polar` mode; default `0,0`) |
+| `--radius <RADIUS>` | value | — | Polar array orbit radius in mm (`polar` mode; `0` orbits at current radial offset) |
+| `--start-angle <START_ANGLE>` | value | — | Polar array start angle in degrees (`polar` mode; default `0.0`) |
+| `--sweep-deg <SWEEP_DEG>` | value | — | Polar array angular span in degrees (`polar` mode; default `360.0`) |
+| `--step-angle <STEP_ANGLE>` | value | — | Polar array angular step per instance in degrees (alternative to `--sweep-deg`) |
+| `--rotate-instances <ROTATE_INSTANCES>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Rotate each polar instance around +Z as it orbits (`polar` mode; default `true`) |
+| `--mirror-plane <MIRROR_PLANE>` | value | — | Mirror symmetry plane (`yz`/`x` reflects across x = offset; `xz`/`y` reflects across y = offset) |
+| `--offset <OFFSET>` | value | — | Mirror symmetry plane coordinate offset in mm (`mirror` mode; default `0.0`) |
+| `--keep-original <KEEP_ORIGINAL>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Keep source part included alongside mirrored copy (`mirror` mode; default `true`) |
+| `--clear` | flag | — | Remove derived instances for `--pattern-id` (or all patterns when `--pattern-id` is omitted) |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 

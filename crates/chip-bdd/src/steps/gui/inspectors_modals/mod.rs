@@ -1303,6 +1303,7 @@ fn given_workspace_project_for_setup_all_tabs(world: &mut BddWorld) -> Result<()
             body_name_hint: Some("Primary Dome".to_string()),
             included: true,
             transform: SetupModelTransform::IDENTITY,
+            ..SetupPartPlacement::default()
         }],
     )
     .map_err(StepError::Execution)?;

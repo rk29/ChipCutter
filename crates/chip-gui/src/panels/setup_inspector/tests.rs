@@ -2369,7 +2369,7 @@ fn p42_m1_setup_inspector_legacy_pose_migration_clear_undo_and_10_frame_stabilit
 #[test]
 fn wcs_tab_hides_stale_model_pose_card_when_part_placements_active() {
     use chip_cad::{CadKernel, MonstertruckKernel};
-    use chip_cam::{SetupModelTransform, SetupPartPlacement};
+    use chip_cam::SetupPartPlacement;
     use chip_fixtures::sample_machined_plate_step;
 
     let step = sample_machined_plate_step().unwrap();
@@ -2377,13 +2377,9 @@ fn wcs_tab_hides_stale_model_pose_card_when_part_placements_active() {
         .load_step_bytes("plate.step", step.as_bytes(), 0.05)
         .unwrap();
     let mut proj = ProjectDocument::new("stale_card_guard");
-    proj.setups[0].part_placements.push(SetupPartPlacement {
-        model_id: "model_1".to_string(),
-        body_index: None,
-        body_name_hint: None,
-        included: true,
-        transform: SetupModelTransform::IDENTITY,
-    });
+    proj.setups[0]
+        .part_placements
+        .push(SetupPartPlacement::new("model_1"));
 
     let ctx = egui::Context::default();
     let mut hist = UndoHistory::default();

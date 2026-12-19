@@ -187,6 +187,7 @@ pub(crate) fn effective_placements_for_setup(
                             body_name_hint: hint,
                             included: true,
                             transform: setup.model_transform,
+                            ..SetupPartPlacement::default()
                         });
                     }
                 } else {
@@ -196,6 +197,7 @@ pub(crate) fn effective_placements_for_setup(
                         body_name_hint: None,
                         included: true,
                         transform: setup.model_transform,
+                        ..SetupPartPlacement::default()
                     });
                 }
             }
@@ -229,6 +231,7 @@ pub(crate) fn effective_placements_for_setup(
                     body_name_hint: hint,
                     included,
                     transform: setup.model_transform,
+                    ..SetupPartPlacement::default()
                 });
             }
         } else {
@@ -238,6 +241,7 @@ pub(crate) fn effective_placements_for_setup(
                 body_name_hint: None,
                 included: true,
                 transform: setup.model_transform,
+                ..SetupPartPlacement::default()
             });
         }
     }

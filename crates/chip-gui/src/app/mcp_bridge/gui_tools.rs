@@ -1020,6 +1020,7 @@ impl ChipCutterApp {
         self.selection.selected_setup_part = Some(chip_cad::PartKey {
             model_id: mid.to_string(),
             body_index,
+            instance_id: None,
         });
         if let Some(enable_gizmo) = args.get("enable_gizmo").and_then(Value::as_bool) {
             self.selection.part_gizmo.enabled = enable_gizmo;

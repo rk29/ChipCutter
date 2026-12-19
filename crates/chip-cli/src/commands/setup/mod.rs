@@ -5,6 +5,7 @@
 mod args;
 mod crud;
 mod inspect;
+mod nesting_patterns;
 mod pose_rotary;
 mod stock_wcs;
 #[cfg(test)]
@@ -12,14 +13,15 @@ mod tests;
 
 pub use args::{
     SetupAddArgs, SetupAlignPartsArgs, SetupArrangePartsArgs, SetupCommands, SetupDuplicateArgs,
-    SetupInspectArgs, SetupListArgs, SetupListPartsArgs, SetupRemoveArgs, SetupReorderArgs,
-    SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetPostArgs, SetupSetRotaryArgs,
-    SetupSetStockArgs, SetupSetTargetBodiesArgs, SetupSetWcsArgs,
+    SetupInspectArgs, SetupListArgs, SetupListPartsArgs, SetupPatternPartsArgs, SetupRemoveArgs,
+    SetupReorderArgs, SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetPostArgs,
+    SetupSetRotaryArgs, SetupSetStockArgs, SetupSetTargetBodiesArgs, SetupSetWcsArgs,
 };
 pub use crud::{
     run_setup_add, run_setup_duplicate, run_setup_list, run_setup_remove, run_setup_reorder,
 };
 pub use inspect::{run_setup_inspect, run_setup_list_parts};
+pub use nesting_patterns::run_setup_pattern_parts;
 pub use pose_rotary::{
     run_setup_align_parts, run_setup_arrange_parts, run_setup_set_model_pose,
     run_setup_set_part_pose, run_setup_set_post, run_setup_set_rotary, run_setup_set_target_bodies,
@@ -85,6 +87,7 @@ pub fn dispatch_setup(cmd: SetupCommands) -> Result<CliExitCode, Box<dyn std::er
         SetupCommands::SetPartPose(args) => run_setup_set_part_pose(*args),
         SetupCommands::ArrangeParts(args) => run_setup_arrange_parts(*args),
         SetupCommands::AlignParts(args) => run_setup_align_parts(*args),
+        SetupCommands::PatternParts(args) => run_setup_pattern_parts(*args),
         SetupCommands::SetRotary(args) => run_setup_set_rotary(*args),
         SetupCommands::SetPost(args) => run_setup_set_post(*args),
         SetupCommands::SetTargetBodies(args) => run_setup_set_target_bodies(*args),

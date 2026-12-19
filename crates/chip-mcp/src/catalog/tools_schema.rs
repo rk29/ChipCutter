@@ -1,4 +1,4 @@
-//! Complete JSON Schema Draft 2020-12 definitions for all 48 core CAM tools
+//! Complete JSON Schema Draft 2020-12 definitions for all 52 core CAM tools
 //! (`specs/13-mcp-automation.md` §6).
 
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ fn tool_open(
     }
 }
 
-/// Returns all 48 core CAM tool definitions shared between standalone headless and GUI MCP modes.
+/// Returns all 52 core CAM tool definitions shared between standalone headless and GUI MCP modes.
 #[must_use]
 pub fn core_tool_definitions() -> Vec<ToolDefinition> {
     vec![
@@ -428,10 +428,13 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             "Configure per-part or per-STEP-body inclusion and rigid SE(3) placement inside a Setup (`Setup.part_placements`).",
             json!({
                 "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
-                "part": { "type": "string", "description": "Target part key '<model_id>' or '<model_id>:<body_index>' (alternative to model_id + body_index)." },
+                "part": { "type": "string", "description": "Target part key '<model_id>[:<body_index>][#<instance_id>]' (alternative to model_id + body_index + instance_id)." },
                 "model_id": { "type": "string", "description": "Target part model ID (optional if 'part' is supplied)." },
                 "body_index": { "type": "integer", "description": "Optional 0-based STEP solid body index within model_id." },
+                "instance_id": { "type": "string", "description": "Optional patterned/mirrored instance identifier." },
                 "included": { "type": "boolean", "description": "Include (true) or exclude (false) this part/body in the Setup." },
+                "mirror_x": { "type": "boolean", "description": "Reflect part-local X coordinates (YZ plane) prior to applying transform." },
+                "mirror_y": { "type": "boolean", "description": "Reflect part-local Y coordinates (XZ plane) prior to applying transform." },
                 "rotate_deg": { "type": "array", "items": { "type": "number" }, "description": "Euler XYZ rotation degrees [rx, ry, rz]." },
                 "rot_axis": { "description": "Rotation axis ('x'|'y'|'z' or [ax, ay, az] vector) around posed part center (requires rot_angle_deg)." },
                 "rot_angle_deg": { "type": "number", "description": "Rotation angle in degrees around rot_axis (requires rot_axis)." },
@@ -469,9 +472,39 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "setup_id": { "type": "string", "description": "Alias for setup." },
                 "align": { "type": "string", "enum": ["bottoms", "tops", "center_x", "center_y"], "description": "Alignment mode." },
                 "reference_part": { "type": "string", "description": "Optional reference part key (defaults to first target part)." },
-                "parts": { "type": "array", "items": { "type": "string" }, "description": "Optional subset of part keys ('<model_id>' or '<model_id>:<body_index>')." }
+                "parts": { "type": "array", "items": { "type": "string" }, "description": "Optional subset of part keys ('<model_id>[:<body_index>][#<instance_id>]')." }
             }),
             &["align"],
+            rw_annotations(false),
+        ),
+        tool(
+            "setup_pattern_parts",
+            "Create, update, list, or clear parametric part patterns (2D rectangular array, polar circular array, or axis-mirrored copy) inside a Setup without duplicating source CAD files.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "setup_id": { "type": "string", "description": "Alias for setup." },
+                "action": { "type": "string", "enum": ["apply", "clear", "remove", "list"], "description": "Pattern action (default 'apply')." },
+                "mode": { "type": "string", "enum": ["rect", "rectangular", "rectangular_2d", "polar", "circular", "polar_2d", "mirror", "clear"], "description": "Pattern mode ('rect', 'polar', 'mirror', or 'clear')." },
+                "source_part": { "type": "string", "description": "Source part selector '<model_id>[:<body_index>][#<instance_id>]' (defaults to primary part)." },
+                "pattern_id": { "type": "string", "description": "Optional stable pattern ID for idempotent updates or targeted clearing." },
+                "count_x": { "type": "integer", "description": "Rectangular array column count along +X ('rect' mode)." },
+                "count_y": { "type": "integer", "description": "Rectangular array row count along +Y ('rect' mode)." },
+                "spacing_x_mm": { "type": "number", "description": "Rectangular array X pitch spacing in mm ('rect' mode)." },
+                "spacing_y_mm": { "type": "number", "description": "Rectangular array Y pitch spacing in mm ('rect' mode)." },
+                "alternating_mirror_x": { "type": "boolean", "description": "Alternate mirror_x on odd columns ('rect' mode)." },
+                "count": { "type": "integer", "description": "Polar array total instance count ('polar' mode)." },
+                "center_xy_mm": { "type": "array", "items": { "type": "number" }, "description": "Polar array center [cx, cy] in mm ('polar' mode; default [0, 0])." },
+                "radius_mm": { "type": "number", "description": "Polar array orbit radius in mm ('polar' mode; 0 orbits at source's current radial offset)." },
+                "start_angle_deg": { "type": "number", "description": "Polar array start angle in degrees ('polar' mode; default 0.0)." },
+                "sweep_deg": { "type": "number", "description": "Polar array angular span in degrees ('polar' mode; default 360.0)." },
+                "step_angle_deg": { "type": "number", "description": "Alternative to sweep_deg: angular step per instance in degrees ('polar' mode)." },
+                "rotate_instances": { "type": "boolean", "description": "Rotate each polar instance around +Z as it orbits ('polar' mode; default true)." },
+                "mirror_plane": { "type": "string", "enum": ["yz", "xz", "x", "y"], "description": "Mirror symmetry plane ('yz'/'x' across x = offset_mm; 'xz'/'y' across y = offset_mm)." },
+                "offset_mm": { "type": "number", "description": "Mirror plane coordinate offset in mm ('mirror' mode; default 0.0)." },
+                "keep_original": { "type": "boolean", "description": "Keep source part included alongside mirrored instance ('mirror' mode; default true)." },
+                "clear": { "type": "boolean", "description": "Shorthand for action='clear'." }
+            }),
+            &[],
             rw_annotations(false),
         ),
         tool(

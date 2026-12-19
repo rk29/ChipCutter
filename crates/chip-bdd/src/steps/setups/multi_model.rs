@@ -210,6 +210,7 @@ fn given_multimodel_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
             body_name_hint: None,
             included: true,
             transform: pose_a,
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_b".to_string(),
@@ -217,6 +218,7 @@ fn given_multimodel_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
             body_name_hint: None,
             included: true,
             transform: pose_b,
+            ..SetupPartPlacement::default()
         },
     ];
 
@@ -410,6 +412,7 @@ fn given_two_parts_across_two_setups(world: &mut BddWorld) -> Result<(), StepErr
             body_name_hint: None,
             included: true,
             transform: pose_a,
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_b".to_string(),
@@ -417,6 +420,7 @@ fn given_two_parts_across_two_setups(world: &mut BddWorld) -> Result<(), StepErr
             body_name_hint: None,
             included: true,
             transform: pose_b,
+            ..SetupPartPlacement::default()
         },
     ];
 
@@ -700,6 +704,7 @@ fn given_multimodel_project_for_persistence(world: &mut BddWorld) -> Result<(), 
             body_name_hint: None,
             included: true,
             transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [4.0, -2.0, 0.0]),
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_b".to_string(),
@@ -707,6 +712,7 @@ fn given_multimodel_project_for_persistence(world: &mut BddWorld) -> Result<(), 
             body_name_hint: None,
             included: false,
             transform: SetupModelTransform::with_euler_deg([0.0, 0.0, rot_z_b], [tx_b, ty_b, 0.0]),
+            ..SetupPartPlacement::default()
         },
     ];
     let mut op1 = Operation::new("op_s1_face", "Face S1", OperationKind::Facing);
@@ -721,6 +727,7 @@ fn given_multimodel_project_for_persistence(world: &mut BddWorld) -> Result<(), 
             body_name_hint: None,
             included: true,
             transform: SetupModelTransform::IDENTITY,
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_b".to_string(),
@@ -728,6 +735,7 @@ fn given_multimodel_project_for_persistence(world: &mut BddWorld) -> Result<(), 
             body_name_hint: None,
             included: true,
             transform: SetupModelTransform::with_euler_deg([0.0, 0.0, rot_z_b], [tx_b, ty_b, 0.0]),
+            ..SetupPartPlacement::default()
         },
     ];
     let mut op2 = Operation::new("op_s2_face", "Face S2", OperationKind::Facing);
@@ -872,6 +880,7 @@ fn given_two_adjacent_parts_in_one_setup(world: &mut BddWorld) -> Result<(), Ste
             body_name_hint: None,
             included: true,
             transform: pose_a,
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_b".to_string(),
@@ -879,6 +888,7 @@ fn given_two_adjacent_parts_in_one_setup(world: &mut BddWorld) -> Result<(), Ste
             body_name_hint: None,
             included: true,
             transform: pose_b,
+            ..SetupPartPlacement::default()
         },
     ];
     project.setups = vec![setup];
@@ -1017,6 +1027,7 @@ fn given_two_parts_with_stock_carryover(world: &mut BddWorld) -> Result<(), Step
             body_name_hint: None,
             included: true,
             transform: pose_a,
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_b".to_string(),
@@ -1024,6 +1035,7 @@ fn given_two_parts_with_stock_carryover(world: &mut BddWorld) -> Result<(), Step
             body_name_hint: None,
             included: true,
             transform: pose_b,
+            ..SetupPartPlacement::default()
         },
     ];
 

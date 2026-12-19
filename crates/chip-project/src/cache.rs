@@ -712,7 +712,23 @@ impl HashMemo {
                         }
                         None => buf.push(0),
                     }
+                    if let Some(ref inst) = p.instance_id {
+                        buf.push(1);
+                        buf.extend_from_slice(&(inst.len() as u32).to_le_bytes());
+                        buf.extend_from_slice(inst.as_bytes());
+                    } else {
+                        buf.push(0);
+                    }
+                    if let Some(ref pat) = p.pattern_id {
+                        buf.push(1);
+                        buf.extend_from_slice(&(pat.len() as u32).to_le_bytes());
+                        buf.extend_from_slice(pat.as_bytes());
+                    } else {
+                        buf.push(0);
+                    }
                     buf.push(u8::from(p.included));
+                    buf.push(u8::from(p.mirror_x));
+                    buf.push(u8::from(p.mirror_y));
                     for v in p
                         .transform
                         .rotate_deg

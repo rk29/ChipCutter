@@ -1451,6 +1451,7 @@ impl GuiDriver {
                     body_name_hint: None,
                     included: true,
                     transform: SetupModelTransform::IDENTITY,
+                    ..SetupPartPlacement::default()
                 });
                 p.setups.push(setup);
                 p
@@ -1514,6 +1515,7 @@ impl GuiDriver {
                             [0.0, 0.0, 0.0],
                             [0.0, 0.0, 0.0],
                         ),
+                        ..SetupPartPlacement::default()
                     },
                     SetupPartPlacement {
                         model_id: "part_b".into(),
@@ -1524,6 +1526,7 @@ impl GuiDriver {
                             [0.0, 0.0, 0.0],
                             [50.0, 0.0, 0.0],
                         ),
+                        ..SetupPartPlacement::default()
                     },
                     SetupPartPlacement {
                         model_id: "part_c".into(),
@@ -1534,6 +1537,7 @@ impl GuiDriver {
                             [0.0, 0.0, 0.0],
                             [100.0, 0.0, 0.0],
                         ),
+                        ..SetupPartPlacement::default()
                     },
                 ];
                 p.setups.push(setup);

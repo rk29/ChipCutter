@@ -666,25 +666,9 @@ pub(crate) fn tool_setup_set_part_pose(
     args: &Value,
 ) -> Result<Value, String> {
     let idx = find_setup_index(project, arg_str(args, "setup"))?;
-    let (model_id, body_index) = if let Some(part_raw) = arg_str(args, "part") {
-        let trimmed = part_raw.trim();
-        if trimmed.is_empty() {
-            return Err("'part' must not be empty".to_string());
-        }
-        if let Some((mid, bstr)) = trimmed.split_once(':') {
-            let bi: u32 = bstr
-                .trim()
-                .parse()
-                .map_err(|_| format!("invalid body index '{bstr}' in part '{part_raw}'"))?;
-            (mid.trim().to_string(), Some(bi))
-        } else {
-            (trimmed.to_string(), arg_u32(args, "body_index"))
-        }
-    } else if let Some(mid) = arg_str(args, "model_id") {
-        (mid.trim().to_string(), arg_u32(args, "body_index"))
-    } else {
-        return Err("setup_set_part_pose requires 'part' or 'model_id'".to_string());
-    };
+    let sel = super::nesting_patterns::parse_mcp_part_selector(args)
+        .map_err(|e| format!("setup_set_part_pose {e}"))?;
+    let (model_id, body_index, instance_id) = (sel.model_id, sel.body_index, sel.instance_id);
 
     if !project
         .models
@@ -710,12 +694,19 @@ pub(crate) fn tool_setup_set_part_pose(
     let expand_mid = body_index.map(|_| model_id.as_str());
     project.seed_setup_part_placements(idx, &assets.part_cads, expand_mid);
 
-    let existing = project.setups[idx]
+    let existing = if let Some(found) = project.setups[idx]
         .part_placements
         .iter()
-        .find(|p| p.matches_key(&model_id, body_index))
+        .find(|p| p.matches_full_key(&model_id, body_index, instance_id.as_deref()))
         .cloned()
-        .unwrap_or_else(|| match body_index {
+    {
+        found
+    } else if let Some(ref inst) = instance_id {
+        return Err(format!(
+            "part instance '{model_id}#{inst}' not found in setup"
+        ));
+    } else {
+        match body_index {
             Some(bi) => SetupPartPlacement::for_body(
                 model_id.clone(),
                 bi,
@@ -725,7 +716,8 @@ pub(crate) fn tool_setup_set_part_pose(
                     .map(str::to_string),
             ),
             None => SetupPartPlacement::new(model_id.clone()),
-        });
+        }
+    };
 
     let rot_axis = parse_mcp_rot_axis(args)?;
     let rot_angle = arg_f64(args, "rot_angle_deg");
@@ -738,9 +730,14 @@ pub(crate) fn tool_setup_set_part_pose(
         return Err("'drop_z0' and 'align_top_z0' cannot both be true".to_string());
     }
 
+    let reset = arg_bool(args, "reset").unwrap_or(false);
+    let mirror_x =
+        arg_bool(args, "mirror_x").unwrap_or(if reset { false } else { existing.mirror_x });
+    let mirror_y =
+        arg_bool(args, "mirror_y").unwrap_or(if reset { false } else { existing.mirror_y });
     let included = arg_bool(args, "included").unwrap_or(existing.included);
     let body_filter: Vec<BodyId> = body_index.map(BodyId).into_iter().collect();
-    let mut pose = if arg_bool(args, "reset").unwrap_or(false) {
+    let mut pose = if reset {
         SetupModelTransform::IDENTITY
     } else {
         existing.transform
@@ -810,13 +807,16 @@ pub(crate) fn tool_setup_set_part_pose(
     let updated = SetupPartPlacement {
         model_id: model_id.clone(),
         body_index,
-        body_name_hint: existing.body_name_hint,
+        instance_id,
         included,
         transform: pose,
+        mirror_x,
+        mirror_y,
+        ..existing
     };
     project.apply_setup_part_placement(idx, updated.clone());
 
-    let posed_aabb = pose.posed_aabb_for_doc(part_doc, &body_filter);
+    let posed_aabb = updated.posed_aabb_for_doc(part_doc, &body_filter);
     Ok(json!({
         "setup_id": project.setups[idx].id,
         "placement": updated,

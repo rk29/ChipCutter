@@ -659,9 +659,9 @@ impl ChipCutterApp {
         let updated = chip_cam::SetupPartPlacement {
             model_id: model_id.to_string(),
             body_index,
-            body_name_hint: existing.body_name_hint,
             included: included.unwrap_or(existing.included),
             transform: transform.unwrap_or(existing.transform),
+            ..existing
         };
         updated.validate().map_err(|e| e.to_string())?;
         self.project

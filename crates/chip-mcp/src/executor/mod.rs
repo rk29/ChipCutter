@@ -5,6 +5,7 @@
 //! schemas, validation, JSON outputs, and diagnostics stay 100% identical.
 
 pub mod backplot;
+pub(crate) mod nesting_patterns;
 pub(crate) mod ops_pipeline;
 pub(crate) mod project_cad;
 pub(crate) mod setups_workholding;
@@ -237,7 +238,7 @@ impl McpSessionState {
     }
 }
 
-/// Stateless dispatcher executing all 48 core CAM tools and 9 resource endpoints against
+/// Stateless dispatcher executing all 52 core CAM tools and 9 resource endpoints against
 /// `(&mut ProjectDocument, &mut LoadedCadAssets, &mut ToolpathCache, &mut McpSessionContext)`.
 pub struct McpSessionExecutor;
 
@@ -302,6 +303,9 @@ impl McpSessionExecutor {
             }
             "setup_align_parts" => {
                 setups_workholding::tool_setup_align_parts(project, assets, &args)
+            }
+            "setup_pattern_parts" => {
+                nesting_patterns::tool_setup_pattern_parts(project, assets, &args)
             }
             "setup_set_rotary" => setups_workholding::tool_setup_set_rotary(project, &args),
 

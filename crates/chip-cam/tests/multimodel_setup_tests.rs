@@ -113,6 +113,8 @@ fn moving_part_b_updates_shared_stock_shifts_part_b_ops_and_exclusion_omits_from
             doc: &doc_a,
             body_filter: None,
             transform: p_a.transform.to_rigid_frame(),
+            mirror_x: p_a.mirror_x,
+            mirror_y: p_a.mirror_y,
         }];
         if include_b {
             parts.push(ComposedPartInput {
@@ -121,6 +123,8 @@ fn moving_part_b_updates_shared_stock_shifts_part_b_ops_and_exclusion_omits_from
                 doc: &doc_b,
                 body_filter: None,
                 transform: p_b.transform.to_rigid_frame(),
+                mirror_x: p_b.mirror_x,
+                mirror_y: p_b.mirror_y,
             });
         }
         let composed = CadDocument::compose(&parts);

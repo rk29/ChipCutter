@@ -1,6 +1,6 @@
 # Setups, Stock, WCS, Model Pose, & 4th-Axis Rotary
 
-Covers all 16 `chipcutter setup` subcommands: `list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `arrange-parts`, `align-parts`, `set-rotary`, `set-post`, and `set-target-bodies`.
+Covers all 17 `chipcutter setup` subcommands: `list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `arrange-parts`, `align-parts`, `pattern-parts`, `set-rotary`, `set-post`, and `set-target-bodies`.
 
 Setups can be targeted via `--setup <sel>` using a 0-based index (`0`), Setup ID (`setup_1`), or Setup name (`"Setup 1"`). Omitting `--setup` defaults to Setup 0 where optional. Every mutating subcommand accepts `-o, --output <path>` and `--json`.
 
@@ -91,11 +91,12 @@ chipcutter setup set-model-pose <project> [--setup <sel>] [OPTIONS]
 Use `setup set-model-pose` for Op-2 flips (e.g. `--rot-x 180`), standing a bracket on its side for side-face drilling, or angling a part in a sine vise without affecting Op-1 selections or WCS.
 
 ### `setup set-part-pose`
-Independently includes/excludes or positions a single part model (`<model_id>`) or STEP solid body (`<model_id>:<body_index>`) inside a Setup without disturbing sibling parts or bodies:
+Independently includes/excludes, mirrors (`--mirror-x`/`--mirror-y`), or positions a single part model (`<model_id>`), STEP solid body (`<model_id>:<body_index>`), or patterned/mirrored instance (`<model_id>[:<body_index>]#<instance_id>`) inside a Setup without disturbing sibling parts or bodies:
 
 ```bash
-chipcutter setup set-part-pose <project> --part <model_id[:body_idx]> [--setup <sel>] \
-  [--include | --exclude] [--translate X,Y,Z] [--rotate RX,RY,RZ] \
+chipcutter setup set-part-pose <project> --part <model_id[:body_idx][#instance_id]> [--setup <sel>] \
+  [--include | --exclude] [--mirror-x [true|false]] [--mirror-y [true|false]] \
+  [--translate X,Y,Z] [--rotate RX,RY,RZ] \
   [--move-x/y/z <mm>] [--rot-x/y/z <deg>] [--rot-axis X,Y,Z --rot-angle <deg>] \
   [--y-up-to-z-up] [--lay-flat-face <face_id>] [--center-xy] \
   [--drop-z0 | --align-top-z0] [--reset] [-o <out>] [--json]
@@ -115,7 +116,19 @@ Aligns selected (or all included) parts in a Setup to a shared reference plane (
 
 ```bash
 chipcutter setup align-parts <project> --align <bottoms|tops|center-x|center-y> \
-  [--setup <sel>] [--reference <model_id[:body_idx]>] [--parts <p1,p2,...>] [-o <out>] [--json]
+  [--setup <sel>] [--reference <model_id[:body_idx][#instance_id]>] [--parts <p1,p2,...>] [-o <out>] [--json]
+```
+
+### `setup pattern-parts`
+Creates, updates, or clears parametric patterned part instances (`rect` 2D grid, `polar` circular array, or `mirror` across YZ/XZ plane) without duplicating CAD files:
+
+```bash
+chipcutter setup pattern-parts <project> --mode <rect|polar|mirror|clear> [--setup <sel>] \
+  [--source-part <model_id[:body_idx][#instance_id]>] [--pattern-id <id>] \
+  [--count-x <n> --count-y <n> --spacing-x <mm> --spacing-y <mm> [--alternating-mirror-x]] \
+  [--count <n> [--center X,Y] [--radius <mm>] [--start-angle <deg>] [--sweep-deg <deg> | --step-angle <deg>] [--rotate-instances [true|false]]] \
+  [--mirror-plane <yz|xz|x|y> [--offset <mm>] [--keep-original [true|false]]] \
+  [--clear] [-o <out>] [--json]
 ```
 
 ---

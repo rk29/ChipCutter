@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use chip_cad::{BodyId, CadDocument};
-use chip_cam::{SetupModelTransform, SetupPartPlacement, StockConfig};
+use chip_cam::{PartSelector, SetupModelTransform, SetupPartPlacement, StockConfig};
 use chip_math::{Aabb3, DVec3, RigidFrame3};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -116,6 +116,8 @@ pub struct ArrangedPartSummary {
     pub part_key: String,
     pub model_id: String,
     pub body_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
     pub bounds_min_mm: [f64; 3],
     pub bounds_max_mm: [f64; 3],
     pub translate_mm: [f64; 3],
@@ -168,40 +170,21 @@ pub enum PlacementError {
     InvalidTransform(String),
 }
 
-/// Parses a part selector of the form `<model_id>` or `<model_id>:<body_index>`.
+/// Parses a full part selector of the form `<model_id>[:<body_index>][#<instance_id>]`.
+pub fn parse_part_key_selector(raw: &str) -> Result<PartSelector, PlacementError> {
+    PartSelector::parse(raw)
+        .map_err(|msg| PlacementError::InvalidPartSelector(raw.to_string(), msg))
+}
+
+/// Parses a part selector of the form `<model_id>` or `<model_id>:<body_index>` (ignoring any
+/// optional `#<instance_id>` suffix for legacy callers).
 pub fn parse_part_selector(raw: &str) -> Result<(String, Option<u32>), PlacementError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(PlacementError::InvalidPartSelector(
-            raw.to_string(),
-            "selector must not be empty".to_string(),
-        ));
-    }
-    if let Some((mid, body_str)) = trimmed.split_once(':') {
-        let mid = mid.trim();
-        if mid.is_empty() {
-            return Err(PlacementError::InvalidPartSelector(
-                raw.to_string(),
-                "missing model ID before ':'".to_string(),
-            ));
-        }
-        let body_idx: u32 = body_str.trim().parse().map_err(|_| {
-            PlacementError::InvalidPartSelector(
-                raw.to_string(),
-                format!("invalid body index '{body_str}'"),
-            )
-        })?;
-        Ok((mid.to_string(), Some(body_idx)))
-    } else {
-        Ok((trimmed.to_string(), None))
-    }
+    let sel = parse_part_key_selector(raw)?;
+    Ok((sel.model_id, sel.body_index))
 }
 
 fn format_part_key(pl: &SetupPartPlacement) -> String {
-    match pl.body_index {
-        Some(bi) => format!("{}:{bi}", pl.model_id),
-        None => pl.model_id.clone(),
-    }
+    pl.part_key().selector_string()
 }
 
 fn resolve_target_indices(
@@ -223,13 +206,19 @@ fn resolve_target_indices(
 
     let mut indices = Vec::with_capacity(selectors.len());
     for sel in selectors {
-        let (mid, body_idx) = parse_part_selector(sel)?;
+        let parsed = parse_part_key_selector(sel)?;
         let mut matched_any = false;
         for (i, p) in placements.iter().enumerate() {
-            let is_match = if body_idx.is_some() {
-                p.matches_key(&mid, body_idx)
+            let is_match = if parsed.instance_id.is_some() {
+                p.matches_full_key(
+                    &parsed.model_id,
+                    parsed.body_index,
+                    parsed.instance_id.as_deref(),
+                )
+            } else if parsed.body_index.is_some() {
+                p.model_id == parsed.model_id && p.body_index == parsed.body_index
             } else {
-                p.matches_key(&mid, None) || p.model_id == mid
+                p.matches_key(&parsed.model_id, None) || p.model_id == parsed.model_id
             };
             if is_match {
                 matched_any = true;
@@ -263,16 +252,28 @@ fn resolve_reference_index(
             .copied()
             .ok_or_else(|| PlacementError::NoIncludedParts(setup_id.to_string()));
     };
-    let (mid, body_idx) = parse_part_selector(ref_sel)?;
-    let pos = if body_idx.is_some() {
+    let parsed = parse_part_key_selector(ref_sel)?;
+    let pos = if parsed.instance_id.is_some() {
+        placements.iter().position(|p| {
+            p.matches_full_key(
+                &parsed.model_id,
+                parsed.body_index,
+                parsed.instance_id.as_deref(),
+            )
+        })
+    } else if parsed.body_index.is_some() {
         placements
             .iter()
-            .position(|p| p.matches_key(&mid, body_idx))
+            .position(|p| p.matches_key(&parsed.model_id, parsed.body_index))
     } else {
         placements
             .iter()
-            .position(|p| p.matches_key(&mid, None))
-            .or_else(|| placements.iter().position(|p| p.model_id == mid))
+            .position(|p| p.matches_key(&parsed.model_id, None))
+            .or_else(|| {
+                placements
+                    .iter()
+                    .position(|p| p.model_id == parsed.model_id)
+            })
     };
     let idx = pos.ok_or_else(|| PlacementError::UnknownPart(ref_sel.to_string()))?;
     if !placements[idx].included {
@@ -292,7 +293,7 @@ fn compute_part_posed_aabb(
         .get(&pl.model_id)
         .ok_or_else(|| PlacementError::MissingPartCad(pl.model_id.clone()))?;
     let body_filter: Vec<BodyId> = pl.body_index.map(BodyId).into_iter().collect();
-    let aabb = pl.transform.posed_aabb_for_doc(doc, &body_filter);
+    let aabb = pl.posed_aabb_for_doc(doc, &body_filter);
     if !aabb.is_valid() {
         return Err(PlacementError::InvalidPartBounds(format_part_key(pl)));
     }
@@ -398,6 +399,7 @@ fn make_summary(pl: &SetupPartPlacement, aabb: &Aabb3) -> ArrangedPartSummary {
         part_key: format_part_key(pl),
         model_id: pl.model_id.clone(),
         body_index: pl.body_index,
+        instance_id: pl.instance_id.clone(),
         bounds_min_mm: [aabb.min.x, aabb.min.y, aabb.min.z],
         bounds_max_mm: [aabb.max.x, aabb.max.y, aabb.max.z],
         translate_mm: pl.transform.translate_mm,
@@ -966,5 +968,37 @@ mod tests {
                 part_wcs_top
             );
         }
+    }
+
+    #[test]
+    fn instance_selector_and_mirrored_aabb_align_accurately() {
+        let (mut proj, cads) = make_three_part_project();
+        let mut mir = SetupPartPlacement::new("m1");
+        mir.instance_id = Some("mir_x".to_string());
+        mir.mirror_x = true;
+        // m1 local x=[0, 40]; with mirror_x=true -> x=[-40, 0]
+        proj.setups[0].part_placements = vec![SetupPartPlacement::new("m1"), mir];
+
+        let sel = parse_part_key_selector("m1#mir_x").unwrap();
+        assert_eq!(sel.model_id, "m1");
+        assert_eq!(sel.body_index, None);
+        assert_eq!(sel.instance_id.as_deref(), Some("mir_x"));
+
+        // Align m1#mir_x CenterX to m1 (center X = 20.0)
+        let rep = align_setup_parts(
+            &mut proj,
+            0,
+            &cads,
+            PartAlignMode::CenterX,
+            &["m1#mir_x".to_string()],
+            Some("m1"),
+        )
+        .unwrap();
+        assert_eq!(rep.aligned_parts.len(), 1);
+        assert_eq!(rep.aligned_parts[0].part_key, "m1#mir_x");
+        assert_eq!(rep.aligned_parts[0].instance_id.as_deref(), Some("mir_x"));
+        let cx =
+            0.5 * (rep.aligned_parts[0].bounds_min_mm[0] + rep.aligned_parts[0].bounds_max_mm[0]);
+        assert!((cx - 20.0).abs() < 1e-6, "expected CenterX=20, got {cx}");
     }
 }

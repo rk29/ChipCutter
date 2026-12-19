@@ -336,6 +336,36 @@ impl SetupModelTransform {
     }
 
     /// Computes the tight axis-aligned bounding box of `doc` (filtered by `target_bodies`)
+    /// in Setup-posed world coordinates without cloning `doc`, applying optional local-frame
+    /// reflections `mirror_x` / `mirror_y` prior to the rigid transform.
+    pub fn posed_aabb_for_doc_mirrored(
+        &self,
+        doc: &CadDocument,
+        target_bodies: &[BodyId],
+        mirror_x: bool,
+        mirror_y: bool,
+    ) -> Aabb3 {
+        if !doc.has_3d_geometry() {
+            return Aabb3::EMPTY;
+        }
+        if !mirror_x && !mirror_y {
+            return self.posed_aabb_for_doc(doc, target_bodies);
+        }
+        let sx = if mirror_x { -1.0 } else { 1.0 };
+        let sy = if mirror_y { -1.0 } else { 1.0 };
+        let r = self.rotation_matrix();
+        let t = DVec3::from_array(self.translate_mm);
+        let rt_t = r.transpose() * t;
+        let inv_frame = RigidFrame3 {
+            origin_mm: DVec3::new(-rt_t.x * sx, -rt_t.y * sy, -rt_t.z),
+            x_axis: DVec3::new(r.x_axis.x * sx, r.y_axis.x * sy, r.z_axis.x),
+            y_axis: DVec3::new(r.x_axis.y * sx, r.y_axis.y * sy, r.z_axis.y),
+            z_axis: DVec3::new(r.x_axis.z * sx, r.y_axis.z * sy, r.z_axis.z),
+        };
+        compute_tight_oriented_model_aabb(doc, target_bodies, &inv_frame).unwrap_or(Aabb3::EMPTY)
+    }
+
+    /// Computes the tight axis-aligned bounding box of `doc` (filtered by `target_bodies`)
     /// in Setup-posed world coordinates without cloning `doc`.
     pub fn posed_aabb_for_doc(&self, doc: &CadDocument, target_bodies: &[BodyId]) -> Aabb3 {
         if !doc.has_3d_geometry() {
@@ -371,18 +401,47 @@ pub struct SetupPartPlacement {
     pub body_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_name_hint: Option<String>,
+    /// Optional deterministic instance ID for patterned or mirrored copies (`#<instance_id>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
+    /// Optional parent pattern ID linking derived instances back to [`Setup::part_patterns`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern_id: Option<String>,
     #[serde(default = "default_true")]
     pub included: bool,
     #[serde(default, skip_serializing_if = "SetupModelTransform::is_identity")]
     pub transform: SetupModelTransform,
+    /// Reflect part-local X coordinates (`x -> -x`) prior to applying `transform`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mirror_x: bool,
+    /// Reflect part-local Y coordinates (`y -> -y`) prior to applying `transform`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mirror_y: bool,
+}
+
+impl Default for SetupPartPlacement {
+    fn default() -> Self {
+        Self {
+            model_id: String::new(),
+            body_index: None,
+            body_name_hint: None,
+            instance_id: None,
+            pattern_id: None,
+            included: true,
+            transform: SetupModelTransform::IDENTITY,
+            mirror_x: false,
+            mirror_y: false,
+        }
+    }
 }
 
 impl SetupPartPlacement {
-    /// Returns the canonical [`chip_cad::PartKey`] identifying this model/body placement.
+    /// Returns the canonical [`chip_cad::PartKey`] identifying this model/body/instance placement.
     pub fn part_key(&self) -> chip_cad::PartKey {
-        match self.body_index {
-            Some(idx) => chip_cad::PartKey::model_body(self.model_id.clone(), idx),
-            None => chip_cad::PartKey::whole_model(self.model_id.clone()),
+        chip_cad::PartKey {
+            model_id: self.model_id.clone(),
+            body_index: self.body_index,
+            instance_id: self.instance_id.clone(),
         }
     }
 
@@ -390,10 +449,7 @@ impl SetupPartPlacement {
     pub fn new(model_id: impl Into<String>) -> Self {
         Self {
             model_id: model_id.into(),
-            body_index: None,
-            body_name_hint: None,
-            included: true,
-            transform: SetupModelTransform::IDENTITY,
+            ..Self::default()
         }
     }
 
@@ -407,15 +463,52 @@ impl SetupPartPlacement {
             model_id: model_id.into(),
             body_index: Some(body_index),
             body_name_hint,
-            included: true,
-            transform: SetupModelTransform::IDENTITY,
+            ..Self::default()
         }
     }
 
-    /// Returns `true` when this placement targets the same `(model_id, body_index)` key.
+    /// Returns `true` when this placement targets the same base `(model_id, body_index)` key
+    /// with no `instance_id`.
     #[inline]
     pub fn matches_key(&self, model_id: &str, body_index: Option<u32>) -> bool {
-        self.model_id == model_id && self.body_index == body_index
+        self.matches_full_key(model_id, body_index, None)
+    }
+
+    /// Returns `true` when this placement targets the exact `(model_id, body_index, instance_id)` key.
+    #[inline]
+    pub fn matches_full_key(
+        &self,
+        model_id: &str,
+        body_index: Option<u32>,
+        instance_id: Option<&str>,
+    ) -> bool {
+        self.model_id == model_id
+            && self.body_index == body_index
+            && self.instance_id.as_deref() == instance_id
+    }
+
+    /// Returns `true` when this placement matches the exact [`chip_cad::PartKey`].
+    #[inline]
+    pub fn matches_part_key(&self, key: &chip_cad::PartKey) -> bool {
+        self.matches_full_key(&key.model_id, key.body_index, key.instance_id.as_deref())
+    }
+
+    /// Returns `true` when either reflection axis is enabled.
+    #[inline]
+    pub fn is_mirrored(&self) -> bool {
+        self.mirror_x || self.mirror_y
+    }
+
+    /// Returns `true` when transform is identity and neither mirror flag is set.
+    #[inline]
+    pub fn is_identity_pose(&self) -> bool {
+        self.transform.is_identity() && !self.mirror_x && !self.mirror_y
+    }
+
+    /// Computes this placement's posed AABB in Setup world coordinates, honoring `mirror_x` and `mirror_y`.
+    pub fn posed_aabb_for_doc(&self, doc: &CadDocument, target_bodies: &[BodyId]) -> Aabb3 {
+        self.transform
+            .posed_aabb_for_doc_mirrored(doc, target_bodies, self.mirror_x, self.mirror_y)
     }
 
     /// Validates that the placement's rigid transform components are finite.
@@ -437,6 +530,13 @@ pub struct Setup {
     /// Setups (empty = bit-identical fallback to `model_transform` + `target_bodies`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part_placements: Vec<SetupPartPlacement>,
+    /// Optional parametric part pattern specifications (rectangular, polar, mirror) whose derived
+    /// instances are materialized in `part_placements` tagged with `pattern_id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part_patterns: Vec<crate::nesting::PartPatternSpec>,
+    /// Optional 2D sheet nesting specification stored with this Setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_nest: Option<crate::nesting::SheetNestSpec>,
     #[serde(default)]
     pub wcs_slot: WorkOffsetSlot,
     #[serde(default = "default_post_profile")]
@@ -471,6 +571,8 @@ impl Setup {
             target_bodies: Vec::new(),
             model_transform: SetupModelTransform::IDENTITY,
             part_placements: Vec::new(),
+            part_patterns: Vec::new(),
+            sheet_nest: None,
             wcs_slot,
             post_profile: default_post_profile(),
             wcs: WcsConfig::default(),

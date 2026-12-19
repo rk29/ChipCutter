@@ -376,6 +376,7 @@ fn given_three_parts_at_distinct_positions(world: &mut BddWorld) -> Result<(), S
             body_name_hint: None,
             included: true,
             transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [0.0, 0.0, z_a]),
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_b".into(),
@@ -383,6 +384,7 @@ fn given_three_parts_at_distinct_positions(world: &mut BddWorld) -> Result<(), S
             body_name_hint: None,
             included: true,
             transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [45.0, 22.0, z_b]),
+            ..SetupPartPlacement::default()
         },
         SetupPartPlacement {
             model_id: "part_c".into(),
@@ -390,6 +392,7 @@ fn given_three_parts_at_distinct_positions(world: &mut BddWorld) -> Result<(), S
             body_name_hint: None,
             included: true,
             transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [110.0, 55.0, 7.5]),
+            ..SetupPartPlacement::default()
         },
     ];
     project.setups.push(setup);
@@ -565,6 +568,7 @@ fn given_one_model_across_two_setups(world: &mut BddWorld) -> Result<(), StepErr
         body_name_hint: None,
         included: true,
         transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [0.0, 0.0, 5.0]),
+        ..SetupPartPlacement::default()
     });
     let mut setup2 = Setup::new("setup_2", "Flip Setup", WorkOffsetSlot::G55);
     setup2.model_transform =

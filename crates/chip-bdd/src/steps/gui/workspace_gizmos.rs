@@ -913,6 +913,7 @@ fn given_workspace_with_placed_part_and_keepout(world: &mut BddWorld) -> Result<
             body_name_hint: Some("Gizmo Part".to_string()),
             included: true,
             transform: SetupModelTransform::IDENTITY,
+            ..SetupPartPlacement::default()
         }],
     )
     .map_err(StepError::Execution)?;

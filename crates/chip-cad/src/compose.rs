@@ -16,13 +16,15 @@ use crate::{
     },
 };
 
-/// Stable composite key identifying a logical part (whole model or individual STEP solid body)
-/// inside a composed Setup [`CadDocument`].
+/// Stable composite key identifying a logical part (whole model, individual STEP solid body,
+/// or patterned/mirrored instance) inside a composed Setup [`CadDocument`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PartKey {
     pub model_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
 }
 
 impl PartKey {
@@ -30,6 +32,7 @@ impl PartKey {
         Self {
             model_id: model_id.into(),
             body_index: None,
+            instance_id: None,
         }
     }
 
@@ -37,7 +40,36 @@ impl PartKey {
         Self {
             model_id: model_id.into(),
             body_index: Some(body_index),
+            instance_id: None,
         }
+    }
+
+    /// Attaches a deterministic `instance_id` to this [`PartKey`].
+    #[must_use]
+    pub fn with_instance(mut self, instance_id: impl Into<String>) -> Self {
+        let id = instance_id.into();
+        self.instance_id = if id.is_empty() { None } else { Some(id) };
+        self
+    }
+
+    /// Returns the optional instance identifier suffix (without leading `#`).
+    #[inline]
+    pub fn instance_suffix(&self) -> Option<&str> {
+        self.instance_id.as_deref()
+    }
+
+    /// Formats this key as `<model_id>[:<body_index>][#<instance_id>]`.
+    pub fn selector_string(&self) -> String {
+        let mut out = self.model_id.clone();
+        if let Some(bi) = self.body_index {
+            out.push(':');
+            out.push_str(&bi.to_string());
+        }
+        if let Some(ref inst) = self.instance_id {
+            out.push('#');
+            out.push_str(inst);
+        }
+        out
     }
 }
 
@@ -52,6 +84,10 @@ pub struct ComposedPartInput<'a> {
     pub body_filter: Option<BodyId>,
     /// Rigid frame (`f64` mm) mapping part-local coordinates into composed Setup coordinates.
     pub transform: RigidFrame3,
+    /// Reflect part-local X coordinates (`x -> -x`) prior to applying `transform`.
+    pub mirror_x: bool,
+    /// Reflect part-local Y coordinates (`y -> -y`) prior to applying `transform`.
+    pub mirror_y: bool,
 }
 
 /// Bidirectional provenance mapping between composed Setup [`CadDocument`] entity IDs and their
@@ -76,9 +112,54 @@ pub struct ComposedCadProvenance {
 }
 
 impl ComposedCadProvenance {
+    /// Resolves an explicit [`PartKey`] and local [`FaceId`] to its composed [`FaceId`].
+    pub fn resolve_composed_face_for_key(
+        &self,
+        key: &PartKey,
+        local_face_id: FaceId,
+    ) -> Option<FaceId> {
+        self.local_to_face
+            .get(&(key.clone(), local_face_id))
+            .copied()
+    }
+
+    /// Resolves an explicit [`PartKey`] and local [`LoopId`] to its composed [`LoopId`].
+    pub fn resolve_composed_loop_for_key(
+        &self,
+        key: &PartKey,
+        local_loop_id: LoopId,
+    ) -> Option<LoopId> {
+        self.local_to_loop
+            .get(&(key.clone(), local_loop_id))
+            .copied()
+    }
+
+    /// Resolves an explicit [`PartKey`] and local [`EdgeId`] to its composed [`EdgeId`].
+    pub fn resolve_composed_edge_for_key(
+        &self,
+        key: &PartKey,
+        local_edge_id: EdgeId,
+    ) -> Option<EdgeId> {
+        self.local_to_edge
+            .get(&(key.clone(), local_edge_id))
+            .copied()
+    }
+
+    /// Resolves an explicit [`PartKey`] and local [`BodyId`] to its composed [`BodyId`].
+    pub fn resolve_composed_body_for_key(
+        &self,
+        key: &PartKey,
+        local_body_id: BodyId,
+    ) -> Option<BodyId> {
+        self.local_to_body
+            .get(&(key.clone(), local_body_id))
+            .copied()
+    }
+
     /// Resolves a part-local `(model_id, local_body_id, local_face_id)` triple to its composed
-    /// [`FaceId`], honoring both per-body STEP placements (`body_index: Some(...)`) and whole-model
-    /// placements (`body_index: None`).
+    /// [`FaceId`], honoring per-body STEP placements (`body_index: Some(...)`), whole-model
+    /// placements (`body_index: None`), and deterministic instanced fallback when only instanced
+    /// keys exist.
     pub fn resolve_composed_face(
         &self,
         model_id: Option<&str>,
@@ -94,7 +175,14 @@ impl ComposedCadProvenance {
         if let Some(&fid) = self.local_to_face.get(&(whole, local_face_id)) {
             return Some(fid);
         }
-        None
+        self.local_to_face
+            .iter()
+            .find(|((k, lf), _)| {
+                *lf == local_face_id
+                    && k.model_id == effective_mid
+                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
+            })
+            .map(|(_, &fid)| fid)
     }
 
     /// Resolves a part-local `(model_id, local_body_id, local_loop_id)` triple to its composed
@@ -114,7 +202,14 @@ impl ComposedCadProvenance {
         if let Some(&lid) = self.local_to_loop.get(&(whole, local_loop_id)) {
             return Some(lid);
         }
-        None
+        self.local_to_loop
+            .iter()
+            .find(|((k, ll), _)| {
+                *ll == local_loop_id
+                    && k.model_id == effective_mid
+                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
+            })
+            .map(|(_, &lid)| lid)
     }
 
     /// Resolves a part-local `(model_id, local_body_id, local_edge_id)` triple to its composed
@@ -134,7 +229,14 @@ impl ComposedCadProvenance {
         if let Some(&eid) = self.local_to_edge.get(&(whole, local_edge_id)) {
             return Some(eid);
         }
-        None
+        self.local_to_edge
+            .iter()
+            .find(|((k, le), _)| {
+                *le == local_edge_id
+                    && k.model_id == effective_mid
+                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
+            })
+            .map(|(_, &eid)| eid)
     }
 
     /// Resolves a part-local `(model_id, local_body_id)` pair to its composed [`BodyId`].
@@ -152,7 +254,14 @@ impl ComposedCadProvenance {
         if let Some(&bid) = self.local_to_body.get(&(whole, local_body_id)) {
             return Some(bid);
         }
-        None
+        self.local_to_body
+            .iter()
+            .find(|((k, lb), _)| {
+                *lb == local_body_id
+                    && k.model_id == effective_mid
+                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
+            })
+            .map(|(_, &bid)| bid)
     }
 
     /// Returns the human-readable display name for a composed [`BodyId`].
@@ -497,8 +606,9 @@ impl CadDocument {
 
         for part in parts {
             let src = part.doc;
-            let xf = part.transform;
-            let is_id = xf == RigidFrame3::IDENTITY;
+            let mxf = MirrorRigidTransform::new(part.transform, part.mirror_x, part.mirror_y);
+            let is_id = mxf.is_identity();
+            let is_odd = mxf.is_odd_reflection();
 
             // 1. Compose B-Rep solid bodies from `part.doc` matching `part.body_filter`
             let matching_bodies: Vec<&SolidBody> = src
@@ -592,27 +702,28 @@ impl CadDocument {
                     let v0 = if is_id {
                         t.v0_mm
                     } else {
-                        xf.local_to_world_point(t.v0_mm)
+                        mxf.map_point(t.v0_mm)
                     };
                     let v1 = if is_id {
                         t.v1_mm
                     } else {
-                        xf.local_to_world_point(t.v1_mm)
+                        mxf.map_point(t.v1_mm)
                     };
                     let v2 = if is_id {
                         t.v2_mm
                     } else {
-                        xf.local_to_world_point(t.v2_mm)
+                        mxf.map_point(t.v2_mm)
                     };
+                    let (v1_out, v2_out) = if is_odd { (v2, v1) } else { (v1, v2) };
                     let ent = face_aabbs.entry(g_fid).or_insert(Aabb3::EMPTY);
                     ent.extend_point(v0);
-                    ent.extend_point(v1);
-                    ent.extend_point(v2);
+                    ent.extend_point(v1_out);
+                    ent.extend_point(v2_out);
                     render_mesh.pick_triangles.push(FaceTriangle {
                         face_id: g_fid,
                         v0_mm: v0,
-                        v1_mm: v1,
-                        v2_mm: v2,
+                        v1_mm: v1_out,
+                        v2_mm: v2_out,
                     });
                 }
 
@@ -624,7 +735,12 @@ impl CadDocument {
                     let Some(&g_fid) = local_face_to_global.get(&FaceId(v0.face_id)) else {
                         continue;
                     };
-                    for &old_vi in tri {
+                    let ordered = if is_odd {
+                        [tri[0], tri[2], tri[1]]
+                    } else {
+                        *tri
+                    };
+                    for old_vi in ordered {
                         let Some(v) = src.render_mesh.vertices.get(old_vi as usize) else {
                             continue;
                         };
@@ -633,18 +749,16 @@ impl CadDocument {
                             let (pos_mm, norm) = if is_id {
                                 (v.position_mm, v.normal)
                             } else {
-                                let p = xf.local_to_world_point(DVec3::new(
+                                let p = mxf.map_point(DVec3::new(
                                     f64::from(v.position_mm[0]),
                                     f64::from(v.position_mm[1]),
                                     f64::from(v.position_mm[2]),
                                 ));
-                                let n = xf
-                                    .local_to_world_dir(DVec3::new(
-                                        f64::from(v.normal[0]),
-                                        f64::from(v.normal[1]),
-                                        f64::from(v.normal[2]),
-                                    ))
-                                    .normalize_or_zero();
+                                let n = mxf.map_dir_norm(DVec3::new(
+                                    f64::from(v.normal[0]),
+                                    f64::from(v.normal[1]),
+                                    f64::from(v.normal[2]),
+                                ));
                                 (
                                     [p.x as f32, p.y as f32, p.z as f32],
                                     [n.x as f32, n.y as f32, n.z as f32],
@@ -669,10 +783,7 @@ impl CadDocument {
                     let pts: Vec<DVec3> = if is_id {
                         ep.points_mm.clone()
                     } else {
-                        ep.points_mm
-                            .iter()
-                            .map(|&p| xf.local_to_world_point(p))
-                            .collect()
+                        ep.points_mm.iter().map(|&p| mxf.map_point(p)).collect()
                     };
                     let ent = edge_aabbs.entry(g_eid).or_insert(Aabb3::EMPTY);
                     for &p in &pts {
@@ -702,16 +813,16 @@ impl CadDocument {
                         .get(&g_eid)
                         .copied()
                         .filter(|b| b.is_valid())
-                        .unwrap_or_else(|| transform_aabb_rigid(old_e.aabb_mm, &xf));
+                        .unwrap_or_else(|| transform_aabb_mirrored(old_e.aabb_mm, &mxf));
                     let curve = if is_id {
                         old_e.curve
                     } else {
-                        transform_curve_rigid(old_e.curve, &xf)
+                        transform_curve_mirrored(old_e.curve, &mxf)
                     };
                     let sig = if is_id {
                         old_e.signature.clone()
                     } else {
-                        transform_signature_rigid(&old_e.signature, &xf, aabb_mm)
+                        transform_signature_mirrored(&old_e.signature, &mxf, aabb_mm)
                     };
                     prov.edge_to_local
                         .insert(g_eid, (part.key.clone(), old_eid));
@@ -750,7 +861,7 @@ impl CadDocument {
                     let Some(&g_fid) = local_face_to_global.get(&old_lp.face_id) else {
                         continue;
                     };
-                    let mapped_uses: Vec<OrientedEdgeUse> = old_lp
+                    let mut mapped_uses: Vec<OrientedEdgeUse> = old_lp
                         .edges
                         .iter()
                         .filter_map(|eu| {
@@ -758,10 +869,13 @@ impl CadDocument {
                                 .get(&eu.edge_id)
                                 .map(|&g_eid| OrientedEdgeUse {
                                     edge_id: g_eid,
-                                    forward: eu.forward,
+                                    forward: if is_odd { !eu.forward } else { eu.forward },
                                 })
                         })
                         .collect();
+                    if is_odd {
+                        mapped_uses.reverse();
+                    }
                     let mut lp_aabb = Aabb3::EMPTY;
                     for eu in &mapped_uses {
                         if let Some(e) = edges.get(eu.edge_id.0 as usize) {
@@ -769,12 +883,12 @@ impl CadDocument {
                         }
                     }
                     if !lp_aabb.is_valid() {
-                        lp_aabb = transform_aabb_rigid(old_lp.signature.aabb_mm, &xf);
+                        lp_aabb = transform_aabb_mirrored(old_lp.signature.aabb_mm, &mxf);
                     }
                     let sig = if is_id {
                         old_lp.signature.clone()
                     } else {
-                        transform_signature_rigid(&old_lp.signature, &xf, lp_aabb)
+                        transform_signature_mirrored(&old_lp.signature, &mxf, lp_aabb)
                     };
                     prov.loop_to_local
                         .insert(g_lid, (part.key.clone(), old_lid));
@@ -807,16 +921,16 @@ impl CadDocument {
                         .get(&g_fid)
                         .copied()
                         .filter(|b| b.is_valid())
-                        .unwrap_or_else(|| transform_aabb_rigid(old_f.aabb_mm, &xf));
+                        .unwrap_or_else(|| transform_aabb_mirrored(old_f.aabb_mm, &mxf));
                     let surface = if is_id {
                         old_f.surface
                     } else {
-                        transform_surface_rigid(old_f.surface, &xf)
+                        transform_surface_mirrored(old_f.surface, &mxf)
                     };
                     let sig = if is_id {
                         old_f.signature.clone()
                     } else {
-                        transform_signature_rigid(&old_f.signature, &xf, aabb_mm)
+                        transform_signature_mirrored(&old_f.signature, &mxf, aabb_mm)
                     };
                     prov.face_to_local
                         .insert(g_fid, (part.key.clone(), old_fid));
@@ -862,7 +976,7 @@ impl CadDocument {
                         }
                     }
                     if !b_aabb.is_valid() {
-                        b_aabb = transform_aabb_rigid(src_body.aabb_mm, &xf);
+                        b_aabb = transform_aabb_mirrored(src_body.aabb_mm, &mxf);
                     }
                     doc_aabb = doc_aabb.union(&b_aabb);
                     let body_name = prov
@@ -908,7 +1022,7 @@ impl CadDocument {
                 let mut transformed_mesh = if is_id {
                     (*src_mesh).clone()
                 } else {
-                    transform_triangle_mesh_rigid(src_mesh, &xf)
+                    transform_triangle_mesh_mirrored(src_mesh, &mxf)
                 };
                 transformed_mesh.id = g_bid;
                 transformed_mesh.name = disp_name.clone();
@@ -969,11 +1083,59 @@ impl CadDocument {
     }
 }
 
-pub(crate) fn transform_aabb_rigid(aabb: Aabb3, frame: &RigidFrame3) -> Aabb3 {
+#[derive(Debug, Clone, Copy)]
+struct MirrorRigidTransform {
+    frame: RigidFrame3,
+    sx: f64,
+    sy: f64,
+    odd_reflection: bool,
+}
+
+impl MirrorRigidTransform {
+    #[inline]
+    fn new(frame: RigidFrame3, mirror_x: bool, mirror_y: bool) -> Self {
+        Self {
+            frame,
+            sx: if mirror_x { -1.0 } else { 1.0 },
+            sy: if mirror_y { -1.0 } else { 1.0 },
+            odd_reflection: mirror_x ^ mirror_y,
+        }
+    }
+
+    #[inline]
+    fn rigid(frame: RigidFrame3) -> Self {
+        Self::new(frame, false, false)
+    }
+
+    #[inline]
+    fn is_identity(&self) -> bool {
+        self.frame == RigidFrame3::IDENTITY && self.sx > 0.0 && self.sy > 0.0
+    }
+
+    #[inline]
+    fn is_odd_reflection(&self) -> bool {
+        self.odd_reflection
+    }
+
+    #[inline]
+    fn map_point(&self, p: DVec3) -> DVec3 {
+        self.frame
+            .local_to_world_point(DVec3::new(p.x * self.sx, p.y * self.sy, p.z))
+    }
+
+    #[inline]
+    fn map_dir_norm(&self, d: DVec3) -> DVec3 {
+        self.frame
+            .local_to_world_dir(DVec3::new(d.x * self.sx, d.y * self.sy, d.z))
+            .normalize_or_zero()
+    }
+}
+
+fn transform_aabb_mirrored(aabb: Aabb3, xf: &MirrorRigidTransform) -> Aabb3 {
     if !aabb.is_valid() {
         return Aabb3::EMPTY;
     }
-    if *frame == RigidFrame3::IDENTITY {
+    if xf.is_identity() {
         return aabb;
     }
     let xs = [aabb.min.x, aabb.max.x];
@@ -983,18 +1145,18 @@ pub(crate) fn transform_aabb_rigid(aabb: Aabb3, frame: &RigidFrame3) -> Aabb3 {
     for &x in &xs {
         for &y in &ys {
             for &z in &zs {
-                out.extend_point(frame.local_to_world_point(DVec3::new(x, y, z)));
+                out.extend_point(xf.map_point(DVec3::new(x, y, z)));
             }
         }
     }
     out
 }
 
-pub(crate) fn transform_surface_rigid(surface: SurfaceKind, frame: &RigidFrame3) -> SurfaceKind {
+fn transform_surface_mirrored(surface: SurfaceKind, xf: &MirrorRigidTransform) -> SurfaceKind {
     match surface {
         SurfaceKind::Plane { origin_mm, normal } => SurfaceKind::Plane {
-            origin_mm: frame.local_to_world_point(origin_mm),
-            normal: frame.local_to_world_dir(normal).normalize_or_zero(),
+            origin_mm: xf.map_point(origin_mm),
+            normal: xf.map_dir_norm(normal),
         },
         SurfaceKind::Cylinder {
             axis_origin_mm,
@@ -1002,8 +1164,8 @@ pub(crate) fn transform_surface_rigid(surface: SurfaceKind, frame: &RigidFrame3)
             radius_mm,
             is_internal,
         } => SurfaceKind::Cylinder {
-            axis_origin_mm: frame.local_to_world_point(axis_origin_mm),
-            axis_dir: frame.local_to_world_dir(axis_dir).normalize_or_zero(),
+            axis_origin_mm: xf.map_point(axis_origin_mm),
+            axis_dir: xf.map_dir_norm(axis_dir),
             radius_mm,
             is_internal,
         },
@@ -1012,8 +1174,8 @@ pub(crate) fn transform_surface_rigid(surface: SurfaceKind, frame: &RigidFrame3)
             axis_dir,
             half_angle_rad,
         } => SurfaceKind::Cone {
-            apex_mm: frame.local_to_world_point(apex_mm),
-            axis_dir: frame.local_to_world_dir(axis_dir).normalize_or_zero(),
+            apex_mm: xf.map_point(apex_mm),
+            axis_dir: xf.map_dir_norm(axis_dir),
             half_angle_rad,
         },
         SurfaceKind::Torus {
@@ -1022,8 +1184,8 @@ pub(crate) fn transform_surface_rigid(surface: SurfaceKind, frame: &RigidFrame3)
             major_radius_mm,
             minor_radius_mm,
         } => SurfaceKind::Torus {
-            center_mm: frame.local_to_world_point(center_mm),
-            axis_dir: frame.local_to_world_dir(axis_dir).normalize_or_zero(),
+            center_mm: xf.map_point(center_mm),
+            axis_dir: xf.map_dir_norm(axis_dir),
             major_radius_mm,
             minor_radius_mm,
         },
@@ -1031,11 +1193,11 @@ pub(crate) fn transform_surface_rigid(surface: SurfaceKind, frame: &RigidFrame3)
     }
 }
 
-pub(crate) fn transform_curve_rigid(curve: CurveKind, frame: &RigidFrame3) -> CurveKind {
+fn transform_curve_mirrored(curve: CurveKind, xf: &MirrorRigidTransform) -> CurveKind {
     match curve {
         CurveKind::Line { start_mm, end_mm } => CurveKind::Line {
-            start_mm: frame.local_to_world_point(start_mm),
-            end_mm: frame.local_to_world_point(end_mm),
+            start_mm: xf.map_point(start_mm),
+            end_mm: xf.map_point(end_mm),
         },
         CurveKind::CircleArc {
             center_mm,
@@ -1044,25 +1206,32 @@ pub(crate) fn transform_curve_rigid(curve: CurveKind, frame: &RigidFrame3) -> Cu
             start_mm,
             end_mm,
             is_full_circle,
-        } => CurveKind::CircleArc {
-            center_mm: frame.local_to_world_point(center_mm),
-            normal: frame.local_to_world_dir(normal).normalize_or_zero(),
-            radius_mm,
-            start_mm: frame.local_to_world_point(start_mm),
-            end_mm: frame.local_to_world_point(end_mm),
-            is_full_circle,
-        },
+        } => {
+            let mapped_normal = xf.map_dir_norm(normal);
+            CurveKind::CircleArc {
+                center_mm: xf.map_point(center_mm),
+                normal: if xf.is_odd_reflection() {
+                    -mapped_normal
+                } else {
+                    mapped_normal
+                },
+                radius_mm,
+                start_mm: xf.map_point(start_mm),
+                end_mm: xf.map_point(end_mm),
+                is_full_circle,
+            }
+        }
         CurveKind::EllipseArc => CurveKind::EllipseArc,
         CurveKind::OtherNurbs => CurveKind::OtherNurbs,
     }
 }
 
-pub(crate) fn transform_signature_rigid(
+fn transform_signature_mirrored(
     sig: &GeometricSignature,
-    frame: &RigidFrame3,
+    xf: &MirrorRigidTransform,
     transformed_aabb: Aabb3,
 ) -> GeometricSignature {
-    let normal_or_axis = match sig.kind {
+    let mut normal_or_axis = match sig.kind {
         EntitySignatureKind::PlanarFace
         | EntitySignatureKind::InternalCylinderFace
         | EntitySignatureKind::ExternalCylinderFace
@@ -1071,42 +1240,44 @@ pub(crate) fn transform_signature_rigid(
         | EntitySignatureKind::LineEdge
         | EntitySignatureKind::CircleEdge
         | EntitySignatureKind::OtherEdge
-        | EntitySignatureKind::EdgeLoop => frame
-            .local_to_world_dir(sig.normal_or_axis)
-            .normalize_or_zero(),
+        | EntitySignatureKind::EdgeLoop => xf.map_dir_norm(sig.normal_or_axis),
     };
+    if xf.is_odd_reflection() && sig.kind == EntitySignatureKind::CircleEdge {
+        normal_or_axis = -normal_or_axis;
+    }
     GeometricSignature {
         kind: sig.kind,
         normal_or_axis,
-        centroid_mm: frame.local_to_world_point(sig.centroid_mm),
+        centroid_mm: xf.map_point(sig.centroid_mm),
         characteristic_measure: sig.characteristic_measure,
         aabb_mm: transformed_aabb,
     }
 }
 
-fn transform_triangle_mesh_rigid(mesh: &TriangleMeshBody, frame: &RigidFrame3) -> TriangleMeshBody {
-    let vertices_mm: Vec<DVec3> = mesh
-        .vertices_mm
-        .iter()
-        .map(|&v| frame.local_to_world_point(v))
-        .collect();
+fn transform_triangle_mesh_mirrored(
+    mesh: &TriangleMeshBody,
+    xf: &MirrorRigidTransform,
+) -> TriangleMeshBody {
+    let vertices_mm: Vec<DVec3> = mesh.vertices_mm.iter().map(|&v| xf.map_point(v)).collect();
     let mut aabb_mm = Aabb3::EMPTY;
     for &v in &vertices_mm {
         aabb_mm.extend_point(v);
     }
+    let is_odd = xf.is_odd_reflection();
     let mut triangles = Vec::with_capacity(mesh.triangles.len());
     for tri in &mesh.triangles {
         let [i0, i1, i2] = tri.indices;
-        let v0 = vertices_mm[i0 as usize];
-        let v1 = vertices_mm[i1 as usize];
-        let v2 = vertices_mm[i2 as usize];
-        let normal = frame.local_to_world_dir(tri.normal).normalize_or_zero();
+        let out_indices = if is_odd { [i0, i2, i1] } else { [i0, i1, i2] };
+        let v0 = vertices_mm[out_indices[0] as usize];
+        let v1 = vertices_mm[out_indices[1] as usize];
+        let v2 = vertices_mm[out_indices[2] as usize];
+        let normal = xf.map_dir_norm(tri.normal);
         let mut taabb = Aabb3::EMPTY;
         taabb.extend_point(v0);
         taabb.extend_point(v1);
         taabb.extend_point(v2);
         triangles.push(MeshTriangle {
-            indices: tri.indices,
+            indices: out_indices,
             normal,
             aabb: taabb,
         });
@@ -1122,4 +1293,24 @@ fn transform_triangle_mesh_rigid(mesh: &TriangleMeshBody, frame: &RigidFrame3) -
         aabb_mm,
         diagnostics: mesh.diagnostics.clone(),
     }
+}
+
+pub(crate) fn transform_aabb_rigid(aabb: Aabb3, frame: &RigidFrame3) -> Aabb3 {
+    transform_aabb_mirrored(aabb, &MirrorRigidTransform::rigid(*frame))
+}
+
+pub(crate) fn transform_surface_rigid(surface: SurfaceKind, frame: &RigidFrame3) -> SurfaceKind {
+    transform_surface_mirrored(surface, &MirrorRigidTransform::rigid(*frame))
+}
+
+pub(crate) fn transform_curve_rigid(curve: CurveKind, frame: &RigidFrame3) -> CurveKind {
+    transform_curve_mirrored(curve, &MirrorRigidTransform::rigid(*frame))
+}
+
+pub(crate) fn transform_signature_rigid(
+    sig: &GeometricSignature,
+    frame: &RigidFrame3,
+    transformed_aabb: Aabb3,
+) -> GeometricSignature {
+    transform_signature_mirrored(sig, &MirrorRigidTransform::rigid(*frame), transformed_aabb)
 }

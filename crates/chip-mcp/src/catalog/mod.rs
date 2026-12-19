@@ -45,6 +45,7 @@ pub fn tool_requires_write(tool_name: &str, args: &Value) -> bool {
 
         // Mixed read/write management tools: allow explicit read-only queries, gate mutations/exports
         "project_models" => !matches!(action, "list"),
+        "setup_pattern_parts" => !matches!(action, "list"),
         "sketch_manage" => !matches!(action, "inspect" | "extract_features"),
         "keepout_manage" => !matches!(action, "list"),
         "machines_manage" | "posts_manage" => !matches!(action, "list" | "inspect"),
