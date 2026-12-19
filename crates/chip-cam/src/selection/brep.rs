@@ -1,12 +1,17 @@
 use std::collections::{HashMap, HashSet};
 
 use chip_cad::{
-    BRepFace, CadDocument, CurveKind, EdgeId, FaceId, LoopId, OrientedEdgeUse, SelectionBinding,
-    SurfaceKind, group_coaxial_holes,
+    BRepFace, BodyId, CadDocument, CurveKind, EdgeId, FaceId, LoopId, OrientedEdgeUse, PartKey,
+    SelectionBinding, SurfaceKind, group_coaxial_holes,
 };
+use chip_geom2d::{PocketRegion2D, simplify_rdp_2d};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, RigidFrame3};
 
-use crate::{setup::ResolvedSetup, wcs::CamError};
+use crate::{
+    setup::ResolvedSetup,
+    surface3d::{SurfaceMesh3D, project_surface_z_slab_xy},
+    wcs::CamError,
+};
 
 use super::{ChainDirectionArrow3D, ExtractedFeature25D, build_chain_arrow};
 
@@ -1224,6 +1229,239 @@ pub fn highest_adjacent_lower_floor_proj(
     }
 
     highest_floor
+}
+
+fn part_key_matches_filter(actual: &PartKey, filter: &PartKey) -> bool {
+    if actual.model_id != filter.model_id {
+        return false;
+    }
+    if let Some(req_body) = filter.body_index
+        && actual.body_index != Some(req_body)
+    {
+        return false;
+    }
+    if let Some(ref req_inst) = filter.instance_id
+        && actual.instance_id.as_deref() != Some(req_inst.as_str())
+    {
+        return false;
+    }
+    true
+}
+
+fn body_matches_part_keys(doc: &CadDocument, body_id: BodyId, part_keys: &[PartKey]) -> bool {
+    if part_keys.is_empty() {
+        return true;
+    }
+    if let Some(prov) = doc.composed_provenance.as_deref() {
+        if let Some(actual) = prov.body_to_part.get(&body_id) {
+            return part_keys.iter().any(|f| part_key_matches_filter(actual, f));
+        }
+        return false;
+    }
+    part_keys
+        .iter()
+        .any(|f| f.body_index.is_none_or(|bi| bi == body_id.0))
+}
+
+fn try_extract_exact_brep_outer_silhouette(
+    doc: &CadDocument,
+    body_id: BodyId,
+    frame: &RigidFrame3,
+    surf: &SurfaceMesh3D,
+) -> Option<(ArcPolyline2D, Vec<EdgeId>)> {
+    let body = doc.bodies.iter().find(|b| b.id == body_id)?;
+    let b = surf.bounds;
+    let mut best: Option<(f64, f64, ArcPolyline2D, Vec<EdgeId>)> = None;
+
+    for &fid in &body.faces {
+        let Some(face) = doc.face(fid) else {
+            continue;
+        };
+        let SurfaceKind::Plane { origin_mm, normal } = face.surface else {
+            continue;
+        };
+        let n_wcs = frame.world_to_local_dir(normal.normalize_or_zero());
+        if n_wcs.z.abs() < 0.999 {
+            continue;
+        }
+        let Some(outer_lid) = face.outer_loop else {
+            continue;
+        };
+        let Ok((poly, _, _)) = project_loop_to_wcs_xy(doc, frame, outer_lid) else {
+            continue;
+        };
+        if !poly.closed {
+            continue;
+        }
+        let area = poly.signed_area().abs();
+        if area <= 1e-4 {
+            continue;
+        }
+        let paabb = poly.exact_aabb();
+        if !paabb.is_valid() {
+            continue;
+        }
+        let aabb_tol = 0.05;
+        if (paabb.min.x - b.min.x).abs() > aabb_tol
+            || (paabb.max.x - b.max.x).abs() > aabb_tol
+            || (paabb.min.y - b.min.y).abs() > aabb_tol
+            || (paabb.max.y - b.max.y).abs() > aabb_tol
+        {
+            continue;
+        }
+        let region = PocketRegion2D::new(poly.ensure_orientation(true), Vec::new());
+        let encloses_all = surf.vertices.iter().all(|v| {
+            let p = DVec2::new(v.x, v.y);
+            region.contains_interior_point(p) || region.min_boundary_distance(p) <= 0.08
+        });
+        if !encloses_all {
+            continue;
+        }
+        let face_z = frame.world_to_local_point(origin_mm).z;
+        let edge_ids: Vec<EdgeId> = doc
+            .brep_loop(outer_lid)
+            .map(|lp| lp.edges.iter().map(|u| u.edge_id).collect())
+            .unwrap_or_default();
+        let better = best.as_ref().is_none_or(|(best_area, best_z, _, _)| {
+            area > *best_area + 1e-3 || ((area - *best_area).abs() <= 1e-3 && face_z < *best_z)
+        });
+        if better {
+            best = Some((area, face_z, poly, edge_ids));
+        }
+    }
+
+    best.map(|(_, _, poly, edge_ids)| (poly.ensure_orientation(false), edge_ids))
+}
+
+fn simplify_linear_closed_poly(poly: &ArcPolyline2D) -> ArcPolyline2D {
+    if !poly.closed
+        || poly.segments.len() < 4
+        || poly
+            .segments
+            .iter()
+            .any(|s| matches!(s, ArcSegment2D::Arc { .. }))
+    {
+        return poly.clone();
+    }
+    let pts: Vec<DVec2> = poly.segments.iter().map(|s| s.start()).collect();
+    let simp = simplify_rdp_2d(&pts, true, 0.01);
+    if simp.len() < 3 {
+        return poly.clone();
+    }
+    let mut segs = Vec::with_capacity(simp.len());
+    for i in 0..simp.len() {
+        let a = simp[i];
+        let b = simp[(i + 1) % simp.len()];
+        if a.distance(b) > 1e-5 {
+            segs.push(ArcSegment2D::Line { start: a, end: b });
+        }
+    }
+    if segs.len() >= 3 {
+        ArcPolyline2D {
+            segments: segs,
+            closed: true,
+        }
+    } else {
+        poly.clone()
+    }
+}
+
+pub(super) fn extract_part_outer_silhouettes(
+    acc: &mut BRepExtractAccum<'_>,
+    part_keys: &[PartKey],
+) -> Result<(), CamError> {
+    let doc = acc.doc;
+    let setup = acc.setup;
+    if !doc.has_3d_geometry() {
+        return Ok(());
+    }
+
+    let mut body_ids: Vec<BodyId> = Vec::with_capacity(doc.bodies.len() + doc.meshes.len());
+    for b in &doc.bodies {
+        if !body_ids.contains(&b.id) {
+            body_ids.push(b.id);
+        }
+    }
+    for m in &doc.meshes {
+        if !body_ids.contains(&m.id) {
+            body_ids.push(m.id);
+        }
+    }
+
+    for body_id in body_ids {
+        if !body_matches_part_keys(doc, body_id, part_keys) {
+            continue;
+        }
+        let surf = SurfaceMesh3D::from_cad_document(doc, &[body_id], &setup.frame);
+        if surf.triangles.is_empty() || !surf.bounds.is_valid() {
+            continue;
+        }
+        let min_z = surf.bounds.min.z;
+        let max_z = surf.bounds.max.z;
+        let top_z = if min_z < acc.model_top_z - 1e-4 {
+            acc.model_top_z
+        } else {
+            acc.stock_top_z
+        };
+
+        if let Some((poly_cw, edge_ids)) =
+            try_extract_exact_brep_outer_silhouette(doc, body_id, &setup.frame, &surf)
+        {
+            for &eid in &edge_ids {
+                if !acc.highlight_edges.contains(&eid) {
+                    acc.highlight_edges.push(eid);
+                }
+            }
+            if let Some(arrow) =
+                build_chain_arrow(&poly_cw, 0.5 * (min_z + max_z), false, &setup.frame)
+            {
+                acc.direction_arrows.push(arrow);
+            }
+            acc.top_candidates.push(top_z);
+            acc.bottom_candidates.push(min_z);
+            acc.features.push(ExtractedFeature25D::Contour {
+                polyline_wcs: poly_cw,
+                min_z_wcs: min_z,
+                max_z_wcs: max_z,
+                reverse: false,
+                side_flip: false,
+                source_edge_ids: edge_ids,
+                adjacent_lower_floor_z_wcs: None,
+            });
+            continue;
+        }
+
+        let span_xy = (surf.bounds.max.x - surf.bounds.min.x)
+            .max(surf.bounds.max.y - surf.bounds.min.y)
+            .max(1.0);
+        let cell_mm = (span_xy * 0.005).clamp(0.1, 0.25);
+        let projected = project_surface_z_slab_xy(&surf, min_z, max_z, cell_mm);
+        for reg in projected.regions {
+            let simplified = simplify_linear_closed_poly(&reg.outer_ccw);
+            let poly_cw = simplified.ensure_orientation(false);
+            if !poly_cw.closed || poly_cw.segments.is_empty() {
+                continue;
+            }
+            if let Some(arrow) =
+                build_chain_arrow(&poly_cw, 0.5 * (min_z + max_z), false, &setup.frame)
+            {
+                acc.direction_arrows.push(arrow);
+            }
+            acc.top_candidates.push(top_z);
+            acc.bottom_candidates.push(min_z);
+            acc.features.push(ExtractedFeature25D::Contour {
+                polyline_wcs: poly_cw,
+                min_z_wcs: min_z,
+                max_z_wcs: max_z,
+                reverse: false,
+                side_flip: false,
+                source_edge_ids: Vec::new(),
+                adjacent_lower_floor_z_wcs: None,
+            });
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

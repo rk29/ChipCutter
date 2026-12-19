@@ -9,8 +9,8 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 |---|---|
 | Binary | `chipcutter` (`v0.46.0`) |
 | Top-Level Commands | 26 |
-| Total Commands & Subcommands | 135 (123 executable leaves) |
-| Documented Arguments & Flags | 1212 |
+| Total Commands & Subcommands | 136 (124 executable leaves) |
+| Documented Arguments & Flags | 1231 |
 
 ## Quick Reference
 
@@ -36,7 +36,7 @@ chipcutter --version
 
 ## Command Directory
 
-### Authoring (6 top-level · 81 total)
+### Authoring (6 top-level · 82 total)
 
 Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.
 
@@ -64,6 +64,7 @@ Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operat
   - [`chipcutter setup arrange-parts`](#cmd-setup-arrange-parts) — Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding
   - [`chipcutter setup align-parts`](#cmd-setup-align-parts) — Align selected parts in a Setup to a shared bottom, top, or center reference plane
   - [`chipcutter setup pattern-parts`](#cmd-setup-pattern-parts) — Create, update, or clear parametric rectangular, polar, or mirror part patterns in a Setup
+  - [`chipcutter setup nest-sheet`](#cmd-setup-nest-sheet) — Nest requested 3D part models and quantities onto a fixed 2D sheet with clearance, margin, and grain rules
   - [`chipcutter setup set-rotary`](#cmd-setup-set-rotary) — Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind)
   - [`chipcutter setup set-post`](#cmd-setup-set-post) — Set a Setup's target post-processor profile ID
   - [`chipcutter setup set-target-bodies`](#cmd-setup-set-target-bodies) — Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies)
@@ -465,6 +466,7 @@ chipcutter setup <COMMAND>
 | [`arrange-parts`](#cmd-setup-arrange-parts) | Arrange included parts in a Setup along a linear +X row or a 2D XY grid with Z grounding |
 | [`align-parts`](#cmd-setup-align-parts) | Align selected parts in a Setup to a shared bottom, top, or center reference plane |
 | [`pattern-parts`](#cmd-setup-pattern-parts) | Create, update, or clear parametric rectangular, polar, or mirror part patterns in a Setup |
+| [`nest-sheet`](#cmd-setup-nest-sheet) | Nest requested 3D part models and quantities onto a fixed 2D sheet with clearance, margin, and grain rules |
 | [`set-rotary`](#cmd-setup-set-rotary) | Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind) |
 | [`set-post`](#cmd-setup-set-post) | Set a Setup's target post-processor profile ID |
 | [`set-target-bodies`](#cmd-setup-set-target-bodies) | Set explicit target CAD body IDs for a Setup (`all`/`clear` resets to all part bodies) |
@@ -900,6 +902,39 @@ chipcutter setup pattern-parts [OPTIONS] <PROJECT>
 | `--offset <OFFSET>` | value | — | Mirror symmetry plane coordinate offset in mm (`mirror` mode; default `0.0`) |
 | `--keep-original <KEEP_ORIGINAL>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Keep source part included alongside mirrored copy (`mirror` mode; default `true`) |
 | `--clear` | flag | — | Remove derived instances for `--pattern-id` (or all patterns when `--pattern-id` is omitted) |
+| `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
+| `--json` | flag | — | Emit structured JSON output to stdout |
+
+<a id="cmd-setup-nest-sheet"></a>
+##### `chipcutter setup nest-sheet`
+
+Nest requested 3D part models and quantities onto a fixed 2D sheet with clearance, margin, and grain rules
+
+```bash
+chipcutter setup nest-sheet [OPTIONS] <PROJECT>
+```
+
+**Positional Arguments**
+
+| Argument | Required | Default / Values | Description |
+|---|---|---|---|
+| `<PROJECT>` | required | — | Path to `.chip.toml` project file |
+
+**Options & Flags**
+
+| Flag | Type | Default / Values | Description |
+|---|---|---|---|
+| `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
+| `--sheet-width <SHEET_WIDTH>` | required, value | — | Target sheet width along +X in millimeters (must be > 0) |
+| `--sheet-height <SHEET_HEIGHT>` | required, value | — | Target sheet height along +Y in millimeters (must be > 0) |
+| `--margin <MARGIN>` | value | Default: `5` | Perimeter sheet border margin in millimeters (must be >= 0; default `5.0`) |
+| `--part-spacing <PART_SPACING>` | value | — | Explicit inter-part spacing in millimeters (defaults to `6.0` when `--tool-diameter` is omitted) |
+| `--tool-diameter <TOOL_DIAMETER>` | value | — | Optional cutting tool diameter in millimeters enforcing minimum inter-part clearance |
+| `--grain <GRAIN>` | value | Default: `locked` | Grain-direction Z-rotation policy (`locked`, `parallel`, `orthogonal`, or `free`) |
+| `--angle-step <ANGLE_STEP>` | value | — | Angular step increment in degrees when `--grain free` is active (`(0, 180]`, default `15.0`) |
+| `--allow-mirror` | flag | — | Allow local X-mirroring of asymmetric parts during nesting |
+| `--qty <QTY>` | repeatable | — | Per-part requested quantity `<PART_SELECTOR>=<N>` (repeatable; defaults to 1 per included part) |
+| `--sync-stock` | flag | — | Synchronize Setup stock to a `FixedBox` matching the configured nesting sheet dimensions |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
@@ -1627,6 +1662,8 @@ chipcutter op add [OPTIONS] <PROJECT>
 | `--tabs-width <TABS_WIDTH>` | value | — | Holding tab width (`mm` or expression) |
 | `--tabs-height <TABS_HEIGHT>` | value | — | Holding tab height (`mm` or expression) |
 | `--tabs-shape <TABS_SHAPE>` | value | — | Holding tab cross-section shape (`triangular` or `rectangular`) |
+| `--shared-tabs <SHARED_TABS>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Enable/disable shared holding tabs bridging closely spaced adjacent contours on `contour_2d` (`true` or `false`) |
+| `--shared-tab-max-gap <SHARED_TAB_MAX_GAP>` | value | — | Maximum wall-to-wall gap for shared holding tab bridges on `contour_2d` (`mm` or expression) |
 | `--rest-mode <REST_MODE>` | value | — | 2.5D Rest machining mode (`disabled`, `prev-tool`, `preceding`) |
 | `--rest-prev-dia <REST_PREV_DIA>` | value | — | Previous cutter diameter for `--rest-mode prev-tool` (`mm` or expression) |
 | `--rest-prev-stock <REST_PREV_STOCK>` | value | — | Previous stock-to-leave for `--rest-mode prev-tool` (`mm` or expression) |
@@ -1690,6 +1727,8 @@ chipcutter op edit [OPTIONS] <PROJECT>
 | `--tabs-width <TABS_WIDTH>` | value | — | Holding tab width (`mm` or expression) |
 | `--tabs-height <TABS_HEIGHT>` | value | — | Holding tab height (`mm` or expression) |
 | `--tabs-shape <TABS_SHAPE>` | value | — | Holding tab cross-section shape (`triangular` or `rectangular`) |
+| `--shared-tabs <SHARED_TABS>` | value | Values: `true`, `false`<br>Arity: `0..=1` | Enable/disable shared holding tabs bridging closely spaced adjacent contours on `contour_2d` (`true` or `false`) |
+| `--shared-tab-max-gap <SHARED_TAB_MAX_GAP>` | value | — | Maximum wall-to-wall gap for shared holding tab bridges on `contour_2d` (`mm` or expression) |
 | `--rest-mode <REST_MODE>` | value | — | 2.5D Rest machining mode (`disabled`, `prev-tool`, `preceding`) |
 | `--rest-prev-dia <REST_PREV_DIA>` | value | — | Previous cutter diameter for `--rest-mode prev-tool` (`mm` or expression) |
 | `--rest-prev-stock <REST_PREV_STOCK>` | value | — | Previous stock-to-leave for `--rest-mode prev-tool` (`mm` or expression) |
@@ -1732,6 +1771,7 @@ chipcutter op select [OPTIONS] <PROJECT>
 | `--edges <EDGES>` | value | — | Comma-separated 3D edge loop IDs (e.g. `12,13`) |
 | `--holes <HOLES>` | value | — | Comma-separated 3D cylindrical hole face IDs (e.g. `4,5`) |
 | `--sketches <SKETCHES>` | value | — | Comma-separated sketch specs (`<sk>`, `<sk>:<sublayer>`, `<sk>/region/<id>`, `<sk>/entity/<id>`, `<sk>/<id>`) |
+| `--part-outer-silhouettes <PART_OUTER_SILHOUETTES>` | value | Arity: `0..=1` | Select outer 2D XY perimeter silhouettes of all included 3D parts (pass bare flag or `all`, or comma-separated part selectors `<model_id>[:<body_idx>][#<instance_id>]`) |
 | `--reverse` | flag | — | Reverse direction on newly added contour/sketch curve selections |
 | `--side-flip` | flag | — | Flip offset side on newly added contour/sketch curve selections |
 | `--clear` | flag | — | Clear existing selections before adding new ones |

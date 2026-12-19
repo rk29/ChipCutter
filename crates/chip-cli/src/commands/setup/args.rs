@@ -42,6 +42,9 @@ pub enum SetupCommands {
     /// Create, update, or clear parametric rectangular, polar, or mirror part patterns in a Setup.
     #[command(name = "pattern-parts")]
     PatternParts(Box<SetupPatternPartsArgs>),
+    /// Nest requested 3D part models and quantities onto a fixed 2D sheet with clearance, margin, and grain rules.
+    #[command(name = "nest-sheet")]
+    NestSheet(Box<SetupNestSheetArgs>),
     /// Configure 4th-axis rotary kinematics (drive mode, axis, chuck dimensions, clearance, unwind).
     #[command(name = "set-rotary")]
     SetRotary(Box<SetupSetRotaryArgs>),
@@ -672,6 +675,51 @@ pub struct SetupPatternPartsArgs {
     /// Remove derived instances for `--pattern-id` (or all patterns when `--pattern-id` is omitted).
     #[arg(long)]
     pub clear: bool,
+    /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Emit structured JSON output to stdout.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SetupNestSheetArgs {
+    /// Path to `.chip.toml` project file.
+    pub project: PathBuf,
+    /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
+    #[arg(long)]
+    pub setup: Option<String>,
+    /// Target sheet width along +X in millimeters (must be > 0).
+    #[arg(long, allow_hyphen_values = true)]
+    pub sheet_width: f64,
+    /// Target sheet height along +Y in millimeters (must be > 0).
+    #[arg(long, allow_hyphen_values = true)]
+    pub sheet_height: f64,
+    /// Perimeter sheet border margin in millimeters (must be >= 0; default `5.0`).
+    #[arg(long, default_value_t = 5.0, allow_hyphen_values = true)]
+    pub margin: f64,
+    /// Explicit inter-part spacing in millimeters (defaults to `6.0` when `--tool-diameter` is omitted).
+    #[arg(long, allow_hyphen_values = true)]
+    pub part_spacing: Option<f64>,
+    /// Optional cutting tool diameter in millimeters enforcing minimum inter-part clearance.
+    #[arg(long, allow_hyphen_values = true)]
+    pub tool_diameter: Option<f64>,
+    /// Grain-direction Z-rotation policy (`locked`, `parallel`, `orthogonal`, or `free`).
+    #[arg(long, default_value = "locked")]
+    pub grain: String,
+    /// Angular step increment in degrees when `--grain free` is active (`(0, 180]`, default `15.0`).
+    #[arg(long, allow_hyphen_values = true)]
+    pub angle_step: Option<f64>,
+    /// Allow local X-mirroring of asymmetric parts during nesting.
+    #[arg(long)]
+    pub allow_mirror: bool,
+    /// Per-part requested quantity `<PART_SELECTOR>=<N>` (repeatable; defaults to 1 per included part).
+    #[arg(long = "qty")]
+    pub qty: Vec<String>,
+    /// Synchronize Setup stock to a `FixedBox` matching the configured nesting sheet dimensions.
+    #[arg(long)]
+    pub sync_stock: bool,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,

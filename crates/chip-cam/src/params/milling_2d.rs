@@ -176,6 +176,10 @@ impl Default for TabProfileKind {
     }
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// Holding tab configuration on a 2D Contour operation (`05-operations.md` §2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HoldingTabsConfig {
@@ -191,6 +195,14 @@ pub struct HoldingTabsConfig {
     pub width: ParamLength,
     #[serde(default = "default_tab_height")]
     pub height: ParamLength,
+    /// Bridge closely spaced opposing nested contours with synchronized shared holding tabs so
+    /// neither adjacent contour severs the shared bridge.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub shared_tabs: bool,
+    /// Optional maximum wall-to-wall gap (`mm`) between opposing contours for shared tab pairing
+    /// (`None` defaults to `tool_diameter * 1.5 + 2.0 mm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_tab_max_gap_mm: Option<ParamLength>,
 }
 
 fn default_tab_width() -> ParamLength {
@@ -210,6 +222,8 @@ impl Default for HoldingTabsConfig {
             profile: TabProfileKind::default(),
             width: default_tab_width(),
             height: default_tab_height(),
+            shared_tabs: false,
+            shared_tab_max_gap_mm: None,
         }
     }
 }
@@ -221,6 +235,9 @@ impl HoldingTabsConfig {
         }
         let _ = self.width.reevaluate(ctx);
         let _ = self.height.reevaluate(ctx);
+        if let Some(gap) = &mut self.shared_tab_max_gap_mm {
+            let _ = gap.reevaluate(ctx);
+        }
     }
 }
 

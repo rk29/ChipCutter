@@ -1,7 +1,7 @@
 mod brep;
 mod sketch;
 
-use chip_cad::{BodyId, CadDocument, EdgeId, FaceId, OrientedEdgeUse, SelectionBinding};
+use chip_cad::{BodyId, CadDocument, EdgeId, FaceId, OrientedEdgeUse, PartKey, SelectionBinding};
 use chip_math::{ArcPolyline2D, DVec2, DVec3, RigidFrame3};
 use chip_sketch::SketchLayer;
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,7 @@ use crate::{setup::ResolvedSetup, wcs::CamError};
 use self::{
     brep::{
         BRepExtractAccum, collect_cylindrical_hole, extract_closed_loop, extract_open_chain,
-        extract_planar_face, finalize_cylindrical_holes,
+        extract_part_outer_silhouettes, extract_planar_face, finalize_cylindrical_holes,
     },
     sketch::{
         SketchExtractAccum, extract_sketch_entity, extract_sketch_layer_all, extract_sketch_region,
@@ -66,6 +66,12 @@ pub enum GeometrySelectionItem {
         reverse: bool,
         #[serde(default)]
         side_flip: bool,
+    },
+    /// Outer 2D XY perimeter silhouettes of included 3D part bodies in the Setup
+    /// (`part_keys` empty = all included bodies/instances in the composed Setup CAD document).
+    PartOuterSilhouettes {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        part_keys: Vec<PartKey>,
     },
 }
 
@@ -127,6 +133,15 @@ impl GeometrySelectionItem {
                 match sub_layer {
                     Some(layer) => format!("Sketch Layer {sketch_id} [{layer}] ({dir}, {side})"),
                     None => format!("All of Sketch {sketch_id} ({dir}, {side})"),
+                }
+            }
+            Self::PartOuterSilhouettes { part_keys } => {
+                if part_keys.is_empty() {
+                    "Outer Silhouettes (All Included Parts)".to_string()
+                } else {
+                    let labels: Vec<String> =
+                        part_keys.iter().map(PartKey::selector_string).collect();
+                    format!("Outer Silhouettes ({})", labels.join(", "))
                 }
             }
         }
@@ -492,6 +507,24 @@ fn extract_selection_features_inner(
                     &mut highlight_sketch_regions,
                     &mut highlight_sketch_entities,
                 );
+            }
+            GeometrySelectionItem::PartOuterSilhouettes { part_keys } => {
+                let mut acc = BRepExtractAccum {
+                    doc,
+                    setup,
+                    stock_top_z,
+                    model_top_z,
+                    wcs_origin_proj,
+                    features: &mut features,
+                    highlight_faces: &mut highlight_faces,
+                    highlight_edges: &mut highlight_edges,
+                    direction_arrows: &mut direction_arrows,
+                    top_candidates: &mut top_candidates,
+                    bottom_candidates: &mut bottom_candidates,
+                    raw_hole_faces: &mut raw_hole_faces,
+                    primary_hole_diameter_mm: &mut primary_hole_diameter_mm,
+                };
+                extract_part_outer_silhouettes(&mut acc, part_keys)?;
             }
         }
     }

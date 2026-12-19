@@ -116,6 +116,7 @@ impl ChipCutterApp {
             is_triangular: is_tri,
             contour_index,
             s_norm,
+            is_shared_bridge: false,
         });
 
         if primary_click {

@@ -436,6 +436,30 @@ pub enum GrainDirectionRule {
 }
 
 impl GrainDirectionRule {
+    /// Parses CLI/MCP grain-direction mode strings (`locked`, `parallel`, `orthogonal`, `free`).
+    pub fn parse(raw: &str, angle_step_deg: Option<f64>) -> Result<Self, CamError> {
+        let norm = raw.trim().to_ascii_lowercase().replace('-', "_");
+        let rule = match norm.as_str() {
+            "locked" | "locked_0" | "0" | "none" => Self::Locked0,
+            "parallel" | "grain_parallel" | "grain_parallel_0_or_180" | "180" | "0_180" => {
+                Self::GrainParallel0Or180
+            }
+            "orthogonal" | "orthogonal_90" | "90" | "ortho" => Self::Orthogonal90,
+            "free" | "free_angle_step" | "angle_step" | "step" => Self::FreeAngleStep {
+                step_deg: angle_step_deg.unwrap_or(15.0),
+            },
+            _ => {
+                return Err(CamError::InvalidParameter {
+                    param: "grain_rule",
+                    value: 0.0,
+                    reason: "expected locked, parallel, orthogonal, or free",
+                });
+            }
+        };
+        rule.validate()?;
+        Ok(rule)
+    }
+
     /// Validates grain rule parameters (`step_deg > 0 && step_deg <= 180` for `FreeAngleStep`).
     pub fn validate(&self) -> Result<(), CamError> {
         if let Self::FreeAngleStep { step_deg } = *self
@@ -561,6 +585,13 @@ impl SheetNestSpec {
                 reason: "must be finite and >= 0.0",
             });
         }
+        if self.effective_part_spacing_mm() <= 0.0 {
+            return Err(CamError::InvalidParameter {
+                param: "part_spacing_mm",
+                value: self.effective_part_spacing_mm(),
+                reason: "effective inter-part spacing (max of part_spacing_mm and tool_diameter_mm) must be > 0.0",
+            });
+        }
         self.grain_rule.validate()?;
         for q in &self.quantities {
             if q.quantity == 0 {
@@ -573,6 +604,54 @@ impl SheetNestSpec {
         }
         Ok(())
     }
+}
+
+/// Single placed part instance produced by 2D true-shape sheet nesting.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SheetNestPlacementRecord {
+    pub part_key: String,
+    pub source_part: PartSelector,
+    pub instance_id: String,
+    pub translate_xy_mm: [f64; 2],
+    pub rotate_z_deg: f64,
+    pub mirror_x: bool,
+    pub bounds_min_xy_mm: [f64; 2],
+    pub bounds_max_xy_mm: [f64; 2],
+    pub area_mm2: f64,
+}
+
+/// Unplaced overflow part quantity that did not fit within the fixed sheet boundaries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SheetNestOverflow {
+    pub part: PartSelector,
+    pub unplaced_count: u32,
+    pub reason: String,
+}
+
+/// Adjacent placed-instance pair whose wall-to-wall separation falls within shared holding-tab range.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SheetNestSharedTabPair {
+    pub part_a: String,
+    pub part_b: String,
+    pub gap_mm: f64,
+}
+
+/// Structured summary returned by 2D true-shape sheet nesting (`chip-project::nest_setup_sheet`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SheetNestReport {
+    pub setup_id: String,
+    pub sheet_width_mm: f64,
+    pub sheet_height_mm: f64,
+    pub border_margin_mm: f64,
+    pub effective_spacing_mm: f64,
+    pub requested_count: usize,
+    pub placed_count: usize,
+    pub placed_instances: Vec<SheetNestPlacementRecord>,
+    pub unplaced_overflow: Vec<SheetNestOverflow>,
+    pub utilization_pct: f64,
+    pub used_bounds_xy_mm: Option<[[f64; 2]; 2]>,
+    pub stock_synced: bool,
+    pub shared_tab_pairs: Vec<SheetNestSharedTabPair>,
 }
 
 #[cfg(test)]

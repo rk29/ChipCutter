@@ -22,7 +22,7 @@ chipcutter op edit <project> --op <sel> [--setup <sel>] \
 
 chipcutter op select <project> --op <sel> [--setup <sel>] \
   [--faces <ids>] [--edges <ids>] [--holes <ids>] [--sketches <specs>] \
-  [--reverse] [--side-flip] [--clear] [-o <out>] [--json]
+  [--part-outer-silhouettes [all|part1,part2]] [--reverse] [--side-flip] [--clear] [-o <out>] [--json]
 
 chipcutter op suppress <project> --op <sel> [--setup <sel>] [-o <out>] [--json]
 chipcutter op unsuppress <project> --op <sel> [--setup <sel>] [-o <out>] [--json]
@@ -79,7 +79,7 @@ Pass `--strategy <slug>` to `op add` (hyphens or underscores accepted):
 |---|---|
 | `--boundary-mode <mode>` | `stock`, `model-box`, `silhouette`, `selected` (3D & Facing strategies). |
 | `--tool-containment <mode>` | `center`, `inside`, `outside` (+ `--boundary-offset <expr>`). |
-| `--tabs-count <n>`, `--tabs-width <expr>`, `--tabs-height <expr>`, `--tabs-shape <triangular\|rectangular>` | Holding tabs for `contour-2d` (`--tabs-count 0` disables). |
+| `--tabs-count <n>`, `--tabs-width <expr>`, `--tabs-height <expr>`, `--tabs-shape <triangular\|rectangular>`, `--shared-tabs [bool]`, `--shared-tab-max-gap <expr>` | Holding tabs and synchronized shared holding bridges between closely spaced nested contours for `contour-2d` (`--tabs-count 0` disables). |
 | `--rest-mode <disabled\|prev-tool\|preceding>` | Rest machining (`--rest-prev-dia`, `--rest-prev-stock` for `prev-tool`; `--rest-sources <op_ids>` for `preceding`). |
 | `--feed-opt <bool>`, `--feed-opt-min-frac <0.05..1.0>`, `--feed-opt-chip-thinning <bool>` | Engagement-aware corner slowdown & constant-chipload boost. |
 | `--rotary-mode <none\|indexed\|wrap>`, `--rotary-angle <deg>`, `--wrap-radius <expr>` | Operation-level 3+1 indexed angle or cylindrical 2D-to-rotary wrap. |

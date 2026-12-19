@@ -131,6 +131,16 @@ chipcutter setup pattern-parts <project> --mode <rect|polar|mirror|clear> [--set
   [--clear] [-o <out>] [--json]
 ```
 
+### `setup nest-sheet`
+Deterministically nests 3D part models and requested instance quantities onto a fixed 2D sheet using true-shape silhouettes, tool-diameter spacing, border margin, grain-direction rotation rules (`locked`, `parallel`, `orthogonal`, `free`), optional X-mirroring, optional `FixedBox` stock synchronization, and structured utilization/overflow reporting:
+
+```bash
+chipcutter setup nest-sheet <project> --sheet-width <mm> --sheet-height <mm> [--setup <sel>] \
+  [--margin <mm>] [--part-spacing <mm>] [--tool-diameter <mm>] \
+  [--grain <locked|parallel|orthogonal|free>] [--angle-step <deg>] [--allow-mirror] \
+  [--qty <PART_SELECTOR=N> ...] [--sync-stock] [-o <out>] [--json]
+```
+
 ---
 
 ## 4. `setup set-wcs`

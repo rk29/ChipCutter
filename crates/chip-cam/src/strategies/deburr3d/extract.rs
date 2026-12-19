@@ -408,7 +408,8 @@ pub(super) fn extract_selected_edge_chains(
             }
             GeometrySelectionItem::SketchRegion { .. }
             | GeometrySelectionItem::SketchEntity { .. }
-            | GeometrySelectionItem::SketchLayerAll { .. } => {}
+            | GeometrySelectionItem::SketchLayerAll { .. }
+            | GeometrySelectionItem::PartOuterSilhouettes { .. } => {}
         }
     }
 

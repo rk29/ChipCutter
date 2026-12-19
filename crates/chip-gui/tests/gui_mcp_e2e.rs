@@ -306,7 +306,7 @@ fn gui_mcp_e2e_live_authoring_controls_undo_redo_and_viewport_png_capture() {
             .as_array()
             .unwrap()
             .len(),
-        61
+        62
     );
     assert_eq!(
         call(&mut app, 4, "resources/list", json!({}))["resources"]

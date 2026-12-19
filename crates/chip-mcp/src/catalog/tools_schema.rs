@@ -1,4 +1,4 @@
-//! Complete JSON Schema Draft 2020-12 definitions for all 52 core CAM tools
+//! Complete JSON Schema Draft 2020-12 definitions for all 53 core CAM tools
 //! (`specs/13-mcp-automation.md` §6).
 
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ fn tool_open(
     }
 }
 
-/// Returns all 52 core CAM tool definitions shared between standalone headless and GUI MCP modes.
+/// Returns all 53 core CAM tool definitions shared between standalone headless and GUI MCP modes.
 #[must_use]
 pub fn core_tool_definitions() -> Vec<ToolDefinition> {
     vec![
@@ -508,6 +508,37 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             rw_annotations(false),
         ),
         tool(
+            "setup_nest_sheet",
+            "Deterministically nest 3D part models and requested instance quantities onto a fixed 2D sheet using true-shape silhouettes, tool-diameter spacing, border margin, grain-direction rotation rules, optional mirror flipping, optional FixedBox stock synchronization, and overflow/utilization reporting.",
+            json!({
+                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index (default Setup 0)." },
+                "setup_id": { "type": "string", "description": "Alias for setup." },
+                "sheet_width_mm": { "type": "number", "description": "Target sheet width along +X in mm (must be > 0)." },
+                "sheet_height_mm": { "type": "number", "description": "Target sheet height along +Y in mm (must be > 0)." },
+                "border_margin_mm": { "type": "number", "description": "Perimeter sheet border margin in mm (>= 0, default 5.0)." },
+                "part_spacing_mm": { "type": "number", "description": "Explicit inter-part clearance spacing in mm (effective spacing = max(part_spacing_mm, tool_diameter_mm))." },
+                "tool_diameter_mm": { "type": "number", "description": "Optional cutter diameter in mm enforcing minimum inter-part clearance." },
+                "grain_rule": { "type": "string", "enum": ["locked", "parallel", "orthogonal", "free"], "description": "Grain-direction Z-rotation policy ('locked' = 0°, 'parallel' = 0°/180°, 'orthogonal' = 0°/90°/180°/270°, 'free' = angle_step_deg increments)." },
+                "angle_step_deg": { "type": "number", "description": "Angular step increment in degrees when grain_rule='free' (in (0, 180], default 15.0)." },
+                "allow_mirror": { "type": "boolean", "description": "Allow X-mirroring asymmetric parts during nesting (default false)." },
+                "sync_stock": { "type": "boolean", "description": "Synchronize Setup stock to FixedBox matching the configured sheet dimensions (default false)." },
+                "quantities": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "part": { "type": "string", "description": "Source part selector '<model_id>[:<body_index>]'." },
+                            "quantity": { "type": "integer", "description": "Requested instance count (>= 1)." }
+                        },
+                        "required": ["part", "quantity"]
+                    },
+                    "description": "Optional list of per-part requested quantities (defaults to 1 of each included source part)."
+                }
+            }),
+            &["sheet_width_mm", "sheet_height_mm"],
+            rw_annotations(false),
+        ),
+        tool(
             "setup_set_rotary",
             "Configure 4th-axis rotary machining settings on a Setup (disabled, indexed, or continuous mode, axis A/B/C, chuck geometry, clearance radius).",
             json!({
@@ -820,6 +851,9 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "tabs_count": { "type": "integer", "description": "Holding tab count for contour_2d." },
                 "tabs_width": { "type": "string", "description": "Holding tab width in mm." },
                 "tabs_height": { "type": "string", "description": "Holding tab height in mm." },
+                "tabs_shape": { "type": "string", "enum": ["triangular", "rectangular"], "description": "Holding tab cross-section shape for contour_2d." },
+                "shared_tabs": { "type": "boolean", "description": "Bridge closely spaced adjacent nested contours with synchronized shared holding tabs on contour_2d." },
+                "shared_tab_max_gap_mm": { "type": "string", "description": "Maximum wall-to-wall gap (mm or expression) between adjacent contours for shared holding tabs." },
                 "params_patch": { "type": "object", "description": "Optional JSON patch merged into strategy params." }
             }),
             &["strategy"],
@@ -849,6 +883,12 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "plunge_feed": { "type": "number", "description": "Plunge feedrate override (mm/min)." },
                 "rest_mode": { "type": "string", "enum": ["off", "preceding", "reference_tool"], "description": "2.5D/3D rest machining mode." },
                 "feed_opt": { "type": "boolean", "description": "Enable/disable corner feedrate optimization." },
+                "tabs_count": { "type": "integer", "description": "Holding tab count for contour_2d (0 disables)." },
+                "tabs_width": { "type": "string", "description": "Holding tab width in mm." },
+                "tabs_height": { "type": "string", "description": "Holding tab height in mm." },
+                "tabs_shape": { "type": "string", "enum": ["triangular", "rectangular"], "description": "Holding tab cross-section shape for contour_2d." },
+                "shared_tabs": { "type": "boolean", "description": "Enable/disable shared holding tabs bridging adjacent nested contours on contour_2d." },
+                "shared_tab_max_gap_mm": { "type": "string", "description": "Maximum wall-to-wall gap (mm or expression, or 'auto') for shared holding tabs on contour_2d." },
                 "params_patch": { "type": "object", "description": "Optional JSON patch merged into strategy params." }
             }),
             &["op"],
@@ -864,7 +904,8 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "faces": { "type": "array", "items": { "type": "integer" }, "description": "Planar B-Rep face IDs." },
                 "holes": { "type": "array", "items": { "type": "integer" }, "description": "Cylindrical hole B-Rep face IDs." },
                 "edges": { "type": "array", "items": { "type": "integer" }, "description": "B-Rep edge IDs." },
-                "sketches": { "type": "array", "items": { "type": "string" }, "description": "Sketch selectors ('<sketch_id>', '<sketch_id>/entity/<entity_id>', or '<sketch_id>/region/<region_id>')." }
+                "sketches": { "type": "array", "items": { "type": "string" }, "description": "Sketch selectors ('<sketch_id>', '<sketch_id>/entity/<entity_id>', or '<sketch_id>/region/<region_id>')." },
+                "part_outer_silhouettes": { "description": "Set true for outer XY silhouettes of all included 3D parts, or an array of '<model_id>[:<body_index>][#<instance_id>]' selectors." }
             }),
             &["op"],
             rw_annotations(false),

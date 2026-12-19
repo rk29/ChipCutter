@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.46.0 · Auto-Generated from clap · 135 Commands · 1212 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.46.0 · Auto-Generated from clap · 136 Commands · 1231 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -702,14 +702,14 @@ layout: null
         </div>
         <div class="cli-filter-row">
           <div class="cli-pills" role="group" aria-label="Filter by category">
-            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">135</span></button>
-            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">81</span></button>
+            <button type="button" class="cli-pill active" data-filter="all" aria-pressed="true">All <span class="pill-count">136</span></button>
+            <button type="button" class="cli-pill" data-filter="authoring" aria-pressed="false">Authoring <span class="pill-count">82</span></button>
             <button type="button" class="cli-pill" data-filter="analysis-import" aria-pressed="false">Analysis &amp; Import <span class="pill-count">9</span></button>
             <button type="button" class="cli-pill" data-filter="pipeline" aria-pressed="false">Pipeline <span class="pill-count">5</span></button>
             <button type="button" class="cli-pill" data-filter="libraries-profiles" aria-pressed="false">Libraries &amp; Profiles <span class="pill-count">34</span></button>
             <button type="button" class="cli-pill" data-filter="automation" aria-pressed="false">Automation <span class="pill-count">6</span></button>
           </div>
-          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 135 of 135 commands</div>
+          <div id="cli-match-count" class="cli-match-count" aria-live="polite">Showing 136 of 136 commands</div>
         </div>
       </div>
     </div>
@@ -754,6 +754,7 @@ layout: null
           <li class="toc-d1" data-toc-cmd="cmd-setup-arrange-parts" data-toc-cat="authoring"><a href="#cmd-setup-arrange-parts"><code>arrange-parts</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-align-parts" data-toc-cat="authoring"><a href="#cmd-setup-align-parts"><code>align-parts</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-pattern-parts" data-toc-cat="authoring"><a href="#cmd-setup-pattern-parts"><code>pattern-parts</code></a></li>
+          <li class="toc-d1" data-toc-cmd="cmd-setup-nest-sheet" data-toc-cat="authoring"><a href="#cmd-setup-nest-sheet"><code>nest-sheet</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-rotary" data-toc-cat="authoring"><a href="#cmd-setup-set-rotary"><code>set-rotary</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-post" data-toc-cat="authoring"><a href="#cmd-setup-set-post"><code>set-post</code></a></li>
           <li class="toc-d1" data-toc-cmd="cmd-setup-set-target-bodies" data-toc-cat="authoring"><a href="#cmd-setup-set-target-bodies"><code>set-target-bodies</code></a></li>
@@ -918,7 +919,7 @@ chipcutter --version</code></pre>
 
       <section class="cli-cat-section" id="cat-authoring" data-category-section="authoring">
         <div class="cli-cat-head">
-          <h2>Authoring <span class="cat-count">81 commands</span></h2>
+          <h2>Authoring <span class="cat-count">82 commands</span></h2>
           <p>Scriptable project, setup, WCS, oriented stock, parametric 2D sketch, CAM operation, keep-out, and 3D workholding authoring.</p>
         </div>
         <article class="cmd-card cmd-depth-0" id="cmd-project" data-cmd-slug="cmd-project" data-category="authoring" data-search="chipcutter project cmd-project authoring project lifecycle, metadata, machine swap, and model authoring (`new`, `info`, `set-properties`, `swap-machine`, `add-model`, `list-models`, `remove-model`, `save`) new info set-properties swap-machine add-model list-models remove-model save">
@@ -1533,12 +1534,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-setup" data-cmd-slug="cmd-setup" data-category="authoring" data-search="chipcutter setup cmd-setup authoring clamping setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`) list inspect list-parts add duplicate remove reorder set-stock set-wcs set-model-pose set-part-pose arrange-parts align-parts pattern-parts set-rotary set-post set-target-bodies">
+        <article class="cmd-card cmd-depth-0" id="cmd-setup" data-cmd-slug="cmd-setup" data-category="authoring" data-search="chipcutter setup cmd-setup authoring clamping setup authoring (`list`, `inspect`, `list-parts`, `add`, `duplicate`, `remove`, `reorder`, `set-stock`, `set-wcs`, `set-model-pose`, `set-part-pose`, `set-rotary`, `set-post`, `set-target-bodies`) list inspect list-parts add duplicate remove reorder set-stock set-wcs set-model-pose set-part-pose arrange-parts align-parts pattern-parts nest-sheet set-rotary set-post set-target-bodies">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter setup</code>
-                <span class="badge badge-group">17 subcommands</span>
+                <span class="badge badge-group">18 subcommands</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -1568,6 +1569,7 @@ chipcutter --version</code></pre>
                   <a class="cmd-subchip" href="#cmd-setup-arrange-parts"><code>arrange-parts</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-align-parts"><code>align-parts</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-pattern-parts"><code>pattern-parts</code></a>
+                  <a class="cmd-subchip" href="#cmd-setup-nest-sheet"><code>nest-sheet</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-rotary"><code>set-rotary</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-post"><code>set-post</code></a>
                   <a class="cmd-subchip" href="#cmd-setup-set-target-bodies"><code>set-target-bodies</code></a>
@@ -3083,6 +3085,127 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Remove derived instances for <code>--pattern-id</code> (or all patterns when <code>--pattern-id</code> is omitted)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional output <code>.chip.toml</code> path (overwrites <code>project</code> in place if omitted)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--json</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Emit structured JSON output to stdout</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </article>
+        <article class="cmd-card cmd-depth-1" id="cmd-setup-nest-sheet" data-cmd-slug="cmd-setup-nest-sheet" data-category="authoring" data-search="chipcutter setup nest-sheet cmd-setup-nest-sheet authoring nest requested 3d part models and quantities onto a fixed 2d sheet with clearance, margin, and grain rules path to `.chip.toml` project file --setup target setup (0-based index, id, or name; defaults to setup 0) --sheet-width target sheet width along +x in millimeters (must be &gt; 0) --sheet-height target sheet height along +y in millimeters (must be &gt; 0) --margin 5 perimeter sheet border margin in millimeters (must be &gt;= 0; default `5.0`) --part-spacing explicit inter-part spacing in millimeters (defaults to `6.0` when `--tool-diameter` is omitted) --tool-diameter optional cutting tool diameter in millimeters enforcing minimum inter-part clearance --grain locked grain-direction z-rotation policy (`locked`, `parallel`, `orthogonal`, or `free`) --angle-step angular step increment in degrees when `--grain free` is active (`(0, 180]`, default `15.0`) --allow-mirror allow local x-mirroring of asymmetric parts during nesting --qty per-part requested quantity `&lt;part_selector&gt;=&lt;n&gt;` (repeatable; defaults to 1 per included part) --sync-stock synchronize setup stock to a `fixedbox` matching the configured nesting sheet dimensions --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+          <details class="cmd-details" open>
+            <summary class="cmd-summary">
+              <div class="cmd-title-row">
+                <code class="cmd-invocation">chipcutter setup nest-sheet</code>
+                <span class="badge badge-muted">14 args</span>
+                <span class="badge badge-cat">Authoring</span>
+              </div>
+              <div class="cmd-summary-actions">
+                <a class="cli-anchor" href="#cmd-setup-nest-sheet" aria-label="Permalink to chipcutter setup nest-sheet">#</a>
+              </div>
+            </summary>
+            <div class="cmd-body">
+              <p class="cmd-about">Nest requested 3D part models and quantities onto a fixed 2D sheet with clearance, margin, and grain rules</p>
+              <div class="cli-code-wrap">
+                <pre><code>chipcutter setup nest-sheet [OPTIONS] &lt;PROJECT&gt;</code></pre>
+                <button type="button" class="cli-copy-btn" data-copy="chipcutter setup nest-sheet">Copy</button>
+              </div>
+              <div class="cmd-subheading">Positional Arguments</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Argument</th><th>Status</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>&lt;PROJECT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Path to <code>.chip.toml</code> project file</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="cmd-subheading">Options &amp; Flags</div>
+              <div class="cli-table-wrap">
+                <table class="cli-table">
+                  <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-flag"><code>--setup &lt;SETUP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target Setup (0-based index, ID, or name; defaults to Setup 0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--sheet-width &lt;SHEET_WIDTH&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target sheet width along +X in millimeters (must be &gt; 0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--sheet-height &lt;SHEET_HEIGHT&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target sheet height along +Y in millimeters (must be &gt; 0)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--margin &lt;MARGIN&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>5</code></div></td>
+                      <td class="col-desc">Perimeter sheet border margin in millimeters (must be &gt;= 0; default <code>5.0</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--part-spacing &lt;PART_SPACING&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Explicit inter-part spacing in millimeters (defaults to <code>6.0</code> when <code>--tool-diameter</code> is omitted)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--tool-diameter &lt;TOOL_DIAMETER&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional cutting tool diameter in millimeters enforcing minimum inter-part clearance</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--grain &lt;GRAIN&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>locked</code></div></td>
+                      <td class="col-desc">Grain-direction Z-rotation policy (<code>locked</code>, <code>parallel</code>, <code>orthogonal</code>, or <code>free</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--angle-step &lt;ANGLE_STEP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Angular step increment in degrees when <code>--grain free</code> is active (<code>(0, 180]</code>, default <code>15.0</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--allow-mirror</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Allow local X-mirroring of asymmetric parts during nesting</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--qty &lt;QTY&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-sub">repeatable</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Per-part requested quantity <code>&lt;PART_SELECTOR&gt;=&lt;N&gt;</code> (repeatable; defaults to 1 per included part)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--sync-stock</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Synchronize Setup stock to a <code>FixedBox</code> matching the configured nesting sheet dimensions</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
@@ -5243,12 +5366,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-op-add" data-cmd-slug="cmd-op-add" data-category="authoring" data-search="chipcutter op add cmd-op-add authoring add a new cam operation of any of the 18 strategies (plus `adaptive-2d`) to a setup path to `.chip.toml` project file --setup target setup (0-based index, id, or name; defaults to setup 0) --strategy operation strategy kind (all 18 strategies + `adaptive-2d`: `facing`, `contour-2d`, `pocket-2d`, `adaptive-2d`, `drill-bore`, `chamfer-trace`, `vcarve`, `waterline-3d`, `adaptive-3d`, `parallel-3d`, `scallop-3d`, `pencil-3d`, `deburr-3d`, `rotary-2linear`, `rotary-4axis-sim`, `thread-mill`, `slot-undercut`, `dovetail`, `undercut-3d`) --tool optional cutting tool id, number (`t1` / `1`), or name from project or unified global tool library (auto-selects first compatible tool if omitted) --config-dir override user configuration root directory for global tool/machine lookup --id optional explicit operation id --name optional operation display name --preset optional preset id override on the assigned tool (`auto` / `__auto_material__` selects dynamic physics-derived feeds/speeds; `none` clears) --clearance clearance z height spec (e.g. `setup_clearance`, `stock_top+10`) --retract retract z height spec (e.g. `setup_retract`, `stock_top+5`) --feed-height feed z height spec (e.g. `operation_top+2`) --top top z height spec (e.g. `from_selection`, `stock_top`, `model_top+0.5`) --bottom bottom z height spec (e.g. `from_selection`, `model_bottom`, `stock_top-5`) --heights-json partial or full `operationheights` json patch (inline or `@file.json`) --stepdown maximum axial stepdown (`mm` or expression, e.g. `2.5` or `tool_d * 0.5`) --multiple-depths true false enable/disable multi-depth stepping (`true` or `false`) --stepover strategy radial stepover / optimal load (`mm` or expression) --stock-radial radial stock to leave (`mm` or expression) --stock-axial axial stock to leave (`mm` or expression) --rpm override spindle speed (`rpm`) --feed override cutting feedrate (`mm/min`) --plunge-feed override plunge feedrate (`mm/min`) --boundary-mode 3d / facing machining boundary mode (`stock`, `model-box`, `silhouette`, `selected`) --tool-containment tool containment relative to boundary (`center`, `inside`, `outside`) --boundary-offset boundary radial offset (`mm` or expression) --tabs-count automatic holding tab count (`&gt; 0` enables holding tabs on `contour_2d`; `0` disables) --tabs-width holding tab width (`mm` or expression) --tabs-height holding tab height (`mm` or expression) --tabs-shape holding tab cross-section shape (`triangular` or `rectangular`) --rest-mode 2.5d rest machining mode (`disabled`, `prev-tool`, `preceding`) --rest-prev-dia previous cutter diameter for `--rest-mode prev-tool` (`mm` or expression) --rest-prev-stock previous stock-to-leave for `--rest-mode prev-tool` (`mm` or expression) --rest-sources comma-separated upstream op ids for `--rest-mode preceding` (empty = all preceding ops) --feed-opt true false enable/disable engagement-aware feedrate optimization (`true` or `false`) --feed-opt-min-frac minimum corner slowdown feed fraction (`0.15..=1.0`) --feed-opt-chip-thinning true false enable/disable constant-chipload chip-thinning boost inside feed optimization --rotary-mode operation-level rotary mode (`none`, `indexed`, `wrap`) --rotary-angle indexed 3+1 rotary angle (`deg`) or wrap angular offset (`deg`) --wrap-radius cylindrical wrap radius (`mm` or expression) for `--rotary-mode wrap` --params-json partial or full strategy parameter json patch merged into `operation.strategy` (inline or `@file.json`) --passes-json partial or full `passesparams` json patch (inline or `@file.json`) --linking-json partial or full `linkingparams` json patch (inline or `@file.json`) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-op-add" data-cmd-slug="cmd-op-add" data-category="authoring" data-search="chipcutter op add cmd-op-add authoring add a new cam operation of any of the 18 strategies (plus `adaptive-2d`) to a setup path to `.chip.toml` project file --setup target setup (0-based index, id, or name; defaults to setup 0) --strategy operation strategy kind (all 18 strategies + `adaptive-2d`: `facing`, `contour-2d`, `pocket-2d`, `adaptive-2d`, `drill-bore`, `chamfer-trace`, `vcarve`, `waterline-3d`, `adaptive-3d`, `parallel-3d`, `scallop-3d`, `pencil-3d`, `deburr-3d`, `rotary-2linear`, `rotary-4axis-sim`, `thread-mill`, `slot-undercut`, `dovetail`, `undercut-3d`) --tool optional cutting tool id, number (`t1` / `1`), or name from project or unified global tool library (auto-selects first compatible tool if omitted) --config-dir override user configuration root directory for global tool/machine lookup --id optional explicit operation id --name optional operation display name --preset optional preset id override on the assigned tool (`auto` / `__auto_material__` selects dynamic physics-derived feeds/speeds; `none` clears) --clearance clearance z height spec (e.g. `setup_clearance`, `stock_top+10`) --retract retract z height spec (e.g. `setup_retract`, `stock_top+5`) --feed-height feed z height spec (e.g. `operation_top+2`) --top top z height spec (e.g. `from_selection`, `stock_top`, `model_top+0.5`) --bottom bottom z height spec (e.g. `from_selection`, `model_bottom`, `stock_top-5`) --heights-json partial or full `operationheights` json patch (inline or `@file.json`) --stepdown maximum axial stepdown (`mm` or expression, e.g. `2.5` or `tool_d * 0.5`) --multiple-depths true false enable/disable multi-depth stepping (`true` or `false`) --stepover strategy radial stepover / optimal load (`mm` or expression) --stock-radial radial stock to leave (`mm` or expression) --stock-axial axial stock to leave (`mm` or expression) --rpm override spindle speed (`rpm`) --feed override cutting feedrate (`mm/min`) --plunge-feed override plunge feedrate (`mm/min`) --boundary-mode 3d / facing machining boundary mode (`stock`, `model-box`, `silhouette`, `selected`) --tool-containment tool containment relative to boundary (`center`, `inside`, `outside`) --boundary-offset boundary radial offset (`mm` or expression) --tabs-count automatic holding tab count (`&gt; 0` enables holding tabs on `contour_2d`; `0` disables) --tabs-width holding tab width (`mm` or expression) --tabs-height holding tab height (`mm` or expression) --tabs-shape holding tab cross-section shape (`triangular` or `rectangular`) --shared-tabs true false enable/disable shared holding tabs bridging closely spaced adjacent contours on `contour_2d` (`true` or `false`) --shared-tab-max-gap maximum wall-to-wall gap for shared holding tab bridges on `contour_2d` (`mm` or expression) --rest-mode 2.5d rest machining mode (`disabled`, `prev-tool`, `preceding`) --rest-prev-dia previous cutter diameter for `--rest-mode prev-tool` (`mm` or expression) --rest-prev-stock previous stock-to-leave for `--rest-mode prev-tool` (`mm` or expression) --rest-sources comma-separated upstream op ids for `--rest-mode preceding` (empty = all preceding ops) --feed-opt true false enable/disable engagement-aware feedrate optimization (`true` or `false`) --feed-opt-min-frac minimum corner slowdown feed fraction (`0.15..=1.0`) --feed-opt-chip-thinning true false enable/disable constant-chipload chip-thinning boost inside feed optimization --rotary-mode operation-level rotary mode (`none`, `indexed`, `wrap`) --rotary-angle indexed 3+1 rotary angle (`deg`) or wrap angular offset (`deg`) --wrap-radius cylindrical wrap radius (`mm` or expression) for `--rotary-mode wrap` --params-json partial or full strategy parameter json patch merged into `operation.strategy` (inline or `@file.json`) --passes-json partial or full `passesparams` json patch (inline or `@file.json`) --linking-json partial or full `linkingparams` json patch (inline or `@file.json`) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter op add</code>
-                <span class="badge badge-muted">44 args</span>
+                <span class="badge badge-muted">46 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -5449,6 +5572,18 @@ chipcutter --version</code></pre>
                       <td class="col-desc">Holding tab cross-section shape (<code>triangular</code> or <code>rectangular</code>)</td>
                     </tr>
                     <tr>
+                      <td class="col-flag"><code>--shared-tabs &lt;SHARED_TABS&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Values:</span> <code class="enum-pill">true</code> <code class="enum-pill">false</code></div><div class="meta-line"><span class="meta-label">Arity:</span> <code>0..=1</code></div></td>
+                      <td class="col-desc">Enable/disable shared holding tabs bridging closely spaced adjacent contours on <code>contour_2d</code> (<code>true</code> or <code>false</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--shared-tab-max-gap &lt;SHARED_TAB_MAX_GAP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Maximum wall-to-wall gap for shared holding tab bridges on <code>contour_2d</code> (<code>mm</code> or expression)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--rest-mode &lt;REST_MODE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
@@ -5544,12 +5679,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-op-edit" data-cmd-slug="cmd-op-edit" data-category="authoring" data-search="chipcutter op edit cmd-op-edit authoring edit an existing operation&#39;s tool, preset, heights, passes, strategy params, rest, or feed-opt (propagating rest dag dirty flags) path to `.chip.toml` project file --op target operation (id, name, or 0-based index) --setup optional setup disambiguator (0-based index, id, or name) --name rename operation --tool change assigned cutting tool (id, number `t1`/`1`, or name from project or unified global tool library) --config-dir override user configuration root directory for global tool/machine lookup --clear-overrides clear all per-operation feed/speed overrides so preset values are inherited --preset optional preset id override on the assigned tool (`auto` / `__auto_material__` selects dynamic physics-derived feeds/speeds; `none` clears) --clearance clearance z height spec (e.g. `setup_clearance`, `stock_top+10`) --retract retract z height spec (e.g. `setup_retract`, `stock_top+5`) --feed-height feed z height spec (e.g. `operation_top+2`) --top top z height spec (e.g. `from_selection`, `stock_top`, `model_top+0.5`) --bottom bottom z height spec (e.g. `from_selection`, `model_bottom`, `stock_top-5`) --heights-json partial or full `operationheights` json patch (inline or `@file.json`) --stepdown maximum axial stepdown (`mm` or expression, e.g. `2.5` or `tool_d * 0.5`) --multiple-depths true false enable/disable multi-depth stepping (`true` or `false`) --stepover strategy radial stepover / optimal load (`mm` or expression) --stock-radial radial stock to leave (`mm` or expression) --stock-axial axial stock to leave (`mm` or expression) --rpm override spindle speed (`rpm`) --feed override cutting feedrate (`mm/min`) --plunge-feed override plunge feedrate (`mm/min`) --boundary-mode 3d / facing machining boundary mode (`stock`, `model-box`, `silhouette`, `selected`) --tool-containment tool containment relative to boundary (`center`, `inside`, `outside`) --boundary-offset boundary radial offset (`mm` or expression) --tabs-count automatic holding tab count (`&gt; 0` enables holding tabs on `contour_2d`; `0` disables) --tabs-width holding tab width (`mm` or expression) --tabs-height holding tab height (`mm` or expression) --tabs-shape holding tab cross-section shape (`triangular` or `rectangular`) --rest-mode 2.5d rest machining mode (`disabled`, `prev-tool`, `preceding`) --rest-prev-dia previous cutter diameter for `--rest-mode prev-tool` (`mm` or expression) --rest-prev-stock previous stock-to-leave for `--rest-mode prev-tool` (`mm` or expression) --rest-sources comma-separated upstream op ids for `--rest-mode preceding` (empty = all preceding ops) --feed-opt true false enable/disable engagement-aware feedrate optimization (`true` or `false`) --feed-opt-min-frac minimum corner slowdown feed fraction (`0.15..=1.0`) --feed-opt-chip-thinning true false enable/disable constant-chipload chip-thinning boost inside feed optimization --rotary-mode operation-level rotary mode (`none`, `indexed`, `wrap`) --rotary-angle indexed 3+1 rotary angle (`deg`) or wrap angular offset (`deg`) --wrap-radius cylindrical wrap radius (`mm` or expression) for `--rotary-mode wrap` --params-json partial or full strategy parameter json patch merged into `operation.strategy` (inline or `@file.json`) --passes-json partial or full `passesparams` json patch (inline or `@file.json`) --linking-json partial or full `linkingparams` json patch (inline or `@file.json`) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-op-edit" data-cmd-slug="cmd-op-edit" data-category="authoring" data-search="chipcutter op edit cmd-op-edit authoring edit an existing operation&#39;s tool, preset, heights, passes, strategy params, rest, or feed-opt (propagating rest dag dirty flags) path to `.chip.toml` project file --op target operation (id, name, or 0-based index) --setup optional setup disambiguator (0-based index, id, or name) --name rename operation --tool change assigned cutting tool (id, number `t1`/`1`, or name from project or unified global tool library) --config-dir override user configuration root directory for global tool/machine lookup --clear-overrides clear all per-operation feed/speed overrides so preset values are inherited --preset optional preset id override on the assigned tool (`auto` / `__auto_material__` selects dynamic physics-derived feeds/speeds; `none` clears) --clearance clearance z height spec (e.g. `setup_clearance`, `stock_top+10`) --retract retract z height spec (e.g. `setup_retract`, `stock_top+5`) --feed-height feed z height spec (e.g. `operation_top+2`) --top top z height spec (e.g. `from_selection`, `stock_top`, `model_top+0.5`) --bottom bottom z height spec (e.g. `from_selection`, `model_bottom`, `stock_top-5`) --heights-json partial or full `operationheights` json patch (inline or `@file.json`) --stepdown maximum axial stepdown (`mm` or expression, e.g. `2.5` or `tool_d * 0.5`) --multiple-depths true false enable/disable multi-depth stepping (`true` or `false`) --stepover strategy radial stepover / optimal load (`mm` or expression) --stock-radial radial stock to leave (`mm` or expression) --stock-axial axial stock to leave (`mm` or expression) --rpm override spindle speed (`rpm`) --feed override cutting feedrate (`mm/min`) --plunge-feed override plunge feedrate (`mm/min`) --boundary-mode 3d / facing machining boundary mode (`stock`, `model-box`, `silhouette`, `selected`) --tool-containment tool containment relative to boundary (`center`, `inside`, `outside`) --boundary-offset boundary radial offset (`mm` or expression) --tabs-count automatic holding tab count (`&gt; 0` enables holding tabs on `contour_2d`; `0` disables) --tabs-width holding tab width (`mm` or expression) --tabs-height holding tab height (`mm` or expression) --tabs-shape holding tab cross-section shape (`triangular` or `rectangular`) --shared-tabs true false enable/disable shared holding tabs bridging closely spaced adjacent contours on `contour_2d` (`true` or `false`) --shared-tab-max-gap maximum wall-to-wall gap for shared holding tab bridges on `contour_2d` (`mm` or expression) --rest-mode 2.5d rest machining mode (`disabled`, `prev-tool`, `preceding`) --rest-prev-dia previous cutter diameter for `--rest-mode prev-tool` (`mm` or expression) --rest-prev-stock previous stock-to-leave for `--rest-mode prev-tool` (`mm` or expression) --rest-sources comma-separated upstream op ids for `--rest-mode preceding` (empty = all preceding ops) --feed-opt true false enable/disable engagement-aware feedrate optimization (`true` or `false`) --feed-opt-min-frac minimum corner slowdown feed fraction (`0.15..=1.0`) --feed-opt-chip-thinning true false enable/disable constant-chipload chip-thinning boost inside feed optimization --rotary-mode operation-level rotary mode (`none`, `indexed`, `wrap`) --rotary-angle indexed 3+1 rotary angle (`deg`) or wrap angular offset (`deg`) --wrap-radius cylindrical wrap radius (`mm` or expression) for `--rotary-mode wrap` --params-json partial or full strategy parameter json patch merged into `operation.strategy` (inline or `@file.json`) --passes-json partial or full `passesparams` json patch (inline or `@file.json`) --linking-json partial or full `linkingparams` json patch (inline or `@file.json`) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter op edit</code>
-                <span class="badge badge-muted">44 args</span>
+                <span class="badge badge-muted">46 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -5750,6 +5885,18 @@ chipcutter --version</code></pre>
                       <td class="col-desc">Holding tab cross-section shape (<code>triangular</code> or <code>rectangular</code>)</td>
                     </tr>
                     <tr>
+                      <td class="col-flag"><code>--shared-tabs &lt;SHARED_TABS&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Values:</span> <code class="enum-pill">true</code> <code class="enum-pill">false</code></div><div class="meta-line"><span class="meta-label">Arity:</span> <code>0..=1</code></div></td>
+                      <td class="col-desc">Enable/disable shared holding tabs bridging closely spaced adjacent contours on <code>contour_2d</code> (<code>true</code> or <code>false</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--shared-tab-max-gap &lt;SHARED_TAB_MAX_GAP&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Maximum wall-to-wall gap for shared holding tab bridges on <code>contour_2d</code> (<code>mm</code> or expression)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--rest-mode &lt;REST_MODE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
@@ -5845,12 +5992,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-op-select" data-cmd-slug="cmd-op-select" data-category="authoring" data-search="chipcutter op select cmd-op-select authoring bind 3d b-rep faces/edges/holes or 2d sketch regions/entities/layers to an operation path to `.chip.toml` project file --op target operation (id, name, or 0-based index) --setup optional setup disambiguator --model optional target part model id for 3d cad face/edge/hole selection (defaults to the primary part model) --faces comma-separated 3d planar face ids (e.g. `0,3`) --edges comma-separated 3d edge loop ids (e.g. `12,13`) --holes comma-separated 3d cylindrical hole face ids (e.g. `4,5`) --sketches comma-separated sketch specs (`&lt;sk&gt;`, `&lt;sk&gt;:&lt;sublayer&gt;`, `&lt;sk&gt;/region/&lt;id&gt;`, `&lt;sk&gt;/entity/&lt;id&gt;`, `&lt;sk&gt;/&lt;id&gt;`) --reverse reverse direction on newly added contour/sketch curve selections --side-flip flip offset side on newly added contour/sketch curve selections --clear clear existing selections before adding new ones --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-op-select" data-cmd-slug="cmd-op-select" data-category="authoring" data-search="chipcutter op select cmd-op-select authoring bind 3d b-rep faces/edges/holes or 2d sketch regions/entities/layers to an operation path to `.chip.toml` project file --op target operation (id, name, or 0-based index) --setup optional setup disambiguator --model optional target part model id for 3d cad face/edge/hole selection (defaults to the primary part model) --faces comma-separated 3d planar face ids (e.g. `0,3`) --edges comma-separated 3d edge loop ids (e.g. `12,13`) --holes comma-separated 3d cylindrical hole face ids (e.g. `4,5`) --sketches comma-separated sketch specs (`&lt;sk&gt;`, `&lt;sk&gt;:&lt;sublayer&gt;`, `&lt;sk&gt;/region/&lt;id&gt;`, `&lt;sk&gt;/entity/&lt;id&gt;`, `&lt;sk&gt;/&lt;id&gt;`) --part-outer-silhouettes select outer 2d xy perimeter silhouettes of all included 3d parts (pass bare flag or `all`, or comma-separated part selectors `&lt;model_id&gt;[:&lt;body_idx&gt;][#&lt;instance_id&gt;]`) --reverse reverse direction on newly added contour/sketch curve selections --side-flip flip offset side on newly added contour/sketch curve selections --clear clear existing selections before adding new ones --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter op select</code>
-                <span class="badge badge-muted">13 args</span>
+                <span class="badge badge-muted">14 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -5923,6 +6070,12 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Comma-separated sketch specs (<code>&lt;sk&gt;</code>, <code>&lt;sk&gt;:&lt;sublayer&gt;</code>, <code>&lt;sk&gt;/region/&lt;id&gt;</code>, <code>&lt;sk&gt;/entity/&lt;id&gt;</code>, <code>&lt;sk&gt;/&lt;id&gt;</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--part-outer-silhouettes &lt;PART_OUTER_SILHOUETTES&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Arity:</span> <code>0..=1</code></div></td>
+                      <td class="col-desc">Select outer 2D XY perimeter silhouettes of all included 3D parts (pass bare flag or <code>all</code>, or comma-separated part selectors <code>&lt;model_id&gt;[:&lt;body_idx&gt;][#&lt;instance_id&gt;]</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--reverse</code></td>

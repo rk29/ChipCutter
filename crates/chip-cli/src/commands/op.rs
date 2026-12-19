@@ -156,6 +156,12 @@ pub struct OpParamFlags {
     /// Holding tab cross-section shape (`triangular` or `rectangular`).
     #[arg(long)]
     pub tabs_shape: Option<String>,
+    /// Enable/disable shared holding tabs bridging closely spaced adjacent contours on `contour_2d` (`true` or `false`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    pub shared_tabs: Option<bool>,
+    /// Maximum wall-to-wall gap for shared holding tab bridges on `contour_2d` (`mm` or expression).
+    #[arg(long)]
+    pub shared_tab_max_gap: Option<String>,
     /// 2.5D Rest machining mode (`disabled`, `prev-tool`, `preceding`).
     #[arg(long)]
     pub rest_mode: Option<String>,
@@ -286,6 +292,9 @@ pub struct OpSelectArgs {
     /// Comma-separated sketch specs (`<sk>`, `<sk>:<sublayer>`, `<sk>/region/<id>`, `<sk>/entity/<id>`, `<sk>/<id>`).
     #[arg(long)]
     pub sketches: Option<String>,
+    /// Select outer 2D XY perimeter silhouettes of all included 3D parts (pass bare flag or `all`, or comma-separated part selectors `<model_id>[:<body_idx>][#<instance_id>]`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "all")]
+    pub part_outer_silhouettes: Option<String>,
     /// Reverse direction on newly added contour/sketch curve selections.
     #[arg(long)]
     pub reverse: bool,
@@ -735,7 +744,9 @@ fn apply_op_param_flags(
     if (flags.tabs_count.is_some()
         || flags.tabs_width.is_some()
         || flags.tabs_height.is_some()
-        || flags.tabs_shape.is_some())
+        || flags.tabs_shape.is_some()
+        || flags.shared_tabs.is_some()
+        || flags.shared_tab_max_gap.is_some())
         && let StrategyParams::Contour2D(c) = &mut strat
     {
         if let Some(cnt) = flags.tabs_count {
@@ -772,6 +783,22 @@ fn apply_op_param_flags(
                 }
             };
             c.tabs.enabled = true;
+        }
+        if let Some(st) = flags.shared_tabs {
+            c.tabs.shared_tabs = st;
+            if st {
+                c.tabs.enabled = true;
+            }
+        }
+        if let Some(ref gap_s) = flags.shared_tab_max_gap {
+            let trimmed = gap_s.trim();
+            if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("none") {
+                c.tabs.shared_tab_max_gap_mm = None;
+            } else {
+                c.tabs.shared_tab_max_gap_mm = Some(parse_param_length_deferred(trimmed, ctx)?);
+                c.tabs.shared_tabs = true;
+                c.tabs.enabled = true;
+            }
         }
     }
 
@@ -1148,7 +1175,7 @@ pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::err
             (None, chip_cad::CadDocument::empty())
         };
 
-    let new_items = build_geometry_selections(
+    let mut new_items = build_geometry_selections(
         &proj,
         &cad_doc,
         &GeometrySelectionQuery {
@@ -1161,6 +1188,22 @@ pub fn run_op_select(args: OpSelectArgs) -> Result<CliExitCode, Box<dyn std::err
             side_flip: args.side_flip,
         },
     )?;
+
+    if let Some(ref raw_sil) = args.part_outer_silhouettes {
+        let trimmed = raw_sil.trim();
+        let part_keys =
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("all") || trimmed == "*" {
+                Vec::new()
+            } else {
+                let mut keys = Vec::new();
+                for tok in split_csv(trimmed) {
+                    let sel = chip_project::parse_part_key_selector(&tok)?;
+                    keys.push(sel.to_part_key());
+                }
+                keys
+            };
+        new_items.push(chip_cam::GeometrySelectionItem::PartOuterSilhouettes { part_keys });
+    }
 
     {
         let op = &mut proj.setups[si].operations[oi];

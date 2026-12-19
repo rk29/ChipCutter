@@ -131,6 +131,10 @@ impl ToolpathSegment3D {
     }
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// Visual 3D marker for a contour holding tab bridge (`08-ui-viewport.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TabMarker3D {
@@ -141,6 +145,9 @@ pub struct TabMarker3D {
     pub is_triangular: bool,
     pub contour_index: usize,
     pub s_norm: f64,
+    /// `true` when this holding tab bridges two closely spaced adjacent nested contours.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_shared_bridge: bool,
 }
 
 /// Summary statistics for a [`GeneratedToolpath`].

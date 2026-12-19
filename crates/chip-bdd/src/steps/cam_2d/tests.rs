@@ -109,6 +109,7 @@ fn negative_facing_pocket_rest_and_rect_tabs_reject_defective_toolpaths() {
         is_triangular: false,
         contour_index: 0,
         s_norm: 0.5,
+        is_shared_bridge: false,
     });
     let tp_rtabs = bt.finish();
     assert!(matches!(

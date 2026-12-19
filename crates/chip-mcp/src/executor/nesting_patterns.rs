@@ -1,10 +1,14 @@
-//! MCP handlers for parametric part patterning (`setup_pattern_parts`) and shared part-selector
-//! parsing helpers (`parse_mcp_part_selector`).
+//! MCP handlers for parametric part patterning (`setup_pattern_parts`), pure-Rust 2D true-shape
+//! sheet nesting (`setup_nest_sheet`), and shared part-selector parsing helpers
+//! (`parse_mcp_part_selector`).
 
-use chip_cam::{MirrorPlane, PartPatternSpec, PartSelector};
+use chip_cam::{
+    GrainDirectionRule, MirrorPlane, PartPatternSpec, PartSelector, SheetNestQuantity,
+    SheetNestSpec,
+};
 use chip_project::{
-    ProjectDocument, apply_part_pattern, compose_setup_cad_document, next_pattern_id,
-    parse_part_key_selector, remove_part_pattern,
+    ProjectDocument, apply_part_pattern, compose_setup_cad_document, nest_setup_sheet,
+    next_pattern_id, parse_part_key_selector, remove_part_pattern,
 };
 use serde_json::{Value, json};
 
@@ -260,4 +264,124 @@ pub(crate) fn tool_setup_pattern_parts(
         "total_instance_count": report.total_instance_count,
         "placements": report.placements,
     }))
+}
+
+fn parse_mcp_nest_quantities(args: &Value) -> Result<Vec<SheetNestQuantity>, String> {
+    let Some(val) = args.get("quantities").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    if let Some(arr) = val.as_array() {
+        let mut out = Vec::with_capacity(arr.len());
+        for (i, item) in arr.iter().enumerate() {
+            let obj = item.as_object().ok_or_else(|| {
+                format!("quantities[{i}] must be an object with 'part' and 'quantity'")
+            })?;
+            let part_raw = obj
+                .get("part")
+                .or_else(|| obj.get("part_key"))
+                .or_else(|| obj.get("model_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("quantities[{i}] missing non-empty 'part' string"))?;
+            let part = parse_part_key_selector(part_raw).map_err(|e| e.to_string())?;
+            let qty = obj
+                .get("quantity")
+                .or_else(|| obj.get("qty"))
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| format!("quantities[{i}] missing integer 'quantity'"))?;
+            out.push(SheetNestQuantity {
+                part,
+                quantity: qty,
+            });
+        }
+        return Ok(out);
+    }
+    if let Some(map) = val.as_object() {
+        let mut out = Vec::with_capacity(map.len());
+        for (k, v) in map {
+            let part = parse_part_key_selector(k).map_err(|e| e.to_string())?;
+            let qty = v
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| format!("quantities['{k}'] must be a non-negative integer"))?;
+            out.push(SheetNestQuantity {
+                part,
+                quantity: qty,
+            });
+        }
+        return Ok(out);
+    }
+    Err(
+        "'quantities' must be an array of {part, quantity} objects or a {part: qty} map"
+            .to_string(),
+    )
+}
+
+pub(crate) fn tool_setup_nest_sheet(
+    project: &mut ProjectDocument,
+    assets: &LoadedCadAssets,
+    args: &Value,
+) -> Result<Value, String> {
+    let setup_sel = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
+    let idx = find_setup_index(project, setup_sel)?;
+
+    let sheet_width_mm = arg_f64(args, "sheet_width_mm")
+        .or_else(|| arg_f64(args, "sheet_width"))
+        .ok_or_else(|| "setup_nest_sheet requires numeric 'sheet_width_mm'".to_string())?;
+    let sheet_height_mm = arg_f64(args, "sheet_height_mm")
+        .or_else(|| arg_f64(args, "sheet_height"))
+        .ok_or_else(|| "setup_nest_sheet requires numeric 'sheet_height_mm'".to_string())?;
+    let border_margin_mm = arg_f64(args, "border_margin_mm")
+        .or_else(|| arg_f64(args, "margin_mm"))
+        .or_else(|| arg_f64(args, "margin"))
+        .unwrap_or(5.0);
+    let tool_diameter_mm =
+        arg_f64(args, "tool_diameter_mm").or_else(|| arg_f64(args, "tool_diameter"));
+    let explicit_spacing =
+        arg_f64(args, "part_spacing_mm").or_else(|| arg_f64(args, "part_spacing"));
+    let part_spacing_mm = match (explicit_spacing, tool_diameter_mm) {
+        (Some(sp), _) => sp,
+        (None, Some(_)) => 0.0,
+        (None, None) => 6.0,
+    };
+
+    let grain_raw = arg_str(args, "grain_rule")
+        .or_else(|| arg_str(args, "grain"))
+        .unwrap_or("locked");
+    let angle_step_deg = arg_f64(args, "angle_step_deg").or_else(|| arg_f64(args, "angle_step"));
+    let grain_rule =
+        GrainDirectionRule::parse(grain_raw, angle_step_deg).map_err(|e| e.to_string())?;
+    let allow_mirror = arg_bool(args, "allow_mirror").unwrap_or(false);
+    let sync_stock = arg_bool(args, "sync_stock").unwrap_or(false);
+    let quantities = parse_mcp_nest_quantities(args)?;
+
+    let spec = SheetNestSpec {
+        sheet_width_mm,
+        sheet_height_mm,
+        border_margin_mm,
+        part_spacing_mm,
+        tool_diameter_mm,
+        grain_rule,
+        allow_mirror,
+        sync_stock,
+        quantities,
+    };
+
+    let report =
+        nest_setup_sheet(project, idx, &assets.part_cads, &spec).map_err(|e| e.to_string())?;
+    if report.placed_count > 0 {
+        let _composed = compose_setup_cad_document(project, idx, &assets.part_cads)?;
+    }
+
+    let mut out = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert(
+            "placements".to_string(),
+            serde_json::to_value(&project.setups[idx].part_placements)
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    Ok(out)
 }

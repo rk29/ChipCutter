@@ -557,6 +557,8 @@ pub fn build_fixture_plate_workflow(
                     profile: TabProfileKind::Rectangular,
                     width: ParamLength::from_mm(config.tab_width_mm),
                     height: ParamLength::from_mm(config.tab_height_mm),
+                    shared_tabs: false,
+                    shared_tab_max_gap_mm: None,
                 };
             }
             setup1_extra_ops.push(contour_op);

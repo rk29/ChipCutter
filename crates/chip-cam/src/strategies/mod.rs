@@ -13,6 +13,7 @@ pub mod rotary2linear;
 pub mod rotary4axis_sim;
 pub mod rotary_wrap;
 pub mod scallop3d;
+pub mod shared_tabs;
 pub mod slot_undercut;
 pub mod thread_mill;
 pub mod undercut3d;

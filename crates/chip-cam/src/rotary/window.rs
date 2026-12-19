@@ -320,7 +320,8 @@ pub fn project_selections_onto_rotary_axis(
                 }
                 GeometrySelectionItem::SketchRegion { .. }
                 | GeometrySelectionItem::SketchEntity { .. }
-                | GeometrySelectionItem::SketchLayerAll { .. } => {
+                | GeometrySelectionItem::SketchLayerAll { .. }
+                | GeometrySelectionItem::PartOuterSilhouettes { .. } => {
                     // Handled via `extracted_selection` above.
                 }
             }

@@ -228,13 +228,13 @@ fn jsonrpc_handshake_versions_errors_and_catalog_integrity() {
     );
     assert_eq!(ping, json!({}));
 
-    // Tools catalog: 51 unique valid schemas
+    // Tools catalog: 53 unique valid schemas
     let tools_res = rpc_ok(
         &mut server,
         json!({"jsonrpc": "2.0", "id": 13, "method": "tools/list"}),
     );
     let tools = tools_res["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 52, "expected all 52 core CAM tools");
+    assert_eq!(tools.len(), 53, "expected all 53 core CAM tools");
     let mut seen_names = BTreeSet::new();
     for t in tools {
         let name = t["name"].as_str().expect("tool name");
@@ -1545,4 +1545,110 @@ fn mcp_setup_pattern_parts_rect_polar_mirror_update_clear_and_validation() {
         call_tool_json(&mut rw, "setup_pattern_parts", json!({ "action": "list" }));
     assert!(!err);
     assert_eq!(after_bad["placement_count"], json!(3));
+}
+
+#[test]
+fn mcp_setup_nest_sheet_and_shared_tabs_e2e_verifies_intact_bridges() {
+    let dir = ScopedTempDir::new("mcp_nest_sheet");
+    let step_path = dir.0.join("plate.step");
+    let step_bytes = chip_fixtures::sample_machined_plate_step().expect("sample plate step");
+    std::fs::write(&step_path, step_bytes.as_bytes()).expect("write plate.step");
+
+    let mut rw = new_server(true, Some(dir.0.clone()));
+    let (err, add_res) = call_tool_json(
+        &mut rw,
+        "project_models",
+        json!({
+            "action": "add",
+            "model_id": "plate",
+            "path": step_path.display().to_string(),
+        }),
+    );
+    assert!(!err, "add plate failed: {add_res}");
+
+    // 1. Nest 2 STEP plates onto a 300x160 mm sheet with 7mm spacing, 10mm margin, and sync_stock=true
+    let (err, nest_res) = call_tool_json(
+        &mut rw,
+        "setup_nest_sheet",
+        json!({
+            "sheet_width_mm": 300.0,
+            "sheet_height_mm": 160.0,
+            "border_margin_mm": 10.0,
+            "part_spacing_mm": 7.0,
+            "tool_diameter_mm": 6.0,
+            "grain_rule": "locked",
+            "sync_stock": true,
+            "quantities": [{ "part": "plate", "quantity": 2 }]
+        }),
+    );
+    assert!(!err, "setup_nest_sheet failed: {nest_res}");
+    assert_eq!(nest_res["placed_count"], json!(2));
+    assert_eq!(nest_res["stock_synced"], json!(true));
+    assert!(
+        nest_res["unplaced_overflow"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    assert!(
+        !nest_res["shared_tab_pairs"].as_array().unwrap().is_empty(),
+        "expected adjacent nested pair within shared tab range: {nest_res}"
+    );
+
+    // 2. Add Contour2D with shared_tabs + PartOuterSilhouettes, generate, and simulate with verify_tabs=true!
+    let (err, op_res) = call_tool_json(
+        &mut rw,
+        "op_add",
+        json!({
+            "strategy": "contour_2d",
+            "id": "op_outer",
+            "tool": "T1",
+            "top": "stock_top",
+            "bottom": "stock_bottom",
+            "multiple_depths": true,
+            "stepdown": "5.0",
+            "stock_radial": "0.0",
+            "stock_axial": "0.0",
+            "tabs_count": 4,
+            "tabs_width": "6.0",
+            "tabs_height": "2.5",
+            "tabs_shape": "rectangular",
+            "shared_tabs": true
+        }),
+    );
+    assert!(!err, "op_add contour_2d failed: {op_res}");
+    let (err, sel_res) = call_tool_json(
+        &mut rw,
+        "op_select",
+        json!({ "op": "op_outer", "part_outer_silhouettes": true }),
+    );
+    assert!(!err, "op_select part_outer_silhouettes failed: {sel_res}");
+
+    let (err, sim_res) = call_tool_json(
+        &mut rw,
+        "simulate",
+        json!({ "engine": "heightmap", "resolution": "fine", "verify_tabs": true }),
+    );
+    assert!(!err, "simulate failed: {sim_res}");
+    assert_eq!(sim_res["passed"], json!(true), "sim failed: {sim_res}");
+    let setup_sim = &sim_res["setups"][0];
+    assert_eq!(setup_sim["critical_error_count"], json!(0));
+    assert_eq!(setup_sim["tab_verification"]["failed_tabs"], json!(0));
+    assert!(
+        setup_sim["tab_verification"]["intact_tabs"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+
+    // 3. Reject non-positive sheet dimensions cleanly without mutating existing placements
+    let (err, bad_res) = call_tool_json(
+        &mut rw,
+        "setup_nest_sheet",
+        json!({
+            "sheet_width_mm": -10.0,
+            "sheet_height_mm": 160.0,
+            "tool_diameter_mm": 6.0
+        }),
+    );
+    assert!(err, "invalid sheet width must be rejected: {bad_res}");
 }

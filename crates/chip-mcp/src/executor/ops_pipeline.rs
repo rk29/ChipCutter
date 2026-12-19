@@ -8,7 +8,7 @@ use std::{
 
 use chip_cam::{
     MachinabilitySeverity, OperationKind, RestMachiningMode, StrategyParams, TabPlacementMode,
-    apply_machinability_fix,
+    TabProfileKind, apply_machinability_fix,
 };
 use chip_demos::SAMPLE_CATALOG;
 use chip_machines::load_available_machines_in;
@@ -162,22 +162,63 @@ fn apply_op_edits(
         }
     }
 
-    if let Some(tabs_count) = arg_u32(args, "tabs_count")
-        && let Some(StrategyParams::Contour2D(ref mut c)) = op.strategy
-    {
-        c.tabs.enabled = tabs_count > 0;
-        if tabs_count > 0 {
-            c.tabs.placement = TabPlacementMode::Automatic {
-                count: tabs_count,
-                by_spacing: false,
-                target_spacing: ParamLength::from_mm(60.0),
-            };
+    if let Some(StrategyParams::Contour2D(ref mut c)) = op.strategy {
+        if let Some(tabs_count) = arg_u32(args, "tabs_count") {
+            c.tabs.enabled = tabs_count > 0;
+            if tabs_count > 0 {
+                c.tabs.placement = TabPlacementMode::Automatic {
+                    count: tabs_count,
+                    by_spacing: false,
+                    target_spacing: ParamLength::from_mm(60.0),
+                };
+            }
         }
         if let Some(tw) = arg_str(args, "tabs_width") {
             c.tabs.width = parse_param_length(tw, &eval_ctx)?;
+            c.tabs.enabled = true;
         }
         if let Some(th) = arg_str(args, "tabs_height") {
             c.tabs.height = parse_param_length(th, &eval_ctx)?;
+            c.tabs.enabled = true;
+        }
+        if let Some(ts) = arg_str(args, "tabs_shape") {
+            c.tabs.profile = match ts.trim().to_ascii_lowercase().as_str() {
+                "rectangular" | "rect" => TabProfileKind::Rectangular,
+                "triangular" | "tri" => TabProfileKind::Triangular {
+                    ramp_angle_deg: 25.0,
+                },
+                other => {
+                    return Err(format!(
+                        "invalid tabs_shape '{other}'; expected 'triangular' or 'rectangular'"
+                    ));
+                }
+            };
+            c.tabs.enabled = true;
+        }
+        if let Some(st) = arg_bool(args, "shared_tabs") {
+            c.tabs.shared_tabs = st;
+            if st {
+                c.tabs.enabled = true;
+            }
+        }
+        if let Some(val) = args.get("shared_tab_max_gap_mm").filter(|v| !v.is_null()) {
+            if let Some(num) = val.as_f64() {
+                if !num.is_finite() || num < 0.0 {
+                    return Err("'shared_tab_max_gap_mm' must be finite and >= 0".to_string());
+                }
+                c.tabs.shared_tab_max_gap_mm = Some(ParamLength::from_mm(num));
+                c.tabs.shared_tabs = true;
+                c.tabs.enabled = true;
+            } else if let Some(s) = val.as_str() {
+                let trimmed = s.trim();
+                if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("none") {
+                    c.tabs.shared_tab_max_gap_mm = None;
+                } else {
+                    c.tabs.shared_tab_max_gap_mm = Some(parse_param_length(trimmed, &eval_ctx)?);
+                    c.tabs.shared_tabs = true;
+                    c.tabs.enabled = true;
+                }
+            }
         }
     }
 
@@ -389,6 +430,30 @@ pub(crate) fn tool_op_select(
         }
     }
     new_items.extend(build_sketch_selections(project, &sketches)?);
+
+    if let Some(sil_val) = args.get("part_outer_silhouettes").filter(|v| !v.is_null()) {
+        if sil_val.as_bool() == Some(true) {
+            new_items.push(chip_cam::GeometrySelectionItem::PartOuterSilhouettes {
+                part_keys: Vec::new(),
+            });
+        } else if let Some(arr) = sil_val.as_array() {
+            let mut part_keys = Vec::with_capacity(arr.len());
+            for item in arr {
+                let raw = item.as_str().ok_or_else(|| {
+                    "'part_outer_silhouettes' array elements must be part selector strings"
+                        .to_string()
+                })?;
+                let sel = chip_project::parse_part_key_selector(raw).map_err(|e| e.to_string())?;
+                part_keys.push(sel.to_part_key());
+            }
+            new_items.push(chip_cam::GeometrySelectionItem::PartOuterSilhouettes { part_keys });
+        } else if sil_val.as_bool() != Some(false) {
+            return Err(
+                "'part_outer_silhouettes' must be a boolean or array of part selector strings"
+                    .to_string(),
+            );
+        }
+    }
 
     let op = &mut project.setups[si].operations[oi];
     if mode == "append" {

@@ -811,23 +811,35 @@ fn verify_setup_tabs(
             let min_bridge_z = part_bottom_z + (tab.height_mm * 0.45).max(0.35);
             let center_xy = DVec2::new(tab.center_wcs.x, tab.center_wcs.y);
             let tan = tab.tangent_xy.normalize_or_zero();
-            let n_left = DVec2::new(-tan.y, tan.x);
-            let n_right = -n_left;
-            let kerf_left = center_xy + n_left * tool_radius_mm;
-            let kerf_right = center_xy + n_right * tool_radius_mm;
             let shift = tan * (tab.width_mm + tool_radius_mm + 2.0);
-            let away_left_z = sim
-                .final_stock
-                .sample_stock_z(kerf_left.x + shift.x, kerf_left.y + shift.y)
-                .unwrap_or(part_bottom_z);
-            let away_right_z = sim
-                .final_stock
-                .sample_stock_z(kerf_right.x + shift.x, kerf_right.y + shift.y)
-                .unwrap_or(part_bottom_z);
-            let (kerf_pt, away_z) = if away_left_z <= away_right_z {
-                (kerf_left, away_left_z)
+            let (kerf_pt, away_z) = if tab.is_shared_bridge {
+                let away_pos_z = sim
+                    .final_stock
+                    .sample_stock_z(center_xy.x + shift.x, center_xy.y + shift.y)
+                    .unwrap_or(part_bottom_z);
+                let away_neg_z = sim
+                    .final_stock
+                    .sample_stock_z(center_xy.x - shift.x, center_xy.y - shift.y)
+                    .unwrap_or(part_bottom_z);
+                (center_xy, away_pos_z.min(away_neg_z))
             } else {
-                (kerf_right, away_right_z)
+                let n_left = DVec2::new(-tan.y, tan.x);
+                let n_right = -n_left;
+                let kerf_left = center_xy + n_left * tool_radius_mm;
+                let kerf_right = center_xy + n_right * tool_radius_mm;
+                let away_left_z = sim
+                    .final_stock
+                    .sample_stock_z(kerf_left.x + shift.x, kerf_left.y + shift.y)
+                    .unwrap_or(part_bottom_z);
+                let away_right_z = sim
+                    .final_stock
+                    .sample_stock_z(kerf_right.x + shift.x, kerf_right.y + shift.y)
+                    .unwrap_or(part_bottom_z);
+                if away_left_z <= away_right_z {
+                    (kerf_left, away_left_z)
+                } else {
+                    (kerf_right, away_right_z)
+                }
             };
             let bridge_z = sim
                 .final_stock

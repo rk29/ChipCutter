@@ -8,6 +8,7 @@ pub(crate) mod dispatcher;
 pub(crate) mod document;
 pub(crate) mod history;
 pub(crate) mod mutations;
+pub(crate) mod nesting;
 pub(crate) mod patterns;
 pub(crate) mod pipeline;
 pub(crate) mod placement;
@@ -74,6 +75,7 @@ pub use mutations::{
     snapshot_rest_upstream_ids, toggle_shared_avoid_link, update_plate_clamp,
     update_plate_dowel_pin,
 };
+pub use nesting::{NestError, SHEET_NEST_PATTERN_ID, nest_setup_sheet};
 pub use patterns::{
     PartPatternReport, PatternError, RemovePatternReport, apply_part_pattern, next_pattern_id,
     rebuild_pattern_placements, remove_part_pattern,

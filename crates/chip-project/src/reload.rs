@@ -586,6 +586,9 @@ fn rebind_selection_list(
                     updated_selections.push(item.clone());
                 }
             }
+            GeometrySelectionItem::PartOuterSilhouettes { .. } => {
+                updated_selections.push(item.clone());
+            }
         }
     }
 

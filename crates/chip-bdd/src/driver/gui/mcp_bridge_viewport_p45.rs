@@ -1202,6 +1202,7 @@ pub(crate) fn gui_viewport_prepare_scene_impl(
                 width_mm: 6.0,
                 height_mm: 2.5,
                 is_triangular: false,
+                is_shared_bridge: false,
             }));
 
             app.set_viewport_visibility_headless(

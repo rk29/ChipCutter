@@ -1,14 +1,17 @@
 //! `chipcutter setup pattern-parts` — Parametric rectangular, polar, and mirror part instancing.
 
-use chip_cam::{MirrorPlane, PartPatternSpec, PartSelector};
+use chip_cam::{
+    GrainDirectionRule, MirrorPlane, PartPatternSpec, PartSelector, SheetNestQuantity,
+    SheetNestReport, SheetNestSpec,
+};
 use chip_project::{
     PartPatternReport, ProjectDocument, RemovePatternReport, apply_part_pattern,
-    compose_setup_cad_document, load_project_part_cads, next_pattern_id, parse_part_key_selector,
-    remove_part_pattern,
+    compose_setup_cad_document, load_project_part_cads, nest_setup_sheet, next_pattern_id,
+    parse_part_key_selector, remove_part_pattern,
 };
 use serde::Serialize;
 
-use super::args::SetupPatternPartsArgs;
+use super::args::{SetupNestSheetArgs, SetupPatternPartsArgs};
 use crate::{
     commands::author_util::{find_setup_index, print_json, save_project_to_dest},
     io::CliExitCode,
@@ -210,6 +213,98 @@ pub fn run_setup_pattern_parts(
             report.setup_id,
             report.total_instance_count,
             report.derived_count,
+            dest.display()
+        );
+    }
+    Ok(CliExitCode::SUCCESS)
+}
+
+fn parse_qty_entry(raw: &str) -> Result<SheetNestQuantity, Box<dyn std::error::Error>> {
+    let trimmed = raw.trim();
+    let Some((part_raw, qty_raw)) = trimmed.rsplit_once('=') else {
+        return Err(format!("invalid --qty '{raw}'; expected '<PART_SELECTOR>=<N>'").into());
+    };
+    let part = parse_part_key_selector(part_raw)?;
+    let quantity: u32 = qty_raw
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid quantity '{}' in --qty '{raw}'", qty_raw.trim()))?;
+    if quantity == 0 {
+        return Err(format!("quantity in --qty '{raw}' must be >= 1").into());
+    }
+    Ok(SheetNestQuantity { part, quantity })
+}
+
+#[inline(never)]
+pub fn run_setup_nest_sheet(
+    args: SetupNestSheetArgs,
+) -> Result<CliExitCode, Box<dyn std::error::Error>> {
+    let mut proj = ProjectDocument::load_from_path(&args.project)?;
+    let idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let grain_rule = GrainDirectionRule::parse(&args.grain, args.angle_step)?;
+
+    let mut quantities = Vec::with_capacity(args.qty.len());
+    for entry in &args.qty {
+        quantities.push(parse_qty_entry(entry)?);
+    }
+
+    let part_spacing_mm = match (args.part_spacing, args.tool_diameter) {
+        (Some(sp), _) => sp,
+        (None, Some(_)) => 0.0,
+        (None, None) => 6.0,
+    };
+
+    let spec = SheetNestSpec {
+        sheet_width_mm: args.sheet_width,
+        sheet_height_mm: args.sheet_height,
+        border_margin_mm: args.margin,
+        part_spacing_mm,
+        tool_diameter_mm: args.tool_diameter,
+        grain_rule,
+        allow_mirror: args.allow_mirror,
+        sync_stock: args.sync_stock,
+        quantities,
+    };
+
+    let part_cads = load_project_part_cads(&proj, args.project.parent())?;
+    let report = nest_setup_sheet(&mut proj, idx, &part_cads, &spec)?;
+    if report.placed_count > 0 {
+        let composed = compose_setup_cad_document(&proj, idx, &part_cads)?;
+        let _resolved = proj.setups[idx].resolve_with_sketches(
+            &composed.doc,
+            &proj.sketches,
+            proj.display_units,
+        )?;
+    }
+
+    let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    if args.json {
+        #[derive(Serialize)]
+        struct NestResp {
+            output_path: String,
+            #[serde(flatten)]
+            report: SheetNestReport,
+        }
+        print_json(&NestResp {
+            output_path: dest.display().to_string(),
+            report,
+        })?;
+    } else {
+        let overflow_total: u32 = report
+            .unplaced_overflow
+            .iter()
+            .map(|o| o.unplaced_count)
+            .sum();
+        crate::cli_println!(
+            "Nested {}/{} part(s) onto {:.1}x{:.1} mm sheet in setup '{}' ({:.1}% utilization, {} overflow, spacing {:.2} mm) -> {}",
+            report.placed_count,
+            report.requested_count,
+            report.sheet_width_mm,
+            report.sheet_height_mm,
+            report.setup_id,
+            report.utilization_pct,
+            overflow_total,
+            report.effective_spacing_mm,
             dest.display()
         );
     }

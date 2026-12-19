@@ -12,7 +12,13 @@ use crate::{
         ContourRestClipQuery, RegionSet2D, clip_contour_path_to_rest, clip_polyline_by_region_set,
     },
     selection::ExtractedFeature25D,
-    strategies::{StrategyExecContext, compute_z_levels},
+    strategies::{
+        StrategyExecContext, compute_z_levels,
+        shared_tabs::{
+            ContourTabAnchor, build_neighbor_lead_keepout, detect_shared_tab_bridges,
+            merge_contour_tabs, shift_seam_away_from_tabs,
+        },
+    },
     surface3d::{
         PushCutterField, SurfaceCutterProfile, SurfaceMesh3D, clip_2d_contour_outside_overhangs,
         is_2d_arc_clear_of_avoid, is_2d_segment_clear_of_avoid, stock_xy_region,
@@ -169,11 +175,9 @@ pub fn generate_contour2d(
         .filter(|s| !s.triangles.is_empty() && s.bounds.is_valid())
         .map(|s| PushCutterField::build_with_z_min(s, overhang_cutter, target_bottom_z));
 
-    for (contour_idx, src) in contours.iter().enumerate() {
-        ctx.check_cancel()?;
-
-        // Determine signed left-hand offset direction (`+1` = left of travel, `-1` = right, `0` = center)
-        let base_sign: f64 = match params.compensation {
+    let contour_signs: Vec<f64> = contours
+        .iter()
+        .map(|src| match params.compensation {
             ContourCompensation::LeftClimb => {
                 if src.side_flip {
                     -1.0
@@ -189,6 +193,52 @@ pub fn generate_contour2d(
                 }
             }
             ContourCompensation::CenterOff => 0.0,
+        })
+        .collect();
+
+    let shared_bridges = if params.tabs.enabled && params.tabs.shared_tabs && contours.len() >= 2 {
+        let contour_refs: Vec<(&ArcPolyline2D, f64)> = contours
+            .iter()
+            .zip(contour_signs.iter().copied())
+            .map(|(c, s)| (&c.poly_wcs, s))
+            .collect();
+        detect_shared_tab_bridges(&contour_refs, &params.tabs, tool_d)
+    } else {
+        Vec::new()
+    };
+    let use_shared_tabs = !shared_bridges.is_empty();
+    let lead_r = if ctx.linking.lead_in.enabled {
+        ctx.linking.lead_in.horizontal_radius.value_mm.max(0.0)
+    } else {
+        0.0
+    };
+    let min_seam_clearance = 0.5 * params.tabs.width.value_mm.max(0.5) + tool_r + lead_r + 1.5;
+
+    for (contour_idx, src) in contours.iter().enumerate() {
+        ctx.check_cancel()?;
+
+        // Determine signed left-hand offset direction (`+1` = left of travel, `-1` = right, `0` = center)
+        let base_sign = contour_signs[contour_idx];
+
+        let other_contours: Vec<&ArcPolyline2D> = if use_shared_tabs {
+            contours
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, c)| {
+                    if idx != contour_idx && c.poly_wcs.closed {
+                        Some(&c.poly_wcs)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let neighbor_lead_keepout = if !other_contours.is_empty() {
+            build_neighbor_lead_keepout(&other_contours, tool_r, radial_leave)
+        } else {
+            None
         };
 
         // Precompute holding tab centers on the source contour, then resolve them against the
@@ -199,12 +249,43 @@ pub fn generate_contour2d(
         } else {
             Vec::new()
         };
+        let merged_shared_anchors: Vec<ContourTabAnchor> =
+            if use_shared_tabs && params.tabs.enabled && src.poly_wcs.closed {
+                merge_contour_tabs(
+                    contour_idx,
+                    &src.poly_wcs,
+                    &src_tab_s_norms,
+                    &shared_bridges,
+                    params.tabs.width.value_mm.max(0.5),
+                    tool_r,
+                )
+            } else {
+                Vec::new()
+            };
 
-        let resolved_tabs = if !src_tab_s_norms.is_empty() {
+        let resolved_tabs = if use_shared_tabs && !merged_shared_anchors.is_empty() {
             resolve_contour_tabs(&ResolveContourTabsSpec {
                 contour_index: contour_idx,
                 src_poly: &src.poly_wcs,
                 src_tab_s_norms: &src_tab_s_norms,
+                shared_anchors: Some(&merged_shared_anchors),
+                other_contours: &other_contours,
+                min_seam_clearance,
+                base_sign,
+                tool_r,
+                radial_leave,
+                target_bottom_z,
+                tabs: &params.tabs,
+                stock_clip_region: stock_clip_region.as_ref(),
+            })
+        } else if !src_tab_s_norms.is_empty() {
+            resolve_contour_tabs(&ResolveContourTabsSpec {
+                contour_index: contour_idx,
+                src_poly: &src.poly_wcs,
+                src_tab_s_norms: &src_tab_s_norms,
+                shared_anchors: None,
+                other_contours: &[],
+                min_seam_clearance,
                 base_sign,
                 tool_r,
                 radial_leave,
@@ -247,9 +328,26 @@ pub fn generate_contour2d(
             let mut closed_poly_idx = 0usize;
             for raw_loop in offset_loops {
                 ctx.check_cancel()?;
-                // Shift closed-loop seam to the midpoint of its longest smooth segment so lead-in/out never lands on a sharp corner!
+                // Shift closed-loop seam to a safe straight midpoint (rotating strictly outside
+                // all shared/individual tab spans and away from adjacent nested contours when
+                // shared holding tabs are active!). Use the exact same `merged_shared_anchors`
+                // source points as `resolve_contour_tabs` so the seam rotation is bit-identical!
                 let base_poly = if raw_loop.closed {
-                    shift_seam_to_longest_segment_midpoint(&raw_loop)
+                    if use_shared_tabs && !merged_shared_anchors.is_empty() {
+                        let seam_pts: Vec<DVec2> = merged_shared_anchors
+                            .iter()
+                            .map(|a| a.point_on_contour)
+                            .collect();
+                        shift_seam_away_from_tabs(
+                            &raw_loop,
+                            &seam_pts,
+                            &other_contours,
+                            min_seam_clearance,
+                            tool_d,
+                        )
+                    } else {
+                        shift_seam_to_longest_segment_midpoint(&raw_loop)
+                    }
                 } else {
                     raw_loop
                 };
@@ -367,6 +465,13 @@ pub fn generate_contour2d(
                                     (None, true) => Some(avoid_keepout.clone()),
                                     (None, false) => None,
                                 };
+                            let lead_avoid_z: Option<RegionSet2D> =
+                                match (combined_avoid_z.as_ref(), neighbor_lead_keepout.as_ref()) {
+                                    (Some(a), Some(b)) => Some(a.union(b)),
+                                    (Some(a), None) => Some(a.clone()),
+                                    (None, Some(b)) => Some(b.clone()),
+                                    (None, None) => None,
+                                };
                             for span in &spans {
                                 let span_tabs: Vec<f64> =
                                     if !resolved_tabs.anchor_pts_xy.is_empty() && span.closed {
@@ -397,7 +502,7 @@ pub fn generate_contour2d(
                                         tool_r,
                                         cut_feed,
                                         cut_role,
-                                        avoid_z: combined_avoid_z.as_ref(),
+                                        avoid_z: lead_avoid_z.as_ref(),
                                     },
                                 );
                             }
@@ -418,7 +523,7 @@ pub fn generate_contour2d(
                                     tool_r,
                                     cut_feed,
                                     cut_role,
-                                    avoid_z: None,
+                                    avoid_z: neighbor_lead_keepout.as_ref(),
                                 },
                             );
                         }
@@ -637,6 +742,9 @@ struct ResolveContourTabsSpec<'a> {
     contour_index: usize,
     src_poly: &'a ArcPolyline2D,
     src_tab_s_norms: &'a [f64],
+    shared_anchors: Option<&'a [ContourTabAnchor]>,
+    other_contours: &'a [&'a ArcPolyline2D],
+    min_seam_clearance: f64,
     base_sign: f64,
     tool_r: f64,
     radial_leave: f64,
@@ -653,6 +761,9 @@ fn resolve_contour_tabs(spec: &ResolveContourTabsSpec<'_>) -> ResolvedContourTab
         contour_index,
         src_poly,
         src_tab_s_norms,
+        shared_anchors,
+        other_contours,
+        min_seam_clearance,
         base_sign,
         tool_r,
         radial_leave,
@@ -675,11 +786,24 @@ fn resolve_contour_tabs(spec: &ResolveContourTabsSpec<'_>) -> ResolvedContourTab
         (tool_r + radial_leave).max(0.0)
     };
     let inner_loops = offset_polyline(src_poly, base_sign * inner_offset_mag);
+    let shared_anchor_pts: Vec<DVec2> = shared_anchors
+        .map(|list| list.iter().map(|a| a.point_on_contour).collect())
+        .unwrap_or_default();
 
     if target_bottom_z < tab_top_z - 1e-5 {
         for raw_loop in inner_loops {
             let base_poly = if raw_loop.closed {
-                shift_seam_to_longest_segment_midpoint(&raw_loop)
+                if shared_anchors.is_some() && !shared_anchor_pts.is_empty() {
+                    shift_seam_away_from_tabs(
+                        &raw_loop,
+                        &shared_anchor_pts,
+                        other_contours,
+                        min_seam_clearance,
+                        2.0 * tool_r,
+                    )
+                } else {
+                    shift_seam_to_longest_segment_midpoint(&raw_loop)
+                }
             } else {
                 raw_loop
             };
@@ -695,13 +819,27 @@ fn resolve_contour_tabs(spec: &ResolveContourTabsSpec<'_>) -> ResolvedContourTab
                 if !poly.closed || poly.perimeter() <= 1e-4 {
                     continue;
                 }
-                let raw_centers_s_mm: Vec<f64> = src_tab_s_norms
-                    .iter()
-                    .filter_map(|&sn| {
-                        let (src_pt, _) = src_poly.sample_at_fraction(sn)?;
-                        poly.project_point(src_pt).map(|pr| pr.s_mm)
+                let projected_shared: Vec<(f64, &ContourTabAnchor)> = shared_anchors
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(|a| {
+                                poly.project_point(a.point_on_contour)
+                                    .map(|pr| (pr.s_mm, a))
+                            })
+                            .collect()
                     })
-                    .collect();
+                    .unwrap_or_default();
+                let raw_centers_s_mm: Vec<f64> = if shared_anchors.is_some() {
+                    projected_shared.iter().map(|(s, _)| *s).collect()
+                } else {
+                    src_tab_s_norms
+                        .iter()
+                        .filter_map(|&sn| {
+                            let (src_pt, _) = src_poly.sample_at_fraction(sn)?;
+                            poly.project_point(src_pt).map(|pr| pr.s_mm)
+                        })
+                        .collect()
+                };
                 let intervals = build_sorted_tab_intervals(
                     poly.perimeter(),
                     &raw_centers_s_mm,
@@ -715,7 +853,47 @@ fn resolve_contour_tabs(spec: &ResolveContourTabsSpec<'_>) -> ResolvedContourTab
                     loop_s_mm.push(tab.center_s_mm);
                     if let Some((offset_pt, offset_tan)) = poly.eval_at_distance(tab.center_s_mm) {
                         out.anchor_pts_xy.push(offset_pt);
-                        if let Some(src_proj) = src_poly.project_point(offset_pt) {
+                        if shared_anchors.is_some() {
+                            let matched = projected_shared
+                                .iter()
+                                .min_by(|(sa, _), (sb, _)| {
+                                    (sa - tab.center_s_mm)
+                                        .abs()
+                                        .total_cmp(&(sb - tab.center_s_mm).abs())
+                                })
+                                .map(|(_, a)| *a);
+                            if let Some(anchor) = matched
+                                && anchor.emit_marker
+                            {
+                                let (center_xy, tan_xy, s_norm) = if anchor.is_shared_bridge {
+                                    (anchor.marker_center_xy, anchor.tangent_xy, anchor.s_norm)
+                                } else if let Some(src_proj) = src_poly.project_point(offset_pt) {
+                                    let sn = (src_proj.s_mm / src_perim).rem_euclid(1.0);
+                                    let t = if offset_tan.length_squared() > 1e-8 {
+                                        offset_tan.normalize_or_zero()
+                                    } else {
+                                        anchor.tangent_xy
+                                    };
+                                    (src_proj.point, t, sn)
+                                } else {
+                                    (anchor.marker_center_xy, anchor.tangent_xy, anchor.s_norm)
+                                };
+                                out.markers.push(TabMarker3D {
+                                    center_wcs: DVec3::new(
+                                        center_xy.x,
+                                        center_xy.y,
+                                        target_bottom_z,
+                                    ),
+                                    tangent_xy: tan_xy,
+                                    width_mm: tab_width,
+                                    height_mm: tab_height,
+                                    is_triangular: is_tri,
+                                    contour_index,
+                                    s_norm,
+                                    is_shared_bridge: anchor.is_shared_bridge,
+                                });
+                            }
+                        } else if let Some(src_proj) = src_poly.project_point(offset_pt) {
                             let s_norm = (src_proj.s_mm / src_perim).rem_euclid(1.0);
                             let tan_xy = if offset_tan.length_squared() > 1e-8 {
                                 offset_tan.normalize_or_zero()
@@ -736,6 +914,7 @@ fn resolve_contour_tabs(spec: &ResolveContourTabsSpec<'_>) -> ResolvedContourTab
                                 is_triangular: is_tri,
                                 contour_index,
                                 s_norm,
+                                is_shared_bridge: false,
                             });
                         }
                     }
@@ -746,19 +925,42 @@ fn resolve_contour_tabs(spec: &ResolveContourTabsSpec<'_>) -> ResolvedContourTab
     }
 
     // Fallback when no closed innermost offset loop produced intervals (e.g. clipped open or zero-height tabs)
-    if out.markers.is_empty() {
-        for &s_norm in src_tab_s_norms {
-            if let Some((pt2, tan2)) = src_poly.sample_at_fraction(s_norm) {
-                out.anchor_pts_xy.push(pt2);
-                out.markers.push(TabMarker3D {
-                    center_wcs: DVec3::new(pt2.x, pt2.y, target_bottom_z),
-                    tangent_xy: tan2,
-                    width_mm: tab_width,
-                    height_mm: tab_height,
-                    is_triangular: is_tri,
-                    contour_index,
-                    s_norm,
-                });
+    if out.markers.is_empty() && out.anchor_pts_xy.is_empty() {
+        if let Some(anchors) = shared_anchors {
+            for anchor in anchors {
+                out.anchor_pts_xy.push(anchor.point_on_contour);
+                if anchor.emit_marker {
+                    out.markers.push(TabMarker3D {
+                        center_wcs: DVec3::new(
+                            anchor.marker_center_xy.x,
+                            anchor.marker_center_xy.y,
+                            target_bottom_z,
+                        ),
+                        tangent_xy: anchor.tangent_xy,
+                        width_mm: tab_width,
+                        height_mm: tab_height,
+                        is_triangular: is_tri,
+                        contour_index,
+                        s_norm: anchor.s_norm,
+                        is_shared_bridge: anchor.is_shared_bridge,
+                    });
+                }
+            }
+        } else {
+            for &s_norm in src_tab_s_norms {
+                if let Some((pt2, tan2)) = src_poly.sample_at_fraction(s_norm) {
+                    out.anchor_pts_xy.push(pt2);
+                    out.markers.push(TabMarker3D {
+                        center_wcs: DVec3::new(pt2.x, pt2.y, target_bottom_z),
+                        tangent_xy: tan2,
+                        width_mm: tab_width,
+                        height_mm: tab_height,
+                        is_triangular: is_tri,
+                        contour_index,
+                        s_norm,
+                        is_shared_bridge: false,
+                    });
+                }
             }
         }
     }

@@ -49,7 +49,8 @@ pub use machinability_physics::{available_spindle_power_watts, effective_core_di
 pub use measurement::snap_sketch_to_measure_target;
 pub use nesting::{
     GrainDirectionRule, MAX_PATTERN_INSTANCES, MirrorPlane, PartPatternSpec, PartSelector,
-    SheetNestQuantity, SheetNestSpec,
+    SheetNestOverflow, SheetNestPlacementRecord, SheetNestQuantity, SheetNestReport,
+    SheetNestSharedTabPair, SheetNestSpec,
 };
 pub use operation::{
     EffectiveCuttingParams, Operation, OperationFeedOverrides, OperationKind, OperationStatus,

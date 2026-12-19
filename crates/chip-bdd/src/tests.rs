@@ -312,6 +312,7 @@ fn negative_holding_tab_assertions_reject_missing_ramps_and_missing_bridges() {
         is_triangular: true,
         contour_index: 0,
         s_norm: 0.5,
+        is_shared_bridge: false,
     });
     let tp = b.finish();
 
@@ -712,6 +713,7 @@ fn negative_tab_marker_alignment_assertion_rejects_shifted_ramp_center() {
         is_triangular: true,
         contour_index: 0,
         s_norm: 0.5,
+        is_shared_bridge: false,
     });
     let tp = b.finish();
 

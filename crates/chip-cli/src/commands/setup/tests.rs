@@ -10,10 +10,11 @@ use chip_cam::{FixedBoxXyAlign, FixedBoxZAlign, StockConfig};
 use chip_math::ParamLength;
 
 use super::{
-    SetupAlignPartsArgs, SetupArrangePartsArgs, SetupPatternPartsArgs, SetupSetModelPoseArgs,
-    SetupSetPartPoseArgs, SetupSetStockArgs, inspect::build_setup_inspect_json,
-    run_setup_align_parts, run_setup_arrange_parts, run_setup_pattern_parts,
-    run_setup_set_model_pose, run_setup_set_part_pose, run_setup_set_stock,
+    SetupAlignPartsArgs, SetupArrangePartsArgs, SetupNestSheetArgs, SetupPatternPartsArgs,
+    SetupSetModelPoseArgs, SetupSetPartPoseArgs, SetupSetStockArgs,
+    inspect::build_setup_inspect_json, run_setup_align_parts, run_setup_arrange_parts,
+    run_setup_nest_sheet, run_setup_pattern_parts, run_setup_set_model_pose,
+    run_setup_set_part_pose, run_setup_set_stock,
 };
 use crate::commands::transform_model::{TransformModelArgs, run_transform_model};
 use crate::{commands::load_setup_cad_doc, io::CliExitCode};
@@ -575,6 +576,86 @@ fn cli_setup_pattern_parts_and_mirror_set_part_pose_roundtrip() {
     assert!(err.to_string().contains("spacing_x_mm"));
     let p5 = ProjectDocument::load_from_path(&proj_path).unwrap();
     assert_eq!(p5.setups[0].part_placements, p4.setups[0].part_placements);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn p47_m4_cli_setup_nest_sheet_grain_overflow_and_validation() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "chipcutter_p47_m4_nest_cli_{}_{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let step_path = dir.join("plate.step");
+    let step_bytes = chip_fixtures::sample_machined_plate_step().unwrap();
+    std::fs::write(&step_path, step_bytes.as_bytes()).unwrap();
+
+    let proj_path = dir.join("nest.chip.toml");
+    let mut proj = ProjectDocument::new("P47-M4 CLI Nest Test");
+    proj.models.push(chip_project::ModelEntry::new(
+        "plate_1",
+        step_path.display().to_string(),
+        chip_project::compute_sha256_hex(step_bytes.as_bytes()),
+    ));
+    proj.save_to_path(&proj_path).unwrap();
+
+    // 1. Nest 2 plates onto a 300x160 sheet with tool-diameter clearance & stock sync
+    let code = run_setup_nest_sheet(SetupNestSheetArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        sheet_width: 300.0,
+        sheet_height: 160.0,
+        margin: 10.0,
+        part_spacing: Some(7.0),
+        tool_diameter: Some(6.0),
+        grain: "orthogonal".to_string(),
+        angle_step: None,
+        allow_mirror: false,
+        qty: vec!["plate_1=2".to_string()],
+        sync_stock: true,
+        output: None,
+        json: true,
+    })
+    .unwrap();
+    assert_eq!(code, CliExitCode::SUCCESS);
+
+    let loaded = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(loaded.setups[0].part_placements.len(), 2);
+    assert!(loaded.setups[0].sheet_nest.is_some());
+    assert!(matches!(
+        loaded.setups[0].stock,
+        StockConfig::FixedBox { .. }
+    ));
+
+    // 2. Reject invalid non-positive sheet width cleanly without mutating saved project
+    let err = run_setup_nest_sheet(SetupNestSheetArgs {
+        project: proj_path.clone(),
+        setup: Some("setup_1".to_string()),
+        sheet_width: 0.0,
+        sheet_height: 160.0,
+        margin: 10.0,
+        part_spacing: Some(7.0),
+        tool_diameter: Some(6.0),
+        grain: "locked".to_string(),
+        angle_step: None,
+        allow_mirror: false,
+        qty: vec!["plate_1=2".to_string()],
+        sync_stock: false,
+        output: None,
+        json: false,
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("sheet_width_mm"));
+    let loaded_after = ProjectDocument::load_from_path(&proj_path).unwrap();
+    assert_eq!(
+        loaded_after.setups[0].part_placements,
+        loaded.setups[0].part_placements
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

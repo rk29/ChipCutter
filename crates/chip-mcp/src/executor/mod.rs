@@ -238,7 +238,7 @@ impl McpSessionState {
     }
 }
 
-/// Stateless dispatcher executing all 52 core CAM tools and 9 resource endpoints against
+/// Stateless dispatcher executing all 53 core CAM tools and 9 resource endpoints against
 /// `(&mut ProjectDocument, &mut LoadedCadAssets, &mut ToolpathCache, &mut McpSessionContext)`.
 pub struct McpSessionExecutor;
 
@@ -307,6 +307,7 @@ impl McpSessionExecutor {
             "setup_pattern_parts" => {
                 nesting_patterns::tool_setup_pattern_parts(project, assets, &args)
             }
+            "setup_nest_sheet" => nesting_patterns::tool_setup_nest_sheet(project, assets, &args),
             "setup_set_rotary" => setups_workholding::tool_setup_set_rotary(project, &args),
 
             // Workholding & Keep-Outs

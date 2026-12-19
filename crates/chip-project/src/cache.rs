@@ -594,6 +594,8 @@ fn fingerprint_project_inputs(project: &ProjectDocument, cad_revision: u64) -> (
         }
         hash_serde(&setup.model_transform, &mut h);
         hash_serde(&setup.part_placements, &mut h);
+        hash_serde(&setup.part_patterns, &mut h);
+        hash_serde(&setup.sheet_nest, &mut h);
         hash_serde(&setup.wcs, &mut h);
         hash_serde(&setup.stock, &mut h);
         hash_serde(&setup.stock_transform, &mut h);
@@ -739,6 +741,12 @@ impl HashMemo {
                         buf.extend_from_slice(&canon.to_bits().to_le_bytes());
                     }
                 }
+            }
+            if let Some(ref nest) = setup.sheet_nest
+                && let Ok(s) = toml::to_string(nest)
+            {
+                buf.extend_from_slice(b"|sheet_nest_v1:");
+                buf.extend_from_slice(s.as_bytes());
             }
             if let Ok(s) = toml::to_string(&setup.wcs) {
                 buf.extend_from_slice(s.as_bytes());
