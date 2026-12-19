@@ -3,9 +3,11 @@ use chip_cam::{
     StrategyParams, WcsOriginMode,
 };
 use chip_math::{DisplayUnit, ParamLength};
-use chip_tools::{CutterGeometry, Tool};
+use chip_tools::{ALUMINUM_6061_T6_ID, CutterGeometry, Tool};
 
 use chip_project::{ModelEntry, ProjectDocument};
+
+use crate::best_preset_id_for_material;
 
 /// Builds the Phase 5 **Sculpted Dome (STL Mesh)** sample [`ProjectDocument`] (`70 × 70 × 33 mm`
 /// watertight `R = 25 mm` hemisphere seated on an `8 mm` base pedestal), seeded with:
@@ -65,8 +67,8 @@ pub fn build_sculpted_mesh_dome_project(
             shank_diameter_mm: 3.0,
             flutes: 2,
         },
-        presets: vec![chip_tools::CuttingPreset::from_surface_speed(
-            chip_tools::SurfaceSpeedPresetSpec {
+        presets: vec![
+            chip_tools::CuttingPreset::from_surface_speed(chip_tools::SurfaceSpeedPresetSpec {
                 id: "al6061_3d_pencil",
                 name: "Aluminum 6061 - 3D Finish",
                 material: "Aluminum 6061",
@@ -77,8 +79,9 @@ pub fn build_sculpted_mesh_dome_project(
                 default_stepdown_mm: 0.8,
                 default_stepover_mm: 0.5,
                 coolant_override: Some(chip_tools::CoolantMode::Mist),
-            },
-        )],
+            })
+            .with_material_id(ALUMINUM_6061_T6_ID),
+        ],
     };
     proj.ensure_tool_embedded(&ball_3mm_tool);
 
@@ -102,7 +105,7 @@ pub fn build_sculpted_mesh_dome_project(
     );
     if let Some(t) = &flat_6mm {
         op_rough.tool_id = Some(t.id.clone());
-        op_rough.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_rough.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
     op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.5);
@@ -122,7 +125,7 @@ pub fn build_sculpted_mesh_dome_project(
     );
     if let Some(t) = ball_6mm.as_ref().or(flat_6mm.as_ref()) {
         op_wl.tool_id = Some(t.id.clone());
-        op_wl.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_wl.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_wl.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
     op_wl.passes.max_stepdown = ParamLength::from_mm(1.75);
@@ -140,7 +143,8 @@ pub fn build_sculpted_mesh_dome_project(
         OperationKind::Pencil3D,
     );
     op_pencil.tool_id = Some(ball_3mm_tool.id.clone());
-    op_pencil.preset_id = ball_3mm_tool.presets.first().map(|p| p.id.clone());
+    op_pencil.preset_id =
+        best_preset_id_for_material(&ball_3mm_tool, &proj.effective_workpiece_material());
     op_pencil.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
     if let StrategyParams::Pencil3D(p) = op_pencil.strategy_mut() {
         p.boundary.boundary_mode = chip_cam::MachiningBoundaryMode::ModelSilhouette;
@@ -212,7 +216,7 @@ pub fn build_relief_wave_mesh_project(
     );
     if let Some(t) = &flat_6mm {
         op_rough.tool_id = Some(t.id.clone());
-        op_rough.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_rough.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -9.0);
     op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
@@ -232,7 +236,7 @@ pub fn build_relief_wave_mesh_project(
     );
     if let Some(t) = ball_6mm.as_ref().or(flat_6mm.as_ref()) {
         op_par.tool_id = Some(t.id.clone());
-        op_par.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_par.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_par.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -10.0);
     if let StrategyParams::Parallel3D(p) = op_par.strategy_mut() {
@@ -253,7 +257,7 @@ pub fn build_relief_wave_mesh_project(
     );
     if let Some(t) = ball_6mm.as_ref().or(flat_6mm.as_ref()) {
         op_scallop.tool_id = Some(t.id.clone());
-        op_scallop.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_scallop.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_scallop.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -10.0);
     if let StrategyParams::Scallop3D(p) = op_scallop.strategy_mut() {

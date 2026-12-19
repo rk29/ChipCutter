@@ -22,6 +22,8 @@ use chip_tools::{CutterGeometry, Tool, starter_undercut_tools};
 
 use chip_project::{ModelEntry, ProjectDocument};
 
+use crate::best_preset_id_for_material;
+
 /// Builds the built-in **Undercut & 3D Deburr Block** [`ProjectDocument`]
 /// (`--sample undercut-deburr`) for `sample_undercut_deburr_block_step_bytes()`.
 pub fn build_undercut_deburr_block_project(
@@ -122,7 +124,7 @@ pub fn build_undercut_deburr_block_project(
     if let Some(em) = &flat_6mm {
         let mut op1 = Operation::new("op_1_face_top", "Face Top", OperationKind::Facing);
         op1.tool_id = Some(em.id.clone());
-        op1.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op1.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1.passes.multiple_depths = false;
@@ -142,7 +144,7 @@ pub fn build_undercut_deburr_block_project(
             OperationKind::SlotUndercut,
         );
         op2.tool_id = Some(em.id.clone());
-        op2.preset_id = em.presets.first().map(|p| p.id.clone());
+        op2.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op2.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op2.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op2.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -196,7 +198,7 @@ pub fn build_undercut_deburr_block_project(
             OperationKind::SlotUndercut,
         );
         op3.tool_id = Some(sm.id.clone());
-        op3.preset_id = sm.presets.first().map(|p| p.id.clone());
+        op3.preset_id = best_preset_id_for_material(sm, &proj.effective_workpiece_material());
         op3.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op3.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op3.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -217,7 +219,7 @@ pub fn build_undercut_deburr_block_project(
             OperationKind::Dovetail,
         );
         op4.tool_id = Some(dt.id.clone());
-        op4.preset_id = dt.presets.first().map(|p| p.id.clone());
+        op4.preset_id = best_preset_id_for_material(dt, &proj.effective_workpiece_material());
         op4.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op4.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op4.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -249,7 +251,7 @@ pub fn build_undercut_deburr_block_project(
             OperationKind::Undercut3D,
         );
         op5.tool_id = Some(lolli.id.clone());
-        op5.preset_id = lolli.presets.first().map(|p| p.id.clone());
+        op5.preset_id = best_preset_id_for_material(lolli, &proj.effective_workpiece_material());
         op5.heights.top = HeightSpec::new(HeightReference::ModelTop, -3.5);
         op5.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -8.2);
         op5.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -277,7 +279,7 @@ pub fn build_undercut_deburr_block_project(
             OperationKind::Deburr3D,
         );
         op6.tool_id = Some(lolli.id.clone());
-        op6.preset_id = lolli.presets.first().map(|p| p.id.clone());
+        op6.preset_id = best_preset_id_for_material(lolli, &proj.effective_workpiece_material());
         op6.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op6.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -6.5);
         op6.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {

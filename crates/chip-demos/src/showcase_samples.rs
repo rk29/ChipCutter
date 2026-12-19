@@ -27,6 +27,8 @@ use chip_cam::{
 use chip_fixtures::{sample_step_stop_fixture_stl_bytes, tutorial_yup_bracket_stl_bytes};
 use chip_math::{DisplayUnit, ParamLength, approx_eq};
 use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
+
+use crate::best_preset_id_for_material;
 use chip_sketch::{
     FaceSketchOriginMode, RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry,
     SketchFaceBinding, SketchLayer, SketchPlaneRef,
@@ -504,7 +506,7 @@ pub fn build_multi_setup_oriented_stock_project(
     proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
     proj.models = vec![ModelEntry::new("model_1", &model_path, sha256_hex)];
 
-    let flat_6 = make_flat_tool(
+    let mut flat_6 = make_flat_tool(
         "milo_oriented_t1_6mm",
         1,
         "6.0mm 3FL Carbide Flat Endmill",
@@ -515,7 +517,24 @@ pub fn build_multi_setup_oriented_stock_project(
         ALUMINUM_6061_T6_ID,
         "Aluminum 6061-T6",
     );
+    flat_6.presets = vec![
+        CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+            id: "milo_al6061_6mm",
+            name: "Milo v1.5 Aluminum 6061-T6",
+            material: "Aluminum 6061-T6",
+            diameter_mm: 6.0,
+            flutes: 3,
+            surface_speed_m_min: 210.0,
+            chipload_mm_tooth: 0.028,
+            default_stepdown_mm: 1.5,
+            default_stepover_mm: 2.7,
+            coolant_override: Some(CoolantMode::AirBlast),
+        })
+        .with_material_id(ALUMINUM_6061_T6_ID),
+    ];
     proj.ensure_tool_embedded(&flat_6);
+    let mat = proj.effective_workpiece_material();
+    let flat_6_preset = best_preset_id_for_material(&flat_6, &mat);
 
     // Setup 1 (G54): Body 0 isolated, rotated 15 deg Z, with a tilted 4 deg Y / 15 deg Z sawn blank
     let mut setup1 = Setup::new(
@@ -551,7 +570,7 @@ pub fn build_multi_setup_oriented_stock_project(
         OperationKind::Facing,
     );
     op1_face.tool_id = Some(flat_6.id.clone());
-    op1_face.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+    op1_face.preset_id = flat_6_preset.clone();
     op1_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op1_face.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op1_face.passes.multiple_depths = true;
@@ -578,7 +597,7 @@ pub fn build_multi_setup_oriented_stock_project(
             OperationKind::Pocket2D,
         );
         op2_pocket.tool_id = Some(flat_6.id.clone());
-        op2_pocket.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+        op2_pocket.preset_id = flat_6_preset.clone();
         op2_pocket
             .selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
@@ -621,7 +640,7 @@ pub fn build_multi_setup_oriented_stock_project(
         OperationKind::Facing,
     );
     op3_hat.tool_id = Some(flat_6.id.clone());
-    op3_hat.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+    op3_hat.preset_id = flat_6_preset;
     op3_hat.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     op3_hat.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op3_hat.passes.multiple_depths = true;
@@ -757,6 +776,7 @@ pub fn build_aluminum_6063_deep_bore_project(available_tools: &[Tool]) -> Projec
     );
     op_bore.tool_id = Some(o_flute.id.clone());
     op_bore.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
+    op_bore.feed_overrides.ramp_feed_mm_min = Some(260.0);
     op_bore
         .selections
         .push(GeometrySelectionItem::SketchEntity {
@@ -1266,7 +1286,7 @@ pub fn build_reach_measure_bosses_project(
             "Helical Bore Twin Ø8 / Ø10 Datum Holes",
             OperationKind::DrillBore,
         );
-        op_bores.tool_id = Some(flat_3.id.clone());
+        op_bores.tool_id = Some(flat_6.id.clone());
         op_bores.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
         for f in &doc.faces {
             if let SurfaceKind::Cylinder {
@@ -1290,7 +1310,7 @@ pub fn build_reach_measure_bosses_project(
             p.mode = HoleMachiningMode::HelicalBore;
             p.bore_inner_arc_feed_comp = true;
             p.bore_pitch_per_rev = Some(ParamLength::from_mm(1.2));
-            p.bore_finish_pass = true;
+            p.bore_finish_pass = false;
             p.tip_breakthrough = false;
         }
         if !op_bores.selections.is_empty() {

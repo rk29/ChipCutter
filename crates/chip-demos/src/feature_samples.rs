@@ -33,12 +33,16 @@ use chip_sketch::{
     RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef,
     SvgImportOptions, import_svg_bytes,
 };
-use chip_tools::{CutterGeometry, Tool, starter_undercut_tools};
+use chip_tools::{
+    CutterGeometry, HARDWOOD_PLYWOOD_ID, ProjectMaterialSelection, Tool, starter_undercut_tools,
+};
 
 use chip_project::{
     FlipAxis, FlipJigConfig, FlipJigPinCount, ModelEntry, ProjectDocument, SoftJawBoltPattern,
     SoftJawConfig, SoftJawOutputMode, build_soft_jaw_plan, build_two_sided_flip_jig,
 };
+
+use crate::best_preset_id_for_material;
 
 fn find_flat_endmill(tools: &[Tool], target_dia_mm: f64, tol_mm: f64) -> Option<Tool> {
     tools
@@ -126,7 +130,7 @@ pub fn build_feed_opt_pocket_project(
             "1. 2D Adaptive Rough (Feed-Optimized)",
         );
         op1.tool_id = Some(em.id.clone());
-        op1.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op1.passes.multiple_depths = true;
@@ -151,7 +155,7 @@ pub fn build_feed_opt_pocket_project(
             OperationKind::Pocket2D,
         );
         op2.tool_id = Some(em.id.clone());
-        op2.preset_id = em.presets.first().map(|p| p.id.clone());
+        op2.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op2.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op2.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op2.passes.multiple_depths = true;
@@ -281,7 +285,8 @@ pub fn build_flip_jig_softjaws_project(
         proj.sketches.push(plan.pin_sketch);
         let mut pin_op = plan.setup1_pin_op;
         if let Some(pt) = pin_tool {
-            pin_op.preset_id = pt.presets.first().map(|p| p.id.clone());
+            pin_op.preset_id =
+                best_preset_id_for_material(pt, &proj.effective_workpiece_material());
         }
         setup_1.operations.push(pin_op);
         setup_2_opt = Some(plan.setup2_flip);
@@ -292,7 +297,7 @@ pub fn build_flip_jig_softjaws_project(
         let mut op1_face =
             Operation::new("op1_face_top", "2. Face Stock Top", OperationKind::Facing);
         op1_face.tool_id = Some(em.id.clone());
-        op1_face.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1_face.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op1_face.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1_face.passes.multiple_depths = false;
@@ -310,7 +315,8 @@ pub fn build_flip_jig_softjaws_project(
                 OperationKind::Contour2D,
             );
             op1_contour.tool_id = Some(em.id.clone());
-            op1_contour.preset_id = em.presets.first().map(|p| p.id.clone());
+            op1_contour.preset_id =
+                best_preset_id_for_material(em, &proj.effective_workpiece_material());
             op1_contour.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
             op1_contour.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.0);
             op1_contour.passes.multiple_depths = true;
@@ -344,7 +350,8 @@ pub fn build_flip_jig_softjaws_project(
                 OperationKind::Facing,
             );
             op2_face.tool_id = Some(em.id.clone());
-            op2_face.preset_id = em.presets.first().map(|p| p.id.clone());
+            op2_face.preset_id =
+                best_preset_id_for_material(em, &proj.effective_workpiece_material());
             op2_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
             op2_face.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
             op2_face.passes.multiple_depths = true;
@@ -363,7 +370,8 @@ pub fn build_flip_jig_softjaws_project(
                     OperationKind::Contour2D,
                 );
                 op2_skirt.tool_id = Some(em.id.clone());
-                op2_skirt.preset_id = em.presets.first().map(|p| p.id.clone());
+                op2_skirt.preset_id =
+                    best_preset_id_for_material(em, &proj.effective_workpiece_material());
                 op2_skirt.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
                 op2_skirt.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -2.5);
                 op2_skirt.passes.multiple_depths = false;
@@ -413,7 +421,7 @@ pub fn build_flip_jig_softjaws_project(
         if let Some(mut sj_setup) = sj_plan.machining_setup {
             sj_setup.name = "Setup 3 — Auto Soft-Jaw Machining (G56)".to_string();
             if let Some(ft) = &flat_3mm {
-                let preset = ft.presets.first().map(|p| p.id.clone());
+                let preset = best_preset_id_for_material(ft, &proj.effective_workpiece_material());
                 for op in &mut sj_setup.operations {
                     if op.preset_id.is_none() {
                         op.preset_id = preset.clone();
@@ -551,7 +559,7 @@ pub fn build_curved_deburr_3d_project(
             OperationKind::Adaptive3D,
         );
         op1.tool_id = Some(em.id.clone());
-        op1.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 14.0);
         op1.passes.stock_to_leave_radial = ParamLength::from_mm(0.25);
@@ -574,7 +582,7 @@ pub fn build_curved_deburr_3d_project(
             OperationKind::Parallel3D,
         );
         op2.tool_id = Some(ball.id.clone());
-        op2.preset_id = ball.presets.first().map(|p| p.id.clone());
+        op2.preset_id = best_preset_id_for_material(ball, &proj.effective_workpiece_material());
         op2.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op2.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 14.0);
         op2.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -597,7 +605,7 @@ pub fn build_curved_deburr_3d_project(
             OperationKind::SlotUndercut,
         );
         op3.tool_id = Some(sm.id.clone());
-        op3.preset_id = sm.presets.first().map(|p| p.id.clone());
+        op3.preset_id = best_preset_id_for_material(sm, &proj.effective_workpiece_material());
         op3.heights.top = HeightSpec::new(HeightReference::ModelBottom, 9.5);
         op3.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 3.0);
         op3.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -634,7 +642,7 @@ pub fn build_curved_deburr_3d_project(
             OperationKind::Deburr3D,
         );
         op4.tool_id = Some(ch.id.clone());
-        op4.preset_id = ch.presets.first().map(|p| p.id.clone());
+        op4.preset_id = best_preset_id_for_material(ch, &proj.effective_workpiece_material());
         op4.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op4.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 13.0);
         op4.strategy = Some(StrategyParams::Deburr3D(Deburr3DParams {
@@ -672,7 +680,7 @@ pub fn build_curved_deburr_3d_project(
             OperationKind::Deburr3D,
         );
         op5.tool_id = Some(ball.id.clone());
-        op5.preset_id = ball.presets.first().map(|p| p.id.clone());
+        op5.preset_id = best_preset_id_for_material(ball, &proj.effective_workpiece_material());
         op5.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op5.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 13.0);
         let body_id = doc.bodies[0].id;
@@ -728,7 +736,7 @@ pub fn build_curved_deburr_3d_project(
             OperationKind::Deburr3D,
         );
         op6.tool_id = Some(lolli.id.clone());
-        op6.preset_id = lolli.presets.first().map(|p| p.id.clone());
+        op6.preset_id = best_preset_id_for_material(lolli, &proj.effective_workpiece_material());
         op6.heights.top = HeightSpec::new(HeightReference::ModelBottom, 11.0);
         op6.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.5);
         op6.selections.push(GeometrySelectionItem::OpenChain {
@@ -852,7 +860,7 @@ pub fn build_dovetail_rail_keyway_project(
     if let Some(em) = &flat_6mm {
         let mut op1 = Operation::new("op_1_face_top", "1. Face Stock Top", OperationKind::Facing);
         op1.tool_id = Some(em.id.clone());
-        op1.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op1.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1.passes.multiple_depths = false;
@@ -873,7 +881,7 @@ pub fn build_dovetail_rail_keyway_project(
             OperationKind::DrillBore,
         );
         op2.tool_id = Some(em.id.clone());
-        op2.preset_id = em.presets.first().map(|p| p.id.clone());
+        op2.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op2.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op2.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op2.passes.stock_to_leave_radial = ParamLength::from_mm(0.06);
@@ -896,7 +904,7 @@ pub fn build_dovetail_rail_keyway_project(
             OperationKind::SlotUndercut,
         );
         op3.tool_id = Some(em.id.clone());
-        op3.preset_id = em.presets.first().map(|p| p.id.clone());
+        op3.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op3.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op3.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -6.0);
         op3.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -986,7 +994,7 @@ pub fn build_dovetail_rail_keyway_project(
                 OperationKind::Dovetail,
             );
             op4.tool_id = Some(dt.id.clone());
-            op4.preset_id = dt.presets.first().map(|p| p.id.clone());
+            op4.preset_id = best_preset_id_for_material(dt, &proj.effective_workpiece_material());
             op4.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
             op4.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -5.0);
             op4.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -1022,6 +1030,7 @@ pub fn build_svg_badge_sign_project(
     available_tools: &[Tool],
 ) -> ProjectDocument {
     let mut proj = ProjectDocument::new("Pure-2D SVG Badge Sign (96 DPI Bézier)");
+    proj.workpiece_material = Some(ProjectMaterialSelection::builtin(HARDWOOD_PLYWOOD_ID));
     proj.models.clear();
 
     let svg_bytes = sample_svg_badge_bytes();
@@ -1087,7 +1096,7 @@ pub fn build_svg_badge_sign_project(
             OperationKind::Pocket2D,
         );
         op1.tool_id = Some(em3.id.clone());
-        op1.preset_id = em3.presets.first().map(|p| p.id.clone());
+        op1.preset_id = best_preset_id_for_material(em3, &proj.effective_workpiece_material());
         op1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op1.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.5);
         op1.passes.multiple_depths = false;
@@ -1110,7 +1119,7 @@ pub fn build_svg_badge_sign_project(
             OperationKind::VCarve,
         );
         op2.tool_id = Some(vb.id.clone());
-        op2.preset_id = vb.presets.first().map(|p| p.id.clone());
+        op2.preset_id = best_preset_id_for_material(vb, &proj.effective_workpiece_material());
         op2.selections.push(GeometrySelectionItem::SketchLayerAll {
             sketch_id: "sketch_svg_badge".to_string(),
             sub_layer: Some("VCARVE_ACCENT".to_string()),
@@ -1128,7 +1137,7 @@ pub fn build_svg_badge_sign_project(
             OperationKind::Contour2D,
         );
         op3.tool_id = Some(em6.id.clone());
-        op3.preset_id = em6.presets.first().map(|p| p.id.clone());
+        op3.preset_id = best_preset_id_for_material(em6, &proj.effective_workpiece_material());
         op3.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op3.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
         op3.passes.multiple_depths = true;
@@ -1207,7 +1216,7 @@ pub fn build_mesh_3mf_bracket_project(
             OperationKind::Adaptive3D,
         );
         op_rough.tool_id = Some(t.id.clone());
-        op_rough.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_rough.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
         op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -12.0);
         op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
         op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.25);
@@ -1228,7 +1237,7 @@ pub fn build_mesh_3mf_bracket_project(
             OperationKind::Scallop3D,
         );
         op_scallop.tool_id = Some(t.id.clone());
-        op_scallop.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_scallop.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
         op_scallop.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -12.0);
         if let StrategyParams::Scallop3D(p) = op_scallop.strategy_mut() {
             p.boundary.boundary_mode = MachiningBoundaryMode::ModelSilhouette;
@@ -1406,7 +1415,7 @@ pub fn build_keepout_clamps_project(
             OperationKind::Facing,
         );
         op1.tool_id = Some(em.id.clone());
-        op1.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op1.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1.passes.multiple_depths = false;
@@ -1427,7 +1436,7 @@ pub fn build_keepout_clamps_project(
             OperationKind::Adaptive3D,
         );
         op2.tool_id = Some(em.id.clone());
-        op2.preset_id = em.presets.first().map(|p| p.id.clone());
+        op2.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op2.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op2.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 10.0);
         op2.passes.stock_to_leave_radial = ParamLength::from_mm(0.25);
@@ -1455,7 +1464,7 @@ pub fn build_keepout_clamps_project(
             OperationKind::Parallel3D,
         );
         op3.tool_id = Some(em.id.clone());
-        op3.preset_id = em.presets.first().map(|p| p.id.clone());
+        op3.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op3.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op3.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 10.0);
         op3.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -1484,7 +1493,7 @@ pub fn build_keepout_clamps_project(
                 OperationKind::Contour2D,
             );
             op4.tool_id = Some(em.id.clone());
-            op4.preset_id = em.presets.first().map(|p| p.id.clone());
+            op4.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
             op4.heights.top = HeightSpec::new(HeightReference::ModelBottom, 10.0);
             op4.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.5);
             op4.passes.multiple_depths = true;
@@ -1593,7 +1602,7 @@ pub fn build_indexed_model_bounds_project(
         ] {
             let mut op = Operation::new(id, name, OperationKind::Adaptive3D);
             op.tool_id = Some(em.id.clone());
-            op.preset_id = em.presets.first().map(|p| p.id.clone());
+            op.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
             op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg };
             op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
             op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -4.0);
@@ -1622,7 +1631,7 @@ pub fn build_indexed_model_bounds_project(
             OperationKind::Parallel3D,
         );
         op4.tool_id = Some(ball.id.clone());
-        op4.preset_id = ball.presets.first().map(|p| p.id.clone());
+        op4.preset_id = best_preset_id_for_material(ball, &proj.effective_workpiece_material());
         op4.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 270.0 };
         op4.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op4.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -4.0);

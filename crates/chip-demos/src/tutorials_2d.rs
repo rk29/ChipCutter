@@ -12,11 +12,13 @@ use chip_sketch::{
     SketchTextSpec, TextHAlign, TextVAlign,
 };
 use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
+    ALUMINUM_6061_T6_ID, CoolantMode, CutterGeometry, CuttingPreset, HARDWOOD_PLYWOOD_ID,
+    ProjectMaterialSelection, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId,
 };
 
 use chip_project::{ModelEntry, ProjectDocument};
+
+use crate::best_preset_id_for_material;
 
 /// Helper to initialize a clean single-model tutorial [`ProjectDocument`] with exact stock margins
 /// and zero operations.
@@ -69,9 +71,12 @@ pub fn build_tutorial_facing_project(
         .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
     {
         proj.ensure_tool_embedded(fm);
+        let mat = proj.effective_workpiece_material();
         let mut op = Operation::new("op_1_face", "Face Stock Top", OperationKind::Facing);
         op.tool_id = Some(fm.id.clone());
-        op.preset_id = fm.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(fm, &mat);
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(0.5);
         proj.setups[0].operations.push(op);
     }
     proj
@@ -116,7 +121,7 @@ pub fn build_tutorial_contour_project(
             OperationKind::Contour2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
         op.selections.push(GeometrySelectionItem::ClosedLoop {
@@ -170,7 +175,7 @@ pub fn build_tutorial_pocket_project(
                 OperationKind::Pocket2D,
             );
             op.tool_id = Some(em.id.clone());
-            op.preset_id = em.presets.first().map(|p| p.id.clone());
+            op.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
             op.selections
                 .push(GeometrySelectionItem::PlanarFace { binding: bind });
             proj.setups[0].operations.push(op);
@@ -191,7 +196,7 @@ pub fn build_tutorial_pocket_project(
                 OperationKind::Pocket2D,
             );
             op.tool_id = Some(em.id.clone());
-            op.preset_id = em.presets.first().map(|p| p.id.clone());
+            op.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
             op.selections
                 .push(GeometrySelectionItem::PlanarFace { binding: bind });
             proj.setups[0].operations.push(op);
@@ -247,7 +252,7 @@ pub fn build_tutorial_drill_bore_project(
             OperationKind::DrillBore,
         );
         op.tool_id = Some(dr.id.clone());
-        op.preset_id = dr.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(dr, &proj.effective_workpiece_material());
         for fid in find_same_diameter_holes(doc, r3_seed.id, 1e-3, 1e-3) {
             if let Some(b) = doc.bind_face(fid) {
                 op.selections
@@ -278,7 +283,7 @@ pub fn build_tutorial_drill_bore_project(
             OperationKind::DrillBore,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         if let StrategyParams::DrillBore(p) = op.strategy_mut() {
             p.mode = HoleMachiningMode::HelicalBore;
             p.tip_breakthrough = false;
@@ -345,6 +350,7 @@ pub fn build_tutorial_adaptive_rest_project(
                 default_stepover_mm: 2.0,
                 coolant_override: Some(CoolantMode::AirBlast),
             })
+            .with_material_id(ALUMINUM_6061_T6_ID)
             .with_optimal_load_mm(2.0),
         ],
     };
@@ -381,6 +387,7 @@ pub fn build_tutorial_adaptive_rest_project(
                 default_stepover_mm: 0.6,
                 coolant_override: Some(CoolantMode::AirBlast),
             })
+            .with_material_id(ALUMINUM_6061_T6_ID)
             .with_optimal_load_mm(0.6),
         ],
     };
@@ -515,7 +522,7 @@ pub fn build_tutorial_chamfer_trace_project(
             OperationKind::ChamferTrace,
         );
         op.tool_id = Some(ch.id.clone());
-        op.preset_id = ch.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(ch, &proj.effective_workpiece_material());
         if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
             p.mode = ChamferTraceMode::EdgeChamfer;
             p.chamfer_source = ChamferSourceMode::ModeledFace;
@@ -541,7 +548,7 @@ pub fn build_tutorial_chamfer_trace_project(
             OperationKind::ChamferTrace,
         );
         op.tool_id = Some(ch.id.clone());
-        op.preset_id = ch.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(ch, &proj.effective_workpiece_material());
         if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
             p.mode = ChamferTraceMode::EdgeChamfer;
             p.chamfer_source = ChamferSourceMode::SharpEdge {
@@ -571,7 +578,7 @@ pub fn build_tutorial_chamfer_trace_project(
         OperationKind::ChamferTrace,
     );
     op_trace.tool_id = Some(ch.id.clone());
-    op_trace.preset_id = ch.presets.first().map(|p| p.id.clone());
+    op_trace.preset_id = best_preset_id_for_material(ch, &proj.effective_workpiece_material());
     op_trace.heights.bottom = HeightSpec::new(HeightReference::StockTop, -0.4);
     op_trace
         .selections
@@ -606,6 +613,7 @@ pub fn build_tutorial_vcarve_inlay_project(
     } else {
         "Tutorial 07 — V-Carve & V-Inlay"
     });
+    proj.workpiece_material = Some(ProjectMaterialSelection::builtin(HARDWOOD_PLYWOOD_ID));
     proj.models.clear();
 
     let stock_cfg = StockConfig::FixedBox {
@@ -680,6 +688,8 @@ pub fn build_tutorial_vcarve_inlay_project(
     };
     proj.ensure_tool_embedded(&vb);
 
+    let mat = proj.effective_workpiece_material();
+
     if medial_only {
         let mut op_medial = Operation::new(
             "op_1_medial_vcarve",
@@ -687,7 +697,7 @@ pub fn build_tutorial_vcarve_inlay_project(
             OperationKind::VCarve,
         );
         op_medial.tool_id = Some(vb.id.clone());
-        op_medial.preset_id = vb.presets.first().map(|p| p.id.clone());
+        op_medial.preset_id = best_preset_id_for_material(&vb, &mat);
         op_medial
             .selections
             .push(GeometrySelectionItem::SketchLayerAll {
@@ -715,7 +725,7 @@ pub fn build_tutorial_vcarve_inlay_project(
         OperationKind::VCarve,
     );
     op_female.tool_id = Some(vb.id.clone());
-    op_female.preset_id = vb.presets.first().map(|p| p.id.clone());
+    op_female.preset_id = best_preset_id_for_material(&vb, &mat);
     op_female
         .selections
         .push(GeometrySelectionItem::SketchLayerAll {
@@ -728,7 +738,7 @@ pub fn build_tutorial_vcarve_inlay_project(
         p.flat_depth = Some(ParamLength::from_mm(3.0));
         if let Some(em) = &flat_clearing {
             p.clearing_tool_id = Some(em.id.clone());
-            p.clearing_preset_id = em.presets.first().map(|pr| pr.id.clone());
+            p.clearing_preset_id = best_preset_id_for_material(em, &mat);
         }
         p.clearing_strategy = VCarveClearingKind::ContourParallel;
     }
@@ -751,7 +761,7 @@ pub fn build_tutorial_vcarve_inlay_project(
         OperationKind::VCarve,
     );
     op_plug.tool_id = Some(vb.id.clone());
-    op_plug.preset_id = vb.presets.first().map(|p| p.id.clone());
+    op_plug.preset_id = best_preset_id_for_material(&vb, &mat);
     op_plug
         .selections
         .push(GeometrySelectionItem::SketchLayerAll {
@@ -764,7 +774,7 @@ pub fn build_tutorial_vcarve_inlay_project(
         p.flat_depth = Some(ParamLength::from_mm(3.0));
         if let Some(em) = &flat_clearing {
             p.clearing_tool_id = Some(em.id.clone());
-            p.clearing_preset_id = em.presets.first().map(|pr| pr.id.clone());
+            p.clearing_preset_id = best_preset_id_for_material(em, &mat);
         }
         p.clearing_strategy = VCarveClearingKind::ContourParallel;
         p.inlay_mode = VCarveInlayMode::MalePlug {

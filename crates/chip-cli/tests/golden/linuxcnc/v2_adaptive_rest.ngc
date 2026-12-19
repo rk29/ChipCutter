@@ -9,7 +9,7 @@
 ( T7: 38mm 38mm 3-Insert APKT Face Mill [Stickout: 35mm] )
 ( T10: 10mm 10mm 3FL Carbide Adaptive Rougher [Stickout: 30mm] )
 ( T8: 3mm 3mm 3FL Carbide Rest Endmill [Stickout: 18mm] )
-( Est. Cycle:   00:07:21 )
+( Est. Cycle:   00:08:21 )
 ( ========================================================== )
 %
 G17 G21 G40 G49 G54 G80 G90 G94 G64 P0.0250
@@ -22,6 +22,15 @@ G43 H7
 S2932 M3
 M7
 G0 X-39.9000 Y16.1500 Z10.0000
+Z2.0000
+G1 Z-0.5000 F234.5
+X143.9000 F703.6
+G3 Y42.0000 I0.0000 J12.9250 F562.9
+G1 X-39.9000 F703.6
+G2 Y67.8500 I0.0000 J12.9250 F562.9
+G1 X143.9000 F703.6
+G0 Z5.0000
+X-39.9000 Y16.1500
 Z2.0000
 G1 Z-1.0000 F234.5
 X143.9000 F703.6

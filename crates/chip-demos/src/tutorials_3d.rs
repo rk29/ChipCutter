@@ -10,6 +10,8 @@ use chip_tools::{CutterGeometry, Tool};
 
 use chip_project::{ModelEntry, ProjectDocument};
 
+use crate::best_preset_id_for_material;
+
 /// Builds the dedicated **Tutorial 08 — 3D Adaptive Roughing & Waterline / Z-Level**
 /// [`ProjectDocument`] for `08-sculpted-dome.stl` (`70 × 70 × 33 mm` watertight hemisphere
 /// `R = 25 mm` on an `8 mm` square pedestal):
@@ -102,7 +104,7 @@ pub fn build_tutorial_3d_adaptive_waterline_project(
     );
     if let Some(t) = &flat_6mm {
         op_rough.tool_id = Some(t.id.clone());
-        op_rough.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_rough.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
     op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
@@ -133,7 +135,7 @@ pub fn build_tutorial_3d_adaptive_waterline_project(
     );
     if let Some(t) = ball_6mm.as_ref().or(flat_6mm.as_ref()) {
         op_wl.tool_id = Some(t.id.clone());
-        op_wl.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_wl.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_wl.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -25.0);
     op_wl.passes.max_stepdown = ParamLength::from_mm(1.5);
@@ -227,7 +229,7 @@ pub fn build_tutorial_3d_surface_finishing_project(
     );
     if let Some(t) = &flat_6mm {
         op_rough.tool_id = Some(t.id.clone());
-        op_rough.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_rough.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_rough.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -9.0);
     op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.4);
@@ -247,7 +249,7 @@ pub fn build_tutorial_3d_surface_finishing_project(
     );
     if let Some(t) = ball_6mm.as_ref().or(flat_6mm.as_ref()) {
         op_par.tool_id = Some(t.id.clone());
-        op_par.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_par.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_par.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -10.0);
     op_par.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -272,7 +274,7 @@ pub fn build_tutorial_3d_surface_finishing_project(
     );
     if let Some(t) = ball_6mm.as_ref().or(flat_6mm.as_ref()) {
         op_scallop.tool_id = Some(t.id.clone());
-        op_scallop.preset_id = t.presets.first().map(|p| p.id.clone());
+        op_scallop.preset_id = best_preset_id_for_material(t, &proj.effective_workpiece_material());
     }
     op_scallop.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -10.0);
     op_scallop.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -400,7 +402,7 @@ pub fn build_tutorial_16_yup_stl_project(
                 OperationKind::Adaptive3D,
             );
             rough.tool_id = Some(em.id.clone());
-            rough.preset_id = em.presets.first().map(|p| p.id.clone());
+            rough.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
             rough.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
             rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.3);
             rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.25);
@@ -419,7 +421,7 @@ pub fn build_tutorial_16_yup_stl_project(
                 OperationKind::Parallel3D,
             );
             fin.tool_id = Some(bm.id.clone());
-            fin.preset_id = bm.presets.first().map(|p| p.id.clone());
+            fin.preset_id = best_preset_id_for_material(bm, &proj.effective_workpiece_material());
             fin.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
             if let StrategyParams::Parallel3D(p) = fin.strategy_mut() {
                 p.boundary.boundary_mode = chip_cam::MachiningBoundaryMode::ModelSilhouette;
@@ -567,11 +569,14 @@ pub fn build_tutorial_16_tilted_step_project(
                 .find(|t| matches!(t.geometry, CutterGeometry::TwistDrill { .. }))
         });
 
+    let mat = proj.effective_workpiece_material();
     if let Some(fm) = face_mill {
         proj.ensure_tool_embedded(fm);
         let mut face_op1 = Operation::new("op_1_face_top", "Face Top Stock", OperationKind::Facing);
         face_op1.tool_id = Some(fm.id.clone());
-        face_op1.preset_id = fm.presets.first().map(|p| p.id.clone());
+        face_op1.preset_id = best_preset_id_for_material(fm, &mat);
+        face_op1.passes.multiple_depths = true;
+        face_op1.passes.max_stepdown = ParamLength::from_mm(0.5);
         setup1.operations.push(face_op1);
 
         let mut face_op2 = Operation::new(
@@ -580,7 +585,9 @@ pub fn build_tutorial_16_tilted_step_project(
             OperationKind::Facing,
         );
         face_op2.tool_id = Some(fm.id.clone());
-        face_op2.preset_id = fm.presets.first().map(|p| p.id.clone());
+        face_op2.preset_id = best_preset_id_for_material(fm, &mat);
+        face_op2.passes.multiple_depths = true;
+        face_op2.passes.max_stepdown = ParamLength::from_mm(0.5);
         setup2.operations.push(face_op2);
     }
 
@@ -614,7 +621,7 @@ pub fn build_tutorial_16_tilted_step_project(
                 let mut pkt =
                     Operation::new("op_2_top_pocket", "Center Pocket", OperationKind::Pocket2D);
                 pkt.tool_id = Some(em.id.clone());
-                pkt.preset_id = em.presets.first().map(|p| p.id.clone());
+                pkt.preset_id = best_preset_id_for_material(em, &mat);
                 pkt.selections
                     .push(GeometrySelectionItem::PlanarFace { binding: bind });
                 setup1.operations.push(pkt);
@@ -629,7 +636,7 @@ pub fn build_tutorial_16_tilted_step_project(
                 OperationKind::DrillBore,
             );
             dr_op.tool_id = Some(dr.id.clone());
-            dr_op.preset_id = dr.presets.first().map(|p| p.id.clone());
+            dr_op.preset_id = best_preset_id_for_material(dr, &mat);
             for f in &doc.faces {
                 if let SurfaceKind::Cylinder {
                     axis_dir,

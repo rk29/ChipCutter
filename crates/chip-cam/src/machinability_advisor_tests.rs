@@ -770,3 +770,77 @@ fn preset_material_mismatch_emits_warning_fix_and_respects_overrides_and_non_mis
         "explicit manual RPM + cutting feed overrides must suppress PresetMaterialMismatch"
     );
 }
+
+#[test]
+fn facing_with_empty_selections_infers_stock_top_to_model_top_depth() {
+    let machine = chip_machines::builtin_generic_machine();
+    let al6061 = resolve_workpiece_material(Some(&ProjectMaterialSelection::builtin(
+        ALUMINUM_6061_T6_ID,
+    )));
+    let fm = machine
+        .tools
+        .iter()
+        .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
+        .unwrap();
+
+    // 20 mm tall model with 1.0 mm top stock allowance -> Facing cuts 1.0 mm, NOT 21.0 mm!
+    let mut setup = Setup::new("setup_1", "Top Op", WorkOffsetSlot::G54);
+    setup.stock = StockConfig::RelativeBox {
+        symmetric_xy: true,
+        side_pos_x: ParamLength::from_mm(2.0),
+        side_neg_x: ParamLength::from_mm(2.0),
+        side_pos_y: ParamLength::from_mm(2.0),
+        side_neg_y: ParamLength::from_mm(2.0),
+        top_offset_z: ParamLength::from_mm(1.0),
+        bottom_offset_z: ParamLength::from_mm(0.0),
+        sheet_thickness_z: ParamLength::from_mm(21.0),
+        round_increment_mm: None,
+    };
+    let mut cad = CadDocument::empty();
+    cad.aabb_mm = chip_math::Aabb3 {
+        min: chip_math::DVec3::new(0.0, 0.0, 0.0),
+        max: chip_math::DVec3::new(100.0, 80.0, 20.0),
+    };
+    let resolved = setup.resolve(&cad, DisplayUnit::Millimeter).unwrap();
+
+    let mut op = Operation::new("op_face", "Face Stock Top", OperationKind::Facing);
+    op.tool_id = Some(fm.id.clone());
+    op.preset_id = fm.presets.first().map(|p| p.id.clone());
+    op.passes.multiple_depths = true;
+    op.passes.max_stepdown = ParamLength::from_mm(0.5);
+
+    let ctx = OperationMachinabilityContext {
+        setup_id: &setup.id,
+        setup_name: &setup.name,
+        resolved_setup: Some(&resolved),
+        cad_doc: Some(&cad),
+        sketches: &[],
+        material: &al6061,
+        machine: &machine,
+        display_unit: DisplayUnit::Millimeter,
+        preceding_rotary_allowance_mm: None,
+    };
+    let rep = analyze_operation_machinability(&op, Some(fm), &ctx);
+    let mrr = rep.metrics.as_ref().expect("metrics").mrr_cm3_min;
+    assert!(
+        (mrr - 9.36).abs() < 1.0,
+        "expected ~9.36 cm^3/min MRR for 0.5 mm facing pass across 1.0 mm top allowance, got {mrr:.2}"
+    );
+    assert!(
+        !rep.findings
+            .iter()
+            .any(|f| f.kind == MachinabilityCheckKind::SpindlePowerStall),
+        "0.5 mm decking pass must not falsely trigger SpindlePowerStall: {:?}",
+        rep.findings
+    );
+
+    // Even with a large max_stepdown (default tool_d * 0.5 = 19 mm), inferred Facing depth must be
+    // clamped to stock_top - model_top (1.0 mm -> ~18.7 cm^3/min), NOT stock_top - model_bottom!
+    op.passes.max_stepdown = ParamLength::from_mm(19.0);
+    let rep_full_top = analyze_operation_machinability(&op, Some(fm), &ctx);
+    let mrr_top = rep_full_top.metrics.as_ref().expect("metrics").mrr_cm3_min;
+    assert!(
+        (mrr_top - 18.72).abs() < 1.5,
+        "expected ~18.72 cm^3/min MRR for 1.0 mm top allowance (not full billet height), got {mrr_top:.2}"
+    );
+}

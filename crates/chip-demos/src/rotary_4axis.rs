@@ -12,6 +12,8 @@ use chip_tools::{CutterGeometry, Tool};
 
 use chip_project::{ModelEntry, ProjectDocument};
 
+use crate::{best_preset_id_for_material, best_preset_id_for_tool_id};
+
 /// Builds the Phase 5 **Rotary Indexed Shaft (4th-Axis A)** [`ProjectDocument`]
 /// (`Ø40 mm × 80 mm` shaft aligned along WCS `X / A-Axis`, chucked in `Ø42 × 80 mm` cylindrical
 /// bar stock with `linuxcnc_4axis` post profile, continuous `Z+X+A` spiral surfacing across the
@@ -113,6 +115,7 @@ pub fn build_rotary_shaft_preview_project(
         OperationKind::Rotary2Linear,
     );
     op_spiral.tool_id = ball_6mm;
+    op_spiral.preset_id = best_preset_id_for_tool_id(&proj, op_spiral.tool_id.as_ref());
     op_spiral.passes.multiple_depths = true;
     op_spiral.passes.max_stepdown = ParamLength::from_mm(3.0);
     if let StrategyParams::Rotary2Linear(p) = op_spiral.strategy_mut() {
@@ -136,6 +139,7 @@ pub fn build_rotary_shaft_preview_project(
             OperationKind::Pocket2D,
         );
         op_flat.tool_id = flat_6mm.clone();
+        op_flat.preset_id = best_preset_id_for_tool_id(&proj, op_flat.tool_id.as_ref());
         op_flat
             .selections
             .push(GeometrySelectionItem::SketchLayerAll {
@@ -262,6 +266,7 @@ pub fn build_rotary_wrapped_engraving_project(available_tools: &[Tool]) -> Proje
         OperationKind::VCarve,
     );
     op_vcarve.tool_id = vbit_id;
+    op_vcarve.preset_id = best_preset_id_for_tool_id(&proj, op_vcarve.tool_id.as_ref());
     op_vcarve
         .selections
         .push(GeometrySelectionItem::SketchLayerAll {
@@ -281,6 +286,7 @@ pub fn build_rotary_wrapped_engraving_project(available_tools: &[Tool]) -> Proje
         OperationKind::Pocket2D,
     );
     op_flute.tool_id = flat_small_id;
+    op_flute.preset_id = best_preset_id_for_tool_id(&proj, op_flute.tool_id.as_ref());
     op_flute
         .selections
         .push(GeometrySelectionItem::SketchLayerAll {
@@ -360,6 +366,7 @@ pub fn build_rotary_helical_flute_project(
         OperationKind::Rotary4AxisSim,
     );
     op_rough.tool_id = ball_6mm.clone();
+    op_rough.preset_id = best_preset_id_for_tool_id(&proj, op_rough.tool_id.as_ref());
     op_rough.passes.multiple_depths = true;
     op_rough.passes.max_stepdown = ParamLength::from_mm(3.0);
     op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.25);
@@ -381,6 +388,7 @@ pub fn build_rotary_helical_flute_project(
         OperationKind::Rotary4AxisSim,
     );
     op_finish.tool_id = ball_6mm;
+    op_finish.preset_id = best_preset_id_for_tool_id(&proj, op_finish.tool_id.as_ref());
     op_finish.passes.multiple_depths = false;
     op_finish.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
     op_finish.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
@@ -468,6 +476,7 @@ pub fn build_tutorial_rotary_axial_parallel_project(
         OperationKind::Rotary2Linear,
     );
     op_spiral.tool_id = ball_6mm.clone();
+    op_spiral.preset_id = best_preset_id_for_tool_id(&proj, op_spiral.tool_id.as_ref());
     op_spiral.passes.multiple_depths = true;
     op_spiral.passes.max_stepdown = ParamLength::from_mm(3.0);
     if let StrategyParams::Rotary2Linear(p) = op_spiral.strategy_mut() {
@@ -491,6 +500,7 @@ pub fn build_tutorial_rotary_axial_parallel_project(
         OperationKind::Rotary2Linear,
     );
     op_axial.tool_id = ball_6mm;
+    op_axial.preset_id = best_preset_id_for_tool_id(&proj, op_axial.tool_id.as_ref());
     op_axial.passes.multiple_depths = false;
     if let StrategyParams::Rotary2Linear(p) = op_axial.strategy_mut() {
         p.pattern = chip_cam::RotaryPatternMode::AxialParallel;
@@ -611,7 +621,7 @@ pub fn build_tutorial_indexed_step_multiface_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(&em, &proj.effective_workpiece_material());
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         op.passes.multiple_depths = true;
@@ -635,7 +645,7 @@ pub fn build_tutorial_indexed_step_multiface_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(&em, &proj.effective_workpiece_material());
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         op.passes.multiple_depths = true;
@@ -661,7 +671,7 @@ pub fn build_tutorial_indexed_step_multiface_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(&em, &proj.effective_workpiece_material());
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         op.passes.multiple_depths = true;
@@ -687,7 +697,7 @@ pub fn build_tutorial_indexed_step_multiface_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(&em, &proj.effective_workpiece_material());
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         op.passes.multiple_depths = true;
@@ -713,7 +723,7 @@ pub fn build_tutorial_indexed_step_multiface_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(&em, &proj.effective_workpiece_material());
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         op.passes.multiple_depths = true;
@@ -792,6 +802,7 @@ pub fn build_tutorial_rotary_4axis_flowline_project(
         OperationKind::Rotary4AxisSim,
     );
     op_rough.tool_id = ball_6mm.clone();
+    op_rough.preset_id = best_preset_id_for_tool_id(&proj, op_rough.tool_id.as_ref());
     op_rough.passes.multiple_depths = true;
     op_rough.passes.max_stepdown = ParamLength::from_mm(3.0);
     op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.25);
@@ -813,6 +824,7 @@ pub fn build_tutorial_rotary_4axis_flowline_project(
         OperationKind::Rotary4AxisSim,
     );
     op_spiral_fin.tool_id = ball_6mm.clone();
+    op_spiral_fin.preset_id = best_preset_id_for_tool_id(&proj, op_spiral_fin.tool_id.as_ref());
     op_spiral_fin.passes.multiple_depths = false;
     op_spiral_fin.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
     op_spiral_fin.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
@@ -837,6 +849,7 @@ pub fn build_tutorial_rotary_4axis_flowline_project(
         OperationKind::Rotary4AxisSim,
     );
     op_flowline.tool_id = ball_6mm;
+    op_flowline.preset_id = best_preset_id_for_tool_id(&proj, op_flowline.tool_id.as_ref());
     op_flowline.passes.multiple_depths = false;
     op_flowline.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
     op_flowline.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);

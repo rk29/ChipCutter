@@ -422,7 +422,16 @@ pub(super) fn configure_pin_drill_params(
         };
         p.cycle_kind = DrillCycleKind::DeepPeck;
         p.peck_depth = ParamLength::from_mm(3.0);
-        p.bore_finish_pass = true;
+        if p.mode == HoleMachiningMode::HelicalBore {
+            let clear_depth = tool_dia_mm
+                .map(|td| (td * 1.5).clamp(3.0, 6.0))
+                .unwrap_or(4.5);
+            p.bore_inner_arc_feed_comp = true;
+            p.bore_finish_pass = false;
+            p.bore_chip_clear_depth = Some(ParamLength::from_mm(clear_depth));
+        } else {
+            p.bore_finish_pass = true;
+        }
         p.bore_finish_stepover = ParamLength::from_mm(0.1);
         p.tip_breakthrough = false;
     }

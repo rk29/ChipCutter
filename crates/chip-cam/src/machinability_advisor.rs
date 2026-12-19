@@ -441,12 +441,18 @@ fn resolve_cut_depth_and_holes(
     };
 
     let stock_aabb = rs.stock.aabb_wcs();
-    let sel_top = extracted
-        .as_ref()
-        .map_or(stock_aabb.max.z, |e| e.inferred_top_z_wcs);
-    let sel_bot = extracted
-        .as_ref()
-        .map_or(rs.model_aabb_wcs.min.z, |e| e.inferred_bottom_z_wcs);
+    let (sel_top, sel_bot) = if op.kind == OperationKind::Facing && extracted.is_none() {
+        (stock_aabb.max.z, rs.model_aabb_wcs.max.z)
+    } else {
+        (
+            extracted
+                .as_ref()
+                .map_or(stock_aabb.max.z, |e| e.inferred_top_z_wcs),
+            extracted
+                .as_ref()
+                .map_or(rs.model_aabb_wcs.min.z, |e| e.inferred_bottom_z_wcs),
+        )
+    };
 
     let resolved_heights = ResolvedHeights::resolve(
         &op.heights,

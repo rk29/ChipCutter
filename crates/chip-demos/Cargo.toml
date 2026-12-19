@@ -15,3 +15,6 @@ chip-math.workspace = true
 chip-project.workspace = true
 chip-sketch.workspace = true
 chip-tools.workspace = true
+
+[dev-dependencies]
+chip-machines.workspace = true

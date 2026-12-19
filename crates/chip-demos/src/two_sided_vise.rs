@@ -21,6 +21,8 @@ use chip_tools::{CutterGeometry, Tool};
 
 use chip_project::{ModelEntry, ProjectDocument};
 
+use crate::best_preset_id_for_material;
+
 /// Builds the built-in **Two-Sided Vise & Soft-Jaw Workholding** [`ProjectDocument`]
 /// (`--sample two-sided-vise`) with Setup 1 (Vise + Parallels + Toe Clamps) and Setup 2
 /// (180° Flipped Op with `carryover_from_setup_id = Some("setup_1")` & Stepped Soft Jaws).
@@ -155,7 +157,7 @@ pub fn build_two_sided_vise_workholding_project(
         let mut op1_face =
             Operation::new("op1_face_top", "1. Face Stock Top", OperationKind::Facing);
         op1_face.tool_id = Some(em.id.clone());
-        op1_face.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1_face.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op1_face.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1_face.passes.multiple_depths = false;
@@ -173,7 +175,7 @@ pub fn build_two_sided_vise_workholding_project(
             OperationKind::Adaptive3D,
         );
         op1_adapt.tool_id = Some(em.id.clone());
-        op1_adapt.preset_id = em.presets.first().map(|p| p.id.clone());
+        op1_adapt.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op1_adapt.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op1_adapt.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 2.0);
         op1_adapt.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -256,7 +258,7 @@ pub fn build_two_sided_vise_workholding_project(
             OperationKind::Facing,
         );
         op2_face.tool_id = Some(em.id.clone());
-        op2_face.preset_id = em.presets.first().map(|p| p.id.clone());
+        op2_face.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op2_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
         op2_face.heights.bottom = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op2_face.passes.multiple_depths = true;
@@ -276,7 +278,7 @@ pub fn build_two_sided_vise_workholding_project(
             OperationKind::Adaptive3D,
         );
         op2_rest.tool_id = Some(em.id.clone());
-        op2_rest.preset_id = em.presets.first().map(|p| p.id.clone());
+        op2_rest.preset_id = best_preset_id_for_material(em, &proj.effective_workpiece_material());
         op2_rest.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op2_rest.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -3.5);
         op2_rest.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);

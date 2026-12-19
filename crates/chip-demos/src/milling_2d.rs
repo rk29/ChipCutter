@@ -6,7 +6,7 @@ use chip_cam::{
     FixedBoxXyAlign, FixedBoxZAlign, GeometrySelectionItem, HeightReference, HeightSpec,
     HoleMachiningMode, Operation, OperationKind, PocketStrategyKind, RestMachiningConfig,
     RestMachiningMode, Setup, StockConfig, StrategyParams, TabProfileKind, VCarveClearingKind,
-    VCarveInlayMode, WcsOriginMode, WorkOffsetSlot,
+    VCarveInlayMode, WcsAxisRef, WcsOrientationMode, WcsOriginMode, WorkOffsetSlot,
 };
 use chip_fixtures::sample_router_panel_dxf;
 use chip_math::{DisplayUnit, EvalContext, ParamLength, approx_eq};
@@ -16,11 +16,13 @@ use chip_sketch::{
     import_dxf_bytes,
 };
 use chip_tools::{
-    CoolantMode, CutterGeometry, CuttingPreset, SpindleDirection, SurfaceSpeedPresetSpec, Tool,
-    ToolId,
+    ALUMINUM_6061_T6_ID, CoolantMode, CutterGeometry, CuttingPreset, HARDWOOD_PLYWOOD_ID,
+    ProjectMaterialSelection, SpindleDirection, SurfaceSpeedPresetSpec, Tool, ToolId,
 };
 
 use chip_project::{ModelEntry, ProjectDocument};
+
+use crate::best_preset_id_for_material;
 
 /// Builds a seeded Milestone 2 **Multi-Feature Bracket** [`ProjectDocument`] (`Center Cavity Pocket` + `4x Ø6mm Holes`).
 pub fn build_multi_feature_bracket_project(
@@ -49,11 +51,50 @@ pub fn build_multi_feature_bracket_project(
         proj.ensure_tool_embedded(drill);
     }
 
+    let mat = proj.effective_workpiece_material();
+
+    // Detect a 30°-tilted STEP bracket and align Setup 1 WCS (+Z / +X) cleanly onto its base face.
+    let largest_plane = doc
+        .faces
+        .iter()
+        .filter(|f| matches!(f.surface, SurfaceKind::Plane { .. }))
+        .max_by(|a, b| a.area_mm2.total_cmp(&b.area_mm2));
+    let mut top_normal = chip_math::DVec3::Z;
+    let mut base_origin = chip_math::DVec3::ZERO;
+    if let Some(bf) = largest_plane
+        && let SurfaceKind::Plane { origin_mm, normal } = bf.surface
+        && normal.z.abs() < 0.99
+    {
+        let longest_edge = bf.outer_loop.and_then(|lid| {
+            doc.brep_loop(lid)?
+                .edges
+                .iter()
+                .filter_map(|u| doc.edge(u.edge_id))
+                .max_by(|a, b| a.length_mm.total_cmp(&b.length_mm))
+        });
+        if let (Some(bf_bind), Some(be)) = (doc.bind_face(bf.id), longest_edge)
+            && let Some(be_bind) = doc.bind_edge(be.id)
+        {
+            proj.setups[0].wcs.orientation = WcsOrientationMode::SelectZAndX {
+                z_ref: WcsAxisRef::FaceAxis(bf_bind),
+                flip_z: true,
+                x_ref: Some(WcsAxisRef::EdgeDirection(be_bind)),
+                flip_x: false,
+                clock_90: 0,
+                extra_z_rot_deg: 0.0,
+            };
+            top_normal = -normal.normalize_or_zero();
+            base_origin = origin_mm;
+        }
+    }
+
     if let Some(pkt_floor) = doc.faces.iter().find(|f| {
         matches!(
             f.surface,
             SurfaceKind::Plane { origin_mm, normal }
-            if normal.z > 0.99 && (origin_mm.z - 12.0).abs() < 0.05 && !f.inner_loops.is_empty()
+            if normal.dot(top_normal) > 0.99
+                && ((origin_mm - base_origin).dot(top_normal) - 12.0).abs() < 0.05
+                && !f.inner_loops.is_empty()
         )
     }) && let Some(bind) = doc.bind_face(pkt_floor.id)
     {
@@ -64,7 +105,7 @@ pub fn build_multi_feature_bracket_project(
         );
         if let Some(t1) = proj.tools.first() {
             op_pkt.tool_id = Some(t1.id.clone());
-            op_pkt.preset_id = t1.presets.first().map(|p| p.id.clone());
+            op_pkt.preset_id = best_preset_id_for_material(t1, &mat);
         }
         op_pkt
             .selections
@@ -93,7 +134,7 @@ pub fn build_multi_feature_bracket_project(
             .find(|t| matches!(t.geometry, CutterGeometry::TwistDrill { .. }))
         {
             op_drill.tool_id = Some(drill.id.clone());
-            op_drill.preset_id = drill.presets.first().map(|p| p.id.clone());
+            op_drill.preset_id = best_preset_id_for_material(drill, &mat);
         }
         for fid in find_same_diameter_holes(doc, r3_seed.id, 1e-3, 1e-3) {
             if let Some(b) = doc.bind_face(fid) {
@@ -157,10 +198,14 @@ pub fn build_cam_torture_project(
         .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
         .cloned();
 
+    let mat = proj.effective_workpiece_material();
+
     if let Some(fm) = &face_38mm {
         let mut op = Operation::new("op_1_face", "Face Stock Top", OperationKind::Facing);
         op.tool_id = Some(fm.id.clone());
-        op.preset_id = fm.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(fm, &mat);
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(0.5);
         proj.setups[0].operations.push(op);
     }
 
@@ -180,7 +225,7 @@ pub fn build_cam_torture_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &mat);
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         proj.setups[0].operations.push(op);
@@ -202,7 +247,7 @@ pub fn build_cam_torture_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &mat);
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         proj.setups[0].operations.push(op);
@@ -224,7 +269,7 @@ pub fn build_cam_torture_project(
             OperationKind::Pocket2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &mat);
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         proj.setups[0].operations.push(op);
@@ -249,11 +294,10 @@ pub fn build_cam_torture_project(
             OperationKind::DrillBore,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &mat);
         if let StrategyParams::DrillBore(p) = op.strategy_mut() {
             p.mode = HoleMachiningMode::HelicalBore;
-            // Preserve Phase 1 golden G-code snapshot parity on the legacy CAM Torture demo
-            p.bore_inner_arc_feed_comp = false;
+            p.bore_inner_arc_feed_comp = true;
         }
         op.selections
             .push(GeometrySelectionItem::CylindricalHole { binding: bind });
@@ -277,7 +321,7 @@ pub fn build_cam_torture_project(
             OperationKind::Contour2D,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &mat);
         op.heights.top = HeightSpec::new(HeightReference::ModelTop, -2.0);
         op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
         op.selections.push(GeometrySelectionItem::ClosedLoop {
@@ -312,7 +356,7 @@ pub fn build_cam_torture_project(
             OperationKind::DrillBore,
         );
         op.tool_id = Some(dr.id.clone());
-        op.preset_id = dr.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(dr, &mat);
         for fid in find_same_diameter_holes(doc, r3_seed.id, 1e-3, 1e-3) {
             if let Some(b) = doc.bind_face(fid) {
                 op.selections
@@ -337,7 +381,7 @@ pub fn build_cam_torture_project(
             OperationKind::ChamferTrace,
         );
         op.tool_id = Some(ch.id.clone());
-        op.preset_id = ch.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(ch, &mat);
         op.selections.push(GeometrySelectionItem::OpenChain {
             body_id: doc.bodies[0].id,
             start_edge: b.clone(),
@@ -416,6 +460,7 @@ pub fn build_adaptive_rest_demo_project(
                 default_stepover_mm: 2.0,
                 coolant_override: Some(CoolantMode::AirBlast),
             })
+            .with_material_id(ALUMINUM_6061_T6_ID)
             .with_optimal_load_mm(2.0),
         ],
     };
@@ -452,12 +497,14 @@ pub fn build_adaptive_rest_demo_project(
                 default_stepover_mm: 0.6,
                 coolant_override: Some(CoolantMode::AirBlast),
             })
+            .with_material_id(ALUMINUM_6061_T6_ID)
             .with_optimal_load_mm(0.6),
         ],
     };
 
     proj.ensure_tool_embedded(&t10_rough);
     proj.ensure_tool_embedded(&t8_rest);
+    let mat = proj.effective_workpiece_material();
     if let Some(fm) = available_tools
         .iter()
         .find(|t| matches!(t.geometry, CutterGeometry::FaceMill { .. }))
@@ -465,7 +512,9 @@ pub fn build_adaptive_rest_demo_project(
         proj.ensure_tool_embedded(fm);
         let mut op_face = Operation::new("op_0_face_top", "Face Stock Top", OperationKind::Facing);
         op_face.tool_id = Some(fm.id.clone());
-        op_face.preset_id = fm.presets.first().map(|p| p.id.clone());
+        op_face.preset_id = best_preset_id_for_material(fm, &mat);
+        op_face.passes.multiple_depths = true;
+        op_face.passes.max_stepdown = ParamLength::from_mm(0.5);
         proj.setups[0].operations.push(op_face);
     }
     if let Some(t1) = available_tools.first() {
@@ -552,7 +601,7 @@ pub fn build_adaptive_rest_demo_project(
             "Open Shoulder — Ø6mm Air-Entry Adaptive",
         );
         op_open.tool_id = Some(t1.id.clone());
-        op_open.preset_id = t1.presets.first().map(|p| p.id.clone());
+        op_open.preset_id = best_preset_id_for_material(t1, &mat);
         op_open
             .selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
@@ -611,10 +660,14 @@ pub fn build_revision_v1_demo_project(
         .find(|t| matches!(t.geometry, CutterGeometry::ChamferMill { .. }))
         .cloned();
 
+    let mat = proj.effective_workpiece_material();
+
     if let Some(fm) = &face_38mm {
         let mut op = Operation::new("op_0_face", "Face Stock Top", OperationKind::Facing);
         op.tool_id = Some(fm.id.clone());
-        op.preset_id = fm.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(fm, &mat);
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(0.5);
         proj.setups[0].operations.push(op);
     }
 
@@ -629,7 +682,7 @@ pub fn build_revision_v1_demo_project(
     {
         let mut op = Operation::new("op_1_pkt", "Resized Blind Pocket", OperationKind::Pocket2D);
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &mat);
         op.selections
             .push(GeometrySelectionItem::PlanarFace { binding: bind });
         proj.setups[0].operations.push(op);
@@ -653,11 +706,11 @@ pub fn build_revision_v1_demo_project(
             OperationKind::DrillBore,
         );
         op.tool_id = Some(em.id.clone());
-        op.preset_id = em.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(em, &mat);
         if let StrategyParams::DrillBore(p) = op.strategy_mut() {
             p.mode = HoleMachiningMode::HelicalBore;
-            // Preserve Phase 1 golden G-code snapshot parity on the legacy CAM Torture demo
-            p.bore_inner_arc_feed_comp = false;
+            p.bore_inner_arc_feed_comp = true;
+            p.bore_finish_pass = false;
         }
         op.selections
             .push(GeometrySelectionItem::CylindricalHole { binding: bind });
@@ -683,7 +736,7 @@ pub fn build_revision_v1_demo_project(
             OperationKind::DrillBore,
         );
         op.tool_id = Some(dr.id.clone());
-        op.preset_id = dr.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(dr, &mat);
         op.selections
             .push(GeometrySelectionItem::CylindricalHole { binding: bind });
         proj.setups[0].operations.push(op);
@@ -708,7 +761,7 @@ pub fn build_revision_v1_demo_project(
             OperationKind::DrillBore,
         );
         op.tool_id = Some(dr.id.clone());
-        op.preset_id = dr.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(dr, &mat);
         op.selections
             .push(GeometrySelectionItem::CylindricalHole { binding: bind });
         proj.setups[0].operations.push(op);
@@ -735,7 +788,7 @@ pub fn build_revision_v1_demo_project(
             OperationKind::ChamferTrace,
         );
         op.tool_id = Some(cm.id.clone());
-        op.preset_id = cm.presets.first().map(|p| p.id.clone());
+        op.preset_id = best_preset_id_for_material(cm, &mat);
         op.selections.push(GeometrySelectionItem::OpenChain {
             body_id: doc.bodies[0].id,
             start_edge: sb,
@@ -820,6 +873,8 @@ pub fn build_pure2d_router_panel_demo_project(
         proj.ensure_tool_embedded(dr);
     }
 
+    let mat = proj.effective_workpiece_material();
+
     // Op 1: 4x Ø6mm Corner Mounting Holes (`HOLES` layer)
     if let Some(dr) = &drill_6mm {
         let mut op_holes = Operation::new(
@@ -828,7 +883,7 @@ pub fn build_pure2d_router_panel_demo_project(
             OperationKind::DrillBore,
         );
         op_holes.tool_id = Some(dr.id.clone());
-        op_holes.preset_id = dr.presets.first().map(|p| p.id.clone());
+        op_holes.preset_id = best_preset_id_for_material(dr, &mat);
         op_holes
             .selections
             .push(GeometrySelectionItem::SketchLayerAll {
@@ -848,7 +903,7 @@ pub fn build_pure2d_router_panel_demo_project(
             OperationKind::Pocket2D,
         );
         op_pkt.tool_id = Some(em.id.clone());
-        op_pkt.preset_id = em.presets.first().map(|p| p.id.clone());
+        op_pkt.preset_id = best_preset_id_for_material(em, &mat);
         op_pkt.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
         op_pkt
             .selections
@@ -867,7 +922,7 @@ pub fn build_pure2d_router_panel_demo_project(
             OperationKind::Pocket2D,
         );
         op_slot.tool_id = Some(em.id.clone());
-        op_slot.preset_id = em.presets.first().map(|p| p.id.clone());
+        op_slot.preset_id = best_preset_id_for_material(em, &mat);
         op_slot.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
         op_slot
             .selections
@@ -886,7 +941,7 @@ pub fn build_pure2d_router_panel_demo_project(
             OperationKind::Contour2D,
         );
         op_outer.tool_id = Some(em.id.clone());
-        op_outer.preset_id = em.presets.first().map(|p| p.id.clone());
+        op_outer.preset_id = best_preset_id_for_material(em, &mat);
         op_outer.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
         op_outer
             .selections
@@ -1062,18 +1117,21 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
             shank_diameter_mm: 3.175,
             flutes: 2,
         },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "al6061_detail",
-            name: "Aluminum 6061 - Fine Lettering",
-            material: "Aluminum 6061",
-            diameter_mm: 2.0,
-            flutes: 2,
-            surface_speed_m_min: 150.0,
-            chipload_mm_tooth: 0.015,
-            default_stepdown_mm: 0.8,
-            default_stepover_mm: 0.9,
-            coolant_override: Some(CoolantMode::AirBlast),
-        })],
+        presets: vec![
+            CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+                id: "al6061_detail",
+                name: "Aluminum 6061 - Fine Lettering",
+                material: "Aluminum 6061",
+                diameter_mm: 2.0,
+                flutes: 2,
+                surface_speed_m_min: 150.0,
+                chipload_mm_tooth: 0.015,
+                default_stepdown_mm: 0.8,
+                default_stepover_mm: 0.9,
+                coolant_override: Some(CoolantMode::AirBlast),
+            })
+            .with_material_id(ALUMINUM_6061_T6_ID),
+        ],
     };
     proj.ensure_tool_embedded(&t9_2mm);
     if let Some(em) = &flat_6mm {
@@ -1086,6 +1144,8 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
         proj.ensure_tool_embedded(ch);
     }
 
+    let mat = proj.effective_workpiece_material();
+
     // Op 1: 6x Ø6mm Flange Bolt Circle (`Drilling`)
     if let Some(dr) = &drill_6mm {
         let mut op_bolts = Operation::new(
@@ -1094,7 +1154,7 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
             OperationKind::DrillBore,
         );
         op_bolts.tool_id = Some(dr.id.clone());
-        op_bolts.preset_id = dr.presets.first().map(|p| p.id.clone());
+        op_bolts.preset_id = best_preset_id_for_material(dr, &mat);
         op_bolts
             .selections
             .push(GeometrySelectionItem::SketchEntity {
@@ -1114,7 +1174,7 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
             OperationKind::Pocket2D,
         );
         op_bore.tool_id = Some(em.id.clone());
-        op_bore.preset_id = em.presets.first().map(|p| p.id.clone());
+        op_bore.preset_id = best_preset_id_for_material(em, &mat);
         op_bore.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
         op_bore
             .selections
@@ -1134,7 +1194,7 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
         OperationKind::Pocket2D,
     );
     op_logo.tool_id = Some(t9_2mm.id.clone());
-    op_logo.preset_id = t9_2mm.presets.first().map(|p| p.id.clone());
+    op_logo.preset_id = best_preset_id_for_material(&t9_2mm, &mat);
     op_logo.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.5);
     op_logo
         .selections
@@ -1157,7 +1217,7 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
             OperationKind::ChamferTrace,
         );
         op_ser.tool_id = Some(ch.id.clone());
-        op_ser.preset_id = ch.presets.first().map(|p| p.id.clone());
+        op_ser.preset_id = best_preset_id_for_material(ch, &mat);
         op_ser.heights.bottom = HeightSpec::new(HeightReference::StockTop, -0.4);
         op_ser.selections.push(GeometrySelectionItem::SketchEntity {
             sketch_id: "sketch_nameplate".to_string(),
@@ -1181,7 +1241,7 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
             OperationKind::Contour2D,
         );
         op_out.tool_id = Some(em.id.clone());
-        op_out.preset_id = em.presets.first().map(|p| p.id.clone());
+        op_out.preset_id = best_preset_id_for_material(em, &mat);
         op_out.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
         op_out.selections.push(GeometrySelectionItem::SketchEntity {
             sketch_id: "sketch_nameplate".to_string(),
@@ -1216,6 +1276,7 @@ pub fn build_engraved_nameplate_demo_project(available_tools: &[Tool]) -> Projec
 ///      `auto_mirror_x = true`) mated to the Setup 1 crest emblem!
 pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> ProjectDocument {
     let mut proj = ProjectDocument::new("V-Carve Sign & Mated V-Inlay Plug");
+    proj.workpiece_material = Some(ProjectMaterialSelection::builtin(HARDWOOD_PLYWOOD_ID));
     proj.models.clear();
 
     let stock_cfg = StockConfig::FixedBox {
@@ -1360,6 +1421,8 @@ pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> Pro
         proj.ensure_tool_embedded(vb);
     }
 
+    let mat = proj.effective_workpiece_material();
+
     // Setup 1 Op 1: Two-Stage Flat-Bottom V-Carving (`T1` Ø6mm Clear + `T8` 60° V-Bit)
     if let Some(vb) = &vbit_60 {
         let mut op_female = Operation::new(
@@ -1368,7 +1431,7 @@ pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> Pro
             OperationKind::VCarve,
         );
         op_female.tool_id = Some(vb.id.clone());
-        op_female.preset_id = vb.presets.first().map(|p| p.id.clone());
+        op_female.preset_id = best_preset_id_for_material(vb, &mat);
         op_female
             .selections
             .push(GeometrySelectionItem::SketchLayerAll {
@@ -1389,7 +1452,7 @@ pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> Pro
             p.flat_depth = Some(ParamLength::from_mm(3.0));
             if let Some(em) = &flat_6mm {
                 p.clearing_tool_id = Some(em.id.clone());
-                p.clearing_preset_id = em.presets.first().map(|pr| pr.id.clone());
+                p.clearing_preset_id = best_preset_id_for_material(em, &mat);
             }
             p.clearing_strategy = VCarveClearingKind::ContourParallel;
         }
@@ -1402,7 +1465,7 @@ pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> Pro
             OperationKind::VCarve,
         );
         op_medial.tool_id = Some(vb.id.clone());
-        op_medial.preset_id = vb.presets.first().map(|p| p.id.clone());
+        op_medial.preset_id = best_preset_id_for_material(vb, &mat);
         op_medial
             .selections
             .push(GeometrySelectionItem::SketchLayerAll {
@@ -1420,7 +1483,7 @@ pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> Pro
             OperationKind::VCarve,
         );
         op_plug.tool_id = Some(vb.id.clone());
-        op_plug.preset_id = vb.presets.first().map(|p| p.id.clone());
+        op_plug.preset_id = best_preset_id_for_material(vb, &mat);
         op_plug
             .selections
             .push(GeometrySelectionItem::SketchLayerAll {
@@ -1433,7 +1496,7 @@ pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> Pro
             p.flat_depth = Some(ParamLength::from_mm(3.0));
             if let Some(em) = &flat_6mm {
                 p.clearing_tool_id = Some(em.id.clone());
-                p.clearing_preset_id = em.presets.first().map(|pr| pr.id.clone());
+                p.clearing_preset_id = best_preset_id_for_material(em, &mat);
             }
             p.inlay_mode = VCarveInlayMode::MalePlug {
                 start_depth: ParamLength::from_mm(2.0),
@@ -1453,7 +1516,7 @@ pub fn build_vcarve_sign_and_inlay_demo_project(available_tools: &[Tool]) -> Pro
             OperationKind::Contour2D,
         );
         op_out.tool_id = Some(em.id.clone());
-        op_out.preset_id = em.presets.first().map(|p| p.id.clone());
+        op_out.preset_id = best_preset_id_for_material(em, &mat);
         op_out.heights.bottom = HeightSpec::new(HeightReference::StockBottom, 0.0);
         op_out.selections.push(GeometrySelectionItem::SketchEntity {
             sketch_id: "sketch_vcarve_sign".to_string(),
@@ -1555,18 +1618,21 @@ pub fn build_thread_mill_manifold_project(
             shank_diameter_mm: 8.0,
             flutes: 3,
         },
-        presets: vec![CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
-            id: "al6061_ext_thread",
-            name: "Aluminum 6061 - External Threading",
-            material: "Aluminum 6061",
-            diameter_mm: 8.0,
-            flutes: 3,
-            surface_speed_m_min: 190.0,
-            chipload_mm_tooth: 0.025,
-            default_stepdown_mm: 1.75,
-            default_stepover_mm: 0.6,
-            coolant_override: Some(CoolantMode::Mist),
-        })],
+        presets: vec![
+            CuttingPreset::from_surface_speed(SurfaceSpeedPresetSpec {
+                id: "al6061_ext_thread",
+                name: "Aluminum 6061 - External Threading",
+                material: "Aluminum 6061",
+                diameter_mm: 8.0,
+                flutes: 3,
+                surface_speed_m_min: 190.0,
+                chipload_mm_tooth: 0.025,
+                default_stepdown_mm: 1.75,
+                default_stepover_mm: 0.6,
+                coolant_override: Some(CoolantMode::Mist),
+            })
+            .with_material_id(ALUMINUM_6061_T6_ID),
+        ],
     };
     proj.ensure_tool_embedded(&t11_ext_tm);
 
@@ -1610,11 +1676,15 @@ pub fn build_thread_mill_manifold_project(
         })
         .cloned();
 
+    let mat = proj.effective_workpiece_material();
+
     // Op 1: Face Stock Top (Z = 21 -> 20 mm)
     if let Some(fm) = &face_38mm {
         let mut op_face = Operation::new("op_1_face_top", "Face Stock Top", OperationKind::Facing);
         op_face.tool_id = Some(fm.id.clone());
-        op_face.preset_id = fm.presets.first().map(|p| p.id.clone());
+        op_face.preset_id = best_preset_id_for_material(fm, &mat);
+        op_face.passes.multiple_depths = true;
+        op_face.passes.max_stepdown = ParamLength::from_mm(0.5);
         setup.operations.push(op_face);
     }
 
@@ -1634,7 +1704,7 @@ pub fn build_thread_mill_manifold_project(
             OperationKind::Pocket2D,
         );
         op_deck.tool_id = Some(em.id.clone());
-        op_deck.preset_id = em.presets.first().map(|p| p.id.clone());
+        op_deck.preset_id = best_preset_id_for_material(em, &mat);
         op_deck.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
         op_deck.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op_deck.passes.multiple_depths = true;
@@ -1690,18 +1760,17 @@ pub fn build_thread_mill_manifold_project(
             OperationKind::DrillBore,
         );
         op_bore.tool_id = Some(em_small.id.clone());
-        op_bore.preset_id = em_small.presets.first().map(|p| p.id.clone());
+        op_bore.preset_id = best_preset_id_for_material(em_small, &mat);
         op_bore.heights.top = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op_bore.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op_bore.passes.multiple_depths = true;
         op_bore.passes.max_stepdown = ParamLength::from_mm(4.0);
         if let StrategyParams::DrillBore(p) = op_bore.strategy_mut() {
             p.mode = HoleMachiningMode::HelicalBore;
-            p.bore_ramp_angle_deg = 4.0;
-            p.bore_finish_pass = true;
+            p.bore_ramp_angle_deg = 2.0;
+            p.bore_finish_pass = false;
             p.bore_finish_stepover = ParamLength::from_mm(0.15);
-            // Preserve Phase 4 golden G-code snapshot parity on the legacy Thread Mill demo
-            p.bore_inner_arc_feed_comp = false;
+            p.bore_inner_arc_feed_comp = true;
             p.optimize_hole_order = true;
         }
         for &fid in m8_hole_faces.iter().chain(unc_hole_faces.iter()) {
@@ -1724,7 +1793,7 @@ pub fn build_thread_mill_manifold_project(
             OperationKind::ThreadMill,
         );
         op_m8.tool_id = Some(tm.id.clone());
-        op_m8.preset_id = tm.presets.first().map(|p| p.id.clone());
+        op_m8.preset_id = best_preset_id_for_material(tm, &mat);
         op_m8.heights.top = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op_m8.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 2.0);
         op_m8.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
@@ -1761,7 +1830,7 @@ pub fn build_thread_mill_manifold_project(
             OperationKind::ThreadMill,
         );
         op_unc.tool_id = Some(tm.id.clone());
-        op_unc.preset_id = tm.presets.first().map(|p| p.id.clone());
+        op_unc.preset_id = best_preset_id_for_material(tm, &mat);
         op_unc.heights.top = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op_unc.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 2.0);
         op_unc.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
@@ -1803,7 +1872,7 @@ pub fn build_thread_mill_manifold_project(
             OperationKind::ThreadMill,
         );
         op_ext.tool_id = Some(t11_ext_tm.id.clone());
-        op_ext.preset_id = t11_ext_tm.presets.first().map(|p| p.id.clone());
+        op_ext.preset_id = best_preset_id_for_material(&t11_ext_tm, &mat);
         op_ext.heights.top = HeightSpec::new(HeightReference::FromSelection, 0.0);
         op_ext.heights.bottom = HeightSpec::new(HeightReference::FromSelection, 1.0);
         op_ext.strategy = Some(StrategyParams::ThreadMill(ThreadMillParams {
