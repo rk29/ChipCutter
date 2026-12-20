@@ -1,24 +1,25 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `ee42fc5` · Phase 47 Complete)
+# ChipCutter Project Progression Analysis (`6441f7e` → `e9e2036` · `v0.47.0`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All **579** first-parent commits (`6441f7e` → `ee42fc5`, covering **Phase 47 (`p47-m1–p47-m6`)**: 2D Sheet Nesting & Patterned Instancing, Tabbed Multi-Project Workspace, & Zero-Warning Built-In Samples — 8 commits since tagged `v0.46.0` `6efcd71`), **6,911** unique blobs (`5,340` `.rs`, `51` `.wgsl`, `427` `.feature`, `1,093` `.md`)  
-> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 19, 2026 15:06 UTC** (**32.6 days**)  
-> **Delivery milestones:** **201 / 201** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6`), **58** tagged releases (`v0.7.0`–`v0.46.0`: `40` minor, `18` patch), **33** gallery cards (**33** embedded `320×198` JPEG thumbnails, `607.5 KB`; **34** documented / CLI `--sample` slugs), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
+> **Scope analyzed:** All **583** first-parent commits (`6441f7e` → `e9e2036`, covering **Phase 47 (`p47-m1–p47-m6`, `v0.47.0`)**: 2D Sheet Nesting & Patterned Instancing, Tabbed Multi-Project Workspace, & Zero-Warning Built-In Samples through tagged **`v0.47.0`** (`e9e2036`) — 12 commits since tagged `v0.46.0` `6efcd71`), **6,947** unique blobs (`5,369` `.rs`, `51` `.wgsl`, `427` `.feature`, `1,100` `.md`)  
+> **Time span:** **Nov 17, 2026 01:02 UTC → Dec 20, 2026 05:16 UTC** (**33.2 days**)  
+> **Delivery milestones:** **201 / 201** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6`), **59** tagged releases (`v0.7.0`–`v0.47.0`: `41` minor, `18` patch), **37** gallery cards (**37** embedded `320×198` JPEG thumbnails, `679.4 KB`; **38** documented / CLI `--sample` slugs; **55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
 
 ---
 
-## 0. Latest Phase Completion Summary — Phase 47 (`ee42fc5` · `p47-m1`–`p47-m6`)
+## 0. Latest Tagged Release Summary — `v0.47.0` (`e9e2036` · Phase 47 `p47-m1`–`p47-m6` + 4 Showcase Samples & Perf)
 
-| Metric | `ee42fc5` (`p47-m6`) | `Δ` vs `v0.46.0` (`6efcd71`) | Notes |
+| Metric | `e9e2036` (`v0.47.0`) | `Δ` vs `v0.46.0` (`6efcd71`) | Notes |
 |---|---:|---:|---|
-| **Total Rust SLOC** | **`538,382`** | `+19,024` (`+3.7%`) | `597,816` physical `.rs` lines (`365,516` shipped 20 crates [`+13,086`: `+9,273` prod + `+3,813` unit/int tests] + `172,866` `chip-bdd` [`+5,938`]) |
-| **Gherkin `.feature` Specs** | **`4,306` SLOC** | `+161` (`+3.9%`) | **`131`** `.feature` files (`+5` new, `1` user-approved Welcome View update, `125` untouched) · **`505`** Active scenarios (`+19`), **`0` `@ignore`**, `0` `@disabled` (`6.17` avg steps/scen, `1.90` active scen/kLOC) |
-| **Automated Tests** | **`1,269` `#[test]` + `505` BDD + `60` Py** | **`+44`** / **`+19`** / `±0` | **`1,774`** distinct Rust/BDD tests (`968` shipped + `301` `chip-bdd` meta/honesty/negative tests + `505` Active BDD) + **`60/60`** Python telemetry/coverage tests |
+| **Total Rust SLOC** | **`540,645`** | `+21,287` (`+4.1%`) | `600,397` physical `.rs` lines (`367,779` shipped 20 crates [`+15,349`: `+10,802` prod + `+4,547` unit/int tests] + `172,866` `chip-bdd` [`+5,938`]) |
+| **Gherkin `.feature` Specs** | **`4,306` SLOC** | `+161` (`+3.9%`) | **`131`** `.feature` files (`+5` new, `1` user-approved Welcome View update, `125` untouched) · **`505`** Active scenarios (`+19`), **`0` `@ignore`**, `0` `@disabled` (`6.17` avg steps/scen, `1.89` active scen/kLOC) |
+| **Automated Tests** | **`1,279` `#[test]` + `505` BDD + `60` Py** | **`+54`** / **`+19`** / `±0` | **`1,784`** distinct Rust/BDD tests (`978` shipped + `301` `chip-bdd` meta/honesty/negative tests + `505` Active BDD) + **`60/60`** Python telemetry/coverage tests |
 | **4-Driver BDD Parity** | **`1,610 / 1,610`** (`0` NYS · `0` `@ignore`) | **`+51` runs** | `449/449` in-process · `352/352` CLI · `464/464` GUI · `345/345` MCP (`4,830` executions across `CHIP_BDD_SEEDS=3`) |
-| **BDD Code Coverage (`Core 18` · LLVM)** | **`82.30%` L · `62.28%` B** | `-0.11 pp` L · `-0.22 pp` B | **`159,114 / 193,328` lines** (`+5,756` covered / `+7,227` new) & **`25,506 / 40,956` branches** (`All 20`: **`82.87%` L** [`168,237/203,006`] / **`62.24%` B** [`26,219/42,128`]); **ALL `20 / 20` crates `>= 80.0%` lines** (`80.53%`–`97.59%`), `5/5` exact proofs (`0` double-counting), `6` history entries |
-| **Cyclomatic Complexity** | `55,403` total · **`4.60`** avg/fn | `+2,190` · **`±0.00`** | Held steady at **`4.60`** avg/fn (well below `4.75` watch ceiling) |
-| **Modularity (`2,500` LOC Ceiling)** | **`0` shipped / `0` `chip-bdd` `> 2.5k`** | `max bdd` `2,498 → 2,301` (`-197`) | Max shipped `setups_workholding.rs` (`2,451` LOC untouched); `driver/mod.rs` split `2,498 → 1,719` LOC (`-779`) |
+| **BDD Code Coverage (`Core 18` · LLVM)** | **`82.16%` L · `62.15%` B** | `-0.25 pp` L · `-0.35 pp` B | **`159,256 / 193,834` lines** (`+5,898` covered / `+7,733` new) & **`25,512 / 41,050` branches** (`All 20`: **`82.46%` L** [`168,379/204,183`] / **`62.05%` B** [`26,225/42,266`]); **ALL `20 / 20` crates `>= 80.0%` lines** (`80.11%`–`97.59%`), `5/5` exact proofs (`0` double-counting), `7` history entries |
+| **Cyclomatic Complexity** | `55,583` total · **`4.59`** avg/fn | `+2,370` · **`-0.01`** | Improved further (`4.60 → 4.59` avg/fn, well below `4.75` watch ceiling) |
+| **Modularity (`2,500` LOC Ceiling)** | **`0` shipped / `0` `chip-bdd` `> 2.5k`** | `max bdd` `2,498 → 2,301` (`-197`) | Max shipped `setups_workholding.rs` (`2,451` LOC untouched); `driver/mod.rs` split `2,498 → 1,719` LOC (`-779`), `p95` `1,763 → 1,795` |
 | **BDD Step Reuse (Template-Aware)** | **`208 / 1,145` (`18.17%`)** · `3,116` steps · **`2.72×`** | `+5` reused · `+3` templates (`127`) | Exact Rust↔Python parity verified (`--check-step-stats-parity`); `8/8` `honesty_guards.rs` passing (zero allowlist additions) |
+| **LLM Token Usage** | **`7.44B`** @HEAD · **`7.44B`** ledger · **`96.0%`** hit | `+287.7M` (`+1.50M` out) | `32,808` calls @HEAD (`45.77M` out); full ledger `7,443,531,096` total / `45.78M` out (`32,818` calls, **`84.7` out tok/SLOC** vs `85.3` at `v0.46.0`) across `30` active UTC days |
 
 ---
 

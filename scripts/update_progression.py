@@ -284,6 +284,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+11,730 Rust SLOC (+46 #[test] + +17 BDD -> 1,711 distinct tests: 1,225 #[test] + 486 Active BDD), "
         "60/60 Python tests, 0 new Rust deps, template-aware reuse 203/1,072 (18.94%, 2.80x across 2,999 inv, 124 templates), avg_fn_cx 4.60 (-0.02), 0 files >2.5k"
     ),
+    "v0.47.0": (
+        "Phase 47 (p47-m1\u2013p47-m6 + 4 Showcase Samples & Perf): 2D Sheet Nesting & Patterned Instancing, Tabbed Multi-Project Workspace, & Zero-Warning Built-In Samples \u2014 "
+        "added patterned model instancing (RectangularArray, PolarArray, MirrorArray with right-handed reflection mirroring, winding/normal repair, & multi-instance B-Rep face/loop binding expansion) across chip-cad/chip-project/chip-cam/CLI/MCP (setup pattern; setup_pattern_manage) (p47-m1), "
+        "eliminated all built-in sample validation warnings across all 51 pre-existing samples & added 4 new Phase 47 showcase samples (sheet-nesting-shared-tabs, mirrored-pair-brackets, batch-rectangular-array, polar-radial-array -> 55 SAMPLE_CATALOG entries, 0 warnings) (p47-m2), "
+        "added tabbed multi-project workspace in chip-gui (ProjectTab isolation, Ctrl+T/W/Tab/Shift+Tab shortcuts, dirty close prompts, embedded zero-tab Welcome View) + per-tab MachinabilityCache & PartOuterSilhouettes extraction optimization (48x\u2013695x steady-state UI speedup) (p47-m3), "
+        "added 2D true-shape sheet nesting (chip-cam::nesting with sheet bounds, grain constraints, rotation step, kerf/part spacing) + Contour2D Shared Holding Tabs & PartOuterSilhouettes selection across chip-cam/chip-project/CLI/MCP (setup nest-parts; setup_nest_parts -> 62 MCP tools: 53 core + 9 GUI) (p47-m4), "
+        "added Setup Inspector pattern/nesting UI, placement mirrors, & shared-tab viewport overlays (p47-m5), "
+        "and promoted 19 contextual BDD scenarios across 5 new .feature files verified live across all 4 drivers (505 Active across 131 features, 1,610/1,610 parity, 0 NYS, 0 @ignore, 8/8 honesty_guards) while holding 20/20 workspace crates >= 80.0% lines under LLVM 23.1.5 (80.11%\u201397.59%, chip-gui 80.52%, chip-cad 80.11%; Core 18: 82.16% L [159,256/193,834] / 62.15% B [25,512/41,050]; All 20: 82.46% L [168,379/204,183] / 62.05% B [26,225/42,266]; 5/5 proofs, 0 double-counting) (p47-m6); "
+        "+21,287 Rust SLOC (+54 #[test] + +19 BDD -> 1,784 distinct tests: 1,279 #[test] + 505 Active BDD), "
+        "60/60 Python tests, 0 new Rust deps, template-aware reuse 208/1,145 (18.17%, 2.72x across 3,116 inv, 127 templates), avg_fn_cx 4.59 (-0.01), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -481,6 +492,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1797638391,
         "label": "Phase 46 \u00b7 v0.46.0 Gizmo & 2D Group Scaling",
         "detail": "p46-m1\u2013p46-m5: Multi-model LinearX/LinearY/GridXY arrange, align, & WCS-Z grounding (chip-project/CLI/MCP -> 60 MCP tools), always-on-top 3D viewport gizmo (TranslateXZ/YZ planes, pivots, live drag HUD, single-model G/R/Esc), & whole-drawing 2D group scaling/transform across all 7 SketchEntity variants (chip-sketch/CLI/MCP/VectorImportModal/SketchInspector atomic Undo); +17 BDD scenarios across +4 .feature files (0 edits to 122 existing) -> 486 Active across 126 features (1,559/1,559 4-driver parity, 0 NYS, 0 @ignore, 8/8 honesty_guards); ALL 20/20 crates >= 80.0% lines (80.27%\u201397.59%, chip-gui 80.61%), Core 18 82.41% L / 62.50% B, All 20 82.99% L / 62.51% B (5/5 proofs, 0 double-counting); +11,730 SLOC, 1,711 tests + 60 Py, reuse 203/1,072 (18.94%, 2.80x across 2,999 inv), Cx 4.60 (-0.02), 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1797743783,
+        "label": "Phase 47 \u00b7 v0.47.0 Nesting, Instancing, & Tabs",
+        "detail": "p47-m1\u2013p47-m6 + 4 Showcase Samples & Perf: Patterned instancing (Rectangular/Polar/Mirror arrays + right-handed mirroring + multi-instance B-Rep binding expansion), 2D true-shape sheet nesting + Contour2D Shared Holding Tabs + PartOuterSilhouettes (Core/CLI/MCP -> 62 MCP tools/GUI), tabbed multi-project workspace + embedded zero-tab Welcome View + per-tab MachinabilityCache (48x\u2013695x steady-state UI speedup), & 55 zero-warning built-in samples; +19 BDD scenarios across +5 .feature files -> 505 Active across 131 features (1,610/1,610 4-driver parity, 0 NYS, 0 @ignore, 8/8 honesty_guards); ALL 20/20 crates >= 80.0% lines (80.11%\u201397.59%, chip-gui 80.52%, chip-cad 80.11%), Core 18 82.16% L / 62.15% B, All 20 82.46% L / 62.05% B (5/5 proofs, 0 double-counting, 7 history); +21,287 SLOC, 1,784 tests + 60 Py, reuse 208/1,145 (18.17%, 2.72x across 3,116 inv, 127 templates), Cx 4.59 (-0.01), 0 >2.5k",
         "kind": "milestone",
     },
 ]
@@ -1683,10 +1700,15 @@ def is_test_rs_path(path: str) -> bool:
 
 
 def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, list[int]]) -> list[int]:
+    short7 = sha[:7]
     if sha in MILESTONE_OVERRIDES:
         return list(MILESTONE_OVERRIDES[sha])
+    if short7 in MILESTONE_OVERRIDES:
+        return list(MILESTONE_OVERRIDES[short7])
     if sha in old_ms_map:
         return list(old_ms_map[sha])
+    if short7 in old_ms_map:
+        return list(old_ms_map[short7])
     low = subj.lower()
     if any(w in low for w in ("plan", "roadmap", "specs", "docs:", "docs(", "release v")):
         return []
@@ -3047,21 +3069,21 @@ def build_progression_data(
     old_rel_summaries = {r["tag"]: r["summary"] for r in existing.get("releases", [])}
     old_annotations = list(existing.get("annotations", []))
 
-    log_out = git_out(["log", "--first-parent", "--reverse", "--format=%h\t%ct\t%s", ref], repo_dir)
-    commits: list[tuple[str, int, str]] = []
+    log_out = git_out(["log", "--first-parent", "--reverse", "--format=%H\t%ct\t%s", ref], repo_dir)
+    commits: list[tuple[str, str, int, str]] = []
     for line in log_out.splitlines():
-        sha, ts_s, subj = line.split("\t", 2)
-        commits.append((sha, int(ts_s), subj))
+        full_sha, ts_s, subj = line.split("\t", 2)
+        commits.append((full_sha, full_sha[:7], int(ts_s), subj))
 
-    # Map v* tags to 7-char short commit SHAs
+    # Map v* tags by full 40-char commit SHA so tag lookup is immune to Git auto-abbrev growth
     tags_out = git_out(["tag", "--sort=v:refname"], repo_dir).splitlines()
-    tag_by_sha: dict[str, str] = {}
+    tag_by_full_sha: dict[str, str] = {}
     all_tags: list[str] = []
     for t in tags_out:
         if not t.startswith("v"):
             continue
-        csha = git_out(["rev-parse", "--short=7", f"{t}^{{commit}}"], repo_dir).strip()
-        tag_by_sha[csha] = t
+        csha = git_out(["rev-parse", f"{t}^{{commit}}"], repo_dir).strip()
+        tag_by_full_sha[csha] = t
         all_tags.append(t)
 
     # Collect trees & unique blob SHAs
@@ -3071,8 +3093,8 @@ def build_progression_data(
     wgsl_shas: set[str] = set()
     feat_shas: set[str] = set()
     md_shas: set[str] = set()
-    for sha, _, _ in commits:
-        out = git_out(["ls-tree", "-r", sha], repo_dir)
+    for full_sha, _, _, _ in commits:
+        out = git_out(["ls-tree", "-r", full_sha], repo_dir)
         fl: list[tuple[str, str]] = []
         for line in out.splitlines():
             meta, path = line.split("\t", 1)
@@ -3126,8 +3148,8 @@ def build_progression_data(
     token_index = HourlyTokenIndex((ledger or {}).get("hourly") or {})
     prev_cum_calls = prev_cum_in = prev_cum_cache = prev_cum_out = 0
 
-    for idx, (sha, ts, subj) in enumerate(commits):
-        tag = tag_by_sha.get(sha, "")
+    for idx, (full_sha, sha, ts, subj) in enumerate(commits):
+        tag = tag_by_full_sha.get(full_sha, "")
         parsed_ms = parse_milestones_from_subject(sha, subj, old_ms_map)
         ms_new = [m for m in parsed_ms if m not in seen_milestones]
         seen_milestones.update(ms_new)
