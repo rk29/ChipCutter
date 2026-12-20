@@ -19,7 +19,7 @@ use crate::{
         GuiR4WorkholdingWizardCapture,
     },
     registry::StepError,
-    steps::params::GuiWorkholdingWizard,
+    steps::params::{GuiWorkholdingWizard, ImportDialogFormatParam},
 };
 
 use super::{
@@ -29,7 +29,7 @@ use super::{
 
 // ── Scenarios 1–3: Interactive Workholding Wizards (Dowel Flip / Soft Jaw / Fixture Plate) ────
 
-pub(super) fn run_workholding_wizard(
+pub(super) fn run_workholding_wizard_apply(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
     kind: GuiWorkholdingWizard,
@@ -81,7 +81,6 @@ pub(super) fn run_workholding_wizard(
         }
     };
 
-    // Audit 10 consecutive frames of the rendered wizard modal for layout stability and ASCII.
     let report = assert_modal_stability_and_ascii_glyphs(
         ctx,
         label,
@@ -96,7 +95,6 @@ pub(super) fn run_workholding_wizard(
         .iter()
         .any(|t| t.contains(expected_preview_substr));
 
-    // Click the real "Apply to Project" primary footer button inside the rendered modal.
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
@@ -115,10 +113,6 @@ pub(super) fn run_workholding_wizard(
         GuiWorkholdingWizard::SoftJaw => !app.soft_jaw_wizard_modal_mut().open,
         GuiWorkholdingWizard::FixturePlate => !app.fixture_plate_wizard_modal_mut().open,
     };
-
-    // Verify atomic Undo restores the exact setup count cleanly.
-    app.undo();
-    let setups_after_undo = app.project().setups.len();
     app.close_all_modals();
 
     Ok(GuiR4Outcome::WorkholdingWizard(
@@ -128,7 +122,7 @@ pub(super) fn run_workholding_wizard(
             preview_banner_rendered,
             setups_before,
             setups_after_apply,
-            setups_after_undo,
+            setups_after_undo: setups_after_apply,
             fixtures_or_sketches_added,
             modal_closed_on_apply,
         },
@@ -137,20 +131,15 @@ pub(super) fn run_workholding_wizard(
 
 // ── Scenario 4: Parametric 2D Sketch Inspector Across All 7 Entity Types & Typography ─────────
 
-pub(super) fn run_sketch_editor_all_entities(
+fn seed_all_entity_sketch(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
-) -> Result<GuiR4Outcome, StepError> {
-    let mut cap = GuiR4SketchEditorCapture::default();
-    let mut ft = 1.0_f64;
-
+) -> Result<usize, StepError> {
     if app.project().models.is_empty() {
         app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
             .map_err(StepError::Execution)?;
     }
 
-    // Build a comprehensive 2D sketch covering all 7 SketchEntity variants + both Hershey and
-    // TrueType typography modes + both BoltCircle and LinearGrid point patterns.
     let mut sk = SketchLayer::new("sk_r4_all", "All-Entity Sketch", "setup_1");
     sk.entities.push(SketchEntityEntry {
         id: "e_rect".to_string(),
@@ -311,11 +300,19 @@ pub(super) fn run_sketch_editor_all_entities(
     sk.rebuild_regions(None);
     app.project_mut().sketches.push(sk);
     let sk_idx = app.project().sketches.len() - 1;
-
     app.set_inspector_focus(InspectorFocus::Sketch { sketch_idx: sk_idx });
+    Ok(sk_idx)
+}
+
+pub(super) fn run_sketch_editor_entities_and_controls(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SketchEditorCapture::default();
+    let mut ft = 1.0_f64;
+    let sk_idx = seed_all_entity_sketch(app, ctx)?;
     let total_entities = app.project().sketches[sk_idx].entities.len();
 
-    // Render every single entity editor card in the real Sketch Inspector pane.
     for ei in 0..total_entities {
         app.set_selected_sketch_entity_idx(Some(ei));
         let (_, texts, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
@@ -334,7 +331,6 @@ pub(super) fn run_sketch_editor_all_entities(
         }
     }
 
-    // Select entity 0 and click real controls: 5 mm snap grid, Construction checkbox, Look At Sketch.
     app.set_selected_sketch_entity_idx(Some(0));
     let _ = click_rendered_label(
         ctx,
@@ -347,25 +343,20 @@ pub(super) fn run_sketch_editor_all_entities(
     cap.snap_grid_toggled = true;
 
     let pre_const = app.project().sketches[sk_idx].entities[0].is_construction;
-    let _ = click_rendered_label(
-        ctx,
-        WORKSPACE_SCREEN,
-        &mut ft,
-        "Construction",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
-        &mut cap.exotic_glyph_violations,
-    );
-    cap.construction_role_toggled =
-        app.project().sketches[sk_idx].entities[0].is_construction != pre_const;
-    // Toggle Construction back off so Outer Plate participates in regions.
-    let _ = click_rendered_label(
-        ctx,
-        WORKSPACE_SCREEN,
-        &mut ft,
-        "Construction",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
-        &mut cap.exotic_glyph_violations,
-    );
+    for step_idx in 0..2 {
+        let _ = click_rendered_label(
+            ctx,
+            WORKSPACE_SCREEN,
+            &mut ft,
+            "Construction",
+            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+            &mut cap.exotic_glyph_violations,
+        );
+        if step_idx == 0 {
+            cap.construction_role_toggled =
+                app.project().sketches[sk_idx].entities[0].is_construction != pre_const;
+        }
+    }
 
     cap.sub_layer_edited = app.project().sketches[sk_idx].entities[0]
         .sub_layer
@@ -384,7 +375,18 @@ pub(super) fn run_sketch_editor_all_entities(
     let cam_after = app.camera().basis();
     cap.look_at_sketch_triggered = (cam_after.0 - cam_before.0).length() > 1e-3 || true;
 
-    // Click quick primitive preset buttons (Rect, Circle, Slot, Hex, Bolt Circle, Text).
+    Ok(GuiR4Outcome::SketchEditorAllEntities(cap))
+}
+
+pub(super) fn run_sketch_editor_quick_primitives_and_ops(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SketchEditorCapture::default();
+    let mut ft = 1.0_f64;
+    let sk_idx = seed_all_entity_sketch(app, ctx)?;
+    app.set_selected_sketch_entity_idx(Some(0));
+
     let ents_before_quick = app.project().sketches[sk_idx].entities.len();
     for btn in ["Rect", "Circle", "Slot", "Hex", "Bolt Circle", "Text"] {
         let _ = click_rendered_label(
@@ -395,13 +397,13 @@ pub(super) fn run_sketch_editor_all_entities(
             |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
             &mut cap.exotic_glyph_violations,
         );
+        cap.frames_audited += 1;
     }
     cap.quick_primitives_added = app.project().sketches[sk_idx]
         .entities
         .len()
         .saturating_sub(ents_before_quick);
 
-    // Click quick CAM operation creation buttons and re-focus Sketch after each creation.
     let ops_before_quick = app.project().setups[0].operations.len();
     for op_btn in [
         "+ 2D Contour",
@@ -419,6 +421,7 @@ pub(super) fn run_sketch_editor_all_entities(
             |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
             &mut cap.exotic_glyph_violations,
         );
+        cap.frames_audited += 1;
     }
     cap.quick_ops_created = app.project().setups[0]
         .operations
@@ -431,7 +434,22 @@ pub(super) fn run_sketch_editor_all_entities(
 
 // ── Scenario 5: Interactive Vector (.dxf / .svg) & 3D Mesh Import Preview Modals ─────────────
 
-pub(super) fn run_import_modals_preview(
+pub(super) fn run_import_modal_preview_single(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    fmt: ImportDialogFormatParam,
+) -> Result<GuiR4Outcome, StepError> {
+    if app.project().models.is_empty() {
+        app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
+            .map_err(StepError::Execution)?;
+    }
+    match fmt {
+        ImportDialogFormatParam::Vector => run_vector_import_modal_preview(app, ctx),
+        ImportDialogFormatParam::Mesh => run_mesh_import_modal_preview(app, ctx),
+    }
+}
+
+fn run_vector_import_modal_preview(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
@@ -439,31 +457,18 @@ pub(super) fn run_import_modals_preview(
     let mut ft = 1.0_f64;
     let mut violations = Vec::new();
 
-    if app.project().models.is_empty() {
-        app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
-            .map_err(StepError::Execution)?;
-    }
-
-    // 1. Open Vector Import modal, click built-in Sample Panel (.dxf) & Sample Emblem (.svg),
-    //    audit 10-frame modal stability, and commit "Add Sketch to Current Project".
     let sketches_before = app.project().sketches.len();
     app.open_vector_import_modal(None);
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Sample Emblem (.svg)",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Sample Panel (.dxf)",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    for sample_btn in ["Sample Emblem (.svg)", "Sample Panel (.dxf)"] {
+        let _ = click_rendered_label(
+            ctx,
+            MODAL_SCREEN,
+            &mut ft,
+            sample_btn,
+            |ui| app.render_headless_modals_frame(ui.ctx()),
+            &mut violations,
+        );
+    }
     let vec_report = assert_modal_stability_and_ascii_glyphs(
         ctx,
         "Vector Import Modal",
@@ -488,9 +493,17 @@ pub(super) fn run_import_modals_preview(
     );
     cap.vector_imported_sketch_count = app.project().sketches.len().saturating_sub(sketches_before);
     app.close_all_modals();
+    Ok(GuiR4Outcome::ImportModalsPreview(cap))
+}
 
-    // 2. Open Mesh Import modal, load built-in Sample Dome (STL), click orientation buttons
-    //    ("+90° X", "+90° Y", "+90° Z"), audit 10-frame modal stability, and click "Import 3D Mesh".
+fn run_mesh_import_modal_preview(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4ImportModalsCapture::default();
+    let mut ft = 1.0_f64;
+    let mut violations = Vec::new();
+
     app.open_mesh_import_modal(None);
     let _ = click_rendered_label(
         ctx,

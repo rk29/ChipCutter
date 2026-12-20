@@ -9,9 +9,12 @@ Feature: Project Browser Selection and Drag-and-Drop Reordering
     When I select each item row in the Project Browser
     Then each browser selection focuses the corresponding inspector panel and displays its controls
 
-  Scenario: Drag-and-drop reordering in the Project Browser stays confined to reorderable sections and rejects cross-section drops
+  Scenario: Same-section drag-and-drop reordering in the Project Browser updates item order and preserves selection focus
     Given an open project with multiple-reorderable-sections in the Project Browser
     When I reorder items within their own sections in the Project Browser
-    And I attempt cross-section drops between unrelated Project Browser sections
     Then same-section drag-and-drop reordering updates item order and preserves selection focus
-    And every cross-section drop in the Project Browser is rejected
+
+  Scenario: Cross-section drag-and-drop attempts in the Project Browser are rejected without changing section order
+    Given an open project with multiple-reorderable-sections in the Project Browser
+    When I attempt cross-section drops between unrelated Project Browser sections
+    Then every cross-section drop in the Project Browser is rejected

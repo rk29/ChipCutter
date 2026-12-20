@@ -22,5 +22,5 @@ Feature: Mathematical Formula Functions and Imperial Display Unit Formatting
 
   Scenario: Switching display units to imperial formats feedrate, surface speed, chipload, and area accurately
     Given a formula expression input configured with imperial default units
-    When I format generated machining feedrate, surface speed, chipload, and area in imperial display units
+    When I format generated machining speed, feed, and area readouts in imperial display units
     Then the imperial display formatters produce exact inch-per-minute, surface-feet-per-minute, inch-per-tooth, and square-inch readouts

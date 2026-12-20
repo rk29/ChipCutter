@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use chip_cad::{MeasureSnapTarget, MeasurementResult};
 use chip_cam::{
     HeightReference, HeightSpec, Operation, OperationKind, SetupPartPlacement, WorkOffsetSlot,
 };
@@ -16,6 +17,7 @@ use chip_gui::{
     panels::{InspectorFocus, OperationTab, SetupTab},
     theme::AppTheme,
 };
+use chip_math::DVec3;
 use chip_project::{ModelEntry, ModelRole, ProjectDocument, ToolpathCache, compute_sha256_hex};
 use chip_tools::default_starter_tool_library;
 
@@ -30,9 +32,10 @@ use crate::{
     },
     driver::p47_types::{
         P47CloseAllTabsObs, P47DirtyCloseChoice, P47GuiOutcome, P47GuiRequest,
-        P47InspectorNestingObs, P47InspectorPatternObs, P47InspectorStabilityObs, P47OpenedTabObs,
-        P47SharedTabsUiObs, P47TabBarThemeObs, P47TabCloseObs, P47TabIsolationObs,
-        P47WelcomeLaunchObs, P47ZeroTabWelcomeObs,
+        P47InspectorNestingObs, P47InspectorStabilityObs, P47MeasuredPairObs, P47OpenedTabObs,
+        P47PatternMeasureObs, P47PatternUndoObs, P47SharedTabsUiObs, P47TabBarThemeObs,
+        P47TabCloseObs, P47TabIsolationObs, P47TabUndoIsolationObs, P47WelcomeLaunchObs,
+        P47ZeroTabWelcomeObs,
     },
     registry::StepError,
     steps::params::PartPatternUiMode,
@@ -482,17 +485,14 @@ impl GuiDriver {
                 let tab_a_name = app.project().project_name.clone();
                 let tab_a_focus_isolated = app.inspector_focus() == InspectorFocus::Project;
 
-                // Undo inside Tab A and verify Tab B is completely unaffected!
-                let _ = app.undo_headless();
                 let _ = click_tab_pill_or_close(app, ctx, &mut ft, id_b, false)?;
                 let tab_b_name = app.project().project_name.clone();
                 let tab_b_focus_isolated =
                     app.inspector_focus() == InspectorFocus::Setup { setup_idx: 0 };
                 let tab_a_undo_isolated = tab_b_name == rename_b && app.undo_len() == undo_b;
 
-                // Restore Tab A's edit via redo so both tabs retain distinct names.
+                // Leave Tab A active so a follow-up standalone Undo scenario targets Tab A cleanly.
                 let _ = click_tab_pill_or_close(app, ctx, &mut ft, id_a, false)?;
-                let _ = app.redo_headless();
                 let tab_titles = app.tab_summaries().into_iter().map(|s| s.title).collect();
 
                 Ok(P47GuiOutcome::TabIsolation(P47TabIsolationObs {
@@ -507,6 +507,32 @@ impl GuiDriver {
                     tab_b_focus_isolated,
                     tab_a_undo_isolated,
                     tab_titles,
+                }))
+            }
+
+            P47GuiRequest::UndoActiveTabIsolation {
+                tab_a_id,
+                tab_b_id,
+                expected_tab_a_original,
+                expected_tab_b_edited,
+            } => {
+                let id_a = TabId(tab_a_id);
+                let id_b = TabId(tab_b_id);
+                let _ = click_tab_pill_or_close(app, ctx, &mut ft, id_a, false)?;
+                let undo_succeeded = app.undo_headless();
+                let tab_a_name_after_undo = app.project().project_name.clone();
+
+                let _ = click_tab_pill_or_close(app, ctx, &mut ft, id_b, false)?;
+                let tab_b_name_after_undo = app.project().project_name.clone();
+                let tab_b_undo_len_after = app.undo_len();
+
+                Ok(P47GuiOutcome::TabUndoIsolation(P47TabUndoIsolationObs {
+                    undo_succeeded,
+                    tab_a_name_after_undo,
+                    tab_b_name_after_undo,
+                    expected_tab_a_original,
+                    expected_tab_b_edited,
+                    tab_b_undo_len_after,
                 }))
             }
 
@@ -780,29 +806,32 @@ impl GuiDriver {
                 Ok(P47GuiOutcome::SeededMultiPart)
             }
 
-            P47GuiRequest::ApplyInspectorPattern { mode } => {
-                app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-                app.set_setup_tab(SetupTab::Wcs);
-                let before_count = app.setup_part_placements_snapshot(0).len();
+            P47GuiRequest::ApplyRectPatternWithMeasure {
+                count_x,
+                count_y,
+                spacing_x_mm,
+                spacing_y_mm,
+            } => {
+                let obs = apply_rect_pattern_and_measure(
+                    app,
+                    ctx,
+                    &mut ft,
+                    count_x,
+                    count_y,
+                    spacing_x_mm,
+                    spacing_y_mm,
+                )?;
+                Ok(P47GuiOutcome::PatternMeasured(obs))
+            }
 
-                let _ = click_inspector_label(app, ctx, &mut ft, "Pattern Generator", false)?;
-                let mode_label = match mode {
-                    PartPatternUiMode::RectangularArray => "Rectangular 2D",
-                    PartPatternUiMode::PolarArray => "Polar",
-                    PartPatternUiMode::Mirrored => "Mirror",
-                };
-                let _ = click_inspector_label(app, ctx, &mut ft, mode_label, false)?;
-                let _ = click_inspector_label(app, ctx, &mut ft, "Apply Pattern", false)?;
+            P47GuiRequest::ApplyPolarPatternWithMeasure { count, radius_mm } => {
+                let obs = apply_polar_pattern_and_measure(app, ctx, &mut ft, count, radius_mm)?;
+                Ok(P47GuiOutcome::PatternMeasured(obs))
+            }
 
-                let placements = app.setup_part_placements_snapshot(0);
-                let has_mirrored_placement = placements.iter().any(|p| p.mirror_x || p.mirror_y);
-                Ok(P47GuiOutcome::InspectorPattern(P47InspectorPatternObs {
-                    mode,
-                    placement_count_before: before_count,
-                    placement_count_after: placements.len(),
-                    has_mirrored_placement,
-                    undo_len_after: app.undo_len(),
-                }))
+            P47GuiRequest::ApplyMirrorXPatternWithMeasure { offset_mm } => {
+                let obs = apply_mirror_x_pattern_and_measure(app, ctx, &mut ft, offset_mm)?;
+                Ok(P47GuiOutcome::PatternMeasured(obs))
             }
 
             P47GuiRequest::UndoInspectorPattern => {
@@ -811,10 +840,35 @@ impl GuiDriver {
                 let _ = pump_ui_frame(ctx, INSPECTOR_SCREEN, ft, vec![], |ui| {
                     app.render_headless_inspector_pane(ui);
                 });
-                Ok(P47GuiOutcome::InspectorPatternUndone {
-                    placement_count_after_undo: app.setup_part_placements_snapshot(0).len(),
+                let snaps = app.setup_part_placements_snapshot(0);
+                let (effective_count, translate_after_undo, rotate_after_undo) = if snaps.is_empty()
+                {
+                    let part_models = app
+                        .project()
+                        .models
+                        .iter()
+                        .filter(|m| m.role.is_part())
+                        .count();
+                    let pose = if part_models == 1 {
+                        Some(([0.0; 3], [0.0; 3]))
+                    } else {
+                        None
+                    };
+                    (part_models, pose.map(|(t, _)| t), pose.map(|(_, r)| r))
+                } else {
+                    let first = snaps.first();
+                    (
+                        snaps.len(),
+                        first.map(|p| p.transform.translate_mm),
+                        first.map(|p| p.transform.rotate_deg),
+                    )
+                };
+                Ok(P47GuiOutcome::InspectorPatternUndone(P47PatternUndoObs {
                     undo_succeeded,
-                })
+                    placement_count_after_undo: effective_count,
+                    translate_after_undo,
+                    rotate_after_undo,
+                }))
             }
 
             P47GuiRequest::ConfigureInspectorNesting {
@@ -905,13 +959,42 @@ impl GuiDriver {
                     .any(|t| t.starts_with("Overflow:") || t.starts_with("Unplaced overflow:"));
                 let report = app.last_sheet_nest_report(0).cloned();
                 let status_text = app.last_sheet_nest_status_text(0);
-                let placement_count = app.setup_part_placements_snapshot(0).len();
+                let placements = app.setup_part_placements_snapshot(0);
+                let placement_count = placements.len();
+                let sheet_spec = app
+                    .project()
+                    .setups
+                    .first()
+                    .and_then(|s| s.sheet_nest.as_ref());
+                let (sheet_width_mm, sheet_height_mm, requested_total) = match sheet_spec {
+                    Some(spec) => (
+                        spec.sheet_width_mm,
+                        spec.sheet_height_mm,
+                        spec.quantities.iter().map(|q| q.quantity as usize).sum(),
+                    ),
+                    None => (0.0, 0.0, 0),
+                };
+                let placed_within_sheet_bounds = if sheet_width_mm > 0.0 && sheet_height_mm > 0.0 {
+                    placements.iter().filter(|p| p.included).all(|p| {
+                        let c = posed_instance_center_wcs(app, p);
+                        c.x >= -1.0
+                            && c.x <= sheet_width_mm + 1.0
+                            && c.y >= -1.0
+                            && c.y <= sheet_height_mm + 1.0
+                    })
+                } else {
+                    false
+                };
                 Ok(P47GuiOutcome::InspectorNestingRun(P47InspectorNestingObs {
                     report,
                     status_text,
                     rendered_utilization_text,
                     rendered_overflow_text,
                     placement_count,
+                    sheet_width_mm,
+                    sheet_height_mm,
+                    requested_total,
+                    placed_within_sheet_bounds,
                 }))
             }
 
@@ -947,67 +1030,40 @@ impl GuiDriver {
                         )
                     });
 
+                let mut exotic_glyph_violations = Vec::new();
+                let contour_passes_max_drift_px =
+                    measure_inspector_pane_drift(app, ctx, &mut ft, &mut exotic_glyph_violations);
+
                 Ok(P47GuiOutcome::SharedTabsEnabled(P47SharedTabsUiObs {
                     tabs_enabled,
                     shared_tabs_enabled,
                     silhouettes_selected,
+                    contour_passes_max_drift_px,
+                    exotic_glyph_violations,
+                    frames_checked: STABILITY_FRAMES,
                 }))
             }
 
-            P47GuiRequest::InspectNestingAndSharedTabsStability => {
+            P47GuiRequest::InspectSetupPatternNestingStability => {
                 let mut all_violations = Vec::new();
-
-                let measure_inspector_drift = |app: &mut ChipCutterApp,
-                                               ft: &mut f64,
-                                               all_violations: &mut Vec<String>|
-                 -> f32 {
-                    let mut max_ys = Vec::with_capacity(STABILITY_FRAMES);
-                    for _ in 0..STABILITY_FRAMES {
-                        *ft += 0.016;
-                        let shapes = pump_ui_frame(ctx, INSPECTOR_SCREEN, *ft, vec![], |ui| {
-                            app.render_headless_inspector_pane(ui);
-                        });
-                        let entries = collect_text_entries(&shapes);
-                        let bottom = entries
-                            .iter()
-                            .map(|(_, r)| r.bottom())
-                            .fold(0.0_f32, f32::max);
-                        max_ys.push(bottom);
-                        let texts: Vec<String> = entries.into_iter().map(|(s, _)| s).collect();
-                        all_violations.extend(find_exotic_glyph_violations(&texts));
-                    }
-                    let tail = &max_ys[2..];
-                    let lo = tail.iter().copied().fold(f32::INFINITY, f32::min);
-                    let hi = tail.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                    (hi - lo).max(0.0)
-                };
 
                 // 1. Setup Inspector — Pattern Generator sub-tab
                 app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
                 app.set_setup_tab(SetupTab::Wcs);
                 let _ = click_inspector_label(app, ctx, &mut ft, "Pattern Generator", false)?;
                 let setup_pattern_max_drift_px =
-                    measure_inspector_drift(app, &mut ft, &mut all_violations);
+                    measure_inspector_pane_drift(app, ctx, &mut ft, &mut all_violations);
 
                 // 2. Setup Inspector — 2D Sheet Nesting sub-tab
                 let _ = click_inspector_label(app, ctx, &mut ft, "2D Sheet Nesting", false)?;
                 let setup_nesting_max_drift_px =
-                    measure_inspector_drift(app, &mut ft, &mut all_violations);
-
-                // 3. Contour2D Operation Inspector — Passes tab (Shared Holding Tabs)
-                app.set_inspector_focus(InspectorFocus::Operation {
-                    setup_idx: 0,
-                    op_idx: 0,
-                });
-                app.set_operation_tab(OperationTab::Passes);
-                let contour_passes_max_drift_px =
-                    measure_inspector_drift(app, &mut ft, &mut all_violations);
+                    measure_inspector_pane_drift(app, ctx, &mut ft, &mut all_violations);
 
                 Ok(P47GuiOutcome::InspectorStability(
                     P47InspectorStabilityObs {
                         setup_pattern_max_drift_px,
                         setup_nesting_max_drift_px,
-                        contour_passes_max_drift_px,
+                        contour_passes_max_drift_px: 0.0,
                         exotic_glyph_violations: all_violations,
                         frames_checked: STABILITY_FRAMES,
                     },
@@ -1015,4 +1071,304 @@ impl GuiDriver {
             }
         }
     }
+}
+
+fn measure_inspector_pane_drift(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    all_violations: &mut Vec<String>,
+) -> f32 {
+    let mut max_ys = Vec::with_capacity(STABILITY_FRAMES);
+    for _ in 0..STABILITY_FRAMES {
+        *ft += 0.016;
+        let shapes = pump_ui_frame(ctx, INSPECTOR_SCREEN, *ft, vec![], |ui| {
+            app.render_headless_inspector_pane(ui);
+        });
+        let entries = collect_text_entries(&shapes);
+        let bottom = entries
+            .iter()
+            .map(|(_, r)| r.bottom())
+            .fold(0.0_f32, f32::max);
+        max_ys.push(bottom);
+        let texts: Vec<String> = entries.into_iter().map(|(s, _)| s).collect();
+        all_violations.extend(find_exotic_glyph_violations(&texts));
+    }
+    let tail = &max_ys[2..];
+    let lo = tail.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = tail.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    (hi - lo).max(0.0)
+}
+
+fn pre_pattern_reference_point_cad(app: &ChipCutterApp) -> DVec3 {
+    if let Some((doc, _)) = app.effective_cad_doc_and_rev()
+        && doc.aabb_mm.is_valid()
+    {
+        return doc.aabb_mm.center();
+    }
+    DVec3::ZERO
+}
+
+fn posed_reference_point_wcs(ref_cad: DVec3, pl: &SetupPartPlacement) -> DVec3 {
+    let local = DVec3::new(
+        if pl.mirror_x { -ref_cad.x } else { ref_cad.x },
+        if pl.mirror_y { -ref_cad.y } else { ref_cad.y },
+        ref_cad.z,
+    );
+    pl.transform.transform_point(local)
+}
+
+fn posed_instance_center_wcs(app: &ChipCutterApp, pl: &SetupPartPlacement) -> DVec3 {
+    let ref_cad = pre_pattern_reference_point_cad(app);
+    posed_reference_point_wcs(ref_cad, pl)
+}
+
+fn measure_wcs_pair(
+    app: &ChipCutterApp,
+    label: impl Into<String>,
+    p1: DVec3,
+    p2: DVec3,
+) -> Result<P47MeasuredPairObs, StepError> {
+    let label = label.into();
+    let res = app
+        .measure_pair_headless(
+            MeasureSnapTarget::BRepVertex { pos_wcs: p1 },
+            MeasureSnapTarget::BRepVertex { pos_wcs: p2 },
+        )
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "Measure tool returned no result for '{label}' ({p1:?} -> {p2:?})"
+            ))
+        })?;
+    match res {
+        MeasurementResult::PointToPoint {
+            delta_wcs,
+            distance_xy_mm,
+            distance_3d_mm,
+            ..
+        } => Ok(P47MeasuredPairObs {
+            label,
+            delta_x_mm: delta_wcs.x,
+            delta_y_mm: delta_wcs.y,
+            delta_z_mm: delta_wcs.z,
+            distance_xy_mm,
+            distance_3d_mm,
+        }),
+        other => Err(StepError::Assertion(format!(
+            "Measure tool returned unexpected result for '{label}': {other:?}"
+        ))),
+    }
+}
+
+fn apply_rect_pattern_and_measure(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    count_x: u32,
+    count_y: u32,
+    spacing_x_mm: f64,
+    spacing_y_mm: f64,
+) -> Result<P47PatternMeasureObs, StepError> {
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+    let before = app.setup_part_placements_snapshot(0);
+    let base_ref = pre_pattern_reference_point_cad(app);
+    let pre_t = before
+        .first()
+        .map_or([0.0; 3], |p| p.transform.translate_mm);
+    let pre_r = before.first().map_or([0.0; 3], |p| p.transform.rotate_deg);
+
+    let _ = click_inspector_label(app, ctx, ft, "Pattern Generator", false)?;
+    let _ = click_inspector_label(app, ctx, ft, "Rectangular 2D", false)?;
+    edit_inspector_row_value(app, ctx, ft, "Count X", &count_x.to_string())?;
+    edit_inspector_row_value(app, ctx, ft, "Count Y", &count_y.to_string())?;
+    edit_inspector_row_value(app, ctx, ft, "Spacing X", &format!("{spacing_x_mm:.4}"))?;
+    edit_inspector_row_value(app, ctx, ft, "Spacing Y", &format!("{spacing_y_mm:.4}"))?;
+    let _ = click_inspector_label(app, ctx, ft, "Apply Pattern", false)?;
+
+    let placements = app.setup_part_placements_snapshot(0);
+    let centers: Vec<DVec3> = placements
+        .iter()
+        .map(|p| posed_reference_point_wcs(base_ref, p))
+        .collect();
+    let mut pairs = Vec::new();
+    if centers.len() >= 6 {
+        pairs.push(measure_wcs_pair(
+            app,
+            "rect_1_to_2",
+            centers[0],
+            centers[1],
+        )?);
+        pairs.push(measure_wcs_pair(
+            app,
+            "rect_2_to_3",
+            centers[1],
+            centers[2],
+        )?);
+        pairs.push(measure_wcs_pair(
+            app,
+            "rect_4_to_5",
+            centers[3],
+            centers[4],
+        )?);
+        pairs.push(measure_wcs_pair(
+            app,
+            "rect_5_to_6",
+            centers[4],
+            centers[5],
+        )?);
+        pairs.push(measure_wcs_pair(
+            app,
+            "rect_1_to_4",
+            centers[0],
+            centers[3],
+        )?);
+    }
+
+    Ok(P47PatternMeasureObs {
+        mode: PartPatternUiMode::RectangularArray,
+        placement_count_before: before.len(),
+        placement_count_after: placements.len(),
+        pre_pattern_translate_mm: pre_t,
+        pre_pattern_rotate_deg: pre_r,
+        pairs,
+        instance_angles_deg: Vec::new(),
+        instance_rot_z_deg: placements
+            .iter()
+            .map(|p| p.transform.rotate_deg[2])
+            .collect(),
+        mirrored_flags: placements.iter().map(|p| p.mirror_x).collect(),
+        mirror_plane_x_mm: None,
+        instance_centers_wcs: centers.iter().map(|c| [c.x, c.y, c.z]).collect(),
+    })
+}
+
+fn apply_polar_pattern_and_measure(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    count: u32,
+    radius_mm: f64,
+) -> Result<P47PatternMeasureObs, StepError> {
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+    let before = app.setup_part_placements_snapshot(0);
+    let base_ref = pre_pattern_reference_point_cad(app);
+    let pre_t = before
+        .first()
+        .map_or([0.0; 3], |p| p.transform.translate_mm);
+    let pre_r = before.first().map_or([0.0; 3], |p| p.transform.rotate_deg);
+
+    let _ = click_inspector_label(app, ctx, ft, "Pattern Generator", false)?;
+    let _ = click_inspector_label(app, ctx, ft, "Polar", false)?;
+    edit_inspector_row_value(app, ctx, ft, "Count", &count.to_string())?;
+    edit_inspector_row_value(app, ctx, ft, "Center X", "0")?;
+    edit_inspector_row_value(app, ctx, ft, "Center Y", "0")?;
+    edit_inspector_row_value(app, ctx, ft, "Radius", &format!("{radius_mm:.4}"))?;
+    edit_inspector_row_value(app, ctx, ft, "Start Angle", "0")?;
+    edit_inspector_row_value(app, ctx, ft, "Sweep Angle", "360")?;
+    let _ = click_inspector_label(app, ctx, ft, "Apply Pattern", false)?;
+
+    let placements = app.setup_part_placements_snapshot(0);
+    let centers: Vec<DVec3> = placements
+        .iter()
+        .map(|p| posed_reference_point_wcs(base_ref, p))
+        .collect();
+    let mut pairs = Vec::new();
+    let mut angles_deg = Vec::new();
+    for (idx, c) in centers.iter().enumerate() {
+        let orbit_center = DVec3::new(0.0, 0.0, c.z);
+        pairs.push(measure_wcs_pair(
+            app,
+            format!("polar_center_to_{}", idx + 1),
+            orbit_center,
+            *c,
+        )?);
+        let ang = c.y.atan2(c.x).to_degrees().rem_euclid(360.0);
+        angles_deg.push(ang);
+    }
+
+    Ok(P47PatternMeasureObs {
+        mode: PartPatternUiMode::PolarArray,
+        placement_count_before: before.len(),
+        placement_count_after: placements.len(),
+        pre_pattern_translate_mm: pre_t,
+        pre_pattern_rotate_deg: pre_r,
+        pairs,
+        instance_angles_deg: angles_deg,
+        instance_rot_z_deg: placements
+            .iter()
+            .map(|p| p.transform.rotate_deg[2])
+            .collect(),
+        mirrored_flags: placements.iter().map(|p| p.mirror_x).collect(),
+        mirror_plane_x_mm: None,
+        instance_centers_wcs: centers.iter().map(|c| [c.x, c.y, c.z]).collect(),
+    })
+}
+
+fn apply_mirror_x_pattern_and_measure(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    offset_mm: f64,
+) -> Result<P47PatternMeasureObs, StepError> {
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+    let before = app.setup_part_placements_snapshot(0);
+    let base_ref = pre_pattern_reference_point_cad(app);
+    let pre_t = before
+        .first()
+        .map_or([0.0; 3], |p| p.transform.translate_mm);
+    let pre_r = before.first().map_or([0.0; 3], |p| p.transform.rotate_deg);
+
+    let _ = click_inspector_label(app, ctx, ft, "Pattern Generator", false)?;
+    let _ = click_inspector_label(app, ctx, ft, "Mirror", false)?;
+    let _ = click_inspector_label(app, ctx, ft, "X", true)?;
+    edit_inspector_row_value(app, ctx, ft, "Line Offset", &format!("{offset_mm:.4}"))?;
+    let _ = click_inspector_label(app, ctx, ft, "Apply Pattern", false)?;
+
+    let placements = app.setup_part_placements_snapshot(0);
+    let centers: Vec<DVec3> = placements
+        .iter()
+        .map(|p| posed_reference_point_wcs(base_ref, p))
+        .collect();
+    let mut pairs = Vec::new();
+    if centers.len() >= 2 {
+        let plane_pt = DVec3::new(offset_mm, centers[0].y, centers[0].z);
+        pairs.push(measure_wcs_pair(
+            app,
+            "mirror_plane_to_1",
+            plane_pt,
+            centers[0],
+        )?);
+        pairs.push(measure_wcs_pair(
+            app,
+            "mirror_plane_to_2",
+            plane_pt,
+            centers[1],
+        )?);
+        pairs.push(measure_wcs_pair(
+            app,
+            "mirror_1_to_2",
+            centers[0],
+            centers[1],
+        )?);
+    }
+
+    Ok(P47PatternMeasureObs {
+        mode: PartPatternUiMode::Mirrored,
+        placement_count_before: before.len(),
+        placement_count_after: placements.len(),
+        pre_pattern_translate_mm: pre_t,
+        pre_pattern_rotate_deg: pre_r,
+        pairs,
+        instance_angles_deg: Vec::new(),
+        instance_rot_z_deg: placements
+            .iter()
+            .map(|p| p.transform.rotate_deg[2])
+            .collect(),
+        mirrored_flags: placements.iter().map(|p| p.mirror_x).collect(),
+        mirror_plane_x_mm: Some(offset_mm),
+        instance_centers_wcs: centers.iter().map(|c| [c.x, c.y, c.z]).collect(),
+    })
 }

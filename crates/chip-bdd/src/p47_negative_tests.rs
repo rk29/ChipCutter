@@ -560,6 +560,10 @@ fn neg_tabbed_workspace_and_nesting_ui_verifiers() {
         rendered_utilization_text: true,
         rendered_overflow_text: true,
         placement_count: 2,
+        sheet_width_mm: 110.0,
+        sheet_height_mm: 85.0,
+        requested_total: 4,
+        placed_within_sheet_bounds: true,
     };
     assert!(verify_inspector_nesting_feedback(&nest_ui).is_ok());
     nest_ui.rendered_overflow_text = false;
@@ -570,6 +574,9 @@ fn neg_tabbed_workspace_and_nesting_ui_verifiers() {
         tabs_enabled: true,
         shared_tabs_enabled: true,
         silhouettes_selected: true,
+        contour_passes_max_drift_px: 0.0,
+        exotic_glyph_violations: Vec::new(),
+        frames_checked: 10,
     };
     assert!(verify_shared_tabs_ui_enabled(&st_ui).is_ok());
     st_ui.shared_tabs_enabled = false;

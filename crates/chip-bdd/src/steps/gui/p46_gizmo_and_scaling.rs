@@ -9,6 +9,7 @@ use crate::{
     driver::p46_types::{P46GuiOutcome, P46GuiRequest, P46GuiSeedKind},
     registry::{StepError, StepRegistry},
     steps::sketches_p46::write_temp_multishape_svg,
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -25,7 +26,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_press_escape_to_dismiss_gizmo,
     );
     reg.then(
-        "the 3D transform handle activates cleanly and dismisses on Escape",
+        "the 3D transform handle activates in Translate and Rotate modes and becomes inactive after Escape",
         then_verify_gizmo_toggle_and_escape,
     );
 
@@ -33,13 +34,21 @@ pub fn register(reg: &mut StepRegistry) {
         "the workspace contains a placed part with the 3D transform handle active",
         given_workspace_placed_part_gizmo_active,
     );
+    reg.given(
+        "axial and planar handles on the 3D transform handle have been dragged with snapping enabled",
+        when_drag_snapped_handles,
+    );
     reg.when(
         "I drag axial and planar handles on the 3D transform handle with snapping enabled",
         when_drag_snapped_handles,
     );
     reg.then(
-        "dragging the axial and planar handles moves the part by snapped increments and reverts completely in a single undo step",
-        then_verify_snapped_drag_and_undo,
+        "dragging the axial and planar handles moves the part by integer multiples of the snap step",
+        then_verify_snapped_drag_only,
+    );
+    reg.then(
+        "undo restores the pre-drag part coordinates in a single undo step",
+        then_verify_snapped_drag_undo_only,
     );
 
     reg.when(
@@ -51,8 +60,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_arrange_grid_from_inspector,
     );
     reg.then(
-        "switching the transform pivot updates the handle anchor and the Setup Inspector arranges the parts into a two-dimensional grid",
-        then_verify_pivot_and_grid,
+        "switching the transform pivot updates the handle anchor to distinct part-center, bottom-center, and origin coordinates",
+        then_verify_pivot_only,
+    );
+    reg.then(
+        "the Setup Inspector arranges the parts into a multi-row two-dimensional grid",
+        then_verify_grid_only,
     );
 
     reg.when(
@@ -69,12 +82,12 @@ pub fn register(reg: &mut StepRegistry) {
         "a DXF or SVG multi-shape vector drawing ready to import",
         given_vector_drawing_ready_to_import,
     );
-    reg.when(
-        "I open the 2D vector import dialog and adjust uniform group scale and origin centering",
+    reg.when_template(
+        "I open the 2D vector import dialog and apply uniform scale {scale:VarNum} with origin centering",
         when_open_and_adjust_vector_import_modal,
     );
-    reg.then(
-        "the 2D vector import dialog updates the preview dimensions accurately before committing the sketch",
+    reg.then_template(
+        "the 2D vector import dialog scales preview dimensions by {scale:VarNum} and centers bounds at origin before committing",
         then_verify_vector_import_preview,
     );
 
@@ -82,22 +95,38 @@ pub fn register(reg: &mut StepRegistry) {
         "the workspace contains a pure-2D sketch with an imported multi-shape vector drawing",
         given_workspace_pure2d_sketch,
     );
+    reg.given(
+        "the imported sketch layer has been scaled, moved, and rotated in the Sketch Inspector",
+        when_transform_via_sketch_inspector,
+    );
     reg.when(
         "I scale, move, and rotate the imported sketch layer using the Sketch Inspector group transform controls",
         when_transform_via_sketch_inspector,
     );
     reg.then(
-        "the Sketch Inspector group transform controls update the entire imported sketch layer and revert cleanly with undo",
-        then_verify_sketch_inspector_transform_and_undo,
+        "the Sketch Inspector group transform updates the sketch layer bounding box and marks dependent operations out of date",
+        then_verify_sketch_inspector_transform_only,
+    );
+    reg.then(
+        "undo restores the pre-transform sketch layer bounding box",
+        then_verify_sketch_inspector_undo_only,
     );
 
     reg.when(
-        "I inspect the 2D vector import dialog and the Sketch Inspector group transform controls",
+        "I inspect the 2D vector import dialog for layout stability",
+        when_inspect_ui_stability,
+    );
+    reg.when(
+        "I inspect the Sketch Inspector group transform controls for layout stability",
         when_inspect_ui_stability,
     );
     reg.then(
-        "both the 2D vector import dialog and Sketch Inspector group transform controls maintain stable layout with zero missing glyphs",
-        then_verify_ui_stability,
+        "the 2D vector import dialog maintains layout drift within 1 px and zero missing glyphs",
+        then_verify_vector_import_dialog_stability,
+    );
+    reg.then(
+        "the Sketch Inspector group transform controls render Layer Bounds with zero missing glyphs",
+        then_verify_sketch_inspector_stability,
     );
 }
 
@@ -202,9 +231,8 @@ fn is_snapped_multiple(delta: f64, snap_step_mm: f64) -> bool {
     (delta - steps * snap_step_mm).abs() <= GUI_TOL
 }
 
-pub(crate) fn verify_snapped_drag_and_undo(
+pub(crate) fn verify_snapped_drag_only(
     drag: Option<&P46GuiOutcome>,
-    undo: Option<&P46GuiOutcome>,
     snap_step_mm: f64,
 ) -> Result<(), StepError> {
     let Some(P46GuiOutcome::GizmoDragSnappedHandles {
@@ -249,6 +277,20 @@ pub(crate) fn verify_snapped_drag_and_undo(
             "atomic single-step undo failed on prior gizmo drags: axial={axial_undo_restored}, xz={planar_xz_undo_restored}"
         )));
     }
+    Ok(())
+}
+
+pub(crate) fn verify_snapped_drag_undo_only(
+    drag: Option<&P46GuiOutcome>,
+    undo: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::GizmoDragSnappedHandles {
+        pre_drag_translate: pre,
+        ..
+    }) = drag
+    else {
+        return Err(StepError::MissingState("gui_drag_outcome".into()));
+    };
     let Some(P46GuiOutcome::UndoRestored {
         part_translate: Some(restored),
         ..
@@ -268,11 +310,27 @@ pub(crate) fn verify_snapped_drag_and_undo(
     Ok(())
 }
 
-fn then_verify_snapped_drag_and_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_snapped_drag_and_undo(
+#[cfg(test)]
+pub(crate) fn verify_snapped_drag_and_undo(
+    drag: Option<&P46GuiOutcome>,
+    undo: Option<&P46GuiOutcome>,
+    snap_step_mm: f64,
+) -> Result<(), StepError> {
+    verify_snapped_drag_only(drag, snap_step_mm)?;
+    verify_snapped_drag_undo_only(drag, undo)
+}
+
+fn then_verify_snapped_drag_only(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_snapped_drag_only(
+        world.p46.gui_drag_outcome.as_ref(),
+        world.p46.gui_drag_snap_step,
+    )
+}
+
+fn then_verify_snapped_drag_undo_only(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_snapped_drag_undo_only(
         world.p46.gui_drag_outcome.as_ref(),
         world.p46.gui_undo_outcome.as_ref(),
-        world.p46.gui_drag_snap_step,
     )
 }
 
@@ -288,10 +346,7 @@ fn when_arrange_grid_from_inspector(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-pub(crate) fn verify_pivot_and_grid(
-    pivot_outcome: Option<&P46GuiOutcome>,
-    grid_outcome: Option<&P46GuiOutcome>,
-) -> Result<(), StepError> {
+pub(crate) fn verify_pivot_only(pivot_outcome: Option<&P46GuiOutcome>) -> Result<(), StepError> {
     let Some(P46GuiOutcome::GizmoPivotSwitched {
         pivot_part_center,
         pivot_bottom_center,
@@ -299,13 +354,6 @@ pub(crate) fn verify_pivot_and_grid(
     }) = pivot_outcome
     else {
         return Err(StepError::MissingState("gui_pivot_outcome".into()));
-    };
-    let Some(P46GuiOutcome::InspectorGridArranged {
-        grid_part_bounds,
-        grid_row_count,
-    }) = grid_outcome
-    else {
-        return Err(StepError::MissingState("gui_grid_outcome".into()));
     };
     if (pivot_part_center[2] - pivot_bottom_center[2]).abs() < 1.0 {
         return Err(StepError::Assertion(format!(
@@ -318,6 +366,17 @@ pub(crate) fn verify_pivot_and_grid(
             "WcsOrigin pivot should be [0,0,0], got {pivot_wcs_origin:?}"
         )));
     }
+    Ok(())
+}
+
+pub(crate) fn verify_grid_only(grid_outcome: Option<&P46GuiOutcome>) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::InspectorGridArranged {
+        grid_part_bounds,
+        grid_row_count,
+    }) = grid_outcome
+    else {
+        return Err(StepError::MissingState("gui_grid_outcome".into()));
+    };
     if *grid_row_count < 2 || grid_part_bounds.len() < 2 {
         return Err(StepError::Assertion(format!(
             "expected wrapped 2D grid (>= 2 rows, >= 2 parts), got rows={grid_row_count}, parts={}",
@@ -341,11 +400,21 @@ pub(crate) fn verify_pivot_and_grid(
     Ok(())
 }
 
-fn then_verify_pivot_and_grid(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_pivot_and_grid(
-        world.p46.gui_pivot_outcome.as_ref(),
-        world.p46.gui_grid_outcome.as_ref(),
-    )
+#[cfg(test)]
+pub(crate) fn verify_pivot_and_grid(
+    pivot_outcome: Option<&P46GuiOutcome>,
+    grid_outcome: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    verify_pivot_only(pivot_outcome)?;
+    verify_grid_only(grid_outcome)
+}
+
+fn then_verify_pivot_only(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_pivot_only(world.p46.gui_pivot_outcome.as_ref())
+}
+
+fn then_verify_grid_only(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_grid_only(world.p46.gui_grid_outcome.as_ref())
 }
 
 fn when_capture_gizmo_viewport(world: &mut BddWorld) -> Result<(), StepError> {
@@ -417,8 +486,11 @@ fn given_vector_drawing_ready_to_import(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-fn when_open_and_adjust_vector_import_modal(world: &mut BddWorld) -> Result<(), StepError> {
-    let scale = world.rng.f64_step("p46_gui_imp_scale", 1.5, 2.5, 0.5);
+fn when_open_and_adjust_vector_import_modal(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let scale = args.var_num("scale")?;
     world.p46.gui_import_scale = scale;
     let vector_path = world
         .p46
@@ -433,6 +505,26 @@ fn when_open_and_adjust_vector_import_modal(world: &mut BddWorld) -> Result<(), 
             center_at_origin: true,
         },
     )?;
+    if let P46GuiOutcome::VectorImportPreview {
+        base_dims_mm,
+        scaled_dims_mm,
+        centered_bbox_center,
+        ..
+    } = &out
+    {
+        world.record_observation(
+            "vector_import_preview_dims",
+            format!(
+                "base=({:.2},{:.2}) scaled=({:.2},{:.2}) center=({:.2},{:.2})",
+                base_dims_mm.0,
+                base_dims_mm.1,
+                scaled_dims_mm.0,
+                scaled_dims_mm.1,
+                centered_bbox_center[0],
+                centered_bbox_center[1]
+            ),
+        );
+    }
     world.p46.gui_import_preview = Some(out);
     Ok(())
 }
@@ -484,11 +576,12 @@ pub(crate) fn verify_vector_import_preview(
     Ok(())
 }
 
-fn then_verify_vector_import_preview(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_vector_import_preview(
-        world.p46.gui_import_preview.as_ref(),
-        world.p46.gui_import_scale,
-    )
+fn then_verify_vector_import_preview(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected_scale = args.var_num("scale")?;
+    verify_vector_import_preview(world.p46.gui_import_preview.as_ref(), expected_scale)
 }
 
 fn given_workspace_pure2d_sketch(world: &mut BddWorld) -> Result<(), StepError> {
@@ -519,9 +612,8 @@ fn when_transform_via_sketch_inspector(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-pub(crate) fn verify_sketch_inspector_transform_and_undo(
+pub(crate) fn verify_sketch_inspector_transform_only(
     xf: Option<&P46GuiOutcome>,
-    undo: Option<&P46GuiOutcome>,
 ) -> Result<(), StepError> {
     let Some(P46GuiOutcome::SketchInspectorGroupTransform {
         pre_bbox_min,
@@ -561,6 +653,21 @@ pub(crate) fn verify_sketch_inspector_transform_and_undo(
             "Sketch Inspector redo did not restore post-transform sketch bounding box".into(),
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn verify_sketch_inspector_undo_only(
+    xf: Option<&P46GuiOutcome>,
+    undo: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::SketchInspectorGroupTransform {
+        pre_bbox_min,
+        pre_bbox_max,
+        ..
+    }) = xf
+    else {
+        return Err(StepError::MissingState("gui_sketch_transform".into()));
+    };
     let Some(P46GuiOutcome::UndoRestored {
         sketch_bbox_min: Some(u_min),
         sketch_bbox_max: Some(u_max),
@@ -581,8 +688,21 @@ pub(crate) fn verify_sketch_inspector_transform_and_undo(
     Ok(())
 }
 
-fn then_verify_sketch_inspector_transform_and_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_inspector_transform_and_undo(
+#[cfg(test)]
+pub(crate) fn verify_sketch_inspector_transform_and_undo(
+    xf: Option<&P46GuiOutcome>,
+    undo: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    verify_sketch_inspector_transform_only(xf)?;
+    verify_sketch_inspector_undo_only(xf, undo)
+}
+
+fn then_verify_sketch_inspector_transform_only(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_sketch_inspector_transform_only(world.p46.gui_sketch_transform.as_ref())
+}
+
+fn then_verify_sketch_inspector_undo_only(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_sketch_inspector_undo_only(
         world.p46.gui_sketch_transform.as_ref(),
         world.p46.gui_undo_outcome.as_ref(),
     )
@@ -595,11 +715,13 @@ fn when_inspect_ui_stability(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-pub(crate) fn verify_ui_stability(outcome: Option<&P46GuiOutcome>) -> Result<(), StepError> {
+pub(crate) fn verify_vector_import_dialog_stability(
+    outcome: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
     let Some(P46GuiOutcome::UiStability {
         import_modal_stability,
-        sketch_inspector_texts,
         exotic_glyph_violations,
+        ..
     }) = outcome
     else {
         return Err(StepError::MissingState("gui_stability".into()));
@@ -612,6 +734,25 @@ pub(crate) fn verify_ui_stability(outcome: Option<&P46GuiOutcome>) -> Result<(),
             import_modal_stability.max_width_drift_px, import_modal_stability.max_height_drift_px
         )));
     }
+    if !exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "exotic glyph violations: {exotic_glyph_violations:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_sketch_inspector_stability(
+    outcome: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::UiStability {
+        sketch_inspector_texts,
+        exotic_glyph_violations,
+        ..
+    }) = outcome
+    else {
+        return Err(StepError::MissingState("gui_stability".into()));
+    };
     if sketch_inspector_texts.is_empty()
         || !sketch_inspector_texts
             .iter()
@@ -629,6 +770,16 @@ pub(crate) fn verify_ui_stability(outcome: Option<&P46GuiOutcome>) -> Result<(),
     Ok(())
 }
 
-fn then_verify_ui_stability(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_ui_stability(world.p46.gui_stability.as_ref())
+#[cfg(test)]
+pub(crate) fn verify_ui_stability(outcome: Option<&P46GuiOutcome>) -> Result<(), StepError> {
+    verify_vector_import_dialog_stability(outcome)?;
+    verify_sketch_inspector_stability(outcome)
+}
+
+fn then_verify_vector_import_dialog_stability(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_vector_import_dialog_stability(world.p46.gui_stability.as_ref())
+}
+
+fn then_verify_sketch_inspector_stability(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_sketch_inspector_stability(world.p46.gui_stability.as_ref())
 }

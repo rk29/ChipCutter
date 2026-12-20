@@ -4,30 +4,47 @@ Feature: Interactive Workholding Wizards, Sketch Editor, and Asset Import Modals
   I want guided workholding wizards, a full 2D Sketch Inspector, and interactive vector and mesh import dialogs
   So that I can preview registration pins, soft jaws, fixture plates, 2D profiles, typography, and triangle meshes before committing them to my job
 
-  Scenario: Stepping through the dowel-flip workholding wizard previews registration pins and applies paired setups
+  Scenario Outline: Applying the <wizard> workholding wizard previews workholding and adds setups
     Given an open desktop workspace
     And the workspace contains an imported 3D model, a setup, and a cutting operation
-    When I open, configure, and apply the dowel-flip workholding wizard
-    Then the dowel-flip workholding wizard preview and applied setups are valid, stable, and undoable
+    When I open, configure, and apply the <wizard> workholding wizard
+    Then the <wizard> workholding wizard stays within 1 px drift across 10 frames, renders its preview banner, adds setups, and closes
 
-  Scenario: Stepping through the soft-jaw workholding wizard previews contoured jaws and applies a jaw machining setup
+    Examples:
+      | wizard        |
+      | dowel-flip    |
+      | soft-jaw      |
+      | fixture-plate |
+
+  Scenario Outline: Undoing the <wizard> workholding wizard restores the prior setup count
     Given an open desktop workspace
     And the workspace contains an imported 3D model, a setup, and a cutting operation
-    When I open, configure, and apply the soft-jaw workholding wizard
-    Then the soft-jaw workholding wizard preview and applied setups are valid, stable, and undoable
+    And the <wizard> workholding wizard has been applied to the project
+    When I invoke undo
+    Then undoing the <wizard> workholding wizard restores the setup count prior to apply
 
-  Scenario: Stepping through the fixture-plate workholding wizard previews grid coordinates and applies multi-setup workholding
-    Given an open desktop workspace
-    And the workspace contains an imported 3D model, a setup, and a cutting operation
-    When I open, configure, and apply the fixture-plate workholding wizard
-    Then the fixture-plate workholding wizard preview and applied setups are valid, stable, and undoable
+    Examples:
+      | wizard        |
+      | dowel-flip    |
+      | soft-jaw      |
+      | fixture-plate |
 
-  Scenario: Editing 2D sketch primitives, typography modes, layers, construction flags, and quick operations updates regions cleanly
+  Scenario: Inspecting all 2D sketch entity editors, typography modes, snap grid, and construction toggle
     Given an open desktop workspace
-    When I edit all 2D sketch primitive types, typography modes, layers, construction flags, and quick operations in the Sketch Inspector
-    Then every 2D sketch primitive editor, typography control, snap grid, and quick operation updates regions cleanly
+    When I inspect all 9 sketch entity editors, toggle snap and construction, and invoke Look At Sketch
+    Then all 9 entity editors and 2 typography modes render, snap and construction toggle, and 0 exotic glyphs appear
 
-  Scenario: Previewing and committing 2D vector drawings and 3D triangle meshes in their import modals loads geometry cleanly
+  Scenario: Adding quick sketch primitives and quick CAM operations rebuilds non-empty sketch regions
     Given an open desktop workspace
-    When I preview and commit a 2D vector drawing and a 3D triangle mesh in their import modals
-    Then both import modals maintain stable layout and commit the previewed sketch and 3D mesh into the workspace
+    When I add 6 quick sketch primitives and create 5 quick CAM operations in the Sketch Inspector
+    Then at least 5 quick primitives and 5 quick operations are added and rebuilt sketch regions are non-empty with 0 exotic glyphs
+
+  Scenario Outline: Previewing and committing a <format> asset in its import modal loads geometry
+    Given an open desktop workspace
+    When I preview and commit a <format> asset in its import modal
+    Then the <format> import modal stays within 1 px drift across 10 frames, previews metadata, and commits imported geometry
+
+    Examples:
+      | format |
+      | vector |
+      | mesh   |

@@ -24,8 +24,8 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::params::{
-        BrowserDupTarget, BrowserHoverTarget, BrowserProjectFixture, BrowserRowKind,
-        BrowserRowToggleControl, InlineRenameAction, InlineRenameOutcome,
+        BrowserCtxUndoAction, BrowserDupTarget, BrowserHoverTarget, BrowserProjectFixture,
+        BrowserRowKind, BrowserRowToggleControl, InlineRenameAction, InlineRenameOutcome,
     },
     world::BddWorld,
 };
@@ -53,6 +53,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_clicking_browser_toggle_control_safely,
     );
 
+    reg.given(
+        "the operation has been renamed inline in the Project Browser",
+        given_operation_renamed_inline,
+    );
     reg.when(
         "I start inline renaming on the operation in the Project Browser",
         when_start_inline_rename_on_operation,
@@ -65,7 +69,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "inline renaming {outcome:InlineRenameOutcome} operation name",
         then_verify_inline_rename_outcome,
     );
+    reg.then(
+        "undo restores the original operation name in the Project Browser",
+        then_undo_restores_original_operation_name,
+    );
 
+    reg.given_param(
+        "a Project Browser {action:BrowserCtxUndoAction} context menu action has been applied",
+        given_browser_context_menu_action_applied,
+    );
     reg.when(
         "I apply and suppress the keep-out region from its Project Browser context menu",
         when_context_menu_apply_and_suppress_keepout,
@@ -83,20 +95,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_context_menu_collapse_and_expand_all,
     );
     reg.then(
-        "applying and suppressing the keep-out region updates the operation and reverts cleanly on Undo",
-        then_verify_keepout_context_menu_actions,
+        "applying and suppressing the keep-out region links it to active operations and marks them out of date",
+        then_verify_keepout_context_menu_actions_only,
+    );
+    reg.then_param(
+        "duplicating the {target:BrowserDupTarget} increments its Project Browser count to 2",
+        then_verify_duplicate_target_count,
     );
     reg.then(
-        "duplicating the setup or fixture updates the project and reverts cleanly on Undo",
-        then_verify_setup_and_fixture_duplicate_context_menu_actions,
-    );
-    reg.then(
-        "syncing the embedded tool from the machine library marks affected operations as out of date and reverts cleanly on Undo",
-        then_verify_tool_sync_context_menu_action,
+        "syncing the embedded tool marks affected operations as out of date",
+        then_verify_tool_sync_dirty_only,
     );
     reg.then(
         "collapsing and expanding all tree children hides and reveals nested items in the Project Browser",
         then_verify_collapse_and_expand_all_context_menu_actions,
+    );
+    reg.then_param(
+        "undo restores the prior state for the {action:BrowserCtxUndoAction} context menu action",
+        then_verify_context_menu_action_undone,
     );
 }
 
@@ -567,6 +583,7 @@ fn when_click_keepout_suppression(world: &mut BddWorld) -> Result<(), StepError>
 }
 
 fn when_hover_single_setup_row(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_context_menu_browser(world)?;
     let setup1_name = world
         .gui_state
         .keepout_setup_hover
@@ -975,11 +992,40 @@ fn click_context_item(
     Ok(())
 }
 
+fn given_operation_renamed_inline(world: &mut BddWorld) -> Result<(), StepError> {
+    when_start_inline_rename_on_operation(world)?;
+    when_commit_inline_rename_with_enter(world)
+}
+
+fn given_browser_context_menu_action_applied(
+    world: &mut BddWorld,
+    action: BrowserCtxUndoAction,
+) -> Result<(), StepError> {
+    match action {
+        BrowserCtxUndoAction::KeepOutSuppress => {
+            when_context_menu_apply_and_suppress_keepout(world)
+        }
+        BrowserCtxUndoAction::DuplicateSetup => when_context_menu_duplicate_setup(world),
+        BrowserCtxUndoAction::DuplicateFixture => when_context_menu_duplicate_fixture(world),
+        BrowserCtxUndoAction::ToolSync => when_context_menu_sync_tool_from_machine_library(world),
+    }
+}
+
+fn ensure_context_menu_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.gui_state.browser.is_none() {
+        let project = world
+            .project
+            .clone()
+            .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
+        let mut h = HeadlessBrowser::new(project);
+        let _ = h.step(Vec::new());
+        world.gui_state.browser = Some(h);
+    }
+    Ok(())
+}
+
 fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .clone()
-        .ok_or_else(|| StepError::Execution("missing project".to_string()))?;
+    ensure_context_menu_browser(world)?;
     let (avoid_name, avoid_id) = {
         let cap = world
             .gui_state
@@ -988,12 +1034,14 @@ fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<
             .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
         (cap.avoid_name.clone(), cap.avoid_id.clone())
     };
-
-    let mut h = HeadlessBrowser::new(project);
-    let _ = h.step(Vec::new());
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
 
     // 1. Keep-Out -> Apply to Active Setup Ops
-    click_context_item(&mut h, &avoid_name, false, "Apply to Active Setup Ops")?;
+    click_context_item(h, &avoid_name, false, "Apply to Active Setup Ops")?;
     let linked_after_apply = h
         .project
         .setups
@@ -1016,7 +1064,7 @@ fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<
     {
         op.runtime_status = OperationStatus::Clean;
     }
-    click_context_item(&mut h, &avoid_name, false, "Suppress")?;
+    click_context_item(h, &avoid_name, false, "Suppress")?;
     let suppressed_after_ctx = h
         .project
         .avoid_regions
@@ -1039,11 +1087,11 @@ fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<
     cap.suppressed_after_ctx = suppressed_after_ctx;
     cap.dirty_after_suppress = dirty_after_suppress;
     cap.last_action = Some(ContextMenuUndoTarget::KeepOutSuppress);
-    world.gui_state.browser = Some(h);
     Ok(())
 }
 
 fn when_context_menu_duplicate_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_context_menu_browser(world)?;
     let setup_name = world
         .gui_state
         .menu_capture
@@ -1071,6 +1119,7 @@ fn when_context_menu_duplicate_setup(world: &mut BddWorld) -> Result<(), StepErr
 }
 
 fn when_context_menu_sync_tool_from_machine_library(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_context_menu_browser(world)?;
     let h = world
         .gui_state
         .browser
@@ -1111,6 +1160,7 @@ fn when_context_menu_sync_tool_from_machine_library(world: &mut BddWorld) -> Res
 }
 
 fn when_context_menu_duplicate_fixture(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_context_menu_browser(world)?;
     let fixture_name = world
         .gui_state
         .menu_capture
@@ -1153,6 +1203,7 @@ fn when_context_menu_duplicate_fixture(world: &mut BddWorld) -> Result<(), StepE
 }
 
 fn when_context_menu_collapse_and_expand_all(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_context_menu_browser(world)?;
     let (project_name, op_name, entity_name) = {
         let cap = world
             .gui_state
@@ -1190,75 +1241,147 @@ fn when_context_menu_collapse_and_expand_all(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn then_verify_keepout_context_menu_actions(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .menu_capture
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
-
+/// Pure read-only verifier for keep-out apply + suppress context menu effects.
+pub fn verify_keepout_context_menu_applied(cap: &ContextMenuCapture) -> Result<(), StepError> {
     if !cap.linked_after_apply || !cap.dirty_after_apply {
         return Err(StepError::Assertion(format!(
             "Apply to Active Setup Ops failed: linked={}, dirty={}",
             cap.linked_after_apply, cap.dirty_after_apply
         )));
     }
-    if !cap.suppressed_after_ctx
-        || !cap.dirty_after_suppress
-        || cap.suppress_undo_label.as_deref() != Some("Toggle Shared Keep-Out Suppress")
-        || cap.suppressed_after_undo
-    {
+    if !cap.suppressed_after_ctx || !cap.dirty_after_suppress {
         return Err(StepError::Assertion(format!(
-            "Keep-Out Suppress + Undo failed: {cap:?}"
+            "Keep-Out Suppress failed: suppressed={}, dirty={}",
+            cap.suppressed_after_ctx, cap.dirty_after_suppress
         )));
     }
     Ok(())
 }
 
-fn then_verify_setup_and_fixture_duplicate_context_menu_actions(
+/// Pure read-only verifier for duplicating a setup or fixture via browser context menu.
+pub fn verify_browser_duplicate_target_count(
+    cap: &ContextMenuCapture,
+    target: BrowserDupTarget,
+) -> Result<(), StepError> {
+    match target {
+        BrowserDupTarget::Setup => {
+            if cap.setups_after_dup != 2 {
+                return Err(StepError::Assertion(format!(
+                    "Duplicate Setup expected 2 setups, got {}",
+                    cap.setups_after_dup
+                )));
+            }
+        }
+        BrowserDupTarget::Fixture => {
+            if cap.fixtures_after_dup != 2 || !cap.dirty_after_fixture_dup {
+                return Err(StepError::Assertion(format!(
+                    "Duplicate Fixture expected 2 fixtures and dirty op, got count={} dirty={}",
+                    cap.fixtures_after_dup, cap.dirty_after_fixture_dup
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for syncing embedded tool from machine library.
+pub fn verify_tool_sync_marked_dirty(cap: &ContextMenuCapture) -> Result<(), StepError> {
+    if !cap.dirty_after_tool_sync {
+        return Err(StepError::Assertion(
+            "Sync from Machine Library did not mark affected operation out of date".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for standalone Undo of a browser context menu action.
+pub fn verify_context_menu_action_undone(
+    cap: &ContextMenuCapture,
+    action: BrowserCtxUndoAction,
+) -> Result<(), StepError> {
+    match action {
+        BrowserCtxUndoAction::KeepOutSuppress => {
+            if cap.suppress_undo_label.as_deref() != Some("Toggle Shared Keep-Out Suppress")
+                || cap.suppressed_after_undo
+            {
+                return Err(StepError::Assertion(format!(
+                    "Keep-Out Suppress Undo failed: label={:?} suppressed_after={}",
+                    cap.suppress_undo_label, cap.suppressed_after_undo
+                )));
+            }
+        }
+        BrowserCtxUndoAction::DuplicateSetup => {
+            if cap.dup_setup_undo_label.as_deref() != Some("Duplicate Setup")
+                || cap.setups_after_undo != 1
+            {
+                return Err(StepError::Assertion(format!(
+                    "Duplicate Setup Undo failed: label={:?} setups_after={}",
+                    cap.dup_setup_undo_label, cap.setups_after_undo
+                )));
+            }
+        }
+        BrowserCtxUndoAction::DuplicateFixture => {
+            if cap.dup_fixture_undo_label.as_deref() != Some("Duplicate Fixture")
+                || cap.fixtures_after_undo != 1
+            {
+                return Err(StepError::Assertion(format!(
+                    "Duplicate Fixture Undo failed: label={:?} fixtures_after={}",
+                    cap.dup_fixture_undo_label, cap.fixtures_after_undo
+                )));
+            }
+        }
+        BrowserCtxUndoAction::ToolSync => {
+            if cap.tool_sync_undo_label.as_deref() != Some("Sync Tool from Machine Library") {
+                return Err(StepError::Assertion(format!(
+                    "Sync Tool Undo failed: label={:?}",
+                    cap.tool_sync_undo_label
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn then_verify_keepout_context_menu_actions_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    verify_keepout_context_menu_applied(cap)
+}
+
+fn then_verify_duplicate_target_count(
     world: &mut BddWorld,
+    target: BrowserDupTarget,
 ) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .menu_capture
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
-
-    if cap.setups_after_dup != 2
-        || cap.dup_setup_undo_label.as_deref() != Some("Duplicate Setup")
-        || cap.setups_after_undo != 1
-    {
-        return Err(StepError::Assertion(format!(
-            "Duplicate Setup + Undo failed: {cap:?}"
-        )));
-    }
-    if cap.fixtures_after_dup != 2
-        || !cap.dirty_after_fixture_dup
-        || cap.dup_fixture_undo_label.as_deref() != Some("Duplicate Fixture")
-        || cap.fixtures_after_undo != 1
-    {
-        return Err(StepError::Assertion(format!(
-            "Duplicate Fixture + Undo failed: {cap:?}"
-        )));
-    }
-    Ok(())
+    verify_browser_duplicate_target_count(cap, target)
 }
 
-fn then_verify_tool_sync_context_menu_action(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_tool_sync_dirty_only(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .menu_capture
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    verify_tool_sync_marked_dirty(cap)
+}
 
-    if !cap.dirty_after_tool_sync
-        || cap.tool_sync_undo_label.as_deref() != Some("Sync Tool from Machine Library")
-    {
-        return Err(StepError::Assertion(format!(
-            "Sync from Machine Library + Undo failed: {cap:?}"
-        )));
-    }
-    Ok(())
+fn then_verify_context_menu_action_undone(
+    world: &mut BddWorld,
+    action: BrowserCtxUndoAction,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    verify_context_menu_action_undone(cap, action)
 }
 
 fn then_verify_collapse_and_expand_all_context_menu_actions(

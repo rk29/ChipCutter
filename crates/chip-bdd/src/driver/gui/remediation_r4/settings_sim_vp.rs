@@ -36,7 +36,7 @@ use crate::{
         gui::mcp_bridge_viewport_p45::analyze_offscreen_render_stats,
     },
     registry::StepError,
-    steps::params::SimHeatmapVisualMode,
+    steps::params::{SettingsSectionGroupParam, SimHeatmapVisualMode},
 };
 
 use super::{
@@ -49,9 +49,10 @@ const OFFSCREEN_H: u32 = 240;
 
 // ── Scenario 1: Application Settings (All 5 Sections) ─────────────────────────────────────────
 
-pub(super) fn run_settings_all_sections(
+pub(super) fn run_settings_section_group(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
+    group: SettingsSectionGroupParam,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiR4SettingsCapture::default();
     let mut ft = 1.0_f64;
@@ -69,56 +70,82 @@ pub(super) fn run_settings_all_sections(
     )?;
     cap.modal_stability = Some(stability);
 
-    // 1. General section: toggle Units (`Inches (in)` -> `Millimeters (mm)`), startup checkbox,
-    //    reset layout button, and theme.
+    match group {
+        SettingsSectionGroupParam::GeneralAndViewport => {
+            drive_settings_general(app, ctx, &mut ft, &mut violations, &mut cap);
+            drive_settings_viewport(app, ctx, &mut ft, &mut violations, &mut cap);
+        }
+        SettingsSectionGroupParam::SimulationAndMachine => {
+            drive_settings_sim_and_machine(app, ctx, &mut ft, &mut violations, &mut cap);
+        }
+        SettingsSectionGroupParam::McpServer => {
+            drive_settings_mcp_server(app, ctx, &mut ft, &mut violations, &mut cap);
+        }
+    }
+
+    app.close_all_modals();
+    Ok(GuiR4Outcome::SettingsAllSections(cap))
+}
+
+fn drive_settings_general(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    violations: &mut Vec<String>,
+    cap: &mut GuiR4SettingsCapture,
+) {
     cap.sections_visited += 1;
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Inches (in)",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     );
     let became_inch = app.display_unit() == DisplayUnit::Inch;
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Millimeters (mm)",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     );
     cap.units_switched = became_inch && app.display_unit() == DisplayUnit::Millimeter;
 
     let orig_theme = app.active_theme();
     app.set_theme(ctx, orig_theme.toggled());
     cap.theme_switched = app.active_theme() != orig_theme;
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
+    for btn in [
         "Show Welcome Gallery on startup",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
         "Reset Default Workspace Layout",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    ] {
+        let _ = click_rendered_label(
+            ctx,
+            MODAL_SCREEN,
+            ft,
+            btn,
+            |ui| app.render_headless_modals_frame(ui.ctx()),
+            violations,
+        );
+    }
+}
 
-    // 2. Viewport & Navigation section: switch projection & viewport display defaults.
+fn drive_settings_viewport(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    violations: &mut Vec<String>,
+    cap: &mut GuiR4SettingsCapture,
+) {
     if click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Viewport & Navigation",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     ) {
         cap.sections_visited += 1;
     }
@@ -128,33 +155,34 @@ pub(super) fn run_settings_all_sections(
     } else {
         "Orthographic"
     };
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        target_proj_label,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Show active Setup WCS XY reference grid",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    for lbl in [target_proj_label, "Show active Setup WCS XY reference grid"] {
+        let _ = click_rendered_label(
+            ctx,
+            MODAL_SCREEN,
+            ft,
+            lbl,
+            |ui| app.render_headless_modals_frame(ui.ctx()),
+            violations,
+        );
+    }
     cap.mouse_preset_and_projection_switched =
         app.camera().projection.is_orthographic() != was_ortho;
+}
 
-    // 3. Simulation section: toggle Mesh Skinning checkbox & inspect adapter/detail labels.
+fn drive_settings_sim_and_machine(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    violations: &mut Vec<String>,
+    cap: &mut GuiR4SettingsCapture,
+) {
     if click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Simulation",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     ) {
         cap.sections_visited += 1;
     }
@@ -162,39 +190,45 @@ pub(super) fn run_settings_all_sections(
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Smooth Skinned Surfaces (Mesh Skinning)",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     );
     cap.sim_engine_and_skinning_switched = app.sim_panel_mut().mesh_skinning != pre_skin;
 
-    // 4. Machine Defaults section: render machine summary card & default machine dropdown.
     if click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Machine Defaults",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     ) {
         cap.sections_visited += 1;
     }
-    let (_, m_texts, _) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
+    let (_, m_texts, _) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
     cap.default_machine_switched = m_texts
         .iter()
         .any(|t| t.contains("Travel") && t.contains("RPM"));
+}
 
-    // 5. MCP Server section: toggle Read-Only Mode, generate & reveal token, copy JSON, Save Settings.
+fn drive_settings_mcp_server(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    violations: &mut Vec<String>,
+    cap: &mut GuiR4SettingsCapture,
+) {
     if click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "MCP Server",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     ) {
         cap.sections_visited += 1;
     }
@@ -202,45 +236,28 @@ pub(super) fn run_settings_all_sections(
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Read-Only Mode",
         |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
+        violations,
     );
     cap.mcp_read_only_toggled = app.prefs().mcp_read_only != pre_ro;
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Generate Token",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Copy MCP Client JSON",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Save Settings",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    for btn in ["Generate Token", "Copy MCP Client JSON", "Save Settings"] {
+        let _ = click_rendered_label(
+            ctx,
+            MODAL_SCREEN,
+            ft,
+            btn,
+            |ui| app.render_headless_modals_frame(ui.ctx()),
+            violations,
+        );
+    }
     cap.mcp_scopes_and_token_rendered = app
         .prefs()
         .mcp_auth_token
         .as_deref()
         .is_some_and(|t| !t.is_empty());
     cap.mcp_save_settings_triggered = true;
-
-    app.close_all_modals();
-    Ok(GuiR4Outcome::SettingsAllSections(cap))
 }
 
 // ── Scenario 2: Machine Manager Browse, Search, Clone, Edit, Apply & Delete ──────────────────
@@ -386,18 +403,12 @@ pub(super) fn run_machine_manager_crud(
 
 // ── Scenario 3: G-Code Preview Split-By-Tool, Profile Switch & Safety Gate Modals ────────────
 
-pub(super) fn run_gcode_preview_and_safety_gates(
+fn prepare_split_tool_gcode_workspace(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
-) -> Result<GuiR4Outcome, StepError> {
-    let mut cap = GuiR4GcodePreviewCapture::default();
-    let mut ft = 1.0_f64;
-
+) -> Result<(), StepError> {
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
-
-    // Ensure two operations using two distinct tools so a split-by-tool post profile (`grbl`)
-    // emits multiple G-code files!
     let tools = app.project().tools.clone();
     if app.project().setups[0].operations.len() < 2 {
         app.add_operation(OperationKind::Facing);
@@ -410,8 +421,17 @@ pub(super) fn run_gcode_preview_and_safety_gates(
     app.project_mut().setups[0].post_profile = "grbl".to_string();
     app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
+    Ok(())
+}
 
-    // Render GCodePreview pane cleanly (unverified simulation state).
+pub(super) fn run_gcode_preview_tabs_and_profile(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4GcodePreviewCapture::default();
+    let mut ft = 1.0_f64;
+    prepare_split_tool_gcode_workspace(app, ctx)?;
+
     app.focus_workspace_pane_headless(WorkspacePane::GCodePreview);
     for _ in 0..3 {
         let (_, _, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
@@ -422,7 +442,6 @@ pub(super) fn run_gcode_preview_and_safety_gates(
     }
     cap.split_file_count = app.gcode_panel().cached_files.len();
 
-    // If multiple split files exist, click the second file tab and click Copy G-Code.
     if cap.split_file_count >= 2 {
         let tab2_label = format!(
             "{} ({}L)",
@@ -449,8 +468,59 @@ pub(super) fn run_gcode_preview_and_safety_gates(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
+    let _ = click_rendered_label(
+        ctx,
+        WORKSPACE_SCREEN,
+        &mut ft,
+        "Inspect / Customize Post…",
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
+        &mut cap.exotic_glyph_violations,
+    );
+    cap.post_inspector_action_emitted = app.post_profile_inspector_modal_mut().open;
+    app.close_all_modals();
 
-    // Click "Export G-Code…" while simulation is unverified -> opens Unverified Safety Gate modal.
+    app.project_mut().setups[0].post_profile = "linuxcnc".to_string();
+    app.gcode_panel_mut().invalidate_preview();
+    let (_, _, v_lc) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
+        app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
+    });
+    cap.exotic_glyph_violations.extend(v_lc);
+    cap.post_profile_switched = !app.gcode_panel().cached_files.is_empty();
+
+    let nc =
+        "G21 G90 G17\nT1 M6\nS10000 M3\nG0 Z15\nG0 X0 Y0\nG1 Z-1 F200\nG1 X20 F600\nG0 Z15\nM30\n";
+    app.open_gcode_backplot_text_headless("preview_bp.nc".to_string(), nc.to_string(), ctx);
+    app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
+        .map_err(StepError::Execution)?;
+    let (_, bp_texts, v_bp) =
+        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
+            app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
+        });
+    cap.exotic_glyph_violations.extend(v_bp);
+    cap.backplot_gcode_viewer_rendered = bp_texts
+        .iter()
+        .any(|t| t.contains("G21") || t.contains("G1"));
+    app.exit_gcode_backplot_mode_headless();
+
+    Ok(GuiR4Outcome::GcodePreviewAndSafetyGates(cap))
+}
+
+pub(super) fn run_gcode_export_safety_gates(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4GcodePreviewCapture::default();
+    let mut ft = 1.0_f64;
+    prepare_split_tool_gcode_workspace(app, ctx)?;
+    app.focus_workspace_pane_headless(WorkspacePane::GCodePreview);
+    for _ in 0..3 {
+        let (_, _, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
+            app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
+        });
+        cap.exotic_glyph_violations.extend(v);
+        cap.pane_frames_audited += 1;
+    }
+
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -478,8 +548,6 @@ pub(super) fn run_gcode_preview_and_safety_gates(
         &mut cap.exotic_glyph_violations,
     );
 
-    // Run simulation and inject a critical diagnostic so clicking "Export G-Code…" triggers the
-    // Critical Crash/Gouge Safety Gate modal.
     let mut sim_res = app
         .simulate_setup_with_options_headless(
             ctx,
@@ -544,55 +612,10 @@ pub(super) fn run_gcode_preview_and_safety_gates(
         &mut cap.exotic_glyph_violations,
     );
 
-    // Click "Inspect / Customize Post…" and verify the post profile inspector opens.
-    let _ = click_rendered_label(
-        ctx,
-        WORKSPACE_SCREEN,
-        &mut ft,
-        "Inspect / Customize Post…",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
-        &mut cap.exotic_glyph_violations,
-    );
-    cap.post_inspector_action_emitted = app.post_profile_inspector_modal_mut().open;
-    app.close_all_modals();
-
-    // Switch post profile to LinuxCNC and verify preview rebuilds with new profile.
-    app.project_mut().setups[0].post_profile = "linuxcnc".to_string();
-    app.gcode_panel_mut().invalidate_preview();
-    let (_, _, v_lc) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-    });
-    cap.exotic_glyph_violations.extend(v_lc);
-    cap.post_profile_switched = !app.gcode_panel().cached_files.is_empty();
-
-    // Also render standalone Backplot G-Code preview viewer.
-    let nc =
-        "G21 G90 G17\nT1 M6\nS10000 M3\nG0 Z15\nG0 X0 Y0\nG1 Z-1 F200\nG1 X20 F600\nG0 Z15\nM30\n";
-    app.open_gcode_backplot_text_headless("preview_bp.nc".to_string(), nc.to_string(), ctx);
-    app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
-        .map_err(StepError::Execution)?;
-    let (_, bp_texts, v_bp) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-        });
-    cap.exotic_glyph_violations.extend(v_bp);
-    cap.backplot_gcode_viewer_rendered = bp_texts
-        .iter()
-        .any(|t| t.contains("G21") || t.contains("G1"));
-    app.exit_gcode_backplot_mode_headless();
-
     Ok(GuiR4Outcome::GcodePreviewAndSafetyGates(cap))
 }
 
-// ── Scenario 4: Simulation Panel Playback, Scrubbing, Tolerances & Metrology Cards ───────────
-
-pub(super) fn run_simulation_ui_controls(
-    app: &mut ChipCutterApp,
-    ctx: &egui::Context,
-) -> Result<GuiR4Outcome, StepError> {
-    let mut cap = GuiR4SimulationUiCapture::default();
-    let mut ft = 1.0_f64;
-
+fn ensure_simulated_setup(app: &mut ChipCutterApp, ctx: &egui::Context) -> Result<(), StepError> {
     if app.sim_panel_mut().active_result.is_none() {
         app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
             .map_err(StepError::Execution)?;
@@ -625,17 +648,24 @@ pub(super) fn run_simulation_ui_controls(
             )
             .map_err(StepError::Execution)?;
     }
-
-    // Render SimulationTimeline pane and click real transport controls!
     app.sim_panel_mut().show_simulation = true;
     app.sim_panel_mut().show_machined_stock = true;
+    Ok(())
+}
+
+pub(super) fn run_simulation_transport_and_playback(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = 1.0_f64;
+    ensure_simulated_setup(app, ctx)?;
     let total_t = app
         .sim_panel_mut()
         .active_result
         .as_ref()
         .map_or(0.0, |r| r.timeline.total_time_sec);
 
-    // Jump to End, then Start.
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -648,7 +678,6 @@ pub(super) fn run_simulation_ui_controls(
     app.sim_panel_mut().current_time_sec = 0.0;
     cap.transport_start_and_end_worked = at_end && total_t > 0.0;
 
-    // Step forward & backward via playback keyboard shortcuts (RightArrow / LeftArrow / Space).
     let t0 = app.sim_panel_mut().current_time_sec;
     let _ = pump_checked_frame(
         ctx,
@@ -674,7 +703,6 @@ pub(super) fn run_simulation_ui_controls(
     let t_back = app.sim_panel_mut().current_time_sec;
     cap.transport_step_forward_back_worked = t_fwd > t0 && t_back <= t_fwd;
 
-    // Click Next Op & Next Tool buttons inside rendered SimulationTimeline pane.
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -694,7 +722,6 @@ pub(super) fn run_simulation_ui_controls(
     );
     cap.transport_next_op_and_tool_worked = t_next_op > 0.0;
 
-    // Click Play, advance frames via `update_playback_and_shortcuts`, then click Pause.
     app.sim_panel_mut().current_time_sec = 0.0;
     app.sim_panel_mut().speed_multiplier = 10.0;
     cap.speed_multiplier_changed = (app.sim_panel_mut().speed_multiplier - 10.0).abs() < 1e-6;
@@ -725,7 +752,22 @@ pub(super) fn run_simulation_ui_controls(
     );
     cap.play_pause_advanced_time = t_after_play > 0.0 && !app.sim_panel_mut().is_playing;
 
-    // Toggle Dist vs Time scrubber and toggle 3D Cutter / Progressive Trail checkboxes.
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
+
+pub(super) fn run_simulation_scrub_tolerances_and_metrology(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = 1.0_f64;
+    ensure_simulated_setup(app, ctx)?;
+    let total_t = app
+        .sim_panel_mut()
+        .active_result
+        .as_ref()
+        .map_or(0.0, |r| r.timeline.total_time_sec);
+
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -745,7 +787,6 @@ pub(super) fn run_simulation_ui_controls(
     );
     cap.scrub_distance_mode_toggled = is_dist && !app.sim_panel_mut().scrub_by_distance;
 
-    // Expand Verification Tolerances, customize gouge_tol_mm, click Reset Defaults.
     app.sim_panel_mut().verify_config.gouge_tol_mm = 0.075;
     let _ = click_rendered_label(
         ctx,
@@ -768,8 +809,6 @@ pub(super) fn run_simulation_ui_controls(
         .abs()
         < 1e-6;
 
-    // Render SimulationTimeline at end-of-job with ErrorHeatmap & FinishEstimateHeatmap to exercise
-    // Error Metrics Dashboard and Surface Finish Card in `metrology_ui.rs`.
     app.sim_panel_mut().current_time_sec = total_t;
     app.set_sim_stock_display_mode_headless(SimStockDisplayMode::ErrorHeatmap);
     let (_, err_texts, v_e) =
@@ -789,7 +828,6 @@ pub(super) fn run_simulation_ui_controls(
 
     cap.metrology_and_finish_cards_rendered = !err_texts.is_empty() && !fin_texts.is_empty();
 
-    // Also run Simulate All Setups so multi-setup summary card renders inside SimulationTimeline.
     let _ = app.simulate_all_setups_and_wait_headless(ctx, HEADLESS_GUI_TIMEOUT);
     let (_, sum_texts, v_s) =
         pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {

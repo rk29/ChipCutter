@@ -29,8 +29,14 @@ mod modals;
 use modals::*;
 #[cfg(test)]
 pub use modals::{
-    verify_machine_post_modals_capture, verify_settings_and_props_capture,
-    verify_sketch_authoring_capture, verify_tool_library_modal_capture,
+    verify_import_dialog_corrupt, verify_import_dialog_valid, verify_machine_manager_modal,
+    verify_machine_post_modals_capture, verify_post_profile_modal,
+    verify_project_properties_modal_only, verify_settings_and_props_capture,
+    verify_settings_modal_only, verify_single_workholding_wizard, verify_sketch_authoring_capture,
+    verify_sketch_construction_toggled, verify_sketch_entity_renamed,
+    verify_sketch_snapped_authoring, verify_tool_library_clone_delete,
+    verify_tool_library_create_edit_preset, verify_tool_library_embed_undo,
+    verify_tool_library_fusion_and_embed, verify_tool_library_modal_capture,
     verify_wizards_and_imports_capture,
 };
 
@@ -40,7 +46,7 @@ use crate::{
         pump_panel_and_assert_ascii_glyphs, pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
-    steps::cam_3d::MachinabilityAdvisorState,
+    steps::{cam_3d::MachinabilityAdvisorState, params::SetupInspectorTabParam},
     world::BddWorld,
 };
 
@@ -186,77 +192,141 @@ pub struct GuiInspectorsModalsCapture {
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Scenario 1: 2.5D & specialty pass tabs
+    // 2.5D & specialty pass tabs + stepdown edit + standalone Undo
     reg.given(
         "a workspace project containing 2.5D and specialty machining operations",
         given_workspace_project_25d_and_specialty,
     );
+    reg.given(
+        "the active 2.5D operation stepdown has been edited in the Operation Inspector",
+        when_edit_25d_operation_stepdown,
+    );
     reg.when(
-        "I browse all 2.5D and specialty Operation Inspector Passes tabs and edit the active operation stepdown",
-        when_browse_and_edit_passes_25d_and_specialty,
+        "I browse every 2.5D and specialty Operation Inspector Passes tab",
+        when_browse_passes_25d_and_specialty,
+    );
+    reg.when(
+        "I edit the active 2.5D operation stepdown in the Operation Inspector",
+        when_edit_25d_operation_stepdown,
     );
     reg.then(
-        "editing 2.5D and specialty pass settings marks affected operations as needing regeneration",
-        then_verify_passes_25d_and_specialty,
+        "all 9 2.5D and specialty Operation Inspector Passes tabs render non-empty text with 0 exotic glyphs",
+        then_verify_passes_25d_rendered,
+    );
+    reg.then(
+        "the active 2.5D operation stepdown changes and its status becomes Dirty",
+        then_verify_passes_25d_stepdown_edit,
+    );
+    reg.then(
+        "the active 2.5D operation restores its original stepdown and Clean status",
+        then_undo_restores_passes_25d,
     );
 
-    // Scenario 2: 3D surface & 4-axis rotary pass tabs
+    // 3D surface & 4-axis rotary pass tabs + stepover edit + standalone Undo
     reg.given(
         "a workspace project containing 3D surfacing and 4-axis rotary operations",
         given_workspace_project_3d_and_rotary,
     );
+    reg.given(
+        "the active 3D Parallel operation stepover has been edited in the Operation Inspector",
+        when_edit_3d_parallel_stepover,
+    );
     reg.when(
-        "I browse all 3D surface and 4-axis rotary Operation Inspector Passes tabs and edit the active operation stepover",
-        when_browse_and_edit_passes_3d_and_rotary,
+        "I browse every 3D surface and 4-axis rotary Operation Inspector Passes tab",
+        when_browse_passes_3d_and_rotary,
+    );
+    reg.when(
+        "I edit the active 3D Parallel operation stepover in the Operation Inspector",
+        when_edit_3d_parallel_stepover,
     );
     reg.then(
-        "editing 3D surface and 4-axis rotary pass settings updates the operation parameters cleanly",
-        then_verify_passes_3d_and_rotary,
+        "all 8 3D surface and 4-axis rotary Operation Inspector Passes tabs render non-empty text with 0 exotic glyphs",
+        then_verify_passes_3d_rendered,
+    );
+    reg.then(
+        "the active 3D Parallel operation stepover changes to the new value",
+        then_verify_passes_3d_stepover_edit,
+    );
+    reg.then(
+        "the active 3D Parallel operation restores its original stepover",
+        then_undo_restores_passes_3d_rotary,
     );
 
-    // Scenario 3: Shared Operation Inspector tabs + Machinability Advisor one-click fix
+    // Shared Operation Inspector tabs + Machinability Advisor one-click fix
     reg.given(
         "a workspace project containing an operation with a machinability hazard",
         given_workspace_project_with_machinability_hazard,
     );
     reg.when(
-        "I browse all shared Operation Inspector tabs and apply the one-click Machinability Advisor fix",
-        when_browse_shared_tabs_and_apply_advisor_fix,
+        "I browse all 5 shared Operation Inspector tabs",
+        when_browse_shared_op_tabs,
+    );
+    reg.when(
+        "I apply the one-click Machinability Advisor fix in the Operation Inspector",
+        when_apply_advisor_fix_in_op_inspector,
     );
     reg.then(
-        "every shared Operation Inspector tab renders stably and applying the one-click Machinability Advisor fix clears the cutting hazard",
-        then_verify_op_shared_tabs_and_advisor,
+        "all 5 shared Operation Inspector tabs render non-empty text with 0 exotic glyphs",
+        then_verify_shared_op_tabs_rendered,
+    );
+    reg.then(
+        "the Machinability Advisor fix reduces the hazard severity or finding count and updates operation parameters",
+        then_verify_advisor_fix_applied,
     );
 
-    // Scenario 4: Setup Inspector all tabs
+    // Setup Inspector outline across 5 tabs/sections
     reg.given(
         "a workspace project configured for multi-part, fixture-plate, and rotary setup inspection",
         given_workspace_project_for_setup_all_tabs,
     );
-    reg.when(
-        "I browse all Setup Inspector tabs and update stock, heights, fixture-plate, rotary, and part-placement settings",
-        when_browse_and_edit_setup_all_tabs,
+    reg.when_template(
+        "I open the Setup Inspector and apply the {tab:SetupInspectorTabParam} configuration edit",
+        when_edit_setup_inspector_tab,
     );
-    reg.then(
-        "every Setup Inspector tab renders stably and applies stock, height, fixture, dowel-plate grid, rotary, and part-placement edits cleanly",
-        then_verify_setup_all_tabs,
+    reg.then_template(
+        "the Setup Inspector renders {tab:SetupInspectorTabParam} controls with 0 exotic glyphs and persists the {expected:SetupInspectorTabParam} edit",
+        then_verify_setup_inspector_tab,
     );
 
-    // Scenario 5: Tool Library Modal + Project Tool Inspector
+    // Tool Library Modal + Project Tool Inspector + standalone Undo
+    reg.given(
+        "a cutter has been embedded into the active project from the Tool Library dialog",
+        given_tool_embedded_from_library_dialog,
+    );
     reg.when(
         "I open the Tool Library dialog",
         when_open_tool_library_dialog,
     );
     reg.when(
-        "I create, edit, clone, delete, add a cutting preset, import a Fusion tool library, and embed a cutter into the project",
-        when_manage_tool_library_cutters_and_embed,
+        "I create a cutter, edit its geometry, and add a material cutting preset",
+        when_tool_library_create_edit_and_preset,
+    );
+    reg.when(
+        "I clone and delete a custom cutter in the Tool Library dialog",
+        when_tool_library_clone_and_delete,
+    );
+    reg.when(
+        "I import a Fusion 360 tool library and embed a cutter into the active project",
+        when_tool_library_fusion_import_and_embed,
     );
     reg.then(
-        "the Tool Library dialog supports creating, editing, cloning, and deleting cutters, managing material cutting presets, and importing a tool library",
-        then_verify_tool_library_modal,
+        "the Tool Library dialog stays within 1 px drift across 10 frames and persists the created cutter, ball geometry, and new preset",
+        then_verify_tool_library_create_edit_preset,
+    );
+    reg.then(
+        "cloning increases the global tool count and deleting returns it to the prior count",
+        then_verify_tool_library_clone_delete,
+    );
+    reg.then(
+        "at least 1 Fusion cutter is imported, the project tool count increases, and the Project Tool Inspector renders",
+        then_verify_tool_library_fusion_and_embed,
+    );
+    reg.then(
+        "the active project tool count returns to its pre-embed count",
+        then_undo_restores_tool_library_embed,
     );
 
-    // Scenario 6: Machine Manager & Post Profile Inspector
+    // Machine Manager & Post Profile Inspector
     reg.when(
         "I open the Machine Manager dialog and clone, edit, and delete a custom machine profile",
         when_manage_machine_profiles_in_dialog,
@@ -266,11 +336,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_manage_post_profiles_in_dialog,
     );
     reg.then(
-        "built-in machine and post-processor profiles remain read-only while custom cloned profiles can be edited and deleted cleanly",
-        then_verify_machine_and_post_modals,
+        "the Machine Manager dialog stays within 1 px drift across 10 frames, blocks deleting the built-in profile, and deletes the custom clone",
+        then_verify_machine_manager_modal,
+    );
+    reg.then(
+        "the Post-Processor Profile dialog stays within 1 px drift across 10 frames, blocks deleting the built-in profile, and deletes the custom clone",
+        then_verify_post_profile_modal,
     );
 
-    // Scenario 7: Settings & Project Properties
+    // Settings & Project Properties
     reg.when(
         "I open the Application Settings dialog and switch theme, display units, and startup preferences",
         when_configure_application_settings_dialog,
@@ -280,32 +354,64 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_update_project_properties_dialog,
     );
     reg.then(
-        "switching dark and light themes, display units, preferences, and automation controls takes effect cleanly alongside updated project properties",
-        then_verify_settings_and_project_properties,
-    );
-
-    // Scenario 8: Workholding wizards & Mesh/Vector import modals
-    reg.when(
-        "I open and apply the Flip-Jig, Fixture-Plate, and Soft-Jaw workholding wizard dialogs",
-        when_run_workholding_wizard_dialogs,
-    );
-    reg.when(
-        "I open the Mesh Import and Vector Import dialogs to validate invalid files and import valid files",
-        when_run_mesh_and_vector_import_dialogs,
+        "the Application Settings dialog stays within 1 px drift across 10 frames, switches theme and units, and renders MCP controls",
+        then_verify_settings_modal_only,
     );
     reg.then(
-        "each workholding wizard dialog and mesh or vector import dialog validates settings and applies its result cleanly",
-        then_verify_wizards_and_imports,
+        "the Project Properties dialog stays within 1 px drift across 10 frames and saves the updated project name and material",
+        then_verify_project_properties_modal_only,
     );
 
-    // Scenario 9: Sketch Inspector interactive authoring
+    // Workholding wizards & Mesh/Vector import modals (Scenario Outlines)
+    reg.when_template(
+        "I open and apply the {wizard:WorkholdingWizardParam} workholding wizard dialog",
+        when_run_single_workholding_wizard,
+    );
+    reg.then_template(
+        "the {wizard:WorkholdingWizardParam} wizard dialog stays within 1 px drift across 10 frames and applies its {expected:WorkholdingWizardParam} setup geometry",
+        then_verify_single_workholding_wizard,
+    );
+    reg.when_template(
+        "I open the {fmt:ImportDialogFormatParam} import dialog with a corrupt {fmt2:ImportDialogFormatParam} file",
+        when_open_import_dialog_corrupt,
+    );
+    reg.then_template(
+        "the {fmt:ImportDialogFormatParam} import dialog reports an error for the corrupt {fmt2:ImportDialogFormatParam} payload",
+        then_verify_import_dialog_corrupt,
+    );
+    reg.when_template(
+        "I open the {fmt:ImportDialogFormatParam} import dialog and import a valid {fmt2:ImportDialogFormatParam} file",
+        when_open_import_dialog_valid,
+    );
+    reg.then_template(
+        "the {fmt:ImportDialogFormatParam} import dialog stays within 1 px drift across 10 frames and imports the valid {fmt2:ImportDialogFormatParam} payload",
+        then_verify_import_dialog_valid,
+    );
+
+    // Sketch Inspector interactive authoring
     reg.when(
-        "I draw snapped 2D entities in the Sketch Inspector, edit entity properties, and toggle construction geometry",
-        when_author_and_edit_sketch_entities,
+        "I author 6 snapped 2D entities in the Sketch Inspector on a 5 mm grid",
+        when_author_snapped_sketch_entities,
+    );
+    reg.when(
+        "I rename the first sketch entity in the Sketch Inspector",
+        when_rename_sketch_entity_in_inspector,
+    );
+    reg.when(
+        "I toggle construction geometry on the first sketch entity in the Sketch Inspector",
+        when_toggle_sketch_entity_construction,
     );
     reg.then(
-        "the Sketch Inspector authors snapped 2D entities, edits entity properties, and toggles construction geometry cleanly",
-        then_verify_sketch_authoring,
+        "the sketch gains 6 entities with grid-aligned dimensions and renders the Sketch Inspector with 0 exotic glyphs",
+        then_verify_sketch_snapped_authoring,
+    );
+    reg.then(
+        "the first sketch entity name updates to the edited label",
+        then_verify_sketch_entity_renamed,
+    );
+    reg.then(
+        "the first sketch entity is marked as construction geometry",
+        then_verify_sketch_construction_toggled,
     );
 }
 
@@ -642,10 +748,9 @@ fn given_workspace_project_25d_and_specialty(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn when_browse_and_edit_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_browse_and_edit_passes_25d_and_specialty")?;
+fn when_browse_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_browse_passes_25d_and_specialty")?;
     let ctx = require_app_and_ctx(world)?;
-    let new_stepdown = world.rng.f64_step("p44m6_25d_stepdown_mm", 1.25, 3.5, 0.25);
     let mut ft = next_frame_time(world);
 
     let app = world
@@ -688,6 +793,30 @@ fn when_browse_and_edit_passes_25d_and_specialty(world: &mut BddWorld) -> Result
         rendered_kinds.push(kind);
     }
 
+    world.gui_state.inspectors_modals.frame_time = ft;
+    world.gui_state.inspectors_modals.passes_25d = Some(Passes25dCapture {
+        rendered_kinds,
+        edited_op_idx: 1,
+        stepdown_before_mm: 0.0,
+        stepdown_after_edit_mm: 0.0,
+        status_after_edit: OperationStatus::Clean,
+        stepdown_after_undo_mm: 0.0,
+        status_after_undo: OperationStatus::Clean,
+    });
+    Ok(())
+}
+
+fn when_edit_25d_operation_stepdown(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_edit_25d_operation_stepdown")?;
+    let ctx = require_app_and_ctx(world)?;
+    let new_stepdown = world.rng.f64_step("p44m6_25d_stepdown_mm", 1.25, 3.5, 0.25);
+    let mut ft = next_frame_time(world);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
     let edited_op_idx = 1usize;
     let edited_op_id = app.project().setups[0].operations[edited_op_idx].id.clone();
     let stepdown_before_mm = app.project().setups[0].operations[edited_op_idx]
@@ -707,6 +836,7 @@ fn when_browse_and_edit_passes_25d_and_specialty(world: &mut BddWorld) -> Result
         setup_idx: 0,
         op_idx: edited_op_idx,
     });
+    app.set_operation_tab(OperationTab::Passes);
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "op_passes_after_edit",
@@ -722,21 +852,31 @@ fn when_browse_and_edit_passes_25d_and_specialty(world: &mut BddWorld) -> Result
 
     world.gui_state.inspectors_modals.frame_time = ft;
     world.gui_state.inspectors_modals.undo_hook = Some(undo_passes_25d);
-    world.gui_state.inspectors_modals.passes_25d = Some(Passes25dCapture {
-        rendered_kinds,
-        edited_op_idx,
-        stepdown_before_mm,
-        stepdown_after_edit_mm,
-        status_after_edit,
-        stepdown_after_undo_mm: stepdown_after_edit_mm,
-        status_after_undo: OperationStatus::Dirty,
-    });
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .passes_25d
+        .get_or_insert(Passes25dCapture {
+            rendered_kinds: Vec::new(),
+            edited_op_idx,
+            stepdown_before_mm,
+            stepdown_after_edit_mm,
+            status_after_edit: status_after_edit.clone(),
+            stepdown_after_undo_mm: stepdown_after_edit_mm,
+            status_after_undo: OperationStatus::Dirty,
+        });
+    cap.edited_op_idx = edited_op_idx;
+    cap.stepdown_before_mm = stepdown_before_mm;
+    cap.stepdown_after_edit_mm = stepdown_after_edit_mm;
+    cap.status_after_edit = status_after_edit;
+    cap.stepdown_after_undo_mm = stepdown_after_edit_mm;
+    cap.status_after_undo = OperationStatus::Dirty;
     world.cam_2d.expected_undo_check = Some(then_undo_restores_passes_25d);
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 1 (`passes-25d-and-specialty`).
-pub fn verify_passes_25d_capture(cap: &Passes25dCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for 2.5D/specialty Passes tab rendering.
+pub fn verify_passes_25d_rendered(cap: &Passes25dCapture) -> Result<(), StepError> {
     let required = [
         OperationKind::Facing,
         OperationKind::Contour2D,
@@ -755,6 +895,11 @@ pub fn verify_passes_25d_capture(cap: &Passes25dCapture) -> Result<(), StepError
             )));
         }
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for 2.5D stepdown edit & Dirty status transition.
+pub fn verify_passes_25d_stepdown_edit(cap: &Passes25dCapture) -> Result<(), StepError> {
     if (cap.stepdown_after_edit_mm - cap.stepdown_before_mm).abs() < 1e-6 {
         return Err(StepError::Assertion(
             "editing pass stepdown did not mutate operation parameter".to_string(),
@@ -769,14 +914,31 @@ pub fn verify_passes_25d_capture(cap: &Passes25dCapture) -> Result<(), StepError
     Ok(())
 }
 
-fn then_verify_passes_25d_and_specialty(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_passes_25d_capture(cap: &Passes25dCapture) -> Result<(), StepError> {
+    verify_passes_25d_rendered(cap)?;
+    verify_passes_25d_stepdown_edit(cap)
+}
+
+fn then_verify_passes_25d_rendered(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .inspectors_modals
         .passes_25d
         .as_ref()
         .ok_or_else(|| StepError::MissingState("passes_25d".to_string()))?;
-    verify_passes_25d_capture(cap)
+    verify_passes_25d_rendered(cap)
+}
+
+fn then_verify_passes_25d_stepdown_edit(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .passes_25d
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("passes_25d".to_string()))?;
+    verify_passes_25d_stepdown_edit(cap)
 }
 
 // ── Scenario 2: 3D Surface & 4-Axis Rotary Pass Tabs ─────────────────────────────────────────────
@@ -870,10 +1032,9 @@ fn given_workspace_project_3d_and_rotary(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_browse_and_edit_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_browse_and_edit_passes_3d_and_rotary")?;
+fn when_browse_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_browse_passes_3d_and_rotary")?;
     let ctx = require_app_and_ctx(world)?;
-    let new_stepover = world.rng.f64_step("p44m6_3d_stepover_mm", 0.35, 1.4, 0.15);
     let mut ft = next_frame_time(world);
 
     let app = world
@@ -916,6 +1077,27 @@ fn when_browse_and_edit_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(),
         rendered_kinds.push(kind);
     }
 
+    world.gui_state.inspectors_modals.frame_time = ft;
+    world.gui_state.inspectors_modals.passes_3d_rotary = Some(Passes3dRotaryCapture {
+        rendered_kinds,
+        edited_op_idx: 2,
+        stepover_before_mm: 0.0,
+        stepover_after_edit_mm: 0.0,
+        stepover_after_undo_mm: 0.0,
+    });
+    Ok(())
+}
+
+fn when_edit_3d_parallel_stepover(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_edit_3d_parallel_stepover")?;
+    let _ctx = require_app_and_ctx(world)?;
+    let new_stepover = world.rng.f64_step("p44m6_3d_stepover_mm", 0.35, 1.4, 0.15);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
     let edited_op_idx = 2usize;
     let stepover_before_mm =
         match app.project().setups[0].operations[edited_op_idx].resolved_strategy() {
@@ -936,21 +1118,28 @@ fn when_browse_and_edit_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(),
             _ => stepover_before_mm,
         };
 
-    world.gui_state.inspectors_modals.frame_time = ft;
     world.gui_state.inspectors_modals.undo_hook = Some(undo_passes_3d_rotary);
-    world.gui_state.inspectors_modals.passes_3d_rotary = Some(Passes3dRotaryCapture {
-        rendered_kinds,
-        edited_op_idx,
-        stepover_before_mm,
-        stepover_after_edit_mm,
-        stepover_after_undo_mm: stepover_after_edit_mm,
-    });
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .passes_3d_rotary
+        .get_or_insert(Passes3dRotaryCapture {
+            rendered_kinds: Vec::new(),
+            edited_op_idx,
+            stepover_before_mm,
+            stepover_after_edit_mm,
+            stepover_after_undo_mm: stepover_after_edit_mm,
+        });
+    cap.edited_op_idx = edited_op_idx;
+    cap.stepover_before_mm = stepover_before_mm;
+    cap.stepover_after_edit_mm = stepover_after_edit_mm;
+    cap.stepover_after_undo_mm = stepover_after_edit_mm;
     world.cam_2d.expected_undo_check = Some(then_undo_restores_passes_3d_rotary);
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 2 (`passes-3d-and-rotary`).
-pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for 3D/rotary Passes tab rendering.
+pub fn verify_passes_3d_rendered(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
     let required = [
         OperationKind::Adaptive3D,
         OperationKind::Waterline3D,
@@ -968,6 +1157,11 @@ pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) -> Result<()
             )));
         }
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for 3D Parallel stepover edit.
+pub fn verify_passes_3d_stepover_edit(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
     if (cap.stepover_after_edit_mm - cap.stepover_before_mm).abs() < 1e-6 {
         return Err(StepError::Assertion(
             "editing 3D pass stepover did not update parameter".to_string(),
@@ -976,14 +1170,31 @@ pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) -> Result<()
     Ok(())
 }
 
-fn then_verify_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
+    verify_passes_3d_rendered(cap)?;
+    verify_passes_3d_stepover_edit(cap)
+}
+
+fn then_verify_passes_3d_rendered(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .inspectors_modals
         .passes_3d_rotary
         .as_ref()
         .ok_or_else(|| StepError::MissingState("passes_3d_rotary".to_string()))?;
-    verify_passes_3d_rotary_capture(cap)
+    verify_passes_3d_rendered(cap)
+}
+
+fn then_verify_passes_3d_stepover_edit(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .passes_3d_rotary
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("passes_3d_rotary".to_string()))?;
+    verify_passes_3d_stepover_edit(cap)
 }
 
 // ── Scenario 3: Shared Operation Inspector Tabs & Machinability Advisor One-Click Fix ────────────
@@ -1071,17 +1282,10 @@ fn given_workspace_project_with_machinability_hazard(
     Ok(())
 }
 
-fn when_browse_shared_tabs_and_apply_advisor_fix(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_browse_shared_tabs_and_apply_advisor_fix")?;
+fn when_browse_shared_op_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_browse_shared_op_tabs")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-
-    let advisor_had_hazard_before = world
-        .cam_3d
-        .advisor
-        .as_ref()
-        .and_then(|s| s.initial_report.as_ref())
-        .is_some_and(|r| r.severity >= chip_cam::MachinabilitySeverity::Warning);
 
     let app = world
         .gui_state
@@ -1120,7 +1324,41 @@ fn when_browse_shared_tabs_and_apply_advisor_fix(world: &mut BddWorld) -> Result
         rendered_tabs.push(tab);
     }
 
-    // On Tool tab, render and click the real "Apply Safe Fix" button in MachinabilityCard.
+    world.gui_state.inspectors_modals.frame_time = ft;
+    world.gui_state.inspectors_modals.op_shared_advisor = Some(OpSharedAdvisorCapture {
+        rendered_tabs,
+        advisor_had_hazard_before: false,
+        advisor_button_found: false,
+        fix_applied_via_ui: false,
+        hazard_cleared_after_fix: false,
+        undo_recorded_for_fix: false,
+    });
+    Ok(())
+}
+
+fn when_apply_advisor_fix_in_op_inspector(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_apply_advisor_fix_in_op_inspector")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+
+    let advisor_had_hazard_before = world
+        .cam_3d
+        .advisor
+        .as_ref()
+        .and_then(|s| s.initial_report.as_ref())
+        .is_some_and(|r| r.severity >= chip_cam::MachinabilitySeverity::Warning);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+
     app.set_operation_tab(OperationTab::Tool);
     let undo_before = app.undo_len();
     let stepdown_before = app.project().setups[0].operations[0]
@@ -1202,7 +1440,7 @@ fn when_browse_shared_tabs_and_apply_advisor_fix(world: &mut BddWorld) -> Result
 
     world.gui_state.inspectors_modals.frame_time = ft;
     world.gui_state.inspectors_modals.op_shared_advisor = Some(OpSharedAdvisorCapture {
-        rendered_tabs,
+        rendered_tabs: vec![OperationTab::Tool],
         advisor_had_hazard_before,
         advisor_button_found,
         fix_applied_via_ui,
@@ -1212,8 +1450,8 @@ fn when_browse_shared_tabs_and_apply_advisor_fix(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 3 (`op-shared-tabs-and-advisor`).
-pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for shared Operation Inspector tabs rendering.
+pub fn verify_shared_op_tabs_rendered(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
     for req in [
         OperationTab::Tool,
         OperationTab::Geometry,
@@ -1227,6 +1465,11 @@ pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<
             )));
         }
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for Machinability Advisor one-click fix.
+pub fn verify_advisor_fix_applied(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
     if !cap.advisor_had_hazard_before {
         return Err(StepError::Assertion(
             "expected Machinability Advisor to detect a hazard before one-click fix".to_string(),
@@ -1234,7 +1477,7 @@ pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<
     }
     if !cap.advisor_button_found || !cap.fix_applied_via_ui || !cap.undo_recorded_for_fix {
         return Err(StepError::Assertion(format!(
-            "Machinability Advisor one-click fix button did not apply cleanly via UI: {cap:?}"
+            "Machinability Advisor one-click fix button did not apply via UI: {cap:?}"
         )));
     }
     if !cap.hazard_cleared_after_fix {
@@ -1246,14 +1489,31 @@ pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<
     Ok(())
 }
 
-fn then_verify_op_shared_tabs_and_advisor(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
+    verify_shared_op_tabs_rendered(cap)?;
+    verify_advisor_fix_applied(cap)
+}
+
+fn then_verify_shared_op_tabs_rendered(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .inspectors_modals
         .op_shared_advisor
         .as_ref()
         .ok_or_else(|| StepError::MissingState("op_shared_advisor".to_string()))?;
-    verify_op_shared_advisor_capture(cap)
+    verify_shared_op_tabs_rendered(cap)
+}
+
+fn then_verify_advisor_fix_applied(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .op_shared_advisor
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("op_shared_advisor".to_string()))?;
+    verify_advisor_fix_applied(cap)
 }
 
 // ── Scenario 4: Setup Inspector All Tabs ─────────────────────────────────────────────────────────
@@ -1313,8 +1573,12 @@ fn given_workspace_project_for_setup_all_tabs(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-fn when_browse_and_edit_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_browse_and_edit_setup_all_tabs")?;
+fn when_edit_setup_inspector_tab(
+    world: &mut BddWorld,
+    args: &crate::template::StepArgs,
+) -> Result<(), StepError> {
+    world.require_gui("when_edit_setup_inspector_tab")?;
+    let tab: SetupInspectorTabParam = args.param("tab")?;
     let ctx = require_app_and_ctx(world)?;
     let stock_margin = world.rng.f64_step("p44m6_stock_margin_mm", 3.0, 8.0, 1.0);
     let shift_x = world.rng.f64_step("p44m6_part_shift_x_mm", 5.0, 20.0, 5.0);
@@ -1328,30 +1592,66 @@ fn when_browse_and_edit_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepE
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
 
-    let tabs = [
-        SetupTab::Wcs,
-        SetupTab::Stock,
-        SetupTab::Heights,
-        SetupTab::Fixtures,
-        SetupTab::Rotary,
-    ];
-    let mut rendered_tabs = Vec::with_capacity(tabs.len());
-    for tab in tabs {
-        app.set_setup_tab(tab);
-        let texts = pump_panel_and_assert_ascii_glyphs(
-            &ctx,
-            &format!("setup_tab_{tab:?}"),
-            egui::vec2(480.0, 2200.0),
-            &mut ft,
-            3,
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
-        )?;
-        if texts.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "SetupInspector tab {tab:?} rendered no text"
-            )));
+    let ui_tab = match tab {
+        SetupInspectorTabParam::Stock => SetupTab::Stock,
+        SetupInspectorTabParam::Heights => SetupTab::Heights,
+        SetupInspectorTabParam::FixturePlate => SetupTab::Fixtures,
+        SetupInspectorTabParam::Rotary => SetupTab::Rotary,
+        SetupInspectorTabParam::PartPlacement => SetupTab::Wcs,
+    };
+    app.set_setup_tab(ui_tab);
+    let texts = pump_panel_and_assert_ascii_glyphs(
+        &ctx,
+        &format!("setup_tab_{ui_tab:?}"),
+        egui::vec2(480.0, 2200.0),
+        &mut ft,
+        3,
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+    )?;
+    if texts.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "SetupInspector tab {ui_tab:?} rendered no text"
+        )));
+    }
+
+    let mut cap = SetupAllTabsCapture {
+        rendered_tabs: vec![ui_tab],
+        stock_margin_updated: false,
+        height_clearance_updated: false,
+        fixture_plate_configured: false,
+        rotary_axis_updated: false,
+        part_placement_updated: false,
+    };
+
+    match tab {
+        SetupInspectorTabParam::Stock => {
+            app.set_setup_stock_headless(
+                0,
+                StockConfig::RelativeBox {
+                    side_pos_x: ParamLength::from_mm(stock_margin),
+                    side_neg_x: ParamLength::from_mm(stock_margin),
+                    side_pos_y: ParamLength::from_mm(stock_margin),
+                    side_neg_y: ParamLength::from_mm(stock_margin),
+                    symmetric_xy: true,
+                    top_offset_z: ParamLength::from_mm(2.0),
+                    bottom_offset_z: ParamLength::from_mm(2.0),
+                    sheet_thickness_z: ParamLength::from_mm(12.0),
+                    round_increment_mm: None,
+                },
+            )
+            .map_err(StepError::Execution)?;
+            cap.stock_margin_updated = matches!(
+                app.project().setups[0].stock,
+                StockConfig::RelativeBox { ref side_pos_x, .. } if (side_pos_x.value_mm - stock_margin).abs() < 1e-6
+            );
         }
-        if tab == SetupTab::Fixtures {
+        SetupInspectorTabParam::Heights => {
+            app.set_setup_clearance_height_headless(0, HeightReference::StockTop, 18.0)
+                .map_err(StepError::Execution)?;
+            cap.height_clearance_updated =
+                (app.project().setups[0].heights.clearance.offset.value_mm - 18.0).abs() < 1e-6;
+        }
+        SetupInspectorTabParam::FixturePlate => {
             for fix_idx in 0..app.project().setups[0].fixtures.len() {
                 app.set_selected_fixture_idx(Some(fix_idx));
                 let _ = pump_panel_and_assert_ascii_glyphs(
@@ -1363,128 +1663,123 @@ fn when_browse_and_edit_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepE
                     |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
                 )?;
             }
+            let plate_idx = app
+                .add_fixture_plate_headless(0, FixturePlatePreset::default())
+                .map_err(StepError::Execution)?;
+            cap.fixture_plate_configured = app.project().setups[0]
+                .fixtures
+                .get(plate_idx)
+                .is_some_and(|f| matches!(f.kind, chip_cam::FixtureKind::FixturePlate { .. }));
         }
-        rendered_tabs.push(tab);
+        SetupInspectorTabParam::Rotary => {
+            app.set_setup_rotary_headless(
+                0,
+                RotaryConfig {
+                    mode: RotaryDriveMode::Simultaneous4Axis,
+                    axis: RotaryAxisKind::YAxis,
+                    ..RotaryConfig::default()
+                },
+            )
+            .map_err(StepError::Execution)?;
+            cap.rotary_axis_updated = app.project().setups[0].rotary.mode
+                == RotaryDriveMode::Simultaneous4Axis
+                && app.project().setups[0].rotary.axis == RotaryAxisKind::YAxis;
+        }
+        SetupInspectorTabParam::PartPlacement => {
+            let model_id = app.project().setups[0]
+                .part_placements
+                .first()
+                .map(|p| p.model_id.clone())
+                .ok_or_else(|| StepError::Execution("missing part placement".to_string()))?;
+            let mut new_pose = SetupModelTransform::IDENTITY;
+            new_pose.translate_mm = [shift_x, 0.0, 0.0];
+            let _ = app
+                .set_setup_part_pose_headless(0, &model_id, None, Some(true), Some(new_pose))
+                .map_err(StepError::Execution)?;
+            cap.part_placement_updated = app.project().setups[0]
+                .part_placements
+                .first()
+                .is_some_and(|p| (p.transform.translate_mm[0] - shift_x).abs() < 1e-6);
+            let _ = pump_panel_and_assert_ascii_glyphs(
+                &ctx,
+                "setup_wcs_post_edit",
+                egui::vec2(480.0, 2200.0),
+                &mut ft,
+                2,
+                |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+            )?;
+        }
     }
 
-    // Apply stock, height, fixture-plate grid, rotary, and part-placement edits via headless APIs
-    app.set_setup_stock_headless(
-        0,
-        StockConfig::RelativeBox {
-            side_pos_x: ParamLength::from_mm(stock_margin),
-            side_neg_x: ParamLength::from_mm(stock_margin),
-            side_pos_y: ParamLength::from_mm(stock_margin),
-            side_neg_y: ParamLength::from_mm(stock_margin),
-            symmetric_xy: true,
-            top_offset_z: ParamLength::from_mm(2.0),
-            bottom_offset_z: ParamLength::from_mm(2.0),
-            sheet_thickness_z: ParamLength::from_mm(12.0),
-            round_increment_mm: None,
-        },
-    )
-    .map_err(StepError::Execution)?;
-    let stock_margin_updated = matches!(
-        app.project().setups[0].stock,
-        StockConfig::RelativeBox { ref side_pos_x, .. } if (side_pos_x.value_mm - stock_margin).abs() < 1e-6
-    );
-
-    app.set_setup_clearance_height_headless(0, HeightReference::StockTop, 18.0)
-        .map_err(StepError::Execution)?;
-    let height_clearance_updated =
-        (app.project().setups[0].heights.clearance.offset.value_mm - 18.0).abs() < 1e-6;
-
-    let plate_idx = app
-        .add_fixture_plate_headless(0, FixturePlatePreset::default())
-        .map_err(StepError::Execution)?;
-    let fixture_plate_configured = app.project().setups[0]
-        .fixtures
-        .get(plate_idx)
-        .is_some_and(|f| matches!(f.kind, chip_cam::FixtureKind::FixturePlate { .. }));
-
-    app.set_setup_rotary_headless(
-        0,
-        RotaryConfig {
-            mode: RotaryDriveMode::Simultaneous4Axis,
-            axis: RotaryAxisKind::YAxis,
-            ..RotaryConfig::default()
-        },
-    )
-    .map_err(StepError::Execution)?;
-    let rotary_axis_updated = app.project().setups[0].rotary.mode
-        == RotaryDriveMode::Simultaneous4Axis
-        && app.project().setups[0].rotary.axis == RotaryAxisKind::YAxis;
-
-    let model_id = app.project().setups[0]
-        .part_placements
-        .first()
-        .map(|p| p.model_id.clone())
-        .ok_or_else(|| StepError::Execution("missing part placement".to_string()))?;
-    let mut new_pose = SetupModelTransform::IDENTITY;
-    new_pose.translate_mm = [shift_x, 0.0, 0.0];
-    let _ = app
-        .set_setup_part_pose_headless(0, &model_id, None, Some(true), Some(new_pose))
-        .map_err(StepError::Execution)?;
-    let part_placement_updated = app.project().setups[0]
-        .part_placements
-        .first()
-        .is_some_and(|p| (p.transform.translate_mm[0] - shift_x).abs() < 1e-6);
-
-    app.set_setup_tab(SetupTab::Wcs);
-    let _ = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "setup_wcs_post_edit",
-        egui::vec2(480.0, 2200.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
-    )?;
-
     world.gui_state.inspectors_modals.frame_time = ft;
-    world.gui_state.inspectors_modals.setup_all_tabs = Some(SetupAllTabsCapture {
-        rendered_tabs,
-        stock_margin_updated,
-        height_clearance_updated,
-        fixture_plate_configured,
-        rotary_axis_updated,
-        part_placement_updated,
-    });
+    world.gui_state.inspectors_modals.setup_all_tabs = Some(cap);
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 4 (`setup-all-tabs`).
-pub fn verify_setup_all_tabs_capture(cap: &SetupAllTabsCapture) -> Result<(), StepError> {
-    for req in [
-        SetupTab::Wcs,
-        SetupTab::Stock,
-        SetupTab::Heights,
-        SetupTab::Fixtures,
-        SetupTab::Rotary,
-    ] {
-        if !cap.rendered_tabs.contains(&req) {
-            return Err(StepError::Assertion(format!(
-                "missing SetupInspector tab {req:?}"
-            )));
+/// Pure read-only verifier for a single Setup Inspector tab configuration edit.
+pub fn verify_setup_inspector_tab_capture(
+    cap: &SetupAllTabsCapture,
+    tab: SetupInspectorTabParam,
+) -> Result<(), StepError> {
+    let (req_tab, ok, label) = match tab {
+        SetupInspectorTabParam::Stock => (SetupTab::Stock, cap.stock_margin_updated, "stock"),
+        SetupInspectorTabParam::Heights => {
+            (SetupTab::Heights, cap.height_clearance_updated, "heights")
         }
-    }
-    if !cap.stock_margin_updated
-        || !cap.height_clearance_updated
-        || !cap.fixture_plate_configured
-        || !cap.rotary_axis_updated
-        || !cap.part_placement_updated
-    {
+        SetupInspectorTabParam::FixturePlate => (
+            SetupTab::Fixtures,
+            cap.fixture_plate_configured,
+            "fixture-plate",
+        ),
+        SetupInspectorTabParam::Rotary => (SetupTab::Rotary, cap.rotary_axis_updated, "rotary"),
+        SetupInspectorTabParam::PartPlacement => {
+            (SetupTab::Wcs, cap.part_placement_updated, "part-placement")
+        }
+    };
+    if !cap.rendered_tabs.contains(&req_tab) {
         return Err(StepError::Assertion(format!(
-            "one or more Setup Inspector edits failed to apply cleanly: {cap:?}"
+            "missing SetupInspector tab {req_tab:?} for {label}"
+        )));
+    }
+    if !ok {
+        return Err(StepError::Assertion(format!(
+            "Setup Inspector {label} edit did not persist: {cap:?}"
         )));
     }
     Ok(())
 }
 
-fn then_verify_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_setup_all_tabs_capture(cap: &SetupAllTabsCapture) -> Result<(), StepError> {
+    for tab in [
+        SetupInspectorTabParam::Stock,
+        SetupInspectorTabParam::Heights,
+        SetupInspectorTabParam::FixturePlate,
+        SetupInspectorTabParam::Rotary,
+        SetupInspectorTabParam::PartPlacement,
+    ] {
+        verify_setup_inspector_tab_capture(cap, tab)?;
+    }
+    Ok(())
+}
+
+fn then_verify_setup_inspector_tab(
+    world: &mut BddWorld,
+    args: &crate::template::StepArgs,
+) -> Result<(), StepError> {
+    let tab: SetupInspectorTabParam = args.param("tab")?;
+    let expected: SetupInspectorTabParam = args.param("expected")?;
+    if tab != expected {
+        return Err(StepError::Assertion(format!(
+            "mismatched SetupInspectorTabParam: {tab:?} != {expected:?}"
+        )));
+    }
     let cap = world
         .gui_state
         .inspectors_modals
         .setup_all_tabs
         .as_ref()
         .ok_or_else(|| StepError::MissingState("setup_all_tabs".to_string()))?;
-    verify_setup_all_tabs_capture(cap)
+    verify_setup_inspector_tab_capture(cap, tab)
 }

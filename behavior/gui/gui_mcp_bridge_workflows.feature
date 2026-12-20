@@ -14,15 +14,24 @@ Feature: Live Desktop Automation Bridge Workflows
     Then the live automation query returns the open project setup, operation, and active viewport focus
     And the desktop workspace remains responsive with stable layout
 
-  Scenario: An external automation agent creates and edits setups, operations, fixtures, and keep-out regions on the live workspace with Undo and Redo
+  Scenario: An external automation agent creates a setup operation, fixture, and keep-out region on the live workspace
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
     And the local automation server is configured for local mode
     And the local automation server is running
-    When I connect 1 external automation agent to the running automation server
-    And the connected automation agent adds a setup operation, fixture, and keep-out region on the live workspace
-    And the connected automation agent invokes live workspace undo and redo
-    Then the live desktop workspace reflects the added setup items cleanly and restores prior state across undo and redo
+    And the local automation server has 1 active connection
+    When the connected automation agent adds a setup operation, fixture, and keep-out region on the live workspace
+    Then the live desktop workspace increments operation, fixture, and keep-out counts by 1
+
+  Scenario: An external automation agent invokes live workspace undo and redo to revert and re-apply authored setup items
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    And the local automation server is configured for local mode
+    And the local automation server is running
+    And the local automation server has 1 active connection
+    And the connected automation agent has added a setup operation, fixture, and keep-out region on the live workspace
+    When the connected automation agent invokes live workspace undo and redo
+    Then live workspace undo restores baseline item counts and redo re-applies the added items
 
   Scenario: An external automation agent triggers background toolpath generation and stock simulation on the live desktop workspace
     Given an open desktop workspace
@@ -31,7 +40,7 @@ Feature: Live Desktop Automation Bridge Workflows
     And the local automation server is running
     When I connect 1 external automation agent to the running automation server
     And the connected automation agent runs live toolpath generation and stock simulation
-    Then the background toolpath generation and stock simulation complete on the desktop workspace and report valid cutting results
+    Then the background toolpath generation produces cutting segments and stock simulation reports positive removed volume and cycle time
 
   Scenario: Enabling read-only mode on the local automation server blocks modifying requests while keeping inspection and status bar indicators working
     Given an open desktop workspace

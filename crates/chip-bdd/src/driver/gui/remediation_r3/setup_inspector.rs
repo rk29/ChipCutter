@@ -37,7 +37,7 @@ use crate::{
         SetupStockStepCapture, SetupWcsOrientationCapture, SetupWcsOriginStepCapture,
     },
     registry::StepError,
-    steps::params::{RawStockModeChoice, WcsOriginSourceChoice},
+    steps::params::{RawStockModeChoice, WcsOriginSourceChoice, WorkholdingFixtureCatalogParam},
 };
 
 // ── Scenario 1: Raw Stock Modes, Alignment, Rounding, Orientation & Carryover ────────────────────
@@ -215,7 +215,21 @@ pub(super) fn configure_cylinder_stock(
     Ok(cap)
 }
 
-pub(super) fn configure_relative_stock_and_carryover(
+pub(super) fn configure_raw_stock_mode(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    mode: RawStockModeChoice,
+) -> Result<SetupStockStepCapture, StepError> {
+    match mode {
+        RawStockModeChoice::FixedBox => configure_fixed_box_stock(app, ctx),
+        RawStockModeChoice::RelativeCylinder | RawStockModeChoice::FixedCylinder => {
+            configure_cylinder_stock(app, ctx, mode)
+        }
+        RawStockModeChoice::RelativeBox => configure_relative_box_options(app, ctx),
+    }
+}
+
+fn configure_relative_box_options(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupStockStepCapture, StepError> {
@@ -227,8 +241,6 @@ pub(super) fn configure_relative_stock_and_carryover(
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
     app.set_setup_tab(SetupTab::Stock);
 
-    // Give Setup 0 a tilted + shifted stock transform so Stock Orientation & Placement card opens
-    // by default and displays both the tilt banner and the Clear Shift button.
     app.set_setup_stock_transform_headless(
         0,
         StockTransform::with_euler_deg([5.0, 0.0, 0.0], [3.0, 2.0, 0.0]),
@@ -246,14 +258,14 @@ pub(super) fn configure_relative_stock_and_carryover(
         ));
     }
 
-    // Toggle Symmetric XY off to render separate Side -X / Side -Y rows, then toggle back on.
-    if ui.click_exact("Mirror ±X / ±Y")? {
-        let saw_neg_x = ui.has_text_containing("Side -X Margin");
-        let _ = ui.click_exact("Mirror ±X / ±Y")?;
-        cap.asymmetric_xy_toggled = saw_neg_x;
+    let mut saw_neg_x = false;
+    for step_idx in 0..2 {
+        if ui.click_exact("Mirror ±X / ±Y")? && step_idx == 0 {
+            saw_neg_x = ui.has_text_containing("Side -X Margin");
+        }
     }
+    cap.asymmetric_xy_toggled = saw_neg_x;
 
-    // Toggle Round Saw Blank checkbox on, then undo to verify Undo restores previous stock state.
     let before_round = matches!(
         ui.app.project().setups[0].stock,
         StockConfig::RelativeBox {
@@ -272,7 +284,6 @@ pub(super) fn configure_relative_stock_and_carryover(
         cap.saw_rounding_toggled = after_round != before_round;
     }
 
-    // Click Clear Shift in Stock Orientation & Placement, then Reset Stock Orientation & Placement.
     if ui.click_exact("Clear Shift")? {
         let cleared = ui.app.project().setups[0]
             .stock_transform
@@ -284,11 +295,23 @@ pub(super) fn configure_relative_stock_and_carryover(
             cleared && ui.app.project().setups[0].stock_transform.is_identity();
     }
 
-    // Switch to Setup 1 and configure Stock Carryover (dirty upstream -> warn banner, then clean
-    // upstream -> info banner, then disable & re-enable).
-    ui.app.set_active_setup_idx(1);
-    ui.app
-        .set_inspector_focus(InspectorFocus::Setup { setup_idx: 1 });
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn enable_setup2_stock_carryover_only(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupStockStepCapture, StepError> {
+    let mut cap = SetupStockStepCapture {
+        mode: Some(RawStockModeChoice::RelativeBox),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(1);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 1 });
+    app.set_setup_tab(SetupTab::Stock);
+
+    let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "stock_carryover_setup2")?;
     let s0_name = ui.app.project().setups[0].name.clone();
     let carry_opt = format!("Carry Over From: {s0_name}");
@@ -297,17 +320,17 @@ pub(super) fn configure_relative_stock_and_carryover(
         cap.carryover_enabled_on_setup2 =
             ui.app.project().setups[1].carryover_from_setup_id.is_some() && dirty_warn_seen;
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // Verify Undo reverts carryover cleanly.
-    if ui.app.undo_headless() {
-        cap.undo_restored_stock = ui.app.project().setups[1].carryover_from_setup_id.is_none();
-        // Re-apply carryover via combo so final state reflects carryover enabled.
-        let _ = ui.settle(1, "stock_after_undo")?;
-        let _ = ui.select_combo_exact("Independent Raw Stock", &carry_opt)?;
-    }
+pub(super) fn configure_stock_carryover_and_pure2d(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupStockStepCapture, StepError> {
+    let mut cap = enable_setup2_stock_carryover_only(app, ctx)?;
+    let mut ui = UiDriver::inspector(app, ctx);
 
-    // Also render a Pure-2D stock view briefly via a second setup-style pure-2d check by ensuring
-    // StockTab handles both Relative and Fixed Pure-2D banners when no CAD doc is loaded.
     let saved_project = ui.app.project().clone();
     let saved_cad = ui.app.effective_cad_doc_and_rev().map(|(d, _)| d.clone());
     let mut pure2d_proj = ProjectDocument::new("Pure2D Stock Check");
@@ -332,7 +355,6 @@ pub(super) fn configure_relative_stock_and_carryover(
     let saw_pure2d_anchor = ui.has_text_containing("Pure-2D Anchor");
     cap.pure_2d_stock_rendered = saw_sheet && saw_pure2d_anchor;
 
-    // Restore original multi-setup project cleanly.
     if let Some(cad_doc) = saved_cad {
         ui.app.install_headless_scene(
             saved_project,
@@ -349,7 +371,7 @@ pub(super) fn configure_relative_stock_and_carryover(
     ui.app.set_setup_tab(SetupTab::Stock);
     let _ = ui.settle(2, "stock_restored")?;
 
-    cap.frames_audited = ui.frames_audited;
+    cap.frames_audited += ui.frames_audited;
     Ok(cap)
 }
 
@@ -418,7 +440,7 @@ pub(super) fn prepare_multibody_plate_legacy_workspace(
     Ok(())
 }
 
-pub(super) fn configure_wcs_bodies_pose_and_orientation(
+pub(super) fn configure_wcs_bodies_and_legacy_pose(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
@@ -430,8 +452,6 @@ pub(super) fn configure_wcs_bodies_pose_and_orientation(
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "wcs_initial")?;
 
-    // 1. Target Bodies card: click "Reset to All" to clear stale body ID(999), then re-seed a
-    //    valid explicit body filter and check "All Part Bodies" to verify both paths clear cleanly.
     let reset_clicked = ui.click_exact("Reset to All")?;
     let cleared_after_reset = ui.app.project().setups[0].target_bodies.is_empty();
     let mut filter_proj = ui.app.project().clone();
@@ -451,11 +471,9 @@ pub(super) fn configure_wcs_bodies_pose_and_orientation(
         && all_bodies_clicked
         && ui.app.project().setups[0].target_bodies.is_empty();
 
-    // 2. Legacy pose migration (on Setup 0) & Clear Legacy Pose (re-seed legacy pose on Setup 1).
     if ui.click_exact("Migrate Pose to Active Setup")? {
         cap.legacy_pose_migrated = !ui.app.project().setups[0].model_transform.is_identity();
     }
-    // Re-install project with a fresh legacy pose so "Clear Legacy Pose" can also be exercised.
     let mut clear_proj = ui.app.project().clone();
     if let Some(m_idx) = clear_proj.primary_part_model_index()
         && let Some(entry) = clear_proj.models.get_mut(m_idx)
@@ -485,7 +503,6 @@ pub(super) fn configure_wcs_bodies_pose_and_orientation(
             .is_some_and(|m| m.transform.rotate_deg.iter().all(|v| v.abs() < 1e-6));
     }
 
-    // 3. Quick Model Orientation & Placement buttons + reset.
     for btn in [
         "Y-Up -> Z-Up (+90 X)",
         "Center XY",
@@ -498,24 +515,54 @@ pub(super) fn configure_wcs_bodies_pose_and_orientation(
         }
     }
 
-    // 4. Work Offset slot combo (G54 -> G55)
+    cap.undo_recorded = ui.app.undo_len() > 0;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn configure_wcs_slot_and_model_xyz(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupWcsOrientationCapture, StepError> {
+    let mut cap = SetupWcsOrientationCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "wcs_slot_start")?;
+
     let cur_slot = ui.app.project().setups[0].wcs_slot.label();
     if ui.select_combo_containing(cur_slot, "G55")? {
         cap.wcs_slot_changed = ui.app.project().setups[0].wcs_slot == WorkOffsetSlot::G55;
     }
 
-    // 5. Model XYZ flips + Clock +90°
     let fz = ui.click_exact("Invert Spindle (+Z)")?;
     let fx = ui.click_exact("Invert Table (+X)")?;
     let clk = ui.click_exact("Clock +90°")?;
     cap.model_xyz_flipped_and_clocked = fz && fx && clk;
 
-    // 6. Switch Orientation -> Select Z & X Axes (exercise Pick Z, Flip Z, Pick X, Flip X, Clock X 90°, Clear (Auto))
+    cap.undo_recorded = ui.app.undo_len() > 0;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn configure_wcs_select_zx_mode(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupWcsOrientationCapture, StepError> {
+    let mut cap = SetupWcsOrientationCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "wcs_zx_start")?;
+
     if ui.select_combo_exact("Model XYZ", "Select Z & X Axes")? {
         let p_z = ui.click_exact("Flip Z")?;
         let p_x = ui.click_exact("Flip X")?;
         let c_x = ui.click_exact("Clock X 90°")?;
-        // Set an explicit x_ref via headless WCS setter to render & click Clear (Auto).
         let mut wcs_with_x = ui.app.project().setups[0].wcs.clone();
         if let WcsOrientationMode::SelectZAndX {
             ref z_ref,
@@ -532,12 +579,30 @@ pub(super) fn configure_wcs_bodies_pose_and_orientation(
         let cleared_x = ui.click_exact("Clear (Auto)")?;
         cap.select_zx_mode_configured = p_z && p_x && c_x && cleared_x;
     }
+    cap.undo_recorded = ui.app.undo_len() > 0;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // 7. Switch Orientation -> Select XY Plane (exercise Pick Face, Pick X Edge, Invert Spindle (+Z), Clock +90°, Clear (Auto))
-    if ui.select_combo_exact("Select Z & X Axes", "Select XY Plane")? {
-        let inv = ui.click_exact("Invert Spindle (+Z)")?;
-        let clk_xy = ui.click_exact("Clock +90°")?;
-        // Bind an edge reference so Clear (Auto) renders and works in SelectXYPlane mode too.
+pub(super) fn configure_wcs_select_xy_and_fine_rot(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupWcsOrientationCapture, StepError> {
+    let mut cap = SetupWcsOrientationCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "wcs_xy_start")?;
+
+    if ui.select_combo_exact("Model XYZ", "Select XY Plane")? {
+        let mut toggles_ok = true;
+        for lbl in ["Invert Spindle (+Z)", "Clock +90°"] {
+            if !ui.click_exact(lbl)? {
+                toggles_ok = false;
+            }
+        }
         if let Some(edge_bind) = ui
             .app
             .effective_cad_doc_and_rev()
@@ -556,10 +621,9 @@ pub(super) fn configure_wcs_bodies_pose_and_orientation(
             let _ = ui.settle(2, "wcs_xy_clear")?;
             let _ = ui.click_exact("Clear (Auto)")?;
         }
-        cap.select_xy_plane_configured = inv && clk_xy;
+        cap.select_xy_plane_configured = toggles_ok;
     }
 
-    // 8. Fine Z Rotation edit + "0°" reset button, then return to Model XYZ.
     if ui.edit_row_value("Fine Z Rot (°)", "15")? {
         let _ = ui.settle(1, "wcs_fine_z_after")?;
         cap.fine_z_rot_reset = ui.click_exact("0°")?;
@@ -602,92 +666,30 @@ pub(super) fn configure_wcs_origin_source(
         )));
     }
 
-    let subcontrols_applied;
-    let mut probed_pin_callout_rendered = false;
-
-    match source {
-        WcsOriginSourceChoice::StockBox => {
-            let mid = ui.click_exact("Mid")?;
-            let bot = ui.click_exact("Bot")?;
-            let top = ui.click_exact("Top")?;
-            let overlay = ui.click_exact("Show 27-pt overlay")?;
-            let _ = ui.click_exact("Show 27-pt overlay")?;
-            // Probed-pin callout also renders in Reference Pin Callout mode when a plate has a ref pin!
-            probed_pin_callout_rendered = ui.has_text_containing("Probed-Pin Datum Callout")
-                || ui.has_text_containing("Reference Pin Callout");
-            subcontrols_applied = mid && bot && top && overlay;
-        }
-        WcsOriginSourceChoice::ModelBox => {
-            let mid = ui.click_exact("Mid")?;
-            let top = ui.click_exact("Top")?;
-            // Click a 27-pt XY matrix dot button ("BL" / "C" / "TR" or center).
-            let _ = ui.edit_row_value("ΔX Offset", "1.5")?;
-            subcontrols_applied = mid && top;
-        }
-        WcsOriginSourceChoice::CadFeature => {
-            // Exercise HoleAxisCenter "Top Rim" toggle if selected, and also switch to EdgeStart
-            // to exercise Start / Midpoint / End buttons.
-            let mut worked = false;
-            if ui.has_text_containing("Top Rim") {
-                worked |= ui.click_exact("Top Rim")?;
-            }
-            if let Some(edge_bind) = ui
-                .app
-                .effective_cad_doc_and_rev()
-                .and_then(|(d, _)| d.edges.first().and_then(|e| d.bind_edge(e.id)))
-            {
-                let mut wcs_edge = ui.app.project().setups[0].wcs.clone();
-                wcs_edge.origin = WcsOriginMode::SelectedCadFeature {
-                    feature: WcsFeaturePointRef::EdgeStart(edge_bind),
-                };
-                ui.app
-                    .set_setup_wcs_headless(0, wcs_edge)
-                    .map_err(StepError::Execution)?;
-                let _ = ui.settle(2, "wcs_cad_edge")?;
-                let mid = ui.click_exact("Midpoint")?;
-                let end = ui.click_exact("End")?;
-                let start = ui.click_exact("Start")?;
-                worked |= mid && end && start;
-            }
-            subcontrols_applied = worked;
-        }
-        WcsOriginSourceChoice::FixtureDatumPin => {
-            // Switch Datum Pin combo to Locating Pin B, Z Datum combo across options, and toggle
-            // Emit Probe Macro Header.
-            let pin_switched = ui.select_row_combo_containing("Datum Pin", "Locating Pin B")?;
-            let z_switched = ui.select_row_combo_containing("Z Datum", "Plate Top")?;
-            let probe_hdr = ui.click_exact("Emit Probe Macro Header")?;
-            probed_pin_callout_rendered = ui.has_text_containing("Probed-Pin Datum Callout")
-                || ui.has_text_containing("WCS Anchored to Pin");
-            subcontrols_applied = pin_switched && z_switched && probe_hdr;
-        }
-    }
+    let (subcontrols_applied, probed_pin_callout_rendered) = match source {
+        WcsOriginSourceChoice::StockBox => wcs_origin_stock_box(&mut ui)?,
+        WcsOriginSourceChoice::ModelBox => wcs_origin_model_box(&mut ui)?,
+        WcsOriginSourceChoice::CadFeature => wcs_origin_cad_feature(&mut ui)?,
+        WcsOriginSourceChoice::FixtureDatumPin => wcs_origin_fixture_pin(&mut ui)?,
+    };
 
     let mode_matched = match source {
-        WcsOriginSourceChoice::StockBox => {
-            matches!(
-                ui.app.project().setups[0].wcs.origin,
-                WcsOriginMode::StockBoxPoint { .. }
-            )
-        }
-        WcsOriginSourceChoice::ModelBox => {
-            matches!(
-                ui.app.project().setups[0].wcs.origin,
-                WcsOriginMode::ModelBoxPoint { .. }
-            )
-        }
-        WcsOriginSourceChoice::CadFeature => {
-            matches!(
-                ui.app.project().setups[0].wcs.origin,
-                WcsOriginMode::SelectedCadFeature { .. }
-            )
-        }
-        WcsOriginSourceChoice::FixtureDatumPin => {
-            matches!(
-                ui.app.project().setups[0].wcs.origin,
-                WcsOriginMode::FixtureDatumPin { .. }
-            )
-        }
+        WcsOriginSourceChoice::StockBox => matches!(
+            ui.app.project().setups[0].wcs.origin,
+            WcsOriginMode::StockBoxPoint { .. }
+        ),
+        WcsOriginSourceChoice::ModelBox => matches!(
+            ui.app.project().setups[0].wcs.origin,
+            WcsOriginMode::ModelBoxPoint { .. }
+        ),
+        WcsOriginSourceChoice::CadFeature => matches!(
+            ui.app.project().setups[0].wcs.origin,
+            WcsOriginMode::SelectedCadFeature { .. }
+        ),
+        WcsOriginSourceChoice::FixtureDatumPin => matches!(
+            ui.app.project().setups[0].wcs.origin,
+            WcsOriginMode::FixtureDatumPin { .. }
+        ),
     };
 
     Ok(SetupWcsOriginStepCapture {
@@ -697,6 +699,69 @@ pub(super) fn configure_wcs_origin_source(
         probed_pin_callout_rendered,
         frames_audited: ui.frames_audited,
     })
+}
+
+fn wcs_origin_stock_box(ui: &mut UiDriver<'_>) -> Result<(bool, bool), StepError> {
+    let mut all_ok = true;
+    for btn in [
+        "Mid",
+        "Bot",
+        "Top",
+        "Show 27-pt overlay",
+        "Show 27-pt overlay",
+    ] {
+        if !ui.click_exact(btn)? {
+            all_ok = false;
+        }
+    }
+    let probed_callout = ui.has_text_containing("Probed-Pin Datum Callout")
+        || ui.has_text_containing("Reference Pin Callout");
+    Ok((all_ok, probed_callout))
+}
+
+fn wcs_origin_model_box(ui: &mut UiDriver<'_>) -> Result<(bool, bool), StepError> {
+    let mid = ui.click_exact("Mid")?;
+    let top = ui.click_exact("Top")?;
+    let _ = ui.edit_row_value("ΔX Offset", "1.5")?;
+    Ok((mid && top, false))
+}
+
+fn wcs_origin_cad_feature(ui: &mut UiDriver<'_>) -> Result<(bool, bool), StepError> {
+    let mut worked = false;
+    if ui.has_text_containing("Top Rim") {
+        worked |= ui.click_exact("Top Rim")?;
+    }
+    if let Some(edge_bind) = ui
+        .app
+        .effective_cad_doc_and_rev()
+        .and_then(|(d, _)| d.edges.first().and_then(|e| d.bind_edge(e.id)))
+    {
+        let mut wcs_edge = ui.app.project().setups[0].wcs.clone();
+        wcs_edge.origin = WcsOriginMode::SelectedCadFeature {
+            feature: WcsFeaturePointRef::EdgeStart(edge_bind),
+        };
+        ui.app
+            .set_setup_wcs_headless(0, wcs_edge)
+            .map_err(StepError::Execution)?;
+        let _ = ui.settle(2, "wcs_cad_edge")?;
+        let mut edge_ok = true;
+        for btn in ["Midpoint", "End", "Start"] {
+            if !ui.click_exact(btn)? {
+                edge_ok = false;
+            }
+        }
+        worked |= edge_ok;
+    }
+    Ok((worked, false))
+}
+
+fn wcs_origin_fixture_pin(ui: &mut UiDriver<'_>) -> Result<(bool, bool), StepError> {
+    let pin_switched = ui.select_row_combo_containing("Datum Pin", "Locating Pin B")?;
+    let z_switched = ui.select_row_combo_containing("Z Datum", "Plate Top")?;
+    let probe_hdr = ui.click_exact("Emit Probe Macro Header")?;
+    let probed_callout = ui.has_text_containing("Probed-Pin Datum Callout")
+        || ui.has_text_containing("WCS Anchored to Pin");
+    Ok((pin_switched && z_switched && probe_hdr, probed_callout))
 }
 
 // ── Scenario 3: Standard & Catalog Workholding Fixtures + Rotary/Heights Tabs ────────────────────
@@ -730,9 +795,10 @@ pub(super) fn prepare_single_solid_setup_workspace(
     Ok(())
 }
 
-pub(super) fn configure_standard_and_catalog_fixtures(
+pub(super) fn configure_fixture_catalog_family(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
+    fixture: WorkholdingFixtureCatalogParam,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
     let mut cap = SetupFixturesCatalogCapture::default();
     app.set_active_setup_idx(0);
@@ -742,35 +808,64 @@ pub(super) fn configure_standard_and_catalog_fixtures(
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "fix_empty")?;
 
-    // 1. Toggle 3D Fixtures visibility & Rapid Safety Auto-avoid.
-    let vis_before = ui.app.highlight().show_fixtures;
-    let vis_clicked = ui.click_exact("Show in viewport")?;
-    let vis_toggled = vis_clicked && ui.app.highlight().show_fixtures != vis_before;
-    let _ = ui.click_exact("Show in viewport")?;
+    match fixture {
+        WorkholdingFixtureCatalogParam::Vise => fixture_catalog_vise(&mut ui, &mut cap)?,
+        WorkholdingFixtureCatalogParam::VBlock => fixture_catalog_vblock(&mut ui, &mut cap)?,
+        WorkholdingFixtureCatalogParam::Parallels => fixture_catalog_parallels(&mut ui, &mut cap)?,
+        WorkholdingFixtureCatalogParam::Block123 => fixture_catalog_block123(&mut ui, &mut cap)?,
+        WorkholdingFixtureCatalogParam::StandardPrimitives => {
+            fixture_catalog_primitives(&mut ui, &mut cap)?;
+        }
+        WorkholdingFixtureCatalogParam::RotaryModule => {
+            fixture_catalog_rotary_module(&mut ui, &mut cap)?;
+        }
+        WorkholdingFixtureCatalogParam::ImportedModel => {
+            fixture_catalog_imported_model(&mut ui, &mut cap)?;
+        }
+    }
 
-    let rapid_before = ui.app.project().setups[0].auto_avoid_fixtures_on_rapids;
-    let rapid_clicked = ui.click_exact("Auto-avoid on rapids")?;
-    let rapid_toggled =
-        rapid_clicked && ui.app.project().setups[0].auto_avoid_fixtures_on_rapids != rapid_before;
-    let _ = ui.click_exact("Auto-avoid on rapids")?;
-    cap.visibility_and_rapid_avoid_toggled = vis_toggled && rapid_toggled;
+    let _ = (VisePreset::Generic, InceptionJawMode::Serrated);
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // 2. + Vise -> Standard 4" Machinist Vise -> switch preset to Inception Low Profile -> Step Smooth jaws
-    //    -> toggle base body & parallels -> test capacity banner with tight max jaw opening.
+fn fixture_catalog_vise(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
     if ui.select_combo_exact("+ Vise", "Standard 4\" Machinist Vise")? {
         let p_inc = ui.select_row_combo_containing("Vise Preset", "Inception")?;
         let j_step = ui.select_row_combo_containing("Jaw Mode", "Smooth 3 mm Step")?;
-        let base_t = ui.click_exact("Include base body")?;
-        let _ = ui.click_exact("Include base body")?;
-        let par_t = ui.click_exact("Include under-stock parallels")?;
+        let mut base_t = false;
+        let mut par_t = false;
+        for (idx, lbl) in [
+            "Include base body",
+            "Include base body",
+            "Include under-stock parallels",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let ok = ui.click_exact(lbl)?;
+            if idx == 0 {
+                base_t = ok;
+            } else if idx == 2 {
+                par_t = ok;
+            }
+        }
         let _ = ui.select_row_combo_containing("Clamp Axis", "X")?;
         let _ = ui.edit_row_value("Max Jaw Opening", "10")?;
         let _ = ui.settle(2, "vise_capacity_banner")?;
         let cap_banner = ui.has_text_containing("exceeds vise max jaw opening");
         cap.vise_presets_and_capacity_exercised = p_inc && j_step && base_t && par_t && cap_banner;
     }
+    Ok(())
+}
 
-    // 3. + V-Block -> Matched Pair (2), Explicit Z seating, Bridge Clamp, verify Resolved V-Block Seating readout.
+fn fixture_catalog_vblock(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
     if ui.click_exact("+ V-Block")? {
         let pair = ui.click_exact("Matched Pair (2)")?;
         let seat = ui.select_row_combo_containing("Seating Mode", "Explicit")?;
@@ -791,8 +886,13 @@ pub(super) fn configure_standard_and_catalog_fixtures(
             });
         cap.vblock_configured_with_readout = pair && seat && bridge && readout && is_vblock;
     }
+    Ok(())
+}
 
-    // 4. + Parallels -> change preset, toggle Auto-Space off (reveals Outer Span), verify readout.
+fn fixture_catalog_parallels(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
     if ui.click_exact("+ Parallels")? {
         let preset_ch = ui.select_row_combo_containing("Parallels Preset", "1/8")?;
         let auto_off = ui.click_exact("Align flush to stock edges")?;
@@ -800,8 +900,13 @@ pub(super) fn configure_standard_and_catalog_fixtures(
         let readout = ui.has_text_containing("Stock Elevation & Through-Cut Channel");
         cap.parallels_configured_with_readout = preset_ch && auto_off && readout;
     }
+    Ok(())
+}
 
-    // 5. + 1-2-3 Block -> Metric standard, cycle orientations (2"/50 mm, 3"/75 mm), switch Layout to Riser Pair.
+fn fixture_catalog_block123(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
     if ui.click_exact("+ 1-2-3 Block")? {
         let std_ch = ui.select_row_combo_containing("Block Standard", "Metric")?;
         let ori2 = ui.click_exact("2\" / 50 mm")?;
@@ -818,29 +923,52 @@ pub(super) fn configure_standard_and_catalog_fixtures(
         });
         cap.block123_orientations_and_layouts_exercised = std_ch && ori2 && ori3 && lay && is_b123;
     }
+    Ok(())
+}
 
-    // 6. + Toe Clamp, + Spoilboard, + Keep-Out, + Cylinder
-    let tc = ui.click_exact("+ Toe Clamp")?;
-    let sb = ui.click_exact("+ Spoilboard")?;
-    let ko = ui.click_exact("+ Keep-Out")?;
-    let cyl = ui.click_exact("+ Cylinder")?;
-    cap.toe_clamp_spoilboard_keepouts_added = tc && sb && ko && cyl;
+fn fixture_catalog_primitives(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
+    let mut all_ok = true;
+    for btn in ["+ Toe Clamp", "+ Spoilboard", "+ Keep-Out", "+ Cylinder"] {
+        if !ui.click_exact(btn)? {
+            all_ok = false;
+        }
+    }
+    cap.toe_clamp_spoilboard_keepouts_added = all_ok;
+    Ok(())
+}
 
-    // 7. + Rotary Module -> select first preset -> flip +End -> toggle tailstock & base plate -> verify readout.
+fn fixture_catalog_rotary_module(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
     if ui.select_combo_containing("+ Rotary Module", "Carvera")? {
-        let end_p = ui.click_exact("+End")?;
+        let mut all_toggles = true;
+        for lbl in [
+            "+End",
+            "Include live-center tailstock",
+            "Include mounting base plate",
+        ] {
+            if !ui.click_exact(lbl)? {
+                all_toggles = false;
+            }
+        }
         let _ = ui.select_row_combo_containing("Chuck Type", "4-Jaw")?;
         let _ = ui.select_row_combo_containing("Jaw Orientation", "Reverse")?;
-        let tail = ui.click_exact("Include live-center tailstock")?;
-        let base = ui.click_exact("Include mounting base plate")?;
         let _ = ui.settle(2, "rotary_readout")?;
         let readout = ui.has_text_containing("Resolved Rotary Placement");
         let bounds = ui.has_text_containing("Resolved WCS Bounds");
-        cap.rotary_module_configured_with_readout = end_p && tail && base && readout && bounds;
+        cap.rotary_module_configured_with_readout = all_toggles && readout && bounds;
     }
+    Ok(())
+}
 
-    // 8. ImportedModel fixture card rendering (add via headless workholding API so the ImportedModel
-    //    editor card + combo + offset/rotate rows render cleanly).
+fn fixture_catalog_imported_model(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
     ui.app
         .add_fixture_headless(
             0,
@@ -867,12 +995,38 @@ pub(super) fn configure_standard_and_catalog_fixtures(
     ui.app.set_selected_fixture_idx(Some(last_idx));
     let _ = ui.settle(2, "imported_model_fixture")?;
     let saw_imp = ui.has_text_containing("Fixture Model") && ui.has_text_containing("Rotate X");
-    // Click Reset on custom color override.
     let reset_col = ui.click_exact("Reset")?;
     cap.imported_model_fixture_rendered = saw_imp && reset_col;
+    Ok(())
+}
 
-    // 9. Duplicate, toggle enabled, and delete fixtures in the Fixture Bodies list (also exercising
-    //    offset_duplicated_fixture for ToeClamp, BoxKeepOut, CylinderKeepOut, SetupBlock123).
+pub(super) fn configure_fixtures_visibility_and_crud(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturesCatalogCapture, StepError> {
+    let mut cap = SetupFixturesCatalogCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "fix_crud_start")?;
+
+    let vis_before = ui.app.highlight().show_fixtures;
+    let vis_clicked = ui.click_exact("Show in viewport")?;
+    let vis_toggled = vis_clicked && ui.app.highlight().show_fixtures != vis_before;
+    let rapid_before = ui.app.project().setups[0].auto_avoid_fixtures_on_rapids;
+    let rapid_clicked = ui.click_exact("Auto-avoid on rapids")?;
+    let rapid_toggled =
+        rapid_clicked && ui.app.project().setups[0].auto_avoid_fixtures_on_rapids != rapid_before;
+    for restore_lbl in ["Show in viewport", "Auto-avoid on rapids"] {
+        let _ = ui.click_exact(restore_lbl)?;
+    }
+    cap.visibility_and_rapid_avoid_toggled = vis_toggled && rapid_toggled;
+
+    for add_btn in ["+ Toe Clamp", "+ Keep-Out", "+ Cylinder", "+ 1-2-3 Block"] {
+        let _ = ui.click_exact(add_btn)?;
+    }
     let count_before = ui.app.project().setups[0].fixtures.len();
     let mut dup_worked = false;
     let mut del_worked = false;
@@ -882,7 +1036,6 @@ pub(super) fn configure_standard_and_catalog_fixtures(
         {
             let clusters =
                 trailing_widget_clusters(&ui.last_shapes, row_rect.center().y, row_rect.right());
-            // selectable_crud_row paints [Duplicate] [Delete] right-to-left on the right side.
             if clusters.len() >= 2 {
                 let dup_rect = clusters[clusters.len() - 2];
                 ui.click_pos(dup_rect.center(), "dup_fixture")?;
@@ -903,17 +1056,27 @@ pub(super) fn configure_standard_and_catalog_fixtures(
     }
     cap.duplicate_toggle_and_delete_worked =
         dup_worked && count_after_dup > count_before && del_worked;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // 10. Exercise SetupTab::Rotary action buttons and SetupTab::Heights tab too!
-    ui.app
-        .set_setup_rotary_headless(
-            0,
-            RotaryConfig {
-                mode: RotaryDriveMode::Indexed3Plus1,
-                ..RotaryConfig::default()
-            },
-        )
-        .map_err(StepError::Execution)?;
+pub(super) fn configure_setup_rotary_and_heights_tabs(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturesCatalogCapture, StepError> {
+    let mut cap = SetupFixturesCatalogCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_rotary_headless(
+        0,
+        RotaryConfig {
+            mode: RotaryDriveMode::Indexed3Plus1,
+            ..RotaryConfig::default()
+        },
+    )
+    .map_err(StepError::Execution)?;
+
+    let mut ui = UiDriver::inspector(app, ctx);
     ui.app.set_setup_tab(SetupTab::Rotary);
     let _ = ui.settle(2, "setup_rotary_tab")?;
     let r_center = ui.click_exact("Center WCS on Rotary Axis")?;
@@ -922,16 +1085,13 @@ pub(super) fn configure_standard_and_catalog_fixtures(
     let _ = ui.settle(2, "setup_heights_tab")?;
     let saw_heights = ui.has_text_containing("Clearance") || ui.has_text_containing("Retract");
     cap.rotary_and_heights_tabs_exercised = r_center && r_align && saw_heights;
-
-    // Check vise preset enum imports are genuinely exercised.
-    let _ = (VisePreset::Generic, InceptionJawMode::Serrated);
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
 
 // ── Scenario 4: Modular Fixture Plate Editor (Presets, Pins, Clamps, Snapping, Badges) ───────────
 
-pub(super) fn configure_fixture_plate_hardware(
+pub(super) fn configure_fixture_plate_presets_and_grid(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupFixturePlateCapture, StepError> {
@@ -943,7 +1103,6 @@ pub(super) fn configure_fixture_plate_hardware(
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "plate_start")?;
 
-    // 1. Add SMW 20mm plate via "+ Fixture Plate" menu.
     if ui.select_combo_containing("+ Fixture Plate", "SMW Metric 20")? {
         cap.plate_added_via_menu = ui.app.project().setups[0]
             .fixtures
@@ -951,29 +1110,56 @@ pub(super) fn configure_fixture_plate_hardware(
             .any(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }));
     }
 
-    // 2. Switch plate Preset across SMW 1/2", SMW Micro 10mm, and back to SMW Metric 20mm.
     for opt in ["1/2", "Micro 10", "SMW Metric 20"] {
         if ui.select_row_combo_containing("Preset", opt)? {
             cap.presets_switched_count += 1;
         }
     }
 
-    // 3. Switch Hole Pattern (Alternating Checkerboard so (0, 0) is strictly threaded-only) &
-    //    Top Z Ref combos.
     let pat_ch = ui.select_row_combo_containing("Hole Pattern", "Alternating Checkerboard")?;
     let z_ch = ui.select_row_combo_containing("Top Z Ref", "WCS Origin")?;
     cap.hole_pattern_and_zref_switched = pat_ch && z_ch;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // 4. Add two dowel pins via "+ Pin", switch Ref Datum radio to second pin.
-    let p1 = ui.click_exact("+ Pin")?;
-    let p2 = ui.click_exact("+ Pin")?;
+pub(super) fn configure_fixture_plate_pins_and_clamps(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturePlateCapture, StepError> {
+    let mut cap = SetupFixturePlateCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "plate_hw_start")?;
+    if ui.select_combo_containing("+ Fixture Plate", "SMW Metric 20")? {
+        cap.plate_added_via_menu = true;
+    }
+    let _ = ui.select_row_combo_containing("Hole Pattern", "Alternating Checkerboard")?;
+    fixture_plate_exercise_pins(&mut ui, &mut cap)?;
+    fixture_plate_exercise_clamps(&mut ui, &mut cap)?;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+fn fixture_plate_exercise_pins(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturePlateCapture,
+) -> Result<(), StepError> {
+    let mut added_both = true;
+    for _ in 0..2 {
+        if !ui.click_exact("+ Pin")? {
+            added_both = false;
+        }
+    }
     if let Some(FixtureKind::FixturePlate { pins, .. }) =
         ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
     {
         cap.pins_added_count = pins.len();
     }
-    if p1 && p2 {
-        // Click the second "Ref Datum" radio button.
+    if added_both {
         let switched = ui.click_exact_last("Ref Datum")?;
         if let Some(FixtureKind::FixturePlate { pins, .. }) =
             ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
@@ -985,8 +1171,6 @@ pub(super) fn configure_fixture_plate_hardware(
         }
     }
 
-    // 5. Move pin 0 onto an invalid threaded-only hole (0, 0) via DragValue edit -> triggers ERR
-    //    banner -> click "Snap" button to snap back to a valid reamed dowel hole!
     if let Some(col_rect) =
         super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, "col ", false)
     {
@@ -1011,21 +1195,6 @@ pub(super) fn configure_fixture_plate_hardware(
         }
     }
 
-    // 6. Add two bolt-down clamps via "+ Clamp", rotate yaw, snap, and delete a pin & a clamp.
-    let c1 = ui.click_exact("+ Clamp")?;
-    let c2 = ui.click_exact("+ Clamp")?;
-    if let Some(FixtureKind::FixturePlate { clamps, .. }) =
-        ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
-    {
-        cap.clamps_added_count = clamps.len();
-    }
-    if c1 && c2 {
-        let yaw_step = ui.click_exact("+90°")?;
-        let snap_cl = ui.click_exact_last("Snap")?;
-        cap.clamp_snapped_and_rotated = yaw_step && snap_cl;
-    }
-
-    // Delete last pin via trash icon on "Pin 2" row, and delete last clamp via trash icon on "Clamp 2" row.
     if let Some(pin_rect) = find_text_rect(&ui.last_shapes, "Pin 2") {
         let clusters =
             trailing_widget_clusters(&ui.last_shapes, pin_rect.center().y, pin_rect.right());
@@ -1038,6 +1207,30 @@ pub(super) fn configure_fixture_plate_hardware(
             }
         }
     }
+    Ok(())
+}
+
+fn fixture_plate_exercise_clamps(
+    ui: &mut UiDriver<'_>,
+    cap: &mut SetupFixturePlateCapture,
+) -> Result<(), StepError> {
+    let mut added_both = true;
+    for _ in 0..2 {
+        if !ui.click_exact("+ Clamp")? {
+            added_both = false;
+        }
+    }
+    if let Some(FixtureKind::FixturePlate { clamps, .. }) =
+        ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
+    {
+        cap.clamps_added_count = clamps.len();
+    }
+    if added_both {
+        let yaw_step = ui.click_exact("+90°")?;
+        let snap_cl = ui.click_exact_last("Snap")?;
+        cap.clamp_snapped_and_rotated = yaw_step && snap_cl;
+    }
+
     if let Some(clamp_rect) = find_text_rect(&ui.last_shapes, "Clamp 2") {
         let clusters =
             trailing_widget_clusters(&ui.last_shapes, clamp_rect.center().y, clamp_rect.right());
@@ -1050,9 +1243,7 @@ pub(super) fn configure_fixture_plate_hardware(
             }
         }
     }
-
-    cap.frames_audited = ui.frames_audited;
-    Ok(cap)
+    Ok(())
 }
 
 // ── Scenario 5: Multi-Part Placements Card ───────────────────────────────────────────────────────
@@ -1091,7 +1282,7 @@ pub(super) fn prepare_multipart_setup_workspace(
     Ok(())
 }
 
-pub(super) fn configure_multipart_placements(
+pub(super) fn configure_multipart_inclusion_and_arrange(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupMultiPartCapture, StepError> {
@@ -1106,7 +1297,6 @@ pub(super) fn configure_multipart_placements(
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "mp_start")?;
 
-    // 1. Toggle inclusion checkbox to the left of "beta_cover.step" (exclude -> badge -> re-include).
     if let Some(beta_rect) =
         super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, "beta_cover", false)
     {
@@ -1125,35 +1315,57 @@ pub(super) fn configure_multipart_placements(
         cap.excluded_and_reincluded_part = excluded_seen && reincluded;
     }
 
-    // 2. Click "Arrange Parts in XY" button.
     if ui.click_exact("Arrange Parts in XY")? {
         let pls = &ui.app.project().setups[0].part_placements;
         cap.arranged_parts_in_xy = pls.len() >= 2
             && (pls[1].transform.translate_mm[0] - pls[0].transform.translate_mm[0]).abs() > 10.0;
     }
 
-    // 3. Select part_alpha via Active Part combo -> cycle 3D Gizmo modes (Move, Rotate, Snap, Off).
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn configure_multipart_gizmo_and_presets(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupMultiPartCapture, StepError> {
+    let mut cap = SetupMultiPartCapture {
+        initial_part_count: app.project().models.len(),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "mp_gizmo_start")?;
+
     let _ = ui.select_row_combo_containing("Active Part", "alpha_bracket")?;
     let _ = ui.settle(2, "mp_selected_alpha")?;
-    if ui.click_exact("Move (G)")?
-        && ui.app.part_gizmo_state().enabled
-        && ui.app.part_gizmo_state().mode == PartGizmoMode::Translate
-    {
-        cap.gizmo_modes_cycled += 1;
-    }
-    let _ = ui.click_exact("Snap")?;
-    if ui.click_exact("Rotate (R)")?
-        && ui.app.part_gizmo_state().enabled
-        && ui.app.part_gizmo_state().mode == PartGizmoMode::Rotate
-    {
-        cap.gizmo_modes_cycled += 1;
-    }
-    let _ = ui.click_exact("Snap")?;
-    if ui.click_exact("Off")? && !ui.app.part_gizmo_state().enabled {
-        cap.gizmo_modes_cycled += 1;
+    for btn in ["Move (G)", "Snap", "Rotate (R)", "Snap", "Off"] {
+        let ok = ui.click_exact(btn)?;
+        match btn {
+            "Move (G)"
+                if ok
+                    && ui.app.part_gizmo_state().enabled
+                    && ui.app.part_gizmo_state().mode == PartGizmoMode::Translate =>
+            {
+                cap.gizmo_modes_cycled += 1;
+            }
+            "Rotate (R)"
+                if ok
+                    && ui.app.part_gizmo_state().enabled
+                    && ui.app.part_gizmo_state().mode == PartGizmoMode::Rotate =>
+            {
+                cap.gizmo_modes_cycled += 1;
+            }
+            "Off" if ok && !ui.app.part_gizmo_state().enabled => {
+                cap.gizmo_modes_cycled += 1;
+            }
+            _ => {}
+        }
     }
 
-    // 4. Click per-part quick orientation presets + Reset Part Placement.
     for btn in [
         "Y-Up -> Z-Up (+90 X)",
         "Center XY",

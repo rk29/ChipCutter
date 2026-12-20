@@ -48,21 +48,16 @@ use super::{HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, make_temp_dir, pump_checked_
 const OFFSCREEN_W: u32 = 320;
 const OFFSCREEN_H: u32 = 240;
 
-// ── Scenario 2: Offscreen Viewport Rotary Sector, GPU HF/Cyl Stock, Cutters & Measure HUD ───────
+// ── Scenario 2: Offscreen Viewport GPU HF Stock, Cutters, Measure HUD & Rotary Sector ─────────
 
-pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
+pub(super) fn run_m8_viewport_gpu_heightfield_cutters_measure(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiM8ViewportOverlayCapture::default();
     let mut ft = 1.0_f64;
 
-    // Attach shared headless GPU compute context so direct GPU Heightfield & Cylindrical stock
-    // rendering (`viewport/sim_gpu_render/mod.rs` `prepare_heightfield` + `prepare_cylindrical`)
-    // executes inside offscreen `wgpu` capture.
     let _ = app.attach_shared_headless_gpu_sim_ctx();
-
-    // Baseline dark frame on MachinedPlate for pixel-delta verification.
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
     app.run_palette_command(CommandId::FitToViewport, ctx);
@@ -70,7 +65,6 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
         .capture_viewport_offscreen_headless(OFFSCREEN_W, OFFSCREEN_H)
         .map_err(StepError::Execution)?;
 
-    // 1. GPU Heightfield stock simulation & direct GPU stock rendering (`prepare_heightfield`).
     app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     let _ = app
@@ -105,9 +99,6 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
         Some(&base_rgba),
     )?;
 
-    // 2. Specialty cutter assembly meshes (`viewport/tool_mesh.rs` `build_cutter_assembly_mesh`):
-    //    iterate all built-in starter & undercut cutters (Flat, BullNose, Ball, Chamfer, Drill,
-    //    FaceMill, ThreadMill, Lollipop, SlotMill, Dovetail) during active simulation scrub.
     let mut all_tools = default_starter_tool_library().tools;
     all_tools.extend(starter_undercut_tools());
     app.sim_panel_mut().show_cutter_assembly = true;
@@ -135,8 +126,6 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
         }
     }
 
-    // 3. All 6 exact-f64 Measurement Readout HUD cards (`viewport/overlays.rs:620`).
-    //    CRITICAL: `ViewportPickMode::Measure` activates `draw_measure_readout_card` in `Viewport3D`.
     app.set_pick_mode(ViewportPickMode::Measure);
     let p_a = DVec3::new(0.0, 0.0, 0.0);
     let p_b = DVec3::new(25.0, 15.0, 10.0);
@@ -223,9 +212,23 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
     app.set_measure_result_headless(None, None, None);
     app.set_pick_mode(ViewportPickMode::InspectEntity);
 
-    // 4. Rotary sector boundary preview (`OperationTab::Geometry` activates
-    //    `BoundaryPreviewOverlay::RotarySector` -> `emit_rotary_sector_preview`!) AND GPU
-    //    Cylindrical stock simulation (`prepare_cylindrical`!).
+    Ok(GuiR4Outcome::M8ViewportRotaryGpuCuttersMeasure(cap))
+}
+
+pub(super) fn run_m8_viewport_rotary_sector_and_gpu_cylinder(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiM8ViewportOverlayCapture::default();
+
+    let _ = app.attach_shared_headless_gpu_sim_ctx();
+    app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
+        .map_err(StepError::Execution)?;
+    app.run_palette_command(CommandId::FitToViewport, ctx);
+    let (base_rgba, _) = app
+        .capture_viewport_offscreen_headless(OFFSCREEN_W, OFFSCREEN_H)
+        .map_err(StepError::Execution)?;
+
     app.load_catalog_sample_headless(ctx, SampleId::RotaryIndexedShaft)
         .map_err(StepError::Execution)?;
     app.set_active_setup_idx(0);
@@ -275,7 +278,6 @@ pub(super) fn run_m8_viewport_rotary_gpu_cutters_measure(
         Some(&base_rgba),
     )?;
 
-    // Run GPU Cylindrical stock simulation & capture direct GPU cylindrical stock render!
     app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
     let _ = app

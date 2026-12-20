@@ -4,38 +4,82 @@ Feature: Desktop Shell Menus, Workspace Panes, Async File Loading, and 3D Viewpo
   I want desktop menus, workspace dock panes, asynchronous file loaders, interactive 3D viewport picking, live automation controls, and the sample gallery to respond reliably
   So that I can author, inspect, and troubleshoot multi-operation machining projects interactively without freezes or silent failures
 
-  Scenario: Opening top desktop menus, invoking workspace commands, and updating project properties works cleanly
+  Scenario: Opening top desktop menus and invoking Setup and View menu actions updates workspace state
     Given an open desktop workspace
     And the workspace contains an imported 3D model, a setup, and a cutting operation
-    When I open the top desktop menus, invoke workspace commands, and update project properties
-    Then the menu actions, operation commands, display toggles, project properties, and close guard update cleanly with stable layout
+    When I open all 8 top desktop menus and invoke Setup and View menu actions
+    Then all 8 top menus open, Setup adds a setup and sketch and logs validation, and Ghost Part toggles with 0 exotic glyphs
 
-  Scenario: Switching workspace dock panes, inspector modes, machinability diagnostics, and backplot views renders cleanly
+  Scenario: Running operation palette commands, display toggles, and Project Properties edits updates the workspace
     Given an open desktop workspace
     And the workspace contains an imported 3D model, a setup, and a cutting operation
-    When I switch across workspace dock panes, inspector modes, diagnostics, and backplot views
-    Then every dock pane, inspector view, machinability diagnostics table, and backplot view renders cleanly with stable layout
+    When I run operation palette commands, update Project Properties, and trigger the unsaved close prompt
+    Then 19 operations are added, duplication and reorder succeed, Project Properties stays within 1 px drift, and the close guard opens
 
-  Scenario: Asynchronously loading valid and damaged project, CAD, mesh, and bundle files updates the workspace or reports clear errors
+  Scenario: Undoing a deleted operation restores the prior operation count
     Given an open desktop workspace
-    When I asynchronously load valid project, CAD, mesh, and bundle files as well as damaged inputs
-    Then valid files load into the workspace asynchronously while damaged or missing files report clear errors without crashing
+    And the workspace contains an imported 3D model, a setup, and a cutting operation
+    And the focused operation has been deleted via the DeleteSelected palette command
+    When I invoke undo
+    Then undoing the deleted operation restores the prior operation count
 
-  Scenario: Picking faces, edges, loops, holes, sketches, holding tabs, measurements, and transform handles in the 3D viewport updates active targets
+  Scenario: Switching workspace dock panes, inspector modes, and machinability diagnostics renders within 1 px drift
     Given an open desktop workspace
-    When I interactively hover and pick faces, edges, loops, holes, sketches, tabs, measurements, and transform handles in the 3D viewport
-    Then every 3D viewport pick mode, holding-tab placement, measurement readout, and transform handle drag updates the active workspace cleanly
+    And the workspace contains an imported 3D model, a setup, and a cutting operation
+    When I switch across all 6 dock panes, 8 inspector modes, and Diagnostics Machinability fixes
+    Then all 6 panes and 8 inspector modes render, height drift stays within 1 px across 10 frames, and 0 exotic glyphs appear
 
-  Scenario: External automation controls focus workspace items, toggle viewport display modes, verify G-code backplot, and reject invalid requests
+  Scenario: Opening standalone G-code backplot renders all 4 backplot workspace panes
+    Given an open desktop workspace
+    When I open inline G-code in standalone backplot mode and render all 4 backplot panes
+    Then all 4 backplot workspace panes render non-empty text with 0 exotic glyphs
+
+  Scenario: Asynchronously loading valid STEP, project, bundle, and mesh files populates the workspace
+    Given an open desktop workspace
+    When I asynchronously load valid STEP, project, and bundle and mesh files into the workspace
+    Then STEP, second part, associative reload, saved project, bundle unpack, and mesh load and unit reload all succeed
+
+  Scenario Outline: Asynchronously loading a <asset> input reports an error without crashing
+    Given an open desktop workspace
+    When I asynchronously load a <asset> input in the desktop workspace
+    Then the desktop workspace reports an error for the <asset> input without crashing
+
+    Examples:
+      | asset               |
+      | missing-step        |
+      | corrupt-mesh        |
+      | malformed-project   |
+      | invalid-builtin-uri |
+
+  Scenario: Picking CAD faces, edges, loops, chains, and holes updates WCS and operation targets
+    Given an open desktop workspace
+    When I pick CAD geometry for Inspect, Setup WCS, and 2.5D operation targets
+    Then Inspect, Setup WCS Z/X/XY/Origin, and operation face, loop, chain, and hole targets all update with 0 exotic glyphs
+
+  Scenario: Picking sketch host faces, keep-outs, holding tabs, measurements, and transform gizmos updates workspace state
+    Given an open desktop workspace
+    When I pick sketch faces, keep-out and tab targets, and measure and transform gizmo handles in the viewport
+    Then sketch faces, keep-outs, holding tabs, measurement clear, gizmo hover, clamps, and 6 sketch tools update with 0 exotic glyphs
+
+  Scenario: Connected automation agent focuses workspace items, toggles viewport modes, and runs backplot
     Given an open desktop workspace
     And the workspace contains an imported 3D model, a setup, and a cutting operation
     And the local automation server is configured for local mode
     And the local automation server is running
     When I connect 1 external automation agent to the running automation server
-    And the connected automation agent focuses workspace items, toggles viewport display modes, opens G-code backplot, and sends invalid requests
-    Then the automation controls focus every item kind, switch viewport modes, verify backplot G-code, and reject every invalid request cleanly
+    And the connected automation agent focuses all 8 workspace kinds, toggles viewport heatmaps, and opens G-code backplot
+    Then all 8 item kinds focus, visibility and camera updates succeed, and G-code backplot opens and exits back to CAM mode
+
+  Scenario: Connected automation agent receives structured errors for invalid GUI tool requests
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model, a setup, and a cutting operation
+    And the local automation server is configured for local mode
+    And the local automation server is running
+    When I connect 1 external automation agent to the running automation server
+    And the connected automation agent sends 17 invalid GUI automation requests
+    Then all 17 invalid GUI automation requests are rejected with structured JSON-RPC errors
 
   Scenario: Browsing the Welcome screen and filtering the Sample Projects Gallery loads a sample workspace
     Given an open desktop workspace
     When I browse the Welcome screen, filter the Sample Projects Gallery, and open a sample project
-    Then the Welcome screen and Sample Projects Gallery maintain stable layout and load the chosen sample into the workspace
+    Then the Welcome screen and Sample Gallery stay within 1 px drift across 10 frames and load the sample setup

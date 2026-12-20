@@ -10,22 +10,27 @@ Feature: Multi-Agent Status Bar Active Connection Counts
     When I click the bottom status bar automation control
     Then the bottom status bar displays 0 active connections
 
-  Scenario: Connecting multiple concurrent automation agents updates the bottom status bar from singular to plural active connections
+  Scenario: Connecting a second concurrent automation agent updates the bottom status bar to plural active connections
     Given an open desktop workspace
     And the local automation server is configured for local mode
     And the local automation server is running
-    When I connect 1 external automation agent to the running automation server
-    Then the bottom status bar displays 1 active connection
+    And the local automation server has 1 active connection
     When I connect 1 external automation agent to the running automation server
     Then the bottom status bar displays 2 active connections
     And the connected-agent details are sanitized with stable layout
 
-  Scenario: Disconnecting connected automation agents decrements the active connection count back to listening
+  Scenario: Disconnecting one of two connected automation agents decrements the bottom status bar to a singular active connection
     Given an open desktop workspace
     And the local automation server is configured for local mode
     And the local automation server is running
     And the local automation server has 2 active connections
     When I disconnect 1 connected automation agent
     Then the bottom status bar displays 1 active connection
+
+  Scenario: Disconnecting the last connected automation agent decrements the bottom status bar back to zero active connections
+    Given an open desktop workspace
+    And the local automation server is configured for local mode
+    And the local automation server is running
+    And the local automation server has 1 active connection
     When I disconnect 1 connected automation agent
     Then the bottom status bar displays 0 active connections

@@ -10,6 +10,7 @@ mod cli_mcp_p45;
 mod contextual;
 mod gui_bridge_viewport_p45;
 mod gui_mcp;
+mod gui_p48_m5;
 mod p47_params;
 mod remediation_r1_p45;
 mod remediation_r2_p45;
@@ -24,6 +25,7 @@ pub use cli_mcp_p45::*;
 pub use contextual::*;
 pub use gui_bridge_viewport_p45::*;
 pub use gui_mcp::*;
+pub use gui_p48_m5::*;
 pub use p47_params::*;
 pub use remediation_r1_p45::*;
 pub use remediation_r2_p45::*;
@@ -34,6 +36,7 @@ pub use setups_sim::*;
 /// Registers every closed-set [`StepParam`] domain enum on `reg`.
 pub fn register_all(reg: &mut StepRegistry) {
     gui_mcp::register(reg);
+    gui_p48_m5::register(reg);
     gui_bridge_viewport_p45::register(reg);
     remediation_r3_p45::register(reg);
     remediation_r4_p45::register(reg);

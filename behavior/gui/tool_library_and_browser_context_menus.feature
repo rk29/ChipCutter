@@ -4,28 +4,76 @@ Feature: Tool Library Cutter Geometry Profiles, Material Presets, and Project Br
   I want to browse and edit every cutter geometry profile and material cutting preset in the Tool Library dialog and invoke Project Browser right-click context menus across setups, operations, sketches, models, fixtures, keep-outs, and tools
   So that managing tooling and organizing CAM hierarchies in the desktop workspace is fast, safe, and reversible
 
-  Scenario: Creating, switching cutter profiles, and inspecting 2D schematics for every cutter shape in the Tool Library updates cutter geometry cleanly
+  Scenario: Creating a custom cutter and cycling all 10 cutter profiles updates geometry controls and 2D schematics with stable layout
     Given an open desktop workspace
-    When I create a custom cutter and cycle through every cutter geometry profile and undercut starter template in the Tool Library dialog
-    Then the Tool Library dialog renders geometry controls and 2D cutter schematics cleanly for every cutter profile with stable layout
+    When I create a custom cutter and cycle all 10 cutter profiles in the Tool Library dialog
+    Then the Tool Library dialog stays within 1 px drift across 10 frames, toggles unit and spindle direction, and switches all 10 profiles
 
-  Scenario: Filtering tools, cloning built-in cutters, managing derived material presets, and guarding in-use tool deletion in the Tool Library works cleanly
+  Scenario: Creating all 3 undercut starter templates and expanding detail cards populates the Tool Library
+    Given an open desktop workspace
+    When I create all 3 undercut starter templates and expand detail sections in the Tool Library dialog
+    Then the Tool Library dialog stays within 1 px drift across 10 frames and creates all 3 undercut starter templates
+
+  Scenario Outline: Switching the Tool Library scope filter to <scope> activates the scope pill
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    When I switch the Tool Library scope filter to preferred-tools
-    And I switch the Tool Library scope filter to custom-tools
-    And I switch the Tool Library scope filter to all-tools
-    And I search tools, clone a built-in cutter, manage material presets, sync into the project, and confirm deleting an in-use cutter in the Tool Library dialog
-    Then the Tool Library filters, preset generator, project sync, and in-use deletion confirmation behave accurately with stable layout
+    When I switch the Tool Library scope filter to <scope>
+    Then the Tool Library activates the <scope> scope filter pill
 
-  Scenario: Invoking Project Browser context menus on Project, Models, Sketches, Sketch Entities, Keep-Out Regions, and Tools performs each action cleanly
+    Examples:
+      | scope           |
+      | preferred-tools |
+      | custom-tools    |
+      | all-tools       |
+
+  Scenario: Searching tools, clearing the search filter, and switching active machine scope updates the Tool Library view
+    Given an open desktop workspace
+    And the workspace contains an operation referencing a custom cutter in the tool library
+    When I search for an unmatched tool, clear the filter, and switch the active machine in the Tool Library dialog
+    Then the Tool Library dialog stays within 1 px drift across 10 frames, clears the search query, and switches the active machine
+
+  Scenario: Cloning a built-in cutter, duplicating it, and managing material cutting presets updates the Tool Library
+    Given an open desktop workspace
+    And the workspace contains an operation referencing a custom cutter in the tool library
+    When I clone and duplicate a built-in cutter and generate, edit, and delete material presets in the Tool Library dialog
+    Then cloning and duplicating increment global tool count and presets are added, generated, edited, and deleted
+
+  Scenario: Deleting an in-use custom cutter prompts for confirmation, honors Cancel, and retains the project copy on Confirm
+    Given an open desktop workspace
+    And the workspace contains an operation referencing a custom cutter in the tool library
+    When I sync a cloned cutter into an active operation and test Cancel then Confirm deletion in the Tool Library dialog
+    Then Cancel preserves the global cutter and Confirm removes it from global tools while keeping the embedded project copy
+
+  Scenario Outline: Invoking Project Browser context menu actions on the <category> node updates project state
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
-    When I invoke Project Browser context menu actions across project root, models, sketches, sketch entities, keep-out regions, and tools
-    Then each Project Browser context menu action updates the project or triggers the expected workspace command cleanly
+    When I invoke Project Browser context menu actions on the <category> node
+    Then the <category> Project Browser context menu updates project state with 0 exotic glyphs
 
-  Scenario: Invoking Project Browser context menus on Setups, Operations, and Fixtures adds, suppresses, reorders, duplicates, and deletes items cleanly
+    Examples:
+      | category      |
+      | project-root  |
+      | model         |
+      | sketch-entity |
+      | sketch        |
+      | keepout       |
+      | tools         |
+
+  Scenario Outline: Invoking Project Browser context menu actions on the <category> hierarchy updates setups, operations, and fixtures
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
-    When I invoke Project Browser context menu actions across setups, operations, and fixtures
-    Then Setup, Operation, and Fixture context menu actions add, suppress, hide, reorder, duplicate, and delete items accurately with Undo support
+    When I invoke Project Browser context menu actions on the <category> hierarchy
+    Then the <category> Project Browser context menu applies every action with 0 exotic glyphs
+
+    Examples:
+      | category       |
+      | setups-and-add |
+      | operation      |
+      | fixture        |
+
+  Scenario: Undoing a Project Browser fixture deletion restores the deleted fixture
+    Given an open desktop workspace
+    And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
+    And a duplicated fixture has been deleted via the Project Browser context menu
+    When I invoke undo
+    Then the deleted fixture is restored in the active setup

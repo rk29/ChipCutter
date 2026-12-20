@@ -1,55 +1,96 @@
 @gui
 Feature: Desktop quick toolbar, rotary and GPU viewport overlays, specialty inspector cards, and panel controls
   As a CNC Machinist
-  I want the quick toolbar, built-in sample loaders, offscreen GPU and rotary viewport overlays, specialty inspector cards, Project Browser model and tool sections, Settings MCP controls, Post Profile and Backplot inspectors, and live GUI bridge focus and jobs to work cleanly
-  So that every desktop CAM workflow renders accurately with plain ASCII glyphs and stable layout
+  I want the quick toolbar, built-in sample loaders, offscreen GPU and rotary viewport overlays, specialty inspector cards, Project Browser model and tool sections, Settings MCP controls, Post Profile and Backplot inspectors, and live GUI bridge focus and jobs to work predictably
+  So that every desktop CAM workflow renders with plain ASCII glyphs and stable layout
 
-  Scenario: Quick toolbar dropdowns, revision reload banners, and built-in sample loaders update the workspace cleanly
+  Scenario: Quick toolbar buttons, cancel generation log, and Revision v2 reload banner update workspace state
     Given an open desktop workspace
-    When I exercise the desktop quick toolbar actions, revision reload banner, and pure-2D and 3D sample loaders
-    Then the desktop quick toolbar actions, revision reload banner, and built-in sample loaders succeed with zero exotic glyphs
+    When I invoke quick toolbar actions, cancel generation, and reload Revision v2
+    Then the toolbar creates a sketch and at least 2 operations, logs cancellation, and renders the reload banner with 0 exotic glyphs
 
-  Scenario: Offscreen 3D viewport renders rotary sector previews, GPU heightfield and cylindrical stock, specialty cutter meshes, and measurement HUD cards
+  Scenario: Built-in pure-2D and 3D catalog sample loaders populate workspace models and sketches
     Given an open desktop workspace
-    When I render rotary sector boundary previews, GPU heightfield and cylindrical stock, specialty cutter assemblies, and exact measurement HUD cards
-    Then the offscreen viewport renders distinct rotary sector, GPU stock, cutter assembly, and measurement readout visuals cleanly
+    When I load all built-in pure-2D and 3D catalog sample demos
+    Then at least 5 pure-2D demos and 2 3D catalog samples load with 0 exotic glyphs
 
-  Scenario: Operation Inspector renders indexed 3+1, undercut, dovetail, 3D deburr, and feed-optimization cards cleanly
+  Scenario: Offscreen 3D viewport renders GPU heightfield stock, specialty cutter assemblies, and 6 measurement HUD cards
     Given an open desktop workspace
-    When I inspect indexed rotary, slot undercut, dovetail, 3D deburr, and feedrate-optimization cards in the Operation Inspector
-    Then the Operation Inspector specialty and feed-optimization cards render controls and warnings cleanly with zero exotic glyphs
+    When I capture offscreen GPU heightfield stock, 10 specialty cutter meshes, and 6 measurement HUD cards
+    Then GPU heightfield renders distinct non-blank pixels, at least 10 cutters render, and all 6 measurement HUD cards render with 0 exotic glyphs
 
-  Scenario: Project Browser models and tools sections render multi-body assemblies, fixture and transform badges, and tool catalogs cleanly
+  Scenario: Offscreen 3D viewport renders rotary sector boundary previews and GPU cylindrical stock
     Given an open desktop workspace
-    When I inspect multi-body STEP assemblies, fixture and transform badges, and preferred versus other tools in the Project Browser
-    Then the Project Browser models and tools sections render every assembly body, badge, and tool group cleanly
+    When I capture offscreen rotary sector boundary previews and GPU cylindrical stock
+    Then both rotary sector and GPU cylindrical captures render non-blank pixels distinct from the baseline
 
-  Scenario: Application Settings MCP server setup, Project Properties custom materials, and Post Profile Inspector tabs edit safely
+  Scenario Outline: Operation Inspector renders the <card> specialty card with zero exotic glyphs
     Given an open desktop workspace
-    When I configure MCP server settings, edit custom workpiece materials in Project Properties, and inspect all Post Profile tabs
-    Then MCP server configuration, custom material properties, and cloned Post Profile tab edits apply cleanly with stable modals
+    When I inspect the <card> card in the Operation Inspector
+    Then the Operation Inspector renders the <card> specialty card controls with 0 exotic glyphs
 
-  Scenario: Standalone G-Code Backplot Inspector stock modes and G-Code Preview controls operate accurately
+    Examples:
+      | card              |
+      | indexed-rotary    |
+      | feed-optimization |
+      | avoid-keepout     |
+      | slot-undercut     |
+      | dovetail          |
+      | deburr-3d         |
+
+  Scenario: Project Browser models and tools sections render multi-body assemblies, fixture and transform badges, and tool catalogs
     Given an open desktop workspace
-    When I switch standalone Backplot stock modes between auto, fixed box, fixed bounds, and cylinder and exercise G-Code Preview controls
-    Then standalone Backplot stock modes and G-Code Preview controls update cleanly with zero exotic glyphs
+    When I inspect multi-body STEP assemblies, fixture and transform badges, and tools sections in the Project Browser
+    Then multi-body rows, Fixture and Xf badges, Models add menu, and Project Tools render with 0 exotic glyphs
 
-  Scenario: Live GUI automation bridge focuses every workspace entity kind and runs background export and simulation jobs cleanly
+  Scenario: Application Settings MCP client guides and Project Properties custom materials render with stable layout
     Given an open desktop workspace
-    When I focus every workspace entity kind and run live GUI bridge generation, simulation, and export jobs
-    Then the live GUI automation bridge focuses every entity kind and completes background jobs cleanly
+    When I open MCP Server settings, generate a token, and inspect a custom workpiece material
+    Then Settings stays within 1 px drift across 10 frames, renders MCP guides and token, and displays the custom material with 0 exotic glyphs
 
-  Scenario: Viewport face-pick Lay Flat and edge-pick Align Edge orient single-part and multi-part setups accurately
+  Scenario: Post Profile Inspector clones a 4-axis profile and renders all 4 editable tabs within 1 px drift
+    Given an open desktop workspace
+    When I clone a 4-axis post profile and visit all 4 Post Profile Inspector tabs
+    Then Post Profile Inspector stays within 1 px drift across 10 frames, clones the profile, and renders all 4 tabs with 0 exotic glyphs
+
+  Scenario: Standalone G-Code Backplot Inspector renders the backplot banner and all 4 stock modes
+    Given an open desktop workspace
+    When I open standalone G-code backplot and cycle all 4 Backplot stock modes
+    Then the backplot banner and all 4 stock modes render with 0 exotic glyphs
+
+  Scenario: Multi-tool split G-Code Preview renders split file tabs and triggers the export gate
+    Given an open desktop workspace
+    When I preview split-by-tool G-code for a multi-tool setup and click Export
+    Then split-by-tool G-Code Preview tabs render and the export gate populates cached files with 0 exotic glyphs
+
+  Scenario: Live GUI automation bridge focuses all 7 entity kinds and runs background generation, simulation, and export jobs
+    Given an open desktop workspace
+    When I focus all 7 workspace entity kinds and run live GUI bridge generate, simulate, and export jobs
+    Then all 7 focus targets succeed, background jobs emit STL, report, and G-code files, and finish breakdown renders with 0 exotic glyphs
+
+  Scenario: Viewport Lay Flat face picks and Align Edge picks orient single-part and multi-part setups
     Given an open desktop workspace
     When I apply viewport Lay Flat face picks and Align Edge picks across single-part and multi-part setups
-    Then single-part and multi-part setup orientations update with atomic undo and zero exotic glyphs
+    Then single-part and multi-part Lay Flat and Align Edge picks push at least 2 history entries with 0 exotic glyphs
 
-  Scenario: Command Palette commands, bottom status bar controls, and Diagnostics Log severity filters operate across the full workspace
+  Scenario: Undoing a viewport orientation pick decrements document history depth by 1
     Given an open desktop workspace
-    When I execute Command Palette operations and view toggles, inspect bottom status bar controls, and filter Diagnostics Log severities
-    Then Command Palette commands, bottom status bar controls, and Diagnostics Log filtering respond cleanly with zero exotic glyphs
+    And single-part and multi-part viewport Lay Flat and Align Edge picks have been applied
+    When I invoke undo
+    Then undoing the viewport orientation pick decrements history depth by 1
 
-  Scenario: Interactive Soft Jaw, Fixture Plate, and Vector Import wizard option toggles update previews cleanly
+  Scenario: Command Palette commands, bottom status bar controls, and Diagnostics Log severity filters update workspace state
     Given an open desktop workspace
-    When I toggle Soft Jaw, Fixture Plate, and Vector Import modal options across metric, imperial, and DXF or SVG modes
-    Then Soft Jaw, Fixture Plate, and Vector Import modals update previews with stable layout and zero exotic glyphs
+    When I execute Command Palette commands, inspect the bottom status bar, and filter Diagnostics Log severities
+    Then at least 40 commands run, 15 ops are created, status bar and 4 modes render, and 2 Diagnostics filters toggle with 0 exotic glyphs
+
+  Scenario Outline: Interactive <modal> modal option toggles update previews with stable layout
+    Given an open desktop workspace
+    When I toggle options in the <modal> modal dialog
+    Then the <modal> modal dialog renders its option previews within 1 px drift and 0 exotic glyphs
+
+    Examples:
+      | modal         |
+      | soft-jaw      |
+      | fixture-plate |
+      | vector-import |

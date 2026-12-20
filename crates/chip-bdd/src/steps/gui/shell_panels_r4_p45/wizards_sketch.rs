@@ -1,4 +1,4 @@
-//! Step bindings and pure the reusable step-library rule verifiers for
+//! Step bindings and pure read-only verifiers for
 //! `behavior/gui/workholding_wizards_and_sketch_editor.feature`.
 
 use crate::{
@@ -8,48 +8,92 @@ use crate::{
         GuiR4WorkholdingWizardCapture,
     },
     registry::{StepError, StepRegistry},
-    steps::params::GuiWorkholdingWizard,
+    steps::params::{GuiWorkholdingWizard, ImportDialogFormatParam},
     world::BddWorld,
 };
 
 use super::dispatch_r4;
 
 pub(super) fn register(reg: &mut StepRegistry) {
+    reg.given_param(
+        "the {wizard:GuiWorkholdingWizard} workholding wizard has been applied to the project",
+        given_workholding_wizard_applied,
+    );
     reg.when_param(
         "I open, configure, and apply the {wizard:GuiWorkholdingWizard} workholding wizard",
-        when_run_workholding_wizard,
+        when_run_workholding_wizard_apply,
     );
     reg.when(
-        "I edit all 2D sketch primitive types, typography modes, layers, construction flags, and quick operations in the Sketch Inspector",
-        when_run_sketch_editor,
+        "I inspect all 9 sketch entity editors, toggle snap and construction, and invoke Look At Sketch",
+        when_run_sketch_editor_entities_and_controls,
     );
     reg.when(
-        "I preview and commit a 2D vector drawing and a 3D triangle mesh in their import modals",
-        when_run_import_modals,
+        "I add 6 quick sketch primitives and create 5 quick CAM operations in the Sketch Inspector",
+        when_run_sketch_editor_quick_primitives_and_ops,
+    );
+    reg.when_param(
+        "I preview and commit a {format:ImportDialogFormatParam} asset in its import modal",
+        when_run_import_modal_preview_single,
     );
 
     reg.then_param(
-        "the {wizard:GuiWorkholdingWizard} workholding wizard preview and applied setups are valid, stable, and undoable",
-        then_verify_workholding_wizard,
+        "the {wizard:GuiWorkholdingWizard} workholding wizard stays within 1 px drift across 10 frames, renders its preview banner, adds setups, and closes",
+        then_verify_workholding_wizard_apply,
+    );
+    reg.then_param(
+        "undoing the {wizard:GuiWorkholdingWizard} workholding wizard restores the setup count prior to apply",
+        then_verify_workholding_wizard_undo,
     );
     reg.then(
-        "every 2D sketch primitive editor, typography control, snap grid, and quick operation updates regions cleanly",
-        then_verify_sketch_editor,
+        "all 9 entity editors and 2 typography modes render, snap and construction toggle, and 0 exotic glyphs appear",
+        then_verify_sketch_editor_entities_and_controls,
     );
     reg.then(
-        "both import modals maintain stable layout and commit the previewed sketch and 3D mesh into the workspace",
-        then_verify_import_modals,
+        "at least 5 quick primitives and 5 quick operations are added and rebuilt sketch regions are non-empty with 0 exotic glyphs",
+        then_verify_sketch_editor_quick_primitives_and_ops,
+    );
+    reg.then_param(
+        "the {format:ImportDialogFormatParam} import modal stays within 1 px drift across 10 frames, previews metadata, and commits imported geometry",
+        then_verify_import_modal_single,
     );
 }
 
-// ── When Steps ───────────────────────────────────────────────────────────────────────────────────
+// ── Given / When Steps ───────────────────────────────────────────────────────────────────────────
 
-fn when_run_workholding_wizard(
+fn undo_r4_workholding_wizard(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let _ = app.undo_headless();
+    let setups_after_undo = app.project().setups.len();
+    if let Some(cap) = world.gui_state.shell_panels_r4.workholding_wizard.as_mut() {
+        cap.setups_after_undo = setups_after_undo;
+    }
+    Ok(())
+}
+
+fn given_workholding_wizard_applied(
     world: &mut BddWorld,
     wizard: GuiWorkholdingWizard,
 ) -> Result<(), StepError> {
     let GuiR4Outcome::WorkholdingWizard(cap) =
-        dispatch_r4(world, GuiR4Request::WorkholdingWizard(wizard))?
+        dispatch_r4(world, GuiR4Request::WorkholdingWizardApply(wizard))?
+    else {
+        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
+    };
+    world.gui_state.shell_panels_r4.workholding_wizard = Some(cap);
+    world.gui_state.inspectors_modals.undo_hook = Some(undo_r4_workholding_wizard);
+    Ok(())
+}
+
+fn when_run_workholding_wizard_apply(
+    world: &mut BddWorld,
+    wizard: GuiWorkholdingWizard,
+) -> Result<(), StepError> {
+    let GuiR4Outcome::WorkholdingWizard(cap) =
+        dispatch_r4(world, GuiR4Request::WorkholdingWizardApply(wizard))?
     else {
         return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
     };
@@ -57,9 +101,9 @@ fn when_run_workholding_wizard(
     Ok(())
 }
 
-fn when_run_sketch_editor(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_run_sketch_editor_entities_and_controls(world: &mut BddWorld) -> Result<(), StepError> {
     let GuiR4Outcome::SketchEditorAllEntities(cap) =
-        dispatch_r4(world, GuiR4Request::SketchEditorAllEntities)?
+        dispatch_r4(world, GuiR4Request::SketchEditorEntitiesAndControls)?
     else {
         return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
     };
@@ -67,9 +111,22 @@ fn when_run_sketch_editor(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_run_import_modals(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_run_sketch_editor_quick_primitives_and_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    let GuiR4Outcome::SketchEditorAllEntities(cap) =
+        dispatch_r4(world, GuiR4Request::SketchEditorQuickPrimitivesAndOps)?
+    else {
+        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
+    };
+    world.gui_state.shell_panels_r4.sketch_editor = Some(cap);
+    Ok(())
+}
+
+fn when_run_import_modal_preview_single(
+    world: &mut BddWorld,
+    format: ImportDialogFormatParam,
+) -> Result<(), StepError> {
     let GuiR4Outcome::ImportModalsPreview(cap) =
-        dispatch_r4(world, GuiR4Request::ImportModalsPreview)?
+        dispatch_r4(world, GuiR4Request::ImportModalPreviewSingle(format))?
     else {
         return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
     };
@@ -77,9 +134,9 @@ fn when_run_import_modals(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-// ── Pure Verifiers (public for negative unit tests) ───────────────────────────────────────
+// ── Pure Verifiers (public for negative unit tests) ──────────────────────────────────────────────
 
-pub fn verify_r4_workholding_wizard(
+pub fn verify_r4_workholding_wizard_apply(
     cap: &GuiR4WorkholdingWizardCapture,
     expected_wizard: GuiWorkholdingWizard,
 ) -> Result<(), StepError> {
@@ -108,6 +165,25 @@ pub fn verify_r4_workholding_wizard(
             cap.fixtures_or_sketches_added
         )));
     }
+    Ok(())
+}
+
+pub fn verify_r4_workholding_wizard_undo(
+    cap: &GuiR4WorkholdingWizardCapture,
+    expected_wizard: GuiWorkholdingWizard,
+) -> Result<(), StepError> {
+    if cap.wizard != expected_wizard {
+        return Err(StepError::Assertion(format!(
+            "wizard kind mismatch: expected {expected_wizard:?}, got {:?}",
+            cap.wizard
+        )));
+    }
+    if cap.setups_after_apply <= cap.setups_before {
+        return Err(StepError::Assertion(format!(
+            "workholding wizard {:?} did not add setups before undo: before={} after_apply={}",
+            cap.wizard, cap.setups_before, cap.setups_after_apply
+        )));
+    }
     if cap.setups_after_undo != cap.setups_before {
         return Err(StepError::Assertion(format!(
             "workholding wizard {:?} Undo did not restore setup count: before={} after_undo={}",
@@ -117,7 +193,18 @@ pub fn verify_r4_workholding_wizard(
     Ok(())
 }
 
-pub fn verify_r4_sketch_editor(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
+#[cfg(test)]
+pub fn verify_r4_workholding_wizard(
+    cap: &GuiR4WorkholdingWizardCapture,
+    expected_wizard: GuiWorkholdingWizard,
+) -> Result<(), StepError> {
+    verify_r4_workholding_wizard_apply(cap, expected_wizard)?;
+    verify_r4_workholding_wizard_undo(cap, expected_wizard)
+}
+
+pub fn verify_r4_sketch_editor_entities_and_controls(
+    cap: &GuiR4SketchEditorCapture,
+) -> Result<(), StepError> {
     if cap.entity_kinds_rendered < 9 || cap.text_typography_modes_rendered < 2 {
         return Err(StepError::Assertion(format!(
             "incomplete sketch entity editor coverage: entity_kinds={} typography_modes={}",
@@ -127,20 +214,14 @@ pub fn verify_r4_sketch_editor(cap: &GuiR4SketchEditorCapture) -> Result<(), Ste
     if !cap.snap_grid_toggled
         || !cap.construction_role_toggled
         || !cap.sub_layer_edited
-        || cap.quick_primitives_added < 5
-        || cap.quick_ops_created < 5
         || !cap.look_at_sketch_triggered
-        || !cap.regions_rebuilt_non_empty
     {
         return Err(StepError::Assertion(format!(
-            "sketch inspector edits failed: snap={} const={} layer={} quick_prims={} quick_ops={} look_at={} regions={}",
+            "sketch entity/control edits failed: snap={} const={} layer={} look_at={}",
             cap.snap_grid_toggled,
             cap.construction_role_toggled,
             cap.sub_layer_edited,
-            cap.quick_primitives_added,
-            cap.quick_ops_created,
-            cap.look_at_sketch_triggered,
-            cap.regions_rebuilt_non_empty
+            cap.look_at_sketch_triggered
         )));
     }
     if cap.frames_audited < 9 || !cap.exotic_glyph_violations.is_empty() {
@@ -152,35 +233,82 @@ pub fn verify_r4_sketch_editor(cap: &GuiR4SketchEditorCapture) -> Result<(), Ste
     Ok(())
 }
 
-pub fn verify_r4_import_modals(cap: &GuiR4ImportModalsCapture) -> Result<(), StepError> {
-    let vec_rep = cap.vector_modal_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing Vector Import modal stability report".to_string())
-    })?;
-    verify_modal_stability_report("Vector Import Modal", vec_rep)?;
-    let mesh_rep = cap.mesh_modal_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing Mesh Import modal stability report".to_string())
-    })?;
-    verify_modal_stability_report("Mesh Import Modal", mesh_rep)?;
-
-    if !cap.vector_layers_previewed
-        || cap.vector_imported_sketch_count == 0
-        || !cap.mesh_units_and_up_axis_previewed
-        || cap.mesh_imported_triangle_count == 0
+pub fn verify_r4_sketch_editor_quick_primitives_and_ops(
+    cap: &GuiR4SketchEditorCapture,
+) -> Result<(), StepError> {
+    if cap.quick_primitives_added < 5
+        || cap.quick_ops_created < 5
+        || !cap.regions_rebuilt_non_empty
+        || cap.frames_audited < 10
+        || !cap.exotic_glyph_violations.is_empty()
     {
         return Err(StepError::Assertion(format!(
-            "import modal commit failed: vec_preview={} vec_sketches={} mesh_preview={} mesh_tris={}",
-            cap.vector_layers_previewed,
-            cap.vector_imported_sketch_count,
-            cap.mesh_units_and_up_axis_previewed,
-            cap.mesh_imported_triangle_count
+            "sketch quick primitives/ops failed: quick_prims={} quick_ops={} regions={} frames={} glyphs={:?}",
+            cap.quick_primitives_added,
+            cap.quick_ops_created,
+            cap.regions_rebuilt_non_empty,
+            cap.frames_audited,
+            cap.exotic_glyph_violations
         )));
     }
     Ok(())
 }
 
+#[cfg(test)]
+pub fn verify_r4_sketch_editor(cap: &GuiR4SketchEditorCapture) -> Result<(), StepError> {
+    verify_r4_sketch_editor_entities_and_controls(cap)?;
+    if cap.quick_primitives_added < 5 || cap.quick_ops_created < 5 || !cap.regions_rebuilt_non_empty
+    {
+        return Err(StepError::Assertion(format!(
+            "sketch quick primitives/ops failed: quick_prims={} quick_ops={} regions={}",
+            cap.quick_primitives_added, cap.quick_ops_created, cap.regions_rebuilt_non_empty
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_import_modal_single(
+    cap: &GuiR4ImportModalsCapture,
+    format: ImportDialogFormatParam,
+) -> Result<(), StepError> {
+    match format {
+        ImportDialogFormatParam::Vector => {
+            let vec_rep = cap.vector_modal_stability.as_ref().ok_or_else(|| {
+                StepError::Assertion("missing Vector Import modal stability report".to_string())
+            })?;
+            verify_modal_stability_report("Vector Import Modal", vec_rep)?;
+            if !cap.vector_layers_previewed || cap.vector_imported_sketch_count == 0 {
+                return Err(StepError::Assertion(format!(
+                    "vector import modal commit failed: vec_preview={} vec_sketches={}",
+                    cap.vector_layers_previewed, cap.vector_imported_sketch_count
+                )));
+            }
+        }
+        ImportDialogFormatParam::Mesh => {
+            let mesh_rep = cap.mesh_modal_stability.as_ref().ok_or_else(|| {
+                StepError::Assertion("missing Mesh Import modal stability report".to_string())
+            })?;
+            verify_modal_stability_report("Mesh Import Modal", mesh_rep)?;
+            if !cap.mesh_units_and_up_axis_previewed || cap.mesh_imported_triangle_count == 0 {
+                return Err(StepError::Assertion(format!(
+                    "mesh import modal commit failed: mesh_preview={} mesh_tris={}",
+                    cap.mesh_units_and_up_axis_previewed, cap.mesh_imported_triangle_count
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_r4_import_modals(cap: &GuiR4ImportModalsCapture) -> Result<(), StepError> {
+    verify_r4_import_modal_single(cap, ImportDialogFormatParam::Vector)?;
+    verify_r4_import_modal_single(cap, ImportDialogFormatParam::Mesh)
+}
+
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
 
-fn then_verify_workholding_wizard(
+fn then_verify_workholding_wizard_apply(
     world: &mut BddWorld,
     wizard: GuiWorkholdingWizard,
 ) -> Result<(), StepError> {
@@ -190,25 +318,53 @@ fn then_verify_workholding_wizard(
         .workholding_wizard
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shell_panels_r4.workholding_wizard".to_string()))?;
-    verify_r4_workholding_wizard(cap, wizard)
+    verify_r4_workholding_wizard_apply(cap, wizard)
 }
 
-fn then_verify_sketch_editor(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_workholding_wizard_undo(
+    world: &mut BddWorld,
+    wizard: GuiWorkholdingWizard,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .shell_panels_r4
+        .workholding_wizard
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.workholding_wizard".to_string()))?;
+    verify_r4_workholding_wizard_undo(cap, wizard)
+}
+
+fn then_verify_sketch_editor_entities_and_controls(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .shell_panels_r4
         .sketch_editor
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shell_panels_r4.sketch_editor".to_string()))?;
-    verify_r4_sketch_editor(cap)
+    verify_r4_sketch_editor_entities_and_controls(cap)
 }
 
-fn then_verify_import_modals(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_sketch_editor_quick_primitives_and_ops(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .shell_panels_r4
+        .sketch_editor
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.sketch_editor".to_string()))?;
+    verify_r4_sketch_editor_quick_primitives_and_ops(cap)
+}
+
+fn then_verify_import_modal_single(
+    world: &mut BddWorld,
+    format: ImportDialogFormatParam,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .shell_panels_r4
         .import_modals
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shell_panels_r4.import_modals".to_string()))?;
-    verify_r4_import_modals(cap)
+    verify_r4_import_modal_single(cap, format)
 }

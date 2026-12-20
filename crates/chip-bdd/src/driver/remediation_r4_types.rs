@@ -5,44 +5,63 @@
 use crate::{
     builders::gui_harness::ModalStabilityReport,
     driver::GuiViewportRenderStats,
-    steps::params::{GuiWorkholdingWizard, SimHeatmapVisualMode},
+    steps::params::{
+        AsyncCorruptAssetParam, GuiWorkholdingWizard, ImportDialogFormatParam, M8ModalOptionsParam,
+        SettingsSectionGroupParam, SimHeatmapVisualMode, SpecialtyInspectorCardParam,
+    },
 };
 
 /// Single-dispatch request enum executed by [`crate::driver::BddDriver::gui_r4_execute`].
 #[derive(Debug, Clone)]
 pub enum GuiR4Request {
     // Feature 1: app_shell_menus_and_picking.feature
-    MenusAndCommands,
+    TopMenusAndSetupActions,
+    OperationCommandsAndProperties,
+    DeleteSelectedOperationForUndo,
     DockPanesAndDiagnostics,
-    AsyncLoaderAndErrors,
-    ViewportPickingAndGizmos,
-    ExtendedMcpControls {
+    BackplotWorkspacePanes,
+    AsyncValidLoaders,
+    AsyncCorruptAsset(AsyncCorruptAssetParam),
+    ViewportPickingWcsAndOps,
+    ViewportPickingSketchTabsMeasureGizmo,
+    ExtendedMcpControlsPositive {
+        session_id: String,
+        auth_token: Option<String>,
+    },
+    ExtendedMcpControlsInvalid {
         session_id: String,
         auth_token: Option<String>,
     },
     WelcomeAndSampleGallery,
     // Feature 2: workholding_wizards_and_sketch_editor.feature
-    WorkholdingWizard(GuiWorkholdingWizard),
-    SketchEditorAllEntities,
-    ImportModalsPreview,
+    WorkholdingWizardApply(GuiWorkholdingWizard),
+    SketchEditorEntitiesAndControls,
+    SketchEditorQuickPrimitivesAndOps,
+    ImportModalPreviewSingle(ImportDialogFormatParam),
     // Feature 3: settings_machine_gcode_and_simulation_ui.feature
-    SettingsAllSections,
+    SettingsSectionGroup(SettingsSectionGroupParam),
     MachineManagerCrud,
-    GcodePreviewAndSafetyGates,
-    SimulationUiControls,
+    GcodePreviewTabsAndProfile,
+    GcodeExportSafetyGates,
+    SimulationTransportAndPlayback,
+    SimulationScrubTolerancesAndMetrology,
     SimHeatmapVisual(SimHeatmapVisualMode),
     ViewportExtendedModes,
     // Feature 4 (`p45-m8` closing coverage): desktop_toolbar_overlays_and_panels_p45.feature
-    M8ToolbarAndSampleLoaders,
-    M8ViewportRotaryGpuCuttersMeasure,
-    M8SpecialtyInspectorCards,
+    M8ToolbarAndReloadBanner,
+    M8BuiltInSampleLoaders,
+    M8ViewportGpuHeightfieldCuttersMeasure,
+    M8ViewportRotarySectorAndGpuCylinder,
+    M8SpecialtyInspectorCard(SpecialtyInspectorCardParam),
     M8BrowserModelsAndTools,
-    M8SettingsMcpPropsPostTabs,
-    M8BackplotStockModesAndGcode,
+    M8SettingsMcpAndCustomMaterial,
+    M8PostProfileCloneAndTabs,
+    M8BackplotStockModes,
+    M8GcodeSplitPreviewExport,
     M8BridgeFocusAndJobs,
-    M8PickingOrientation,
+    M8PickingOrientationApply,
     M8CommandPaletteStatusDiagnostics,
-    M8WizardsVectorOptions,
+    M8ModalOptions(M8ModalOptionsParam),
 }
 
 /// Strongly-typed observation outcome returned by [`crate::driver::BddDriver::gui_r4_execute`].

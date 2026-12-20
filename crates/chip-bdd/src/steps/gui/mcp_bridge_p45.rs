@@ -32,6 +32,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the workspace contains an imported 3D model, a setup, and a cutting operation",
         given_workspace_contains_model_setup_and_op,
     );
+    reg.given(
+        "the connected automation agent has added a setup operation, fixture, and keep-out region on the live workspace",
+        when_agent_adds_op_fixture_keepout,
+    );
 
     reg.when(
         "the connected automation agent queries live workspace state and project details",
@@ -63,11 +67,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_desktop_workspace_remains_responsive_and_stable,
     );
     reg.then(
-        "the live desktop workspace reflects the added setup items cleanly and restores prior state across undo and redo",
-        then_live_workspace_reflects_edits_and_undo_redo,
+        "the live desktop workspace increments operation, fixture, and keep-out counts by 1",
+        then_live_workspace_increments_item_counts,
     );
     reg.then(
-        "the background toolpath generation and stock simulation complete on the desktop workspace and report valid cutting results",
+        "live workspace undo restores baseline item counts and redo re-applies the added items",
+        then_live_workspace_undo_redo_restores_counts,
+    );
+    reg.then(
+        "the background toolpath generation produces cutting segments and stock simulation reports positive removed volume and cycle time",
         then_background_generate_and_simulate_report_valid_results,
     );
     reg.then(
@@ -311,10 +319,8 @@ pub fn verify_workspace_layout_stability_and_ascii(
     Ok(())
 }
 
-/// Verifies Lever A Scenario 2 live authoring and atomic Undo/Redo restoration.
-pub fn verify_live_mcp_authoring_and_undo_redo(
-    cap: &GuiMcpAuthorUndoCapture,
-) -> Result<(), StepError> {
+/// Verifies live MCP authoring incremented operation, fixture, and keep-out counts by 1.
+pub fn verify_live_mcp_authoring_counts(cap: &GuiMcpAuthorUndoCapture) -> Result<(), StepError> {
     if !cap.all_add_calls_ok {
         return Err(StepError::Assertion(
             "one or more live MCP authoring calls (op_add / workholding_add / keepout_manage) failed"
@@ -341,6 +347,11 @@ pub fn verify_live_mcp_authoring_and_undo_redo(
             cap.undo_len_after_add
         )));
     }
+    Ok(())
+}
+
+/// Verifies live MCP Undo restores baseline item counts and Redo re-applies the added items.
+pub fn verify_live_mcp_undo_redo_counts(cap: &GuiMcpAuthorUndoCapture) -> Result<(), StepError> {
     if cap.undo_calls_applied != 3 || cap.redo_calls_applied != 3 {
         return Err(StepError::Assertion(format!(
             "expected 3 undo and 3 redo calls applied, got undo={} redo={}",
@@ -376,6 +387,15 @@ pub fn verify_live_mcp_authoring_and_undo_redo(
         )));
     }
     Ok(())
+}
+
+/// Verifies Lever A Scenario 2 live authoring and atomic Undo/Redo restoration.
+#[cfg(test)]
+pub fn verify_live_mcp_authoring_and_undo_redo(
+    cap: &GuiMcpAuthorUndoCapture,
+) -> Result<(), StepError> {
+    verify_live_mcp_authoring_counts(cap)?;
+    verify_live_mcp_undo_redo_counts(cap)
 }
 
 /// Verifies Lever A Scenario 3 async background `generate` & `simulate` completions.
@@ -486,14 +506,24 @@ fn then_desktop_workspace_remains_responsive_and_stable(
     )
 }
 
-fn then_live_workspace_reflects_edits_and_undo_redo(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_live_workspace_increments_item_counts(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .mcp_bridge_p45
         .author_undo
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.author_undo".to_string()))?;
-    verify_live_mcp_authoring_and_undo_redo(cap)
+    verify_live_mcp_authoring_counts(cap)
+}
+
+fn then_live_workspace_undo_redo_restores_counts(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .mcp_bridge_p45
+        .author_undo
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.author_undo".to_string()))?;
+    verify_live_mcp_undo_redo_counts(cap)
 }
 
 fn then_background_generate_and_simulate_report_valid_results(

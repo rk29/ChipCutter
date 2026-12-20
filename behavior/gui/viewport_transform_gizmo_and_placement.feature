@@ -9,21 +9,32 @@ Feature: 3D Viewport Transform Handle, Pivot Switching, and Multi-Part Grid Plac
     And the workspace contains an imported 3D model and a setup
     When I activate the 3D transform handle using the keyboard shortcut or Setup Inspector toggle
     And I press Escape to dismiss the 3D transform handle
-    Then the 3D transform handle activates cleanly and dismisses on Escape
+    Then the 3D transform handle activates in Translate and Rotate modes and becomes inactive after Escape
 
-  Scenario: Drag axial and planar handles on the 3D transform gadget with snapping enabled and revert the entire drag with a single undo step
+  Scenario: Dragging axial and planar handles on the 3D transform gadget with snapping moves the part by snapped increments
     Given an open desktop workspace
     And the workspace contains a placed part with the 3D transform handle active
     When I drag axial and planar handles on the 3D transform handle with snapping enabled
-    And I invoke undo
-    Then dragging the axial and planar handles moves the part by snapped increments and reverts completely in a single undo step
+    Then dragging the axial and planar handles moves the part by integer multiples of the snap step
 
-  Scenario: Switch the 3D transform gadget pivot between part center, bottom center, and work-coordinate origin while arranging multiple parts in a two-dimensional grid from the Setup Inspector
+  Scenario: Undoing a snapped 3D transform gadget drag restores the pre-drag part coordinates in a single undo step
+    Given an open desktop workspace
+    And the workspace contains a placed part with the 3D transform handle active
+    And axial and planar handles on the 3D transform handle have been dragged with snapping enabled
+    When I invoke undo
+    Then undo restores the pre-drag part coordinates in a single undo step
+
+  Scenario: Switching the 3D transform gadget pivot updates the handle anchor across part-center, bottom-center, and wcs-origin
     Given an open desktop workspace
     And the workspace contains multiple imported 3D part models in the setup
     When I switch the 3D transform handle pivot between part-center, bottom-center, and wcs-origin
-    And I arrange the setup parts in a two-dimensional grid from the Setup Inspector
-    Then switching the transform pivot updates the handle anchor and the Setup Inspector arranges the parts into a two-dimensional grid
+    Then switching the transform pivot updates the handle anchor to distinct part-center, bottom-center, and origin coordinates
+
+  Scenario: Arranging multiple parts in a two-dimensional grid from the Setup Inspector places non-overlapping rows
+    Given an open desktop workspace
+    And the workspace contains multiple imported 3D part models in the setup
+    When I arrange the setup parts in a two-dimensional grid from the Setup Inspector
+    Then the Setup Inspector arranges the parts into a multi-row two-dimensional grid
 
   Scenario: Render all axial, planar, and rotation handles alongside the live movement readout in the 3D viewport without visual corruption
     Given an open desktop workspace

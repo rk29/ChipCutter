@@ -38,6 +38,7 @@ use crate::{
         OpGeometryCapture, OpPasses3dHeightsLinkingCapture, OpPasses25dCapture, OpToolTabCapture,
     },
     registry::StepError,
+    steps::params::OpPasses25dStrategyParam,
 };
 
 fn make_specialty_tool(
@@ -259,7 +260,7 @@ pub(super) fn prepare_op_tool_library_workspace(
     Ok(())
 }
 
-pub(super) fn drive_op_tool_tab(
+pub(super) fn drive_op_tool_incompat_and_assign(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
@@ -274,8 +275,6 @@ pub(super) fn drive_op_tool_tab(
     let _ = ui.settle(2, "tool_tab_empty")?;
     cap.empty_tool_banner_rendered = ui.has_text_containing("Assign a tool above");
 
-    // 1. Open Active Cutter combo -> scroll to & toggle "Show incompatible" -> scroll to & pick
-    //    an "[Incompat]" drill -> verify incompatibility error banner renders!
     let _ = ui.select_row_combo_containing("Active Cutter", "Show incompatible")?;
     if ui.has_text_containing("[Incompat]") {
         let _ = ui.click_containing_last("[Incompat]")?;
@@ -285,17 +284,32 @@ pub(super) fn drive_op_tool_tab(
     let _ = ui.settle(2, "tool_tab_incompat")?;
     cap.incompatible_tool_warning_rendered = ui.has_text_containing("is not compatible with");
 
-    // 2. Assign compatible "6mm 3FL Flat Endmill" (which has a Mild Steel preset that mismatches
-    //    project Aluminum 6061-T6).
     let _ = ui.select_row_combo_containing("Active Cutter", "6mm 3FL Flat Endmill")?;
     let _ = ui.settle(2, "tool_tab_compat")?;
     cap.compatible_tool_assigned = ui.app.project().setups[0].operations[0]
         .tool_id
         .as_ref()
         .is_some_and(|id| id.0 == "r3_flat_6");
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // 3. Open Material Preset combo -> choose "Mild Steel Slotting" (Other Materials) -> verify
-    //    Mismatch badge renders -> click "Use Derived" -> click "+ Save Preset"!
+pub(super) fn drive_op_tool_preset_materialize(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpToolTabCapture, StepError> {
+    let mut cap = OpToolTabCapture::default();
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+    app.set_operation_tab(OperationTab::Tool);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "tool_tab_preset_init")?;
+    let _ = ui.select_row_combo_containing("Active Cutter", "6mm 3FL Flat Endmill")?;
+    let _ = ui.settle(2, "tool_tab_preset_compat")?;
+
     let _ = ui.select_row_combo_containing("Material Preset", "Mild Steel Slotting")?;
     let _ = ui.settle(2, "tool_tab_mismatch")?;
     cap.mismatched_preset_badge_rendered = ui.has_text_containing("Mismatch");
@@ -317,8 +331,26 @@ pub(super) fn drive_op_tool_tab(
             .map_or(0, |t| t.presets.len());
         cap.derived_preset_materialized = presets_after > presets_before;
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // 4. Coupled Spindle RPM edit with Lock Chipload ON -> verify cutting_feed_mm_min scaled!
+pub(super) fn drive_op_tool_coupled_feeds_and_reset(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpToolTabCapture, StepError> {
+    let mut cap = OpToolTabCapture::default();
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+    app.set_operation_tab(OperationTab::Tool);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "tool_tab_feeds_init")?;
+    let _ = ui.select_row_combo_containing("Active Cutter", "6mm 3FL Flat Endmill")?;
+    let _ = ui.settle(2, "tool_tab_feeds_compat")?;
+
     let _ = ui.edit_row_value("Spindle Speed", "15000")?;
     let _ = ui.settle(1, "tool_tab_rpm")?;
     {
@@ -326,7 +358,6 @@ pub(super) fn drive_op_tool_tab(
         cap.rpm_coupled_feed_updated = ov.spindle_rpm.is_some() && ov.cutting_feed_mm_min.is_some();
     }
 
-    // 5. Edit Surface Speed -> verify Spindle RPM updated!
     let rpm_before_vc = ui.app.project().setups[0].operations[0]
         .feed_overrides
         .spindle_rpm
@@ -339,8 +370,6 @@ pub(super) fn drive_op_tool_tab(
         .unwrap_or(0.0);
     cap.surface_speed_updated_rpm = (rpm_after_vc - rpm_before_vc).abs() > 1.0;
 
-    // 6. Toggle Lock Chipload OFF, edit Cutting Feed, Chipload, Lead/Ramp/Plunge Feed, Stepdown,
-    //    and shallow Stepover (to trigger RCT radial chip thinning info banner!).
     let _ = ui.click_exact("Lock Chipload")?;
     let _ = ui.edit_row_value("Cutting Feed", "950")?;
     let _ = ui.edit_row_value("Chipload (3 fl)", "0.03")?;
@@ -358,7 +387,6 @@ pub(super) fn drive_op_tool_tab(
         cap.rct_banner_rendered = ui.has_text_containing("RCT (");
     }
 
-    // 7. Change Coolant combo -> verify override set -> click per-row or top Reset!
     let cool_set = ui.select_row_combo_containing("Coolant", "Mist")?;
     let cool_ov_active = ui.app.project().setups[0].operations[0]
         .feed_overrides
@@ -496,14 +524,13 @@ pub(super) fn prepare_op_geometry_boundaries_workspace(
     Ok(())
 }
 
-pub(super) fn drive_op_geometry_tab(
+pub(super) fn drive_op_geometry_3d_boundaries(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
     let mut cap = OpGeometryCapture::default();
     let mut ui = UiDriver::inspector(app, ctx);
 
-    // 1. Adaptive3D (op 0): cycle Boundary Source & Tool Containment & Silhouette Fill Holes
     ui.app.set_active_setup_idx(0);
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -548,7 +575,6 @@ pub(super) fn drive_op_geometry_tab(
         }
     }
 
-    // 2. Render Deburr3D (op 3) and Undercut3D (op 4) Geometry tabs to cover their info banners.
     for op_idx in [3usize, 4usize] {
         ui.app.set_inspector_focus(InspectorFocus::Operation {
             setup_idx: 0,
@@ -557,8 +583,19 @@ pub(super) fn drive_op_geometry_tab(
         let _ = ui.settle(2, "geom_deburr_undercut")?;
     }
 
-    // 3. Rotary4AxisSim on non-rotary setup (shows warning banner) then on rotary setup 1 (shows
-    //    live resolved rotary window, Axial Source modes, Containment, Angular Presets!).
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_op_geometry_rotary_window(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpGeometryCapture, StepError> {
+    let mut cap = OpGeometryCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+    ui.app.set_operation_tab(OperationTab::Geometry);
+
+    ui.app.set_active_setup_idx(0);
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 5,
@@ -589,16 +626,27 @@ pub(super) fn drive_op_geometry_tab(
             cap.rotary_axial_modes_cycled += 1;
         }
     }
-    let _ = ui.select_row_combo_containing("Axial Containment", "Tool Center")?;
-    let _ = ui.select_row_combo_containing("Axial Containment", "Tool Outside")?;
+    for opt in ["Tool Center", "Tool Outside"] {
+        let _ = ui.select_row_combo_containing("Axial Containment", opt)?;
+    }
     for preset_lbl in ["0–180°", "±90°", "Full 360°"] {
         if ui.click_exact(preset_lbl)? {
             cap.rotary_angular_presets_cycled += 1;
         }
     }
 
-    // 4. Pocket2D (setup 0, op 1): toggle Pocket Area Mode & Open Outer Boundary, plus pick modes,
-    //    auto-expand, sketch "+ All", and Avoid / Keep-Out card!
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_op_geometry_pocket_contour_and_picks(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpGeometryCapture, StepError> {
+    let mut cap = OpGeometryCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+    ui.app.set_operation_tab(OperationTab::Geometry);
+
     ui.app.set_active_setup_idx(0);
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -613,7 +661,6 @@ pub(super) fn drive_op_geometry_tab(
     );
     cap.pocket_area_modes_toggled = open_outer && boss_mode && is_boss;
 
-    // Cycle interactive 3D pick targets & modes.
     for btn in [
         "Avoid / Keep-Out",
         "Cutting Area",
@@ -626,14 +673,20 @@ pub(super) fn drive_op_geometry_tab(
             cap.pick_targets_and_modes_cycled += 1;
         }
     }
-    // Click Sketch "+ All" quick select, "+ Coplanar", "+ Same Ø", and "Clear All".
-    let sk_add = ui.click_exact("+ All")?;
-    let had_sels = !ui.app.project().setups[0].operations[1]
-        .selections
-        .is_empty();
-    let _ = ui.click_exact("+ Coplanar")?;
-    let _ = ui.click_exact("+ Same Ø")?;
-    let clr = ui.click_exact("Clear All")?;
+    let mut sk_add = false;
+    let mut had_sels = false;
+    let mut clr = false;
+    for action_btn in ["+ All", "+ Coplanar", "+ Same Ø", "Clear All"] {
+        let ok = ui.click_exact(action_btn)?;
+        if action_btn == "+ All" {
+            sk_add = ok;
+            had_sels = !ui.app.project().setups[0].operations[1]
+                .selections
+                .is_empty();
+        } else if action_btn == "Clear All" {
+            clr = ok;
+        }
+    }
     cap.auto_expand_and_sketch_quick_add_worked = sk_add
         && had_sels
         && clr
@@ -641,20 +694,6 @@ pub(super) fn drive_op_geometry_tab(
             .selections
             .is_empty();
 
-    // Open Avoid / Keep-Out Regions card -> click "+ New Shared" -> click "Done" -> toggle
-    // "Avoid All Setup Fixtures" -> click "Detach to Local" -> "Save Local as Shared…" -> "Cancel".
-    let _ = ui.click_containing("Avoid / Keep-Out Regions")?;
-    let _ = ui.settle(2, "avoid_card_open")?;
-    let shared_before = ui.app.project().avoid_regions.len();
-    let new_shared = ui.click_exact("+ New Shared")?;
-    let shared_after = ui.app.project().avoid_regions.len();
-    let done_edit = ui.click_exact("Done")?;
-    let avoid_fix = ui.click_exact("Avoid All Setup Fixtures")?;
-    let detach = ui.click_exact("Detach to Local")?;
-    cap.shared_avoid_created_linked_edited_detached =
-        new_shared && shared_after > shared_before && done_edit && avoid_fix && detach;
-
-    // 5. Contour2D (setup 0, op 2): toggle "Clip to Stock Bounds"
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 2,
@@ -670,6 +709,35 @@ pub(super) fn drive_op_geometry_tab(
         _ => false,
     };
     cap.contour_stock_clip_toggled = clip_click && clip_after != clip_before;
+
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_op_geometry_shared_avoid(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpGeometryCapture, StepError> {
+    let mut cap = OpGeometryCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+    ui.app.set_active_setup_idx(0);
+    ui.app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 1,
+    });
+    ui.app.set_operation_tab(OperationTab::Geometry);
+    let _ = ui.settle(2, "geom_avoid_init")?;
+
+    let _ = ui.click_containing("Avoid / Keep-Out Regions")?;
+    let _ = ui.settle(2, "avoid_card_open")?;
+    let shared_before = ui.app.project().avoid_regions.len();
+    let new_shared = ui.click_exact("+ New Shared")?;
+    let shared_after = ui.app.project().avoid_regions.len();
+    let done_edit = ui.click_exact("Done")?;
+    let avoid_fix = ui.click_exact("Avoid All Setup Fixtures")?;
+    let detach = ui.click_exact("Detach to Local")?;
+    cap.shared_avoid_created_linked_edited_detached =
+        new_shared && shared_after > shared_before && done_edit && avoid_fix && detach;
 
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
@@ -759,15 +827,34 @@ pub(super) fn prepare_op_passes_25d_workspace(
     Ok(())
 }
 
-pub(super) fn drive_op_passes_25d(
+pub(super) fn drive_op_passes_25d_strategy(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
+    strategy: OpPasses25dStrategyParam,
 ) -> Result<OpPasses25dCapture, StepError> {
     let mut cap = OpPasses25dCapture::default();
     let mut ui = UiDriver::inspector(app, ctx);
     ui.app.set_operation_tab(OperationTab::Passes);
 
-    // 1. Facing (op 0): Cut Mode, Auto Longest XY off (reveals Pass Angle), Avoid Overhangs
+    match strategy {
+        OpPasses25dStrategyParam::Facing => drive_passes_facing(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::Pocket2d => drive_passes_pocket2d(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::Contour2d => drive_passes_contour2d(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::DrillBore => drive_passes_drill_bore(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::ThreadMill => drive_passes_thread_mill(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::ChamferTrace => drive_passes_chamfer(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::VCarve => drive_passes_vcarve(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::SlotUndercut => drive_passes_slot_undercut(&mut ui, &mut cap)?,
+        OpPasses25dStrategyParam::Dovetail => drive_passes_dovetail(&mut ui, &mut cap)?,
+    }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+fn drive_passes_facing(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 0,
@@ -780,33 +867,54 @@ pub(super) fn drive_op_passes_25d(
         || ui.click_exact("Auto Longest XY")?;
     let _ = ui.click_exact("Avoid Model Overhangs")?;
     cap.facing_controls_updated = cut_m || auto_off;
+    Ok(())
+}
 
-    // 2. Pocket2D (op 1): Zig-Zag -> Adaptive (shows 2D Adaptive Clearing card + Chip Thinning!),
-    //    plus Rest Machining & Feed Optimization cards!
+fn drive_passes_pocket2d(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 1,
     });
     let _ = ui.settle(2, "p25_pocket")?;
-    let zz = ui.click_exact("Zig-Zag")?;
-    let adp = ui.click_exact("Adaptive")?;
+    let mut zz = false;
+    let mut adp = false;
+    for btn in ["Zig-Zag", "Adaptive"] {
+        let ok = ui.click_exact(btn)?;
+        if btn == "Zig-Zag" {
+            zz = ok;
+        } else {
+            adp = ok;
+        }
+    }
     let is_adp = matches!(
         ui.app.project().setups[0].operations[1].resolved_strategy(),
         StrategyParams::Pocket2D(p) if matches!(p.strategy, PocketStrategyKind::Adaptive(_))
     );
     let _ = ui.select_row_combo_containing("Cut Direction", "Conventional")?;
-    let _ = ui.click_exact("Offset")?;
-    let _ = ui.click_exact("Adaptive")?;
+    for btn in ["Offset", "Adaptive"] {
+        let _ = ui.click_exact(btn)?;
+    }
     cap.pocket_modes_and_adaptive_card_updated = zz && adp && is_adp;
 
-    // Rest Machining & Feed Optimization cards (present on Pocket2D!).
     let rest_on = ui.select_row_combo_containing("Rest Source", "Previous")?;
-    let feed_opt = ui.click_containing("Enable Feed Optimization")?
-        || ui.click_containing("Feed Optimization")?;
+    let mut feed_opt = false;
+    for needle in ["Enable Feed Optimization", "Feed Optimization"] {
+        if ui.click_containing(needle)? {
+            feed_opt = true;
+            break;
+        }
+    }
     cap.rest_and_feed_opt_cards_toggled = rest_on || feed_opt;
+    Ok(())
+}
 
-    // 3. Contour2D (op 2): Compensation, Finish Pass Feed Override, Holding Tabs (Triangular ->
-    //    Rectangular, Automatic -> By Spacing -> Manual -> Pick Tab Points -> remove anchor!).
+fn drive_passes_contour2d(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 2,
@@ -814,7 +922,6 @@ pub(super) fn drive_op_passes_25d(
     let _ = ui.settle(2, "p25_contour")?;
     let comp_ch = ui.select_row_combo_containing("Compensation", "Right")?;
     let _ = ui.click_exact("Override")?;
-    // Enable Holding Tabs checkbox on the "Holding Tabs" row.
     if let Some(lbl_rect) =
         super::ui_helpers::find_visible_text_rect(&ui.last_shapes, "Holding Tabs", true)
     {
@@ -823,14 +930,32 @@ pub(super) fn drive_op_passes_25d(
             "toggle_tabs",
         )?;
     }
-    let rect_tab = ui.click_exact("Rectangular")?;
-    let tri_tab = ui.click_exact("Triangular")?;
-    let man_tab = ui.click_exact("Manual")?;
-    // Switching to Manual automatically engages 3D tab picking ("Stop 3D Tab Picking"); toggle it
-    // off and back on to exercise both toggle states and verify the manual anchor list footer.
-    let stop_pick = ui.click_exact("Stop 3D Tab Picking")?;
-    let pick_tab = ui.click_exact("Pick Tab Points in 3D Viewport")?;
-    let _ = ui.click_exact("Stop 3D Tab Picking")?;
+    let mut rect_tab = false;
+    let mut tri_tab = false;
+    let mut man_tab = false;
+    let mut stop_pick = false;
+    let mut pick_tab = false;
+    for (idx, lbl) in [
+        "Rectangular",
+        "Triangular",
+        "Manual",
+        "Stop 3D Tab Picking",
+        "Pick Tab Points in 3D Viewport",
+        "Stop 3D Tab Picking",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let ok = ui.click_exact(lbl)?;
+        match idx {
+            0 => rect_tab = ok,
+            1 => tri_tab = ok,
+            2 => man_tab = ok,
+            3 => stop_pick = ok,
+            4 => pick_tab = ok,
+            _ => {}
+        }
+    }
     let is_manual_tri = matches!(
         ui.app.project().setups[0].operations[2].resolved_strategy(),
         StrategyParams::Contour2D(c)
@@ -840,21 +965,35 @@ pub(super) fn drive_op_passes_25d(
     );
     cap.contour_passes_and_holding_tabs_updated = comp_ch && rect_tab && tri_tab && is_manual_tri;
     cap.manual_tab_footer_and_removal_worked = man_tab && (stop_pick || pick_tab);
+    Ok(())
+}
 
-    // 4. DrillBore (op 3): cycle Hole Mode & Drill Cycle (Deep Peck / Chip-Break / Helical Bore)
+fn drive_passes_drill_bore(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 3,
     });
     let _ = ui.settle(2, "p25_drill")?;
-    let cyc1 = ui.select_row_combo_containing("Drill Cycle", "Chip-Break")?;
-    let cyc2 = ui.select_row_combo_containing("Drill Cycle", "Deep Peck")?;
+    let mut cyc_ok = false;
+    for cycle in ["Chip-Break", "Deep Peck"] {
+        if ui.select_row_combo_containing("Drill Cycle", cycle)? {
+            cyc_ok = true;
+        }
+    }
     let dec_peck = ui.click_exact("Enable")?;
     let hel_mode = ui.select_row_combo_containing("Hole Mode", "Helical")?;
     let bore_pitch = ui.click_exact("Override Pitch/Rev")?;
-    cap.drill_modes_and_cycles_updated = (cyc1 || cyc2) && (dec_peck || hel_mode || bore_pitch);
+    cap.drill_modes_and_cycles_updated = cyc_ok && (dec_peck || hel_mode || bore_pitch);
+    Ok(())
+}
 
-    // 5. ThreadMill (op 4): switch Thread Standard & pick designation
+fn drive_passes_thread_mill(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 4,
@@ -865,8 +1004,13 @@ pub(super) fn drive_op_passes_25d(
     let hand_ch = ui.select_row_combo_containing("Hand", "Left")?
         || ui.select_row_combo_containing("Thread Side", "External")?;
     cap.thread_mill_standard_and_spec_updated = std_ch || hand_ch;
+    Ok(())
+}
 
-    // 6. ChamferTrace (op 5): switch Mode Edge Chamfer <-> Curve Trace & Sharp Edge <-> Modeled Bevel
+fn drive_passes_chamfer(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 5,
@@ -876,23 +1020,46 @@ pub(super) fn drive_op_passes_25d(
     let sh_edge = ui.click_exact("Sharp Edge")?;
     let trace_m = ui.select_row_combo_containing("Mode", "Curve Trace")?;
     cap.chamfer_modes_updated = mod_bev && sh_edge && trace_m;
+    Ok(())
+}
 
-    // 7. VCarve (op 6): toggle Limit Max Depth OFF (full-depth info banner) & back ON, pick flat
-    //    clearing tool, switch clearing preset, & test Male Plug inlay mode
+fn drive_passes_vcarve(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 6,
     });
     let _ = ui.settle(2, "p25_vcarve")?;
-    let lim_off = ui.click_exact("Limit Max Depth")?;
-    let lim_on = ui.click_exact("Limit Max Depth")?;
+    let mut lim_off = false;
+    let mut lim_on = false;
+    for (idx, lbl) in [
+        "Limit Max Depth",
+        "Limit Max Depth",
+        "Male Plug",
+        "Female Cavity",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let ok = ui.click_exact(lbl)?;
+        if idx == 0 {
+            lim_off = ok;
+        } else if idx == 1 {
+            lim_on = ok;
+        }
+    }
     let clr_tool = ui.select_row_combo_containing("Clearing Tool", "6mm 3FL")?;
     let _ = ui.select_row_combo_containing("Clearing Preset", "Auto")?;
-    let _ = ui.click_exact("Male Plug")?;
-    let _ = ui.click_exact("Female Cavity")?;
     cap.vcarve_depth_and_clearing_tool_updated = lim_off && lim_on && clr_tool;
+    Ok(())
+}
 
-    // 8. SlotUndercut (op 7) & Dovetail (op 8)
+fn drive_passes_slot_undercut(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 7,
@@ -901,7 +1068,14 @@ pub(super) fn drive_op_passes_25d(
     let slt_ch = ui.select_row_combo_containing("Entry", "Center")?
         || ui.select_row_combo_containing("Cut Side", "Right")?
         || ui.has_text_containing("T-Slot");
+    cap.slot_undercut_and_dovetail_updated = slt_ch;
+    Ok(())
+}
 
+fn drive_passes_dovetail(
+    ui: &mut UiDriver<'_>,
+    cap: &mut OpPasses25dCapture,
+) -> Result<(), StepError> {
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 8,
@@ -909,10 +1083,8 @@ pub(super) fn drive_op_passes_25d(
     let _ = ui.settle(2, "p25_dovetail")?;
     let dvt_ch =
         ui.select_row_combo_containing("Cut Side", "Right")? || ui.has_text_containing("Dovetail");
-    cap.slot_undercut_and_dovetail_updated = slt_ch && dvt_ch;
-
-    cap.frames_audited = ui.frames_audited;
-    Ok(cap)
+    cap.slot_undercut_and_dovetail_updated = dvt_ch;
+    Ok(())
 }
 
 // ── Scenario 4: 3D Surfacing, Deburr3D, Rotary Passes, Heights & Linking Tabs ────────────────────
@@ -1023,7 +1195,7 @@ pub(super) fn prepare_op_passes_3d_rotary_workspace(
     Ok(())
 }
 
-pub(super) fn drive_op_passes_3d_heights_linking(
+pub(super) fn drive_op_passes_3d_and_rotary(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpPasses3dHeightsLinkingCapture, StepError> {
@@ -1031,7 +1203,6 @@ pub(super) fn drive_op_passes_3d_heights_linking(
     let mut ui = UiDriver::inspector(app, ctx);
     ui.app.set_operation_tab(OperationTab::Passes);
 
-    // 1. 3D Surfacing passes (Adaptive3D=0, Waterline3D=1, Parallel3D=2, Scallop3D=3, Pencil3D=4)
     let surface_checks: &[(usize, &str)] = &[
         (0, "Land on flat plateaus"),
         (1, "Subdivide shallow Z bands"),
@@ -1048,7 +1219,6 @@ pub(super) fn drive_op_passes_3d_heights_linking(
             cap.surface_3d_strategies_updated += 1;
         }
     }
-    // Op 4: Pencil3D (edit Offset Passes -> 2 so Offset Stepover row renders too!)
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 4,
@@ -1058,7 +1228,6 @@ pub(super) fn drive_op_passes_3d_heights_linking(
         cap.surface_3d_strategies_updated += 1;
     }
 
-    // 2. Deburr3D (5) & Undercut3D (6)
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 5,
@@ -1073,7 +1242,6 @@ pub(super) fn drive_op_passes_3d_heights_linking(
     let und_ok = ui.has_text_containing("Undercut");
     cap.deburr3d_and_undercut3d_updated = deb_ok && und_ok;
 
-    // 3. Rotary2Linear (7), Rotary4AxisSim (8), and Indexed Rotary card on Pocket2D (9)
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 7,
@@ -1085,9 +1253,17 @@ pub(super) fn drive_op_passes_3d_heights_linking(
         op_idx: 8,
     });
     let _ = ui.settle(2, "p3d_r4s")?;
-    let r4s_pat = ui.select_row_combo_containing("Pattern", "Axial")?
-        || ui.select_row_combo_containing("Pattern", "Flowline")?
-        || ui.select_row_combo_containing("Tilt / Offset", "Offset")?;
+    let mut r4s_pat = false;
+    for (row, opt) in [
+        ("Pattern", "Axial"),
+        ("Pattern", "Flowline"),
+        ("Tilt / Offset", "Offset"),
+    ] {
+        if ui.select_row_combo_containing(row, opt)? {
+            r4s_pat = true;
+            break;
+        }
+    }
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
         op_idx: 9,
@@ -1095,9 +1271,17 @@ pub(super) fn drive_op_passes_3d_heights_linking(
     let _ = ui.settle(2, "p3d_indexed")?;
     let saw_rot_card = ui.has_text_containing("4th-Axis") || ui.has_text_containing("Indexed");
     cap.rotary_strategies_and_indexed_card_updated = r2l_cusp && r4s_pat && saw_rot_card;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    // 4. OperationTab::Heights on Rotary4AxisSim (8 -> shows R_max/R_min & rotary notice) and
-    //    VCarve (10 -> shows Flat Depth notice), toggle Show Z-Planes, switch Bottom Ref!
+pub(super) fn drive_op_heights_planes_and_banners(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpPasses3dHeightsLinkingCapture, StepError> {
+    let mut cap = OpPasses3dHeightsLinkingCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+
     ui.app.set_operation_tab(OperationTab::Heights);
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -1123,9 +1307,18 @@ pub(super) fn drive_op_passes_3d_heights_linking(
     cap.heights_contextual_and_error_banners_rendered =
         saw_rot_notice && saw_vcarve_notice && saw_valid_or_err;
 
-    // 5. OperationTab::Linking on Pocket2D (9): cycle Retract Policy, Entry Mode (Helical ->
-    //    Linear -> Plunge -> Pre-Drilled Point showing Pre-Drill X/Y), toggle Mirror Lead-In off
-    //    to reveal independent Tangent Lead-Out controls!
+    let _ = HeightReference::ModelBottom;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_op_linking_retract_entry_and_leads(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpPasses3dHeightsLinkingCapture, StepError> {
+    let mut cap = OpPasses3dHeightsLinkingCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+
     ui.app.set_operation_tab(OperationTab::Linking);
     ui.app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -1160,8 +1353,6 @@ pub(super) fn drive_op_passes_3d_heights_linking(
             .lead_out_same_as_in;
     cap.linking_lead_in_and_independent_lead_out_toggled = mirror_off && lead_out_shown;
 
-    // Ensure HeightReference import is actively referenced cleanly.
-    let _ = HeightReference::ModelBottom;
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }

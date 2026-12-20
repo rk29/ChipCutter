@@ -72,6 +72,5 @@ impl StepParam for WorkspaceThemeKind {
 /// Registers Phase 47 domain `StepParam` types on `reg`.
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<GrainRotationMode>();
-    reg.register_param::<PartPatternUiMode>();
     reg.register_param::<WorkspaceThemeKind>();
 }

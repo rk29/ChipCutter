@@ -35,6 +35,8 @@ use crate::{
         pump_ui_frame, verify_modal_stability_report,
     },
     registry::StepError,
+    steps::params::{ImportDialogFormatParam, WorkholdingWizardParam},
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -53,13 +55,24 @@ fn undo_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn then_undo_restores_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_undo_restores_tool_library_embed(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .inspectors_modals
         .tool_library
         .as_ref()
         .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
+    verify_tool_library_embed_undo(cap)
+}
+
+/// Pure read-only verifier for Tool Library embed Undo.
+pub fn verify_tool_library_embed_undo(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
+    if cap.project_tools_after_embed <= cap.project_tools_before {
+        return Err(StepError::Assertion(format!(
+            "precondition failed: embed did not increase project tools (before={}, after_embed={})",
+            cap.project_tools_before, cap.project_tools_after_embed
+        )));
+    }
     if cap.project_tools_after_undo != cap.project_tools_before {
         return Err(StepError::Assertion(format!(
             "Undo did not restore prior project tool count: before={}, after_embed={}, after_undo={}",
@@ -109,10 +122,17 @@ pub(super) fn when_open_tool_library_dialog(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-pub(super) fn when_manage_tool_library_cutters_and_embed(
+pub(super) fn given_tool_embedded_from_library_dialog(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    world.require_gui("when_manage_tool_library_cutters_and_embed")?;
+    when_open_tool_library_dialog(world)?;
+    when_tool_library_fusion_import_and_embed(world)
+}
+
+pub(super) fn when_tool_library_create_edit_and_preset(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_tool_library_create_edit_and_preset")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
 
@@ -121,7 +141,6 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-
     let screen = egui::vec2(1280.0, 900.0);
 
     // 1. Click "+ New Cutter" inside ToolLibraryModal.
@@ -180,15 +199,13 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
         }
     }
 
-    // 3. Manage material cutting presets by scrolling the right detail pane to "+ Preset" and
-    //    clicking it!
+    // 3. Manage material cutting presets by scrolling to "+ Preset" and clicking it.
     let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
     let presets_before = app
         .global_tools()
         .tools
         .get(sel_idx)
         .map_or(0, |t| t.presets.len());
-    let mut preset_shapes = Vec::new();
     let mut add_preset_rect = None;
     for scroll_step in 0..8 {
         ft += 0.05;
@@ -206,7 +223,7 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
                 },
             ]
         };
-        preset_shapes = pump_ui_frame(&ctx, screen, ft, events, |ui| {
+        let preset_shapes = pump_ui_frame(&ctx, screen, ft, events, |ui| {
             app.render_headless_modals_frame(ui.ctx());
         });
         if let Some(r) = find_text_rect(&preset_shapes, "+ Preset") {
@@ -214,7 +231,6 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
             break;
         }
     }
-    let _ = &preset_shapes;
     let mut managed_presets = false;
     if let Some(add_preset_rect) = add_preset_rect {
         ft += 0.05;
@@ -242,7 +258,40 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
             .is_some_and(|t| t.presets.len() > presets_before);
     }
 
-    // 4. Clone selected custom cutter via the real "Duplicate Tool" button.
+    app.close_all_modals();
+    world.gui_state.inspectors_modals.frame_time = ft;
+    if let Some(cap) = world.gui_state.inspectors_modals.tool_library.as_mut() {
+        cap.created_cutter = created_cutter;
+        cap.edited_geometry = edited_geometry;
+        cap.managed_presets = managed_presets;
+    }
+    Ok(())
+}
+
+pub(super) fn when_tool_library_clone_and_delete(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_tool_library_clone_and_delete")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let screen = egui::vec2(1280.0, 900.0);
+
+    // Ensure a custom cutter is selected before cloning & deleting.
+    ft += 0.05;
+    let init_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    if let Some(new_rect) = find_text_rect_containing(&init_shapes, "+ New Cutter") {
+        ft += 0.05;
+        let _ = pump_ui_frame(&ctx, screen, ft, click_primary(new_rect.center()), |ui| {
+            app.render_headless_modals_frame(ui.ctx());
+        });
+    }
+
     let count_before_clone = app.global_tools().tools.len();
     ft += 0.05;
     let clone_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
@@ -257,7 +306,6 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
     });
     let cloned_cutter = app.global_tools().tools.len() > count_before_clone;
 
-    // 5. Delete the cloned cutter via the real "Delete Tool" button.
     ft += 0.05;
     let del_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -271,7 +319,30 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
     });
     let deleted_cutter = app.global_tools().tools.len() == count_before_clone;
 
-    // 6. Import a Fusion 360 `.json` tool library through the real headless importer.
+    app.close_all_modals();
+    world.gui_state.inspectors_modals.frame_time = ft;
+    if let Some(cap) = world.gui_state.inspectors_modals.tool_library.as_mut() {
+        cap.cloned_cutter = cloned_cutter;
+        cap.deleted_cutter = deleted_cutter;
+    }
+    Ok(())
+}
+
+pub(super) fn when_tool_library_fusion_import_and_embed(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_tool_library_fusion_import_and_embed")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let screen = egui::vec2(1280.0, 900.0);
+
+    // Import a Fusion 360 `.json` tool library through the real headless importer.
     let fusion_json = r#"{
         "data": [{
             "guid": "p44-m6-fusion-endmill",
@@ -287,7 +358,7 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
         .map_err(|e| StepError::Execution(format!("fusion import failed: {e}")))?;
     let imported_fusion_tools = report.imported_tool_count;
 
-    // 7. Embed selected tool into project via real "Sync / Embed into Active Project" button.
+    // Embed selected tool into project via real "Sync / Embed into Active Project" button.
     let project_tools_before = app.project().tools.len();
     ft += 0.05;
     let embed_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
@@ -323,11 +394,6 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
     world.gui_state.inspectors_modals.frame_time = ft;
     world.gui_state.inspectors_modals.undo_hook = Some(undo_tool_library_embed);
     if let Some(cap) = world.gui_state.inspectors_modals.tool_library.as_mut() {
-        cap.created_cutter = created_cutter;
-        cap.edited_geometry = edited_geometry;
-        cap.cloned_cutter = cloned_cutter;
-        cap.deleted_cutter = deleted_cutter;
-        cap.managed_presets = managed_presets;
         cap.imported_fusion_tools = imported_fusion_tools;
         cap.project_tool_inspector_rendered = project_tool_inspector_rendered;
         cap.project_tools_before = project_tools_before;
@@ -338,33 +404,84 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 5 (`tool-library`).
-pub fn verify_tool_library_modal_capture(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for Tool Library cutter creation, geometry edit, and preset addition.
+pub fn verify_tool_library_create_edit_preset(
+    cap: &ToolLibraryModalCapture,
+) -> Result<(), StepError> {
     verify_modal_stability_report("tool-library", &cap.stability)?;
-    if !cap.created_cutter
-        || !cap.edited_geometry
-        || !cap.cloned_cutter
-        || !cap.deleted_cutter
-        || !cap.managed_presets
-        || cap.imported_fusion_tools == 0
-        || !cap.project_tool_inspector_rendered
-        || cap.project_tools_after_embed <= cap.project_tools_before
-    {
+    if !cap.created_cutter || !cap.edited_geometry || !cap.managed_presets {
         return Err(StepError::Assertion(format!(
-            "Tool Library workflow incomplete: {cap:?}"
+            "Tool Library create/edit/preset workflow incomplete: {cap:?}"
         )));
     }
     Ok(())
 }
 
-pub(super) fn then_verify_tool_library_modal(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Tool Library clone & delete workflow.
+pub fn verify_tool_library_clone_delete(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
+    if !cap.cloned_cutter || !cap.deleted_cutter {
+        return Err(StepError::Assertion(format!(
+            "Tool Library clone/delete workflow incomplete: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Fusion 360 import & project embed workflow.
+pub fn verify_tool_library_fusion_and_embed(
+    cap: &ToolLibraryModalCapture,
+) -> Result<(), StepError> {
+    if cap.imported_fusion_tools == 0
+        || !cap.project_tool_inspector_rendered
+        || cap.project_tools_after_embed <= cap.project_tools_before
+    {
+        return Err(StepError::Assertion(format!(
+            "Tool Library Fusion import / embed workflow incomplete: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_tool_library_modal_capture(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
+    verify_tool_library_create_edit_preset(cap)?;
+    verify_tool_library_clone_delete(cap)?;
+    verify_tool_library_fusion_and_embed(cap)
+}
+
+pub(super) fn then_verify_tool_library_create_edit_preset(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .inspectors_modals
         .tool_library
         .as_ref()
         .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
-    verify_tool_library_modal_capture(cap)
+    verify_tool_library_create_edit_preset(cap)
+}
+
+pub(super) fn then_verify_tool_library_clone_delete(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .tool_library
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
+    verify_tool_library_clone_delete(cap)
+}
+
+pub(super) fn then_verify_tool_library_fusion_and_embed(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .tool_library
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("tool_library".to_string()))?;
+    verify_tool_library_fusion_and_embed(cap)
 }
 
 // ── Scenario 6: Machine Manager & Post Profile Inspector Modals ──────────────────────────────────
@@ -588,38 +705,61 @@ pub(super) fn when_manage_post_profiles_in_dialog(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 6 (`machine-manager` & `post-profile-inspector`).
-pub fn verify_machine_post_modals_capture(cap: &MachinePostModalsCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for Machine Manager dialog.
+pub fn verify_machine_manager_modal(cap: &MachinePostModalsCapture) -> Result<(), StepError> {
     let m_stab = cap
         .machine_stability
         .as_ref()
         .ok_or_else(|| StepError::Assertion("missing machine_stability report".to_string()))?;
-    let p_stab = cap
-        .post_stability
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion("missing post_stability report".to_string()))?;
     verify_modal_stability_report("machine-manager", m_stab)?;
-    verify_modal_stability_report("post-profile-inspector", p_stab)?;
-    if !cap.builtin_machine_readonly
-        || !cap.custom_machine_cloned_edited_deleted
-        || !cap.builtin_post_readonly
-        || !cap.custom_post_cloned_edited_deleted
-    {
+    if !cap.builtin_machine_readonly || !cap.custom_machine_cloned_edited_deleted {
         return Err(StepError::Assertion(format!(
-            "Machine Manager / Post Profile read-only or clone/edit/delete check failed: {cap:?}"
+            "Machine Manager read-only or clone/edit/delete check failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-pub(super) fn then_verify_machine_and_post_modals(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Post-Processor Profile dialog.
+pub fn verify_post_profile_modal(cap: &MachinePostModalsCapture) -> Result<(), StepError> {
+    let p_stab = cap
+        .post_stability
+        .as_ref()
+        .ok_or_else(|| StepError::Assertion("missing post_stability report".to_string()))?;
+    verify_modal_stability_report("post-profile-inspector", p_stab)?;
+    if !cap.builtin_post_readonly || !cap.custom_post_cloned_edited_deleted {
+        return Err(StepError::Assertion(format!(
+            "Post Profile read-only or clone/edit/delete check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_machine_post_modals_capture(cap: &MachinePostModalsCapture) -> Result<(), StepError> {
+    verify_machine_manager_modal(cap)?;
+    verify_post_profile_modal(cap)
+}
+
+pub(super) fn then_verify_machine_manager_modal(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .inspectors_modals
         .machine_post_modals
         .as_ref()
         .ok_or_else(|| StepError::MissingState("machine_post_modals".to_string()))?;
-    verify_machine_post_modals_capture(cap)
+    verify_machine_manager_modal(cap)
+}
+
+pub(super) fn then_verify_post_profile_modal(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .machine_post_modals
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("machine_post_modals".to_string()))?;
+    verify_post_profile_modal(cap)
 }
 
 // ── Scenario 7: Settings & Project Properties Modals ─────────────────────────────────────────────
@@ -859,17 +999,13 @@ pub(super) fn when_update_project_properties_dialog(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 7 (`settings` & `project-properties`).
-pub fn verify_settings_and_props_capture(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for Application Settings dialog.
+pub fn verify_settings_modal_only(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
     let s_stab = cap
         .settings_stability
         .as_ref()
         .ok_or_else(|| StepError::Assertion("missing settings stability report".to_string()))?;
-    let p_stab = cap.project_props_stability.as_ref().ok_or_else(|| {
-        StepError::Assertion("missing project properties stability report".to_string())
-    })?;
     verify_modal_stability_report("settings", s_stab)?;
-    verify_modal_stability_report("project-properties", p_stab)?;
     for sec in SettingsSection::ALL {
         if !cap.rendered_settings_sections.contains(&sec) {
             return Err(StepError::Assertion(format!(
@@ -881,17 +1017,48 @@ pub fn verify_settings_and_props_capture(cap: &SettingsAndPropsCapture) -> Resul
         || !cap.display_units_switched
         || !cap.prefs_toggled
         || !cap.mcp_controls_rendered
-        || !cap.project_name_updated
-        || !cap.project_material_updated
     {
         return Err(StepError::Assertion(format!(
-            "Settings / Project Properties workflow incomplete: {cap:?}"
+            "Application Settings workflow incomplete: {cap:?}"
         )));
     }
     Ok(())
 }
 
-pub(super) fn then_verify_settings_and_project_properties(
+/// Pure read-only verifier for Project Properties dialog.
+pub fn verify_project_properties_modal_only(
+    cap: &SettingsAndPropsCapture,
+) -> Result<(), StepError> {
+    let p_stab = cap.project_props_stability.as_ref().ok_or_else(|| {
+        StepError::Assertion("missing project properties stability report".to_string())
+    })?;
+    verify_modal_stability_report("project-properties", p_stab)?;
+    if !cap.project_name_updated || !cap.project_material_updated {
+        return Err(StepError::Assertion(format!(
+            "Project Properties workflow incomplete: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_settings_and_props_capture(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
+    verify_settings_modal_only(cap)?;
+    verify_project_properties_modal_only(cap)
+}
+
+pub(super) fn then_verify_settings_modal_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .settings_project_props
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("settings_project_props".to_string()))?;
+    verify_settings_modal_only(cap)
+}
+
+pub(super) fn then_verify_project_properties_modal_only(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let cap = world
@@ -900,7 +1067,7 @@ pub(super) fn then_verify_settings_and_project_properties(
         .settings_project_props
         .as_ref()
         .ok_or_else(|| StepError::MissingState("settings_project_props".to_string()))?;
-    verify_settings_and_props_capture(cap)
+    verify_project_properties_modal_only(cap)
 }
 
 // ── Scenario 8: Workholding Wizards & Mesh/Vector Import Modals ──────────────────────────────────
@@ -926,245 +1093,419 @@ fn ensure_wizards_capture(world: &mut BddWorld) -> &mut WizardsAndImportsCapture
         })
 }
 
-pub(super) fn when_run_workholding_wizard_dialogs(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_run_workholding_wizard_dialogs")?;
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-    let app = world
-        .gui_state
-        .app
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-
-    // 1. Flip-Jig Wizard
-    app.close_all_modals();
-    app.open_flip_jig_wizard_modal(0);
-    let flip_jig_stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "flip-jig-wizard",
-        WIN_FLIP_JIG_WIZARD,
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-    let setups_before = app.project().setups.len();
-    let plan = app
-        .run_flip_jig_wizard_headless(FlipJigConfig::default())
-        .map_err(StepError::Execution)?;
-    let flip_jig_applied =
-        app.project().setups.len() > setups_before && !plan.pin_centers_setup1_wcs.is_empty();
-
-    // 2. Fixture-Plate Wizard
-    app.close_all_modals();
-    app.open_fixture_plate_wizard_modal(0);
-    let fixture_plate_stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "fixture-plate-wizard",
-        WIN_FIXTURE_PLATE_WIZARD,
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-    let rep = app
-        .run_fixture_plate_wizard_headless(FixturePlateWorkflowConfig::default())
-        .map_err(StepError::Execution)?;
-    let fixture_plate_applied = !rep.pin_sketch_id.is_empty()
-        && app.project().setups[rep.setup1_idx]
-            .fixtures
-            .iter()
-            .any(|f| matches!(f.kind, chip_cam::FixtureKind::FixturePlate { .. }));
-
-    // 3. Soft-Jaw Wizard
-    app.close_all_modals();
-    app.open_soft_jaw_wizard_modal(0);
-    let soft_jaw_stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "soft-jaw-wizard",
-        WIN_SOFT_JAW_WIZARD,
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-    let jaw_plan = app
-        .run_soft_jaw_wizard_headless(SoftJawConfig::default())
-        .map_err(StepError::Execution)?;
-    let soft_jaw_applied = jaw_plan.jaw_width_mm > 0.0 && jaw_plan.jaw_height_mm > 0.0;
-
-    world.gui_state.inspectors_modals.frame_time = ft;
-    let cap = ensure_wizards_capture(world);
-    cap.flip_jig_stability = Some(flip_jig_stability);
-    cap.flip_jig_applied = flip_jig_applied;
-    cap.fixture_plate_stability = Some(fixture_plate_stability);
-    cap.fixture_plate_applied = fixture_plate_applied;
-    cap.soft_jaw_stability = Some(soft_jaw_stability);
-    cap.soft_jaw_applied = soft_jaw_applied;
-    Ok(())
-}
-
-pub(super) fn when_run_mesh_and_vector_import_dialogs(
+pub(super) fn when_run_single_workholding_wizard(
     world: &mut BddWorld,
+    args: &StepArgs,
 ) -> Result<(), StepError> {
-    world.require_gui("when_run_mesh_and_vector_import_dialogs")?;
+    world.require_gui("when_run_single_workholding_wizard")?;
+    let wizard: WorkholdingWizardParam = args.param("wizard")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
-
-    let tmp_dir = create_private_temp_extract_dir("p44_m6_imports_modal")
-        .map_err(|e| StepError::Execution(format!("temp dir: {e}")))?;
-    let bad_stl = tmp_dir.join("corrupt.stl");
-    std::fs::write(&bad_stl, b"not_a_valid_stl_payload")
-        .map_err(|e| StepError::Execution(format!("write bad stl: {e}")))?;
-    let good_stl = tmp_dir.join("dome.stl");
-    std::fs::write(&good_stl, sample_sculpted_dome_stl_bytes())
-        .map_err(|e| StepError::Execution(format!("write good stl: {e}")))?;
-    let bad_svg = tmp_dir.join("broken.svg");
-    std::fs::write(&bad_svg, b"<svg><broken")
-        .map_err(|e| StepError::Execution(format!("write bad svg: {e}")))?;
-    let good_svg = tmp_dir.join("badge.svg");
-    std::fs::write(&good_svg, sample_badge_logo_svg())
-        .map_err(|e| StepError::Execution(format!("write good svg: {e}")))?;
-
     let app = world
         .gui_state
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-
-    // 1. Mesh Import dialog: invalid rejection + valid import
     app.close_all_modals();
-    app.open_mesh_import_modal(Some(bad_stl.clone()));
-    let bad_mesh_texts = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "mesh_import_invalid",
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    let mesh_invalid_rejected = bad_mesh_texts.iter().any(|t| {
-        let low = t.to_ascii_lowercase();
-        low.contains("error")
-            || low.contains("failed")
-            || low.contains("invalid")
-            || low.contains("empty")
-    }) || app.import_mesh_headless(&bad_stl, None).is_err();
 
-    app.open_mesh_import_modal(Some(good_stl.clone()));
-    let mesh_import_stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "mesh-import",
-        WIN_MESH_IMPORT,
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-    let mesh_valid_imported = app.import_mesh_headless(&good_stl, None).is_ok();
-
-    // 2. Vector Import dialog: invalid rejection + valid import
-    app.open_vector_import_modal(Some(bad_svg.clone()));
-    let bad_vec_texts = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "vector_import_invalid",
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    let vector_invalid_rejected = bad_vec_texts.iter().any(|t| {
-        let low = t.to_ascii_lowercase();
-        low.contains("error")
-            || low.contains("failed")
-            || low.contains("parse")
-            || low.contains("xml")
-    }) || app
-        .import_svg_headless(b"<svg><broken", chip_sketch::SvgImportOptions::default())
-        .is_err();
-
-    app.open_vector_import_modal(Some(good_svg.clone()));
-    let vector_import_stability = assert_modal_stability_and_ascii_glyphs(
-        &ctx,
-        "vector-import",
-        WIN_VECTOR_IMPORT,
-        egui::vec2(1280.0, 900.0),
-        &mut ft,
-        MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
-    app.close_all_modals();
-    let sketches_before = app.project().sketches.len();
-    let vector_valid_imported = app
-        .import_svg_headless(
-            sample_badge_logo_svg().as_bytes(),
-            chip_sketch::SvgImportOptions::default(),
-        )
-        .is_ok()
-        && app.project().sketches.len() > sketches_before;
-    let _ = std::fs::remove_dir_all(&tmp_dir);
-
-    world.gui_state.inspectors_modals.frame_time = ft;
-    let cap = ensure_wizards_capture(world);
-    cap.mesh_import_stability = Some(mesh_import_stability);
-    cap.mesh_invalid_rejected = mesh_invalid_rejected;
-    cap.mesh_valid_imported = mesh_valid_imported;
-    cap.vector_import_stability = Some(vector_import_stability);
-    cap.vector_invalid_rejected = vector_invalid_rejected;
-    cap.vector_valid_imported = vector_valid_imported;
+    match wizard {
+        WorkholdingWizardParam::FlipJig => {
+            app.open_flip_jig_wizard_modal(0);
+            let stability = assert_modal_stability_and_ascii_glyphs(
+                &ctx,
+                "flip-jig-wizard",
+                WIN_FLIP_JIG_WIZARD,
+                egui::vec2(1280.0, 900.0),
+                &mut ft,
+                MODAL_STABILITY_FRAMES,
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            )?;
+            app.close_all_modals();
+            let setups_before = app.project().setups.len();
+            let plan = app
+                .run_flip_jig_wizard_headless(FlipJigConfig::default())
+                .map_err(StepError::Execution)?;
+            let applied = app.project().setups.len() > setups_before
+                && !plan.pin_centers_setup1_wcs.is_empty();
+            world.gui_state.inspectors_modals.frame_time = ft;
+            let cap = ensure_wizards_capture(world);
+            cap.flip_jig_stability = Some(stability);
+            cap.flip_jig_applied = applied;
+        }
+        WorkholdingWizardParam::FixturePlate => {
+            app.open_fixture_plate_wizard_modal(0);
+            let stability = assert_modal_stability_and_ascii_glyphs(
+                &ctx,
+                "fixture-plate-wizard",
+                WIN_FIXTURE_PLATE_WIZARD,
+                egui::vec2(1280.0, 900.0),
+                &mut ft,
+                MODAL_STABILITY_FRAMES,
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            )?;
+            app.close_all_modals();
+            let rep = app
+                .run_fixture_plate_wizard_headless(FixturePlateWorkflowConfig::default())
+                .map_err(StepError::Execution)?;
+            let applied = !rep.pin_sketch_id.is_empty()
+                && app.project().setups[rep.setup1_idx]
+                    .fixtures
+                    .iter()
+                    .any(|f| matches!(f.kind, chip_cam::FixtureKind::FixturePlate { .. }));
+            world.gui_state.inspectors_modals.frame_time = ft;
+            let cap = ensure_wizards_capture(world);
+            cap.fixture_plate_stability = Some(stability);
+            cap.fixture_plate_applied = applied;
+        }
+        WorkholdingWizardParam::SoftJaw => {
+            app.open_soft_jaw_wizard_modal(0);
+            let stability = assert_modal_stability_and_ascii_glyphs(
+                &ctx,
+                "soft-jaw-wizard",
+                WIN_SOFT_JAW_WIZARD,
+                egui::vec2(1280.0, 900.0),
+                &mut ft,
+                MODAL_STABILITY_FRAMES,
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            )?;
+            app.close_all_modals();
+            let jaw_plan = app
+                .run_soft_jaw_wizard_headless(SoftJawConfig::default())
+                .map_err(StepError::Execution)?;
+            let applied = jaw_plan.jaw_width_mm > 0.0 && jaw_plan.jaw_height_mm > 0.0;
+            world.gui_state.inspectors_modals.frame_time = ft;
+            let cap = ensure_wizards_capture(world);
+            cap.soft_jaw_stability = Some(stability);
+            cap.soft_jaw_applied = applied;
+        }
+    }
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 8 (workholding wizards + mesh/vector import modals).
-pub fn verify_wizards_and_imports_capture(cap: &WizardsAndImportsCapture) -> Result<(), StepError> {
-    for (name, opt) in [
-        ("flip-jig-wizard", &cap.flip_jig_stability),
-        ("fixture-plate-wizard", &cap.fixture_plate_stability),
-        ("soft-jaw-wizard", &cap.soft_jaw_stability),
-        ("mesh-import", &cap.mesh_import_stability),
-        ("vector-import", &cap.vector_import_stability),
-    ] {
-        let rep = opt.as_ref().ok_or_else(|| {
-            StepError::Assertion(format!("missing stability report for '{name}'"))
-        })?;
-        verify_modal_stability_report(name, rep)?;
-    }
-    if !cap.flip_jig_applied
-        || !cap.fixture_plate_applied
-        || !cap.soft_jaw_applied
-        || !cap.mesh_invalid_rejected
-        || !cap.mesh_valid_imported
-        || !cap.vector_invalid_rejected
-        || !cap.vector_valid_imported
-    {
+pub(super) fn when_open_import_dialog_corrupt(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    world.require_gui("when_open_import_dialog_corrupt")?;
+    let fmt: ImportDialogFormatParam = args.param("fmt")?;
+    let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
+    if fmt != fmt2 {
         return Err(StepError::Assertion(format!(
-            "one or more workholding wizards or import dialogs failed validation/apply: {cap:?}"
+            "mismatched import format params: {fmt:?} != {fmt2:?}"
+        )));
+    }
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+
+    let tmp_dir = create_private_temp_extract_dir("p48_m5_corrupt_import")
+        .map_err(|e| StepError::Execution(format!("temp dir: {e}")))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.close_all_modals();
+
+    match fmt {
+        ImportDialogFormatParam::Mesh => {
+            let bad_stl = tmp_dir.join("corrupt.stl");
+            std::fs::write(&bad_stl, b"not_a_valid_stl_payload")
+                .map_err(|e| StepError::Execution(format!("write bad stl: {e}")))?;
+            app.open_mesh_import_modal(Some(bad_stl.clone()));
+            let bad_texts = pump_panel_and_assert_ascii_glyphs(
+                &ctx,
+                "mesh_import_invalid",
+                egui::vec2(1280.0, 900.0),
+                &mut ft,
+                2,
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            )?;
+            let rejected = bad_texts.iter().any(|t| {
+                let low = t.to_ascii_lowercase();
+                low.contains("error")
+                    || low.contains("failed")
+                    || low.contains("invalid")
+                    || low.contains("empty")
+            }) || app.import_mesh_headless(&bad_stl, None).is_err();
+            app.close_all_modals();
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            world.gui_state.inspectors_modals.frame_time = ft;
+            ensure_wizards_capture(world).mesh_invalid_rejected = rejected;
+        }
+        ImportDialogFormatParam::Vector => {
+            let bad_svg = tmp_dir.join("broken.svg");
+            std::fs::write(&bad_svg, b"<svg><broken")
+                .map_err(|e| StepError::Execution(format!("write bad svg: {e}")))?;
+            app.open_vector_import_modal(Some(bad_svg.clone()));
+            let bad_texts = pump_panel_and_assert_ascii_glyphs(
+                &ctx,
+                "vector_import_invalid",
+                egui::vec2(1280.0, 900.0),
+                &mut ft,
+                2,
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            )?;
+            let rejected = bad_texts.iter().any(|t| {
+                let low = t.to_ascii_lowercase();
+                low.contains("error")
+                    || low.contains("failed")
+                    || low.contains("parse")
+                    || low.contains("xml")
+            }) || app
+                .import_svg_headless(b"<svg><broken", chip_sketch::SvgImportOptions::default())
+                .is_err();
+            app.close_all_modals();
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            world.gui_state.inspectors_modals.frame_time = ft;
+            ensure_wizards_capture(world).vector_invalid_rejected = rejected;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn when_open_import_dialog_valid(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    world.require_gui("when_open_import_dialog_valid")?;
+    let fmt: ImportDialogFormatParam = args.param("fmt")?;
+    let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
+    if fmt != fmt2 {
+        return Err(StepError::Assertion(format!(
+            "mismatched import format params: {fmt:?} != {fmt2:?}"
+        )));
+    }
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+
+    let tmp_dir = create_private_temp_extract_dir("p48_m5_valid_import")
+        .map_err(|e| StepError::Execution(format!("temp dir: {e}")))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.close_all_modals();
+
+    match fmt {
+        ImportDialogFormatParam::Mesh => {
+            let good_stl = tmp_dir.join("dome.stl");
+            std::fs::write(&good_stl, sample_sculpted_dome_stl_bytes())
+                .map_err(|e| StepError::Execution(format!("write good stl: {e}")))?;
+            app.open_mesh_import_modal(Some(good_stl.clone()));
+            let stability = assert_modal_stability_and_ascii_glyphs(
+                &ctx,
+                "mesh-import",
+                WIN_MESH_IMPORT,
+                egui::vec2(1280.0, 900.0),
+                &mut ft,
+                MODAL_STABILITY_FRAMES,
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            )?;
+            app.close_all_modals();
+            let imported = app.import_mesh_headless(&good_stl, None).is_ok();
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            world.gui_state.inspectors_modals.frame_time = ft;
+            let cap = ensure_wizards_capture(world);
+            cap.mesh_import_stability = Some(stability);
+            cap.mesh_valid_imported = imported;
+        }
+        ImportDialogFormatParam::Vector => {
+            let good_svg = tmp_dir.join("badge.svg");
+            std::fs::write(&good_svg, sample_badge_logo_svg())
+                .map_err(|e| StepError::Execution(format!("write good svg: {e}")))?;
+            app.open_vector_import_modal(Some(good_svg.clone()));
+            let stability = assert_modal_stability_and_ascii_glyphs(
+                &ctx,
+                "vector-import",
+                WIN_VECTOR_IMPORT,
+                egui::vec2(1280.0, 900.0),
+                &mut ft,
+                MODAL_STABILITY_FRAMES,
+                |ui| app.render_headless_modals_frame(ui.ctx()),
+            )?;
+            app.close_all_modals();
+            let sketches_before = app.project().sketches.len();
+            let imported = app
+                .import_svg_headless(
+                    sample_badge_logo_svg().as_bytes(),
+                    chip_sketch::SvgImportOptions::default(),
+                )
+                .is_ok()
+                && app.project().sketches.len() > sketches_before;
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            world.gui_state.inspectors_modals.frame_time = ft;
+            let cap = ensure_wizards_capture(world);
+            cap.vector_import_stability = Some(stability);
+            cap.vector_valid_imported = imported;
+        }
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for a single workholding wizard modal.
+pub fn verify_single_workholding_wizard(
+    cap: &WizardsAndImportsCapture,
+    wizard: WorkholdingWizardParam,
+) -> Result<(), StepError> {
+    let (name, stab, applied) = match wizard {
+        WorkholdingWizardParam::FlipJig => (
+            "flip-jig-wizard",
+            &cap.flip_jig_stability,
+            cap.flip_jig_applied,
+        ),
+        WorkholdingWizardParam::FixturePlate => (
+            "fixture-plate-wizard",
+            &cap.fixture_plate_stability,
+            cap.fixture_plate_applied,
+        ),
+        WorkholdingWizardParam::SoftJaw => (
+            "soft-jaw-wizard",
+            &cap.soft_jaw_stability,
+            cap.soft_jaw_applied,
+        ),
+    };
+    let rep = stab
+        .as_ref()
+        .ok_or_else(|| StepError::Assertion(format!("missing stability report for '{name}'")))?;
+    verify_modal_stability_report(name, rep)?;
+    if !applied {
+        return Err(StepError::Assertion(format!(
+            "workholding wizard '{name}' failed to apply: {cap:?}"
         )));
     }
     Ok(())
 }
 
-pub(super) fn then_verify_wizards_and_imports(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for corrupt import rejection.
+pub fn verify_import_dialog_corrupt(
+    cap: &WizardsAndImportsCapture,
+    fmt: ImportDialogFormatParam,
+) -> Result<(), StepError> {
+    let rejected = match fmt {
+        ImportDialogFormatParam::Mesh => cap.mesh_invalid_rejected,
+        ImportDialogFormatParam::Vector => cap.vector_invalid_rejected,
+    };
+    if !rejected {
+        return Err(StepError::Assertion(format!(
+            "{fmt:?} import dialog did not reject corrupt payload: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for valid import stability & success.
+pub fn verify_import_dialog_valid(
+    cap: &WizardsAndImportsCapture,
+    fmt: ImportDialogFormatParam,
+) -> Result<(), StepError> {
+    let (name, stab, imported) = match fmt {
+        ImportDialogFormatParam::Mesh => (
+            "mesh-import",
+            &cap.mesh_import_stability,
+            cap.mesh_valid_imported,
+        ),
+        ImportDialogFormatParam::Vector => (
+            "vector-import",
+            &cap.vector_import_stability,
+            cap.vector_valid_imported,
+        ),
+    };
+    let rep = stab
+        .as_ref()
+        .ok_or_else(|| StepError::Assertion(format!("missing stability report for '{name}'")))?;
+    verify_modal_stability_report(name, rep)?;
+    if !imported {
+        return Err(StepError::Assertion(format!(
+            "{fmt:?} import dialog did not import valid payload: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_wizards_and_imports_capture(cap: &WizardsAndImportsCapture) -> Result<(), StepError> {
+    for wiz in [
+        WorkholdingWizardParam::FlipJig,
+        WorkholdingWizardParam::FixturePlate,
+        WorkholdingWizardParam::SoftJaw,
+    ] {
+        verify_single_workholding_wizard(cap, wiz)?;
+    }
+    for fmt in [
+        ImportDialogFormatParam::Mesh,
+        ImportDialogFormatParam::Vector,
+    ] {
+        verify_import_dialog_corrupt(cap, fmt)?;
+        verify_import_dialog_valid(cap, fmt)?;
+    }
+    Ok(())
+}
+
+pub(super) fn then_verify_single_workholding_wizard(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let wizard: WorkholdingWizardParam = args.param("wizard")?;
+    let expected: WorkholdingWizardParam = args.param("expected")?;
+    if wizard != expected {
+        return Err(StepError::Assertion(format!(
+            "mismatched WorkholdingWizardParam: {wizard:?} != {expected:?}"
+        )));
+    }
     let cap = world
         .gui_state
         .inspectors_modals
         .wizards_and_imports
         .as_ref()
         .ok_or_else(|| StepError::MissingState("wizards_and_imports".to_string()))?;
-    verify_wizards_and_imports_capture(cap)
+    verify_single_workholding_wizard(cap, wizard)
+}
+
+pub(super) fn then_verify_import_dialog_corrupt(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let fmt: ImportDialogFormatParam = args.param("fmt")?;
+    let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
+    if fmt != fmt2 {
+        return Err(StepError::Assertion(format!(
+            "mismatched ImportDialogFormatParam: {fmt:?} != {fmt2:?}"
+        )));
+    }
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .wizards_and_imports
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("wizards_and_imports".to_string()))?;
+    verify_import_dialog_corrupt(cap, fmt)
+}
+
+pub(super) fn then_verify_import_dialog_valid(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let fmt: ImportDialogFormatParam = args.param("fmt")?;
+    let fmt2: ImportDialogFormatParam = args.param("fmt2")?;
+    if fmt != fmt2 {
+        return Err(StepError::Assertion(format!(
+            "mismatched ImportDialogFormatParam: {fmt:?} != {fmt2:?}"
+        )));
+    }
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .wizards_and_imports
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("wizards_and_imports".to_string()))?;
+    verify_import_dialog_valid(cap, fmt)
 }
 
 // ── Scenario 9: Sketch Inspector & Interactive Authoring ─────────────────────────────────────────
 
-pub(super) fn when_author_and_edit_sketch_entities(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_author_and_edit_sketch_entities")?;
-    let ctx = require_app_and_ctx(world)?;
-    let mut ft = next_frame_time(world);
-
+fn install_sketch_project_for_inspector(world: &mut BddWorld) -> Result<usize, StepError> {
     let project_from_browser = world.project.clone().unwrap_or_else(|| {
         let mut p = ProjectDocument::new("Sketch Authoring Job");
         let mut sk = SketchLayer::new("sk_auth", "Authoring Sketch", "setup_1");
@@ -1196,6 +1537,20 @@ pub(super) fn when_author_and_edit_sketch_entities(world: &mut BddWorld) -> Resu
     app.install_headless_project_only(project_from_browser, None, 0);
     app.set_inspector_focus(InspectorFocus::Sketch { sketch_idx });
     app.set_selected_sketch_entity_idx(Some(0));
+    Ok(sketch_idx)
+}
+
+pub(super) fn when_author_snapped_sketch_entities(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_author_snapped_sketch_entities")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let sketch_idx = install_sketch_project_for_inspector(world)?;
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
     app.set_sketch_snap_grid_mm(Some(5.0));
 
     let initial_entity_count = app.project().sketches[sketch_idx].entities.len();
@@ -1254,7 +1609,6 @@ pub(super) fn when_author_and_edit_sketch_entities(world: &mut BddWorld) -> Resu
     );
 
     let authored_entity_count = app.project().sketches[sketch_idx].entities.len();
-
     let snapped_coords_aligned =
         app.project().sketches[sketch_idx]
             .entities
@@ -1282,55 +1636,169 @@ pub(super) fn when_author_and_edit_sketch_entities(world: &mut BddWorld) -> Resu
         }
     }
 
+    world.gui_state.inspectors_modals.frame_time = ft;
+    world.gui_state.inspectors_modals.sketch_authoring = Some(SketchAuthoringCapture {
+        initial_entity_count,
+        authored_entity_count,
+        snapped_coords_aligned,
+        entity_property_edited: false,
+        construction_toggled: false,
+        inspector_rendered_cleanly,
+    });
+    Ok(())
+}
+
+pub(super) fn when_rename_sketch_entity_in_inspector(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_rename_sketch_entity_in_inspector")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let sketch_idx = install_sketch_project_for_inspector(world)?;
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let initial_entity_count = app.project().sketches[sketch_idx].entities.len();
     app.rename_sketch_entity_headless(sketch_idx, 0, "Edited Datum Bore".to_string())
         .map_err(StepError::Execution)?;
     let entity_property_edited = app.project().sketches[sketch_idx]
         .entities
         .first()
         .is_some_and(|e| e.name == "Edited Datum Bore");
-
-    app.set_sketch_entity_construction_headless(sketch_idx, 0, true)
-        .map_err(StepError::Execution)?;
-    let construction_toggled = app.project().sketches[sketch_idx].entities[0].is_construction;
+    let texts = pump_panel_and_assert_ascii_glyphs(
+        &ctx,
+        "sketch_inspector_after_rename",
+        egui::vec2(460.0, 1600.0),
+        &mut ft,
+        2,
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+    )?;
 
     world.gui_state.inspectors_modals.frame_time = ft;
     world.gui_state.inspectors_modals.sketch_authoring = Some(SketchAuthoringCapture {
         initial_entity_count,
-        authored_entity_count,
-        snapped_coords_aligned,
+        authored_entity_count: initial_entity_count,
+        snapped_coords_aligned: false,
         entity_property_edited,
-        construction_toggled,
-        inspector_rendered_cleanly,
+        construction_toggled: false,
+        inspector_rendered_cleanly: !texts.is_empty(),
     });
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 9 (`sketch-authoring`).
-pub fn verify_sketch_authoring_capture(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
+pub(super) fn when_toggle_sketch_entity_construction(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    world.require_gui("when_toggle_sketch_entity_construction")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let sketch_idx = install_sketch_project_for_inspector(world)?;
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let initial_entity_count = app.project().sketches[sketch_idx].entities.len();
+    app.set_sketch_entity_construction_headless(sketch_idx, 0, true)
+        .map_err(StepError::Execution)?;
+    let construction_toggled = app.project().sketches[sketch_idx].entities[0].is_construction;
+    let texts = pump_panel_and_assert_ascii_glyphs(
+        &ctx,
+        "sketch_inspector_after_construction",
+        egui::vec2(460.0, 1600.0),
+        &mut ft,
+        2,
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
+    )?;
+
+    world.gui_state.inspectors_modals.frame_time = ft;
+    world.gui_state.inspectors_modals.sketch_authoring = Some(SketchAuthoringCapture {
+        initial_entity_count,
+        authored_entity_count: initial_entity_count,
+        snapped_coords_aligned: false,
+        entity_property_edited: false,
+        construction_toggled,
+        inspector_rendered_cleanly: !texts.is_empty(),
+    });
+    Ok(())
+}
+
+/// Pure read-only verifier for snapped 2D sketch authoring.
+pub fn verify_sketch_snapped_authoring(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
     if cap.authored_entity_count < cap.initial_entity_count + 6 {
         return Err(StepError::Assertion(format!(
-            "expected >= 6 interactively authored sketch entities (rect/circle/slot/poly/bolts/text), initial={}, authored={}",
+            "expected >= 6 interactively authored sketch entities, initial={}, authored={}",
             cap.initial_entity_count, cap.authored_entity_count
         )));
     }
-    if !cap.snapped_coords_aligned
-        || !cap.entity_property_edited
-        || !cap.construction_toggled
-        || !cap.inspector_rendered_cleanly
-    {
+    if !cap.snapped_coords_aligned || !cap.inspector_rendered_cleanly {
         return Err(StepError::Assertion(format!(
-            "Sketch Inspector authoring/snap/edit/construction workflow incomplete: {cap:?}"
+            "Sketch Inspector snapped authoring or render check failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-pub(super) fn then_verify_sketch_authoring(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Sketch Inspector entity rename.
+pub fn verify_sketch_entity_renamed(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
+    if !cap.entity_property_edited || !cap.inspector_rendered_cleanly {
+        return Err(StepError::Assertion(format!(
+            "Sketch Inspector rename check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Sketch Inspector construction toggle.
+pub fn verify_sketch_construction_toggled(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
+    if !cap.construction_toggled || !cap.inspector_rendered_cleanly {
+        return Err(StepError::Assertion(format!(
+            "Sketch Inspector construction toggle check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_sketch_authoring_capture(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
+    verify_sketch_snapped_authoring(cap)?;
+    verify_sketch_entity_renamed(cap)?;
+    verify_sketch_construction_toggled(cap)
+}
+
+pub(super) fn then_verify_sketch_snapped_authoring(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .inspectors_modals
         .sketch_authoring
         .as_ref()
         .ok_or_else(|| StepError::MissingState("sketch_authoring".to_string()))?;
-    verify_sketch_authoring_capture(cap)
+    verify_sketch_snapped_authoring(cap)
+}
+
+pub(super) fn then_verify_sketch_entity_renamed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .sketch_authoring
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("sketch_authoring".to_string()))?;
+    verify_sketch_entity_renamed(cap)
+}
+
+pub(super) fn then_verify_sketch_construction_toggled(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .inspectors_modals
+        .sketch_authoring
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("sketch_authoring".to_string()))?;
+    verify_sketch_construction_toggled(cap)
 }

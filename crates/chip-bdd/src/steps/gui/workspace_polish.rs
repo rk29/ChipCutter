@@ -61,8 +61,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_viewport_camera_perturbed_away_from_default,
     );
 
-    reg.when(
-        "I open the Sample Projects Gallery dialog",
+    reg.given(
+        "the Sample Projects Gallery dialog is open",
         when_open_sample_projects_gallery,
     );
     reg.when_param(
@@ -95,11 +95,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_viewport_camera_frames_model_stock_and_fixtures,
     );
     reg.then(
-        "the local automation server starts and stops cleanly with matching status bar indicators",
-        then_local_automation_server_starts_and_stops_cleanly,
+        "the bottom status bar displays the listening local automation server indicator",
+        then_status_bar_displays_listening_local_indicator,
     );
     reg.then(
-        "the bottom status bar maintains a stable height and layout across active and idle states",
+        "the bottom status bar displays the stopped automation server indicator",
+        then_status_bar_displays_stopped_indicator,
+    );
+    reg.then(
+        "the bottom status bar maintains a stable height within 1 px across rendered frames",
         then_bottom_status_bar_maintains_stable_height,
     );
     reg.then(
@@ -516,49 +520,64 @@ fn then_sample_gallery_maintains_stable_dimensions(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-fn then_local_automation_server_starts_and_stops_cleanly(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let clicks = &world.gui_state.workspace_polish.status_bar_clicks;
-    if clicks.len() < 2 {
+/// Pure read-only verifier proving a status bar click started the local automation server.
+pub fn verify_status_bar_started_local_server(rec: &StatusBarClickRecord) -> Result<(), StepError> {
+    if !rec.running_after {
         return Err(StepError::Assertion(format!(
-            "expected at least 2 status bar MCP toggle clicks, recorded {}",
-            clicks.len()
+            "status bar click in local mode must start MCP server (got {rec:?})"
         )));
     }
-    let first = &clicks[0];
-    let second = &clicks[1];
-
-    if !first.running_after {
-        return Err(StepError::Assertion(format!(
-            "first status bar click in local mode must start MCP server (got {first:?})"
-        )));
-    }
-    let port = first.bound_port_after.ok_or_else(|| {
+    let port = rec.bound_port_after.ok_or_else(|| {
         StepError::Assertion("started MCP server must expose a bound local port".to_string())
     })?;
     let expected_on = format!("MCP: 127.0.0.1:{port}");
     if !matches!(
-        first.mcp_state_after,
+        rec.mcp_state_after,
         StatusBarMcpPillState::RunningLoopback { port: p, .. } if p == port
-    ) || first.mcp_pill_label_after != expected_on
-        || !first.rendered_mcp_text_after
+    ) || rec.mcp_pill_label_after != expected_on
+        || !rec.rendered_mcp_text_after
     {
         return Err(StepError::Assertion(format!(
-            "started MCP server indicator mismatch (expected '{expected_on}'): {first:?}"
-        )));
-    }
-
-    if second.running_after
-        || second.mcp_state_after != StatusBarMcpPillState::Off
-        || second.mcp_pill_label_after != "MCP: Off"
-        || !second.rendered_mcp_text_after
-    {
-        return Err(StepError::Assertion(format!(
-            "second status bar click must stop MCP server cleanly and show 'MCP: Off': {second:?}"
+            "started MCP server indicator mismatch (expected '{expected_on}'): {rec:?}"
         )));
     }
     Ok(())
+}
+
+/// Pure read-only verifier proving a status bar click stopped the running automation server.
+pub fn verify_status_bar_stopped_server(rec: &StatusBarClickRecord) -> Result<(), StepError> {
+    if rec.running_after
+        || rec.mcp_state_after != StatusBarMcpPillState::Off
+        || rec.mcp_pill_label_after != "MCP: Off"
+        || !rec.rendered_mcp_text_after
+    {
+        return Err(StepError::Assertion(format!(
+            "status bar click on running server must stop it and show 'MCP: Off': {rec:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_status_bar_displays_listening_local_indicator(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let rec = world
+        .gui_state
+        .workspace_polish
+        .status_bar_clicks
+        .last()
+        .ok_or_else(|| StepError::MissingState("status_bar_clicks".to_string()))?;
+    verify_status_bar_started_local_server(rec)
+}
+
+fn then_status_bar_displays_stopped_indicator(world: &mut BddWorld) -> Result<(), StepError> {
+    let rec = world
+        .gui_state
+        .workspace_polish
+        .status_bar_clicks
+        .last()
+        .ok_or_else(|| StepError::MissingState("status_bar_clicks".to_string()))?;
+    verify_status_bar_stopped_server(rec)
 }
 
 /// Pure read-only verifier proving bottom status bar height stays within `<= 1.0 px` drift across

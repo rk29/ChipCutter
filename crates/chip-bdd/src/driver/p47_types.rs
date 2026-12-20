@@ -131,13 +131,20 @@ pub enum P47GuiRequest {
     /// Open a saved `.chip.toml` project file into the desktop workspace (creates a new tab or
     /// focuses an already-open canonical tab).
     OpenSavedProjectFile { path: PathBuf },
-    /// Make distinct edits and selections in two open tabs, switch between them, and verify
-    /// isolation of active selection, undo history, and 3D viewport CAD revision.
+    /// Edit and select distinct items in two open tabs and switch between them (without invoking
+    /// undo) to verify active selection and 3D viewport CAD revision isolation.
     EditSelectAndSwitchTabs {
         tab_a_id: u64,
         tab_b_id: u64,
         rename_a: String,
         rename_b: String,
+    },
+    /// Undo the active tab's edit and inspect the other open tab to verify isolated undo history.
+    UndoActiveTabIsolation {
+        tab_a_id: u64,
+        tab_b_id: u64,
+        expected_tab_a_original: String,
+        expected_tab_b_edited: String,
     },
     /// Make the specified tab dirty via a real undoable project rename edit so close-guard prompts
     /// trigger truthfully.
@@ -157,10 +164,22 @@ pub enum P47GuiRequest {
     /// Seed the active desktop tab with multiple imported 3D part models (and optionally a
     /// `Contour2D` operation) for Setup/Operation Inspector nesting & shared-tab scenarios.
     SeedMultiPartWorkspace { with_contour_op: bool },
-    /// Apply a rectangular, polar, or mirrored part pattern using real rendered Setup Inspector
-    /// widgets (`Patterns & 2D Sheet Nesting` card).
-    ApplyInspectorPattern { mode: PartPatternUiMode },
-    /// Invoke undo via the desktop workspace after Setup Inspector pattern edits.
+    /// Apply a rectangular 2D pattern with explicit randomized spacing via real Setup Inspector
+    /// widgets and measure inter-instance gaps through `ChipCutterApp::measure_pair_headless`.
+    ApplyRectPatternWithMeasure {
+        count_x: u32,
+        count_y: u32,
+        spacing_x_mm: f64,
+        spacing_y_mm: f64,
+    },
+    /// Apply a rotating polar array pattern with explicit randomized radius via real Setup
+    /// Inspector widgets and measure radial distances through `ChipCutterApp::measure_pair_headless`.
+    ApplyPolarPatternWithMeasure { count: u32, radius_mm: f64 },
+    /// Apply an X-axis mirrored pattern with explicit randomized plane offset via real Setup
+    /// Inspector widgets and measure distances from the mirror plane via `measure_pair_headless`.
+    ApplyMirrorXPatternWithMeasure { offset_mm: f64 },
+    /// Invoke undo via the desktop workspace after Setup Inspector pattern edits, capturing exact
+    /// post-undo placement position & orientation.
     UndoInspectorPattern,
     /// Configure sheet dimensions, spacing, grain direction, and overflow quantities in the
     /// rendered Setup Inspector `2D Sheet Nesting` sub-tab.
@@ -173,12 +192,12 @@ pub enum P47GuiRequest {
     /// Click `"Nest Sheet"` in the rendered Setup Inspector and capture rendered utilization &
     /// overflow feedback.
     RunInspectorNesting,
-    /// Select all part outer silhouettes and enable `"Holding Tabs"` + `"Shared Holding Tabs"` in
-    /// the rendered Contour2D Operation Inspector.
+    /// Enable shared holding tabs in the rendered Contour2D Operation Inspector and measure 10-frame
+    /// Passes-tab layout stability & glyph hygiene.
     EnableSharedTabsInInspector,
-    /// Pump 10 frames across Setup Inspector (Pattern + Nesting sub-tabs) and Contour2D Operation
-    /// Inspector (`[Passes]` tab) to audit layout stability (`<= 1.0 px` drift) and ASCII glyphs.
-    InspectNestingAndSharedTabsStability,
+    /// Pump 10 frames across Setup Inspector (`Pattern Generator` + `2D Sheet Nesting` sub-tabs)
+    /// to audit layout stability (`<= 1.0 px` drift) and ASCII glyphs.
+    InspectSetupPatternNestingStability,
 }
 
 /// Observation of launching a built-in sample from the embedded main-window Welcome screen.
@@ -261,7 +280,55 @@ pub struct P47CloseAllTabsObs {
     pub tab_bar_hidden: bool,
 }
 
+/// Observation of isolated per-tab undo across two open project tabs.
+#[derive(Debug, Clone)]
+pub struct P47TabUndoIsolationObs {
+    pub undo_succeeded: bool,
+    pub tab_a_name_after_undo: String,
+    pub tab_b_name_after_undo: String,
+    pub expected_tab_a_original: String,
+    pub expected_tab_b_edited: String,
+    pub tab_b_undo_len_after: usize,
+}
+
+/// Single Measure-tool pair measurement observation in Setup WCS millimeters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct P47MeasuredPairObs {
+    pub label: String,
+    pub delta_x_mm: f64,
+    pub delta_y_mm: f64,
+    pub delta_z_mm: f64,
+    pub distance_xy_mm: f64,
+    pub distance_3d_mm: f64,
+}
+
+/// Observation of applying a randomized Setup Inspector pattern and verifying via the Measure tool.
+#[derive(Debug, Clone)]
+pub struct P47PatternMeasureObs {
+    pub mode: PartPatternUiMode,
+    pub placement_count_before: usize,
+    pub placement_count_after: usize,
+    pub pre_pattern_translate_mm: [f64; 3],
+    pub pre_pattern_rotate_deg: [f64; 3],
+    pub pairs: Vec<P47MeasuredPairObs>,
+    pub instance_angles_deg: Vec<f64>,
+    pub instance_rot_z_deg: Vec<f64>,
+    pub mirrored_flags: Vec<bool>,
+    pub mirror_plane_x_mm: Option<f64>,
+    pub instance_centers_wcs: Vec<[f64; 3]>,
+}
+
+/// Observation of undoing a Setup Inspector pattern and checking pre-pattern pose restoration.
+#[derive(Debug, Clone)]
+pub struct P47PatternUndoObs {
+    pub undo_succeeded: bool,
+    pub placement_count_after_undo: usize,
+    pub translate_after_undo: Option<[f64; 3]>,
+    pub rotate_after_undo: Option<[f64; 3]>,
+}
+
 /// Observation of applying a pattern from the Setup Inspector UI.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct P47InspectorPatternObs {
     pub mode: PartPatternUiMode,
@@ -279,6 +346,10 @@ pub struct P47InspectorNestingObs {
     pub rendered_utilization_text: bool,
     pub rendered_overflow_text: bool,
     pub placement_count: usize,
+    pub sheet_width_mm: f64,
+    pub sheet_height_mm: f64,
+    pub requested_total: usize,
+    pub placed_within_sheet_bounds: bool,
 }
 
 /// Observation of enabling shared holding tabs in the Contour2D Operation Inspector UI.
@@ -287,6 +358,9 @@ pub struct P47SharedTabsUiObs {
     pub tabs_enabled: bool,
     pub shared_tabs_enabled: bool,
     pub silhouettes_selected: bool,
+    pub contour_passes_max_drift_px: f32,
+    pub exotic_glyph_violations: Vec<String>,
+    pub frames_checked: usize,
 }
 
 /// Observation of 10-frame layout stability across pattern, nesting, and shared-tab inspectors.
@@ -306,19 +380,14 @@ pub enum P47GuiOutcome {
     ZeroTabWelcome(P47ZeroTabWelcomeObs),
     OpenedTab(P47OpenedTabObs),
     TabIsolation(P47TabIsolationObs),
-    TabMarkedDirty {
-        tab_id: u64,
-        is_dirty: bool,
-    },
+    TabUndoIsolation(P47TabUndoIsolationObs),
+    TabMarkedDirty { tab_id: u64, is_dirty: bool },
     TabClosed(P47TabCloseObs),
     TabBarTheme(P47TabBarThemeObs),
     ClosedAllTabs(P47CloseAllTabsObs),
     SeededMultiPart,
-    InspectorPattern(P47InspectorPatternObs),
-    InspectorPatternUndone {
-        placement_count_after_undo: usize,
-        undo_succeeded: bool,
-    },
+    PatternMeasured(P47PatternMeasureObs),
+    InspectorPatternUndone(P47PatternUndoObs),
     InspectorNestingConfigured,
     InspectorNestingRun(P47InspectorNestingObs),
     SharedTabsEnabled(P47SharedTabsUiObs),
@@ -371,6 +440,7 @@ pub struct P47BddState {
     pub second_open_tab: Option<P47OpenedTabObs>,
     pub duplicate_open_tab: Option<P47OpenedTabObs>,
     pub tab_isolation: Option<P47TabIsolationObs>,
+    pub tab_undo_isolation: Option<P47TabUndoIsolationObs>,
     pub close_clean_obs: Option<P47TabCloseObs>,
     pub close_cancel_obs: Option<P47TabCloseObs>,
     pub close_discard_obs: Option<P47TabCloseObs>,
@@ -379,10 +449,11 @@ pub struct P47BddState {
     pub close_all_obs: Option<P47CloseAllTabsObs>,
 
     // Setup/Contour nesting & pattern UI (@gui)
-    pub inspector_pattern_runs: Vec<P47InspectorPatternObs>,
-    pub inspector_undo_count: Option<usize>,
-    pub inspector_undo_ok: bool,
+    pub pattern_measure_obs: Option<P47PatternMeasureObs>,
+    pub pattern_undo_obs: Option<P47PatternUndoObs>,
     pub inspector_nesting_configured: bool,
+    pub inspector_nesting_sheet_dims: (f64, f64),
+    pub inspector_nesting_requested_total: usize,
     pub inspector_nesting_run: Option<P47InspectorNestingObs>,
     pub shared_tabs_ui: Option<P47SharedTabsUiObs>,
     pub inspector_stability: Option<P47InspectorStabilityObs>,

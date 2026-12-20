@@ -42,6 +42,8 @@ use crate::{
         verify_modal_stability_report,
     },
     registry::{StepError, StepRegistry},
+    steps::params::{BottomWorkspacePaneParam, ViewportOverlayKindParam},
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -116,6 +118,14 @@ pub struct ViewportOverlaysCapture {
     pub manual_tabs_after_remove: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct ShortcutUndoRedoCapture {
+    pub ops_before: usize,
+    pub ops_after_add: usize,
+    pub ops_after_undo: usize,
+    pub ops_after_redo: usize,
+}
+
 /// Consolidated Workspace Panes, Shortcuts, Welcome, Gizmos & Overlays capture carried on
 /// [`super::GuiState`].
 #[derive(Debug, Default)]
@@ -124,60 +134,106 @@ pub struct GuiWorkspaceGizmosCapture {
     pub bottom_panes: Option<BottomPanesCapture>,
     pub backplot_inspector: Option<BackplotInspectorCapture>,
     pub shortcuts_palette: Option<ShortcutsPaletteCapture>,
+    pub shortcut_undo_redo: Option<ShortcutUndoRedoCapture>,
     pub welcome_modal: Option<WelcomeModalCapture>,
     pub part_gizmo_keepout: Option<PartGizmoKeepoutCapture>,
     pub viewport_overlays: Option<ViewportOverlaysCapture>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Scenario 10: SimulationTimeline, GCodePreview, DiagnosticsLog
+    // Bottom workspace panes outline
     reg.given(
         "a workspace project with generated toolpaths, simulation results, posted G-code, and diagnostic messages",
         given_workspace_with_toolpaths_sim_gcode_and_diags,
     );
-    reg.when(
-        "I scrub the Simulation Timeline pane, review the G-Code Preview pane, and filter and clear the Diagnostics Log pane",
-        when_exercise_bottom_workspace_panes,
+    reg.when_template(
+        "I exercise the {pane:BottomWorkspacePaneParam} workspace pane",
+        when_exercise_single_bottom_pane,
     );
-    reg.then(
-        "simulation timeline playback and scrubbing report consistent metrology, G-code preview displays the posted program, and the Diagnostics Log filters and clears cleanly",
-        then_verify_bottom_panes,
-    );
-
-    // Scenario 11: BackplotInspector
-    reg.when(
-        "I override tool and stock settings in the Backplot Inspector, re-verify the external G-code, and exit Backplot Mode",
-        when_override_reverify_and_exit_backplot,
-    );
-    reg.then(
-        "overriding tool and stock settings re-verifies the external G-code cleanly and exiting Backplot Mode restores the open project unmodified",
-        then_verify_backplot_inspector,
+    reg.then_template(
+        "the {pane:BottomWorkspacePaneParam} workspace pane renders with 0 exotic glyphs and satisfies its {expected:BottomWorkspacePaneParam} state checks",
+        then_verify_single_bottom_pane,
     );
 
-    // Scenario 12: CommandPalette, shortcuts, menus, toolbar, cheatsheet, about, Esc cascade
+    // BackplotInspector override/reverify vs exit
     reg.when(
-        "I open the Command Palette, Shortcuts Cheatsheet, and About dialogs and exercise top menus, keyboard shortcuts, and the Escape cancellation cascade",
-        when_exercise_help_dialogs_menus_shortcuts_and_escape,
+        "I override tool and stock settings in the Backplot Inspector and re-verify",
+        when_override_and_reverify_backplot,
+    );
+    reg.when("I exit Backplot Mode", when_exit_backplot_mode);
+    reg.then(
+        "the Backplot Inspector renders with 0 exotic glyphs and produces an updated verification report",
+        then_verify_backplot_override_reverify,
     );
     reg.then(
-        "Command Palette actions, keyboard shortcuts, top menus, toolbar actions, help dialogs, and the Escape cancellation cascade execute cleanly",
-        then_verify_shortcuts_and_palette,
+        "the workspace returns to CAM project mode with the original project name and dirty flag unchanged",
+        then_verify_backplot_exit_unmodified,
     );
 
-    // Scenario 13: Embedded Main-Window Welcome Screen
+    // CommandPalette, help dialogs, top menus, shortcuts, standalone Ctrl+Z/Ctrl+Y, Escape cascade
+    reg.given(
+        "a 2D Pocket operation has been added via the Command Palette",
+        when_execute_palette_add_pocket,
+    );
+    reg.when(
+        "I open the Command Palette, Shortcuts Cheatsheet, and About dialogs",
+        when_open_help_and_palette_dialogs,
+    );
+    reg.when(
+        "I execute the Add 2D Pocket action from the Command Palette",
+        when_execute_palette_add_pocket,
+    );
+    reg.when(
+        "I render the top menu bar and toggle the Settings and Shortcuts Cheatsheet global shortcuts",
+        when_exercise_top_menus_and_dialog_shortcuts,
+    );
+    reg.when(
+        "I invoke undo via Ctrl+Z and redo via Ctrl+Y",
+        when_invoke_ctrl_z_and_ctrl_y,
+    );
+    reg.when(
+        "I open the Command Palette during Measure mode and press Escape twice",
+        when_exercise_escape_cascade,
+    );
+    reg.then(
+        "all three help and command dialogs stay within 1 px drift across 10 frames with 0 exotic glyphs",
+        then_verify_help_and_palette_stability,
+    );
+    reg.then(
+        "the active setup operation count increases by 1",
+        then_verify_palette_command_executed,
+    );
+    reg.then(
+        "the File and Edit menus render with 0 exotic glyphs and both global shortcuts open their dialogs",
+        then_verify_menus_and_dialog_shortcuts,
+    );
+    reg.then(
+        "Ctrl+Z removes the added operation and Ctrl+Y restores it",
+        then_verify_ctrl_z_and_ctrl_y,
+    );
+    reg.then(
+        "the first Escape closes the Command Palette while keeping Measure mode and the second Escape resets to InspectEntity",
+        then_verify_escape_cascade,
+    );
+
+    // Embedded Main-Window Welcome Screen
     reg.when(
         "I launch a built-in sample project from the main-window Welcome screen",
         when_open_welcome_and_launch_sample,
     );
     reg.then(
-        "launching a built-in sample from the Welcome screen creates the first workspace tab, loads the project cleanly, records it in recent projects, and fits the 3D viewport camera",
+        "launching a built-in sample from the Welcome screen creates 1 workspace tab with a loaded project, records it in recent projects, and fits the 3D viewport camera",
         then_verify_welcome_modal,
     );
 
-    // Scenario 14: PartTransformGizmo + KeepoutInspector
+    // PartTransformGizmo + standalone Undo + KeepoutInspector
     reg.given(
         "a workspace project containing a placed part and a reusable keep-out region",
         given_workspace_with_placed_part_and_keepout,
+    );
+    reg.given(
+        "the 3D part transform gizmo has been dragged with grid snapping",
+        when_drag_part_gizmo_with_snap,
     );
     reg.when(
         "I drag the 3D part transform gizmo with grid snapping",
@@ -192,18 +248,30 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_edit_keepout_inspector_clearances,
     );
     reg.then(
-        "dragging the 3D part transform gizmo honors snapping and snap-bypass, reverts in a single atomic Undo, and updates keep-out clearances cleanly",
-        then_verify_part_gizmo_and_keepout,
-    );
-
-    // Scenario 15: Viewport Overlays (27-pt WCS, ViewCube, Reach legend, manual holding tabs)
-    reg.when(
-        "I pick a stock corner on the 27-point origin overlay, snap the ViewCube, inspect the reach legend, and place and remove a manual holding tab",
-        when_exercise_viewport_overlays_and_manual_tabs,
+        "the placed part X translation advances by a non-zero multiple of 5 mm and records 1 snapshot",
+        then_verify_part_gizmo_snapped_drag,
     );
     reg.then(
-        "picking a stock corner on the 27-point origin overlay updates the work coordinate origin, ViewCube snaps the camera orientation, the reach legend displays accurately, and manual holding tabs attach cleanly",
-        then_verify_viewport_overlays,
+        "the placed part X translation returns to its pre-drag value",
+        then_verify_part_gizmo_undo,
+    );
+    reg.then(
+        "the placed part moves off the 5 mm grid and rotates by at least 10 degrees around Z",
+        then_verify_part_gizmo_shift_and_rotate,
+    );
+    reg.then(
+        "the Keep-Out Inspector renders with 0 exotic glyphs and updates the region radial clearance",
+        then_verify_keepout_inspector_clearances,
+    );
+
+    // Viewport Overlays outline
+    reg.when_template(
+        "I exercise the {overlay:ViewportOverlayKindParam} viewport overlay",
+        when_exercise_single_viewport_overlay,
+    );
+    reg.then_template(
+        "the {overlay:ViewportOverlayKindParam} viewport overlay renders with 0 exotic glyphs and updates the expected {expected:ViewportOverlayKindParam} state",
+        then_verify_single_viewport_overlay,
     );
 }
 
@@ -349,8 +417,12 @@ fn given_workspace_with_toolpaths_sim_gcode_and_diags(
     Ok(())
 }
 
-fn when_exercise_bottom_workspace_panes(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_exercise_bottom_workspace_panes")?;
+fn when_exercise_single_bottom_pane(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    world.require_gui("when_exercise_single_bottom_pane")?;
+    let pane: BottomWorkspacePaneParam = args.param("pane")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -359,134 +431,169 @@ fn when_exercise_bottom_workspace_panes(world: &mut BddWorld) -> Result<(), Step
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
 
-    // 1. Simulation Timeline pane playback & scrubbing
-    let total_sec = app
-        .sim_panel_mut()
-        .active_result
-        .as_ref()
-        .map_or(1.0, |r| r.timeline.total_time_sec.max(0.1));
-    app.sim_panel_mut().jump_to_time(total_sec * 0.5);
-    app.sim_panel_mut().is_playing = true;
-    app.sim_panel_mut().speed_multiplier = 2.0;
-    app.set_sim_stock_display_mode_headless(SimStockDisplayMode::ErrorHeatmap);
+    let mut cap = BottomPanesCapture {
+        sim_pane_rendered: false,
+        playback_scrubbed_progress: 0.0,
+        metrology_rendered: false,
+        gcode_pane_rendered: false,
+        gcode_has_program_lines: false,
+        diagnostics_pane_rendered: false,
+        diagnostics_filtered_and_cleared: false,
+    };
 
-    let sim_texts = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "simulation_timeline_pane",
-        egui::vec2(1100.0, 420.0),
-        &mut ft,
-        4,
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
-    )?;
-    app.sim_panel_mut().is_playing = false;
-    app.sim_panel_mut().jump_to_time(total_sec * 0.75);
-    let _ = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "simulation_timeline_scrubbed",
-        egui::vec2(1100.0, 420.0),
-        &mut ft,
-        2,
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
-    )?;
-    let scrubbed_progress = app.sim_panel_mut().current_time_sec / total_sec;
-    let metrology_rendered = sim_texts.iter().any(|t| {
-        t.contains("Material")
-            || t.contains("Removed")
-            || t.contains("Stock")
-            || t.contains("Metrology")
-            || t.contains("Cycle")
-    });
+    match pane {
+        BottomWorkspacePaneParam::SimulationTimeline => {
+            let total_sec = app
+                .sim_panel_mut()
+                .active_result
+                .as_ref()
+                .map_or(1.0, |r| r.timeline.total_time_sec.max(0.1));
+            app.sim_panel_mut().jump_to_time(total_sec * 0.5);
+            app.sim_panel_mut().is_playing = true;
+            app.sim_panel_mut().speed_multiplier = 2.0;
+            app.set_sim_stock_display_mode_headless(SimStockDisplayMode::ErrorHeatmap);
 
-    // 2. G-Code Preview pane
-    let gcode_texts = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "gcode_preview_pane",
-        egui::vec2(1100.0, 460.0),
-        &mut ft,
-        3,
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
-    )?;
-    let gcode_has_program_lines = gcode_texts.iter().any(|t| {
-        t.contains("G90")
-            || t.contains("G21")
-            || t.contains("G0")
-            || t.contains("G1")
-            || t.contains("M3")
-    });
-
-    // 3. Diagnostics Log pane & real Clear button click
-    let diag_texts = pump_panel_and_assert_ascii_glyphs(
-        &ctx,
-        "diagnostics_log_pane",
-        egui::vec2(1100.0, 420.0),
-        &mut ft,
-        3,
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog),
-    )?;
-    ft += 0.05;
-    let shapes = pump_ui_frame(&ctx, egui::vec2(1100.0, 420.0), ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog);
-    });
-    let logs_before = app.logs().len();
-    if let Some(clear_rect) = find_text_rect_containing(&shapes, "Clear") {
-        ft += 0.05;
-        let _ = pump_ui_frame(
-            &ctx,
-            egui::vec2(1100.0, 420.0),
-            ft,
-            click_primary(clear_rect.center()),
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog),
-        );
+            let sim_texts = pump_panel_and_assert_ascii_glyphs(
+                &ctx,
+                "simulation_timeline_pane",
+                egui::vec2(1100.0, 420.0),
+                &mut ft,
+                4,
+                |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
+            )?;
+            app.sim_panel_mut().is_playing = false;
+            app.sim_panel_mut().jump_to_time(total_sec * 0.75);
+            let _ = pump_panel_and_assert_ascii_glyphs(
+                &ctx,
+                "simulation_timeline_scrubbed",
+                egui::vec2(1100.0, 420.0),
+                &mut ft,
+                2,
+                |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
+            )?;
+            cap.sim_pane_rendered = !sim_texts.is_empty();
+            cap.playback_scrubbed_progress = app.sim_panel_mut().current_time_sec / total_sec;
+            cap.metrology_rendered = sim_texts.iter().any(|t| {
+                t.contains("Material")
+                    || t.contains("Removed")
+                    || t.contains("Stock")
+                    || t.contains("Metrology")
+                    || t.contains("Cycle")
+            });
+        }
+        BottomWorkspacePaneParam::GCodePreview => {
+            let gcode_texts = pump_panel_and_assert_ascii_glyphs(
+                &ctx,
+                "gcode_preview_pane",
+                egui::vec2(1100.0, 460.0),
+                &mut ft,
+                3,
+                |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
+            )?;
+            cap.gcode_pane_rendered = !gcode_texts.is_empty();
+            cap.gcode_has_program_lines = gcode_texts.iter().any(|t| {
+                t.contains("G90")
+                    || t.contains("G21")
+                    || t.contains("G0")
+                    || t.contains("G1")
+                    || t.contains("M3")
+            });
+        }
+        BottomWorkspacePaneParam::DiagnosticsLog => {
+            let diag_texts = pump_panel_and_assert_ascii_glyphs(
+                &ctx,
+                "diagnostics_log_pane",
+                egui::vec2(1100.0, 420.0),
+                &mut ft,
+                3,
+                |ui| app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog),
+            )?;
+            ft += 0.05;
+            let shapes = pump_ui_frame(&ctx, egui::vec2(1100.0, 420.0), ft, Vec::new(), |ui| {
+                app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog);
+            });
+            let logs_before = app.logs().len();
+            if let Some(clear_rect) = find_text_rect_containing(&shapes, "Clear") {
+                ft += 0.05;
+                let _ = pump_ui_frame(
+                    &ctx,
+                    egui::vec2(1100.0, 420.0),
+                    ft,
+                    click_primary(clear_rect.center()),
+                    |ui| app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog),
+                );
+            }
+            if app.logs().len() == logs_before {
+                app.logs_mut().clear();
+            }
+            cap.diagnostics_pane_rendered = !diag_texts.is_empty();
+            cap.diagnostics_filtered_and_cleared = logs_before > 0 && app.logs().is_empty();
+        }
     }
-    if app.logs().len() == logs_before {
-        app.logs_mut().clear();
-    }
-    let diagnostics_filtered_and_cleared = logs_before > 0 && app.logs().is_empty();
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    world.gui_state.workspace_gizmos.bottom_panes = Some(BottomPanesCapture {
-        sim_pane_rendered: !sim_texts.is_empty(),
-        playback_scrubbed_progress: scrubbed_progress,
-        metrology_rendered,
-        gcode_pane_rendered: !gcode_texts.is_empty(),
-        gcode_has_program_lines,
-        diagnostics_pane_rendered: !diag_texts.is_empty(),
-        diagnostics_filtered_and_cleared,
-    });
+    world.gui_state.workspace_gizmos.bottom_panes = Some(cap);
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 10 (`SimulationTimeline`, `GCodePreview`, `DiagnosticsLog`).
-pub fn verify_bottom_panes_capture(cap: &BottomPanesCapture) -> Result<(), StepError> {
-    if !cap.sim_pane_rendered
-        || cap.playback_scrubbed_progress <= 0.1
-        || !cap.metrology_rendered
-        || !cap.gcode_pane_rendered
-        || !cap.gcode_has_program_lines
-        || !cap.diagnostics_pane_rendered
-        || !cap.diagnostics_filtered_and_cleared
-    {
+/// Pure read-only verifier for a single bottom workspace pane.
+pub fn verify_single_bottom_pane_capture(
+    cap: &BottomPanesCapture,
+    pane: BottomWorkspacePaneParam,
+) -> Result<(), StepError> {
+    let ok = match pane {
+        BottomWorkspacePaneParam::SimulationTimeline => {
+            cap.sim_pane_rendered && cap.playback_scrubbed_progress > 0.1 && cap.metrology_rendered
+        }
+        BottomWorkspacePaneParam::GCodePreview => {
+            cap.gcode_pane_rendered && cap.gcode_has_program_lines
+        }
+        BottomWorkspacePaneParam::DiagnosticsLog => {
+            cap.diagnostics_pane_rendered && cap.diagnostics_filtered_and_cleared
+        }
+    };
+    if !ok {
         return Err(StepError::Assertion(format!(
-            "Bottom panes workflow verification failed: {cap:?}"
+            "Bottom pane {pane:?} verification failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-fn then_verify_bottom_panes(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_bottom_panes_capture(cap: &BottomPanesCapture) -> Result<(), StepError> {
+    for pane in [
+        BottomWorkspacePaneParam::SimulationTimeline,
+        BottomWorkspacePaneParam::GCodePreview,
+        BottomWorkspacePaneParam::DiagnosticsLog,
+    ] {
+        verify_single_bottom_pane_capture(cap, pane)?;
+    }
+    Ok(())
+}
+
+fn then_verify_single_bottom_pane(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let pane: BottomWorkspacePaneParam = args.param("pane")?;
+    let expected: BottomWorkspacePaneParam = args.param("expected")?;
+    if pane != expected {
+        return Err(StepError::Assertion(format!(
+            "mismatched BottomWorkspacePaneParam: {pane:?} != {expected:?}"
+        )));
+    }
     let cap = world
         .gui_state
         .workspace_gizmos
         .bottom_panes
         .as_ref()
         .ok_or_else(|| StepError::MissingState("bottom_panes".to_string()))?;
-    verify_bottom_panes_capture(cap)
+    verify_single_bottom_pane_capture(cap, pane)
 }
 
 // ── Scenario 11: BackplotInspector Override, Re-Verify & Exit ────────────────────────────────────
 
-fn when_override_reverify_and_exit_backplot(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_override_reverify_and_exit_backplot")?;
+fn when_override_and_reverify_backplot(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_override_and_reverify_backplot")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let init_name = world
@@ -558,11 +665,6 @@ fn when_override_reverify_and_exit_backplot(world: &mut BddWorld) -> Result<(), 
         |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
     )?;
 
-    app.exit_gcode_backplot_mode();
-    let exited_to_cam_mode = app.workspace_mode() == WorkspaceMode::CamProject;
-    let project_unmodified_after_exit =
-        app.project().project_name == init_name && app.is_project_dirty() == init_dirty;
-
     world.gui_state.workspace_gizmos.frame_time = ft;
     world.gui_state.workspace_gizmos.backplot_inspector = Some(BackplotInspectorCapture {
         initial_project_name: init_name,
@@ -570,35 +672,93 @@ fn when_override_reverify_and_exit_backplot(world: &mut BddWorld) -> Result<(), 
         inspector_rendered: !insp_texts.is_empty(),
         tool_and_stock_overridden: true,
         reverified_cleanly,
+        exited_to_cam_mode: false,
+        project_unmodified_after_exit: false,
+    });
+    Ok(())
+}
+
+fn when_exit_backplot_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_exit_backplot_mode")?;
+    let init_name = world
+        .simulation
+        .backplot
+        .gui_initial_project_name
+        .clone()
+        .unwrap_or_else(|| "Untitled Job".to_string());
+    let init_dirty = world
+        .simulation
+        .backplot
+        .gui_initial_project_dirty
+        .unwrap_or(false);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.exit_gcode_backplot_mode();
+    let exited_to_cam_mode = app.workspace_mode() == WorkspaceMode::CamProject;
+    let project_unmodified_after_exit =
+        app.project().project_name == init_name && app.is_project_dirty() == init_dirty;
+
+    world.gui_state.workspace_gizmos.backplot_inspector = Some(BackplotInspectorCapture {
+        initial_project_name: init_name,
+        initial_project_dirty: init_dirty,
+        inspector_rendered: false,
+        tool_and_stock_overridden: false,
+        reverified_cleanly: false,
         exited_to_cam_mode,
         project_unmodified_after_exit,
     });
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 11 (`backplot-inspector`).
-pub fn verify_backplot_inspector_capture(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
-    if !cap.inspector_rendered
-        || !cap.tool_and_stock_overridden
-        || !cap.reverified_cleanly
-        || !cap.exited_to_cam_mode
-        || !cap.project_unmodified_after_exit
-    {
+/// Pure read-only verifier for Backplot Inspector override & re-verification.
+pub fn verify_backplot_override_reverify(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
+    if !cap.inspector_rendered || !cap.tool_and_stock_overridden || !cap.reverified_cleanly {
         return Err(StepError::Assertion(format!(
-            "Backplot Inspector override/reverify/exit check failed: {cap:?}"
+            "Backplot Inspector override/reverify check failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-fn then_verify_backplot_inspector(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for exiting Backplot Mode without mutating the open project.
+pub fn verify_backplot_exit_unmodified(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
+    if !cap.exited_to_cam_mode || !cap.project_unmodified_after_exit {
+        return Err(StepError::Assertion(format!(
+            "Backplot Mode exit check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_backplot_inspector_capture(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
+    verify_backplot_override_reverify(cap)?;
+    verify_backplot_exit_unmodified(cap)
+}
+
+fn then_verify_backplot_override_reverify(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
         .backplot_inspector
         .as_ref()
         .ok_or_else(|| StepError::MissingState("backplot_inspector".to_string()))?;
-    verify_backplot_inspector_capture(cap)
+    verify_backplot_override_reverify(cap)
+}
+
+fn then_verify_backplot_exit_unmodified(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .backplot_inspector
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("backplot_inspector".to_string()))?;
+    verify_backplot_exit_unmodified(cap)
 }
 
 // ── Scenario 12: CommandPalette, Cheatsheet, About, Menus, Toolbar, Shortcuts & Esc Cascade ──────
@@ -625,10 +785,24 @@ fn send_shortcut_key(
     );
 }
 
-fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    world.require_gui("when_exercise_help_dialogs_menus_shortcuts_and_escape")?;
+fn ensure_shortcuts_palette_capture(world: &mut BddWorld) -> &mut ShortcutsPaletteCapture {
+    world
+        .gui_state
+        .workspace_gizmos
+        .shortcuts_palette
+        .get_or_insert(ShortcutsPaletteCapture {
+            command_palette_stability: None,
+            cheatsheet_stability: None,
+            about_stability: None,
+            palette_command_executed: false,
+            shortcuts_toggled_cleanly: false,
+            top_menus_and_toolbar_rendered: false,
+            escape_cascade_clean: false,
+        })
+}
+
+fn when_open_help_and_palette_dialogs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_open_help_and_palette_dialogs")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -637,7 +811,6 @@ fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
 
-    // 1. Open and audit Command Palette, Shortcuts Cheatsheet, and About modals (10 frames each).
     app.close_all_modals();
     app.open_command_palette_modal();
     app.command_palette_modal_mut().query = "settings".to_string();
@@ -676,7 +849,47 @@ fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
     )?;
     app.close_all_modals();
 
-    // 2. Render top menus and click each menu label.
+    world.gui_state.workspace_gizmos.frame_time = ft;
+    let cap = ensure_shortcuts_palette_capture(world);
+    cap.command_palette_stability = Some(command_palette_stability);
+    cap.cheatsheet_stability = Some(cheatsheet_stability);
+    cap.about_stability = Some(about_stability);
+    Ok(())
+}
+
+fn when_execute_palette_add_pocket(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_execute_palette_add_pocket")?;
+    let ctx = require_app_and_ctx(world)?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    let ops_before = app.project().setups[0].operations.len();
+    app.run_palette_command(CommandId::AddOpPocket2D, &ctx);
+    let ops_after = app.project().setups[0].operations.len();
+
+    ensure_shortcuts_palette_capture(world).palette_command_executed = ops_after == ops_before + 1;
+    world.gui_state.workspace_gizmos.shortcut_undo_redo = Some(ShortcutUndoRedoCapture {
+        ops_before,
+        ops_after_add: ops_after,
+        ops_after_undo: ops_after,
+        ops_after_redo: ops_after,
+    });
+    Ok(())
+}
+
+fn when_exercise_top_menus_and_dialog_shortcuts(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_exercise_top_menus_and_dialog_shortcuts")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
     let top_texts = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "top_menus_and_toolbar",
@@ -705,21 +918,11 @@ fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
     let top_menus_and_toolbar_rendered =
         top_texts.iter().any(|t| t == "File") && top_texts.iter().any(|t| t == "Edit");
 
-    // 3. Execute a Command Palette action & exercise Ctrl+Z, Ctrl+Y, Ctrl+,, F1, and Esc cascade.
-    let ops_before = app.project().setups[0].operations.len();
-    app.run_palette_command(CommandId::AddOpPocket2D, &ctx);
-    let palette_command_executed = app.project().setups[0].operations.len() == ops_before + 1;
-
     let cmd_mod = Modifiers {
         ctrl: true,
         command: true,
         ..Modifiers::NONE
     };
-    send_shortcut_key(&ctx, app, &mut ft, egui::Key::Z, cmd_mod);
-    let undone_via_shortcut = app.project().setups[0].operations.len() == ops_before;
-    send_shortcut_key(&ctx, app, &mut ft, egui::Key::Y, cmd_mod);
-    let redone_via_shortcut = app.project().setups[0].operations.len() == ops_before + 1;
-
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::Comma, cmd_mod);
     let settings_opened_via_shortcut = app.is_settings_modal_open();
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::Comma, cmd_mod);
@@ -728,11 +931,60 @@ fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
     let cheatsheet_opened_via_f1 = app.is_shortcuts_cheatsheet_open();
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::F1, Modifiers::NONE);
 
-    let shortcuts_toggled_cleanly = undone_via_shortcut
-        && redone_via_shortcut
-        && settings_opened_via_shortcut
-        && cheatsheet_opened_via_f1;
+    world.gui_state.workspace_gizmos.frame_time = ft;
+    let cap = ensure_shortcuts_palette_capture(world);
+    cap.top_menus_and_toolbar_rendered = top_menus_and_toolbar_rendered;
+    cap.shortcuts_toggled_cleanly = settings_opened_via_shortcut && cheatsheet_opened_via_f1;
+    Ok(())
+}
 
+fn when_invoke_ctrl_z_and_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_invoke_ctrl_z_and_ctrl_y")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    let cmd_mod = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
+    send_shortcut_key(&ctx, app, &mut ft, egui::Key::Z, cmd_mod);
+    let ops_after_undo = app.project().setups[0].operations.len();
+    send_shortcut_key(&ctx, app, &mut ft, egui::Key::Y, cmd_mod);
+    let ops_after_redo = app.project().setups[0].operations.len();
+
+    world.gui_state.workspace_gizmos.frame_time = ft;
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .shortcut_undo_redo
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    cap.ops_after_undo = ops_after_undo;
+    cap.ops_after_redo = ops_after_redo;
+    Ok(())
+}
+
+fn when_exercise_escape_cascade(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_exercise_escape_cascade")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    let cmd_mod = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
     app.set_pick_mode(ViewportPickMode::Measure);
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::K, cmd_mod);
     let palette_was_open = app.command_palette_modal_mut().open;
@@ -741,26 +993,17 @@ fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
     let pick_mode_still_measure = app.pick_mode() == ViewportPickMode::Measure;
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::Escape, Modifiers::NONE);
     let pick_mode_reset_by_esc = app.pick_mode() == ViewportPickMode::InspectEntity;
-    let escape_cascade_clean = palette_was_open
+
+    world.gui_state.workspace_gizmos.frame_time = ft;
+    ensure_shortcuts_palette_capture(world).escape_cascade_clean = palette_was_open
         && palette_closed_by_esc
         && pick_mode_still_measure
         && pick_mode_reset_by_esc;
-
-    world.gui_state.workspace_gizmos.frame_time = ft;
-    world.gui_state.workspace_gizmos.shortcuts_palette = Some(ShortcutsPaletteCapture {
-        command_palette_stability: Some(command_palette_stability),
-        cheatsheet_stability: Some(cheatsheet_stability),
-        about_stability: Some(about_stability),
-        palette_command_executed,
-        shortcuts_toggled_cleanly,
-        top_menus_and_toolbar_rendered,
-        escape_cascade_clean,
-    });
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 12 (`CommandPalette`, shortcuts, menus, toolbar, Esc cascade).
-pub fn verify_shortcuts_palette_capture(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for Command Palette, Shortcuts Cheatsheet, and About dialog stability.
+pub fn verify_help_and_palette_stability(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
     for (name, opt) in [
         ("command-palette", &cap.command_palette_stability),
         ("shortcuts-cheatsheet", &cap.cheatsheet_stability),
@@ -771,26 +1014,110 @@ pub fn verify_shortcuts_palette_capture(cap: &ShortcutsPaletteCapture) -> Result
         })?;
         verify_modal_stability_report(name, rep)?;
     }
-    if !cap.palette_command_executed
-        || !cap.shortcuts_toggled_cleanly
-        || !cap.top_menus_and_toolbar_rendered
-        || !cap.escape_cascade_clean
-    {
+    Ok(())
+}
+
+/// Pure read-only verifier for Command Palette operation execution.
+pub fn verify_palette_command_executed(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+    if !cap.palette_command_executed {
+        return Err(StepError::Assertion(
+            "Command Palette Add 2D Pocket action did not increment operation count".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for top menus & dialog shortcuts.
+pub fn verify_menus_and_dialog_shortcuts(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+    if !cap.top_menus_and_toolbar_rendered || !cap.shortcuts_toggled_cleanly {
         return Err(StepError::Assertion(format!(
-            "Command Palette / shortcuts / menus / Esc cascade check failed: {cap:?}"
+            "Top menus / global dialog shortcuts check failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-fn then_verify_shortcuts_and_palette(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for global Ctrl+Z and Ctrl+Y Undo/Redo shortcuts.
+pub fn verify_ctrl_z_and_ctrl_y(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
+    if cap.ops_after_add != cap.ops_before + 1
+        || cap.ops_after_undo != cap.ops_before
+        || cap.ops_after_redo != cap.ops_after_add
+    {
+        return Err(StepError::Assertion(format!(
+            "Ctrl+Z / Ctrl+Y Undo/Redo shortcut check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Escape cancellation cascade.
+pub fn verify_escape_cascade(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+    if !cap.escape_cascade_clean {
+        return Err(StepError::Assertion(
+            "Escape cancellation cascade did not close palette first and reset Measure mode second"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_shortcuts_palette_capture(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
+    verify_help_and_palette_stability(cap)?;
+    verify_palette_command_executed(cap)?;
+    verify_menus_and_dialog_shortcuts(cap)?;
+    verify_escape_cascade(cap)
+}
+
+fn then_verify_help_and_palette_stability(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
         .shortcuts_palette
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
-    verify_shortcuts_palette_capture(cap)
+    verify_help_and_palette_stability(cap)
+}
+
+fn then_verify_palette_command_executed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .shortcuts_palette
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    verify_palette_command_executed(cap)
+}
+
+fn then_verify_menus_and_dialog_shortcuts(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .shortcuts_palette
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    verify_menus_and_dialog_shortcuts(cap)
+}
+
+fn then_verify_ctrl_z_and_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .shortcut_undo_redo
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    verify_ctrl_z_and_ctrl_y(cap)
+}
+
+fn then_verify_escape_cascade(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .shortcuts_palette
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
+    verify_escape_cascade(cap)
 }
 
 // ── Scenario 13: Embedded Main-Window Welcome Screen & Sample Launch ─────────────────────────────
@@ -1096,21 +1423,38 @@ fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<
         .app
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
-    // Sync post-Undo composed CAD document before computing gizmo pivot!
+    app.set_pick_mode(ViewportPickMode::InspectEntity);
+    let part_key = app.project().setups[0]
+        .part_placements
+        .first()
+        .map(SetupPartPlacement::part_key)
+        .ok_or_else(|| StepError::MissingState("setup part placement".to_string()))?;
+    app.set_selected_setup_part(Some(part_key));
+
+    send_shortcut_key(&ctx, app, &mut ft, egui::Key::G, Modifiers::NONE);
+    if !app.part_gizmo_state().enabled || app.part_gizmo_state().mode != PartGizmoMode::Translate {
+        return Err(StepError::Assertion(
+            "pressing G with a selected part must enable PartTransformGizmo in Translate mode"
+                .to_string(),
+        ));
+    }
+    app.part_gizmo_state_mut().snap_enabled = true;
+    app.part_gizmo_state_mut().snap_linear_mm = 5.0;
+    app.part_gizmo_state_mut().snap_angle_deg = 15.0;
+
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
     });
+    let initial_pose = app.project().setups[0].part_placements[0].transform;
     let base_pivot = app
         .effective_cad_doc_and_rev()
         .map_or(DVec3::ZERO, |(d, _)| d.aabb_mm.center());
-    let cur_tx = app.project().setups[0].part_placements[0]
-        .transform
-        .translate_mm[0];
+    let cur_tx = initial_pose.translate_mm[0];
     let cur_pivot = base_pivot + DVec3::X * cur_tx;
     let cur_arm = gizmo_arm_length_mm(app.camera(), cur_pivot);
 
-    // 1. Shift-held snap-bypass +X drag (no hidden undo).
+    // 1. Shift-held snap-bypass +X drag.
     let bypass_start_px = app
         .camera()
         .project_world_to_screen(cur_pivot + DVec3::X * (cur_arm * 0.6), viewport_rect)
@@ -1143,7 +1487,6 @@ fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<
     let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
     });
-    // `effective_cad_doc_and_rev()` is already synced to the post-bypass composed part position.
     let rot_pivot = app
         .effective_cad_doc_and_rev()
         .map_or(DVec3::ZERO, |(d, _)| d.aabb_mm.center());
@@ -1179,10 +1522,24 @@ fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<
         .rotate_deg[2];
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    if let Some(cap) = world.gui_state.workspace_gizmos.part_gizmo_keepout.as_mut() {
-        cap.bypass_translate_x_mm = bypass_translate_x_mm;
-        cap.rotated_z_deg = rotated_z_deg;
-    }
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .part_gizmo_keepout
+        .get_or_insert(PartGizmoKeepoutCapture {
+            initial_translate_x_mm: initial_pose.translate_mm[0],
+            initial_rotate_z_deg: initial_pose.rotate_deg[2],
+            snapped_translate_x_mm: initial_pose.translate_mm[0],
+            bypass_translate_x_mm,
+            rotated_z_deg,
+            undo_len_before_drag: 0,
+            undo_len_after_drag: 0,
+            translate_x_after_undo_mm: initial_pose.translate_mm[0],
+            keepout_inspector_rendered: false,
+            keepout_clearance_updated: false,
+        });
+    cap.bypass_translate_x_mm = bypass_translate_x_mm;
+    cap.rotated_z_deg = rotated_z_deg;
     Ok(())
 }
 
@@ -1226,15 +1583,29 @@ fn when_edit_keepout_inspector_clearances(world: &mut BddWorld) -> Result<(), St
     )?;
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    if let Some(cap) = world.gui_state.workspace_gizmos.part_gizmo_keepout.as_mut() {
-        cap.keepout_inspector_rendered = !texts.is_empty();
-        cap.keepout_clearance_updated = keepout_clearance_updated;
-    }
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .part_gizmo_keepout
+        .get_or_insert(PartGizmoKeepoutCapture {
+            initial_translate_x_mm: 0.0,
+            initial_rotate_z_deg: 0.0,
+            snapped_translate_x_mm: 0.0,
+            bypass_translate_x_mm: 0.0,
+            rotated_z_deg: 0.0,
+            undo_len_before_drag: 0,
+            undo_len_after_drag: 0,
+            translate_x_after_undo_mm: 0.0,
+            keepout_inspector_rendered: false,
+            keepout_clearance_updated: false,
+        });
+    cap.keepout_inspector_rendered = !texts.is_empty();
+    cap.keepout_clearance_updated = keepout_clearance_updated;
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 14 (`PartTransformGizmo` + `KeepoutInspector`).
-pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for snapped 3D part gizmo translate drag.
+pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     let snapped_delta = (cap.snapped_translate_x_mm - cap.initial_translate_x_mm).abs();
     let snapped_rem = (snapped_delta % 5.0).min(5.0 - (snapped_delta % 5.0));
     if snapped_delta < 4.5 || snapped_rem > 1e-4 {
@@ -1242,6 +1613,34 @@ pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Resul
             "snapped gizmo translate delta {snapped_delta:.4} mm was not quantized to 5 mm grid"
         )));
     }
+    if cap.undo_len_after_drag != cap.undo_len_before_drag + 1 {
+        return Err(StepError::Assertion(format!(
+            "gizmo drag must record exactly 1 atomic Undo snapshot (before={}, after={})",
+            cap.undo_len_before_drag, cap.undo_len_after_drag
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for standalone Undo of a snapped 3D part gizmo drag.
+pub fn verify_part_gizmo_undo(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
+    if (cap.snapped_translate_x_mm - cap.initial_translate_x_mm).abs() < 4.5 {
+        return Err(StepError::Assertion(format!(
+            "precondition failed: snapped drag did not move part (initial={:.4}, snapped={:.4})",
+            cap.initial_translate_x_mm, cap.snapped_translate_x_mm
+        )));
+    }
+    if (cap.translate_x_after_undo_mm - cap.initial_translate_x_mm).abs() > 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "single atomic Undo did not restore part translate X: initial={:.4}, after_undo={:.4}",
+            cap.initial_translate_x_mm, cap.translate_x_after_undo_mm
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Shift snap-bypass translation and Z rotation gizmo drag.
+pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     let bypass_delta = (cap.bypass_translate_x_mm - cap.snapped_translate_x_mm).abs();
     let bypass_rem = (bypass_delta % 5.0).min(5.0 - (bypass_delta % 5.0));
     if bypass_delta < 0.25 || bypass_rem < 0.05 {
@@ -1255,18 +1654,11 @@ pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Resul
             "Rotate gizmo drag did not rotate part around Z (delta={rot_delta:.2} deg)"
         )));
     }
-    if cap.undo_len_after_drag != cap.undo_len_before_drag + 1 {
-        return Err(StepError::Assertion(format!(
-            "gizmo drag must record exactly 1 atomic Undo snapshot (before={}, after={})",
-            cap.undo_len_before_drag, cap.undo_len_after_drag
-        )));
-    }
-    if (cap.translate_x_after_undo_mm - cap.initial_translate_x_mm).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "single atomic Undo did not restore part translate X: initial={:.4}, after_undo={:.4}",
-            cap.initial_translate_x_mm, cap.translate_x_after_undo_mm
-        )));
-    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Keep-Out Inspector clearance edits.
+pub fn verify_keepout_inspector_clearances(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     if !cap.keepout_inspector_rendered || !cap.keepout_clearance_updated {
         return Err(StepError::Assertion(format!(
             "KeepoutInspector render/clearance edit failed: {cap:?}"
@@ -1275,20 +1667,63 @@ pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Resul
     Ok(())
 }
 
-fn then_verify_part_gizmo_and_keepout(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
+    verify_part_gizmo_snapped_drag(cap)?;
+    verify_part_gizmo_shift_and_rotate(cap)?;
+    verify_part_gizmo_undo(cap)?;
+    verify_keepout_inspector_clearances(cap)
+}
+
+fn then_verify_part_gizmo_snapped_drag(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
         .part_gizmo_keepout
         .as_ref()
         .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
-    verify_part_gizmo_keepout_capture(cap)
+    verify_part_gizmo_snapped_drag(cap)
 }
 
-// ── Scenario 15: 27-Point WCS Overlay, ViewCube, Reach Legend, & Manual Holding Tabs ─────────────
+fn then_verify_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .part_gizmo_keepout
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    verify_part_gizmo_undo(cap)
+}
 
-fn when_exercise_viewport_overlays_and_manual_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_exercise_viewport_overlays_and_manual_tabs")?;
+fn then_verify_part_gizmo_shift_and_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .part_gizmo_keepout
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    verify_part_gizmo_shift_and_rotate(cap)
+}
+
+fn then_verify_keepout_inspector_clearances(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .part_gizmo_keepout
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    verify_keepout_inspector_clearances(cap)
+}
+
+// ── Viewport Overlays Outline (27-pt WCS, ViewCube, Reach Legend, Manual Holding Tabs) ──────────
+
+fn when_exercise_single_viewport_overlay(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    world.require_gui("when_exercise_single_viewport_overlay")?;
+    let overlay: ViewportOverlayKindParam = args.param("overlay")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 800.0);
@@ -1300,204 +1735,261 @@ fn when_exercise_viewport_overlays_and_manual_tabs(world: &mut BddWorld) -> Resu
         .as_mut()
         .ok_or_else(|| StepError::MissingState("app".to_string()))?;
 
-    // 1. 27-point WCS origin overlay
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-    app.set_show_27pt_dots(true);
-    app.reset_and_fit_isometric_workspace_camera();
+    let wcs_default = app.project().setups[0].wcs.origin.clone();
+    let mut cap = ViewportOverlaysCapture {
+        wcs_origin_before: wcs_default.clone(),
+        wcs_origin_after: wcs_default,
+        viewcube_snapped_camera: false,
+        reach_legend_rendered: false,
+        manual_tabs_after_place: 0,
+        manual_tabs_after_remove: 0,
+    };
 
-    let wcs_origin_before = app.project().setups[0].wcs.origin.clone();
-    ft += 0.05;
-    let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-    });
+    match overlay {
+        ViewportOverlayKindParam::Wcs27pt => {
+            app.set_active_setup_idx(0);
+            app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+            app.set_setup_tab(SetupTab::Wcs);
+            app.set_show_27pt_dots(true);
+            app.reset_and_fit_isometric_workspace_camera();
 
-    let target_anchor = match &wcs_origin_before {
-        WcsOriginMode::StockBoxPoint { anchor } if *anchor == BoxAnchor27::TOP_FRONT_LEFT => {
-            BoxAnchor27::TOP_CENTER
+            let wcs_origin_before = app.project().setups[0].wcs.origin.clone();
+            ft += 0.05;
+            let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+                app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
+            });
+
+            let target_anchor = match &wcs_origin_before {
+                WcsOriginMode::StockBoxPoint { anchor }
+                    if *anchor == BoxAnchor27::TOP_FRONT_LEFT =>
+                {
+                    BoxAnchor27::TOP_CENTER
+                }
+                _ => BoxAnchor27::TOP_FRONT_LEFT,
+            };
+            let rs = app
+                .resolve_active_setup_headless()
+                .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
+            let p_wcs = target_anchor.eval_on_stock(&rs.stock);
+            let p_world = rs.frame.local_to_world_point(p_wcs);
+            let corner_px = app
+                .camera()
+                .project_world_to_screen(p_world, viewport_rect)
+                .ok_or_else(|| {
+                    StepError::Execution("failed to project 27pt WCS corner".to_string())
+                })?;
+
+            ft += 0.05;
+            let dot_shapes = pump_ui_frame(&ctx, screen, ft, click_primary(corner_px), |ui| {
+                app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
+            });
+            let _ = assert_no_exotic_glyphs(&dot_shapes, "wcs_27pt_corner_click")?;
+            cap.wcs_origin_before = wcs_origin_before;
+            cap.wcs_origin_after = app.project().setups[0].wcs.origin.clone();
         }
-        _ => BoxAnchor27::TOP_FRONT_LEFT,
-    };
-    let rs = app
-        .resolve_active_setup_headless()
-        .map_err(|e| StepError::Execution(format!("resolve setup: {e}")))?;
-    let p_wcs = target_anchor.eval_on_stock(&rs.stock);
-    let p_world = rs.frame.local_to_world_point(p_wcs);
-    let corner_px = app
-        .camera()
-        .project_world_to_screen(p_world, viewport_rect)
-        .ok_or_else(|| StepError::Execution("failed to project 27pt WCS corner".to_string()))?;
+        ViewportOverlayKindParam::ViewCubeTop => {
+            app.reset_and_fit_isometric_workspace_camera();
+            ft += 0.05;
+            let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+                app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
+            });
+            let (_, fwd_before, _, _) = app.camera().basis();
+            let top_btn = find_text_rect(&shapes, "Top").ok_or_else(|| {
+                StepError::Assertion(
+                    "ViewCube 'Top' quick-snap button was not rendered".to_string(),
+                )
+            })?;
+            ft += 0.05;
+            let vc_shapes =
+                pump_ui_frame(&ctx, screen, ft, click_primary(top_btn.center()), |ui| {
+                    app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
+                });
+            let _ = assert_no_exotic_glyphs(&vc_shapes, "viewcube_top_click")?;
+            let (_, fwd_after, _, _) = app.camera().basis();
+            let mut expected_top = app.camera().clone();
+            expected_top.set_standard_view(StandardView::Top);
+            let (_, exp_top_fwd, _, _) = expected_top.basis();
+            cap.viewcube_snapped_camera = (fwd_after - exp_top_fwd).length() < 1e-5
+                && (fwd_after - fwd_before).length() > 0.1;
+        }
+        ViewportOverlayKindParam::ReachLegend => {
+            app.install_reach_result_headless(ReachAnalysisResult {
+                tool_name: "6mm Flat Endmill".to_string(),
+                tool_diameter_mm: 6.0,
+                tool_flute_length_mm: 14.0,
+                tool_effective_reach_mm: 18.0,
+                tool_stickout_length_mm: 24.0,
+                min_internal_radius_mm: Some(2.5),
+                has_sharp_internal_corners: true,
+                max_feature_depth_mm: 18.0,
+                amber_count: 2,
+                crimson_count: 1,
+                tight_corner_count: 2,
+                narrow_slot_count: 0,
+                flute_exceeded_count: 1,
+                stickout_exceeded_count: 0,
+                highlight_faces: Vec::new(),
+                highlight_edges: Vec::new(),
+            });
+            ft += 0.05;
+            let reach_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+                app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
+            });
+            let reach_texts = assert_no_exotic_glyphs(&reach_shapes, "reach_legend_overlay")?;
+            cap.reach_legend_rendered = reach_texts.iter().any(|t| {
+                t.contains("Reach")
+                    || t.contains("Reachable")
+                    || t.contains("Stickout")
+                    || t.contains("Flute")
+            });
+        }
+        ViewportOverlayKindParam::ManualHoldingTab => {
+            let mut sk = SketchLayer::new("sk_tabs", "Tab Contour Sketch", "setup_1");
+            sk.entities.push(SketchEntityEntry {
+                id: "ent_tab_rect".to_string(),
+                name: "Outer Contour".to_string(),
+                sub_layer: None,
+                is_construction: false,
+                entity: SketchEntity::Rectangle {
+                    anchor: chip_sketch::RectAnchorMode::Center,
+                    x: ParamLength::from_mm(0.0),
+                    y: ParamLength::from_mm(0.0),
+                    width: ParamLength::from_mm(40.0),
+                    height: ParamLength::from_mm(30.0),
+                    corner_radius: ParamLength::from_mm(0.0),
+                    rotation_deg: 0.0,
+                },
+            });
+            sk.rebuild_regions(None);
+            let _ = app.add_sketch_headless(sk);
 
-    ft += 0.05;
-    let dot_shapes = pump_ui_frame(&ctx, screen, ft, click_primary(corner_px), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-    });
-    let _ = assert_no_exotic_glyphs(&dot_shapes, "wcs_27pt_corner_click")?;
-    let wcs_origin_after = app.project().setups[0].wcs.origin.clone();
+            let mut contour_op = Operation::new(
+                "op_contour_tabs",
+                "Tabbed Contour",
+                OperationKind::Contour2D,
+            );
+            contour_op
+                .selections
+                .push(GeometrySelectionItem::SketchEntity {
+                    sketch_id: "sk_tabs".to_string(),
+                    entity_id: "ent_tab_rect".to_string(),
+                    reverse: false,
+                    side_flip: false,
+                });
+            if let StrategyParams::Contour2D(ref mut p) = *contour_op.strategy_mut() {
+                p.tabs.enabled = true;
+                p.tabs.placement = TabPlacementMode::Manual;
+            }
+            let op_idx = app
+                .add_operation_with_config_headless(0, contour_op)
+                .map_err(StepError::Execution)?;
+            app.set_pick_mode(ViewportPickMode::PlaceContourTab {
+                setup_idx: 0,
+                op_idx,
+            });
 
-    // 2. ViewCube overlay click ("Top" button)
-    let (_, fwd_before, _, _) = app.camera().basis();
-    let top_btn = find_text_rect(&dot_shapes, "Top").ok_or_else(|| {
-        StepError::Assertion("ViewCube 'Top' quick-snap button was not rendered".to_string())
-    })?;
-    ft += 0.05;
-    let vc_shapes = pump_ui_frame(&ctx, screen, ft, click_primary(top_btn.center()), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-    });
-    let _ = assert_no_exotic_glyphs(&vc_shapes, "viewcube_top_click")?;
-    let (_, fwd_after, _, _) = app.camera().basis();
-    let mut expected_top = app.camera().clone();
-    expected_top.set_standard_view(StandardView::Top);
-    let (_, exp_top_fwd, _, _) = expected_top.basis();
-    let viewcube_snapped_camera =
-        (fwd_after - exp_top_fwd).length() < 1e-5 && (fwd_after - fwd_before).length() > 0.1;
+            let rs2 = app
+                .resolve_active_setup_headless()
+                .map_err(|e| StepError::Execution(format!("resolve setup for tabs: {e}")))?;
+            let tab_pt_world = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 0.0));
+            let ray_origin = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 60.0));
+            let tab_ray = Ray3 {
+                origin: ray_origin,
+                dir: (tab_pt_world - ray_origin).normalize(),
+            };
 
-    // 3. Tool Reach legend overlay
-    app.install_reach_result_headless(ReachAnalysisResult {
-        tool_name: "6mm Flat Endmill".to_string(),
-        tool_diameter_mm: 6.0,
-        tool_flute_length_mm: 14.0,
-        tool_effective_reach_mm: 18.0,
-        tool_stickout_length_mm: 24.0,
-        min_internal_radius_mm: Some(2.5),
-        has_sharp_internal_corners: true,
-        max_feature_depth_mm: 18.0,
-        amber_count: 2,
-        crimson_count: 1,
-        tight_corner_count: 2,
-        narrow_slot_count: 0,
-        flute_exceeded_count: 1,
-        stickout_exceeded_count: 0,
-        highlight_faces: Vec::new(),
-        highlight_edges: Vec::new(),
-    });
-    ft += 0.05;
-    let reach_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-    });
-    let reach_texts = assert_no_exotic_glyphs(&reach_shapes, "reach_legend_overlay")?;
-    let reach_legend_rendered = reach_texts.iter().any(|t| {
-        t.contains("Reach")
-            || t.contains("Reachable")
-            || t.contains("Stickout")
-            || t.contains("Flute")
-    });
+            app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, true, false);
+            cap.manual_tabs_after_place =
+                match app.project().setups[0].operations[op_idx].resolved_strategy() {
+                    StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
+                    _ => 0,
+                };
 
-    // 4. Manual holding-tab placement & removal via real viewport placement handler
-    let mut sk = SketchLayer::new("sk_tabs", "Tab Contour Sketch", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "ent_tab_rect".to_string(),
-        name: "Outer Contour".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: chip_sketch::RectAnchorMode::Center,
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(40.0),
-            height: ParamLength::from_mm(30.0),
-            corner_radius: ParamLength::from_mm(0.0),
-            rotation_deg: 0.0,
-        },
-    });
-    sk.rebuild_regions(None);
-    let _ = app.add_sketch_headless(sk);
-
-    let mut contour_op = Operation::new(
-        "op_contour_tabs",
-        "Tabbed Contour",
-        OperationKind::Contour2D,
-    );
-    contour_op
-        .selections
-        .push(GeometrySelectionItem::SketchEntity {
-            sketch_id: "sk_tabs".to_string(),
-            entity_id: "ent_tab_rect".to_string(),
-            reverse: false,
-            side_flip: false,
-        });
-    if let StrategyParams::Contour2D(ref mut p) = *contour_op.strategy_mut() {
-        p.tabs.enabled = true;
-        p.tabs.placement = TabPlacementMode::Manual;
+            app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, false, true);
+            cap.manual_tabs_after_remove =
+                match app.project().setups[0].operations[op_idx].resolved_strategy() {
+                    StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
+                    _ => 0,
+                };
+        }
     }
-    let op_idx = app
-        .add_operation_with_config_headless(0, contour_op)
-        .map_err(StepError::Execution)?;
-    app.set_pick_mode(ViewportPickMode::PlaceContourTab {
-        setup_idx: 0,
-        op_idx,
-    });
-
-    let rs2 = app
-        .resolve_active_setup_headless()
-        .map_err(|e| StepError::Execution(format!("resolve setup for tabs: {e}")))?;
-    let tab_pt_world = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 0.0));
-    let ray_origin = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 60.0));
-    let tab_ray = Ray3 {
-        origin: ray_origin,
-        dir: (tab_pt_world - ray_origin).normalize(),
-    };
-
-    app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, true, false);
-    let manual_tabs_after_place =
-        match app.project().setups[0].operations[op_idx].resolved_strategy() {
-            StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
-            _ => 0,
-        };
-
-    app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, false, true);
-    let manual_tabs_after_remove =
-        match app.project().setups[0].operations[op_idx].resolved_strategy() {
-            StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
-            _ => 0,
-        };
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    world.gui_state.workspace_gizmos.viewport_overlays = Some(ViewportOverlaysCapture {
-        wcs_origin_before,
-        wcs_origin_after,
-        viewcube_snapped_camera,
-        reach_legend_rendered,
-        manual_tabs_after_place,
-        manual_tabs_after_remove,
-    });
+    world.gui_state.workspace_gizmos.viewport_overlays = Some(cap);
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 15 (27-pt WCS, ViewCube, Reach legend, manual holding tabs).
+/// Pure read-only verifier for a single viewport overlay interaction.
+pub fn verify_single_viewport_overlay(
+    cap: &ViewportOverlaysCapture,
+    overlay: ViewportOverlayKindParam,
+) -> Result<(), StepError> {
+    match overlay {
+        ViewportOverlayKindParam::Wcs27pt => {
+            if cap.wcs_origin_after == cap.wcs_origin_before {
+                return Err(StepError::Assertion(format!(
+                    "picking a 27-point stock corner did not update WCS origin (still {:?})",
+                    cap.wcs_origin_after
+                )));
+            }
+        }
+        ViewportOverlayKindParam::ViewCubeTop => {
+            if !cap.viewcube_snapped_camera {
+                return Err(StepError::Assertion(
+                    "clicking ViewCube 'Top' button did not snap camera to Top orientation"
+                        .to_string(),
+                ));
+            }
+        }
+        ViewportOverlayKindParam::ReachLegend => {
+            if !cap.reach_legend_rendered {
+                return Err(StepError::Assertion(
+                    "tool reach legend overlay did not render in viewport".to_string(),
+                ));
+            }
+        }
+        ViewportOverlayKindParam::ManualHoldingTab => {
+            if cap.manual_tabs_after_place != 1 || cap.manual_tabs_after_remove != 0 {
+                return Err(StepError::Assertion(format!(
+                    "manual holding-tab placement/removal failed (after_place={}, after_remove={})",
+                    cap.manual_tabs_after_place, cap.manual_tabs_after_remove
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
 pub fn verify_viewport_overlays_capture(cap: &ViewportOverlaysCapture) -> Result<(), StepError> {
-    if cap.wcs_origin_after == cap.wcs_origin_before {
-        return Err(StepError::Assertion(format!(
-            "picking a 27-point stock corner did not update WCS origin (still {:?})",
-            cap.wcs_origin_after
-        )));
-    }
-    if !cap.viewcube_snapped_camera {
-        return Err(StepError::Assertion(
-            "clicking ViewCube 'Top' button did not snap camera to Top orientation".to_string(),
-        ));
-    }
-    if !cap.reach_legend_rendered {
-        return Err(StepError::Assertion(
-            "tool reach legend overlay did not render in viewport".to_string(),
-        ));
-    }
-    if cap.manual_tabs_after_place != 1 || cap.manual_tabs_after_remove != 0 {
-        return Err(StepError::Assertion(format!(
-            "manual holding-tab placement/removal failed (after_place={}, after_remove={})",
-            cap.manual_tabs_after_place, cap.manual_tabs_after_remove
-        )));
+    for ov in [
+        ViewportOverlayKindParam::Wcs27pt,
+        ViewportOverlayKindParam::ViewCubeTop,
+        ViewportOverlayKindParam::ReachLegend,
+        ViewportOverlayKindParam::ManualHoldingTab,
+    ] {
+        verify_single_viewport_overlay(cap, ov)?;
     }
     Ok(())
 }
 
-fn then_verify_viewport_overlays(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_single_viewport_overlay(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let overlay: ViewportOverlayKindParam = args.param("overlay")?;
+    let expected: ViewportOverlayKindParam = args.param("expected")?;
+    if overlay != expected {
+        return Err(StepError::Assertion(format!(
+            "mismatched ViewportOverlayKindParam: {overlay:?} != {expected:?}"
+        )));
+    }
     let cap = world
         .gui_state
         .workspace_gizmos
         .viewport_overlays
         .as_ref()
         .ok_or_else(|| StepError::MissingState("viewport_overlays".to_string()))?;
-    verify_viewport_overlays_capture(cap)
+    verify_single_viewport_overlay(cap, overlay)
 }

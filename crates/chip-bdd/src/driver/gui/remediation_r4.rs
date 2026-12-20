@@ -42,68 +42,122 @@ pub(crate) fn execute(
     req: GuiR4Request,
 ) -> Result<GuiR4Outcome, StepError> {
     match req {
-        GuiR4Request::MenusAndCommands => shell_picking::run_menus_and_commands(app, ctx),
+        GuiR4Request::TopMenusAndSetupActions => {
+            shell_picking::run_top_menus_and_setup_actions(app, ctx)
+        }
+        GuiR4Request::OperationCommandsAndProperties => {
+            shell_picking::run_operation_commands_and_properties(app, ctx)
+        }
+        GuiR4Request::DeleteSelectedOperationForUndo => {
+            shell_picking::run_delete_selected_operation_for_undo(app, ctx)
+        }
         GuiR4Request::DockPanesAndDiagnostics => {
             shell_picking::run_dock_panes_and_diagnostics(app, ctx)
         }
-        GuiR4Request::AsyncLoaderAndErrors => shell_picking::run_async_loader_and_errors(app, ctx),
-        GuiR4Request::ViewportPickingAndGizmos => {
-            shell_picking::run_viewport_picking_and_gizmos(app, ctx)
+        GuiR4Request::BackplotWorkspacePanes => {
+            shell_picking::run_backplot_workspace_panes(app, ctx)
         }
-        GuiR4Request::ExtendedMcpControls {
+        GuiR4Request::AsyncValidLoaders => shell_picking::run_async_valid_loaders(app, ctx),
+        GuiR4Request::AsyncCorruptAsset(kind) => {
+            shell_picking::run_async_corrupt_asset(app, ctx, kind)
+        }
+        GuiR4Request::ViewportPickingWcsAndOps => {
+            shell_picking::run_viewport_picking_wcs_and_ops(app, ctx)
+        }
+        GuiR4Request::ViewportPickingSketchTabsMeasureGizmo => {
+            shell_picking::run_viewport_picking_sketch_tabs_measure_gizmo(app, ctx)
+        }
+        GuiR4Request::ExtendedMcpControlsPositive {
             session_id,
             auth_token,
-        } => shell_picking::run_extended_mcp_controls(app, ctx, &session_id, auth_token.as_deref()),
+        } => shell_picking::run_extended_mcp_controls_positive(
+            app,
+            ctx,
+            &session_id,
+            auth_token.as_deref(),
+        ),
+        GuiR4Request::ExtendedMcpControlsInvalid {
+            session_id,
+            auth_token,
+        } => shell_picking::run_extended_mcp_controls_invalid(
+            app,
+            ctx,
+            &session_id,
+            auth_token.as_deref(),
+        ),
         GuiR4Request::WelcomeAndSampleGallery => {
             shell_picking::run_welcome_and_sample_gallery(app, ctx)
         }
-        GuiR4Request::WorkholdingWizard(kind) => {
-            wizards_sketch::run_workholding_wizard(app, ctx, kind)
+        GuiR4Request::WorkholdingWizardApply(kind) => {
+            wizards_sketch::run_workholding_wizard_apply(app, ctx, kind)
         }
-        GuiR4Request::SketchEditorAllEntities => {
-            wizards_sketch::run_sketch_editor_all_entities(app, ctx)
+        GuiR4Request::SketchEditorEntitiesAndControls => {
+            wizards_sketch::run_sketch_editor_entities_and_controls(app, ctx)
         }
-        GuiR4Request::ImportModalsPreview => wizards_sketch::run_import_modals_preview(app, ctx),
-        GuiR4Request::SettingsAllSections => settings_sim_vp::run_settings_all_sections(app, ctx),
+        GuiR4Request::SketchEditorQuickPrimitivesAndOps => {
+            wizards_sketch::run_sketch_editor_quick_primitives_and_ops(app, ctx)
+        }
+        GuiR4Request::ImportModalPreviewSingle(fmt) => {
+            wizards_sketch::run_import_modal_preview_single(app, ctx, fmt)
+        }
+        GuiR4Request::SettingsSectionGroup(group) => {
+            settings_sim_vp::run_settings_section_group(app, ctx, group)
+        }
         GuiR4Request::MachineManagerCrud => settings_sim_vp::run_machine_manager_crud(app, ctx),
-        GuiR4Request::GcodePreviewAndSafetyGates => {
-            settings_sim_vp::run_gcode_preview_and_safety_gates(app, ctx)
+        GuiR4Request::GcodePreviewTabsAndProfile => {
+            settings_sim_vp::run_gcode_preview_tabs_and_profile(app, ctx)
         }
-        GuiR4Request::SimulationUiControls => settings_sim_vp::run_simulation_ui_controls(app, ctx),
+        GuiR4Request::GcodeExportSafetyGates => {
+            settings_sim_vp::run_gcode_export_safety_gates(app, ctx)
+        }
+        GuiR4Request::SimulationTransportAndPlayback => {
+            settings_sim_vp::run_simulation_transport_and_playback(app, ctx)
+        }
+        GuiR4Request::SimulationScrubTolerancesAndMetrology => {
+            settings_sim_vp::run_simulation_scrub_tolerances_and_metrology(app, ctx)
+        }
         GuiR4Request::SimHeatmapVisual(mode) => {
             settings_sim_vp::run_sim_heatmap_visual(app, ctx, mode)
         }
         GuiR4Request::ViewportExtendedModes => {
             settings_sim_vp::run_viewport_extended_modes(app, ctx)
         }
-        GuiR4Request::M8ToolbarAndSampleLoaders => {
-            m8_panels::run_m8_toolbar_and_sample_loaders(app, ctx)
+        GuiR4Request::M8ToolbarAndReloadBanner => {
+            m8_panels::run_m8_toolbar_and_reload_banner(app, ctx)
         }
-        GuiR4Request::M8ViewportRotaryGpuCuttersMeasure => {
-            m8_viewport_bridge::run_m8_viewport_rotary_gpu_cutters_measure(app, ctx)
+        GuiR4Request::M8BuiltInSampleLoaders => m8_panels::run_m8_builtin_sample_loaders(app, ctx),
+        GuiR4Request::M8ViewportGpuHeightfieldCuttersMeasure => {
+            m8_viewport_bridge::run_m8_viewport_gpu_heightfield_cutters_measure(app, ctx)
         }
-        GuiR4Request::M8SpecialtyInspectorCards => {
-            m8_panels::run_m8_specialty_inspector_cards(app, ctx)
+        GuiR4Request::M8ViewportRotarySectorAndGpuCylinder => {
+            m8_viewport_bridge::run_m8_viewport_rotary_sector_and_gpu_cylinder(app, ctx)
+        }
+        GuiR4Request::M8SpecialtyInspectorCard(card) => {
+            m8_panels::run_m8_specialty_inspector_card(app, ctx, card)
         }
         GuiR4Request::M8BrowserModelsAndTools => {
             m8_panels::run_m8_browser_models_and_tools(app, ctx)
         }
-        GuiR4Request::M8SettingsMcpPropsPostTabs => {
-            m8_panels::run_m8_settings_mcp_props_post_tabs(app, ctx)
+        GuiR4Request::M8SettingsMcpAndCustomMaterial => {
+            m8_panels::run_m8_settings_mcp_and_custom_material(app, ctx)
         }
-        GuiR4Request::M8BackplotStockModesAndGcode => {
-            m8_panels::run_m8_backplot_stock_modes_and_gcode(app, ctx)
+        GuiR4Request::M8PostProfileCloneAndTabs => {
+            m8_panels::run_m8_post_profile_clone_and_tabs(app, ctx)
+        }
+        GuiR4Request::M8BackplotStockModes => m8_panels::run_m8_backplot_stock_modes(app, ctx),
+        GuiR4Request::M8GcodeSplitPreviewExport => {
+            m8_panels::run_m8_gcode_split_preview_export(app, ctx)
         }
         GuiR4Request::M8BridgeFocusAndJobs => {
             m8_viewport_bridge::run_m8_bridge_focus_and_jobs(app, ctx)
         }
-        GuiR4Request::M8PickingOrientation => m8_extra_panels::run_m8_picking_orientation(app, ctx),
+        GuiR4Request::M8PickingOrientationApply => {
+            m8_extra_panels::run_m8_picking_orientation_apply(app, ctx)
+        }
         GuiR4Request::M8CommandPaletteStatusDiagnostics => {
             m8_extra_panels::run_m8_palette_status_diagnostics(app, ctx)
         }
-        GuiR4Request::M8WizardsVectorOptions => {
-            m8_extra_panels::run_m8_wizards_vector_options(app, ctx)
-        }
+        GuiR4Request::M8ModalOptions(opt) => m8_extra_panels::run_m8_modal_options(app, ctx, opt),
     }
 }
 

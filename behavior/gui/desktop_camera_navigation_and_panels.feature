@@ -4,52 +4,107 @@ Feature: Desktop 3D Camera Navigation, Interactive Placement, Sketch Drawing, Pr
   I want standard camera views, mouse navigation presets, keyboard browser navigation, interactive face and edge alignment, click-to-place workholding, interactive 2D sketch drawing, saved preferences, Command Palette actions, Post-Processor tabs, About details, simulation metrology cards, and backplot diagnostic jumps to behave predictably
   So that every everyday desktop interaction feels direct, reversible, and visually stable
 
-  Scenario: Switching standard camera views and toggling perspective and orthographic projection updates the 3D viewport orientation
+  Scenario: Switching standard camera views aligns the 3D viewport eye and up vectors to expected axis normals
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
-    When I cycle through standard camera views and toggle projection mode in the 3D viewport
-    Then each standard camera view aligns the 3D viewport accurately and toggles between perspective and orthographic projection
+    When I cycle through standard camera views in the 3D viewport
+    Then each standard camera view aligns forward, right, and up vectors within tolerance
 
-  Scenario: Orbiting, panning, and zooming the 3D viewport honors every supported mouse navigation preset
+  Scenario: Toggling 3D viewport projection switches between perspective and orthographic modes
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
-    When I orbit, pan, and zoom the 3D viewport using each supported mouse navigation preset
-    Then every mouse navigation preset updates the 3D viewport camera orientation, target, and zoom distance cleanly
+    When I toggle perspective and orthographic projection mode in the 3D viewport
+    Then toggling projection switches modes and restores finite projection parameters
 
-  Scenario: Navigating the Project Browser tree with keyboard arrows, expand, collapse, rename, and delete shortcuts updates focus safely
+  Scenario Outline: Orbiting, panning, and zooming the 3D viewport honors the <preset> mouse navigation preset
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    When I orbit, pan, and zoom the 3D viewport using the <preset> mouse navigation preset
+    Then the <preset> mouse navigation preset produces non-zero orbit, pan, and zoom camera deltas
+
+    Examples:
+      | preset          |
+      | fusion-360      |
+      | solidworks      |
+      | freecad-blender |
+
+  Scenario: Navigating the Project Browser tree with arrow keys moves selection focus and toggles row expansion
     Given an open desktop workspace
     And an open project with inspector-selection-hierarchy in the Project Browser
-    When I navigate, expand, collapse, rename, and delete rows in the Project Browser using keyboard shortcuts
-    Then keyboard navigation updates Project Browser selection, row expansion, and edits cleanly without losing layout stability
+    When I navigate, expand, and collapse rows in the Project Browser using arrow keys
+    Then arrow key navigation moves focus and toggles row expansion across 10 audited frames
 
-  Scenario: Orienting a part and raw stock by picking a planar face to lay flat and an edge to align updates setup orientation cleanly
+  Scenario: Triggering the Project Browser rename shortcut commits a new row name
+    Given an open desktop workspace
+    And an open project with inspector-selection-hierarchy in the Project Browser
+    When I rename the focused row in the Project Browser using the keyboard shortcut
+    Then the Project Browser keyboard rename shortcut updates the selected item name
+
+  Scenario: Triggering the Project Browser delete shortcut removes the selected row
+    Given an open desktop workspace
+    And an open project with inspector-selection-hierarchy in the Project Browser
+    When I delete the focused row in the Project Browser using the keyboard shortcut
+    Then the Project Browser keyboard delete shortcut decrements the item count by 1
+
+  Scenario: Picking a planar face to lay flat aligns the picked face normal with positive Z
     Given an open desktop workspace
     And the workspace contains an imported 3D solid model with planar faces and straight edges
-    When I pick a part face to lay flat and a part edge to align in the 3D viewport
-    Then the setup orientation aligns the picked face upward and the picked edge along the target axis
+    When I pick a part face to lay flat in the 3D viewport
+    Then the setup orientation aligns the picked face normal with positive Z
 
-  Scenario: Placing toe clamps and cylindrical keep-out regions interactively on the 3D viewport attaches them to the active setup
+  Scenario: Picking a straight edge to align rotates setup orientation along the target axis
+    Given an open desktop workspace
+    And the workspace contains an imported 3D solid model with planar faces and straight edges
+    When I pick a part edge to align in the 3D viewport
+    Then the setup orientation aligns the picked edge along the target axis while preserving Z
+
+  Scenario: Placing a toe clamp interactively in the 3D viewport attaches it at the clicked coordinates
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
-    When I place a toe clamp and a cylindrical keep-out region interactively in the 3D viewport
-    Then the active setup contains the placed toe clamp and cylindrical keep-out region at the clicked locations
+    When I place a toe clamp interactively in the 3D viewport
+    Then the active setup contains the placed toe clamp at the clicked XY coordinates
 
-  Scenario: Drawing rectangle, circle, slot, polygon, and bolt-circle shapes interactively in the 2D sketch editor builds valid sketch geometry
+  Scenario: Placing a cylindrical keep-out region interactively in the 3D viewport attaches it at the clicked coordinates
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    When I place a cylindrical keep-out region interactively in the 3D viewport
+    Then the active setup contains the placed cylindrical keep-out region at the clicked XY coordinates
+
+  Scenario Outline: Drawing a <shape> interactively in the 2D sketch editor builds closed sketch geometry
     Given an open desktop workspace
     And an open project with sketch in the Project Browser
-    When I draw rectangle, circle, slot, polygon, and bolt-circle shapes interactively in the 2D sketch editor
-    Then the active 2D sketch stores all five drawn shape entities with valid closed geometry and stable panel layout
+    When I draw a <shape> interactively in the 2D sketch editor
+    Then the active 2D sketch stores the drawn <shape> entity with closed geometry and zero exotic glyphs
 
-  Scenario: Saving desktop preferences persists theme and display unit choices across reload and resetting workspace layout restores default panels
+    Examples:
+      | shape       |
+      | rectangle   |
+      | circle      |
+      | slot        |
+      | polygon     |
+      | bolt-circle |
+
+  Scenario: Saving desktop preferences persists theme and display unit choices across reload
     Given an open desktop workspace
-    When I change theme and display unit preferences, save preferences, and reset the workspace layout
-    Then reloading saved desktop preferences preserves the theme and display unit choices and default workspace panel proportions are restored
+    When I change theme and display unit preferences and save preferences
+    Then reloading saved desktop preferences preserves the theme and display unit with layout drift within 1 px
 
-  Scenario: Running actions from the Command Palette and browsing Post-Processor profile tabs execute cleanly with stable layout
+  Scenario: Resetting workspace layout restores default dock split proportions
+    Given an open desktop workspace
+    When I reset the workspace layout from perturbed panel proportions
+    Then resetting the workspace layout restores default dock split proportions
+
+  Scenario: Searching and executing a workspace action from the Command Palette creates the target operation
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
-    When I search and execute a workspace action from the Command Palette and browse every Post-Processor profile tab
-    Then the Command Palette action takes effect and every Post-Processor profile tab renders cleanly with stable layout
+    When I search and execute a workspace action from the Command Palette
+    Then the Command Palette action increments operation count with modal layout drift within 1 px
+
+  Scenario: Browsing every Post-Processor profile tab renders tab contents with stable layout
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    When I browse every Post-Processor profile tab
+    Then every Post-Processor profile tab renders content with modal layout drift within 1 px and zero exotic glyphs
 
   Scenario: Opening the About dialog displays application version, build, and license details with stable layout
     Given an open desktop workspace
@@ -66,4 +121,4 @@ Feature: Desktop 3D Camera Navigation, Interactive Placement, Sketch Drawing, Pr
     Given an open desktop workspace
     And standalone backplot mode has loaded an external G-code file with verification diagnostics
     When I select a diagnostic entry in the standalone backplot diagnostics panel
-    Then the G-code preview jumps to and highlights the offending line cleanly with stable layout
+    Then the G-code preview jumps to and highlights the offending line with layout drift within 1 px

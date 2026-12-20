@@ -49,24 +49,40 @@ const WIN_POST_PROFILE: &str = "chipcutter_post_profile_inspector_modal";
 const WIN_ABOUT: &str = "chipcutter_about_modal";
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Scenario 7: Preferences TOML persistence & workspace layout reset
+    // Scenario 7a & 7b: Preferences TOML persistence vs workspace layout reset
     reg.when(
-        "I change theme and display unit preferences, save preferences, and reset the workspace layout",
+        "I change theme and display unit preferences and save preferences",
+        when_change_save_prefs_and_reset_layout,
+    );
+    reg.when(
+        "I reset the workspace layout from perturbed panel proportions",
         when_change_save_prefs_and_reset_layout,
     );
     reg.then(
-        "reloading saved desktop preferences preserves the theme and display unit choices and default workspace panel proportions are restored",
-        then_verify_prefs_and_layout_reset,
+        "reloading saved desktop preferences preserves the theme and display unit with layout drift within 1 px",
+        then_verify_prefs_persistence_only,
+    );
+    reg.then(
+        "resetting the workspace layout restores default dock split proportions",
+        then_verify_layout_reset_only,
     );
 
-    // Scenario 8: Command Palette search/execute & Post-Processor profile tabs
+    // Scenario 8a & 8b: Command Palette search/execute vs Post-Processor profile tabs
     reg.when(
-        "I search and execute a workspace action from the Command Palette and browse every Post-Processor profile tab",
+        "I search and execute a workspace action from the Command Palette",
+        when_search_command_palette_and_browse_post_tabs,
+    );
+    reg.when(
+        "I browse every Post-Processor profile tab",
         when_search_command_palette_and_browse_post_tabs,
     );
     reg.then(
-        "the Command Palette action takes effect and every Post-Processor profile tab renders cleanly with stable layout",
-        then_verify_command_palette_and_post_tabs,
+        "the Command Palette action increments operation count with modal layout drift within 1 px",
+        then_verify_command_palette_only,
+    );
+    reg.then(
+        "every Post-Processor profile tab renders content with modal layout drift within 1 px and zero exotic glyphs",
+        then_verify_post_tabs_only,
     );
 
     // Scenario 9: About dialog
@@ -96,7 +112,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_select_backplot_diagnostic_entry,
     );
     reg.then(
-        "the G-code preview jumps to and highlights the offending line cleanly with stable layout",
+        "the G-code preview jumps to and highlights the offending line with layout drift within 1 px",
         then_verify_backplot_diagnostic_line_jump,
     );
 }
@@ -228,10 +244,8 @@ fn when_change_save_prefs_and_reset_layout(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 7 (preferences TOML persistence & layout reset).
-pub fn verify_prefs_and_layout_reset_capture(
-    cap: &PrefsAndLayoutResetCapture,
-) -> Result<(), StepError> {
+/// Pure read-only verifier for preferences TOML persistence.
+pub fn verify_prefs_persistence_only(cap: &PrefsAndLayoutResetCapture) -> Result<(), StepError> {
     verify_modal_stability_report("settings", &cap.settings_stability)?;
     if cap.reloaded_theme != cap.expected_theme {
         return Err(StepError::Assertion(format!(
@@ -245,6 +259,11 @@ pub fn verify_prefs_and_layout_reset_capture(
             cap.reloaded_units, cap.expected_units
         )));
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for workspace dock layout reset.
+pub fn verify_layout_reset_only(cap: &PrefsAndLayoutResetCapture) -> Result<(), StepError> {
     if !cap.perturbed_shares_diverged {
         return Err(StepError::Assertion(
             "perturbed workspace layout shares did not diverge from defaults before reset"
@@ -264,14 +283,33 @@ pub fn verify_prefs_and_layout_reset_capture(
     Ok(())
 }
 
-fn then_verify_prefs_and_layout_reset(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Scenario 7 (preferences TOML persistence & layout reset).
+#[cfg(test)]
+pub fn verify_prefs_and_layout_reset_capture(
+    cap: &PrefsAndLayoutResetCapture,
+) -> Result<(), StepError> {
+    verify_prefs_persistence_only(cap)?;
+    verify_layout_reset_only(cap)
+}
+
+fn then_verify_prefs_persistence_only(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .prefs_layout
         .as_ref()
         .ok_or_else(|| StepError::MissingState("prefs_layout".to_string()))?;
-    verify_prefs_and_layout_reset_capture(cap)
+    verify_prefs_persistence_only(cap)
+}
+
+fn then_verify_layout_reset_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .prefs_layout
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("prefs_layout".to_string()))?;
+    verify_layout_reset_only(cap)
 }
 
 // ── Scenario 8: Command Palette Search/Execute & Post-Processor Profile Tabs ─────────────────────
@@ -394,12 +432,11 @@ fn when_search_command_palette_and_browse_post_tabs(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 8 (Command Palette & Post-Processor profile tabs).
-pub fn verify_command_palette_and_post_tabs_capture(
+/// Pure read-only verifier for Command Palette search & execution.
+pub fn verify_command_palette_only(
     cap: &CommandPaletteAndPostTabsCapture,
 ) -> Result<(), StepError> {
     verify_modal_stability_report("command-palette", &cap.palette_stability)?;
-    verify_modal_stability_report("post-profile-inspector", &cap.post_modal_stability)?;
     if !cap.fuzzy_matched_top_command {
         return Err(StepError::Assertion(
             "Command Palette fuzzy_match_score failed to match query".to_string(),
@@ -411,6 +448,12 @@ pub fn verify_command_palette_and_post_tabs_capture(
             cap.ops_before_command, cap.ops_after_command
         )));
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for Post-Processor profile tab browsing & stability.
+pub fn verify_post_tabs_only(cap: &CommandPaletteAndPostTabsCapture) -> Result<(), StepError> {
+    verify_modal_stability_report("post-profile-inspector", &cap.post_modal_stability)?;
     for req in [
         PostProfileTab::GeneralFormat,
         PostProfileTab::ArcsCyclesComp,
@@ -431,14 +474,33 @@ pub fn verify_command_palette_and_post_tabs_capture(
     Ok(())
 }
 
-fn then_verify_command_palette_and_post_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Scenario 8 (Command Palette & Post-Processor profile tabs).
+#[cfg(test)]
+pub fn verify_command_palette_and_post_tabs_capture(
+    cap: &CommandPaletteAndPostTabsCapture,
+) -> Result<(), StepError> {
+    verify_command_palette_only(cap)?;
+    verify_post_tabs_only(cap)
+}
+
+fn then_verify_command_palette_only(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .palette_post_tabs
         .as_ref()
         .ok_or_else(|| StepError::MissingState("palette_post_tabs".to_string()))?;
-    verify_command_palette_and_post_tabs_capture(cap)
+    verify_command_palette_only(cap)
+}
+
+fn then_verify_post_tabs_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .palette_post_tabs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("palette_post_tabs".to_string()))?;
+    verify_post_tabs_only(cap)
 }
 
 // ── Scenario 9: About ChipCutter Dialog ──────────────────────────────────────────────────────────

@@ -31,6 +31,7 @@ use crate::{
         GuiM8SpecialtyCardsCapture, GuiM8ToolbarSamplesCapture, GuiR4Outcome,
     },
     registry::StepError,
+    steps::params::SpecialtyInspectorCardParam,
 };
 
 use super::{
@@ -40,7 +41,7 @@ use super::{
 
 // ── Scenario 1: Quick Toolbar, Revision Reload Banner & Built-In Sample Loaders ─────────────────
 
-pub(super) fn run_m8_toolbar_and_sample_loaders(
+pub(super) fn run_m8_toolbar_and_reload_banner(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
@@ -50,7 +51,6 @@ pub(super) fn run_m8_toolbar_and_sample_loaders(
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
 
-    // Click real quick toolbar actions: `+ Sketch`, `+ Adaptive`, `+ Contour`, `+ Op…` dropdown.
     let sketches_before = app.project().sketches.len();
     let _ = click_rendered_label(
         ctx,
@@ -103,7 +103,6 @@ pub(super) fn run_m8_toolbar_and_sample_loaders(
         .len()
         .saturating_sub(ops_before);
 
-    // Exercise `cancel_generation_with_log` toolbar path cleanly.
     let logs_before = app.logs().len();
     app.cancel_generation_with_log_headless();
     cap.cancel_generation_logged = app.logs().len() > logs_before
@@ -113,8 +112,40 @@ pub(super) fn run_m8_toolbar_and_sample_loaders(
             .skip(logs_before)
             .any(|l| l.contains("Cancelled"));
 
-    // Exercise pure-2D catalog sample loaders (`load_catalog_pure2d_demo`), cancelling any
-    // auto-triggered background generation so single-threaded rayon queues stay responsive.
+    app.spawn_revision_demo_load_headless(false, ctx);
+    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
+        return Err(StepError::Execution(
+            "timed out loading revision v1 demo".to_string(),
+        ));
+    }
+    app.cancel_generation_with_log_headless();
+    app.spawn_revision_demo_load_headless(true, ctx);
+    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
+        return Err(StepError::Execution(
+            "timed out loading revision v2 demo".to_string(),
+        ));
+    }
+    app.cancel_generation_with_log_headless();
+    cap.revision_v2_rebind_completed = !app.project().setups.is_empty();
+
+    let (_, top_texts, v_top) =
+        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
+            app.render_headless_top_bars(ui);
+        });
+    cap.exotic_glyph_violations.extend(v_top);
+    cap.reload_banner_rendered = top_texts
+        .iter()
+        .any(|t| t.contains("Reload") || t.contains("rebound") || t.contains("Rebound"));
+
+    Ok(GuiR4Outcome::M8ToolbarAndSampleLoaders(cap))
+}
+
+pub(super) fn run_m8_builtin_sample_loaders(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiM8ToolbarSamplesCapture::default();
+
     app.load_pure2d_router_panel_demo(ctx);
     app.cancel_generation_with_log_headless();
     if !app.project().sketches.is_empty() {
@@ -146,7 +177,6 @@ pub(super) fn run_m8_toolbar_and_sample_loaders(
         cap.pure2d_samples_loaded += 1;
     }
 
-    // Exercise 3D STEP & 3D Mesh catalog sample loaders (`spawn_catalog_sample_load`).
     for (sample_id, seed_ops) in [
         (SampleId::MachinedPlate, false),
         (SampleId::SculptedMeshDome, true),
@@ -163,41 +193,15 @@ pub(super) fn run_m8_toolbar_and_sample_loaders(
         }
     }
 
-    // Exercise built-in Revision Demo v1 -> v2 rebind (`spawn_revision_demo_load`) so the
-    // real associative reload summary banner (`chip_reload_summary_banner`) renders in top bars.
-    app.spawn_revision_demo_load_headless(false, ctx);
-    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
-        return Err(StepError::Execution(
-            "timed out loading revision v1 demo".to_string(),
-        ));
-    }
-    app.cancel_generation_with_log_headless();
-    app.spawn_revision_demo_load_headless(true, ctx);
-    if !app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT) {
-        return Err(StepError::Execution(
-            "timed out loading revision v2 demo".to_string(),
-        ));
-    }
-    app.cancel_generation_with_log_headless();
-    cap.revision_v2_rebind_completed = !app.project().setups.is_empty();
-
-    let (_, top_texts, v_top) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_top_bars(ui);
-        });
-    cap.exotic_glyph_violations.extend(v_top);
-    cap.reload_banner_rendered = top_texts
-        .iter()
-        .any(|t| t.contains("Reload") || t.contains("rebound") || t.contains("Rebound"));
-
     Ok(GuiR4Outcome::M8ToolbarAndSampleLoaders(cap))
 }
 
 // ── Scenario 3: Operation Inspector Specialty & Feed-Optimization Cards ─────────────────────────
 
-pub(super) fn run_m8_specialty_inspector_cards(
+pub(super) fn run_m8_specialty_inspector_card(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
+    card: SpecialtyInspectorCardParam,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiM8SpecialtyCardsCapture::default();
     let mut ft = 1.0_f64;
@@ -205,7 +209,6 @@ pub(super) fn run_m8_specialty_inspector_cards(
     app.load_catalog_sample_headless(ctx, SampleId::UndercutAndDeburrBlock)
         .map_err(StepError::Execution)?;
 
-    // Pull built-in specialty cutters from starter library and embed into project.
     let starter = default_starter_tool_library();
     for t in &starter.tools {
         app.project_mut().ensure_tool_embedded(t);
@@ -217,127 +220,137 @@ pub(super) fn run_m8_specialty_inspector_cards(
             .find(|t| pred(&t.geometry))
             .map(|t| t.id.clone())
     };
-    let slot_tid = find_tool(|g| matches!(g, CutterGeometry::SlotMill { .. }));
-    let dove_tid = find_tool(|g| matches!(g, CutterGeometry::DovetailCutter { .. }));
-    let chamf_tid = find_tool(|g| matches!(g, CutterGeometry::ChamferMill { .. }));
 
-    // 1. Indexed 3+1 rotary setup with an operation using feedrate optimization enabled.
-    app.project_mut().setups[0].rotary = RotaryConfig {
-        mode: RotaryDriveMode::Indexed3Plus1,
-        axis: RotaryAxisKind::XAxis,
-        ..RotaryConfig::default()
-    };
-    app.add_operation(OperationKind::Contour2D);
-    let idx_op = app.project().setups[0].operations.len() - 1;
-    {
-        let op = &mut app.project_mut().setups[0].operations[idx_op];
-        op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 90.0 };
-        op.passes.feed_optimization.enabled = true;
-        op.passes.feed_optimization.corner_slowdown = true;
-        op.passes.feed_optimization.internal_arc_scaling = true;
+    match card {
+        SpecialtyInspectorCardParam::IndexedRotary
+        | SpecialtyInspectorCardParam::FeedOptimization => {
+            app.project_mut().setups[0].rotary = RotaryConfig {
+                mode: RotaryDriveMode::Indexed3Plus1,
+                axis: RotaryAxisKind::XAxis,
+                ..RotaryConfig::default()
+            };
+            app.add_operation(OperationKind::Contour2D);
+            let idx_op = app.project().setups[0].operations.len() - 1;
+            {
+                let op = &mut app.project_mut().setups[0].operations[idx_op];
+                op.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 90.0 };
+                op.passes.feed_optimization.enabled = true;
+                op.passes.feed_optimization.corner_slowdown = true;
+                op.passes.feed_optimization.internal_arc_scaling = true;
+            }
+            app.set_inspector_focus(InspectorFocus::Operation {
+                setup_idx: 0,
+                op_idx: idx_op,
+            });
+            app.set_operation_tab(OperationTab::Passes);
+            let (_, pass_texts, v_idx) =
+                pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
+                    app.render_headless_single_pane(ui, WorkspacePane::Inspector);
+                });
+            cap.exotic_glyph_violations.extend(v_idx);
+            cap.indexed_rotary_card_rendered = pass_texts
+                .iter()
+                .any(|t| t.contains("Index") || t.contains("A-Axis"));
+            cap.feed_optimization_controls_rendered = pass_texts
+                .iter()
+                .any(|t| t.contains("Feed") || t.contains("Corner") || t.contains("Arc"));
+        }
+        SpecialtyInspectorCardParam::AvoidKeepOut => {
+            app.add_operation(OperationKind::Contour2D);
+            let idx_op = app.project().setups[0].operations.len() - 1;
+            app.project_mut()
+                .avoid_regions
+                .push(chip_cam::SharedAvoidRegion {
+                    id: "m8_keepout_1".to_string(),
+                    name: "Clamp Keep-Out".to_string(),
+                    selections: Vec::new(),
+                    fixture_ids: Vec::new(),
+                    radial_clearance: Some(ParamLength::from_mm(2.0)),
+                    axial_clearance: Some(ParamLength::from_mm(5.0)),
+                    suppressed: false,
+                });
+            app.project_mut().setups[0].operations[idx_op]
+                .avoid
+                .shared_region_ids
+                .push("m8_keepout_1".to_string());
+            app.set_inspector_focus(InspectorFocus::Operation {
+                setup_idx: 0,
+                op_idx: idx_op,
+            });
+            app.set_operation_tab(OperationTab::Geometry);
+            let (_, geo_texts, v_geo) =
+                pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
+                    app.render_headless_single_pane(ui, WorkspacePane::Inspector);
+                });
+            cap.exotic_glyph_violations.extend(v_geo);
+            cap.avoid_card_rendered = geo_texts.iter().any(|t| {
+                t.contains("Keep-Out") || t.contains("Avoid") || t.contains("Clamp Keep-Out")
+            });
+        }
+        SpecialtyInspectorCardParam::SlotUndercut => {
+            let slot_tid = find_tool(|g| matches!(g, CutterGeometry::SlotMill { .. }));
+            app.add_operation(OperationKind::SlotUndercut);
+            let slot_idx = app.project().setups[0].operations.len() - 1;
+            app.project_mut().setups[0].operations[slot_idx].tool_id = slot_tid;
+            app.set_inspector_focus(InspectorFocus::Operation {
+                setup_idx: 0,
+                op_idx: slot_idx,
+            });
+            app.set_operation_tab(OperationTab::Passes);
+            let (_, slot_texts, v_slot) =
+                pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
+                    app.render_headless_single_pane(ui, WorkspacePane::Inspector);
+                });
+            cap.exotic_glyph_violations.extend(v_slot);
+            cap.slot_undercut_card_rendered = slot_texts
+                .iter()
+                .any(|t| t.contains("Slot") || t.contains("Undercut") || t.contains("Keyway"));
+        }
+        SpecialtyInspectorCardParam::Dovetail => {
+            let dove_tid = find_tool(|g| matches!(g, CutterGeometry::DovetailCutter { .. }));
+            app.add_operation(OperationKind::Dovetail);
+            let dove_idx = app.project().setups[0].operations.len() - 1;
+            app.project_mut().setups[0].operations[dove_idx].tool_id = dove_tid;
+            app.set_inspector_focus(InspectorFocus::Operation {
+                setup_idx: 0,
+                op_idx: dove_idx,
+            });
+            app.set_operation_tab(OperationTab::Passes);
+            let (_, dove_texts, v_dove) =
+                pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
+                    app.render_headless_single_pane(ui, WorkspacePane::Inspector);
+                });
+            cap.exotic_glyph_violations.extend(v_dove);
+            cap.dovetail_card_rendered = dove_texts
+                .iter()
+                .any(|t| t.contains("Dovetail") || t.contains("Wall") || t.contains("Passes"));
+        }
+        SpecialtyInspectorCardParam::Deburr3d => {
+            let chamf_tid = find_tool(|g| matches!(g, CutterGeometry::ChamferMill { .. }));
+            app.add_operation(OperationKind::Deburr3D);
+            let deb_idx = app.project().setups[0].operations.len() - 1;
+            app.project_mut().setups[0].operations[deb_idx].tool_id = chamf_tid;
+            if let Some(StrategyParams::Deburr3D(ref mut dp)) =
+                app.project_mut().setups[0].operations[deb_idx].strategy
+            {
+                dp.tip_offset = ParamLength::from_mm(0.8);
+                dp.chamfer_width = ParamLength::from_mm(0.6);
+            }
+            app.set_inspector_focus(InspectorFocus::Operation {
+                setup_idx: 0,
+                op_idx: deb_idx,
+            });
+            app.set_operation_tab(OperationTab::Passes);
+            let (_, deb_texts, v_deb) =
+                pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
+                    app.render_headless_single_pane(ui, WorkspacePane::Inspector);
+                });
+            cap.exotic_glyph_violations.extend(v_deb);
+            cap.deburr3d_card_rendered = deb_texts
+                .iter()
+                .any(|t| t.contains("Deburr") || t.contains("Chamfer") || t.contains("Tip"));
+        }
     }
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: idx_op,
-    });
-    app.set_operation_tab(OperationTab::Passes);
-    let (_, pass_texts, v_idx) =
-        pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
-        });
-    cap.exotic_glyph_violations.extend(v_idx);
-    cap.indexed_rotary_card_rendered = pass_texts
-        .iter()
-        .any(|t| t.contains("Index") || t.contains("A-Axis"));
-    cap.feed_optimization_controls_rendered = pass_texts
-        .iter()
-        .any(|t| t.contains("Feed") || t.contains("Corner") || t.contains("Arc"));
-
-    // Also render Geometry tab (`avoid_card.rs`) on this operation with a shared keep-out region.
-    app.project_mut()
-        .avoid_regions
-        .push(chip_cam::SharedAvoidRegion {
-            id: "m8_keepout_1".to_string(),
-            name: "Clamp Keep-Out".to_string(),
-            selections: Vec::new(),
-            fixture_ids: Vec::new(),
-            radial_clearance: Some(ParamLength::from_mm(2.0)),
-            axial_clearance: Some(ParamLength::from_mm(5.0)),
-            suppressed: false,
-        });
-    app.project_mut().setups[0].operations[idx_op]
-        .avoid
-        .shared_region_ids
-        .push("m8_keepout_1".to_string());
-    app.set_operation_tab(OperationTab::Geometry);
-    let (_, geo_texts, v_geo) =
-        pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
-        });
-    cap.exotic_glyph_violations.extend(v_geo);
-    cap.avoid_card_rendered = geo_texts
-        .iter()
-        .any(|t| t.contains("Keep-Out") || t.contains("Avoid") || t.contains("Clamp Keep-Out"));
-
-    // 2. SlotUndercut card (`undercut_cards.rs` slot banners & controls)
-    app.add_operation(OperationKind::SlotUndercut);
-    let slot_idx = app.project().setups[0].operations.len() - 1;
-    app.project_mut().setups[0].operations[slot_idx].tool_id = slot_tid;
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: slot_idx,
-    });
-    app.set_operation_tab(OperationTab::Passes);
-    let (_, slot_texts, v_slot) =
-        pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
-        });
-    cap.exotic_glyph_violations.extend(v_slot);
-    cap.slot_undercut_card_rendered = slot_texts
-        .iter()
-        .any(|t| t.contains("Slot") || t.contains("Undercut") || t.contains("Keyway"));
-
-    // 3. Dovetail card (`undercut_cards.rs` dovetail banners & controls)
-    app.add_operation(OperationKind::Dovetail);
-    let dove_idx = app.project().setups[0].operations.len() - 1;
-    app.project_mut().setups[0].operations[dove_idx].tool_id = dove_tid;
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: dove_idx,
-    });
-    app.set_operation_tab(OperationTab::Passes);
-    let (_, dove_texts, v_dove) =
-        pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
-        });
-    cap.exotic_glyph_violations.extend(v_dove);
-    cap.dovetail_card_rendered = dove_texts
-        .iter()
-        .any(|t| t.contains("Dovetail") || t.contains("Wall") || t.contains("Passes"));
-
-    // 4. Deburr3D card (`deburr3d_card.rs` tip-offset / chamfer banner & controls)
-    app.add_operation(OperationKind::Deburr3D);
-    let deb_idx = app.project().setups[0].operations.len() - 1;
-    app.project_mut().setups[0].operations[deb_idx].tool_id = chamf_tid;
-    if let Some(StrategyParams::Deburr3D(ref mut dp)) =
-        app.project_mut().setups[0].operations[deb_idx].strategy
-    {
-        dp.tip_offset = ParamLength::from_mm(0.8);
-        dp.chamfer_width = ParamLength::from_mm(0.6);
-    }
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: deb_idx,
-    });
-    app.set_operation_tab(OperationTab::Passes);
-    let (_, deb_texts, v_deb) =
-        pump_checked_frame(ctx, egui::vec2(520.0, 2600.0), &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
-        });
-    cap.exotic_glyph_violations.extend(v_deb);
-    cap.deburr3d_card_rendered = deb_texts
-        .iter()
-        .any(|t| t.contains("Deburr") || t.contains("Chamfer") || t.contains("Tip"));
 
     Ok(GuiR4Outcome::M8SpecialtyInspectorCards(cap))
 }
@@ -439,15 +452,13 @@ pub(super) fn run_m8_browser_models_and_tools(
 
 // ── Scenario 5: Settings MCP Server, Project Properties Custom Material & Post Profile Tabs ───
 
-pub(super) fn run_m8_settings_mcp_props_post_tabs(
+pub(super) fn run_m8_settings_mcp_and_custom_material(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiM8SettingsPropsPostCapture::default();
     let mut ft = 1.0_f64;
 
-    // 1. Open Application Settings on `SettingsSection::McpServer` (covers `show_mcp_server_sections`
-    //    and `append_mcp_client_guide_row` + token generation button).
     app.open_settings_modal(SettingsSection::McpServer);
     let stab = assert_modal_stability_and_ascii_glyphs(
         ctx,
@@ -460,7 +471,6 @@ pub(super) fn run_m8_settings_mcp_props_post_tabs(
     )?;
     cap.settings_stability = Some(stab);
 
-    // Expand the AI client guide section (`append_mcp_client_guide_row`) and click Generate Token.
     let _ = click_rendered_label(
         ctx,
         egui::vec2(1280.0, 1800.0),
@@ -482,8 +492,6 @@ pub(super) fn run_m8_settings_mcp_props_post_tabs(
             || t.contains("Localhost")
     });
 
-    // Toggle Network listen scope (`0.0.0.0`) to render the unauthenticated network warning +
-    // bearer token generation banner (`panels/settings.rs` L950-L971, L1099-L1112), then restore localhost.
     let prev_bind = app.prefs().mcp_bind_host.clone();
     app.prefs_mut().mcp_bind_host = "0.0.0.0".to_string();
     app.prefs_mut().mcp_auth_token = None;
@@ -510,7 +518,6 @@ pub(super) fn run_m8_settings_mcp_props_post_tabs(
             .any(|t| t.contains("Token") || t.contains("MCP"));
     app.prefs_mut().mcp_bind_host = prev_bind;
 
-    // Also visit Settings Simulation & Machine Defaults sections so their ComboBoxes/cards render.
     for sec in [SettingsSection::Simulation, SettingsSection::Machine] {
         app.set_settings_modal_section(sec);
         let (_, _, v_sec) =
@@ -521,8 +528,6 @@ pub(super) fn run_m8_settings_mcp_props_post_tabs(
     }
     app.close_all_modals();
 
-    // 2. Render Project Inspector (`InspectorFocus::Project`) with a Custom Workpiece Material so
-    //    custom material inputs (name, kc, unit speed, h_min) render cleanly (`project_properties.rs`).
     app.project_mut().workpiece_material = Some(ProjectMaterialSelection::custom(
         "Custom Billet 7075",
         0.95,
@@ -542,8 +547,16 @@ pub(super) fn run_m8_settings_mcp_props_post_tabs(
             || t.contains("Physics")
     });
 
-    // 3. Open Post Profile Inspector on a 4-axis profile (`linuxcnc_4axis`), clone to an editable
-    //    custom profile, and step through ALL 4 tabs with editable rotary/format controls enabled!
+    Ok(GuiR4Outcome::M8SettingsMcpPropsPostTabs(cap))
+}
+
+pub(super) fn run_m8_post_profile_clone_and_tabs(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiM8SettingsPropsPostCapture::default();
+    let mut ft = 1.0_f64;
+
     app.open_post_profile_inspector_modal(Some("linuxcnc_4axis"));
     let post_stab = assert_modal_stability_and_ascii_glyphs(
         ctx,
@@ -607,27 +620,23 @@ pub(super) fn run_m8_settings_mcp_props_post_tabs(
 
 // ── Scenario 6: Backplot Stock Modes & G-Code Preview Controls ────────────────────────────────
 
-pub(super) fn run_m8_backplot_stock_modes_and_gcode(
+pub(super) fn run_m8_backplot_stock_modes(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiM8BackplotGcodeCapture::default();
     let mut ft = 1.0_f64;
 
-    // Open a standalone G-code backplot with both a warning (`G76`) and a parse error (impossible
-    // `R` arc) so backplot warning banner + `gcode_preview.rs` `ParseSeverity::Error` render.
     let nc = "G21 G90 G17\nT1 M6\nS12000 M3\nG0 Z15\nG0 X0 Y0\nG1 Z-2 F200\nG1 X30 F800\nG2 X100 Y0 R1.0\nG76 X10 Y10\nG0 Z15\nM30\n";
     app.open_gcode_backplot_text_headless("m8_stock_modes.nc".to_string(), nc.to_string(), ctx);
     app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
 
-    // Render GCodePreview while in backplot mode to cover parse-error diagnostic badges.
     let (_, _, v_bpg) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
     });
     cap.exotic_glyph_violations.extend(v_bpg);
 
-    // Render top bars while in GCodeBackplot mode so `backplot_banner` (`app/toolbar.rs`) renders.
     let (_, top_texts, v_top) =
         pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
             app.render_headless_top_bars(ui);
@@ -637,7 +646,6 @@ pub(super) fn run_m8_backplot_stock_modes_and_gcode(
         .iter()
         .any(|t| t.contains("Backplot") || t.contains("Exit") || t.contains("m8_stock_modes"));
 
-    // Cycle through all 4 `BackplotStockSpec` modes and render Backplot Inspector each time.
     let stock_specs = [
         BackplotStockSpec::AutoFit {
             margin_xy_mm: 2.0,
@@ -672,8 +680,16 @@ pub(super) fn run_m8_backplot_stock_modes_and_gcode(
     }
     app.exit_gcode_backplot_mode_headless();
 
-    // Render G-Code Preview on a multi-tool project with split-by-tool post profile and click
-    // Export G-Code to exercise `trigger_export_action`.
+    Ok(GuiR4Outcome::M8BackplotStockModesAndGcode(cap))
+}
+
+pub(super) fn run_m8_gcode_split_preview_export(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiM8BackplotGcodeCapture::default();
+    let mut ft = 1.0_f64;
+
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
     app.project_mut().setups[0].post_profile = "grbl_split".to_string();

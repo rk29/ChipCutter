@@ -127,7 +127,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_invalid_math_diagnostics_reported_safely,
     );
     reg.when(
-        "I format generated machining feedrate, surface speed, chipload, and area in imperial display units",
+        "I format generated machining speed, feed, and area readouts in imperial display units",
         when_format_machining_readouts_imperial,
     );
     reg.then(

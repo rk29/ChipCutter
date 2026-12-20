@@ -1,4 +1,4 @@
-//! Step bindings and pure the reusable step-library rule verifiers for
+//! Step bindings and pure read-only verifiers for
 //! `behavior/gui/settings_machine_gcode_and_simulation_ui.feature`.
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         gui::viewport_capture_p45::verify_render_stats_non_blank_and_distinct,
-        params::SimHeatmapVisualMode,
+        params::{SettingsSectionGroupParam, SimHeatmapVisualMode},
     },
     world::BddWorld,
 };
@@ -19,62 +19,81 @@ use crate::{
 use super::dispatch_r4;
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.when(
-        "I step through every section of Application Settings and update desktop preferences",
-        when_run_settings_all_sections,
+    reg.when_param(
+        "I configure the {group:SettingsSectionGroupParam} section in Application Settings",
+        when_run_settings_section_group,
     );
     reg.when(
-        "I browse, clone, customize, apply, and delete a custom machine profile in Machine Manager",
+        "I clone, edit, and apply a custom machine profile and then delete it in Machine Manager",
         when_run_machine_manager_crud,
     );
     reg.when(
-        "I inspect split-by-tool G-code tabs, switch post profiles, and trigger export safety gates in G-Code Preview",
-        when_run_gcode_preview_and_safety_gates,
+        "I inspect split-by-tool G-code tabs, switch post profiles, and open the backplot G-code viewer",
+        when_run_gcode_preview_tabs_and_profile,
     );
     reg.when(
-        "I drive playback transport controls, scrubbing modes, tolerances, and metrology cards in the Simulation panel",
-        when_run_simulation_ui_controls,
+        "I trigger the unverified and critical-crash G-Code Preview export safety gates",
+        when_run_gcode_export_safety_gates,
+    );
+    reg.when(
+        "I drive Simulation panel transport buttons, arrow-key stepping, and Play and Pause controls",
+        when_run_simulation_transport_and_playback,
+    );
+    reg.when(
+        "I toggle Distance and Time scrubbing, reset verification tolerances, and inspect Simulation metrology cards",
+        when_run_simulation_scrub_tolerances_and_metrology,
     );
     reg.when_param(
         "I switch the simulation stock display to {mode:SimHeatmapVisualMode} and capture the 3D viewport",
         when_run_sim_heatmap_visual,
     );
     reg.when(
-        "I capture offscreen 3D viewport snapshots across daylight ghost-part, fixture-plate grid, rotary sector, and active transform handle modes",
+        "I capture offscreen 3D viewport snapshots for daylight ghost-part, fixture-plate grid, and rotary and gizmo overlays",
         when_run_viewport_extended_modes,
     );
 
-    reg.then(
-        "every Application Settings section renders with stable layout and applies the updated preferences",
-        then_verify_settings_all_sections,
+    reg.then_param(
+        "Application Settings stays within 1 px drift across 10 frames and applies the {group:SettingsSectionGroupParam} preferences",
+        then_verify_settings_section_group,
     );
     reg.then(
-        "Machine Manager maintains stable layout and completes custom profile cloning, editing, assignment, and deletion cleanly",
+        "Machine Manager stays within 1 px drift across 10 frames, visits all 3 tabs, and restores the machine count",
         then_verify_machine_manager_crud,
     );
     reg.then(
-        "G-Code Preview renders split files, updates post profiles, and enforces stable safety-gate confirmations",
-        then_verify_gcode_preview_and_safety_gates,
+        "G-Code Preview renders split files, opens the Post Inspector, switches to the new profile, and renders backplot lines with 0 exotic glyphs",
+        then_verify_gcode_preview_tabs_and_profile,
     );
     reg.then(
-        "the Simulation panel transport, scrubbing, tolerance reset, and metrology cards update cleanly",
-        then_verify_simulation_ui_controls,
+        "both G-Code Preview safety-gate modals stay within 1 px drift across 10 frames with 0 exotic glyphs",
+        then_verify_gcode_export_safety_gates,
+    );
+    reg.then(
+        "Simulation transport reaches timeline end, steps forward and back, jumps to next op and tool, and advances time on Play",
+        then_verify_simulation_transport_and_playback,
+    );
+    reg.then(
+        "Distance scrubbing toggles, tolerances reset to defaults, and metrology and multi-setup summary cards render with 0 exotic glyphs",
+        then_verify_simulation_scrub_tolerances_and_metrology,
     );
     reg.then_param(
-        "the {mode:SimHeatmapVisualMode} stock view renders its legend and shaded heatmap snapshot cleanly",
+        "the {mode:SimHeatmapVisualMode} stock view renders a non-empty legend and non-blank shaded pixels distinct from the baseline",
         then_verify_sim_heatmap_visual,
     );
     reg.then(
-        "every extended 3D viewport snapshot renders non-blank shaded visuals distinct from the baseline scene",
+        "every extended 3D viewport snapshot renders non-blank shaded pixels distinct from the baseline with pin and snap overlays",
         then_verify_viewport_extended_modes,
     );
 }
 
 // ── When Steps ───────────────────────────────────────────────────────────────────────────────────
 
-fn when_run_settings_all_sections(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_run_settings_section_group(
+    world: &mut BddWorld,
+    group: SettingsSectionGroupParam,
+) -> Result<(), StepError> {
     let GuiR4Outcome::SettingsAllSections(cap) =
-        dispatch_r4(world, GuiR4Request::SettingsAllSections)?
+        dispatch_r4(world, GuiR4Request::SettingsSectionGroup(group))?
     else {
         return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
     };
@@ -92,9 +111,9 @@ fn when_run_machine_manager_crud(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn when_run_gcode_preview_and_safety_gates(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_run_gcode_preview_tabs_and_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let GuiR4Outcome::GcodePreviewAndSafetyGates(cap) =
-        dispatch_r4(world, GuiR4Request::GcodePreviewAndSafetyGates)?
+        dispatch_r4(world, GuiR4Request::GcodePreviewTabsAndProfile)?
     else {
         return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
     };
@@ -102,9 +121,31 @@ fn when_run_gcode_preview_and_safety_gates(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_run_simulation_ui_controls(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_run_gcode_export_safety_gates(world: &mut BddWorld) -> Result<(), StepError> {
+    let GuiR4Outcome::GcodePreviewAndSafetyGates(cap) =
+        dispatch_r4(world, GuiR4Request::GcodeExportSafetyGates)?
+    else {
+        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
+    };
+    world.gui_state.shell_panels_r4.gcode_preview = Some(cap);
+    Ok(())
+}
+
+fn when_run_simulation_transport_and_playback(world: &mut BddWorld) -> Result<(), StepError> {
     let GuiR4Outcome::SimulationUiControls(cap) =
-        dispatch_r4(world, GuiR4Request::SimulationUiControls)?
+        dispatch_r4(world, GuiR4Request::SimulationTransportAndPlayback)?
+    else {
+        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
+    };
+    world.gui_state.shell_panels_r4.simulation_ui = Some(cap);
+    Ok(())
+}
+
+fn when_run_simulation_scrub_tolerances_and_metrology(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let GuiR4Outcome::SimulationUiControls(cap) =
+        dispatch_r4(world, GuiR4Request::SimulationScrubTolerancesAndMetrology)?
     else {
         return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
     };
@@ -135,34 +176,73 @@ fn when_run_viewport_extended_modes(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-// ── Pure Verifiers (public for negative unit tests) ───────────────────────────────────────
+// ── Pure Verifiers (public for negative unit tests) ──────────────────────────────────────────────
 
-pub fn verify_r4_settings_all_sections(cap: &GuiR4SettingsCapture) -> Result<(), StepError> {
+pub fn verify_r4_settings_section_group(
+    cap: &GuiR4SettingsCapture,
+    group: SettingsSectionGroupParam,
+) -> Result<(), StepError> {
     let rep = cap.modal_stability.as_ref().ok_or_else(|| {
         StepError::Assertion("missing Application Settings modal stability report".to_string())
     })?;
     verify_modal_stability_report("Application Settings", rep)?;
-    if cap.sections_visited < 5
-        || !cap.theme_switched
-        || !cap.units_switched
-        || !cap.mouse_preset_and_projection_switched
-        || !cap.sim_engine_and_skinning_switched
-        || !cap.default_machine_switched
-        || !cap.mcp_scopes_and_token_rendered
-        || !cap.mcp_read_only_toggled
-        || !cap.mcp_save_settings_triggered
-    {
+    match group {
+        SettingsSectionGroupParam::GeneralAndViewport => {
+            if cap.sections_visited < 2
+                || !cap.theme_switched
+                || !cap.units_switched
+                || !cap.mouse_preset_and_projection_switched
+            {
+                return Err(StepError::Assertion(format!(
+                    "Application Settings general-and-viewport failed: sections={} theme={} units={} vp={}",
+                    cap.sections_visited,
+                    cap.theme_switched,
+                    cap.units_switched,
+                    cap.mouse_preset_and_projection_switched
+                )));
+            }
+        }
+        SettingsSectionGroupParam::SimulationAndMachine => {
+            if cap.sections_visited < 2
+                || !cap.sim_engine_and_skinning_switched
+                || !cap.default_machine_switched
+            {
+                return Err(StepError::Assertion(format!(
+                    "Application Settings simulation-and-machine failed: sections={} sim={} mach={}",
+                    cap.sections_visited,
+                    cap.sim_engine_and_skinning_switched,
+                    cap.default_machine_switched
+                )));
+            }
+        }
+        SettingsSectionGroupParam::McpServer => {
+            if cap.sections_visited < 1
+                || !cap.mcp_scopes_and_token_rendered
+                || !cap.mcp_read_only_toggled
+                || !cap.mcp_save_settings_triggered
+            {
+                return Err(StepError::Assertion(format!(
+                    "Application Settings mcp-server failed: sections={} mcp_tok={} mcp_ro={} mcp_save={}",
+                    cap.sections_visited,
+                    cap.mcp_scopes_and_token_rendered,
+                    cap.mcp_read_only_toggled,
+                    cap.mcp_save_settings_triggered
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_r4_settings_all_sections(cap: &GuiR4SettingsCapture) -> Result<(), StepError> {
+    verify_r4_settings_section_group(cap, SettingsSectionGroupParam::GeneralAndViewport)?;
+    verify_r4_settings_section_group(cap, SettingsSectionGroupParam::SimulationAndMachine)?;
+    verify_r4_settings_section_group(cap, SettingsSectionGroupParam::McpServer)?;
+    if cap.sections_visited < 5 {
         return Err(StepError::Assertion(format!(
-            "Application Settings controls failed: sections={} theme={} units={} vp={} sim={} mach={} mcp_tok={} mcp_ro={} mcp_save={}",
-            cap.sections_visited,
-            cap.theme_switched,
-            cap.units_switched,
-            cap.mouse_preset_and_projection_switched,
-            cap.sim_engine_and_skinning_switched,
-            cap.default_machine_switched,
-            cap.mcp_scopes_and_token_rendered,
-            cap.mcp_read_only_toggled,
-            cap.mcp_save_settings_triggered
+            "Application Settings sections_visited {} < 5",
+            cap.sections_visited
         )));
     }
     Ok(())
@@ -197,7 +277,32 @@ pub fn verify_r4_machine_manager_crud(cap: &GuiR4MachineManagerCapture) -> Resul
     Ok(())
 }
 
-pub fn verify_r4_gcode_preview_and_safety_gates(
+pub fn verify_r4_gcode_preview_tabs_and_profile(
+    cap: &GuiR4GcodePreviewCapture,
+) -> Result<(), StepError> {
+    if cap.pane_frames_audited < 3
+        || cap.split_file_count == 0
+        || !cap.file_tab_switched
+        || !cap.post_profile_switched
+        || !cap.post_inspector_action_emitted
+        || !cap.backplot_gcode_viewer_rendered
+        || !cap.exotic_glyph_violations.is_empty()
+    {
+        return Err(StepError::Assertion(format!(
+            "G-Code Preview tabs/profile failed: frames={} files={} tab_sw={} prof_sw={} post_insp={} bp={} glyphs={:?}",
+            cap.pane_frames_audited,
+            cap.split_file_count,
+            cap.file_tab_switched,
+            cap.post_profile_switched,
+            cap.post_inspector_action_emitted,
+            cap.backplot_gcode_viewer_rendered,
+            cap.exotic_glyph_violations
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_gcode_export_safety_gates(
     cap: &GuiR4GcodePreviewCapture,
 ) -> Result<(), StepError> {
     let unv = cap
@@ -211,36 +316,52 @@ pub fn verify_r4_gcode_preview_and_safety_gates(
         StepError::Assertion("missing crash safety gate stability report".to_string())
     })?;
     verify_modal_stability_report("G-Code Critical Crash Safety Gate", crash)?;
+    if cap.pane_frames_audited < 3 || !cap.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "G-Code safety gates audit failed: frames={} glyphs={:?}",
+            cap.pane_frames_audited, cap.exotic_glyph_violations
+        )));
+    }
+    Ok(())
+}
 
-    if cap.pane_frames_audited < 3
-        || cap.split_file_count == 0
-        || !cap.file_tab_switched
-        || !cap.post_profile_switched
-        || !cap.post_inspector_action_emitted
-        || !cap.backplot_gcode_viewer_rendered
+#[cfg(test)]
+pub fn verify_r4_gcode_preview_and_safety_gates(
+    cap: &GuiR4GcodePreviewCapture,
+) -> Result<(), StepError> {
+    verify_r4_gcode_export_safety_gates(cap)?;
+    verify_r4_gcode_preview_tabs_and_profile(cap)
+}
+
+pub fn verify_r4_simulation_transport_and_playback(
+    cap: &GuiR4SimulationUiCapture,
+) -> Result<(), StepError> {
+    if cap.pane_frames_audited < 4
+        || !cap.transport_start_and_end_worked
+        || !cap.transport_step_forward_back_worked
+        || !cap.transport_next_op_and_tool_worked
+        || !cap.play_pause_advanced_time
+        || !cap.speed_multiplier_changed
         || !cap.exotic_glyph_violations.is_empty()
     {
         return Err(StepError::Assertion(format!(
-            "G-Code Preview workflow failed: frames={} files={} tab_sw={} prof_sw={} post_insp={} bp={} glyphs={:?}",
+            "Simulation transport/playback failed: frames={} start_end={} step={} next_op_tool={} play={} speed={} glyphs={:?}",
             cap.pane_frames_audited,
-            cap.split_file_count,
-            cap.file_tab_switched,
-            cap.post_profile_switched,
-            cap.post_inspector_action_emitted,
-            cap.backplot_gcode_viewer_rendered,
+            cap.transport_start_and_end_worked,
+            cap.transport_step_forward_back_worked,
+            cap.transport_next_op_and_tool_worked,
+            cap.play_pause_advanced_time,
+            cap.speed_multiplier_changed,
             cap.exotic_glyph_violations
         )));
     }
     Ok(())
 }
 
-pub fn verify_r4_simulation_ui_controls(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
-    if cap.pane_frames_audited < 5
-        || !cap.transport_start_and_end_worked
-        || !cap.transport_step_forward_back_worked
-        || !cap.transport_next_op_and_tool_worked
-        || !cap.play_pause_advanced_time
-        || !cap.speed_multiplier_changed
+pub fn verify_r4_simulation_scrub_tolerances_and_metrology(
+    cap: &GuiR4SimulationUiCapture,
+) -> Result<(), StepError> {
+    if cap.pane_frames_audited < 3
         || !cap.scrub_distance_mode_toggled
         || !cap.tolerances_customized_and_reset
         || !cap.metrology_and_finish_cards_rendered
@@ -248,13 +369,8 @@ pub fn verify_r4_simulation_ui_controls(cap: &GuiR4SimulationUiCapture) -> Resul
         || !cap.exotic_glyph_violations.is_empty()
     {
         return Err(StepError::Assertion(format!(
-            "Simulation UI controls failed: frames={} start_end={} step={} next_op_tool={} play={} speed={} dist={} tol={} cards={} multi={} glyphs={:?}",
+            "Simulation scrub/tolerances/metrology failed: frames={} dist={} tol={} cards={} multi={} glyphs={:?}",
             cap.pane_frames_audited,
-            cap.transport_start_and_end_worked,
-            cap.transport_step_forward_back_worked,
-            cap.transport_next_op_and_tool_worked,
-            cap.play_pause_advanced_time,
-            cap.speed_multiplier_changed,
             cap.scrub_distance_mode_toggled,
             cap.tolerances_customized_and_reset,
             cap.metrology_and_finish_cards_rendered,
@@ -263,6 +379,18 @@ pub fn verify_r4_simulation_ui_controls(cap: &GuiR4SimulationUiCapture) -> Resul
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_r4_simulation_ui_controls(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
+    if cap.pane_frames_audited < 5 {
+        return Err(StepError::Assertion(format!(
+            "Simulation UI controls pane_frames_audited {} < 5",
+            cap.pane_frames_audited
+        )));
+    }
+    verify_r4_simulation_transport_and_playback(cap)?;
+    verify_r4_simulation_scrub_tolerances_and_metrology(cap)
 }
 
 pub fn verify_r4_sim_heatmap_visual(
@@ -331,14 +459,17 @@ pub fn verify_r4_viewport_extended_modes(
 
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
 
-fn then_verify_settings_all_sections(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_settings_section_group(
+    world: &mut BddWorld,
+    group: SettingsSectionGroupParam,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .shell_panels_r4
         .settings
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shell_panels_r4.settings".to_string()))?;
-    verify_r4_settings_all_sections(cap)
+    verify_r4_settings_section_group(cap, group)
 }
 
 fn then_verify_machine_manager_crud(world: &mut BddWorld) -> Result<(), StepError> {
@@ -351,24 +482,46 @@ fn then_verify_machine_manager_crud(world: &mut BddWorld) -> Result<(), StepErro
     verify_r4_machine_manager_crud(cap)
 }
 
-fn then_verify_gcode_preview_and_safety_gates(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_gcode_preview_tabs_and_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .shell_panels_r4
         .gcode_preview
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shell_panels_r4.gcode_preview".to_string()))?;
-    verify_r4_gcode_preview_and_safety_gates(cap)
+    verify_r4_gcode_preview_tabs_and_profile(cap)
 }
 
-fn then_verify_simulation_ui_controls(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_gcode_export_safety_gates(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .shell_panels_r4
+        .gcode_preview
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.gcode_preview".to_string()))?;
+    verify_r4_gcode_export_safety_gates(cap)
+}
+
+fn then_verify_simulation_transport_and_playback(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .shell_panels_r4
         .simulation_ui
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shell_panels_r4.simulation_ui".to_string()))?;
-    verify_r4_simulation_ui_controls(cap)
+    verify_r4_simulation_transport_and_playback(cap)
+}
+
+fn then_verify_simulation_scrub_tolerances_and_metrology(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .shell_panels_r4
+        .simulation_ui
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.simulation_ui".to_string()))?;
+    verify_r4_simulation_scrub_tolerances_and_metrology(cap)
 }
 
 fn then_verify_sim_heatmap_visual(

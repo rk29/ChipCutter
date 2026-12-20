@@ -3,52 +3,108 @@
 
 use crate::{
     builders::gui_harness::ModalStabilityReport,
-    steps::params::{RawStockModeChoice, ToolLibraryScopeChoice, WcsOriginSourceChoice},
+    steps::params::{
+        BrowserNodeMenuCategoryParam, BrowserSetupMenuCategoryParam, OpPasses25dStrategyParam,
+        RawStockModeChoice, ToolLibraryScopeChoice, WcsOriginSourceChoice,
+        WorkholdingFixtureCatalogParam,
+    },
 };
 
 /// Disjoint GUI action requests routed through [`crate::driver::BddDriver::drive_gui_r3`].
 #[derive(Debug, Clone)]
 pub enum GuiR3Request {
     // ── Feature 1: Setup Inspector ───────────────────────────────────────────────────────────────
-    PrepareMultiSetupSolidWorkspace { suffix: u32 },
-    SetupStockConfigureFixedBox,
-    SetupStockConfigureCylinder { mode: RawStockModeChoice },
-    SetupStockConfigureRelativeAndCarryover,
+    PrepareMultiSetupSolidWorkspace {
+        suffix: u32,
+    },
+    SetupStockConfigureMode {
+        mode: RawStockModeChoice,
+    },
+    SetupStockCarryoverAndPure2d,
+    SetupStockEnableCarryoverOnly,
 
-    PrepareMultiBodyPlateLegacyPoseWorkspace { suffix: u32 },
-    SetupWcsBodiesPoseAndOrientation,
-    SetupWcsSwitchOriginSource { source: WcsOriginSourceChoice },
+    PrepareMultiBodyPlateLegacyPoseWorkspace {
+        suffix: u32,
+    },
+    SetupWcsBodiesAndLegacyPose,
+    SetupWcsSlotAndModelXyz,
+    SetupWcsSelectZxMode,
+    SetupWcsSelectXyAndFineRot,
+    SetupWcsSwitchOriginSource {
+        source: WcsOriginSourceChoice,
+    },
 
-    PrepareSingleSolidSetupWorkspace { suffix: u32 },
-    SetupFixturesStandardAndCatalogCrud,
-    SetupFixturePlateHardwareAndSnapping,
+    PrepareSingleSolidSetupWorkspace {
+        suffix: u32,
+    },
+    SetupFixturesCatalogFamily {
+        fixture: WorkholdingFixtureCatalogParam,
+    },
+    SetupFixturesVisibilityAndCrud,
+    SetupRotaryAndHeightsTabs,
+    SetupFixturePlatePresetsAndGrid,
+    SetupFixturePlatePinsAndClamps,
 
-    PrepareMultiPartSetupWorkspace { suffix: u32 },
-    SetupMultiPartPlacementsAndGizmo,
+    PrepareMultiPartSetupWorkspace {
+        suffix: u32,
+    },
+    SetupMultiPartInclusionAndArrange,
+    SetupMultiPartGizmoAndPresets,
 
     // ── Feature 2: Operation Inspector ───────────────────────────────────────────────────────────
-    PrepareOpToolLibraryWorkspace { suffix: u32 },
-    OpToolTabPresetsCouplingAndReset,
+    PrepareOpToolLibraryWorkspace {
+        suffix: u32,
+    },
+    OpToolTabIncompatAndAssign,
+    OpToolTabPresetMaterialize,
+    OpToolTabCoupledFeedsAndReset,
 
-    PrepareOpGeometryBoundariesWorkspace { suffix: u32 },
-    OpGeometryCuttingAreasAndKeepOuts,
+    PrepareOpGeometryBoundariesWorkspace {
+        suffix: u32,
+    },
+    OpGeometry3dBoundaries,
+    OpGeometryRotaryWindow,
+    OpGeometryPocketContourAndPickModes,
+    OpGeometrySharedAvoidRegions,
 
-    PrepareOpPasses25dWorkspace { suffix: u32 },
-    OpPasses25dAndSpecialtyEdit,
+    PrepareOpPasses25dWorkspace {
+        suffix: u32,
+    },
+    OpPasses25dSingleStrategy {
+        strategy: OpPasses25dStrategyParam,
+    },
 
-    PrepareOpPasses3dRotaryHeightsLinkingWorkspace { suffix: u32 },
-    OpPasses3dRotaryHeightsAndLinkingEdit,
+    PrepareOpPasses3dRotaryHeightsLinkingWorkspace {
+        suffix: u32,
+    },
+    OpPasses3dAndRotary,
+    OpHeightsPlanesAndBanners,
+    OpLinkingRetractEntryAndLeads,
 
     // ── Feature 3: Tool Library & Browser Context Menus ──────────────────────────────────────────
-    ToolLibraryAllCutterProfilesAndSchematics,
+    ToolLibraryCustomAndAllProfiles,
+    ToolLibraryUndercutTemplates,
 
-    PrepareInUseCustomCutterWorkspace { suffix: u32 },
-    ToolLibrarySwitchScope { scope: ToolLibraryScopeChoice },
-    ToolLibraryPresetsSyncAndDeleteGuard,
+    PrepareInUseCustomCutterWorkspace {
+        suffix: u32,
+    },
+    ToolLibrarySwitchScope {
+        scope: ToolLibraryScopeChoice,
+    },
+    ToolLibrarySearchAndMachineScope,
+    ToolLibraryCloneAndPresets,
+    ToolLibraryInUseDeleteGuard,
 
-    PrepareFullBrowserHierarchyWorkspace { suffix: u32 },
-    BrowserContextMenusRootModelsSketchesKeepOutsTools,
-    BrowserContextMenusSetupsOpsFixtures,
+    PrepareFullBrowserHierarchyWorkspace {
+        suffix: u32,
+    },
+    BrowserNonSetupMenuCategory {
+        category: BrowserNodeMenuCategoryParam,
+    },
+    BrowserSetupMenuCategory {
+        category: BrowserSetupMenuCategoryParam,
+    },
+    BrowserDeleteDuplicatedFixtureForUndo,
 }
 
 /// Typed capture returned by [`crate::driver::BddDriver::drive_gui_r3`].

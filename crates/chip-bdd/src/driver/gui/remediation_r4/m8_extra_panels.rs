@@ -33,6 +33,7 @@ use crate::{
         GuiR4Outcome,
     },
     registry::StepError,
+    steps::params::M8ModalOptionsParam,
 };
 
 use super::{
@@ -42,7 +43,7 @@ use super::{
 
 // ── Scenario 8: Single-Part & Multi-Part Viewport Lay Flat & Align Edge Picks ─────────────────
 
-pub(super) fn run_m8_picking_orientation(
+pub(super) fn run_m8_picking_orientation_apply(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
@@ -326,11 +327,12 @@ pub(super) fn run_m8_palette_status_diagnostics(
     Ok(GuiR4Outcome::M8CommandPaletteStatusDiagnostics(cap))
 }
 
-// ── Scenario 10: Interactive Soft Jaw, Fixture Plate & Vector Import Wizard Option Toggles ────
+// ── Scenario 10: Interactive Soft Jaw, Fixture Plate & Vector Import Modal Option Toggles ────
 
-pub(super) fn run_m8_wizards_vector_options(
+pub(super) fn run_m8_modal_options(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
+    opt: M8ModalOptionsParam,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiM8WizardsVectorCapture::default();
     let mut ft = 1.0_f64;
@@ -338,15 +340,35 @@ pub(super) fn run_m8_wizards_vector_options(
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
 
-    // 1. Soft Jaw Wizard (`panels/workholding_wizards/soft_jaws.rs`): open modal, verify 10-frame
-    //    stability, toggle options (e.g. flip orientation / contour clearance / preview), close.
+    match opt {
+        M8ModalOptionsParam::SoftJaw => {
+            run_m8_soft_jaw_options(app, ctx, &mut ft, &mut cap)?;
+        }
+        M8ModalOptionsParam::FixturePlate => {
+            run_m8_fixture_plate_options(app, ctx, &mut ft, &mut cap)?;
+        }
+        M8ModalOptionsParam::VectorImport => {
+            run_m8_vector_import_options(app, ctx, &mut ft, &mut cap)?;
+            run_m8_machine_manager_rotary_tabs(app, ctx, &mut ft, &mut cap);
+        }
+    }
+
+    Ok(GuiR4Outcome::M8WizardsVectorOptions(cap))
+}
+
+fn run_m8_soft_jaw_options(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    cap: &mut GuiM8WizardsVectorCapture,
+) -> Result<(), StepError> {
     app.open_soft_jaw_wizard_modal(0);
     let sj_stab = assert_modal_stability_and_ascii_glyphs(
         ctx,
         "Soft Jaw Wizard",
         "chipcutter_soft_jaw_wizard_modal",
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
@@ -355,13 +377,13 @@ pub(super) fn run_m8_wizards_vector_options(
         let _ = click_rendered_label(
             ctx,
             MODAL_SCREEN,
-            &mut ft,
+            ft,
             lbl,
             |ui| app.render_headless_modals_frame(ui.ctx()),
             &mut cap.exotic_glyph_violations,
         );
     }
-    let (_, sj_texts, v_sj) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
+    let (_, sj_texts, v_sj) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
     cap.exotic_glyph_violations.extend(v_sj);
@@ -369,16 +391,22 @@ pub(super) fn run_m8_wizards_vector_options(
         .iter()
         .any(|t| t.contains("Jaw") || t.contains("Soft") || t.contains("Vise"));
     app.close_all_modals();
+    Ok(())
+}
 
-    // 2. Fixture Plate Wizard (`panels/workholding_wizards/fixture_plate.rs`): open modal, verify
-    //    stability, toggle clamp counts / workflow checkboxes / advanced overrides.
+fn run_m8_fixture_plate_options(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    cap: &mut GuiM8WizardsVectorCapture,
+) -> Result<(), StepError> {
     app.open_fixture_plate_wizard_modal(0);
     let fp_stab = assert_modal_stability_and_ascii_glyphs(
         ctx,
         "Fixture Plate Wizard",
         "chipcutter_fixture_plate_wizard_modal",
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         STABILITY_FRAMES,
         |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
@@ -393,13 +421,13 @@ pub(super) fn run_m8_wizards_vector_options(
         let _ = click_rendered_label(
             ctx,
             MODAL_SCREEN,
-            &mut ft,
+            ft,
             lbl,
             |ui| app.render_headless_modals_frame(ui.ctx()),
             &mut cap.exotic_glyph_violations,
         );
     }
-    let (_, fp_texts, v_fp) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
+    let (_, fp_texts, v_fp) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
     });
     cap.exotic_glyph_violations.extend(v_fp);
@@ -407,9 +435,15 @@ pub(super) fn run_m8_wizards_vector_options(
         .iter()
         .any(|t| t.contains("Plate") || t.contains("Dowel") || t.contains("Grid"));
     app.close_all_modals();
+    Ok(())
+}
 
-    // 3. Vector Import Modal (`panels/vector_import_modal.rs`): open with a real SVG on disk,
-    //    toggle DPI / unit options, and click "Start New Pure-2D Sheet Job" (`L709-L731`).
+fn run_m8_vector_import_options(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    cap: &mut GuiM8WizardsVectorCapture,
+) -> Result<(), StepError> {
     let tmp = make_temp_dir("m8_vec_modal")?;
     let svg_path = tmp.join("m8_badge.svg");
     std::fs::write(
@@ -420,7 +454,7 @@ pub(super) fn run_m8_wizards_vector_options(
     app.open_vector_import_modal(Some(svg_path));
     let mut vec_texts = Vec::new();
     for _ in 0..3 {
-        let (_, t, v_vec) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
+        let (_, t, v_vec) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
             app.render_headless_modals_frame(ui.ctx());
         });
         cap.exotic_glyph_violations.extend(v_vec);
@@ -430,7 +464,7 @@ pub(super) fn run_m8_wizards_vector_options(
         let _ = click_rendered_label(
             ctx,
             MODAL_SCREEN,
-            &mut ft,
+            ft,
             lbl,
             |ui| app.render_headless_modals_frame(ui.ctx()),
             &mut cap.exotic_glyph_violations,
@@ -439,7 +473,7 @@ pub(super) fn run_m8_wizards_vector_options(
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
-        &mut ft,
+        ft,
         "Start New Pure-2D Sheet Job",
         |ui| app.render_headless_modals_frame(ui.ctx()),
         &mut cap.exotic_glyph_violations,
@@ -452,26 +486,27 @@ pub(super) fn run_m8_wizards_vector_options(
             || t.contains("Sketch")
     });
     app.close_all_modals();
+    let _ = std::fs::remove_dir_all(&tmp);
+    Ok(())
+}
 
-    // 4. Open Machine Manager on a rotary-capable machine, clone to an editable profile, and
-    //    step through all editor tabs (SpecsKinematics, Rotary, Tools).
+fn run_m8_machine_manager_rotary_tabs(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    ft: &mut f64,
+    cap: &mut GuiM8WizardsVectorCapture,
+) {
     app.open_machine_manager_modal(Some("makera_carvera_air"));
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Clone",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut cap.exotic_glyph_violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Create Clone",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut cap.exotic_glyph_violations,
-    );
+    for lbl in ["Clone", "Create Clone"] {
+        let _ = click_rendered_label(
+            ctx,
+            MODAL_SCREEN,
+            ft,
+            lbl,
+            |ui| app.render_headless_modals_frame(ui.ctx()),
+            &mut cap.exotic_glyph_violations,
+        );
+    }
     for tab in [
         MachineEditorTab::SpecsKinematics,
         MachineEditorTab::Rotary,
@@ -479,13 +514,10 @@ pub(super) fn run_m8_wizards_vector_options(
     ] {
         app.machine_manager_modal_mut().tab = tab;
         let (_, _, v_mm) =
-            pump_checked_frame(ctx, egui::vec2(1280.0, 1400.0), &mut ft, Vec::new(), |ui| {
+            pump_checked_frame(ctx, egui::vec2(1280.0, 1400.0), ft, Vec::new(), |ui| {
                 app.render_headless_modals_frame(ui.ctx());
             });
         cap.exotic_glyph_violations.extend(v_mm);
     }
     app.close_all_modals();
-
-    let _ = std::fs::remove_dir_all(&tmp);
-    Ok(GuiR4Outcome::M8WizardsVectorOptions(cap))
 }

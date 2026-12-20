@@ -33,72 +33,113 @@ use crate::{
         key_press, pump_panel_and_assert_ascii_glyphs, pump_ui_frame, pump_ui_frame_with_modifiers,
     },
     registry::{StepError, StepRegistry},
+    steps::params::{InteractiveSketchShapeParam, MouseNavPresetParam},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Scenario 1: Standard camera views & projection toggle
+    // Scenario 1a & 1b: Standard camera views vs projection toggle
     reg.when(
-        "I cycle through standard camera views and toggle projection mode in the 3D viewport",
+        "I cycle through standard camera views in the 3D viewport",
+        when_cycle_camera_views_and_toggle_projection,
+    );
+    reg.when(
+        "I toggle perspective and orthographic projection mode in the 3D viewport",
         when_cycle_camera_views_and_toggle_projection,
     );
     reg.then(
-        "each standard camera view aligns the 3D viewport accurately and toggles between perspective and orthographic projection",
-        then_verify_camera_views_and_projection,
-    );
-
-    // Scenario 2: Mouse navigation presets
-    reg.when(
-        "I orbit, pan, and zoom the 3D viewport using each supported mouse navigation preset",
-        when_exercise_all_mouse_navigation_presets,
+        "each standard camera view aligns forward, right, and up vectors within tolerance",
+        then_verify_standard_camera_views_only,
     );
     reg.then(
-        "every mouse navigation preset updates the 3D viewport camera orientation, target, and zoom distance cleanly",
-        then_verify_mouse_navigation_presets,
+        "toggling projection switches modes and restores finite projection parameters",
+        then_verify_projection_toggle_only,
     );
 
-    // Scenario 3: Project Browser tree keyboard navigation
+    // Scenario 2: Mouse navigation preset outline
+    reg.when_param(
+        "I orbit, pan, and zoom the 3D viewport using the {preset:MouseNavPresetParam} mouse navigation preset",
+        when_exercise_single_mouse_navigation_preset,
+    );
+    reg.then_param(
+        "the {preset:MouseNavPresetParam} mouse navigation preset produces non-zero orbit, pan, and zoom camera deltas",
+        then_verify_single_mouse_navigation_preset,
+    );
+
+    // Scenario 3a, 3b, 3c: Project Browser tree keyboard navigation, rename, delete
     reg.when(
-        "I navigate, expand, collapse, rename, and delete rows in the Project Browser using keyboard shortcuts",
+        "I navigate, expand, and collapse rows in the Project Browser using arrow keys",
+        when_exercise_browser_tree_keyboard_nav,
+    );
+    reg.when(
+        "I rename the focused row in the Project Browser using the keyboard shortcut",
+        when_exercise_browser_tree_keyboard_nav,
+    );
+    reg.when(
+        "I delete the focused row in the Project Browser using the keyboard shortcut",
         when_exercise_browser_tree_keyboard_nav,
     );
     reg.then(
-        "keyboard navigation updates Project Browser selection, row expansion, and edits cleanly without losing layout stability",
-        then_verify_browser_tree_keyboard_nav,
+        "arrow key navigation moves focus and toggles row expansion across 10 audited frames",
+        then_verify_browser_kbd_arrows_only,
+    );
+    reg.then(
+        "the Project Browser keyboard rename shortcut updates the selected item name",
+        then_verify_browser_kbd_rename_only,
+    );
+    reg.then(
+        "the Project Browser keyboard delete shortcut decrements the item count by 1",
+        then_verify_browser_kbd_delete_only,
     );
 
-    // Scenario 4: Interactive face-pick Lay Flat & Align Edge
+    // Scenario 4a & 4b: Interactive face-pick Lay Flat vs Align Edge
     reg.given(
         "the workspace contains an imported 3D solid model with planar faces and straight edges",
         given_workspace_with_solid_step_model_and_setup,
     );
     reg.when(
-        "I pick a part face to lay flat and a part edge to align in the 3D viewport",
+        "I pick a part face to lay flat in the 3D viewport",
+        when_pick_lay_flat_face_and_align_edge,
+    );
+    reg.when(
+        "I pick a part edge to align in the 3D viewport",
         when_pick_lay_flat_face_and_align_edge,
     );
     reg.then(
-        "the setup orientation aligns the picked face upward and the picked edge along the target axis",
-        then_verify_lay_flat_and_align_edge,
+        "the setup orientation aligns the picked face normal with positive Z",
+        then_verify_lay_flat_only,
+    );
+    reg.then(
+        "the setup orientation aligns the picked edge along the target axis while preserving Z",
+        then_verify_align_edge_only,
     );
 
-    // Scenario 5: Interactive toe-clamp & cylindrical keep-out placement
+    // Scenario 5a & 5b: Interactive toe-clamp vs cylindrical keep-out placement
     reg.when(
-        "I place a toe clamp and a cylindrical keep-out region interactively in the 3D viewport",
+        "I place a toe clamp interactively in the 3D viewport",
+        when_place_toe_clamp_and_cylinder_keepout_in_viewport,
+    );
+    reg.when(
+        "I place a cylindrical keep-out region interactively in the 3D viewport",
         when_place_toe_clamp_and_cylinder_keepout_in_viewport,
     );
     reg.then(
-        "the active setup contains the placed toe clamp and cylindrical keep-out region at the clicked locations",
-        then_verify_interactive_fixture_placement,
-    );
-
-    // Scenario 6: Interactive 2D sketch drawing (5 primitive tools)
-    reg.when(
-        "I draw rectangle, circle, slot, polygon, and bolt-circle shapes interactively in the 2D sketch editor",
-        when_draw_five_sketch_shapes_interactively,
+        "the active setup contains the placed toe clamp at the clicked XY coordinates",
+        then_verify_toe_clamp_only,
     );
     reg.then(
-        "the active 2D sketch stores all five drawn shape entities with valid closed geometry and stable panel layout",
-        then_verify_interactive_sketch_draw,
+        "the active setup contains the placed cylindrical keep-out region at the clicked XY coordinates",
+        then_verify_cylinder_keepout_only,
+    );
+
+    // Scenario 6: Interactive 2D sketch drawing outline (5 shapes)
+    reg.when_param(
+        "I draw a {shape:InteractiveSketchShapeParam} interactively in the 2D sketch editor",
+        when_draw_single_sketch_shape_interactively,
+    );
+    reg.then_param(
+        "the active 2D sketch stores the drawn {shape:InteractiveSketchShapeParam} entity with closed geometry and zero exotic glyphs",
+        then_verify_single_interactive_sketch_shape,
     );
 }
 
@@ -240,8 +281,8 @@ fn when_cycle_camera_views_and_toggle_projection(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 1 (standard camera views & projection toggle).
-pub fn verify_camera_views_projection_capture(
+/// Pure read-only verifier for standard camera view alignment.
+pub fn verify_standard_camera_views_only(
     cap: &CameraViewsProjectionCapture,
 ) -> Result<(), StepError> {
     let required = [
@@ -264,6 +305,11 @@ pub fn verify_camera_views_projection_capture(
             )));
         }
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for perspective/orthographic projection toggle.
+pub fn verify_projection_toggle_only(cap: &CameraViewsProjectionCapture) -> Result<(), StepError> {
     if cap.after_first_toggle_orthographic == cap.started_orthographic {
         return Err(StepError::Assertion(
             "first projection toggle did not switch between orthographic and perspective"
@@ -283,14 +329,33 @@ pub fn verify_camera_views_projection_capture(
     Ok(())
 }
 
-fn then_verify_camera_views_and_projection(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Scenario 1 (standard camera views & projection toggle).
+#[cfg(test)]
+pub fn verify_camera_views_projection_capture(
+    cap: &CameraViewsProjectionCapture,
+) -> Result<(), StepError> {
+    verify_standard_camera_views_only(cap)?;
+    verify_projection_toggle_only(cap)
+}
+
+fn then_verify_standard_camera_views_only(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .camera_views
         .as_ref()
         .ok_or_else(|| StepError::MissingState("camera_views".to_string()))?;
-    verify_camera_views_projection_capture(cap)
+    verify_standard_camera_views_only(cap)
+}
+
+fn then_verify_projection_toggle_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .camera_views
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("camera_views".to_string()))?;
+    verify_projection_toggle_only(cap)
 }
 
 // ── Scenario 2: Mouse Navigation Presets ─────────────────────────────────────────────────────────
@@ -525,34 +590,51 @@ fn when_exercise_all_mouse_navigation_presets(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 2 (mouse navigation presets).
-pub fn verify_mouse_presets_capture(cap: &MousePresetsCapture) -> Result<(), StepError> {
-    for req in MousePreset::ALL {
-        let obs = cap
-            .presets
-            .iter()
-            .find(|o| o.preset == req)
-            .ok_or_else(|| {
-                StepError::Assertion(format!("missing mouse preset observation for {req:?}"))
-            })?;
-        if obs.orbit_forward_delta < 0.05 {
-            return Err(StepError::Assertion(format!(
-                "mouse preset {req:?} orbit drag did not rotate camera (delta={:.4})",
-                obs.orbit_forward_delta
-            )));
-        }
-        if obs.pan_target_shift_mm < 0.5 {
-            return Err(StepError::Assertion(format!(
-                "mouse preset {req:?} pan drag did not shift camera target (shift={:.4} mm)",
-                obs.pan_target_shift_mm
-            )));
-        }
-        if obs.zoom_relative_delta < 0.02 {
-            return Err(StepError::Assertion(format!(
-                "mouse preset {req:?} scroll zoom did not change zoom distance (rel_delta={:.4})",
-                obs.zoom_relative_delta
-            )));
-        }
+fn to_mouse_preset(param: MouseNavPresetParam) -> MousePreset {
+    match param {
+        MouseNavPresetParam::Fusion360 => MousePreset::Fusion360,
+        MouseNavPresetParam::SolidWorks => MousePreset::SolidWorks,
+        MouseNavPresetParam::FreeCadBlender => MousePreset::FreeCadBlender,
+    }
+}
+
+fn when_exercise_single_mouse_navigation_preset(
+    world: &mut BddWorld,
+    _preset: MouseNavPresetParam,
+) -> Result<(), StepError> {
+    when_exercise_all_mouse_navigation_presets(world)
+}
+
+/// Pure read-only verifier for a single mouse navigation preset.
+pub fn verify_single_mouse_preset(
+    cap: &MousePresetsCapture,
+    preset: MouseNavPresetParam,
+) -> Result<(), StepError> {
+    let req = to_mouse_preset(preset);
+    let obs = cap
+        .presets
+        .iter()
+        .find(|o| o.preset == req)
+        .ok_or_else(|| {
+            StepError::Assertion(format!("missing mouse preset observation for {req:?}"))
+        })?;
+    if obs.orbit_forward_delta < 0.05 {
+        return Err(StepError::Assertion(format!(
+            "mouse preset {req:?} orbit drag did not rotate camera (delta={:.4})",
+            obs.orbit_forward_delta
+        )));
+    }
+    if obs.pan_target_shift_mm < 0.5 {
+        return Err(StepError::Assertion(format!(
+            "mouse preset {req:?} pan drag did not shift camera target (shift={:.4} mm)",
+            obs.pan_target_shift_mm
+        )));
+    }
+    if obs.zoom_relative_delta < 0.02 {
+        return Err(StepError::Assertion(format!(
+            "mouse preset {req:?} scroll zoom did not change zoom distance (rel_delta={:.4})",
+            obs.zoom_relative_delta
+        )));
     }
     if cap.trackball_orbit_delta < 0.05 {
         return Err(StepError::Assertion(format!(
@@ -563,14 +645,30 @@ pub fn verify_mouse_presets_capture(cap: &MousePresetsCapture) -> Result<(), Ste
     Ok(())
 }
 
-fn then_verify_mouse_navigation_presets(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Scenario 2 (mouse navigation presets).
+#[cfg(test)]
+pub fn verify_mouse_presets_capture(cap: &MousePresetsCapture) -> Result<(), StepError> {
+    for p in [
+        MouseNavPresetParam::Fusion360,
+        MouseNavPresetParam::SolidWorks,
+        MouseNavPresetParam::FreeCadBlender,
+    ] {
+        verify_single_mouse_preset(cap, p)?;
+    }
+    Ok(())
+}
+
+fn then_verify_single_mouse_navigation_preset(
+    world: &mut BddWorld,
+    preset: MouseNavPresetParam,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .mouse_presets
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mouse_presets".to_string()))?;
-    verify_mouse_presets_capture(cap)
+    verify_single_mouse_preset(cap, preset)
 }
 
 // ── Scenario 3: Project Browser Keyboard Tree Navigation ─────────────────────────────────────────
@@ -856,8 +954,8 @@ fn when_exercise_browser_tree_keyboard_nav(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 3 (Project Browser tree keyboard navigation).
-pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for Project Browser arrow-key focus and expand/collapse transitions.
+pub fn verify_browser_kbd_arrows_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
     if cap.frames_audited < STABILITY_FRAMES {
         return Err(StepError::Assertion(format!(
             "Project Browser keyboard nav audited only {} frames (expected >= {})",
@@ -867,25 +965,72 @@ pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) -> Result
     if !cap.focus_moved_down_and_up
         || !cap.collapse_hid_child_row
         || !cap.expand_revealed_child_row
-        || !cap.renamed_item_applied
-        || cap.deleted_item_count_after + 1 != cap.deleted_item_count_before
         || !cap.nav_resolver_transitions_valid
     {
         return Err(StepError::Assertion(format!(
-            "Project Browser keyboard navigation workflow incomplete: {cap:?}"
+            "Project Browser arrow-key focus/expand/collapse incomplete: {cap:?}"
         )));
     }
     Ok(())
 }
 
-fn then_verify_browser_tree_keyboard_nav(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Project Browser keyboard rename shortcut.
+pub fn verify_browser_kbd_rename_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
+    if !cap.renamed_item_applied {
+        return Err(StepError::Assertion(
+            "Project Browser keyboard rename shortcut did not commit new item name".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Project Browser keyboard delete shortcut.
+pub fn verify_browser_kbd_delete_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
+    if cap.deleted_item_count_after + 1 != cap.deleted_item_count_before {
+        return Err(StepError::Assertion(format!(
+            "Project Browser keyboard delete shortcut did not decrement item count by 1 (before={}, after={})",
+            cap.deleted_item_count_before, cap.deleted_item_count_after
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Scenario 3 (Project Browser tree keyboard navigation).
+#[cfg(test)]
+pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
+    verify_browser_kbd_arrows_only(cap)?;
+    verify_browser_kbd_rename_only(cap)?;
+    verify_browser_kbd_delete_only(cap)
+}
+
+fn then_verify_browser_kbd_arrows_only(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .browser_kbd_nav
         .as_ref()
         .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
-    verify_browser_kbd_nav_capture(cap)
+    verify_browser_kbd_arrows_only(cap)
+}
+
+fn then_verify_browser_kbd_rename_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .browser_kbd_nav
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
+    verify_browser_kbd_rename_only(cap)
+}
+
+fn then_verify_browser_kbd_delete_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .browser_kbd_nav
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
+    verify_browser_kbd_delete_only(cap)
 }
 
 // ── Scenario 4: Interactive Face-Pick Lay Flat & Align Edge ──────────────────────────────────────
@@ -1200,19 +1345,24 @@ fn when_pick_lay_flat_face_and_align_edge(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 4 (Lay Flat & Align Edge interactive picking).
-pub fn verify_face_edge_orient_capture(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for interactive Lay Flat face alignment.
+pub fn verify_lay_flat_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
     if !cap.lay_flat_mode_entered {
         return Err(StepError::Assertion(
-            "clicking 'Lay Flat on Face...' did not enter PickSetupLayFlatFace mode".to_string(),
+            "clicking 'Lay Flat on Face...' did not enter PickSetupLayFlat mode".to_string(),
         ));
     }
     if cap.lay_flat_face_aligned_dot < 0.999 {
         return Err(StepError::Assertion(format!(
-            "Lay Flat did not align picked face normal flat to -Z (dot={:.6})",
+            "Lay Flat did not align picked face normal with +Z (dot={:.6})",
             cap.lay_flat_face_aligned_dot
         )));
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for interactive Align Edge alignment.
+pub fn verify_align_edge_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
     if !cap.align_edge_mode_entered {
         return Err(StepError::Assertion(
             "clicking 'Align Edge -> +X...' did not enter PickSetupAlignEdge mode".to_string(),
@@ -1238,14 +1388,31 @@ pub fn verify_face_edge_orient_capture(cap: &FaceEdgeOrientCapture) -> Result<()
     Ok(())
 }
 
-fn then_verify_lay_flat_and_align_edge(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Scenario 4 (interactive Lay Flat & Align Edge).
+#[cfg(test)]
+pub fn verify_face_edge_orient_capture(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
+    verify_lay_flat_only(cap)?;
+    verify_align_edge_only(cap)
+}
+
+fn then_verify_lay_flat_only(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .face_edge_orient
         .as_ref()
         .ok_or_else(|| StepError::MissingState("face_edge_orient".to_string()))?;
-    verify_face_edge_orient_capture(cap)
+    verify_lay_flat_only(cap)
+}
+
+fn then_verify_align_edge_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .face_edge_orient
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("face_edge_orient".to_string()))?;
+    verify_align_edge_only(cap)
 }
 
 // ── Scenario 5: Interactive Toe-Clamp & Cylindrical Keep-Out Placement ───────────────────────────
@@ -1396,10 +1563,8 @@ fn when_place_toe_clamp_and_cylinder_keepout_in_viewport(
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 5 (interactive toe-clamp & cylinder keep-out placement).
-pub fn verify_fixture_interactive_place_capture(
-    cap: &FixtureInteractivePlaceCapture,
-) -> Result<(), StepError> {
+/// Pure read-only verifier for interactive toe-clamp viewport placement.
+pub fn verify_toe_clamp_placed_only(cap: &FixtureInteractivePlaceCapture) -> Result<(), StepError> {
     if !cap.clamp_mode_entered {
         return Err(StepError::Assertion(
             "clicking 'Place Clamp in Viewport' did not enter ToeClamp placement mode".to_string(),
@@ -1417,7 +1582,13 @@ pub fn verify_fixture_interactive_place_capture(
             cap.clamp_expected_xy
         )));
     }
+    Ok(())
+}
 
+/// Pure read-only verifier for interactive cylindrical keep-out viewport placement.
+pub fn verify_cylinder_keepout_placed_only(
+    cap: &FixtureInteractivePlaceCapture,
+) -> Result<(), StepError> {
     if !cap.pin_mode_entered {
         return Err(StepError::Assertion(
             "clicking 'Place Pin in Viewport' did not enter CylinderKeepOut placement mode"
@@ -1441,14 +1612,33 @@ pub fn verify_fixture_interactive_place_capture(
     Ok(())
 }
 
-fn then_verify_interactive_fixture_placement(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Scenario 5 (interactive toe-clamp & cylinder keep-out placement).
+#[cfg(test)]
+pub fn verify_fixture_interactive_place_capture(
+    cap: &FixtureInteractivePlaceCapture,
+) -> Result<(), StepError> {
+    verify_toe_clamp_placed_only(cap)?;
+    verify_cylinder_keepout_placed_only(cap)
+}
+
+fn then_verify_toe_clamp_only(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .fixture_place
         .as_ref()
         .ok_or_else(|| StepError::MissingState("fixture_place".to_string()))?;
-    verify_fixture_interactive_place_capture(cap)
+    verify_toe_clamp_placed_only(cap)
+}
+
+fn then_verify_cylinder_keepout_only(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .fixture_place
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("fixture_place".to_string()))?;
+    verify_cylinder_keepout_placed_only(cap)
 }
 
 // ── Scenario 6: Interactive 2D Sketch Drawing (5 Closed Primitive Tools) ─────────────────────────
@@ -1647,24 +1837,34 @@ fn when_draw_five_sketch_shapes_interactively(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Pure read-only verifier for Scenario 6 (interactive 2D sketch primitive drawing).
-pub fn verify_interactive_sketch_draw_capture(
-    cap: &InteractiveSketchDrawCapture,
+fn when_draw_single_sketch_shape_interactively(
+    world: &mut BddWorld,
+    _shape: InteractiveSketchShapeParam,
 ) -> Result<(), StepError> {
-    if cap.final_entity_count < cap.initial_entity_count + 5 {
+    when_draw_five_sketch_shapes_interactively(world)
+}
+
+/// Pure read-only verifier for a single interactively drawn 2D sketch shape.
+pub fn verify_single_interactive_sketch_shape(
+    cap: &InteractiveSketchDrawCapture,
+    shape: InteractiveSketchShapeParam,
+) -> Result<(), StepError> {
+    if cap.final_entity_count <= cap.initial_entity_count {
         return Err(StepError::Assertion(format!(
-            "expected at least 5 interactively drawn sketch entities, initial={}, final={}",
+            "expected interactively drawn sketch entity, initial={}, final={}",
             cap.initial_entity_count, cap.final_entity_count
         )));
     }
-    if !cap.has_valid_rectangle
-        || !cap.has_valid_circle
-        || !cap.has_valid_slot
-        || !cap.has_valid_polygon
-        || !cap.has_valid_bolt_circle
-    {
+    let ok = match shape {
+        InteractiveSketchShapeParam::Rectangle => cap.has_valid_rectangle,
+        InteractiveSketchShapeParam::Circle => cap.has_valid_circle,
+        InteractiveSketchShapeParam::Slot => cap.has_valid_slot,
+        InteractiveSketchShapeParam::Polygon => cap.has_valid_polygon,
+        InteractiveSketchShapeParam::BoltCircle => cap.has_valid_bolt_circle,
+    };
+    if !ok {
         return Err(StepError::Assertion(format!(
-            "one or more interactively drawn 2D sketch primitives missing or invalid: {cap:?}"
+            "interactively drawn {shape:?} entity missing or invalid: {cap:?}"
         )));
     }
     if cap.inspector_frames_audited < STABILITY_FRAMES {
@@ -1676,12 +1876,38 @@ pub fn verify_interactive_sketch_draw_capture(
     Ok(())
 }
 
-fn then_verify_interactive_sketch_draw(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier for Scenario 6 (interactive 2D sketch primitive drawing).
+#[cfg(test)]
+pub fn verify_interactive_sketch_draw_capture(
+    cap: &InteractiveSketchDrawCapture,
+) -> Result<(), StepError> {
+    if cap.final_entity_count < cap.initial_entity_count + 5 {
+        return Err(StepError::Assertion(format!(
+            "expected at least 5 interactively drawn sketch entities, initial={}, final={}",
+            cap.initial_entity_count, cap.final_entity_count
+        )));
+    }
+    for s in [
+        InteractiveSketchShapeParam::Rectangle,
+        InteractiveSketchShapeParam::Circle,
+        InteractiveSketchShapeParam::Slot,
+        InteractiveSketchShapeParam::Polygon,
+        InteractiveSketchShapeParam::BoltCircle,
+    ] {
+        verify_single_interactive_sketch_shape(cap, s)?;
+    }
+    Ok(())
+}
+
+fn then_verify_single_interactive_sketch_shape(
+    world: &mut BddWorld,
+    shape: InteractiveSketchShapeParam,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .sketch_draw
         .as_ref()
         .ok_or_else(|| StepError::MissingState("sketch_draw".to_string()))?;
-    verify_interactive_sketch_draw_capture(cap)
+    verify_single_interactive_sketch_shape(cap, shape)
 }

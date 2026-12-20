@@ -8,8 +8,12 @@ Feature: Machine Switch Tool Swap
     Given a project with operations using cutting tools from a source machine profile and a different target machine profile
     When I initiate a target machine switch to review proposed tool replacements
     And I confirm the proposed machine switch and tool replacements
-    And I invoke undo
     Then compatible tool replacements are proposed for every affected cutting tool
     And the affected operations switch to the target machine tools and require regeneration
     And unused replaced cutting tools are pruned from the project
-    And undo-restores the prior project-state
+
+  Scenario: Undoing a confirmed machine switch restores the source machine profile and original operation tools
+    Given a project with operations using cutting tools from a source machine profile and a different target machine profile
+    And a target machine switch and proposed tool replacements have been confirmed
+    When I invoke undo
+    Then undo restores the source machine profile and original operation tools

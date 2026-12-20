@@ -56,15 +56,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_snapshot_renders_part_stock_triad_and_fixtures,
     );
     reg.then(
-        "the captured 3D viewport snapshot renders the cutting passes, cutter assembly, and simulated material removal cleanly",
+        "the captured 3D viewport snapshot contains a non-blank shaded render with changed pixels over baseline for cutting passes, cutter assembly, and simulated stock",
         then_snapshot_renders_toolpaths_cutter_and_sim_stock,
     );
     reg.then(
-        "the captured 3D viewport snapshot renders the boundary preview, keep-out volume, reach shading, and measurement overlay cleanly",
+        "the captured 3D viewport snapshot contains a non-blank shaded render with changed pixels over baseline for boundaries, keep-out volume, reach shading, and measurement overlay",
         then_snapshot_renders_boundaries_keepouts_reach_measure,
     );
     reg.then(
-        "the captured 3D viewport snapshot renders the part transform handle, work coordinate triad, rotary axis guide, and 2D sketch geometry cleanly",
+        "the captured 3D viewport snapshot contains a non-blank shaded render with changed pixels over baseline for part transform handle, triad, rotary axis, and 2D sketch guides",
         then_snapshot_renders_transform_wcs_rotary_and_sketch,
     );
 }

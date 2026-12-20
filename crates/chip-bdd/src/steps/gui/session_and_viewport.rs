@@ -27,6 +27,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "an open clean project in the desktop application",
         given_open_clean_project_in_app,
     );
+    reg.given(
+        "the open project has unsaved edits in the desktop application",
+        given_open_project_has_unsaved_edits,
+    );
     reg.when(
         "I edit the open project in the desktop application",
         when_edit_open_project_in_app,
@@ -73,7 +77,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_app_retains_missing_part_entry,
     );
     reg.then(
-        "loading the replacement STEP model updates the model path and rebinds existing operations cleanly",
+        "loading the replacement STEP model updates the model path and rebinds existing operations without NeedsRepick",
         then_replacement_step_rebinds_cleanly,
     );
 
@@ -81,9 +85,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "an open project with a focused operation in the desktop application",
         given_open_project_with_focused_op_in_app,
     );
-    reg.when(
-        "I activate the viewport measurement tool",
+    reg.given(
+        "the viewport measurement tool is active",
         when_activate_viewport_measure_tool,
+    );
+    reg.given(
+        "a measured planar face depth has been applied to the focused operation's bottom height",
+        given_measured_depth_applied_to_bottom_height,
+    );
+    reg.given(
+        "two parallel planar faces have been measured in the 3D viewport",
+        given_two_parallel_faces_measured,
     );
     reg.when(
         "I pick two parallel planar faces at generated heights in the 3D viewport",
@@ -106,7 +118,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_apply_updates_op_bottom_height,
     );
     reg.then(
-        "pressing Escape or toggling the measurement shortcut cleanly enters and exits measurement mode",
+        "undo restores the operation's prior bottom height reference",
+        then_undo_restores_op_bottom_height_reference,
+    );
+    reg.then(
+        "pressing Escape exits measurement mode and the measurement shortcut toggles it on and off",
         then_verify_measure_mode_shortcuts,
     );
 }
@@ -136,6 +152,17 @@ fn given_open_clean_project_in_app(world: &mut BddWorld) -> Result<(), StepError
         intercept_after_second_edit: false,
         intercept_after_discard_confirm: true,
     });
+    Ok(())
+}
+
+fn given_open_project_has_unsaved_edits(world: &mut BddWorld) -> Result<(), StepError> {
+    when_edit_open_project_in_app(world)?;
+    let cap = world
+        .gui_state
+        .session_guard
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing session_guard capture".to_string()))?;
+    cap.intercept_after_second_edit = cap.intercept_after_edit;
     Ok(())
 }
 
@@ -555,6 +582,16 @@ fn run_shortcut_frame(app: &mut ChipCutterApp, ctx: &egui::Context, key: egui::K
             app.process_global_shortcuts(&c);
         },
     );
+}
+
+fn given_two_parallel_faces_measured(world: &mut BddWorld) -> Result<(), StepError> {
+    when_activate_viewport_measure_tool(world)?;
+    when_pick_two_parallel_planar_faces(world)
+}
+
+fn given_measured_depth_applied_to_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
+    given_two_parallel_faces_measured(world)?;
+    when_apply_measured_depth_to_bottom_height(world)
 }
 
 fn when_activate_viewport_measure_tool(world: &mut BddWorld) -> Result<(), StepError> {

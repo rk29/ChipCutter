@@ -66,6 +66,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the local automation server is running",
         given_local_automation_server_is_running,
     );
+    reg.given(
+        "the local automation server is running with a short idle timeout",
+        given_local_automation_server_is_running_short_ttl,
+    );
     reg.given_template(
         "the local automation server has {count:usize} active connection(s)",
         given_mcp_has_active_connections,
@@ -80,13 +84,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_disconnect_connected_agents,
     );
     reg.when(
-        "the connected automation agent disconnects or its idle session expires",
-        when_connected_agent_disconnects_or_idle_expires,
+        "the connected automation agent session exceeds the idle timeout",
+        when_connected_agent_session_idle_expires,
     );
 
     reg.then_template(
         "the bottom status bar displays {count:usize} active connection(s)",
         then_status_bar_displays_active_connections,
+    );
+    reg.then(
+        "the local automation server remains running",
+        then_local_automation_server_remains_running,
     );
     reg.then(
         "the connected-agent details are sanitized with stable layout",
@@ -356,7 +364,9 @@ fn given_local_automation_server_is_running(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_connected_agent_disconnects_or_idle_expires(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_local_automation_server_is_running_short_ttl(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -366,45 +376,11 @@ fn when_connected_agent_disconnects_or_idle_expires(world: &mut BddWorld) -> Res
         world.gui_state.app.as_mut().ok_or_else(|| {
             StepError::Execution("missing open desktop workspace app".to_string())
         })?;
-    let addr = app
-        .mcp_bound_addr()
-        .ok_or_else(|| StepError::Execution("MCP server is not running".to_string()))?;
-    let host = format!("127.0.0.1:{}", addr.port());
-    let sid = world
-        .gui_state
-        .mcp_agent_status
-        .active_session_id
-        .clone()
-        .ok_or_else(|| StepError::MissingState("active_session_id".to_string()))?;
-
-    // 1. Explicit DELETE /mcp teardown.
-    let (st_del, _, _) = send_http_mcp(
-        addr,
-        "DELETE",
-        &host,
-        &[("Mcp-Session-Id", sid.as_str())],
-        "",
-    )?;
-    if st_del != 204 {
-        return Err(StepError::Assertion(format!(
-            "expected DELETE /mcp HTTP 204, got {st_del}"
-        )));
-    }
-    let snap_del = app.status_bar_snapshot();
-    world.gui_state.mcp_agent_status.count_after_explicit_delete =
-        Some(snap_del.connected_agent_count);
-    world
-        .gui_state
-        .mcp_agent_status
-        .running_after_explicit_delete = app.is_mcp_server_running();
-    world.gui_state.mcp_agent_status.active_sessions.clear();
-    world.gui_state.mcp_agent_status.active_session_id = None;
-
-    // 2. Restart with a short idle TTL (120 ms), connect a session, and let it expire automatically.
-    if app.is_mcp_server_running() {
-        let _ = app.toggle_mcp_server_from_status_bar(&ctx);
-    }
-    let ttl_addr = app
+    let mut cap = McpAgentStatusCapture {
+        frame_time: 1.0,
+        ..Default::default()
+    };
+    let bound = app
         .start_embedded_mcp_server_with_idle_ttl(
             &ctx,
             "127.0.0.1",
@@ -413,18 +389,27 @@ fn when_connected_agent_disconnects_or_idle_expires(world: &mut BddWorld) -> Res
             Duration::from_millis(120),
         )
         .map_err(StepError::Execution)?;
-    let ttl_host = format!("127.0.0.1:{}", ttl_addr.port());
-    world.gui_state.mcp_agent_status.bound_port = Some(ttl_addr.port());
-
-    let (st_reinit, _) = initialize_agent(ttl_addr, &ttl_host, None, "IdleExpiryBot", "0.9")?;
-    if st_reinit != 200 {
-        return Err(StepError::Assertion(format!(
-            "expected reconnect initialize HTTP 200, got {st_reinit}"
-        )));
+    cap.bound_port = Some(bound.port());
+    for _ in 0..3 {
+        let _ = step_status_bar_frame(&ctx, app, &mut cap);
     }
-    if app.status_bar_snapshot().connected_agent_count != 1 {
+    world.gui_state.mcp_agent_status = cap;
+    Ok(())
+}
+
+fn when_connected_agent_session_idle_expires(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+    let app =
+        world.gui_state.app.as_mut().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    if app.status_bar_snapshot().connected_agent_count == 0 {
         return Err(StepError::Assertion(
-            "expected 1 active connected agent before idle expiry wait".to_string(),
+            "expected at least 1 active connected agent before idle expiry wait".to_string(),
         ));
     }
     std::thread::sleep(Duration::from_millis(200));
@@ -433,9 +418,29 @@ fn when_connected_agent_disconnects_or_idle_expires(world: &mut BddWorld) -> Res
     let snap_exp = app.status_bar_snapshot();
     world.gui_state.mcp_agent_status.count_after_idle_expiry = Some(snap_exp.connected_agent_count);
     world.gui_state.mcp_agent_status.running_after_idle_expiry = app.is_mcp_server_running();
+    world.gui_state.mcp_agent_status.active_sessions.clear();
+    world.gui_state.mcp_agent_status.active_session_id = None;
     world.gui_state.mcp_agent_status.last_snapshot = Some(snap_exp);
     world.gui_state.mcp_agent_status.last_rendered_texts = rendered;
     Ok(())
+}
+
+/// Pure read-only verifier proving the local automation server stays running after disconnects.
+pub fn verify_local_automation_server_running(running: bool) -> Result<(), StepError> {
+    if !running {
+        return Err(StepError::Assertion(
+            "expected local automation server to remain running".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_local_automation_server_remains_running(world: &mut BddWorld) -> Result<(), StepError> {
+    let app =
+        world.gui_state.app.as_ref().ok_or_else(|| {
+            StepError::Execution("missing open desktop workspace app".to_string())
+        })?;
+    verify_local_automation_server_running(app.is_mcp_server_running())
 }
 
 fn then_access_token_never_exposed(world: &mut BddWorld) -> Result<(), StepError> {
