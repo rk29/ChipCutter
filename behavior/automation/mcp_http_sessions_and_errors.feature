@@ -4,19 +4,29 @@ Feature: Local Automation Session Lifecycle, Message Handling, Security Validati
   I want the local automation server to track concurrent client sessions with explicit disconnect and idle expiry, process chunked messages and lifecycle pings, reject malformed or unauthorized requests, and return structured errors for invalid project or resource requests
   So that connected shop tools and assistants interact safely and recover predictably from errors
 
-  Scenario: Local automation server tracks multiple client sessions with distinct client identities and cleans up on explicit disconnect
+  Scenario: Local automation server tracks multiple concurrent client sessions with distinct client identities
     Given a local automation server running with an active machining project
     When multiple automation clients connect with distinct client identities
-    And one automation client explicitly disconnects its session
     Then the local automation server tracks each active client session with its identity
-    And the disconnected session is removed while remaining client sessions stay active
 
-  Scenario: Local automation server expires idle client sessions automatically after the inactivity timeout
+  Scenario: Local automation server removes an explicitly disconnected client session while siblings stay active
+    Given a local automation server running with an active machining project
+    And multiple automation clients have connected with distinct client identities
+    When one automation client explicitly disconnects its session
+    Then the disconnected session is removed while remaining client sessions stay active
+
+  Scenario: Local automation server expires an idle client session after the inactivity timeout
     Given a local automation server running with an active machining project
     And an automation client has established an active session
-    When the idle automation session exceeds the inactivity timeout and the client sends a follow-up request
-    Then the active session count drops to 0 after inactivity expiry
-    And the follow-up request re-registers the original client identity as 1 active session
+    When the idle automation session exceeds the inactivity timeout
+    Then the active session count is 0
+
+  Scenario: Local automation server re-registers an expired client identity on a follow-up request
+    Given a local automation server running with an active machining project
+    And an automation client has established an active session
+    And the idle automation session has expired after the inactivity timeout
+    When the expired automation client sends a follow-up request
+    Then the follow-up request re-registers the original client identity as 1 active session
 
   Scenario: Local automation server processes a chunked HTTP JSON-RPC request
     Given a local automation server running with an active machining project

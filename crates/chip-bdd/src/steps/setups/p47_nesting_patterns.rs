@@ -71,7 +71,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_clear_part_pattern,
     );
     reg.then(
-        "the polar array initially places each rotated part instance evenly around the center point",
+        "the polar array places each rotated part instance evenly around the center point",
         then_verify_initial_polar_array,
     );
     reg.then(

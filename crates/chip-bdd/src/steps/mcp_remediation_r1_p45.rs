@@ -4,6 +4,9 @@
 //! Routes 100% through `world.driver.mcp_execute_edge_workflow(...)`. Non-MCP drivers
 //! (`InProcess`, `Cli`, `Gui`) return `StepError::NotApplicableToDriver`.
 
+use chip_math::ParamLength;
+use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
+
 use crate::{
     driver::{
         McpBackplotStockCapture, McpEdgeWorkflowOutcome, McpEdgeWorkflowRequest,
@@ -106,59 +109,201 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // ── Parametric Sketches ──────────────────────────────────────────────────────────────────────
+    reg.given(
+        "a two-entity parametric sketch exists in the project",
+        given_two_entity_parametric_sketch,
+    );
     reg.when(
-        "I author parametric sketch primitives and rebuild regions through local automation",
+        "I author parametric sketch primitives through local automation",
         when_author_sketch_primitives,
     );
     reg.then(
-        "local automation reports all 8 authored sketch entities and at least 1 closed region",
-        then_sketch_primitives_verified,
+        "local automation reports all 8 authored sketch entities",
+        then_sketch_primitives_entities_verified,
+    );
+    reg.then(
+        "local automation reports at least 1 closed sketch region",
+        then_sketch_primitives_regions_verified,
     );
 
     reg.when(
-        "I translate, toggle construction mode on, and remove a sketch entity through local automation",
-        when_edit_sketch_entities,
+        "I translate the sketch circle entity through local automation",
+        when_move_sketch_circle,
     );
     reg.then(
-        "the edited entity moves, toggles construction state, and is removed from the sketch",
-        then_sketch_edits_verified,
+        "local automation confirms the translated sketch entity",
+        then_sketch_circle_moved,
+    );
+
+    reg.when(
+        "I enable construction mode on the sketch circle entity through local automation",
+        when_toggle_sketch_circle_construction,
+    );
+    reg.then(
+        "the sketch circle entity is marked as construction geometry",
+        then_sketch_circle_construction,
+    );
+
+    reg.when(
+        "I extract machining features from the parametric sketch through local automation",
+        when_extract_sketch_features,
+    );
+    reg.then(
+        "local automation reports at least 1 extracted sketch feature",
+        then_sketch_features_extracted,
+    );
+
+    reg.when(
+        "I remove the sketch circle entity through local automation",
+        when_remove_sketch_circle,
+    );
+    reg.then(
+        "the removed sketch circle entity is absent from sketch inspection",
+        then_sketch_circle_removed,
+    );
+
+    reg.when(
+        "I remove the parametric sketch through local automation",
+        when_remove_parametric_sketch,
+    );
+    reg.then(
+        "the removed parametric sketch is absent from sketch listing",
+        then_parametric_sketch_removed,
     );
 
     // ── Specialty Cutters & Profiles ─────────────────────────────────────────────────────────────
     reg.when(
-        "I add and edit specialty cutters through local automation",
-        when_manage_specialty_cutters,
+        "I add specialty cutters through local automation",
+        when_add_specialty_cutters,
     );
     reg.then(
-        "all 5 specialty cutters, global cutter inspection, duplicate, and material preset persist",
-        then_specialty_cutters_verified,
+        "all 5 specialty cutters and global cutter inspection persist",
+        then_specialty_cutters_added_verified,
     );
 
     reg.when(
-        "I clone, edit, and round-trip a custom machine profile through local automation",
-        when_manage_custom_machine_profile,
+        "I edit the project cutter through local automation",
+        when_edit_project_cutter_and_preset,
     );
     reg.then(
-        "the custom machine profile updates and re-imports under the target ID",
-        then_custom_machine_profile_verified,
+        "the edited project cutter name and stickout persist in local automation",
+        then_project_cutter_edited_verified,
+    );
+
+    reg.given(
+        "a custom machine profile exists in the automation config directory",
+        given_custom_machine_profile_exists,
+    );
+    reg.given(
+        "an exported custom machine profile file exists on disk",
+        given_exported_machine_profile_exists,
+    );
+    reg.when(
+        "I clone a custom machine profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::CloneCustomMachineProfile),
+    );
+    reg.when(
+        "I edit the custom machine profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::EditCustomMachineProfile),
+    );
+    reg.when(
+        "I export the custom machine profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ExportCustomMachineProfile),
+    );
+    reg.when(
+        "I delete the custom machine profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::DeleteCustomMachineProfile),
+    );
+    reg.when(
+        "I import the custom machine profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ImportCustomMachineProfile),
+    );
+    reg.then(
+        "the custom machine profile is listed in the automation machine catalog",
+        then_custom_machine_listed,
+    );
+    reg.then(
+        "the custom machine profile reports its updated machine ID",
+        then_custom_machine_updated,
+    );
+    reg.then(
+        "the exported custom machine profile file exists on disk",
+        then_custom_machine_exported,
+    );
+    reg.then(
+        "the custom machine profile is absent from the automation machine catalog",
+        then_custom_machine_absent,
+    );
+    reg.then(
+        "the re-imported custom machine profile is listed in the automation machine catalog",
+        then_custom_machine_listed,
+    );
+
+    reg.given(
+        "a custom post profile exists in the automation config directory",
+        given_custom_post_profile_exists,
+    );
+    reg.given(
+        "an exported custom post profile file exists on disk",
+        given_exported_post_profile_exists,
+    );
+    reg.when(
+        "I clone a custom post profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::CloneCustomPostProfile),
+    );
+    reg.when(
+        "I edit the custom post profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::EditCustomPostProfile),
+    );
+    reg.when(
+        "I export the custom post profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ExportCustomPostProfile),
+    );
+    reg.when(
+        "I delete the custom post profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::DeleteCustomPostProfile),
+    );
+    reg.when(
+        "I import the custom post profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ImportCustomPostProfile),
+    );
+    reg.then(
+        "the custom post profile is listed in the automation post catalog",
+        then_custom_post_listed,
+    );
+    reg.then(
+        "the custom post profile reports its updated post ID",
+        then_custom_post_updated,
+    );
+    reg.then(
+        "the exported custom post profile file exists on disk",
+        then_custom_post_exported,
+    );
+    reg.then(
+        "the custom post profile is absent from the automation post catalog",
+        then_custom_post_absent,
+    );
+    reg.then(
+        "the re-imported custom post profile is listed in the automation post catalog",
+        then_custom_post_listed,
     );
 
     reg.when(
-        "I clone, edit, and round-trip a custom post profile through local automation",
-        when_manage_custom_post_profile,
+        "I attempt to edit a built-in machine profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::RejectBuiltinMachineEdit),
     );
     reg.then(
-        "the custom post profile updates and re-imports with a non-empty ID",
-        then_custom_post_profile_verified,
+        "local automation refuses the built-in machine profile edit",
+        then_builtin_machine_edit_refused,
     );
 
     reg.when(
-        "I attempt to edit built-in machine and post profiles through local automation",
-        when_reject_builtin_profile_edits,
+        "I attempt to edit a built-in post profile through local automation",
+        |w| dispatch_profile(w, McpEdgeWorkflowRequest::RejectBuiltinPostEdit),
     );
     reg.then(
-        "local automation refuses direct edits to both built-in machine and post profiles",
-        then_builtin_profile_edits_refused,
+        "local automation refuses the built-in post profile edit",
+        then_builtin_post_edit_refused,
     );
 
     // ── External G-Code Backplot ─────────────────────────────────────────────────────────────────
@@ -401,9 +546,100 @@ fn when_author_sketch_primitives(world: &mut BddWorld) -> Result<(), StepError> 
     }
 }
 
-fn when_edit_sketch_entities(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_two_entity_parametric_sketch(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup_id = project
+        .setups
+        .first()
+        .map(|s| s.id.clone())
+        .unwrap_or_else(|| "setup_1".to_string());
+    let mut sk = SketchLayer::new("sk_r1_edit", "Edit Target Sketch", &setup_id);
+    sk.entities.push(SketchEntityEntry {
+        id: "e_r1_rect".to_string(),
+        name: "Outer Rect".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::Rectangle {
+            x: ParamLength::from_mm(-15.0),
+            y: ParamLength::from_mm(-10.0),
+            width: ParamLength::from_mm(30.0),
+            height: ParamLength::from_mm(20.0),
+            corner_radius: ParamLength::from_mm(0.0),
+            rotation_deg: 0.0,
+            anchor: RectAnchorMode::FrontLeft,
+        },
+    });
+    sk.entities.push(SketchEntityEntry {
+        id: "e_r1_circle".to_string(),
+        name: "Center Circle".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::Circle {
+            center_x: ParamLength::from_mm(0.0),
+            center_y: ParamLength::from_mm(0.0),
+            center_xy: None,
+            diameter: ParamLength::from_mm(8.0),
+        },
+    });
+    sk.rebuild_regions(None);
+    project.sketches.push(sk);
+    Ok(())
+}
+
+fn given_custom_machine_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = world
+        .driver
+        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedCustomMachineProfile)?;
+    world.mark_driver_exercised();
+    Ok(())
+}
+
+fn given_exported_machine_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = world
+        .driver
+        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedExportedMachineProfile)?;
+    world.mark_driver_exercised();
+    Ok(())
+}
+
+fn given_custom_post_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = world
+        .driver
+        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedCustomPostProfile)?;
+    world.mark_driver_exercised();
+    Ok(())
+}
+
+fn given_exported_post_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = world
+        .driver
+        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedExportedPostProfile)?;
+    world.mark_driver_exercised();
+    Ok(())
+}
+
+fn dispatch_profile(
+    world: &mut BddWorld,
+    req: McpEdgeWorkflowRequest<'static>,
+) -> Result<(), StepError> {
+    match world.driver.mcp_execute_edge_workflow(req)? {
+        McpEdgeWorkflowOutcome::ToolsMachinesPosts(cap) => {
+            world.mark_driver_exercised();
+            world.mcp_remediation_r1.profiles_lifecycle = Some(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected outcome: {other:?}"
+        ))),
+    }
+}
+
+fn when_move_sketch_circle(world: &mut BddWorld) -> Result<(), StepError> {
     match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::EditSketchEntities {
+        McpEdgeWorkflowRequest::MoveSketchCircle {
             project,
             model_bytes,
         }
@@ -418,9 +654,77 @@ fn when_edit_sketch_entities(world: &mut BddWorld) -> Result<(), StepError> {
     }
 }
 
-fn when_manage_specialty_cutters(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_toggle_sketch_circle_construction(world: &mut BddWorld) -> Result<(), StepError> {
     match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ManageSpecialtyCutters {
+        McpEdgeWorkflowRequest::ToggleSketchCircleConstruction {
+            project,
+            model_bytes,
+        }
+    })? {
+        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
+            world.mcp_remediation_r1.sketch_authoring = Some(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected outcome: {other:?}"
+        ))),
+    }
+}
+
+fn when_extract_sketch_features(world: &mut BddWorld) -> Result<(), StepError> {
+    match run_edge_workflow(world, |project, model_bytes| {
+        McpEdgeWorkflowRequest::ExtractSketchFeatures {
+            project,
+            model_bytes,
+        }
+    })? {
+        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
+            world.mcp_remediation_r1.sketch_authoring = Some(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected outcome: {other:?}"
+        ))),
+    }
+}
+
+fn when_remove_sketch_circle(world: &mut BddWorld) -> Result<(), StepError> {
+    match run_edge_workflow(world, |project, model_bytes| {
+        McpEdgeWorkflowRequest::RemoveSketchCircle {
+            project,
+            model_bytes,
+        }
+    })? {
+        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
+            world.mcp_remediation_r1.sketch_authoring = Some(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected outcome: {other:?}"
+        ))),
+    }
+}
+
+fn when_remove_parametric_sketch(world: &mut BddWorld) -> Result<(), StepError> {
+    match run_edge_workflow(world, |project, model_bytes| {
+        McpEdgeWorkflowRequest::RemoveParametricSketch {
+            project,
+            model_bytes,
+        }
+    })? {
+        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
+            world.mcp_remediation_r1.sketch_authoring = Some(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected outcome: {other:?}"
+        ))),
+    }
+}
+
+fn when_add_specialty_cutters(world: &mut BddWorld) -> Result<(), StepError> {
+    match run_edge_workflow(world, |project, model_bytes| {
+        McpEdgeWorkflowRequest::AddSpecialtyCutters {
             project,
             model_bytes,
         }
@@ -435,43 +739,9 @@ fn when_manage_specialty_cutters(world: &mut BddWorld) -> Result<(), StepError> 
     }
 }
 
-fn when_manage_custom_machine_profile(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_edit_project_cutter_and_preset(world: &mut BddWorld) -> Result<(), StepError> {
     match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ManageCustomMachineProfile {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ToolsMachinesPosts(cap) => {
-            world.mcp_remediation_r1.profiles_lifecycle = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_manage_custom_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ManageCustomPostProfile {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ToolsMachinesPosts(cap) => {
-            world.mcp_remediation_r1.profiles_lifecycle = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_reject_builtin_profile_edits(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RejectBuiltinProfileEdits {
+        McpEdgeWorkflowRequest::EditProjectCutterAndPreset {
             project,
             model_bytes,
         }
@@ -649,44 +919,223 @@ pub fn verify_mcp_single_wizard(
     Ok(())
 }
 
+pub fn verify_mcp_sketch_entities_authored(
+    cap: &McpSketchAuthoringCapture,
+) -> Result<(), StepError> {
+    if cap.authored_entity_kinds.len() < 8 || cap.inspected_entity_count < 8 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 8 authored sketch entities: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_sketch_regions_closed(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
+    if cap.region_count_after_rebuild == 0 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 1 closed sketch region: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub fn verify_mcp_sketch_primitives(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    if cap.authored_entity_kinds.len() < 8
-        || cap.inspected_entity_count < 8
-        || cap.region_count_after_rebuild == 0
-    {
+    verify_mcp_sketch_entities_authored(cap)?;
+    verify_mcp_sketch_regions_closed(cap)
+}
+
+pub fn verify_mcp_sketch_circle_moved(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
+    if cap.moved_entity_count == 0 {
         return Err(StepError::Assertion(format!(
-            "expected >= 8 authored sketch entities and >= 1 closed region: {cap:?}"
+            "expected translated sketch entity count >= 1: {cap:?}"
         )));
     }
     Ok(())
 }
 
+pub fn verify_mcp_sketch_circle_construction(
+    cap: &McpSketchAuthoringCapture,
+) -> Result<(), StepError> {
+    if !cap.construction_toggled {
+        return Err(StepError::Assertion(format!(
+            "expected sketch entity construction mode enabled: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_sketch_features_extracted(
+    cap: &McpSketchAuthoringCapture,
+) -> Result<(), StepError> {
+    if cap.extracted_feature_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "expected >= 1 extracted sketch feature: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_sketch_circle_removed(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
+    if !cap.entity_removed {
+        return Err(StepError::Assertion(format!(
+            "expected removed sketch circle entity absent from inspection: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_parametric_sketch_removed(
+    cap: &McpSketchAuthoringCapture,
+) -> Result<(), StepError> {
+    if !cap.sketch_removed {
+        return Err(StepError::Assertion(format!(
+            "expected removed parametric sketch absent from sketch listing: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub fn verify_mcp_sketch_edits(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    if cap.moved_entity_count == 0
-        || !cap.construction_toggled
-        || cap.extracted_feature_count == 0
-        || !cap.entity_removed
-        || !cap.sketch_removed
-    {
+    verify_mcp_sketch_circle_moved(cap)?;
+    verify_mcp_sketch_circle_construction(cap)?;
+    verify_mcp_sketch_features_extracted(cap)?;
+    verify_mcp_sketch_circle_removed(cap)?;
+    verify_mcp_parametric_sketch_removed(cap)
+}
+
+pub fn verify_mcp_specialty_cutters_added(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if cap.added_cutter_kinds.len() < 5 || !cap.global_tool_added_and_inspected {
         return Err(StepError::Assertion(format!(
-            "sketch edit/toggle/extract/remove failed: {cap:?}"
+            "specialty cutter registration failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
+pub fn verify_mcp_project_cutter_edited(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if !cap.tool_edited_duplicated_and_preset_added {
+        return Err(StepError::Assertion(format!(
+            "project cutter edit/preset verification failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub fn verify_mcp_specialty_cutters(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    if cap.added_cutter_kinds.len() < 5
-        || !cap.global_tool_added_and_inspected
-        || !cap.tool_edited_duplicated_and_preset_added
-    {
-        return Err(StepError::Assertion(format!(
-            "specialty cutter verification failed: {cap:?}"
-        )));
+    verify_mcp_specialty_cutters_added(cap)?;
+    verify_mcp_project_cutter_edited(cap)
+}
+
+pub fn verify_mcp_custom_machine_listed(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if !cap.machine_listed {
+        return Err(StepError::Assertion(
+            "expected custom machine profile to be listed in machine catalog".to_string(),
+        ));
     }
     Ok(())
 }
 
+pub fn verify_mcp_custom_machine_updated(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if !cap.machine_updated {
+        return Err(StepError::Assertion(
+            "expected custom machine profile edit to report updated machine ID".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_custom_machine_exported(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if !cap.machine_exported_exists {
+        return Err(StepError::Assertion(
+            "expected exported custom machine profile file on disk".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_custom_machine_absent(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if !cap.machine_absent {
+        return Err(StepError::Assertion(
+            "expected deleted custom machine profile to be absent from machine catalog".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_custom_post_listed(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
+    if !cap.post_listed {
+        return Err(StepError::Assertion(
+            "expected custom post profile to be listed in post catalog".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_custom_post_updated(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
+    if !cap.post_updated {
+        return Err(StepError::Assertion(
+            "expected custom post profile edit to report updated post ID".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_custom_post_exported(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
+    if !cap.post_exported_exists {
+        return Err(StepError::Assertion(
+            "expected exported custom post profile file on disk".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_custom_post_absent(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
+    if !cap.post_absent {
+        return Err(StepError::Assertion(
+            "expected deleted custom post profile to be absent from post catalog".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_builtin_machine_edit_refused(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if !cap.builtin_machine_edit_rejected {
+        return Err(StepError::Assertion(
+            "expected built-in machine profile edit to be refused".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_mcp_builtin_post_edit_refused(
+    cap: &McpProfilesLifecycleCapture,
+) -> Result<(), StepError> {
+    if !cap.builtin_post_edit_rejected {
+        return Err(StepError::Assertion(
+            "expected built-in post profile edit to be refused".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub fn verify_mcp_custom_machine_profile(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
@@ -698,6 +1147,7 @@ pub fn verify_mcp_custom_machine_profile(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_mcp_custom_post_profile(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
     if !cap.post_clone_edit_export_import_ok {
         return Err(StepError::Assertion(
@@ -707,15 +1157,12 @@ pub fn verify_mcp_custom_post_profile(cap: &McpProfilesLifecycleCapture) -> Resu
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_mcp_builtin_profile_edits_refused(
     cap: &McpProfilesLifecycleCapture,
 ) -> Result<(), StepError> {
-    if !cap.builtin_machine_edit_rejected || !cap.builtin_post_edit_rejected {
-        return Err(StepError::Assertion(format!(
-            "expected built-in machine & post edits to be refused: {cap:?}"
-        )));
-    }
-    Ok(())
+    verify_mcp_builtin_machine_edit_refused(cap)?;
+    verify_mcp_builtin_post_edit_refused(cap)
 }
 
 pub fn verify_mcp_single_backplot(
@@ -982,103 +1429,146 @@ fn then_single_wizard_verified(
     verify_mcp_single_wizard(wizard, &entry)
 }
 
-fn then_sketch_primitives_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn sketch_cap(world: &BddWorld) -> Result<McpSketchAuthoringCapture, StepError> {
+    world
         .mcp_remediation_r1
         .sketch_authoring
         .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("mcp_remediation_r1.sketch_authoring".to_string())
-        })?;
-    world.record_observation(
-        "sketch_primitives",
-        format!(
-            "entities={} regions={}",
-            cap.inspected_entity_count, cap.region_count_after_rebuild
-        ),
-    );
-    verify_mcp_sketch_primitives(&cap)
+        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.sketch_authoring".to_string()))
 }
 
-fn then_sketch_edits_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_remediation_r1
-        .sketch_authoring
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("mcp_remediation_r1.sketch_authoring".to_string())
-        })?;
-    world.record_observation(
-        "sketch_edits",
-        format!(
-            "moved={} construction={} removed={}",
-            cap.moved_entity_count, cap.construction_toggled, cap.entity_removed
-        ),
-    );
-    verify_mcp_sketch_edits(&cap)
-}
-
-fn then_specialty_cutters_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn profile_cap(world: &BddWorld) -> Result<McpProfilesLifecycleCapture, StepError> {
+    world
         .mcp_remediation_r1
         .profiles_lifecycle
         .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("mcp_remediation_r1.profiles_lifecycle".to_string())
-        })?;
+        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.profiles_lifecycle".to_string()))
+}
+
+fn then_sketch_primitives_entities_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = sketch_cap(world)?;
+    world.record_observation("sketch_entities", cap.inspected_entity_count.to_string());
+    verify_mcp_sketch_entities_authored(&cap)
+}
+
+fn then_sketch_primitives_regions_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = sketch_cap(world)?;
+    world.record_observation("sketch_regions", cap.region_count_after_rebuild.to_string());
+    verify_mcp_sketch_regions_closed(&cap)
+}
+
+fn then_sketch_circle_moved(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = sketch_cap(world)?;
+    world.record_observation("sketch_moved", cap.moved_entity_count.to_string());
+    verify_mcp_sketch_circle_moved(&cap)
+}
+
+fn then_sketch_circle_construction(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = sketch_cap(world)?;
+    world.record_observation("sketch_construction", cap.construction_toggled.to_string());
+    verify_mcp_sketch_circle_construction(&cap)
+}
+
+fn then_sketch_features_extracted(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = sketch_cap(world)?;
+    world.record_observation("sketch_features", cap.extracted_feature_count.to_string());
+    verify_mcp_sketch_features_extracted(&cap)
+}
+
+fn then_sketch_circle_removed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = sketch_cap(world)?;
+    world.record_observation("sketch_entity_removed", cap.entity_removed.to_string());
+    verify_mcp_sketch_circle_removed(&cap)
+}
+
+fn then_parametric_sketch_removed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = sketch_cap(world)?;
+    world.record_observation("sketch_removed", cap.sketch_removed.to_string());
+    verify_mcp_parametric_sketch_removed(&cap)
+}
+
+fn then_specialty_cutters_added_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
     world.record_observation(
         "specialty_cutters",
         cap.added_cutter_kinds.len().to_string(),
     );
-    verify_mcp_specialty_cutters(&cap)
+    verify_mcp_specialty_cutters_added(&cap)
 }
 
-fn then_custom_machine_profile_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_remediation_r1
-        .profiles_lifecycle
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("mcp_remediation_r1.profiles_lifecycle".to_string())
-        })?;
+fn then_project_cutter_edited_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
     world.record_observation(
-        "machine_profile_roundtrip",
-        cap.machine_clone_edit_export_import_ok.to_string(),
+        "project_cutter_edited",
+        cap.tool_edited_duplicated_and_preset_added.to_string(),
     );
-    verify_mcp_custom_machine_profile(&cap)
+    verify_mcp_project_cutter_edited(&cap)
 }
 
-fn then_custom_post_profile_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_remediation_r1
-        .profiles_lifecycle
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("mcp_remediation_r1.profiles_lifecycle".to_string())
-        })?;
-    world.record_observation(
-        "post_profile_roundtrip",
-        cap.post_clone_edit_export_import_ok.to_string(),
-    );
-    verify_mcp_custom_post_profile(&cap)
+fn then_custom_machine_listed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("machine_listed", cap.machine_listed.to_string());
+    verify_mcp_custom_machine_listed(&cap)
 }
 
-fn then_builtin_profile_edits_refused(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .mcp_remediation_r1
-        .profiles_lifecycle
-        .clone()
-        .ok_or_else(|| {
-            StepError::MissingState("mcp_remediation_r1.profiles_lifecycle".to_string())
-        })?;
+fn then_custom_machine_updated(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("machine_updated", cap.machine_updated.to_string());
+    verify_mcp_custom_machine_updated(&cap)
+}
+
+fn then_custom_machine_exported(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("machine_exported", cap.machine_exported_exists.to_string());
+    verify_mcp_custom_machine_exported(&cap)
+}
+
+fn then_custom_machine_absent(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("machine_absent", cap.machine_absent.to_string());
+    verify_mcp_custom_machine_absent(&cap)
+}
+
+fn then_custom_post_listed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("post_listed", cap.post_listed.to_string());
+    verify_mcp_custom_post_listed(&cap)
+}
+
+fn then_custom_post_updated(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("post_updated", cap.post_updated.to_string());
+    verify_mcp_custom_post_updated(&cap)
+}
+
+fn then_custom_post_exported(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("post_exported", cap.post_exported_exists.to_string());
+    verify_mcp_custom_post_exported(&cap)
+}
+
+fn then_custom_post_absent(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation("post_absent", cap.post_absent.to_string());
+    verify_mcp_custom_post_absent(&cap)
+}
+
+fn then_builtin_machine_edit_refused(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
     world.record_observation(
-        "builtin_edits_refused",
-        format!(
-            "machine={} post={}",
-            cap.builtin_machine_edit_rejected, cap.builtin_post_edit_rejected
-        ),
+        "builtin_machine_refused",
+        cap.builtin_machine_edit_rejected.to_string(),
     );
-    verify_mcp_builtin_profile_edits_refused(&cap)
+    verify_mcp_builtin_machine_edit_refused(&cap)
+}
+
+fn then_builtin_post_edit_refused(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = profile_cap(world)?;
+    world.record_observation(
+        "builtin_post_refused",
+        cap.builtin_post_edit_rejected.to_string(),
+    );
+    verify_mcp_builtin_post_edit_refused(&cap)
 }
 
 fn then_single_backplot_verified(

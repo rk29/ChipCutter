@@ -412,7 +412,7 @@ impl McpDriver {
         Ok(())
     }
 
-    pub(super) fn mcp_http_expire_and_followup_impl(
+    pub(super) fn mcp_http_expire_idle_session_impl(
         &mut self,
         session_id: &str,
         original_client_name: &str,
@@ -430,7 +430,25 @@ impl McpDriver {
         let active_count_after_expiry = snap_after_expiry.active_count;
         let expiry_callback_fired = srv.change_count.load(Ordering::Relaxed) > changes_before;
 
-        // Send a follow-up request presenting the idle-expired Mcp-Session-Id.
+        Ok(McpHttpIdleExpiryCapture {
+            session_id: session_id.to_string(),
+            original_client_name: original_client_name.to_string(),
+            original_client_version: original_client_version.map(ToOwned::to_owned),
+            active_count_before_expiry,
+            active_count_after_expiry,
+            expiry_callback_fired,
+            ..McpHttpIdleExpiryCapture::default()
+        })
+    }
+
+    pub(super) fn mcp_http_followup_expired_session_impl(
+        &mut self,
+        session_id: &str,
+        capture: &mut McpHttpIdleExpiryCapture,
+    ) -> Result<(), StepError> {
+        let srv = self.active_http.as_mut().ok_or_else(|| {
+            StepError::MissingState("active loopback HTTP MCP server".to_string())
+        })?;
         let id = srv.next_id();
         let body = json!({
             "jsonrpc": "2.0",
@@ -459,19 +477,29 @@ impl McpDriver {
             .iter()
             .find(|s| s.session_id == session_id);
 
-        Ok(McpHttpIdleExpiryCapture {
-            session_id: session_id.to_string(),
-            original_client_name: original_client_name.to_string(),
-            original_client_version: original_client_version.map(ToOwned::to_owned),
-            active_count_before_expiry,
-            active_count_after_expiry,
-            expiry_callback_fired,
-            followup_http_status: st,
-            followup_returned_session_id: returned_sid,
-            active_count_after_followup: snap_after_followup.active_count,
-            revived_client_name: revived.map(|s| s.client_name.clone()).unwrap_or_default(),
-            revived_client_version: revived.and_then(|s| s.client_version.clone()),
-        })
+        capture.followup_http_status = st;
+        capture.followup_returned_session_id = returned_sid;
+        capture.active_count_after_followup = snap_after_followup.active_count;
+        capture.revived_client_name = revived.map(|s| s.client_name.clone()).unwrap_or_default();
+        capture.revived_client_version = revived.and_then(|s| s.client_version.clone());
+        Ok(())
+    }
+
+    pub(super) fn mcp_http_expire_and_followup_impl(
+        &mut self,
+        session_id: &str,
+        original_client_name: &str,
+        original_client_version: Option<&str>,
+        wait_ms: u64,
+    ) -> Result<McpHttpIdleExpiryCapture, StepError> {
+        let mut cap = self.mcp_http_expire_idle_session_impl(
+            session_id,
+            original_client_name,
+            original_client_version,
+            wait_ms,
+        )?;
+        self.mcp_http_followup_expired_session_impl(session_id, &mut cap)?;
+        Ok(cap)
     }
 
     pub(super) fn mcp_http_send_chunked_message_impl(

@@ -132,14 +132,14 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_pipeline_advisor_check_and_fix(
+    pub(super) fn r2_pipeline_advisor_strict_check(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2AdvisorFixOutcome, StepError> {
-        let (dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_advisor",
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_adv_chk",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -150,23 +150,6 @@ impl CliDriver {
             .first()
             .map(|o| o.id.clone())
             .unwrap_or_else(|| "op_1".to_string());
-
-        let _agg = run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &p,
-                "--op",
-                &op_id,
-                "--rpm",
-                "45000",
-                "--feed",
-                "6000",
-                "--stepdown",
-                "10",
-            ],
-            "make op aggressive for advisor",
-        )?;
         let adv_strict = run_cli(&[
             "advisor",
             "check",
@@ -179,6 +162,26 @@ impl CliDriver {
             &op_id,
             "--strict",
         ]);
+        Ok(CliR2AdvisorFixOutcome {
+            strict_check_failed: !adv_strict.success(),
+            strict_human_non_empty: is_human_text(&adv_strict.stdout),
+            applied_fix_count: 0,
+        })
+    }
+
+    pub(super) fn r2_pipeline_advisor_auto_fix(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2AdvisorFixOutcome, StepError> {
+        let (dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_adv_fix",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let fix_out = dir.join("fixed.chip.toml").to_string_lossy().into_owned();
         let j_fix: Value = run_cli_json(
             &[
@@ -194,10 +197,9 @@ impl CliDriver {
             ],
             "advisor fix (json)",
         )?;
-
         Ok(CliR2AdvisorFixOutcome {
-            strict_check_failed: !adv_strict.success(),
-            strict_human_non_empty: is_human_text(&adv_strict.stdout),
+            strict_check_failed: false,
+            strict_human_non_empty: false,
             applied_fix_count: j_fix["applied_count"].as_u64().unwrap_or(0) as usize,
         })
     }
@@ -403,70 +405,46 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_pipeline_validate_rejections(
+    pub(super) fn r2_pipeline_validate_reject_missing_tool(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2RejectBatchOutcome, StepError> {
-        let (dir, _proj_path) = self.write_project_and_models(
-            "bdd_r2_val_rej",
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_val_miss",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        run_reject_batch(&[("dangling tool validate", &["validate", &p])])
+    }
 
-        let agg_path = dir.join("agg_validate.chip.toml");
-        project
-            .save_to_path(&agg_path)
-            .map_err(|e| StepError::Execution(e.to_string()))?;
-        let agg_s = agg_path.to_string_lossy().into_owned();
-        let op0_id = project.setups[0].operations[0].id.clone();
-        let _agg = run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &agg_s,
-                "--op",
-                &op0_id,
-                "--rpm",
-                "45000",
-                "--feed",
-                "6000",
-                "--stepdown",
-                "10",
-            ],
-            "make op aggressive for validate --strict-physics",
+    pub(super) fn r2_pipeline_validate_reject_strict_physics(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2RejectBatchOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_val_phys",
+            project,
+            model_bytes,
+            Some(extra_model_files),
         )?;
-
-        let mut broken = project.clone();
-        if let Some(op) = broken
-            .setups
-            .first_mut()
-            .and_then(|s| s.operations.first_mut())
-        {
-            op.tool_id = Some(chip_tools::ToolId("missing_tool_r2".to_string()));
-        }
-        let broken_path = dir.join("broken_validate.chip.toml");
-        broken
-            .save_to_path(&broken_path)
-            .map_err(|e| StepError::Execution(e.to_string()))?;
-        let broken_s = broken_path.to_string_lossy().into_owned();
-
-        run_reject_batch(&[
-            (
-                "strict-physics aggressive",
-                &[
-                    "validate",
-                    &agg_s,
-                    "--physics",
-                    "--strict-physics",
-                    "--machine",
-                    "carvera-air",
-                ],
-            ),
-            ("dangling tool validate", &["validate", &broken_s]),
-        ])
+        let p = proj_path.to_string_lossy().into_owned();
+        run_reject_batch(&[(
+            "strict-physics aggressive",
+            &[
+                "validate",
+                &p,
+                "--physics",
+                "--strict-physics",
+                "--machine",
+                "carvera-air",
+            ],
+        )])
     }
 
     pub(super) fn r2_pipeline_simulate_metrology(
@@ -676,26 +654,63 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_pipeline_bundle_round_trip(
+    pub(super) fn r2_pipeline_bundle_seed_packed(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        let (dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_bun_seed",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let chipz_s = dir.join("r2_bundle.chipz").to_string_lossy().into_owned();
+        let _ = run_cli_ok(
+            &["bundle", "pack", &p, "--output", &chipz_s],
+            "seed bundle pack",
+        )?;
+        self.r2_seed_dir = Some(dir);
+        Ok(())
+    }
+
+    pub(super) fn r2_pipeline_bundle_pack(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2BundleRoundTripOutcome, StepError> {
         let (dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_bundle",
+            "bdd_r2_bun_pack",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
-        let expected_setup_count = project.setups.len();
         let chipz_path = dir.join("r2_bundle.chipz");
-        let unpack_dir = dir.join("r2_unpacked");
         let chipz_s = chipz_path.to_string_lossy().into_owned();
-        let unpack_s = unpack_dir.to_string_lossy().into_owned();
-
         let h_pack = run_cli_ok(&["bundle", "pack", &p, "--output", &chipz_s], "bundle pack")?;
+        Ok(CliR2BundleRoundTripOutcome {
+            pack_banner_present: h_pack.stdout.contains("Packed portable bundle")
+                && chipz_path.is_file(),
+            expected_setup_count: project.setups.len(),
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_pipeline_bundle_unpack(
+        &mut self,
+        project: &ProjectDocument,
+    ) -> Result<CliR2BundleRoundTripOutcome, StepError> {
+        let dir = self
+            .r2_seed_dir
+            .clone()
+            .ok_or_else(|| StepError::MissingState("seeded bundle dir".to_string()))?;
+        let chipz_s = dir.join("r2_bundle.chipz").to_string_lossy().into_owned();
+        let unpack_dir = dir.join("r2_unpacked");
+        let unpack_s = unpack_dir.to_string_lossy().into_owned();
         let h_unpack = run_cli_ok(
             &["bundle", "unpack", &chipz_s, "--output-dir", &unpack_s],
             "bundle unpack",
@@ -704,13 +719,11 @@ impl CliDriver {
             &unpack_dir.join("project.chip.toml"),
             "reload unpacked project",
         )?;
-
         Ok(CliR2BundleRoundTripOutcome {
-            pack_banner_present: h_pack.stdout.contains("Packed portable bundle")
-                && chipz_path.exists(),
             unpack_banner_present: h_unpack.stdout.contains("Unpacked"),
             unpacked_setup_count: unpacked.setups.len(),
-            expected_setup_count,
+            expected_setup_count: project.setups.len(),
+            ..Default::default()
         })
     }
 }

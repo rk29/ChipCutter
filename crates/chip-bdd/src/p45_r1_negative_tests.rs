@@ -213,6 +213,7 @@ fn negative_mcp_tools_machines_posts_rejects_unprotected_builtins() {
         builtin_machine_edit_rejected: true,
         post_clone_edit_export_import_ok: true,
         builtin_post_edit_rejected: true,
+        ..Default::default()
     };
     assert!(verify_mcp_tools_machines_posts(&good).is_ok());
 

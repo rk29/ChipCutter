@@ -35,7 +35,12 @@ pub struct OpKeepoutCrudCapture {
     pub op_listed_and_inspected: bool,
     pub op_selection_updated: bool,
     pub op_suppress_unsuppress_roundtrip: bool,
+    pub op_is_suppressed: bool,
+    pub op_is_active: bool,
     pub op_duplicated_reordered_removed: bool,
+    pub op_duplicated_present: bool,
+    pub op_reordered_first: bool,
+    pub keepout_id: String,
     pub keepout_added_and_listed: bool,
     pub keepout_edited_accurately: bool,
     pub keepout_linked_and_unlinked: bool,
@@ -50,8 +55,14 @@ pub struct ToolsFullCrudCapture {
     pub tool_inspected: bool,
     pub tool_edited: bool,
     pub tool_duplicated: bool,
+    pub duplicated_tool_present: bool,
     pub preset_added_and_deleted: bool,
+    pub preset_present: bool,
+    pub preset_absent: bool,
     pub in_use_remove_refused: bool,
+    pub remove_exited_nonzero: bool,
+    pub in_use_tool_retained: bool,
+    pub spare_tool_absent: bool,
     pub synced_from_machine: bool,
     pub unused_pruned_count: usize,
     pub forced_remove_succeeded: bool,
@@ -61,6 +72,7 @@ pub struct ToolsFullCrudCapture {
 /// Captured outcome of `cli_full_subcommand_parity` Scenario 4 (`workholding`, `posts`, `sample`).
 #[derive(Debug, Clone, Default)]
 pub struct WorkholdingSamplesCapture {
+    pub custom_fixture_id: String,
     pub custom_fixture_attached: bool,
     pub custom_fixture_listed: bool,
     pub custom_fixture_removed: bool,
@@ -84,6 +96,8 @@ pub struct VerifyGcodeFlagsCapture {
     pub units_fallback_inches_detected: bool,
     pub arc_ijk_absolute_passed: bool,
     pub strict_warning_exit_nonzero: bool,
+    pub strict_warning_mode_active: bool,
+    pub strict_warning_count: usize,
     pub strict_crash_exit_nonzero: bool,
     pub strict_crash_critical_count: usize,
 }
@@ -105,17 +119,18 @@ pub struct ValidateSimMeasureCapture {
     pub expected_spacing_mm: f64,
 }
 
-/// Focused capture for `setup create/edit/delete` CLI parity scenario.
+/// Focused capture for `setup` CLI parity scenarios.
 #[derive(Debug, Clone, Default)]
 pub struct CliParitySetupCrudCapture {
     pub added_setup_id: String,
+    pub duplicated_setup_id: String,
     pub wcs_slot_g55_persisted: bool,
     pub fixed_box_stock_persisted: bool,
     pub post_override_linuxcnc: bool,
     pub duplicate_removed: bool,
 }
 
-/// Atomic CLI parity action dispatched through [`crate::driver::BddDriver::cli_run_parity_action`].
+/// Atomic single-action CLI parity request dispatched through [`crate::driver::BddDriver::cli_run_parity_action`].
 #[derive(Debug)]
 pub enum CliParityAction<'a> {
     MachineSwap {
@@ -123,27 +138,95 @@ pub enum CliParityAction<'a> {
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
     },
-    ModelAddRemove {
+    ModelAdd {
         project: &'a chip_project::ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
         secondary_step_bytes: &'a [u8],
     },
-    SetupCreateEditDelete {
+    ModelRemove {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        model_id: &'a str,
+    },
+    SetupAddG55 {
         project: &'a chip_project::ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
     },
-    OpLifecycle {
+    SetupSetFixedBoxStock {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        setup_id: &'a str,
+    },
+    SetupSetPostLinuxcnc {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        setup_id: &'a str,
+    },
+    SetupDuplicate {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        setup_id: &'a str,
+    },
+    SetupRemove {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        setup_id: &'a str,
+    },
+    OpSelectFace {
         project: &'a chip_project::ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
         face_id: u32,
     },
-    KeepoutLinkApply {
+    OpSuppress {
         project: &'a chip_project::ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    OpUnsuppress {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    OpDuplicate {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    OpReorderSecondFirst {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    KeepoutAdd {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    KeepoutEdit {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        keepout_id: &'a str,
+    },
+    KeepoutLink {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        keepout_id: &'a str,
+    },
+    KeepoutApplyToSetup {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        keepout_id: &'a str,
     },
     ToolsRefuseInUse {
         project: &'a chip_project::ProjectDocument,
@@ -155,23 +238,52 @@ pub enum CliParityAction<'a> {
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
     },
-    ToolsEditDupPrune {
+    ToolsEdit {
         project: &'a chip_project::ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
     },
-    ToolsPresetAndSync {
+    ToolsDuplicate {
         project: &'a chip_project::ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
     },
-    PostsListInspect,
+    ToolsPruneUnused {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        spare_tool_id: &'a str,
+    },
+    ToolsPresetAdd {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    ToolsPresetDelete {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        preset_id: &'a str,
+    },
+    ToolsSyncFromMachine {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    PostsList,
+    PostsInspectGrbl,
     SamplesGenerate,
-    FixtureAttachRemove {
+    FixtureAttach {
         project: &'a chip_project::ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         extra_model_files: &'a BTreeMap<String, Vec<u8>>,
         fixture_step_bytes: &'a [u8],
+    },
+    FixtureRemove {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        fixture_id: &'a str,
     },
     VerifyGcodeValidReportMesh {
         gcode: &'a str,
@@ -294,22 +406,36 @@ pub struct McpDomainToolsCapture {
     pub project_valid: bool,
 }
 
-/// Focused atomic MCP surface action (`<= 5` tool calls per action).
+/// Focused single-action MCP surface action (`<= 3` tool calls per action).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpSurfaceAction {
-    ProjectLifecycleAndSwap,
-    CadInspectAndMeasure,
+    ProjectNewPure2d,
+    ProjectSave,
+    ProjectSwapMachine,
+    CadInspect,
+    MeasureEntities,
     ReachAnalysis,
     SampleCatalogList,
-    SetupCrudLifecycle,
+    SetupInspect,
+    SetupDuplicate,
+    SetupRenameSecondary,
+    SetupRemoveSecondary,
     SketchCreateAndList,
-    WorkholdingViseLifecycle,
-    KeepoutLifecycle,
-    CatalogAndToolLifecycle,
-    OperationCrudLifecycle,
+    WorkholdingViseAdd,
+    WorkholdingViseRemove,
+    KeepoutAdd,
+    KeepoutRemove,
+    ShopCatalogsList,
+    ProjectToolAdd,
+    ProjectToolRemoveSpare,
+    OperationAddFacing,
+    OperationEditFacing,
+    OperationRemoveFacing,
     AdvisorAndValidate,
     VerifyGcodeValid,
-    BundlePackUnpack,
+    BundleSeedPacked,
+    BundlePack,
+    BundleUnpack,
     ProbeReadOnlyMutations,
     ProbePathTraversalEscapes,
 }
@@ -320,6 +446,12 @@ pub struct McpSurfaceActionCapture {
     pub completed_tools: BTreeSet<String>,
     pub detail: String,
     pub passed: bool,
+    pub cad_face_count: u64,
+    pub model_count: usize,
+    pub material_count: usize,
+    pub machine_count: usize,
+    pub post_count: usize,
+    pub advisor_ok: bool,
     pub validation_report: Option<chip_project::ProjectValidationReport>,
     pub readonly_security: Option<McpReadOnlySecurityCapture>,
 }

@@ -21,8 +21,55 @@ use crate::{
     steps::params::CliOpStrategyFamily,
 };
 
+fn op_family_spec(
+    family: CliOpStrategyFamily,
+) -> (&'static str, &'static str, &'static [&'static str]) {
+    match family {
+        CliOpStrategyFamily::Milling2d => (
+            "contour-2d",
+            "op_2d_1",
+            &[
+                "--stepdown",
+                "tool_d * 0.25",
+                "--tabs-count",
+                "4",
+                "--tabs-width",
+                "5",
+                "--tabs-height",
+                "1.5",
+                "--tabs-shape",
+                "rectangular",
+                "--feed-opt",
+                "true",
+            ],
+        ),
+        CliOpStrategyFamily::Surfacing3d => (
+            "parallel-3d",
+            "op_3d_1",
+            &[
+                "--boundary-mode",
+                "silhouette",
+                "--tool-containment",
+                "outside",
+                "--stock-radial",
+                "0.15",
+            ],
+        ),
+        CliOpStrategyFamily::SpecialtyCutting => (
+            "chamfer-trace",
+            "op_spec_1",
+            &["--rpm", "12000", "--feed", "900", "--plunge-feed", "250"],
+        ),
+        CliOpStrategyFamily::RotaryIndexing => (
+            "rotary-2linear",
+            "op_rot_1",
+            &["--rotary-mode", "indexed", "--rotary-angle", "90"],
+        ),
+    }
+}
+
 impl CliDriver {
-    pub(super) fn r2_op_author_strategy_family(
+    pub(super) fn r2_op_add_strategy_family(
         &mut self,
         family: CliOpStrategyFamily,
         project: &mut ProjectDocument,
@@ -30,55 +77,13 @@ impl CliDriver {
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2OpFamilyOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_op_fam",
+            "bdd_r2_op_add",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
-
-        let (strategy, op_id, edit_flags): (&str, &str, &[&str]) = match family {
-            CliOpStrategyFamily::Milling2d => (
-                "contour-2d",
-                "op_2d_1",
-                &[
-                    "--stepdown",
-                    "tool_d * 0.25",
-                    "--tabs-count",
-                    "4",
-                    "--tabs-width",
-                    "5",
-                    "--tabs-height",
-                    "1.5",
-                    "--tabs-shape",
-                    "rectangular",
-                    "--feed-opt",
-                    "true",
-                ],
-            ),
-            CliOpStrategyFamily::Surfacing3d => (
-                "parallel-3d",
-                "op_3d_1",
-                &[
-                    "--boundary-mode",
-                    "silhouette",
-                    "--tool-containment",
-                    "outside",
-                    "--stock-radial",
-                    "0.15",
-                ],
-            ),
-            CliOpStrategyFamily::SpecialtyCutting => (
-                "chamfer-trace",
-                "op_spec_1",
-                &["--rpm", "12000", "--feed", "900", "--plunge-feed", "250"],
-            ),
-            CliOpStrategyFamily::RotaryIndexing => (
-                "rotary-2linear",
-                "op_rot_1",
-                &["--rotary-mode", "indexed", "--rotary-angle", "90"],
-            ),
-        };
+        let (strategy, op_id, _edit_flags) = op_family_spec(family);
 
         let h_add = run_cli_ok(
             &[
@@ -96,16 +101,44 @@ impl CliDriver {
             ],
             "op add strategy family",
         )?;
-        let mut edit_args = vec!["op", "edit", &p, "--op", op_id];
-        edit_args.extend_from_slice(edit_flags);
-        edit_args.push("--json");
-        let j_edit: Value = run_cli_json(&edit_args, "op edit strategy family (json)")?;
-        *project = reload_project(&proj_path, "after r2 op strategy family")?;
+        let after = reload_project(&proj_path, "after r2 op add strategy family")?;
+        let present = after.setups[0].operations.iter().any(|o| o.id == op_id);
+        *project = after;
 
         Ok(CliR2OpFamilyOutcome {
             family: family.as_str().to_string(),
             op_id: op_id.to_string(),
-            strategy_added: h_add.success(),
+            strategy_added: h_add.success() && present,
+            edit_json_id: String::new(),
+        })
+    }
+
+    pub(super) fn r2_op_edit_strategy_family(
+        &mut self,
+        family: CliOpStrategyFamily,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2OpFamilyOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_op_edit",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let (_strategy, op_id, edit_flags) = op_family_spec(family);
+
+        let mut edit_args = vec!["op", "edit", &p, "--op", op_id];
+        edit_args.extend_from_slice(edit_flags);
+        edit_args.push("--json");
+        let j_edit: Value = run_cli_json(&edit_args, "op edit strategy family (json)")?;
+        *project = reload_project(&proj_path, "after r2 op edit strategy family")?;
+
+        Ok(CliR2OpFamilyOutcome {
+            family: family.as_str().to_string(),
+            op_id: op_id.to_string(),
+            strategy_added: true,
             edit_json_id: j_edit["operation"]["id"]
                 .as_str()
                 .unwrap_or_default()
@@ -203,35 +236,47 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_op_lifecycle_commands(
+    pub(super) fn r2_op_suppress_single(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2OpLifecycleOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_op_life",
+            "bdd_r2_op_sup",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
-
-        let _add = run_cli_ok(
-            &[
-                "op",
-                "add",
-                &p,
-                "--setup",
-                "0",
-                "--strategy",
-                "facing",
-                "--id",
-                "op_life_1",
-            ],
-            "op add lifecycle seed",
-        )?;
         let h_sup = run_cli_ok(&["op", "suppress", &p, "--op", "op_life_1"], "op suppress")?;
+        let after = reload_project(&proj_path, "after r2 op suppress")?;
+        let op_suppressed_in_project = after.setups[0]
+            .operations
+            .iter()
+            .find(|o| o.id == "op_life_1")
+            .is_some_and(|o| o.suppressed);
+        *project = after;
+        Ok(CliR2OpLifecycleOutcome {
+            suppress_succeeded: is_human_text(&h_sup.stdout),
+            op_suppressed_in_project,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_op_duplicate_single(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2OpLifecycleOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_op_dup",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let h_dup = run_cli_ok(
             &[
                 "op",
@@ -244,24 +289,73 @@ impl CliDriver {
             ],
             "op duplicate",
         )?;
-        let h_reord = run_cli_ok(
-            &["op", "reorder", &p, "--op", "op_life_1", "--to", "0"],
-            "op reorder",
-        )?;
-        let h_rm = run_cli_ok(&["op", "remove", &p, "--op", "Dup Op"], "op remove")?;
-        let after = reload_project(&proj_path, "after r2 op lifecycle")?;
-        let dup_removed = !after.setups[0]
+        let after = reload_project(&proj_path, "after r2 op duplicate")?;
+        let dup_present_in_project = after.setups[0]
             .operations
             .iter()
             .any(|o| o.name == "Dup Op");
         *project = after;
-
         Ok(CliR2OpLifecycleOutcome {
-            suppress_succeeded: is_human_text(&h_sup.stdout),
             duplicate_succeeded: is_human_text(&h_dup.stdout),
+            dup_present_in_project,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_op_reorder_single(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2OpLifecycleOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_op_reord",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let h_reord = run_cli_ok(
+            &["op", "reorder", &p, "--op", "op_life_2", "--to", "0"],
+            "op reorder",
+        )?;
+        let after = reload_project(&proj_path, "after r2 op reorder")?;
+        let op_first_in_project = after.setups[0]
+            .operations
+            .first()
+            .is_some_and(|o| o.id == "op_life_2");
+        *project = after;
+        Ok(CliR2OpLifecycleOutcome {
             reorder_succeeded: is_human_text(&h_reord.stdout),
+            op_first_in_project,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_op_remove_single(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2OpLifecycleOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_op_rm",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let h_rm = run_cli_ok(&["op", "remove", &p, "--op", "op_life_2"], "op remove")?;
+        let after = reload_project(&proj_path, "after r2 op remove")?;
+        let duplicate_removed_in_project = !after.setups[0]
+            .operations
+            .iter()
+            .any(|o| o.id == "op_life_2");
+        *project = after;
+        Ok(CliR2OpLifecycleOutcome {
             remove_succeeded: is_human_text(&h_rm.stdout),
-            duplicate_removed_in_project: dup_removed,
+            duplicate_removed_in_project,
+            ..Default::default()
         })
     }
 

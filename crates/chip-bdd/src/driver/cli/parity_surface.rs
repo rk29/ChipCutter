@@ -39,33 +39,116 @@ impl CliDriver {
                 model_bytes,
                 extra_model_files,
             } => self.parity_machine_swap(project, model_bytes, extra_model_files),
-            CliParityAction::ModelAddRemove {
+            CliParityAction::ModelAdd {
                 project,
                 model_bytes,
                 extra_model_files,
                 secondary_step_bytes,
-            } => self.parity_model_add_remove(
+            } => self.parity_model_add(
                 project,
                 model_bytes,
                 extra_model_files,
                 secondary_step_bytes,
             ),
-            CliParityAction::SetupCreateEditDelete {
+            CliParityAction::ModelRemove {
                 project,
                 model_bytes,
                 extra_model_files,
-            } => self.parity_setup_create_edit_delete(project, model_bytes, extra_model_files),
-            CliParityAction::OpLifecycle {
+                model_id,
+            } => self.parity_model_remove(project, model_bytes, extra_model_files, model_id),
+            CliParityAction::SetupAddG55 {
+                project,
+                model_bytes,
+                extra_model_files,
+            } => self.parity_setup_add_g55(project, model_bytes, extra_model_files),
+            CliParityAction::SetupSetFixedBoxStock {
+                project,
+                model_bytes,
+                extra_model_files,
+                setup_id,
+            } => self.parity_setup_set_fixed_box_stock(
+                project,
+                model_bytes,
+                extra_model_files,
+                setup_id,
+            ),
+            CliParityAction::SetupSetPostLinuxcnc {
+                project,
+                model_bytes,
+                extra_model_files,
+                setup_id,
+            } => self.parity_setup_set_post_linuxcnc(
+                project,
+                model_bytes,
+                extra_model_files,
+                setup_id,
+            ),
+            CliParityAction::SetupDuplicate {
+                project,
+                model_bytes,
+                extra_model_files,
+                setup_id,
+            } => self.parity_setup_duplicate(project, model_bytes, extra_model_files, setup_id),
+            CliParityAction::SetupRemove {
+                project,
+                model_bytes,
+                extra_model_files,
+                setup_id,
+            } => self.parity_setup_remove(project, model_bytes, extra_model_files, setup_id),
+            CliParityAction::OpSelectFace {
                 project,
                 model_bytes,
                 extra_model_files,
                 face_id,
-            } => self.parity_op_lifecycle(project, model_bytes, extra_model_files, face_id),
-            CliParityAction::KeepoutLinkApply {
+            } => self.parity_op_select_face(project, model_bytes, extra_model_files, face_id),
+            CliParityAction::OpSuppress {
                 project,
                 model_bytes,
                 extra_model_files,
-            } => self.parity_keepout_link_apply(project, model_bytes, extra_model_files),
+            } => self.parity_op_suppress(project, model_bytes, extra_model_files),
+            CliParityAction::OpUnsuppress {
+                project,
+                model_bytes,
+                extra_model_files,
+            } => self.parity_op_unsuppress(project, model_bytes, extra_model_files),
+            CliParityAction::OpDuplicate {
+                project,
+                model_bytes,
+                extra_model_files,
+            } => self.parity_op_duplicate(project, model_bytes, extra_model_files),
+            CliParityAction::OpReorderSecondFirst {
+                project,
+                model_bytes,
+                extra_model_files,
+            } => self.parity_op_reorder_second_first(project, model_bytes, extra_model_files),
+            CliParityAction::KeepoutAdd {
+                project,
+                model_bytes,
+                extra_model_files,
+            } => self.parity_keepout_add(project, model_bytes, extra_model_files),
+            CliParityAction::KeepoutEdit {
+                project,
+                model_bytes,
+                extra_model_files,
+                keepout_id,
+            } => self.parity_keepout_edit(project, model_bytes, extra_model_files, keepout_id),
+            CliParityAction::KeepoutLink {
+                project,
+                model_bytes,
+                extra_model_files,
+                keepout_id,
+            } => self.parity_keepout_link(project, model_bytes, extra_model_files, keepout_id),
+            CliParityAction::KeepoutApplyToSetup {
+                project,
+                model_bytes,
+                extra_model_files,
+                keepout_id,
+            } => self.parity_keepout_apply_to_setup(
+                project,
+                model_bytes,
+                extra_model_files,
+                keepout_id,
+            ),
             CliParityAction::ToolsRefuseInUse {
                 project,
                 model_bytes,
@@ -76,29 +159,65 @@ impl CliDriver {
                 model_bytes,
                 extra_model_files,
             } => self.parity_tools_force_remove(project, model_bytes, extra_model_files),
-            CliParityAction::ToolsEditDupPrune {
+            CliParityAction::ToolsEdit {
                 project,
                 model_bytes,
                 extra_model_files,
-            } => self.parity_tools_edit_dup_prune(project, model_bytes, extra_model_files),
-            CliParityAction::ToolsPresetAndSync {
+            } => self.parity_tools_edit(project, model_bytes, extra_model_files),
+            CliParityAction::ToolsDuplicate {
                 project,
                 model_bytes,
                 extra_model_files,
-            } => self.parity_tools_preset_and_sync(project, model_bytes, extra_model_files),
-            CliParityAction::PostsListInspect => self.parity_posts_list_inspect(),
+            } => self.parity_tools_duplicate(project, model_bytes, extra_model_files),
+            CliParityAction::ToolsPruneUnused {
+                project,
+                model_bytes,
+                extra_model_files,
+                spare_tool_id,
+            } => self.parity_tools_prune_unused(
+                project,
+                model_bytes,
+                extra_model_files,
+                spare_tool_id,
+            ),
+            CliParityAction::ToolsPresetAdd {
+                project,
+                model_bytes,
+                extra_model_files,
+            } => self.parity_tools_preset_add(project, model_bytes, extra_model_files),
+            CliParityAction::ToolsPresetDelete {
+                project,
+                model_bytes,
+                extra_model_files,
+                preset_id,
+            } => {
+                self.parity_tools_preset_delete(project, model_bytes, extra_model_files, preset_id)
+            }
+            CliParityAction::ToolsSyncFromMachine {
+                project,
+                model_bytes,
+                extra_model_files,
+            } => self.parity_tools_sync_from_machine(project, model_bytes, extra_model_files),
+            CliParityAction::PostsList => self.parity_posts_list(),
+            CliParityAction::PostsInspectGrbl => self.parity_posts_inspect_grbl(),
             CliParityAction::SamplesGenerate => self.parity_samples_generate(),
-            CliParityAction::FixtureAttachRemove {
+            CliParityAction::FixtureAttach {
                 project,
                 model_bytes,
                 extra_model_files,
                 fixture_step_bytes,
-            } => self.parity_fixture_attach_remove(
+            } => self.parity_fixture_attach(
                 project,
                 model_bytes,
                 extra_model_files,
                 fixture_step_bytes,
             ),
+            CliParityAction::FixtureRemove {
+                project,
+                model_bytes,
+                extra_model_files,
+                fixture_id,
+            } => self.parity_fixture_remove(project, model_bytes, extra_model_files, fixture_id),
             CliParityAction::VerifyGcodeValidReportMesh { gcode } => {
                 self.parity_verify_gcode_valid(gcode)
             }
@@ -186,7 +305,7 @@ impl CliDriver {
         Ok(CliParityOutcome::ProjectSetup(cap, final_proj))
     }
 
-    fn parity_model_add_remove(
+    fn parity_model_add(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
@@ -194,7 +313,7 @@ impl CliDriver {
         secondary_step_bytes: &[u8],
     ) -> Result<CliParityOutcome, StepError> {
         let (dir, proj_path) = self.write_project_and_models(
-            "bdd_cli_p1_models",
+            "bdd_cli_p1_model_add",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -221,40 +340,64 @@ impl CliDriver {
             &["project", "list-models", &proj_arg, "--json"],
             "project list-models --json",
         )?;
-        let model_added_and_listed = list_json["models"].as_array().is_some_and(|arr| {
-            arr.iter()
-                .any(|m| m["id"].as_str() == Some("model_secondary"))
-        });
-
-        let _rm = run_cli_ok(
-            &[
-                "project",
-                "remove-model",
-                &proj_arg,
-                "--id",
-                "model_secondary",
-            ],
-            "project remove-model",
-        )?;
-        let final_proj = reload_project(&proj_path, "after project remove-model")?;
-        let model_removed_cleanly = final_proj.model_by_id("model_secondary").is_none();
+        let final_proj = reload_project(&proj_path, "after project add-model")?;
+        let model_added_and_listed = final_proj.model_by_id("model_secondary").is_some()
+            && list_json["models"].as_array().is_some_and(|arr| {
+                arr.iter()
+                    .any(|m| m["id"].as_str() == Some("model_secondary"))
+            });
 
         let cap = ProjectSetupCrudCapture {
             model_added_and_listed,
+            ..ProjectSetupCrudCapture::default()
+        };
+        Ok(CliParityOutcome::ProjectSetup(cap, final_proj))
+    }
+
+    fn parity_model_remove(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        model_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p1_model_rm",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+
+        let _rm = run_cli_ok(
+            &["project", "remove-model", &proj_arg, "--id", model_id],
+            "project remove-model",
+        )?;
+        let list_json: Value = run_cli_json(
+            &["project", "list-models", &proj_arg, "--json"],
+            "project list-models --json",
+        )?;
+        let final_proj = reload_project(&proj_path, "after project remove-model")?;
+        let absent_in_list = list_json["models"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().all(|m| m["id"].as_str() != Some(model_id)));
+        let model_removed_cleanly = final_proj.model_by_id(model_id).is_none() && absent_in_list;
+
+        let cap = ProjectSetupCrudCapture {
             model_removed_cleanly,
             ..ProjectSetupCrudCapture::default()
         };
         Ok(CliParityOutcome::ProjectSetup(cap, final_proj))
     }
 
-    fn parity_setup_create_edit_delete(
+    fn parity_setup_add_g55(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliParityOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_cli_p1_setup_crud",
+            "bdd_cli_p1_setup_add",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -275,26 +418,42 @@ impl CliDriver {
             "setup add --json",
         )?;
         let added_id = extract_setup_id(&added, "setup add")?;
+        let final_proj = reload_project(&proj_path, "after setup add")?;
+        let added_setup = final_proj.setups.iter().find(|s| s.id == added_id);
+        let cap = CliParitySetupCrudCapture {
+            added_setup_id: if added_setup.is_some() {
+                added_id
+            } else {
+                String::new()
+            },
+            wcs_slot_g55_persisted: added_setup.is_some_and(|s| s.wcs_slot == WorkOffsetSlot::G55),
+            ..CliParitySetupCrudCapture::default()
+        };
+        Ok(CliParityOutcome::SetupCrud(cap, final_proj))
+    }
 
-        let _post = run_cli_ok(
-            &[
-                "setup",
-                "set-post",
-                &proj_arg,
-                "--setup",
-                &added_id,
-                "--post",
-                TARGET_POST_ID,
-            ],
-            "setup set-post",
+    fn parity_setup_set_fixed_box_stock(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p1_setup_stock",
+            project,
+            model_bytes,
+            Some(extra_model_files),
         )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+
         let _stock = run_cli_ok(
             &[
                 "setup",
                 "set-stock",
                 &proj_arg,
                 "--setup",
-                &added_id,
+                setup_id,
                 "--mode",
                 "fixed-box",
                 "--x",
@@ -306,13 +465,83 @@ impl CliDriver {
             ],
             "setup set-stock fixed-box",
         )?;
+        let final_proj = reload_project(&proj_path, "after setup set-stock")?;
+        let fixed_box_stock_persisted = final_proj
+            .setups
+            .iter()
+            .find(|s| s.id == setup_id)
+            .is_some_and(|s| matches!(s.stock, StockConfig::FixedBox { .. }));
+        let cap = CliParitySetupCrudCapture {
+            added_setup_id: setup_id.to_string(),
+            fixed_box_stock_persisted,
+            ..CliParitySetupCrudCapture::default()
+        };
+        Ok(CliParityOutcome::SetupCrud(cap, final_proj))
+    }
+
+    fn parity_setup_set_post_linuxcnc(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p1_setup_post",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+
+        let _post = run_cli_ok(
+            &[
+                "setup",
+                "set-post",
+                &proj_arg,
+                "--setup",
+                setup_id,
+                "--post",
+                TARGET_POST_ID,
+            ],
+            "setup set-post",
+        )?;
+        let final_proj = reload_project(&proj_path, "after setup set-post")?;
+        let post_override_linuxcnc = final_proj
+            .setups
+            .iter()
+            .find(|s| s.id == setup_id)
+            .is_some_and(|s| s.post_profile == TARGET_POST_ID);
+        let cap = CliParitySetupCrudCapture {
+            added_setup_id: setup_id.to_string(),
+            post_override_linuxcnc,
+            ..CliParitySetupCrudCapture::default()
+        };
+        Ok(CliParityOutcome::SetupCrud(cap, final_proj))
+    }
+
+    fn parity_setup_duplicate(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p1_setup_dup",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+
         let dup: Value = run_cli_json(
             &[
                 "setup",
                 "duplicate",
                 &proj_arg,
                 "--setup",
-                &added_id,
+                setup_id,
                 "--name",
                 "Temp Setup Clone",
                 "--json",
@@ -320,26 +549,46 @@ impl CliDriver {
             "setup duplicate --json",
         )?;
         let dup_id = extract_setup_id(&dup, "setup duplicate")?;
-
-        let _rm = run_cli_ok(
-            &["setup", "remove", &proj_arg, "--setup", &dup_id],
-            "setup remove",
-        )?;
-
-        let final_proj = reload_project(&proj_path, "after setup create/edit/delete")?;
-        let added_setup = final_proj.setups.iter().find(|s| s.id == added_id);
+        let final_proj = reload_project(&proj_path, "after setup duplicate")?;
+        let present = final_proj.setups.iter().any(|s| s.id == dup_id);
         let cap = CliParitySetupCrudCapture {
-            added_setup_id: added_id,
-            wcs_slot_g55_persisted: added_setup.is_some_and(|s| s.wcs_slot == WorkOffsetSlot::G55),
-            fixed_box_stock_persisted: added_setup
-                .is_some_and(|s| matches!(s.stock, StockConfig::FixedBox { .. })),
-            post_override_linuxcnc: added_setup.is_some_and(|s| s.post_profile == TARGET_POST_ID),
-            duplicate_removed: final_proj.setups.iter().all(|s| s.id != dup_id),
+            added_setup_id: setup_id.to_string(),
+            duplicated_setup_id: if present { dup_id } else { String::new() },
+            ..CliParitySetupCrudCapture::default()
         };
         Ok(CliParityOutcome::SetupCrud(cap, final_proj))
     }
 
-    fn parity_op_lifecycle(
+    fn parity_setup_remove(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p1_setup_rm",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+
+        let _rm = run_cli_ok(
+            &["setup", "remove", &proj_arg, "--setup", setup_id],
+            "setup remove",
+        )?;
+        let final_proj = reload_project(&proj_path, "after setup remove")?;
+        let duplicate_removed = final_proj.setups.iter().all(|s| s.id != setup_id);
+        let cap = CliParitySetupCrudCapture {
+            added_setup_id: setup_id.to_string(),
+            duplicate_removed,
+            ..CliParitySetupCrudCapture::default()
+        };
+        Ok(CliParityOutcome::SetupCrud(cap, final_proj))
+    }
+
+    fn parity_op_select_face(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
@@ -347,42 +596,116 @@ impl CliDriver {
         face_id: u32,
     ) -> Result<CliParityOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_cli_p2_op_life",
+            "bdd_cli_p2_op_sel",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let proj_arg = proj_path.to_string_lossy().into_owned();
-        let initial_proj = reload_project(&proj_path, "initial op lifecycle")?;
-        let op_id = initial_proj
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .map(|o| o.id.clone())
-            .ok_or_else(|| StepError::MissingState("initial operation".to_string()))?;
-
+        let op_id = first_op_id(project)?;
         let face_str = face_id.to_string();
+
         let _sel = run_cli_ok(
             &[
                 "op", "select", &proj_arg, "--op", &op_id, "--faces", &face_str, "--clear",
             ],
             "op select",
         )?;
+        let final_proj = reload_project(&proj_path, "after op select")?;
+        let op_selection_updated = final_proj
+            .setups
+            .first()
+            .and_then(|s| s.operations.iter().find(|o| o.id == op_id))
+            .is_some_and(|o| !o.selections.is_empty());
+
+        let cap = OpKeepoutCrudCapture {
+            op_selection_updated,
+            ..OpKeepoutCrudCapture::default()
+        };
+        Ok(CliParityOutcome::OpKeepout(cap, final_proj))
+    }
+
+    fn parity_op_suppress(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p2_op_sup",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let op_id = first_op_id(project)?;
+
         let _sup = run_cli_ok(
             &["op", "suppress", &proj_arg, "--op", &op_id],
             "op suppress",
         )?;
-        let after_sup = reload_project(&proj_path, "after op suppress")?;
-        let was_suppressed = after_sup
+        let final_proj = reload_project(&proj_path, "after op suppress")?;
+        let op_is_suppressed = final_proj
             .setups
             .first()
             .and_then(|s| s.operations.iter().find(|o| o.id == op_id))
             .is_some_and(|o| o.suppressed);
 
+        let cap = OpKeepoutCrudCapture {
+            op_is_suppressed,
+            ..OpKeepoutCrudCapture::default()
+        };
+        Ok(CliParityOutcome::OpKeepout(cap, final_proj))
+    }
+
+    fn parity_op_unsuppress(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p2_op_unsup",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let op_id = first_op_id(project)?;
+
         let _unsup = run_cli_ok(
             &["op", "unsuppress", &proj_arg, "--op", &op_id],
             "op unsuppress",
         )?;
+        let final_proj = reload_project(&proj_path, "after op unsuppress")?;
+        let op_is_active = final_proj
+            .setups
+            .first()
+            .and_then(|s| s.operations.iter().find(|o| o.id == op_id))
+            .is_some_and(|o| !o.suppressed);
+
+        let cap = OpKeepoutCrudCapture {
+            op_is_active,
+            ..OpKeepoutCrudCapture::default()
+        };
+        Ok(CliParityOutcome::OpKeepout(cap, final_proj))
+    }
+
+    fn parity_op_duplicate(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p2_op_dup",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let op_id = first_op_id(project)?;
+
         let dup: Value = run_cli_json(
             &[
                 "op",
@@ -402,58 +725,70 @@ impl CliDriver {
             .or_else(|| dup["id"].as_str())
             .ok_or_else(|| StepError::Assertion(format!("op duplicate JSON missing id: {dup}")))?
             .to_string();
-
-        let _reord = run_cli_ok(
-            &["op", "reorder", &proj_arg, "--op", &dup_id, "--to", "0"],
-            "op reorder",
-        )?;
-        let final_proj = reload_project(&proj_path, "after op lifecycle")?;
-        let op_selection_updated = final_proj
+        let final_proj = reload_project(&proj_path, "after op duplicate")?;
+        let op_duplicated_present = final_proj
             .setups
             .first()
-            .and_then(|s| s.operations.iter().find(|o| o.id == op_id))
-            .is_some_and(|o| !o.selections.is_empty());
-        let was_unsuppressed = final_proj
-            .setups
-            .first()
-            .and_then(|s| s.operations.iter().find(|o| o.id == op_id))
-            .is_some_and(|o| !o.suppressed);
-        let reordered_ok = final_proj
-            .setups
-            .first()
-            .and_then(|s| s.operations.first())
-            .is_some_and(|o| o.id == dup_id);
+            .is_some_and(|s| s.operations.iter().any(|o| o.id == dup_id));
 
         let cap = OpKeepoutCrudCapture {
-            op_listed_and_inspected: true,
-            op_selection_updated,
-            op_suppress_unsuppress_roundtrip: was_suppressed && was_unsuppressed,
-            op_duplicated_reordered_removed: reordered_ok,
+            op_duplicated_present,
             ..OpKeepoutCrudCapture::default()
         };
         Ok(CliParityOutcome::OpKeepout(cap, final_proj))
     }
 
-    fn parity_keepout_link_apply(
+    fn parity_op_reorder_second_first(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliParityOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_cli_p2_keepout",
+            "bdd_cli_p2_op_reord",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let proj_arg = proj_path.to_string_lossy().into_owned();
-        let initial_proj = reload_project(&proj_path, "initial keepout")?;
-        let op_id = initial_proj
+        let second_id = project
+            .setups
+            .first()
+            .and_then(|s| s.operations.get(1))
+            .map(|o| o.id.clone())
+            .ok_or_else(|| StepError::MissingState("second operation".to_string()))?;
+
+        let _reord = run_cli_ok(
+            &["op", "reorder", &proj_arg, "--op", &second_id, "--to", "0"],
+            "op reorder",
+        )?;
+        let final_proj = reload_project(&proj_path, "after op reorder")?;
+        let op_reordered_first = final_proj
             .setups
             .first()
             .and_then(|s| s.operations.first())
-            .map(|o| o.id.clone())
-            .ok_or_else(|| StepError::MissingState("initial operation".to_string()))?;
+            .is_some_and(|o| o.id == second_id);
+
+        let cap = OpKeepoutCrudCapture {
+            op_reordered_first,
+            ..OpKeepoutCrudCapture::default()
+        };
+        Ok(CliParityOutcome::OpKeepout(cap, final_proj))
+    }
+
+    fn parity_keepout_add(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p2_ko_add",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
 
         let ko_add: Value = run_cli_json(
             &[
@@ -473,6 +808,31 @@ impl CliDriver {
             "keepout add --json",
         )?;
         let ko_id = extract_keepout_id(&ko_add, "keepout add")?;
+        let final_proj = reload_project(&proj_path, "after keepout add")?;
+        let keepout_added_and_listed = final_proj.avoid_regions.iter().any(|r| r.id == ko_id);
+
+        let cap = OpKeepoutCrudCapture {
+            keepout_id: ko_id,
+            keepout_added_and_listed,
+            ..OpKeepoutCrudCapture::default()
+        };
+        Ok(CliParityOutcome::OpKeepout(cap, final_proj))
+    }
+
+    fn parity_keepout_edit(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        keepout_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p2_ko_edit",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
 
         let _ko_edit = run_cli_ok(
             &[
@@ -480,7 +840,7 @@ impl CliDriver {
                 "edit",
                 &proj_arg,
                 "--id",
-                &ko_id,
+                keepout_id,
                 "--name",
                 "Updated Clamp Zone",
                 "--radial-clearance",
@@ -492,12 +852,75 @@ impl CliDriver {
             ],
             "keepout edit",
         )?;
+        let final_proj = reload_project(&proj_path, "after keepout edit")?;
+        let keepout_edited_accurately = final_proj
+            .avoid_regions
+            .iter()
+            .find(|r| r.id == keepout_id)
+            .is_some_and(|r| {
+                r.name == "Updated Clamp Zone"
+                    && !r.suppressed
+                    && r.radial_clearance
+                        .as_ref()
+                        .is_some_and(|c| (c.value_mm - 3.0).abs() < 1e-6)
+            });
+
+        let cap = OpKeepoutCrudCapture {
+            keepout_id: keepout_id.to_string(),
+            keepout_edited_accurately,
+            ..OpKeepoutCrudCapture::default()
+        };
+        Ok(CliParityOutcome::OpKeepout(cap, final_proj))
+    }
+
+    fn parity_keepout_link(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        keepout_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p2_ko_link",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let op_id = first_op_id(project)?;
+
         let _link = run_cli_ok(
-            &["keepout", "link", &proj_arg, "--id", &ko_id, "--op", &op_id],
+            &[
+                "keepout", "link", &proj_arg, "--id", keepout_id, "--op", &op_id,
+            ],
             "keepout link",
         )?;
-        let after_link = reload_project(&proj_path, "after keepout link")?;
-        let linked_ok = op_links_keepout(&after_link, &op_id, &ko_id);
+        let final_proj = reload_project(&proj_path, "after keepout link")?;
+        let linked_ok = op_links_keepout(&final_proj, &op_id, keepout_id);
+
+        let cap = OpKeepoutCrudCapture {
+            keepout_id: keepout_id.to_string(),
+            keepout_linked_and_unlinked: linked_ok,
+            ..OpKeepoutCrudCapture::default()
+        };
+        Ok(CliParityOutcome::OpKeepout(cap, final_proj))
+    }
+
+    fn parity_keepout_apply_to_setup(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        keepout_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p2_ko_apply",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let op_id = first_op_id(project)?;
 
         let _apply = run_cli_ok(
             &[
@@ -507,35 +930,20 @@ impl CliDriver {
                 "--setup",
                 "0",
                 "--id",
-                &ko_id,
+                keepout_id,
                 "--avoid-all-fixtures",
                 "true",
             ],
             "keepout apply-to-setup",
         )?;
         let final_proj = reload_project(&proj_path, "after keepout apply-to-setup")?;
-        let keepout_edited_accurately = final_proj
-            .avoid_regions
-            .iter()
-            .find(|r| r.id == ko_id)
-            .is_some_and(|r| {
-                r.name == "Updated Clamp Zone"
-                    && !r.suppressed
-                    && r.radial_clearance
-                        .as_ref()
-                        .is_some_and(|c| (c.value_mm - 3.0).abs() < 1e-6)
-            });
+        let linked_ok = op_links_keepout(&final_proj, &op_id, keepout_id);
         let keepout_applied_to_setup = final_proj.setups.first().is_some_and(|s| {
-            !s.operations.is_empty()
-                && s.operations.iter().all(|o| {
-                    o.avoid.avoid_all_fixtures
-                        && o.avoid.shared_region_ids.iter().any(|id| id == &ko_id)
-                })
+            !s.operations.is_empty() && s.operations.iter().all(|o| o.avoid.avoid_all_fixtures)
         });
 
         let cap = OpKeepoutCrudCapture {
-            keepout_added_and_listed: !ko_id.is_empty(),
-            keepout_edited_accurately,
+            keepout_id: keepout_id.to_string(),
             keepout_linked_and_unlinked: linked_ok,
             keepout_applied_to_setup,
             ..OpKeepoutCrudCapture::default()
@@ -561,11 +969,13 @@ impl CliDriver {
 
         let refuse_out = run_cli(&["tools", "remove", &in_use_tool_id, "--project", &proj_arg]);
         let final_proj = reload_project(&proj_path, "after refused tools remove")?;
-        let in_use_remove_refused =
-            !refuse_out.success() && final_proj.tools.iter().any(|t| t.id.0 == in_use_tool_id);
+        let remove_exited_nonzero = !refuse_out.success();
+        let in_use_tool_retained = final_proj.tools.iter().any(|t| t.id.0 == in_use_tool_id);
 
         let cap = ToolsFullCrudCapture {
-            in_use_remove_refused,
+            in_use_remove_refused: remove_exited_nonzero && in_use_tool_retained,
+            remove_exited_nonzero,
+            in_use_tool_retained,
             ..ToolsFullCrudCapture::default()
         };
         Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
@@ -614,21 +1024,20 @@ impl CliDriver {
         Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
     }
 
-    fn parity_tools_edit_dup_prune(
+    fn parity_tools_edit(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliParityOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_cli_p3_edit_prune",
+            "bdd_cli_p3_tool_edit",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let proj_arg = proj_path.to_string_lossy().into_owned();
-        let initial_proj = reload_project(&proj_path, "initial tools edit/dup/prune")?;
-        let in_use_tool_id = first_op_tool_id(&initial_proj)?;
+        let in_use_tool_id = first_op_tool_id(project)?;
 
         let _edit = run_cli_ok(
             &[
@@ -646,6 +1055,37 @@ impl CliDriver {
             ],
             "tools edit",
         )?;
+        let final_proj = reload_project(&proj_path, "after tools edit")?;
+        let tool_edited = final_proj
+            .tools
+            .iter()
+            .find(|t| t.id.0 == in_use_tool_id)
+            .is_some_and(|t| {
+                t.name == "Edited Facing Flat Mill" && (t.stickout_length_mm - 28.0).abs() < 1e-6
+            });
+
+        let cap = ToolsFullCrudCapture {
+            tool_edited,
+            ..ToolsFullCrudCapture::default()
+        };
+        Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
+    }
+
+    fn parity_tools_duplicate(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p3_tool_dup",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let in_use_tool_id = first_op_tool_id(project)?;
+
         let dup_json: Value = run_cli_json(
             &[
                 "tools",
@@ -667,8 +1107,32 @@ impl CliDriver {
                 StepError::Assertion(format!("tools duplicate JSON missing id: {dup_json}"))
             })?
             .to_string();
-        let after_dup = reload_project(&proj_path, "after tools duplicate")?;
-        let tool_duplicated = after_dup.tools.iter().any(|t| t.id.0 == dup_id);
+        let final_proj = reload_project(&proj_path, "after tools duplicate")?;
+        let duplicated_tool_present = final_proj.tools.iter().any(|t| t.id.0 == dup_id);
+
+        let cap = ToolsFullCrudCapture {
+            tool_duplicated: duplicated_tool_present,
+            duplicated_tool_present,
+            ..ToolsFullCrudCapture::default()
+        };
+        Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
+    }
+
+    fn parity_tools_prune_unused(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        spare_tool_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p3_tool_prune",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let in_use_tool_id = first_op_tool_id(project)?;
 
         let prune_json: Value = run_cli_json(
             &["tools", "prune-unused", "--project", &proj_arg, "--json"],
@@ -678,44 +1142,32 @@ impl CliDriver {
             .as_u64()
             .map_or(0, |n| n as usize);
         let final_proj = reload_project(&proj_path, "after tools prune-unused")?;
-        let tool_edited = final_proj
-            .tools
-            .iter()
-            .find(|t| t.id.0 == in_use_tool_id)
-            .is_some_and(|t| {
-                t.name == "Edited Facing Flat Mill" && (t.stickout_length_mm - 28.0).abs() < 1e-6
-            });
-        let dup_pruned = final_proj.tools.iter().all(|t| t.id.0 != dup_id);
+        let spare_tool_absent = final_proj.tools.iter().all(|t| t.id.0 != spare_tool_id);
+        let in_use_tool_retained = final_proj.tools.iter().any(|t| t.id.0 == in_use_tool_id);
 
         let cap = ToolsFullCrudCapture {
-            tool_edited,
-            tool_duplicated: tool_duplicated && dup_pruned,
             unused_pruned_count,
+            spare_tool_absent,
+            in_use_tool_retained,
             ..ToolsFullCrudCapture::default()
         };
         Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
     }
 
-    fn parity_tools_preset_and_sync(
+    fn parity_tools_preset_add(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliParityOutcome, StepError> {
-        let (dir, proj_path) = self.write_project_and_models(
-            "bdd_cli_p3_preset_sync",
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p3_preset_add",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let proj_arg = proj_path.to_string_lossy().into_owned();
-        let cfg_arg = cfg_dir.to_string_lossy().into_owned();
-        let initial_proj = reload_project(&proj_path, "initial tools preset/sync")?;
-        let tool_id = first_op_tool_id(&initial_proj)?;
-        let count_before_sync = initial_proj.tools.len();
+        let tool_id = first_op_tool_id(project)?;
 
         let _p_add = run_cli_ok(
             &[
@@ -736,12 +1188,35 @@ impl CliDriver {
             ],
             "tools preset add",
         )?;
-        let after_add = reload_project(&proj_path, "after tools preset add")?;
-        let preset_present_after_add = after_add
+        let final_proj = reload_project(&proj_path, "after tools preset add")?;
+        let preset_present = final_proj
             .tools
             .iter()
             .find(|t| t.id.0 == tool_id)
             .is_some_and(|t| t.presets.iter().any(|p| p.id == "cli_alu_preset"));
+
+        let cap = ToolsFullCrudCapture {
+            preset_present,
+            ..ToolsFullCrudCapture::default()
+        };
+        Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
+    }
+
+    fn parity_tools_preset_delete(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        preset_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p3_preset_del",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let tool_id = first_op_tool_id(project)?;
 
         let _p_del = run_cli_ok(
             &[
@@ -753,16 +1228,42 @@ impl CliDriver {
                 "--tool",
                 &tool_id,
                 "--preset",
-                "cli_alu_preset",
+                preset_id,
             ],
             "tools preset delete",
         )?;
-        let after_del = reload_project(&proj_path, "after tools preset delete")?;
-        let preset_absent_after_del = after_del
+        let final_proj = reload_project(&proj_path, "after tools preset delete")?;
+        let preset_absent = final_proj
             .tools
             .iter()
             .find(|t| t.id.0 == tool_id)
-            .is_some_and(|t| t.presets.iter().all(|p| p.id != "cli_alu_preset"));
+            .is_some_and(|t| t.presets.iter().all(|p| p.id != preset_id));
+
+        let cap = ToolsFullCrudCapture {
+            preset_absent,
+            ..ToolsFullCrudCapture::default()
+        };
+        Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
+    }
+
+    fn parity_tools_sync_from_machine(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p3_tool_sync",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let cfg_dir = dir.join("_cfg");
+        std::fs::create_dir_all(&cfg_dir)
+            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+        let cfg_arg = cfg_dir.to_string_lossy().into_owned();
+        let count_before_sync = project.tools.len();
 
         let _sync = run_cli_ok(
             &[
@@ -781,27 +1282,33 @@ impl CliDriver {
         let synced_from_machine = final_proj.tools.len() > count_before_sync;
 
         let cap = ToolsFullCrudCapture {
-            preset_added_and_deleted: preset_present_after_add && preset_absent_after_del,
             synced_from_machine,
             ..ToolsFullCrudCapture::default()
         };
         Ok(CliParityOutcome::ToolsCrud(cap, final_proj))
     }
 
-    fn parity_posts_list_inspect(&mut self) -> Result<CliParityOutcome, StepError> {
+    fn parity_posts_list(&mut self) -> Result<CliParityOutcome, StepError> {
         let posts_out = run_cli_ok(&["list-posts"], "list-posts")?;
         let post_catalog_count = posts_out
             .stdout
             .lines()
             .filter(|l| !l.trim().is_empty())
             .count();
+        let cap = WorkholdingSamplesCapture {
+            post_catalog_count,
+            ..WorkholdingSamplesCapture::default()
+        };
+        Ok(CliParityOutcome::WorkholdingSamples(cap, None))
+    }
+
+    fn parity_posts_inspect_grbl(&mut self) -> Result<CliParityOutcome, StepError> {
         let grbl_json: Value = run_cli_json(
             &["posts", "inspect", "grbl", "--json"],
             "posts inspect grbl --json",
         )?;
         let post_inspected_grbl = grbl_json["id"].as_str() == Some("grbl");
         let cap = WorkholdingSamplesCapture {
-            post_catalog_count,
             post_inspected_grbl,
             ..WorkholdingSamplesCapture::default()
         };
@@ -833,7 +1340,7 @@ impl CliDriver {
         Ok(CliParityOutcome::WorkholdingSamples(cap, None))
     }
 
-    fn parity_fixture_attach_remove(
+    fn parity_fixture_attach(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
@@ -841,7 +1348,7 @@ impl CliDriver {
         fixture_step_bytes: &[u8],
     ) -> Result<CliParityOutcome, StepError> {
         let (dir, proj_path) = self.write_project_and_models(
-            "bdd_cli_p4_fixture",
+            "bdd_cli_p4_fix_attach",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -899,6 +1406,30 @@ impl CliDriver {
             })
         });
 
+        let cap = WorkholdingSamplesCapture {
+            custom_fixture_id: fixture_id,
+            custom_fixture_attached,
+            custom_fixture_listed,
+            ..WorkholdingSamplesCapture::default()
+        };
+        Ok(CliParityOutcome::WorkholdingSamples(cap, Some(after_add)))
+    }
+
+    fn parity_fixture_remove(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        fixture_id: &str,
+    ) -> Result<CliParityOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_cli_p4_fix_rm",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+
         let _rm = run_cli_ok(
             &[
                 "workholding",
@@ -907,19 +1438,30 @@ impl CliDriver {
                 "--setup",
                 "0",
                 "--id",
-                &fixture_id,
+                fixture_id,
             ],
             "workholding remove",
         )?;
+        let list_json: Value = run_cli_json(
+            &["workholding", "list", &proj_arg, "--setup", "0", "--json"],
+            "workholding list --json",
+        )?;
+        let absent_in_list = list_json["setups"].as_array().is_some_and(|setups| {
+            setups.iter().all(|s| {
+                s["fixtures"]
+                    .as_array()
+                    .is_none_or(|fx| fx.iter().all(|f| f["id"].as_str() != Some(fixture_id)))
+            })
+        });
         let after_rm = reload_project(&proj_path, "after workholding remove")?;
-        let custom_fixture_removed = after_rm
-            .setups
-            .first()
-            .is_some_and(|s| s.fixtures.iter().all(|f| f.id != fixture_id));
+        let custom_fixture_removed = absent_in_list
+            && after_rm
+                .setups
+                .first()
+                .is_some_and(|s| s.fixtures.iter().all(|f| f.id != fixture_id));
 
         let cap = WorkholdingSamplesCapture {
-            custom_fixture_attached,
-            custom_fixture_listed,
+            custom_fixture_id: fixture_id.to_string(),
             custom_fixture_removed,
             ..WorkholdingSamplesCapture::default()
         };
@@ -1103,11 +1645,14 @@ impl CliDriver {
 
         let warn_out = run_cli(&["verify-gcode", &warn_arg, "--strict", "--json"]);
         let warn_json: Value = serde_json::from_str(&warn_out.stdout).unwrap_or(Value::Null);
-        let strict_warning_exit_nonzero = !warn_out.success()
-            && warn_json["strict"].as_bool() == Some(true)
-            && warn_json["warning_count"].as_u64().unwrap_or(0) > 0;
+        let strict_warning_mode_active = warn_json["strict"].as_bool() == Some(true);
+        let strict_warning_count = warn_json["warning_count"].as_u64().unwrap_or(0) as usize;
+        let strict_warning_exit_nonzero =
+            !warn_out.success() && strict_warning_mode_active && strict_warning_count > 0;
         Ok(CliParityOutcome::VerifyGcode(VerifyGcodeFlagsCapture {
             strict_warning_exit_nonzero,
+            strict_warning_mode_active,
+            strict_warning_count,
             ..VerifyGcodeFlagsCapture::default()
         }))
     }
@@ -1271,6 +1816,14 @@ impl CliDriver {
             None,
         ))
     }
+}
+
+fn first_op_id(proj: &ProjectDocument) -> Result<String, StepError> {
+    proj.setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .map(|o| o.id.clone())
+        .ok_or_else(|| StepError::MissingState("initial operation".to_string()))
 }
 
 fn first_op_tool_id(proj: &ProjectDocument) -> Result<String, StepError> {

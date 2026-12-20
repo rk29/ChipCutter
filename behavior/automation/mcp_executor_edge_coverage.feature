@@ -70,38 +70,137 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
   Scenario: Local automation authors parametric sketch primitives and inspects closed regions
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I author parametric sketch primitives and rebuild regions through local automation
-    Then local automation reports all 8 authored sketch entities and at least 1 closed region
+    When I author parametric sketch primitives through local automation
+    Then local automation reports all 8 authored sketch entities
+    And local automation reports at least 1 closed sketch region
 
-  Scenario: Local automation edits, toggles construction mode on, and removes a sketch entity
+  Scenario: Local automation translates an entity in an existing parametric sketch
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I translate, toggle construction mode on, and remove a sketch entity through local automation
-    Then the edited entity moves, toggles construction state, and is removed from the sketch
+    And a two-entity parametric sketch exists in the project
+    When I translate the sketch circle entity through local automation
+    Then local automation confirms the translated sketch entity
 
-  Scenario: Local automation adds and edits specialty cutters in project and global libraries
+  Scenario: Local automation toggles construction mode on a parametric sketch entity
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I add and edit specialty cutters through local automation
-    Then all 5 specialty cutters, global cutter inspection, duplicate, and material preset persist
+    And a two-entity parametric sketch exists in the project
+    When I enable construction mode on the sketch circle entity through local automation
+    Then the sketch circle entity is marked as construction geometry
 
-  Scenario: Local automation clones, edits, exports, deletes, and re-imports a custom machine profile
+  Scenario: Local automation extracts machining features from an existing parametric sketch
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I clone, edit, and round-trip a custom machine profile through local automation
-    Then the custom machine profile updates and re-imports under the target ID
+    And a two-entity parametric sketch exists in the project
+    When I extract machining features from the parametric sketch through local automation
+    Then local automation reports at least 1 extracted sketch feature
 
-  Scenario: Local automation clones, edits, exports, deletes, and re-imports a custom post profile
+  Scenario: Local automation removes an entity from an existing parametric sketch
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I clone, edit, and round-trip a custom post profile through local automation
-    Then the custom post profile updates and re-imports with a non-empty ID
+    And a two-entity parametric sketch exists in the project
+    When I remove the sketch circle entity through local automation
+    Then the removed sketch circle entity is absent from sketch inspection
 
-  Scenario: Local automation rejects direct edits to built-in machine and post profiles
+  Scenario: Local automation removes an existing parametric sketch from the project
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I attempt to edit built-in machine and post profiles through local automation
-    Then local automation refuses direct edits to both built-in machine and post profiles
+    And a two-entity parametric sketch exists in the project
+    When I remove the parametric sketch through local automation
+    Then the removed parametric sketch is absent from sketch listing
+
+  Scenario: Local automation registers specialty cutters in project and global libraries
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I add specialty cutters through local automation
+    Then all 5 specialty cutters and global cutter inspection persist
+
+  Scenario: Local automation edits a project cutter and attaches a material cutting preset
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a facing operation with a flat-endmill cutter
+    When I edit the project cutter through local automation
+    Then the edited project cutter name and stickout persist in local automation
+
+  Scenario: Local automation clones a custom machine profile into the catalog
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I clone a custom machine profile through local automation
+    Then the custom machine profile is listed in the automation machine catalog
+
+  Scenario: Local automation edits an existing custom machine profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a custom machine profile exists in the automation config directory
+    When I edit the custom machine profile through local automation
+    Then the custom machine profile reports its updated machine ID
+
+  Scenario: Local automation exports an existing custom machine profile to disk
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a custom machine profile exists in the automation config directory
+    When I export the custom machine profile through local automation
+    Then the exported custom machine profile file exists on disk
+
+  Scenario: Local automation deletes an existing custom machine profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a custom machine profile exists in the automation config directory
+    When I delete the custom machine profile through local automation
+    Then the custom machine profile is absent from the automation machine catalog
+
+  Scenario: Local automation imports an exported custom machine profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And an exported custom machine profile file exists on disk
+    When I import the custom machine profile through local automation
+    Then the re-imported custom machine profile is listed in the automation machine catalog
+
+  Scenario: Local automation clones a custom post profile into the catalog
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I clone a custom post profile through local automation
+    Then the custom post profile is listed in the automation post catalog
+
+  Scenario: Local automation edits an existing custom post profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a custom post profile exists in the automation config directory
+    When I edit the custom post profile through local automation
+    Then the custom post profile reports its updated post ID
+
+  Scenario: Local automation exports an existing custom post profile to disk
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a custom post profile exists in the automation config directory
+    When I export the custom post profile through local automation
+    Then the exported custom post profile file exists on disk
+
+  Scenario: Local automation deletes an existing custom post profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a custom post profile exists in the automation config directory
+    When I delete the custom post profile through local automation
+    Then the custom post profile is absent from the automation post catalog
+
+  Scenario: Local automation imports an exported custom post profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And an exported custom post profile file exists on disk
+    When I import the custom post profile through local automation
+    Then the re-imported custom post profile is listed in the automation post catalog
+
+  Scenario: Local automation rejects direct edits to a built-in machine profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I attempt to edit a built-in machine profile through local automation
+    Then local automation refuses the built-in machine profile edit
+
+  Scenario: Local automation rejects direct edits to a built-in post profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I attempt to edit a built-in post profile through local automation
+    Then local automation refuses the built-in post profile edit
 
   Scenario Outline: Local automation verifies external G-code across stock definitions and exports stock STL
     Given a prismatic-block 3D model

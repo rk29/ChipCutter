@@ -128,41 +128,19 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_sketch_edit_toggle_remove(
+    pub(super) fn r2_sketch_move_entity(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2SketchEditOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_sk_edit",
+            "bdd_r2_sk_move",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
-
-        let _create = run_cli_ok(
-            &[
-                "sketch",
-                "create",
-                &p,
-                "--name",
-                "Edit Sketch",
-                "--id",
-                "sk_edit",
-                "--setup",
-                "0",
-            ],
-            "sketch create for edit",
-        )?;
-        let _add = run_cli_ok(
-            &[
-                "sketch", "add-rect", &p, "--sketch", "sk_edit", "--id", "e_rect_1", "--width",
-                "20", "--height", "12",
-            ],
-            "sketch add-rect for edit",
-        )?;
         let j_move: Value = run_cli_json(
             &[
                 "sketch",
@@ -180,6 +158,39 @@ impl CliDriver {
             ],
             "sketch move-entity (json)",
         )?;
+        let after = reload_project(&proj_path, "after r2 sketch move")?;
+        let position_updated = after
+            .sketches
+            .iter()
+            .find(|s| s.id == "sk_edit")
+            .and_then(|s| s.entities.iter().find(|e| e.id == "e_rect_1"))
+            .is_some_and(|e| match &e.entity {
+                chip_sketch::SketchEntity::Rectangle { x, y, .. } => {
+                    (x.value_mm - 2.5).abs() < 1e-6 && (y.value_mm + 1.0).abs() < 1e-6
+                }
+                _ => false,
+            });
+        *project = after;
+        Ok(CliR2SketchEditOutcome {
+            moved_entity_id: j_move["entity_id"].as_str().unwrap_or_default().to_string(),
+            position_updated,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_sketch_set_construction(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2SketchEditOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_sk_con",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let j_con: Value = run_cli_json(
             &[
                 "sketch",
@@ -195,6 +206,33 @@ impl CliDriver {
             ],
             "sketch set-construction (json)",
         )?;
+        let after = reload_project(&proj_path, "after r2 sketch set-construction")?;
+        let persisted = after
+            .sketches
+            .iter()
+            .find(|s| s.id == "sk_edit")
+            .and_then(|s| s.entities.iter().find(|e| e.id == "e_rect_1"))
+            .is_some_and(|e| e.is_construction);
+        *project = after;
+        Ok(CliR2SketchEditOutcome {
+            construction_toggled: j_con["is_construction"].as_bool() == Some(true) && persisted,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_sketch_remove_entity(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2SketchEditOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_sk_rm",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let j_rm: Value = run_cli_json(
             &[
                 "sketch",
@@ -208,16 +246,20 @@ impl CliDriver {
             ],
             "sketch remove-entity (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 sketch edit")?;
-
+        let after = reload_project(&proj_path, "after r2 sketch remove-entity")?;
+        let entity_absent = after
+            .sketches
+            .iter()
+            .find(|s| s.id == "sk_edit")
+            .is_some_and(|s| s.entities.iter().all(|e| e.id != "e_rect_1"));
+        *project = after;
         Ok(CliR2SketchEditOutcome {
-            moved_entity_id: j_move["entity_id"].as_str().unwrap_or_default().to_string(),
-            construction_toggled: j_con["is_construction"].as_bool() == Some(true),
             removed_entity_id: j_rm["removed_entity_id"]
                 .as_str()
                 .unwrap_or_default()
                 .to_string(),
-            human_output_non_empty: is_human_text(&_create.stdout) && is_human_text(&_add.stdout),
+            entity_absent,
+            ..Default::default()
         })
     }
 

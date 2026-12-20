@@ -16,14 +16,24 @@ use crate::steps::params::{
 pub enum CliR2Action {
     // ── Sketches & Tools ──
     SketchCreateAndAuthorPrimitives,
-    SketchEditToggleRemove,
+    SketchMoveEntity,
+    SketchSetConstruction,
+    SketchRemoveEntity,
     SketchExtractAlignedFeatures,
     SketchRejectInvalidParams,
     SketchRejectMisalignedSideFace,
-    ToolsProjectAddAndEdit,
-    ToolsGlobalLibraryCrud,
+    ToolsProjectAddDovetail,
+    ToolsProjectEditFlat,
+    ToolsGlobalSeedFlat,
+    ToolsGlobalAdd,
+    ToolsGlobalListPreferred,
+    ToolsGlobalDuplicate,
+    ToolsGlobalRemove,
     ToolsRejectInvalidAndDuplicate,
-    ToolsPresetsAuthorAndDelete,
+    ToolsPresetAddManual,
+    ToolsPresetAddDerived,
+    ToolsPresetOverwriteManual,
+    ToolsPresetDeleteDerived,
     ToolsCalcRadialChipThinning,
     ToolsCalcRejectInvalidParams,
     ToolsMatchPresetMaterial,
@@ -31,42 +41,70 @@ pub enum CliR2Action {
     // ── Setup, Transforms, Operations, Workholding ──
     SetupConfigureStock(CliStockMode),
     SetupConfigureWcsPinAndAlign,
-    SetupCarryoverLinkAndClear,
+    SetupCarryoverLink,
+    SetupCarryoverClear,
     SetupRejectInvalidStockAndWcs,
-    SetupRotaryPostAndTargetBodies,
+    SetupEnableIndexedRotary,
+    SetupDisableRotary,
+    SetupSetPostGrbl,
+    SetupRestrictTargetBodies,
+    SetupClearTargetBodies,
     TransformAtScope(CliTransformScope),
     TransformRejectNonRigidSetup,
-    OpAuthorStrategyFamily(CliOpStrategyFamily),
+    OpAddStrategyFamily(CliOpStrategyFamily),
+    OpEditStrategyFamily(CliOpStrategyFamily),
     OpSelectCadAndSketch,
-    OpLifecycleCommands,
+    OpSuppressSingle,
+    OpDuplicateSingle,
+    OpReorderSingle,
+    OpRemoveSingle,
     OpRejectInvalidInputs,
-    WorkholdingParametricKind(CliFixtureKind),
+    WorkholdingAddParametricKind(CliFixtureKind),
+    WorkholdingRemoveParametricKind(CliFixtureKind),
     WorkholdingPlatePinAndClamp,
     WorkholdingRunWizard(CliWorkholdingWizardKind),
     WorkholdingRejectInvalidInputs,
     // ── Project, Keepout, Profiles, Pipeline ──
-    ProjectCreatePropertiesAndSave,
-    ProjectMachineSwapPreviewAndApply,
-    KeepoutAuthorApplyAndRemove,
-    ProfileCustomRoundTrip(CliProfileDomain),
-    ProfileRejectBuiltinMutation(CliProfileDomain),
+    ProjectNewPure2d,
+    ProjectSetPropertiesMaterial,
+    ProjectCanonicalSave,
+    ProjectMachineSwapDryRun,
+    ProjectMachineSwapApply,
+    KeepoutAddBox,
+    KeepoutEditClearance,
+    KeepoutApplyToSetup,
+    KeepoutRemoveBox,
+    ProfileCustomSeedCloned(CliProfileDomain),
+    ProfileCustomSeedExported(CliProfileDomain),
+    ProfileCustomClone(CliProfileDomain),
+    ProfileCustomEdit(CliProfileDomain),
+    ProfileCustomExport(CliProfileDomain),
+    ProfileCustomDelete(CliProfileDomain),
+    ProfileCustomImport(CliProfileDomain),
+    ProfileRejectBuiltinEdit(CliProfileDomain),
+    ProfileRejectBuiltinDelete(CliProfileDomain),
     PipelineFilteredGenerateClData,
     PipelineInspectStepMeshSvg,
-    PipelineAdvisorCheckAndFix,
+    PipelineAdvisorStrictCheck,
+    PipelineAdvisorAutoFix,
     PipelineReachAnalysis,
     PipelineVerifyGcodeOptions,
     PipelineVerifyGcodeStrictCrash,
     PipelineValidatePhysicsPass,
-    PipelineValidateRejectInvalidAndStrict,
+    PipelineValidateRejectMissingTool,
+    PipelineValidateRejectStrictPhysics,
     PipelineSimulateRayProbesAndFinish,
     PipelineBuildMultiSetupCarryover,
     PipelineReloadStepInPlace,
-    PipelineBundlePackAndUnpack,
+    PipelineBundleSeedPacked,
+    PipelineBundlePack,
+    PipelineBundleUnpack,
 }
 
 /// Focused single-scenario outcome returned from [`crate::driver::BddDriver::cli_run_r2_action`].
 #[derive(Debug, Clone)]
 pub enum CliR2Outcome {
+    Seeded,
     SketchPrimitives(CliR2SketchPrimitivesOutcome),
     SketchEdit(CliR2SketchEditOutcome),
     SketchExtract(CliR2SketchExtractOutcome),
@@ -135,8 +173,10 @@ pub struct CliR2SketchPrimitivesOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct CliR2SketchEditOutcome {
     pub moved_entity_id: String,
+    pub position_updated: bool,
     pub construction_toggled: bool,
     pub removed_entity_id: String,
+    pub entity_absent: bool,
     pub human_output_non_empty: bool,
 }
 
@@ -167,6 +207,8 @@ pub struct CliR2ToolsProjectEditOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct CliR2ToolsGlobalCrudOutcome {
     pub preferred_count: usize,
+    pub tool_listed: bool,
+    pub tool_absent: bool,
     pub duplicate_succeeded: bool,
     pub remove_succeeded: bool,
     pub human_output_non_empty: bool,
@@ -176,6 +218,9 @@ pub struct CliR2ToolsGlobalCrudOutcome {
 pub struct CliR2PresetsCrudOutcome {
     pub manual_preset_id: String,
     pub derived_preset_id: String,
+    pub preset_present: bool,
+    pub preset_absent: bool,
+    pub persisted_rpm: f64,
     pub overwrite_succeeded: bool,
     pub deleted_preset_id: String,
 }
@@ -214,6 +259,7 @@ pub struct CliR2WcsPinAlignOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct CliR2CarryoverOutcome {
     pub link_succeeded: bool,
+    pub carryover_linked_to_setup0: bool,
     pub clear_succeeded: bool,
     pub carryover_cleared_in_project: bool,
 }
@@ -236,8 +282,11 @@ pub struct CliR2OpSelectOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct CliR2OpLifecycleOutcome {
     pub suppress_succeeded: bool,
+    pub op_suppressed_in_project: bool,
     pub duplicate_succeeded: bool,
+    pub dup_present_in_project: bool,
     pub reorder_succeeded: bool,
+    pub op_first_in_project: bool,
     pub remove_succeeded: bool,
     pub duplicate_removed_in_project: bool,
 }
@@ -247,6 +296,7 @@ pub struct CliR2FixtureKindOutcome {
     pub kind: String,
     pub fixture_id: String,
     pub listed_in_setup: bool,
+    pub remaining_fixture_count: usize,
     pub removed_id: String,
 }
 
@@ -282,8 +332,11 @@ pub struct CliR2MachineSwapOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct CliR2KeepoutLifecycleOutcome {
     pub created_keepout_id: String,
+    pub keepout_present: bool,
+    pub radial_clearance_mm: f64,
     pub applied_setup_id: String,
     pub removed_keepout_id: String,
+    pub keepout_absent: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -294,6 +347,9 @@ pub struct CliR2ProfileRoundTripOutcome {
     pub export_action: String,
     pub delete_action: String,
     pub import_action: String,
+    pub profile_listed: bool,
+    pub profile_absent: bool,
+    pub exported_file_exists: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -394,8 +450,12 @@ pub struct CliR2StockModeRecord {
 #[derive(Debug, Clone, Default)]
 pub struct CliR2RotaryBodiesPart {
     pub rotary_modes_verified: usize,
+    pub rotary_indexed_enabled: bool,
+    pub rotary_disabled: bool,
     pub rotary_axes_and_unwinds_ok: bool,
     pub set_post_human_and_json_ok: bool,
+    pub target_bodies_restricted_to_0: bool,
+    pub target_bodies_empty: bool,
     pub target_bodies_set_and_cleared_ok: bool,
     pub rotary_invalid_inputs_rejected: usize,
 }

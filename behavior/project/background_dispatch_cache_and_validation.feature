@@ -84,18 +84,35 @@ Feature: Background Toolpath Generation, Selective Regeneration, Validation Diag
     When I verify the rotary G-code program against a configured machine profile in standalone backplot mode
     Then standalone backplot auto-fits X-axis cylindrical stock for the detected A rotary axis
 
-  Scenario: Promoting a local keep-out region to shared and detaching it back to local preserves project validity
+  Scenario: Promoting a local keep-out region to shared links the shared region on the operation
     Given a 3-axis project with a local operation keep-out and a populated modular fixture plate
-    When I promote the local keep-out to a shared region and detach it back to local
+    When I promote the local keep-out to a shared region
     And I validate the project
-    Then the promoted shared keep-out is stored on the project while the operation restores local selections
+    Then the project contains the promoted shared keep-out region
+    And the operation links the promoted shared keep-out region
     And project validation reports zero-errors
 
-  Scenario: Updating dowel pin protrusion, rotating a clamp, and removing hardware on a modular fixture plate preserves project validity
-    Given a 3-axis project with a local operation keep-out and a populated modular fixture plate
-    When I update and remove hardware on the modular fixture plate
+  Scenario: Detaching a linked shared keep-out region back to local restores local selections
+    Given a 3-axis project with a shared keep-out linked to an operation
+    When I detach the shared keep-out back to local selections
     And I validate the project
-    Then the modular fixture plate reflects the updated pin protrusion, rotated clamp yaw, and removed stop pin
+    Then the operation restores independent local keep-out selections
+    And the detached shared keep-out ID is no longer linked on the operation
+    And project validation reports zero-errors
+
+  Scenario: Updating dowel pin protrusion and clamp yaw on a modular fixture plate preserves project validity
+    Given a 3-axis project with a local operation keep-out and a populated modular fixture plate
+    When I update dowel pin protrusion and clamp yaw on the modular fixture plate
+    And I validate the project
+    Then the modular fixture plate reflects the updated datum pin protrusion
+    And the modular fixture plate reflects the rotated clamp yaw
+    And project validation reports zero-errors
+
+  Scenario: Removing a stop pin from a modular fixture plate preserves project validity
+    Given a 3-axis project with a local operation keep-out and a populated modular fixture plate
+    When I remove the stop pin from the modular fixture plate
+    And I validate the project
+    Then the removed stop pin is absent from the modular fixture plate
     And project validation reports zero-errors
 
   Scenario: Background toolpath generation resolves rest-machining waves and multi-setup stock carryover

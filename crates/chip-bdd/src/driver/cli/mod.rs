@@ -62,6 +62,8 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct CliDriver {
     workspaces: TempWorkspacePool,
+    pub(super) r2_seed_dir: Option<PathBuf>,
+    pub(super) r2_seed_id: Option<String>,
 }
 
 impl CliDriver {
@@ -1357,5 +1359,9 @@ impl BddDriver for CliDriver {
         req: crate::driver::p47_types::P47CoreRequest,
     ) -> Result<crate::driver::p47_types::P47CoreOutcome, StepError> {
         self.p47_execute_impl(project, model_files, req)
+    }
+
+    fn is_prefix_snapshot_eligible(&self) -> bool {
+        self.r2_seed_dir.is_none() && self.r2_seed_id.is_none()
     }
 }

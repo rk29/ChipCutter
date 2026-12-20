@@ -117,7 +117,7 @@ fn add_parametric_fixture_json(p: &str, kind: CliFixtureKind) -> Result<Value, S
 }
 
 impl CliDriver {
-    pub(super) fn r2_workholding_parametric_kind(
+    pub(super) fn r2_workholding_add_parametric_kind(
         &mut self,
         kind: CliFixtureKind,
         project: &mut ProjectDocument,
@@ -125,7 +125,7 @@ impl CliDriver {
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2FixtureKindOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_wh_kind",
+            "bdd_r2_wh_add",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -144,6 +144,38 @@ impl CliDriver {
                 arr.iter()
                     .any(|f| f["id"].as_str() == Some(fixture_id.as_str()))
             });
+        *project = reload_project(&proj_path, "after r2 workholding add")?;
+        self.r2_seed_id = Some(fixture_id.clone());
+
+        Ok(CliR2FixtureKindOutcome {
+            kind: kind.as_str().to_string(),
+            fixture_id,
+            listed_in_setup,
+            remaining_fixture_count: project.setups[0].fixtures.len(),
+            removed_id: String::new(),
+        })
+    }
+
+    pub(super) fn r2_workholding_remove_parametric_kind(
+        &mut self,
+        kind: CliFixtureKind,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2FixtureKindOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_wh_rm",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let fixture_id = self
+            .r2_seed_id
+            .clone()
+            .or_else(|| project.setups[0].fixtures.first().map(|f| f.id.clone()))
+            .ok_or_else(|| StepError::MissingState("seeded parametric fixture id".to_string()))?;
+
         let j_rm: Value = run_cli_json(
             &[
                 "workholding",
@@ -157,12 +189,22 @@ impl CliDriver {
             ],
             "workholding remove (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 workholding kind")?;
+        let j_list: Value = run_cli_json(
+            &["workholding", "list", &p, "--setup", "0", "--json"],
+            "workholding list after remove (json)",
+        )?;
+        let remaining_in_list = j_list["setups"][0]["fixtures"]
+            .as_array()
+            .map_or(0, Vec::len);
+        let after = reload_project(&proj_path, "after r2 workholding remove")?;
+        let remaining_fixture_count = remaining_in_list.max(after.setups[0].fixtures.len());
+        *project = after;
 
         Ok(CliR2FixtureKindOutcome {
             kind: kind.as_str().to_string(),
             fixture_id,
-            listed_in_setup,
+            listed_in_setup: false,
+            remaining_fixture_count,
             removed_id: j_rm["removed_id"].as_str().unwrap_or_default().to_string(),
         })
     }

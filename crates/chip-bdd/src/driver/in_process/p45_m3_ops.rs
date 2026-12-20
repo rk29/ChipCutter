@@ -601,4 +601,70 @@ impl InProcessDriver {
             hardware_removed,
         })
     }
+
+    pub(super) fn promote_local_keepout_to_shared_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+    ) -> Result<String, StepError> {
+        let mut history = UndoHistory::default();
+        promote_local_avoid_to_shared(
+            project,
+            &mut history,
+            setup_idx,
+            op_idx,
+            Some("Promoted Shared Keepout"),
+        )
+        .ok_or_else(|| {
+            StepError::Execution("promote_local_avoid_to_shared returned None".to_string())
+        })
+    }
+
+    pub(super) fn detach_shared_keepout_to_local_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        shared_id: &str,
+    ) -> Result<bool, StepError> {
+        let mut history = UndoHistory::default();
+        Ok(detach_shared_avoid_to_local(
+            project,
+            &mut history,
+            setup_idx,
+            op_idx,
+            shared_id,
+        ))
+    }
+
+    pub(super) fn update_fixture_plate_hardware_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        fixture_idx: usize,
+        updated_pin: FixturePlatePin,
+        updated_clamp: FixturePlateClamp,
+    ) -> Result<(bool, bool), StepError> {
+        let pin_updated =
+            update_plate_dowel_pin(project, setup_idx, fixture_idx, 0, updated_pin, true);
+        let clamp_updated =
+            update_plate_clamp(project, setup_idx, fixture_idx, 0, updated_clamp, true);
+        Ok((pin_updated, clamp_updated))
+    }
+
+    pub(super) fn remove_fixture_plate_hardware_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        fixture_idx: usize,
+        remove_hardware_id: &str,
+    ) -> Result<bool, StepError> {
+        Ok(remove_plate_hardware(
+            project,
+            setup_idx,
+            fixture_idx,
+            remove_hardware_id,
+        ))
+    }
 }

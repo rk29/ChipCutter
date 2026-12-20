@@ -500,34 +500,21 @@ impl CliDriver {
         })
     }
 
-    pub(super) fn r2_setup_carryover_link_and_clear(
+    pub(super) fn r2_setup_carryover_link(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2CarryoverOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_carry",
+            "bdd_r2_carry_link",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
+        let setup0_id = project.setups[0].id.clone();
 
-        let _add = run_cli_ok(
-            &[
-                "setup",
-                "add",
-                &p,
-                "--id",
-                "s_carry",
-                "--name",
-                "Op 2 Carry",
-                "--wcs-slot",
-                "g55",
-            ],
-            "setup add s_carry",
-        )?;
         let h_link = run_cli_ok(
             &[
                 "setup",
@@ -540,6 +527,35 @@ impl CliDriver {
             ],
             "setup set-stock carryover-from 0",
         )?;
+        let after = reload_project(&proj_path, "after r2 carryover link")?;
+        let linked = after
+            .setups
+            .iter()
+            .find(|s| s.id == "s_carry")
+            .is_some_and(|s| s.carryover_from_setup_id.as_deref() == Some(setup0_id.as_str()));
+        *project = after;
+
+        Ok(CliR2CarryoverOutcome {
+            link_succeeded: h_link.success(),
+            carryover_linked_to_setup0: linked,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_setup_carryover_clear(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2CarryoverOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_carry_clear",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+
         let h_clear = run_cli_ok(
             &[
                 "setup",
@@ -552,7 +568,7 @@ impl CliDriver {
             ],
             "setup set-stock carryover-from none",
         )?;
-        let after = reload_project(&proj_path, "after r2 carryover")?;
+        let after = reload_project(&proj_path, "after r2 carryover clear")?;
         let cleared = after
             .setups
             .iter()
@@ -561,9 +577,9 @@ impl CliDriver {
         *project = after;
 
         Ok(CliR2CarryoverOutcome {
-            link_succeeded: h_link.success(),
             clear_succeeded: h_clear.success(),
             carryover_cleared_in_project: cleared,
+            ..Default::default()
         })
     }
 
@@ -605,20 +621,19 @@ impl CliDriver {
         ])
     }
 
-    pub(super) fn r2_setup_rotary_post_and_bodies(
+    pub(super) fn r2_setup_enable_indexed_rotary(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2RotaryBodiesPart, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_rotary",
+            "bdd_r2_rot_en",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
-
         let _r1: Value = run_cli_json(
             &[
                 "setup",
@@ -640,6 +655,31 @@ impl CliDriver {
             ],
             "set-rotary indexed (json)",
         )?;
+        let after = reload_project(&proj_path, "after r2 rotary enable")?;
+        let rotary_indexed_enabled = after
+            .setups
+            .first()
+            .is_some_and(|s| s.rotary.mode == chip_cam::RotaryDriveMode::Indexed3Plus1);
+        *project = after;
+        Ok(CliR2RotaryBodiesPart {
+            rotary_indexed_enabled,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_setup_disable_rotary(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2RotaryBodiesPart, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_rot_dis",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let _r2 = run_cli_ok(
             &[
                 "setup",
@@ -654,12 +694,63 @@ impl CliDriver {
             ],
             "set-rotary disabled",
         )?;
+        let after = reload_project(&proj_path, "after r2 rotary disable")?;
+        let rotary_disabled = after
+            .setups
+            .first()
+            .is_some_and(|s| s.rotary.mode == chip_cam::RotaryDriveMode::Disabled3Axis);
+        *project = after;
+        Ok(CliR2RotaryBodiesPart {
+            rotary_disabled,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_setup_set_post_grbl(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2RotaryBodiesPart, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_set_post",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let j_post: Value = run_cli_json(
             &[
                 "setup", "set-post", &p, "--setup", "0", "--post", "grbl", "--json",
             ],
             "setup set-post grbl (json)",
         )?;
+        let after = reload_project(&proj_path, "after r2 setup set-post")?;
+        let ok = j_post["post_profile"].as_str() == Some("grbl")
+            && after
+                .setups
+                .first()
+                .is_some_and(|s| s.post_profile == "grbl");
+        *project = after;
+        Ok(CliR2RotaryBodiesPart {
+            set_post_human_and_json_ok: ok,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_setup_restrict_target_bodies(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2RotaryBodiesPart, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_tb_set",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let h_tb1 = run_cli_ok(
             &[
                 "setup",
@@ -672,6 +763,32 @@ impl CliDriver {
             ],
             "setup set-target-bodies 0",
         )?;
+        let after = reload_project(&proj_path, "after r2 set-target-bodies 0")?;
+        let target_bodies_restricted_to_0 = is_human_text(&h_tb1.stdout)
+            && after
+                .setups
+                .first()
+                .is_some_and(|s| s.target_bodies == vec![chip_cad::BodyId(0)]);
+        *project = after;
+        Ok(CliR2RotaryBodiesPart {
+            target_bodies_restricted_to_0,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_setup_clear_target_bodies(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2RotaryBodiesPart, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_tb_clr",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let j_tb2: Value = run_cli_json(
             &[
                 "setup",
@@ -685,17 +802,18 @@ impl CliDriver {
             ],
             "setup set-target-bodies all (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 rotary/bodies")?;
-
+        let after = reload_project(&proj_path, "after r2 set-target-bodies all")?;
+        let target_bodies_empty = j_tb2["target_bodies"]
+            .as_array()
+            .is_some_and(|a| a.is_empty())
+            && after
+                .setups
+                .first()
+                .is_some_and(|s| s.target_bodies.is_empty());
+        *project = after;
         Ok(CliR2RotaryBodiesPart {
-            rotary_modes_verified: 2,
-            rotary_axes_and_unwinds_ok: true,
-            set_post_human_and_json_ok: j_post["post_profile"].as_str() == Some("grbl"),
-            target_bodies_set_and_cleared_ok: is_human_text(&h_tb1.stdout)
-                && j_tb2["target_bodies"]
-                    .as_array()
-                    .is_some_and(|a| a.is_empty()),
-            rotary_invalid_inputs_rejected: 0,
+            target_bodies_empty,
+            ..Default::default()
         })
     }
 

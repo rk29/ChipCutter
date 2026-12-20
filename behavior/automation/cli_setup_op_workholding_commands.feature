@@ -21,13 +21,22 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     When I configure setup work coordinate slot, fixture datum pin, and face alignment via the command-line
-    Then the command-line setup WCS JSON reports a probed datum pin and persists the setup alignment
+    Then the command-line setup WCS JSON reports a probed datum pin
+    And the command-line setup WCS alignment persists in the reloaded project
 
-  Scenario: Command-line setup stock carryover links and clears a downstream setup
+  Scenario: Command-line setup stock carryover links a downstream setup to an upstream setup
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    When I add a second setup and link then clear stock carryover via the command-line
-    Then both command-line carryover updates exit zero and the reloaded project persists the unlinked downstream setup
+    And a second setup s_carry exists in the project
+    When I link stock carryover on setup s_carry from setup 0 via the command-line
+    Then setup s_carry persists carryover from setup 0
+
+  Scenario: Command-line setup stock carryover clears an existing upstream link
+    Given a through-hole-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And a second setup s_carry linked to setup 0 carryover exists in the project
+    When I clear stock carryover on setup s_carry via the command-line
+    Then setup s_carry has no stock carryover link
 
   Scenario: Command-line setup configuration rejects invalid stock modes and work coordinate options
     Given a through-hole-plate 3D model
@@ -35,11 +44,37 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
     When I submit invalid setup stock and work coordinate flags via the command-line
     Then every invalid command-line setup request exits non-zero with a non-empty diagnostic message
 
-  Scenario: Command-line setup rotary kinematics and target bodies persist across reload
+  Scenario: Command-line setup set-rotary enables indexed 4th-axis kinematics
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I configure 4th-axis rotary kinematics, post profile, and target bodies via the command-line
-    Then the command-line setup JSON confirms post profile grbl and cleared target bodies
+    When I enable indexed 4th-axis rotary kinematics on setup 0 via the command-line
+    Then setup 0 persists indexed rotary kinematics
+
+  Scenario: Command-line setup set-rotary disables active rotary kinematics
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And setup 0 has indexed rotary kinematics enabled
+    When I disable rotary kinematics on setup 0 via the command-line
+    Then setup 0 has rotary kinematics disabled
+
+  Scenario: Command-line setup set-post overrides the setup post-processor profile
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I set setup 0 post profile to grbl via the command-line
+    Then setup 0 persists post profile grbl
+
+  Scenario: Command-line setup set-target-bodies restricts a setup to specific body indices
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    When I restrict setup 0 target bodies to index 0 via the command-line
+    Then setup 0 restricts target bodies to index 0
+
+  Scenario: Command-line setup set-target-bodies clears target body filtering back to all
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And setup 0 restricts target bodies to index 0
+    When I clear setup 0 target bodies back to all via the command-line
+    Then setup 0 has empty target body restrictions
 
   Scenario Outline: Command-line model transforms persist at <scope> scope
     Given a prismatic-block 3D model
@@ -59,11 +94,25 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
     When I submit non-rigid scaling and mirroring on a setup-pose transform via the command-line
     Then both non-rigid command-line setup transform requests exit non-zero with non-empty error messages
 
-  Scenario Outline: Command-line operation authoring configures <family> strategies and parameters
+  Scenario Outline: Command-line op add creates a <family> operation
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    When I add and edit a <family> operation via the command-line
-    Then the command-line operation JSON confirms the persisted <family> operation ID and overrides
+    When I add a <family> operation via the command-line
+    Then the reloaded project contains the added <family> operation
+
+    Examples:
+      | family            |
+      | 2d-milling        |
+      | 3d-surfacing      |
+      | specialty-cutting |
+      | rotary-indexing   |
+
+  Scenario Outline: Command-line op edit persists overrides for a <family> operation
+    Given a through-hole-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And a <family> operation has been added to setup 0 via the command-line
+    When I edit the <family> operation via the command-line
+    Then the command-line operation JSON confirms the persisted <family> operation ID
 
     Examples:
       | family            |
@@ -76,13 +125,36 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     When I bind CAD geometry and a 2D sketch region to command-line operations
-    Then the command-line operation selection outputs exit zero and persist the bound geometry
+    Then the command-line operation selection outputs exit zero
+    And the reloaded project persists the bound operation geometry
 
-  Scenario: Command-line operation lifecycle suppresses, duplicates, reorders, and removes operations
+  Scenario: Command-line op suppress marks a setup operation suppressed
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    When I suppress, duplicate, and remove a command-line operation after reordering it
-    Then the command-line operation lifecycle commands exit zero and leave the duplicate removed
+    And a facing operation op_life_1 exists in setup 0
+    When I suppress operation op_life_1 via the command-line
+    Then operation op_life_1 is suppressed in setup 0
+
+  Scenario: Command-line op duplicate clones an existing setup operation
+    Given a through-hole-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And a facing operation op_life_1 exists in setup 0
+    When I duplicate operation op_life_1 as Dup Op via the command-line
+    Then setup 0 contains the duplicated operation Dup Op
+
+  Scenario: Command-line op reorder moves a setup operation to index 0
+    Given a through-hole-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And setup 0 contains operations op_life_1 and op_life_2
+    When I reorder operation op_life_2 to index 0 via the command-line
+    Then operation op_life_2 appears first in setup 0
+
+  Scenario: Command-line op remove deletes an existing setup operation
+    Given a through-hole-plate 3D model
+    And a 3-axis setup with exact-model-box stock
+    And setup 0 contains operations op_life_1 and op_life_2
+    When I remove operation op_life_2 via the command-line
+    Then operation op_life_2 is absent from setup 0
 
   Scenario: Command-line operation commands reject unknown strategies and invalid parameters
     Given a through-hole-plate 3D model
@@ -90,12 +162,30 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
     When I submit an unknown operation strategy and invalid cutting overrides via the command-line
     Then every invalid command-line operation request exits non-zero with a non-empty diagnostic message
 
-  Scenario Outline: Command-line parametric workholding adds and removes a <fixture> fixture
+  Scenario Outline: Command-line parametric workholding adds a <fixture> fixture
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I add, list, and remove a parametric <fixture> fixture via the command-line
-    Then the command-line workholding JSON confirms the <fixture> fixture ID in the setup list and removal response
+    When I add a parametric <fixture> fixture via the command-line
+    Then the setup workholding list includes the added <fixture> fixture ID
+
+    Examples:
+      | fixture    |
+      | vise       |
+      | clamp      |
+      | spoilboard |
+      | vblock     |
+      | parallels  |
+      | block-123  |
+      | rotary     |
+
+  Scenario Outline: Command-line parametric workholding removes an existing <fixture> fixture
+    Given a prismatic-block 3D model
+    And a 3-axis setup with rectangular-box stock
+    And a facing operation with a flat-endmill cutter
+    And a parametric <fixture> fixture has been added via the command-line
+    When I remove the parametric <fixture> fixture via the command-line
+    Then the setup workholding list has 0 fixtures
 
     Examples:
       | fixture    |

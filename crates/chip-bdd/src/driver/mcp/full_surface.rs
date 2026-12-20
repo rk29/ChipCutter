@@ -78,39 +78,65 @@ impl McpDriver {
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         match action {
-            McpSurfaceAction::ProjectLifecycleAndSwap => {
-                self.surface_project_lifecycle(project, model_bytes)
+            McpSurfaceAction::ProjectNewPure2d => {
+                self.surface_project_new_pure2d(project, model_bytes)
             }
-            McpSurfaceAction::CadInspectAndMeasure => {
-                self.surface_cad_inspect_and_measure(project, model_bytes)
+            McpSurfaceAction::ProjectSave => self.surface_project_save(project, model_bytes),
+            McpSurfaceAction::ProjectSwapMachine => {
+                self.surface_project_swap_machine(project, model_bytes)
+            }
+            McpSurfaceAction::CadInspect => self.surface_cad_inspect(project, model_bytes),
+            McpSurfaceAction::MeasureEntities => {
+                self.surface_measure_entities(project, model_bytes)
             }
             McpSurfaceAction::ReachAnalysis => self.surface_reach_analysis(project, model_bytes),
             McpSurfaceAction::SampleCatalogList => {
                 self.surface_sample_catalog_list(project, model_bytes)
             }
-            McpSurfaceAction::SetupCrudLifecycle => self.surface_setup_crud(project, model_bytes),
+            McpSurfaceAction::SetupInspect => self.surface_setup_inspect(project, model_bytes),
+            McpSurfaceAction::SetupDuplicate => self.surface_setup_duplicate(project, model_bytes),
+            McpSurfaceAction::SetupRenameSecondary => {
+                self.surface_setup_rename_secondary(project, model_bytes)
+            }
+            McpSurfaceAction::SetupRemoveSecondary => {
+                self.surface_setup_remove_secondary(project, model_bytes)
+            }
             McpSurfaceAction::SketchCreateAndList => {
                 self.surface_sketch_create_list(project, model_bytes)
             }
-            McpSurfaceAction::WorkholdingViseLifecycle => {
-                self.surface_workholding_vise(project, model_bytes)
+            McpSurfaceAction::WorkholdingViseAdd => {
+                self.surface_workholding_vise_add(project, model_bytes)
             }
-            McpSurfaceAction::KeepoutLifecycle => {
-                self.surface_keepout_lifecycle(project, model_bytes)
+            McpSurfaceAction::WorkholdingViseRemove => {
+                self.surface_workholding_vise_remove(project, model_bytes)
             }
-            McpSurfaceAction::CatalogAndToolLifecycle => {
-                self.surface_catalog_and_tools(project, model_bytes)
+            McpSurfaceAction::KeepoutAdd => self.surface_keepout_add(project, model_bytes),
+            McpSurfaceAction::KeepoutRemove => self.surface_keepout_remove(project, model_bytes),
+            McpSurfaceAction::ShopCatalogsList => {
+                self.surface_shop_catalogs_list(project, model_bytes)
             }
-            McpSurfaceAction::OperationCrudLifecycle => {
-                self.surface_operation_crud(project, model_bytes)
+            McpSurfaceAction::ProjectToolAdd => self.surface_project_tool_add(project, model_bytes),
+            McpSurfaceAction::ProjectToolRemoveSpare => {
+                self.surface_project_tool_remove_spare(project, model_bytes)
+            }
+            McpSurfaceAction::OperationAddFacing => {
+                self.surface_operation_add_facing(project, model_bytes)
+            }
+            McpSurfaceAction::OperationEditFacing => {
+                self.surface_operation_edit_facing(project, model_bytes)
+            }
+            McpSurfaceAction::OperationRemoveFacing => {
+                self.surface_operation_remove_facing(project, model_bytes)
             }
             McpSurfaceAction::AdvisorAndValidate => {
                 self.surface_advisor_and_validate(project, model_bytes)
             }
             McpSurfaceAction::VerifyGcodeValid => self.surface_verify_gcode(project, model_bytes),
-            McpSurfaceAction::BundlePackUnpack => {
-                self.surface_bundle_pack_unpack(project, model_bytes)
+            McpSurfaceAction::BundleSeedPacked => {
+                self.surface_bundle_seed_packed(project, model_bytes)
             }
+            McpSurfaceAction::BundlePack => self.surface_bundle_pack(project, model_bytes),
+            McpSurfaceAction::BundleUnpack => self.surface_bundle_unpack(project, model_bytes),
             McpSurfaceAction::ProbeReadOnlyMutations => {
                 self.surface_probe_readonly_mutations(project, model_bytes)
             }
@@ -120,19 +146,15 @@ impl McpDriver {
         }
     }
 
-    fn surface_project_lifecycle(
+    fn surface_project_new_pure2d(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_s_proj", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+            self.prepare_surface_workspace("bdd_mcp_s_pnew", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
         let mut cap = McpSurfaceActionCapture::default();
-
-        let info = sess.call_tool_ok("project_info", json!({}))?;
-        let has_setups = info["setups"].as_array().is_some_and(|a| !a.is_empty());
-        cap.completed_tools.insert("project_info".to_string());
 
         let scratch_path = dir.join("scratch_new.chip.toml");
         let _ = sess.call_tool_ok(
@@ -146,20 +168,43 @@ impl McpDriver {
                 "stock_z": 8.0,
             }),
         )?;
+        let exists = scratch_path.is_file();
         cap.completed_tools.insert("project_new".to_string());
+        cap.passed = exists;
+        cap.detail = format!("scratch_project_exists={exists}");
+        Ok(cap)
+    }
 
-        let _ = sess.call_tool_ok(
-            "project_open",
-            json!({ "path": proj_path.display().to_string() }),
-        )?;
-        cap.completed_tools.insert("project_open".to_string());
+    fn surface_project_save(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_psave", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
 
         let saved = sess.call_tool_ok(
             "project_save",
             json!({ "output_path": proj_path.display().to_string() }),
         )?;
-        let saved_ok = saved["saved"].as_bool() == Some(true);
+        let saved_ok = saved["saved"].as_bool() == Some(true) && proj_path.is_file();
         cap.completed_tools.insert("project_save".to_string());
+        cap.passed = saved_ok;
+        cap.detail = format!("saved={saved_ok}");
+        Ok(cap)
+    }
+
+    fn surface_project_swap_machine(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_pswap", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
 
         let swap = sess.call_tool_ok(
             "project_swap_machine",
@@ -168,19 +213,19 @@ impl McpDriver {
         let swapped_id = swap["target_machine_id"].as_str().unwrap_or("");
         cap.completed_tools
             .insert("project_swap_machine".to_string());
-        cap.passed = has_setups && saved_ok && swapped_id == "milo-1.5";
-        cap.detail = format!("saved={saved_ok} target_machine_id={swapped_id}");
+        cap.passed = swapped_id == "milo-1.5";
+        cap.detail = format!("target_machine_id={swapped_id}");
         Ok(cap)
     }
 
-    fn surface_cad_inspect_and_measure(
+    fn surface_cad_inspect(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_cad", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let models = sess.call_tool_ok("project_models", json!({ "action": "list" }))?;
@@ -194,13 +239,30 @@ impl McpDriver {
         let cad_faces = cad["face_count"].as_u64().unwrap_or(0);
         cap.completed_tools.insert("cad_inspect".to_string());
 
+        cap.cad_face_count = cad_faces;
+        cap.model_count = model_count;
+        cap.passed = model_count > 0 && cad_faces > 0;
+        cap.detail = format!("models={model_count} cad_faces={cad_faces}");
+        Ok(cap)
+    }
+
+    fn surface_measure_entities(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_meas", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
         let meas = sess.call_tool_ok("measure", json!({ "mode": "entities" }))?;
         let meas_faces = meas["face_count"].as_u64().unwrap_or(0);
         cap.completed_tools.insert("measure".to_string());
 
-        cap.passed = model_count > 0 && cad_faces > 0 && meas_faces > 0;
-        cap.detail =
-            format!("models={model_count} cad_faces={cad_faces} measure_faces={meas_faces}");
+        cap.cad_face_count = meas_faces;
+        cap.passed = meas_faces > 0;
+        cap.detail = format!("measure_faces={meas_faces}");
         Ok(cap)
     }
 
@@ -270,14 +332,14 @@ impl McpDriver {
         Ok(cap)
     }
 
-    fn surface_setup_crud(
+    fn surface_setup_inspect(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_s_setup", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+            self.prepare_surface_workspace("bdd_mcp_s_sinsp", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let s_list = sess.call_tool_ok("setup_list", json!({}))?;
@@ -293,6 +355,26 @@ impl McpDriver {
         let has_wcs = s_insp.get("wcs_frame").is_some();
         cap.completed_tools.insert("setup_inspect".to_string());
 
+        cap.passed = has_wcs;
+        cap.detail = format!("setup_id={setup_id} has_wcs={has_wcs}");
+        Ok(cap)
+    }
+
+    fn surface_setup_duplicate(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_sdup", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let setup_id = project
+            .setups
+            .first()
+            .map(|s| s.id.clone())
+            .unwrap_or_else(|| "setup_1".to_string());
         let dup = sess.call_tool_ok(
             "setup_manage",
             json!({ "action": "duplicate", "setup": setup_id }),
@@ -301,22 +383,85 @@ impl McpDriver {
             .as_str()
             .or_else(|| dup["duplicated_setup_id"].as_str())
             .or_else(|| dup["id"].as_str())
-            .ok_or_else(|| {
-                StepError::Assertion(format!("setup_manage(duplicate) missing id: {dup}"))
-            })?
+            .unwrap_or("")
             .to_string();
+        cap.completed_tools.insert("setup_manage".to_string());
+
+        let s_list = sess.call_tool_ok("setup_list", json!({}))?;
+        let count = s_list["setups"].as_array().map_or(0, Vec::len);
+        cap.completed_tools.insert("setup_list".to_string());
+
+        cap.passed = !dup_id.is_empty() && count == 2;
+        cap.detail = format!("dup_id={dup_id} setup_count={count}");
+        Ok(cap)
+    }
+
+    fn surface_setup_rename_secondary(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_sren", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let sec_id = project
+            .setups
+            .get(1)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState("secondary setup".to_string()))?;
         let _ = sess.call_tool_ok(
             "setup_manage",
-            json!({ "action": "rename", "setup": dup_id, "name": "Temp Setup 2" }),
-        )?;
-        let _ = sess.call_tool_ok(
-            "setup_manage",
-            json!({ "action": "remove", "setup": dup_id }),
+            json!({ "action": "rename", "setup": sec_id, "name": "Temp Setup 2" }),
         )?;
         cap.completed_tools.insert("setup_manage".to_string());
 
-        cap.passed = has_wcs && !dup_id.is_empty();
-        cap.detail = format!("setup_id={setup_id} dup_id={dup_id} has_wcs={has_wcs}");
+        let s_list = sess.call_tool_ok("setup_list", json!({}))?;
+        let renamed = s_list["setups"].as_array().is_some_and(|arr| {
+            arr.iter().any(|s| {
+                s["id"].as_str() == Some(sec_id.as_str())
+                    && s["name"].as_str() == Some("Temp Setup 2")
+            })
+        });
+        cap.completed_tools.insert("setup_list".to_string());
+
+        cap.passed = renamed;
+        cap.detail = format!("sec_id={sec_id} renamed={renamed}");
+        Ok(cap)
+    }
+
+    fn surface_setup_remove_secondary(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_srem", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let sec_id = project
+            .setups
+            .get(1)
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState("secondary setup".to_string()))?;
+        let _ = sess.call_tool_ok(
+            "setup_manage",
+            json!({ "action": "remove", "setup": sec_id }),
+        )?;
+        cap.completed_tools.insert("setup_manage".to_string());
+
+        let s_list = sess.call_tool_ok("setup_list", json!({}))?;
+        let count = s_list["setups"].as_array().map_or(0, Vec::len);
+        let absent = s_list["setups"].as_array().is_some_and(|arr| {
+            arr.iter()
+                .all(|s| s["id"].as_str() != Some(sec_id.as_str()))
+        });
+        cap.completed_tools.insert("setup_list".to_string());
+
+        cap.passed = count == 1 && absent;
+        cap.detail = format!("removed={sec_id} setup_count={count} absent={absent}");
         Ok(cap)
     }
 
@@ -365,13 +510,13 @@ impl McpDriver {
         Ok(cap)
     }
 
-    fn surface_workholding_vise(
+    fn surface_workholding_vise_add(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_s_wh", project, model_bytes)?;
+            self.prepare_surface_workspace("bdd_mcp_s_wh_add", project, model_bytes)?;
         let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
         let mut cap = McpSurfaceActionCapture::default();
 
@@ -402,25 +547,64 @@ impl McpDriver {
         });
         cap.completed_tools.insert("workholding_list".to_string());
 
-        let wh_rem = sess.call_tool_ok(
-            "workholding_remove",
-            json!({ "setup": setup_id, "fixture": fix_id }),
-        )?;
-        let removed = wh_rem["removed_fixture_id"].as_str() == Some(fix_id.as_str());
-        cap.completed_tools.insert("workholding_remove".to_string());
-
-        cap.passed = listed && removed;
-        cap.detail = format!("fixture_id={fix_id} listed={listed} removed={removed}");
+        cap.passed = listed;
+        cap.detail = format!("fixture_id={fix_id} listed={listed}");
         Ok(cap)
     }
 
-    fn surface_keepout_lifecycle(
+    fn surface_workholding_vise_remove(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_s_ko", project, model_bytes)?;
+            self.prepare_surface_workspace("bdd_mcp_s_wh_rem", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let setup = project
+            .setups
+            .first()
+            .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+        let setup_id = setup.id.clone();
+        let fix_id = setup
+            .fixtures
+            .first()
+            .map(|f| f.id.clone())
+            .ok_or_else(|| StepError::MissingState("seeded vise fixture".to_string()))?;
+
+        let wh_rem = sess.call_tool_ok(
+            "workholding_remove",
+            json!({ "setup": setup_id, "fixture": fix_id }),
+        )?;
+        let removed_ok = wh_rem["removed_fixture_id"].as_str() == Some(fix_id.as_str());
+        cap.completed_tools.insert("workholding_remove".to_string());
+
+        let wh_list = sess.call_tool_ok("workholding_list", json!({ "setup": setup_id }))?;
+        let fixture_count: usize = wh_list["setups"]
+            .as_array()
+            .map(|setups| {
+                setups
+                    .iter()
+                    .map(|s| s["fixtures"].as_array().map_or(0, Vec::len))
+                    .sum()
+            })
+            .unwrap_or(usize::MAX);
+        cap.completed_tools.insert("workholding_list".to_string());
+
+        cap.passed = removed_ok && fixture_count == 0;
+        cap.detail =
+            format!("removed={fix_id} removed_ok={removed_ok} fixture_count={fixture_count}");
+        Ok(cap)
+    }
+
+    fn surface_keepout_add(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_ko_add", project, model_bytes)?;
         let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
         let mut cap = McpSurfaceActionCapture::default();
 
@@ -439,7 +623,6 @@ impl McpDriver {
         let listed = ko_list["keepouts"]
             .as_array()
             .is_some_and(|arr| arr.iter().any(|k| k["id"].as_str() == Some(ko_id.as_str())));
-        let _ = sess.call_tool_ok("keepout_manage", json!({ "action": "remove", "id": ko_id }))?;
         cap.completed_tools.insert("keepout_manage".to_string());
 
         cap.passed = listed;
@@ -447,14 +630,39 @@ impl McpDriver {
         Ok(cap)
     }
 
-    fn surface_catalog_and_tools(
+    fn surface_keepout_remove(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_ko_rem", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let ko_id = project
+            .avoid_regions
+            .first()
+            .map(|k| k.id.clone())
+            .ok_or_else(|| StepError::MissingState("seeded shared keep-out".to_string()))?;
+        let _ = sess.call_tool_ok("keepout_manage", json!({ "action": "remove", "id": ko_id }))?;
+        let ko_list = sess.call_tool_ok("keepout_manage", json!({ "action": "list" }))?;
+        let count = ko_list["keepouts"].as_array().map_or(usize::MAX, Vec::len);
+        cap.completed_tools.insert("keepout_manage".to_string());
+
+        cap.passed = count == 0;
+        cap.detail = format!("removed={ko_id} keepout_count={count}");
+        Ok(cap)
+    }
+
+    fn surface_shop_catalogs_list(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
             self.prepare_surface_workspace("bdd_mcp_s_cat", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), false)?;
         let mut cap = McpSurfaceActionCapture::default();
 
         let mats = sess.call_tool_ok("materials_list", json!({}))?;
@@ -468,6 +676,24 @@ impl McpDriver {
         let posts = sess.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
         let post_count = posts["posts"].as_array().map_or(0, Vec::len);
         cap.completed_tools.insert("posts_manage".to_string());
+
+        cap.material_count = mat_count;
+        cap.machine_count = mach_count;
+        cap.post_count = post_count;
+        cap.passed = mat_count >= 13 && mach_count > 0 && post_count > 0;
+        cap.detail = format!("materials={mat_count} machines={mach_count} posts={post_count}");
+        Ok(cap)
+    }
+
+    fn surface_project_tool_add(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_tadd", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
 
         let added_tool = sess.call_tool_ok(
             "tools_manage",
@@ -490,27 +716,63 @@ impl McpDriver {
                 StepError::Assertion(format!("tools_manage(add) missing tool_id: {added_tool}"))
             })?
             .to_string();
-        let _ = sess.call_tool_ok(
-            "tools_manage",
-            json!({ "action": "remove", "scope": "project", "tool": temp_tool_id }),
-        )?;
         cap.completed_tools.insert("tools_manage".to_string());
 
-        cap.passed =
-            mat_count >= 13 && mach_count > 0 && post_count > 0 && !temp_tool_id.is_empty();
-        cap.detail = format!(
-            "materials={mat_count} machines={mach_count} posts={post_count} tool={temp_tool_id}"
-        );
+        let listed = sess.call_tool_ok("tools_list", json!({ "scope": "project" }))?;
+        let found = listed["tools"].as_array().is_some_and(|arr| {
+            arr.iter()
+                .any(|t| t["id"].as_str() == Some(temp_tool_id.as_str()))
+        });
+        cap.completed_tools.insert("tools_list".to_string());
+
+        cap.passed = found;
+        cap.detail = format!("tool_id={temp_tool_id} listed={found}");
         Ok(cap)
     }
 
-    fn surface_operation_crud(
+    fn surface_project_tool_remove_spare(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (_dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_s_op", project, model_bytes)?;
+            self.prepare_surface_workspace("bdd_mcp_s_trem", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let spare_id = project
+            .tools
+            .iter()
+            .find(|t| t.id.0 == "spare_unused_mill")
+            .or_else(|| project.tools.last())
+            .map(|t| t.id.0.clone())
+            .ok_or_else(|| StepError::MissingState("seeded spare project tool".to_string()))?;
+
+        let _ = sess.call_tool_ok(
+            "tools_manage",
+            json!({ "action": "remove", "scope": "project", "tool": spare_id }),
+        )?;
+        cap.completed_tools.insert("tools_manage".to_string());
+
+        let listed = sess.call_tool_ok("tools_list", json!({ "scope": "project" }))?;
+        let absent = listed["tools"].as_array().is_some_and(|arr| {
+            arr.iter()
+                .all(|t| t["id"].as_str() != Some(spare_id.as_str()))
+        });
+        cap.completed_tools.insert("tools_list".to_string());
+
+        cap.passed = absent;
+        cap.detail = format!("removed={spare_id} absent={absent}");
+        Ok(cap)
+    }
+
+    fn surface_operation_add_facing(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_op_add", project, model_bytes)?;
         let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
         let mut cap = McpSurfaceActionCapture::default();
 
@@ -537,6 +799,32 @@ impl McpDriver {
         let insp_matched = op_insp["operation"]["id"].as_str() == Some(op_id.as_str());
         cap.completed_tools.insert("op_inspect".to_string());
 
+        cap.passed = insp_matched;
+        cap.detail = format!("op_id={op_id} inspected={insp_matched}");
+        Ok(cap)
+    }
+
+    fn surface_operation_edit_facing(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_op_edit", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let setup = project
+            .setups
+            .first()
+            .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+        let setup_id = setup.id.clone();
+        let op_id = setup
+            .operations
+            .first()
+            .map(|o| o.id.clone())
+            .ok_or_else(|| StepError::MissingState("seeded facing operation".to_string()))?;
+
         let _ = sess.call_tool_ok(
             "op_edit",
             json!({ "setup": setup_id, "op": op_id, "name": "Workflow Facing Edited" }),
@@ -549,14 +837,50 @@ impl McpDriver {
         )?;
         cap.completed_tools.insert("op_select".to_string());
 
+        let op_insp = sess.call_tool_ok("op_inspect", json!({ "setup": setup_id, "op": op_id }))?;
+        let name_ok = op_insp["operation"]["name"].as_str() == Some("Workflow Facing Edited");
+        cap.completed_tools.insert("op_inspect".to_string());
+
+        cap.passed = name_ok;
+        cap.detail = format!("op_id={op_id} name_ok={name_ok}");
+        Ok(cap)
+    }
+
+    fn surface_operation_remove_facing(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (_dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_op_rem", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let setup = project
+            .setups
+            .first()
+            .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+        let setup_id = setup.id.clone();
+        let op_id = setup
+            .operations
+            .first()
+            .map(|o| o.id.clone())
+            .ok_or_else(|| StepError::MissingState("seeded facing operation".to_string()))?;
+
         let _ = sess.call_tool_ok(
             "op_manage",
             json!({ "action": "remove", "setup": setup_id, "op": op_id }),
         )?;
         cap.completed_tools.insert("op_manage".to_string());
 
-        cap.passed = insp_matched;
-        cap.detail = format!("op_id={op_id} inspected={insp_matched}");
+        let op_list = sess.call_tool_ok("op_list", json!({ "setup": setup_id }))?;
+        let count = op_list["operations"]
+            .as_array()
+            .map_or(usize::MAX, Vec::len);
+        cap.completed_tools.insert("op_list".to_string());
+
+        cap.passed = count == 0;
+        cap.detail = format!("removed={op_id} op_count={count}");
         Ok(cap)
     }
 
@@ -592,11 +916,9 @@ impl McpDriver {
         let val_passed = val["passed"].as_bool().unwrap_or(false) && val_report.is_valid();
         cap.completed_tools.insert("validate".to_string());
 
-        cap.passed = adv.is_object() && val_passed;
-        cap.detail = format!(
-            "advisor_ok={} validate_passed={val_passed}",
-            adv.is_object()
-        );
+        cap.advisor_ok = adv.is_object();
+        cap.passed = cap.advisor_ok && val_passed;
+        cap.detail = format!("advisor_ok={} validate_passed={val_passed}", cap.advisor_ok);
         cap.validation_report = Some(val_report);
         Ok(cap)
     }
@@ -638,18 +960,15 @@ M30
         Ok(cap)
     }
 
-    fn surface_bundle_pack_unpack(
+    fn surface_bundle_seed_packed(
         &mut self,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSurfaceActionCapture, StepError> {
         let (dir, cfg_dir, proj_path, _step_path) =
-            self.prepare_surface_workspace("bdd_mcp_s_bundle", project, model_bytes)?;
+            self.prepare_surface_workspace("bdd_mcp_s_bseed", project, model_bytes)?;
         let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
-        let mut cap = McpSurfaceActionCapture::default();
-
         let chipz_path = dir.join("workflow_bundle.chipz");
-        let unpack_dir = dir.join("workflow_unpacked");
         let _ = sess.call_tool_ok(
             "project_save",
             json!({ "output_path": proj_path.display().to_string() }),
@@ -661,6 +980,62 @@ M30
                 "output_path": chipz_path.display().to_string(),
             }),
         )?;
+        self.seed_dir = Some(dir);
+        Ok(McpSurfaceActionCapture {
+            passed: chipz_path.is_file(),
+            detail: format!("seeded_bundle={}", chipz_path.display()),
+            ..McpSurfaceActionCapture::default()
+        })
+    }
+
+    fn surface_bundle_pack(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let (dir, cfg_dir, proj_path, _step_path) =
+            self.prepare_surface_workspace("bdd_mcp_s_bpack", project, model_bytes)?;
+        let mut sess = McpSession::start(Some(proj_path.clone()), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let chipz_path = dir.join("workflow_bundle.chipz");
+        let _ = sess.call_tool_ok(
+            "project_save",
+            json!({ "output_path": proj_path.display().to_string() }),
+        )?;
+        let _ = sess.call_tool_ok(
+            "bundle_manage",
+            json!({
+                "action": "pack",
+                "output_path": chipz_path.display().to_string(),
+            }),
+        )?;
+        let exists = chipz_path.is_file();
+        cap.completed_tools.insert("bundle_manage".to_string());
+        cap.passed = exists;
+        cap.detail = format!("packed_bundle_exists={exists}");
+        Ok(cap)
+    }
+
+    fn surface_bundle_unpack(
+        &mut self,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        let dir = self
+            .seed_dir
+            .clone()
+            .ok_or_else(|| StepError::MissingState("seeded packed bundle directory".to_string()))?;
+        let cfg_dir = dir.join("_cfg");
+        let proj_path = dir.join("job.chip.toml");
+        if !proj_path.is_file() {
+            let _ = self.prepare_surface_workspace("bdd_mcp_s_bunpack", project, model_bytes)?;
+        }
+        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir), true)?;
+        let mut cap = McpSurfaceActionCapture::default();
+
+        let chipz_path = dir.join("workflow_bundle.chipz");
+        let unpack_dir = dir.join("workflow_unpacked");
         let unpacked = sess.call_tool_ok(
             "bundle_manage",
             json!({

@@ -5,6 +5,7 @@
 //! `<= 5`-call MCP workflows; `InProcess`, `Cli`, and `Gui` return
 //! `StepError::NotApplicableToDriver`). Live desktop `@gui` scenarios execute over `GuiMcpLiveSession`.
 
+use chip_cam::FixtureBody;
 use chip_mcp::catalog::resources::{
     URI_MACHINES, URI_MATERIALS, URI_POSTS, URI_PROJECT_MANIFEST, URI_PROJECT_SUMMARY, URI_SAMPLES,
     URI_TEMPLATE_OPERATION, URI_TEMPLATE_SETUP, URI_TOOLS_GLOBAL,
@@ -118,58 +119,108 @@ pub fn register(reg: &mut StepRegistry) {
         "the local automation server is running in read-only mode",
         given_local_automation_server_readonly_mode,
     );
+    reg.given(
+        "a vise fixture exists on the primary setup",
+        given_vise_fixture_exists_on_primary_setup,
+    );
+    reg.given(
+        "a packed automation project bundle exists on disk",
+        given_packed_automation_bundle_exists,
+    );
 
+    reg.when("I create a pure-2D project through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::ProjectNewPure2d)
+    });
+    reg.when("I save the active project through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::ProjectSave)
+    });
     reg.when(
-        "I exercise project lifecycle and machine swap automation tools",
-        when_project_lifecycle_and_swap,
+        "I swap the project machine to milo-1.5 through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::ProjectSwapMachine),
     );
     reg.when(
-        "I run CAD inspection and entity measurement automation tools",
-        when_cad_inspect_and_measure,
+        "I inspect the project model through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::CadInspect),
+    );
+    reg.when("I measure model entities through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::MeasureEntities)
+    });
+    reg.when("I run reach analysis through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::ReachAnalysis)
+    });
+    reg.when("I list built-in samples through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::SampleCatalogList)
+    });
+    reg.when(
+        "I inspect the primary setup through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::SetupInspect),
     );
     reg.when(
-        "I run reach analysis through local automation",
-        when_reach_analysis,
+        "I duplicate the primary setup through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::SetupDuplicate),
     );
     reg.when(
-        "I list built-in samples through local automation",
-        when_sample_catalog_list,
+        "I rename the secondary setup to Temp Setup 2 through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::SetupRenameSecondary),
     );
     reg.when(
-        "I run setup list, inspect, and lifecycle automation tools",
-        when_setup_crud_lifecycle,
+        "I remove the secondary setup through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::SetupRemoveSecondary),
     );
     reg.when(
-        "I create and list a rectangular sketch through local automation",
-        when_sketch_create_and_list,
+        "I create a rectangular sketch through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::SketchCreateAndList),
+    );
+    reg.when("I add a vise fixture through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::WorkholdingViseAdd)
+    });
+    reg.when("I remove the vise fixture through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::WorkholdingViseRemove)
+    });
+    reg.when("I add a keep-out region through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::KeepoutAdd)
+    });
+    reg.when(
+        "I remove the keep-out region through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::KeepoutRemove),
+    );
+    reg.when("I list shop catalogs through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::ShopCatalogsList)
+    });
+    reg.when("I add a project tool through local automation", |w| {
+        run_surface_action(w, McpSurfaceAction::ProjectToolAdd)
+    });
+    reg.when(
+        "I remove the spare project tool through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::ProjectToolRemoveSpare),
     );
     reg.when(
-        "I add, list, and remove a vise fixture through local automation",
-        when_workholding_vise_lifecycle,
+        "I create a facing operation through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::OperationAddFacing),
     );
     reg.when(
-        "I add, list, and remove a keep-out region through local automation",
-        when_keepout_lifecycle,
+        "I edit the facing operation through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::OperationEditFacing),
     );
     reg.when(
-        "I list shop catalogs and add and remove a project tool through local automation",
-        when_catalog_and_tool_lifecycle,
-    );
-    reg.when(
-        "I create, edit, and remove a facing operation through local automation",
-        when_operation_crud_lifecycle,
+        "I remove the facing operation through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::OperationRemoveFacing),
     );
     reg.when(
         "I run the machinability advisor check through local automation",
-        when_advisor_and_validate,
+        |w| run_surface_action(w, McpSurfaceAction::AdvisorAndValidate),
     );
     reg.when(
         "I verify a valid G-code program through local automation",
-        when_verify_gcode_valid,
+        |w| run_surface_action(w, McpSurfaceAction::VerifyGcodeValid),
     );
     reg.when(
-        "I pack and unpack a portable project bundle through local automation",
-        when_bundle_pack_unpack,
+        "I pack a portable project bundle through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::BundlePack),
+    );
+    reg.when(
+        "I unpack the portable project bundle through local automation",
+        |w| run_surface_action(w, McpSurfaceAction::BundleUnpack),
     );
     reg.when_param(
         "I read the {kind:McpResourceKind} automation resource",
@@ -201,56 +252,115 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.then(
-        "project lifecycle tools confirm saved state and swapped target machine ID milo-1.5",
-        then_project_lifecycle_verified,
+        "the created pure-2D automation project exists on disk",
+        |w| check_surface(w, "mcp_project_new", &["project_new"]),
+    );
+    reg.then("local automation confirms the project saved", |w| {
+        check_surface(w, "mcp_project_save", &["project_save"])
+    });
+    reg.then(
+        "local automation reports swapped target machine ID milo-1.5",
+        |w| check_surface(w, "mcp_project_swap", &["project_swap_machine"]),
     );
     reg.then(
-        "CAD inspection and measurement report positive face counts and a non-empty model list",
-        then_cad_inspect_and_measure_verified,
+        "local automation CAD inspection reports a positive face count",
+        then_cad_inspect_positive_faces,
     );
     reg.then(
-        "reach analysis reports a positive tool diameter",
-        then_reach_analysis_verified,
+        "local automation reports a non-empty project model list",
+        then_project_model_list_non_empty,
     );
+    reg.then(
+        "local automation entity measurement reports a positive face count",
+        |w| check_surface(w, "mcp_measure", &["measure"]),
+    );
+    reg.then("reach analysis reports a positive tool diameter", |w| {
+        check_surface(w, "mcp_reach", &["reach_analyze"])
+    });
     reg.then(
         "the sample catalog reports at least 1 built-in sample",
-        then_sample_catalog_verified,
+        |w| check_surface(w, "mcp_samples", &["samples_manage"]),
     );
     reg.then(
-        "setup inspection reports a WCS frame and the duplicated setup is renamed and removed",
-        then_setup_crud_verified,
+        "local automation setup inspection reports a WCS frame",
+        |w| check_surface(w, "mcp_setup_inspect", &["setup_list", "setup_inspect"]),
+    );
+    reg.then("local automation setup listing contains 2 setups", |w| {
+        check_surface(w, "mcp_setup_dup", &["setup_manage", "setup_list"])
+    });
+    reg.then(
+        "local automation setup listing shows setup name Temp Setup 2",
+        |w| check_surface(w, "mcp_setup_rename", &["setup_manage", "setup_list"]),
+    );
+    reg.then("local automation setup listing contains 1 setup", |w| {
+        check_surface(w, "mcp_setup_remove", &["setup_manage", "setup_list"])
+    });
+    reg.then("sketch listing includes the created sketch ID", |w| {
+        check_surface(w, "mcp_sketch", &["sketch_manage", "sketch_list"])
+    });
+    reg.then(
+        "local automation workholding listing includes the added vise fixture ID",
+        |w| check_surface(w, "mcp_vise_add", &["workholding_add", "workholding_list"]),
     );
     reg.then(
-        "sketch listing includes the created sketch ID",
-        then_sketch_create_list_verified,
+        "local automation workholding listing contains 0 fixtures",
+        |w| {
+            check_surface(
+                w,
+                "mcp_vise_remove",
+                &["workholding_remove", "workholding_list"],
+            )
+        },
     );
     reg.then(
-        "the vise fixture ID is listed after adding and matches the removed fixture ID",
-        then_workholding_vise_verified,
+        "local automation keep-out listing includes the added keep-out ID",
+        |w| check_surface(w, "mcp_keepout_add", &["keepout_manage"]),
     );
     reg.then(
-        "the keep-out region ID appears in listings and is removed on request",
-        then_keepout_lifecycle_verified,
+        "local automation keep-out listing contains 0 keep-out regions",
+        |w| check_surface(w, "mcp_keepout_remove", &["keepout_manage"]),
     );
     reg.then(
-        "shop catalogs list at least 13 materials, built-in machines and posts, and the temporary tool adds and removes",
-        then_catalog_and_tool_verified,
+        "local automation lists at least 13 materials",
+        then_catalog_lists_materials,
     );
     reg.then(
-        "the facing operation ID matches inspection and lifecycle edits persist",
-        then_operation_crud_verified,
+        "local automation lists built-in machines and post-processors",
+        then_catalog_lists_machines_and_posts,
     );
     reg.then(
-        "the machinability advisor returns a structured report and project validation reports zero-errors",
-        then_advisor_and_validate_verified,
+        "local automation project tool listing includes the added tool ID",
+        |w| check_surface(w, "mcp_tool_add", &["tools_manage", "tools_list"]),
     );
     reg.then(
-        "automation G-code verification reports passed true",
-        then_verify_gcode_verified,
+        "the spare project tool is absent from local automation tool listing",
+        |w| check_surface(w, "mcp_tool_remove", &["tools_manage", "tools_list"]),
     );
+    reg.then(
+        "local automation operation inspection matches the created facing operation ID",
+        |w| check_surface(w, "mcp_op_add", &["op_add", "op_inspect"]),
+    );
+    reg.then(
+        "local automation operation inspection reflects the edited facing operation name",
+        |w| check_surface(w, "mcp_op_edit", &["op_edit", "op_select", "op_inspect"]),
+    );
+    reg.then(
+        "local automation operation listing contains 0 operations",
+        |w| check_surface(w, "mcp_op_remove", &["op_manage", "op_list"]),
+    );
+    reg.then(
+        "the machinability advisor returns a structured report",
+        then_advisor_returns_report,
+    );
+    reg.then("automation G-code verification reports passed true", |w| {
+        check_surface(w, "mcp_verify_gcode", &["verify_gcode"])
+    });
+    reg.then("the packed automation bundle archive exists on disk", |w| {
+        check_surface(w, "mcp_bundle_pack", &["bundle_manage"])
+    });
     reg.then(
         "the unpacked portable bundle writes a valid project manifest on disk",
-        then_bundle_pack_unpack_verified,
+        |w| check_surface(w, "mcp_bundle_unpack", &["bundle_manage"]),
     );
     reg.then(
         "every automation resource returns structured project, catalog, setup, and operation data",
@@ -261,12 +371,16 @@ pub fn register(reg: &mut StepRegistry) {
         then_every_guided_prompt_resolves_with_params,
     );
     reg.then(
-        "mutating tool calls are refused with write-enable guidance and the project manifest is unchanged",
-        then_readonly_mutations_refused,
+        "mutating tool calls are refused with write-enable guidance",
+        then_readonly_mutations_refused_atomic,
     );
     reg.then(
-        "out-of-workspace file paths are refused and the project manifest is unchanged",
-        then_path_traversal_refused,
+        "out-of-workspace file paths are refused",
+        then_path_traversal_refused_atomic,
+    );
+    reg.then(
+        "the read-only automation project manifest is unchanged",
+        then_readonly_manifest_unchanged,
     );
     reg.then(
         "standard-IO automation transport returns matching project names and catalog counts",
@@ -287,6 +401,25 @@ pub fn register(reg: &mut StepRegistry) {
 fn given_local_automation_server_readonly_mode(world: &mut BddWorld) -> Result<(), StepError> {
     world.mcp_automation.full_surface.readonly_mode_requested = true;
     Ok(())
+}
+
+fn given_vise_fixture_exists_on_primary_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let setup = project
+        .setups
+        .first_mut()
+        .ok_or_else(|| StepError::MissingState("primary setup".to_string()))?;
+    setup
+        .fixtures
+        .push(FixtureBody::default_vise("fix_vise_mcp", "Workflow Vise"));
+    Ok(())
+}
+
+fn given_packed_automation_bundle_exists(world: &mut BddWorld) -> Result<(), StepError> {
+    run_surface_action(world, McpSurfaceAction::BundleSeedPacked)
 }
 
 // ── Shared Surface Dispatcher ────────────────────────────────────────────────────────────────────
@@ -315,58 +448,6 @@ fn run_surface_action(world: &mut BddWorld, action: McpSurfaceAction) -> Result<
 }
 
 // ── When Steps ───────────────────────────────────────────────────────────────────────────────────
-
-fn when_project_lifecycle_and_swap(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::ProjectLifecycleAndSwap)
-}
-
-fn when_cad_inspect_and_measure(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::CadInspectAndMeasure)
-}
-
-fn when_reach_analysis(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::ReachAnalysis)
-}
-
-fn when_sample_catalog_list(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::SampleCatalogList)
-}
-
-fn when_setup_crud_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::SetupCrudLifecycle)
-}
-
-fn when_sketch_create_and_list(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::SketchCreateAndList)
-}
-
-fn when_workholding_vise_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::WorkholdingViseLifecycle)
-}
-
-fn when_keepout_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::KeepoutLifecycle)
-}
-
-fn when_catalog_and_tool_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::CatalogAndToolLifecycle)
-}
-
-fn when_operation_crud_lifecycle(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::OperationCrudLifecycle)
-}
-
-fn when_advisor_and_validate(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::AdvisorAndValidate)
-}
-
-fn when_verify_gcode_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::VerifyGcodeValid)
-}
-
-fn when_bundle_pack_unpack(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::BundlePackUnpack)
-}
 
 fn when_read_automation_resource(
     world: &mut BddWorld,
@@ -500,8 +581,69 @@ pub fn verify_mcp_surface_action_capture(
     Ok(())
 }
 
-/// Verifies read-only mutation refusal with write-enable guidance and unmodified project.
-pub fn verify_readonly_mutations_refused(
+/// Verifies CAD inspection reports a positive face count.
+pub fn verify_mcp_cad_inspect_faces(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
+    if !cap.completed_tools.contains("cad_inspect") || cap.cad_face_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "MCP CAD inspection must report > 0 faces, got {} ({})",
+            cap.cad_face_count, cap.detail
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies project model listing is non-empty.
+pub fn verify_mcp_project_model_list(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
+    if !cap.completed_tools.contains("project_models") || cap.model_count == 0 {
+        return Err(StepError::Assertion(format!(
+            "MCP project_models must list > 0 models, got {} ({})",
+            cap.model_count, cap.detail
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies materials catalog lists at least 13 built-in materials.
+pub fn verify_mcp_catalog_materials(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
+    if !cap.completed_tools.contains("materials_list") || cap.material_count < 13 {
+        return Err(StepError::Assertion(format!(
+            "MCP materials_list must list >= 13 materials, got {}",
+            cap.material_count
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies machine and post-processor catalogs are non-empty.
+pub fn verify_mcp_catalog_machines_and_posts(
+    cap: &McpSurfaceActionCapture,
+) -> Result<(), StepError> {
+    if !cap.completed_tools.contains("machines_manage")
+        || !cap.completed_tools.contains("posts_manage")
+        || cap.machine_count == 0
+        || cap.post_count == 0
+    {
+        return Err(StepError::Assertion(format!(
+            "MCP machine/post catalogs must be non-empty (machines={}, posts={})",
+            cap.machine_count, cap.post_count
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies advisor_check returned a structured report object.
+pub fn verify_mcp_advisor_report(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
+    if !cap.completed_tools.contains("advisor_check") || !cap.advisor_ok {
+        return Err(StepError::Assertion(format!(
+            "MCP advisor_check did not return a structured report: {}",
+            cap.detail
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies read-only mutation refusal with write-enable guidance (atomic check).
+pub fn verify_readonly_mutations_refused_only(
     cap: &McpReadOnlySecurityCapture,
 ) -> Result<(), StepError> {
     if !cap.mutating_calls_refused {
@@ -514,28 +656,48 @@ pub fn verify_readonly_mutations_refused(
             "read-only rejection must include write-enable guidance".to_string(),
         ));
     }
-    if !cap.project_unmodified {
-        return Err(StepError::Assertion(
-            "project manifest was modified despite read-only mutation refusal".to_string(),
-        ));
-    }
     Ok(())
 }
 
-/// Verifies path-traversal and out-of-workspace file requests are refused without mutating state.
-pub fn verify_path_traversal_refused(cap: &McpReadOnlySecurityCapture) -> Result<(), StepError> {
+/// Verifies path-traversal and out-of-workspace file requests are refused (atomic check).
+pub fn verify_path_traversal_refused_only(
+    cap: &McpReadOnlySecurityCapture,
+) -> Result<(), StepError> {
     if !cap.traversal_path_refused || !cap.sibling_escape_path_refused {
         return Err(StepError::Assertion(format!(
             "out-of-workspace path requests must be refused (traversal_refused={}, sibling_refused={})",
             cap.traversal_path_refused, cap.sibling_escape_path_refused
         )));
     }
+    Ok(())
+}
+
+/// Verifies the read-only automation project manifest remained unchanged.
+pub fn verify_readonly_manifest_unchanged(
+    cap: &McpReadOnlySecurityCapture,
+) -> Result<(), StepError> {
     if !cap.project_unmodified {
         return Err(StepError::Assertion(
-            "project manifest was modified despite path-confinement rejection".to_string(),
+            "project manifest was modified despite read-only enforcement".to_string(),
         ));
     }
     Ok(())
+}
+
+/// Verifies read-only mutation refusal with write-enable guidance and unmodified project.
+#[cfg(test)]
+pub fn verify_readonly_mutations_refused(
+    cap: &McpReadOnlySecurityCapture,
+) -> Result<(), StepError> {
+    verify_readonly_mutations_refused_only(cap)?;
+    verify_readonly_manifest_unchanged(cap)
+}
+
+/// Verifies path-traversal and out-of-workspace file requests are refused without mutating state.
+#[cfg(test)]
+pub fn verify_path_traversal_refused(cap: &McpReadOnlySecurityCapture) -> Result<(), StepError> {
+    verify_path_traversal_refused_only(cap)?;
+    verify_readonly_manifest_unchanged(cap)
 }
 
 /// Verifies a domain tool group capture (retained for existing negative tests).
@@ -757,95 +919,62 @@ fn check_surface(world: &mut BddWorld, label: &str, required: &[&str]) -> Result
     verify_mcp_surface_action_capture(&cap, required)
 }
 
-fn then_project_lifecycle_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(
-        world,
-        "mcp_project_lifecycle",
-        &[
-            "project_info",
-            "project_new",
-            "project_open",
-            "project_save",
-            "project_swap_machine",
-        ],
-    )
+fn then_cad_inspect_positive_faces(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .mcp_automation
+        .full_surface
+        .surface_action
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    world.record_observation("mcp_cad_faces", cap.cad_face_count.to_string());
+    verify_mcp_cad_inspect_faces(&cap)
 }
 
-fn then_cad_inspect_and_measure_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(
-        world,
-        "mcp_cad_measure",
-        &["project_models", "cad_inspect", "measure"],
-    )
+fn then_project_model_list_non_empty(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .mcp_automation
+        .full_surface
+        .surface_action
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    world.record_observation("mcp_model_count", cap.model_count.to_string());
+    verify_mcp_project_model_list(&cap)
 }
 
-fn then_reach_analysis_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(world, "mcp_reach", &["reach_analyze"])
+fn then_catalog_lists_materials(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .mcp_automation
+        .full_surface
+        .surface_action
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    world.record_observation("mcp_materials", cap.material_count.to_string());
+    verify_mcp_catalog_materials(&cap)
 }
 
-fn then_sample_catalog_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(world, "mcp_samples", &["samples_manage"])
+fn then_catalog_lists_machines_and_posts(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .mcp_automation
+        .full_surface
+        .surface_action
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    world.record_observation(
+        "mcp_machines_posts",
+        format!("machines={} posts={}", cap.machine_count, cap.post_count),
+    );
+    verify_mcp_catalog_machines_and_posts(&cap)
 }
 
-fn then_setup_crud_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(
-        world,
-        "mcp_setup_crud",
-        &["setup_list", "setup_inspect", "setup_manage"],
-    )
-}
-
-fn then_sketch_create_list_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(world, "mcp_sketch", &["sketch_manage", "sketch_list"])
-}
-
-fn then_workholding_vise_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(
-        world,
-        "mcp_workholding",
-        &["workholding_add", "workholding_list", "workholding_remove"],
-    )
-}
-
-fn then_keepout_lifecycle_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(world, "mcp_keepout", &["keepout_manage"])
-}
-
-fn then_catalog_and_tool_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(
-        world,
-        "mcp_catalog_tools",
-        &[
-            "materials_list",
-            "machines_manage",
-            "posts_manage",
-            "tools_manage",
-        ],
-    )
-}
-
-fn then_operation_crud_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(
-        world,
-        "mcp_op_crud",
-        &["op_add", "op_inspect", "op_edit", "op_select", "op_manage"],
-    )
-}
-
-fn then_advisor_and_validate_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(
-        world,
-        "mcp_advisor_validate",
-        &["advisor_check", "validate"],
-    )
-}
-
-fn then_verify_gcode_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(world, "mcp_verify_gcode", &["verify_gcode"])
-}
-
-fn then_bundle_pack_unpack_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    check_surface(world, "mcp_bundle", &["bundle_manage"])
+fn then_advisor_returns_report(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .mcp_automation
+        .full_surface
+        .surface_action
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_full_surface.surface_action".to_string()))?;
+    world.record_observation("mcp_advisor_ok", cap.advisor_ok.to_string());
+    verify_mcp_advisor_report(&cap)
 }
 
 fn then_every_automation_resource_returns_structured_data(
@@ -873,28 +1002,37 @@ fn then_every_guided_prompt_resolves_with_params(world: &mut BddWorld) -> Result
     verify_mcp_prompts_capture(&cap)
 }
 
-fn then_readonly_mutations_refused(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_readonly_mutations_refused_atomic(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world.mcp_automation.full_surface.readonly_security.clone();
     world.record_observation(
         "readonly_mutations_refused",
         format!(
-            "refused={} guidance={} unmodified={}",
-            cap.mutating_calls_refused, cap.refused_with_write_guidance, cap.project_unmodified
+            "refused={} guidance={}",
+            cap.mutating_calls_refused, cap.refused_with_write_guidance
         ),
     );
-    verify_readonly_mutations_refused(&cap)
+    verify_readonly_mutations_refused_only(&cap)
 }
 
-fn then_path_traversal_refused(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_path_traversal_refused_atomic(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world.mcp_automation.full_surface.readonly_security.clone();
     world.record_observation(
         "path_traversal_refused",
         format!(
-            "traversal={} sibling={} unmodified={}",
-            cap.traversal_path_refused, cap.sibling_escape_path_refused, cap.project_unmodified
+            "traversal={} sibling={}",
+            cap.traversal_path_refused, cap.sibling_escape_path_refused
         ),
     );
-    verify_path_traversal_refused(&cap)
+    verify_path_traversal_refused_only(&cap)
+}
+
+fn then_readonly_manifest_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world.mcp_automation.full_surface.readonly_security.clone();
+    world.record_observation(
+        "readonly_manifest_unchanged",
+        cap.project_unmodified.to_string(),
+    );
+    verify_readonly_manifest_unchanged(&cap)
 }
 
 fn then_stdio_transport_returns_consistent_results(world: &mut BddWorld) -> Result<(), StepError> {

@@ -1133,6 +1133,62 @@ pub trait BddDriver {
         ))
     }
 
+    /// Promotes an operation's local keep-out selections into a project-level shared keep-out.
+    fn promote_local_keepout_to_shared(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _op_idx: usize,
+    ) -> Result<String, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "promote local keep-out to shared region",
+        ))
+    }
+
+    /// Detaches a linked shared keep-out region back into independent local selections on an op.
+    fn detach_shared_keepout_to_local(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _op_idx: usize,
+        _shared_id: &str,
+    ) -> Result<bool, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "detach shared keep-out back to local selections",
+        ))
+    }
+
+    /// Updates a dowel pin and clamp on a modular fixture plate.
+    fn update_fixture_plate_hardware(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _fixture_idx: usize,
+        _updated_pin: chip_cam::FixturePlatePin,
+        _updated_clamp: chip_cam::FixturePlateClamp,
+    ) -> Result<(bool, bool), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "update modular fixture plate pin and clamp",
+        ))
+    }
+
+    /// Removes a hardware item (pin or clamp) by ID from a modular fixture plate.
+    fn remove_fixture_plate_hardware(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _setup_idx: usize,
+        _fixture_idx: usize,
+        _remove_hardware_id: &str,
+    ) -> Result<bool, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "remove modular fixture plate hardware",
+        ))
+    }
+
     /// Generates all dirty setups in `project` through this driver's native `generate_project`
     /// implementation, updating `cache` and operation statuses cleanly.
     #[allow(clippy::too_many_arguments)]
@@ -1369,6 +1425,32 @@ pub trait BddDriver {
         Err(not_applicable(
             self.kind(),
             "MCP-only HTTP idle session expiry",
+        ))
+    }
+
+    /// Waits past `session_idle_ttl` and captures the post-expiry active session count.
+    fn mcp_http_expire_idle_session(
+        &mut self,
+        _session_id: &str,
+        _original_client_name: &str,
+        _original_client_version: Option<&str>,
+        _wait_ms: u64,
+    ) -> Result<McpHttpIdleExpiryCapture, StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP idle session expiry",
+        ))
+    }
+
+    /// Sends a follow-up request carrying an expired `Mcp-Session-Id` and captures revived identity.
+    fn mcp_http_followup_expired_session(
+        &mut self,
+        _session_id: &str,
+        _capture: &mut McpHttpIdleExpiryCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "MCP-only HTTP expired session follow-up",
         ))
     }
 

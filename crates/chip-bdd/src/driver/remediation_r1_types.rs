@@ -50,26 +50,50 @@ pub enum McpEdgeWorkflowRequest<'a> {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
-    EditSketchEntities {
+    MoveSketchCircle {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
-    ManageSpecialtyCutters {
+    ToggleSketchCircleConstruction {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
-    ManageCustomMachineProfile {
+    ExtractSketchFeatures {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
-    ManageCustomPostProfile {
+    RemoveSketchCircle {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
-    RejectBuiltinProfileEdits {
+    RemoveParametricSketch {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
+    AddSpecialtyCutters {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    EditProjectCutterAndPreset {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    SeedCustomMachineProfile,
+    SeedExportedMachineProfile,
+    CloneCustomMachineProfile,
+    EditCustomMachineProfile,
+    ExportCustomMachineProfile,
+    DeleteCustomMachineProfile,
+    ImportCustomMachineProfile,
+    SeedCustomPostProfile,
+    SeedExportedPostProfile,
+    CloneCustomPostProfile,
+    EditCustomPostProfile,
+    ExportCustomPostProfile,
+    DeleteCustomPostProfile,
+    ImportCustomPostProfile,
+    RejectBuiltinMachineEdit,
+    RejectBuiltinPostEdit,
     VerifyBackplotStockKind {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
@@ -104,6 +128,7 @@ pub enum McpEdgeWorkflowOutcome {
     BackplotVerified(McpBackplotStockCapture),
     ExtendedSimProbes(McpExtendedSimProbesCapture),
     RejectionObserved { rejected: bool, detail: String },
+    Seeded,
 }
 
 /// Outcome of rotary setup, stock modes, WCS datums, and part poses.
@@ -161,8 +186,16 @@ pub struct McpProfilesLifecycleCapture {
     pub tool_edited_duplicated_and_preset_added: bool,
     pub referenced_tool_removal_rejected: bool,
     pub machine_clone_edit_export_import_ok: bool,
+    pub machine_listed: bool,
+    pub machine_absent: bool,
+    pub machine_updated: bool,
+    pub machine_exported_exists: bool,
     pub builtin_machine_edit_rejected: bool,
     pub post_clone_edit_export_import_ok: bool,
+    pub post_listed: bool,
+    pub post_absent: bool,
+    pub post_updated: bool,
+    pub post_exported_exists: bool,
     pub builtin_post_edit_rejected: bool,
 }
 

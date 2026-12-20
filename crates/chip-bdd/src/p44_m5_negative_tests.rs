@@ -49,6 +49,7 @@ fn ok_op_keepout() -> OpKeepoutCrudCapture {
         keepout_linked_and_unlinked: true,
         keepout_applied_to_setup: true,
         temp_keepout_removed: true,
+        ..Default::default()
     }
 }
 
@@ -64,6 +65,7 @@ fn ok_tools_crud() -> ToolsFullCrudCapture {
         unused_pruned_count: 4,
         forced_remove_succeeded: true,
         forced_remove_detached_op: true,
+        ..Default::default()
     }
 }
 
@@ -77,6 +79,7 @@ fn ok_workholding_samples() -> WorkholdingSamplesCapture {
         sample_step_generated: true,
         sample_step_face_count: 12,
         sample_step_bounds_valid: true,
+        ..Default::default()
     }
 }
 
@@ -94,6 +97,7 @@ fn ok_verify_gcode() -> VerifyGcodeFlagsCapture {
         strict_warning_exit_nonzero: true,
         strict_crash_exit_nonzero: true,
         strict_crash_critical_count: 1,
+        ..Default::default()
     }
 }
 

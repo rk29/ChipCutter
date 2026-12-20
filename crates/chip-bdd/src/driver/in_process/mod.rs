@@ -1179,6 +1179,52 @@ impl BddDriver for InProcessDriver {
         )
     }
 
+    fn promote_local_keepout_to_shared(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+    ) -> Result<String, StepError> {
+        self.promote_local_keepout_to_shared_impl(project, setup_idx, op_idx)
+    }
+
+    fn detach_shared_keepout_to_local(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        op_idx: usize,
+        shared_id: &str,
+    ) -> Result<bool, StepError> {
+        self.detach_shared_keepout_to_local_impl(project, setup_idx, op_idx, shared_id)
+    }
+
+    fn update_fixture_plate_hardware(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        fixture_idx: usize,
+        updated_pin: chip_cam::FixturePlatePin,
+        updated_clamp: chip_cam::FixturePlateClamp,
+    ) -> Result<(bool, bool), StepError> {
+        self.update_fixture_plate_hardware_impl(
+            project,
+            setup_idx,
+            fixture_idx,
+            updated_pin,
+            updated_clamp,
+        )
+    }
+
+    fn remove_fixture_plate_hardware(
+        &mut self,
+        project: &mut ProjectDocument,
+        setup_idx: usize,
+        fixture_idx: usize,
+        remove_hardware_id: &str,
+    ) -> Result<bool, StepError> {
+        self.remove_fixture_plate_hardware_impl(project, setup_idx, fixture_idx, remove_hardware_id)
+    }
+
     fn drive_gui_r3(
         &mut self,
         app: &mut chip_gui::app::ChipCutterApp,

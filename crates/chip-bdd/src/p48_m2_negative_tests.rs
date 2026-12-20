@@ -59,8 +59,11 @@ use crate::{
         project_dispatch_cache_p45::{
             BackplotBindingObservation, KeepoutPlateMutationObservation,
             verify_backplot_machine_warnings, verify_backplot_rotary_autofit,
-            verify_backplot_single_stock_binding, verify_fixture_plate_hardware_mutations,
-            verify_keepout_promote_and_detach,
+            verify_backplot_single_stock_binding, verify_detached_shared_keepout_unlinked,
+            verify_fixture_plate_hardware_mutations, verify_keepout_promote_and_detach,
+            verify_op_links_promoted_shared_keepout, verify_op_restores_local_keepout_selections,
+            verify_plate_clamp_yaw, verify_plate_datum_pin_protrusion,
+            verify_plate_stop_pin_absent, verify_promoted_shared_keepout_present,
         },
         simulation::{
             backplot_extended::{
@@ -339,6 +342,52 @@ fn negative_project_keepout_and_fixture_plate_mutation_verifiers() {
         verify_fixture_plate_hardware_mutations(&project, 0, &empty_obs),
         Err(StepError::Assertion(_))
     ));
+    // Single-action current-state atomic verifiers for promoted keep-out, detach, and plate hardware:
+    assert!(matches!(
+        verify_promoted_shared_keepout_present(&project, &empty_obs),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_op_restores_local_keepout_selections(&project, 0, &empty_obs),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_plate_datum_pin_protrusion(&project, 0, &empty_obs),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_plate_clamp_yaw(&project, 0, &empty_obs),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(matches!(
+        verify_plate_stop_pin_absent(&project, 0, &empty_obs),
+        Err(StepError::Assertion(_))
+    ));
+
+    // Verify op-link and unlink verifiers fail when violated:
+    let mut linked_proj = ProjectDocument::new("linked_proj");
+    let mut op = chip_cam::Operation::new("op1", "Face", chip_cam::OperationKind::Facing);
+    op.avoid.shared_region_ids.push("sh_1".to_string());
+    linked_proj.setups[0].operations.push(op);
+    let mut linked_obs = empty_obs.clone();
+    linked_obs.outcome = Some(DriverKeepoutPlateMutationOutcome {
+        promoted_shared_id: "sh_1".to_string(),
+        ..Default::default()
+    });
+    assert!(verify_op_links_promoted_shared_keepout(&linked_proj, 0, &linked_obs).is_ok());
+    assert!(matches!(
+        verify_detached_shared_keepout_unlinked(&linked_proj, 0, &linked_obs),
+        Err(StepError::Assertion(_))
+    ));
+    linked_proj.setups[0].operations[0]
+        .avoid
+        .shared_region_ids
+        .clear();
+    assert!(matches!(
+        verify_op_links_promoted_shared_keepout(&linked_proj, 0, &linked_obs),
+        Err(StepError::Assertion(_))
+    ));
+    assert!(verify_detached_shared_keepout_unlinked(&linked_proj, 0, &linked_obs).is_ok());
 }
 
 // ── 3. behavior/cad/ negative assertions ─────────────────────────────────────────────────────────

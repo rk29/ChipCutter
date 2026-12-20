@@ -91,8 +91,14 @@ impl CliDriver {
                     extra_model_files,
                 )?,
             )),
-            CliR2Action::SketchEditToggleRemove => Ok(CliR2Outcome::SketchEdit(
-                self.r2_sketch_edit_toggle_remove(project, model_bytes, extra_model_files)?,
+            CliR2Action::SketchMoveEntity => Ok(CliR2Outcome::SketchEdit(
+                self.r2_sketch_move_entity(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::SketchSetConstruction => Ok(CliR2Outcome::SketchEdit(
+                self.r2_sketch_set_construction(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::SketchRemoveEntity => Ok(CliR2Outcome::SketchEdit(
+                self.r2_sketch_remove_entity(project, model_bytes, extra_model_files)?,
             )),
             CliR2Action::SketchExtractAlignedFeatures => Ok(CliR2Outcome::SketchExtract(
                 self.r2_sketch_extract_aligned(project, model_bytes, extra_model_files)?,
@@ -103,17 +109,42 @@ impl CliDriver {
             CliR2Action::SketchRejectMisalignedSideFace => Ok(CliR2Outcome::SketchMisaligned(
                 self.r2_sketch_reject_misaligned(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::ToolsProjectAddAndEdit => Ok(CliR2Outcome::ToolsProjectEdit(
-                self.r2_tools_project_add_and_edit(project, model_bytes, extra_model_files)?,
+            CliR2Action::ToolsProjectAddDovetail => Ok(CliR2Outcome::ToolsProjectEdit(
+                self.r2_tools_project_add_dovetail(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::ToolsGlobalLibraryCrud => Ok(CliR2Outcome::ToolsGlobalCrud(
-                self.r2_tools_global_library_crud(project, model_bytes, extra_model_files)?,
+            CliR2Action::ToolsProjectEditFlat => Ok(CliR2Outcome::ToolsProjectEdit(
+                self.r2_tools_project_edit_flat(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::ToolsGlobalSeedFlat => {
+                self.r2_tools_global_seed_flat()?;
+                Ok(CliR2Outcome::Seeded)
+            }
+            CliR2Action::ToolsGlobalAdd => {
+                Ok(CliR2Outcome::ToolsGlobalCrud(self.r2_tools_global_add()?))
+            }
+            CliR2Action::ToolsGlobalListPreferred => Ok(CliR2Outcome::ToolsGlobalCrud(
+                self.r2_tools_global_list_preferred()?,
+            )),
+            CliR2Action::ToolsGlobalDuplicate => Ok(CliR2Outcome::ToolsGlobalCrud(
+                self.r2_tools_global_duplicate()?,
+            )),
+            CliR2Action::ToolsGlobalRemove => Ok(CliR2Outcome::ToolsGlobalCrud(
+                self.r2_tools_global_remove()?,
             )),
             CliR2Action::ToolsRejectInvalidAndDuplicate => Ok(CliR2Outcome::ToolsRejectInvalid(
                 self.r2_tools_reject_invalid_and_dup(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::ToolsPresetsAuthorAndDelete => Ok(CliR2Outcome::PresetsCrud(
-                self.r2_tools_presets_author_and_delete(project, model_bytes, extra_model_files)?,
+            CliR2Action::ToolsPresetAddManual => Ok(CliR2Outcome::PresetsCrud(
+                self.r2_tools_preset_add_manual(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::ToolsPresetAddDerived => Ok(CliR2Outcome::PresetsCrud(
+                self.r2_tools_preset_add_derived(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::ToolsPresetOverwriteManual => Ok(CliR2Outcome::PresetsCrud(
+                self.r2_tools_preset_overwrite_manual(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::ToolsPresetDeleteDerived => Ok(CliR2Outcome::PresetsCrud(
+                self.r2_tools_preset_delete_derived(project, model_bytes, extra_model_files)?,
             )),
             CliR2Action::ToolsCalcRadialChipThinning => Ok(CliR2Outcome::CalcThinning(
                 self.r2_tools_calc_radial_chip_thinning()?,
@@ -133,14 +164,29 @@ impl CliDriver {
             CliR2Action::SetupConfigureWcsPinAndAlign => Ok(CliR2Outcome::WcsPinAlign(
                 self.r2_setup_wcs_pin_and_align(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::SetupCarryoverLinkAndClear => Ok(CliR2Outcome::CarryoverLinkClear(
-                self.r2_setup_carryover_link_and_clear(project, model_bytes, extra_model_files)?,
+            CliR2Action::SetupCarryoverLink => Ok(CliR2Outcome::CarryoverLinkClear(
+                self.r2_setup_carryover_link(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::SetupCarryoverClear => Ok(CliR2Outcome::CarryoverLinkClear(
+                self.r2_setup_carryover_clear(project, model_bytes, extra_model_files)?,
             )),
             CliR2Action::SetupRejectInvalidStockAndWcs => Ok(CliR2Outcome::SetupRejectInvalid(
                 self.r2_setup_reject_invalid_stock_wcs(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::SetupRotaryPostAndTargetBodies => Ok(CliR2Outcome::RotaryPostBodies(
-                self.r2_setup_rotary_post_and_bodies(project, model_bytes, extra_model_files)?,
+            CliR2Action::SetupEnableIndexedRotary => Ok(CliR2Outcome::RotaryPostBodies(
+                self.r2_setup_enable_indexed_rotary(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::SetupDisableRotary => Ok(CliR2Outcome::RotaryPostBodies(
+                self.r2_setup_disable_rotary(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::SetupSetPostGrbl => Ok(CliR2Outcome::RotaryPostBodies(
+                self.r2_setup_set_post_grbl(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::SetupRestrictTargetBodies => Ok(CliR2Outcome::RotaryPostBodies(
+                self.r2_setup_restrict_target_bodies(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::SetupClearTargetBodies => Ok(CliR2Outcome::RotaryPostBodies(
+                self.r2_setup_clear_target_bodies(project, model_bytes, extra_model_files)?,
             )),
             CliR2Action::TransformAtScope(scope) => Ok(CliR2Outcome::TransformScope(
                 self.r2_transform_at_scope(scope, project, model_bytes, extra_model_files)?,
@@ -148,21 +194,46 @@ impl CliDriver {
             CliR2Action::TransformRejectNonRigidSetup => Ok(CliR2Outcome::TransformNonRigidReject(
                 self.r2_transform_reject_non_rigid(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::OpAuthorStrategyFamily(family) => Ok(CliR2Outcome::OpStrategyFamily(
-                self.r2_op_author_strategy_family(family, project, model_bytes, extra_model_files)?,
+            CliR2Action::OpAddStrategyFamily(family) => Ok(CliR2Outcome::OpStrategyFamily(
+                self.r2_op_add_strategy_family(family, project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::OpEditStrategyFamily(family) => Ok(CliR2Outcome::OpStrategyFamily(
+                self.r2_op_edit_strategy_family(family, project, model_bytes, extra_model_files)?,
             )),
             CliR2Action::OpSelectCadAndSketch => Ok(CliR2Outcome::OpSelectBind(
                 self.r2_op_select_cad_and_sketch(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::OpLifecycleCommands => Ok(CliR2Outcome::OpLifecycle(
-                self.r2_op_lifecycle_commands(project, model_bytes, extra_model_files)?,
+            CliR2Action::OpSuppressSingle => Ok(CliR2Outcome::OpLifecycle(
+                self.r2_op_suppress_single(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::OpDuplicateSingle => Ok(CliR2Outcome::OpLifecycle(
+                self.r2_op_duplicate_single(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::OpReorderSingle => Ok(CliR2Outcome::OpLifecycle(
+                self.r2_op_reorder_single(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::OpRemoveSingle => Ok(CliR2Outcome::OpLifecycle(
+                self.r2_op_remove_single(project, model_bytes, extra_model_files)?,
             )),
             CliR2Action::OpRejectInvalidInputs => Ok(CliR2Outcome::OpRejectInvalid(
                 self.r2_op_reject_invalid_inputs(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::WorkholdingParametricKind(kind) => Ok(CliR2Outcome::WorkholdingFixture(
-                self.r2_workholding_parametric_kind(kind, project, model_bytes, extra_model_files)?,
-            )),
+            CliR2Action::WorkholdingAddParametricKind(kind) => Ok(
+                CliR2Outcome::WorkholdingFixture(self.r2_workholding_add_parametric_kind(
+                    kind,
+                    project,
+                    model_bytes,
+                    extra_model_files,
+                )?),
+            ),
+            CliR2Action::WorkholdingRemoveParametricKind(kind) => Ok(
+                CliR2Outcome::WorkholdingFixture(self.r2_workholding_remove_parametric_kind(
+                    kind,
+                    project,
+                    model_bytes,
+                    extra_model_files,
+                )?),
+            ),
             CliR2Action::WorkholdingPlatePinAndClamp => Ok(CliR2Outcome::WorkholdingPlate(
                 self.r2_workholding_plate_pin_and_clamp(project, model_bytes, extra_model_files)?,
             )),
@@ -174,25 +245,61 @@ impl CliDriver {
                     self.r2_workholding_reject_invalid(project, model_bytes, extra_model_files)?,
                 ))
             }
-            CliR2Action::ProjectCreatePropertiesAndSave => Ok(CliR2Outcome::ProjectLifecycle(
-                self.r2_project_create_props_save(project, model_bytes, extra_model_files)?,
+            CliR2Action::ProjectNewPure2d => Ok(CliR2Outcome::ProjectLifecycle(
+                self.r2_project_new_pure_2d()?,
             )),
-            CliR2Action::ProjectMachineSwapPreviewAndApply => Ok(CliR2Outcome::MachineSwap(
-                self.r2_project_machine_swap(project, model_bytes, extra_model_files)?,
+            CliR2Action::ProjectSetPropertiesMaterial => Ok(CliR2Outcome::ProjectLifecycle(
+                self.r2_project_set_properties_material(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::KeepoutAuthorApplyAndRemove => Ok(CliR2Outcome::KeepoutLifecycle(
-                self.r2_keepout_author_apply_remove(project, model_bytes, extra_model_files)?,
+            CliR2Action::ProjectCanonicalSave => Ok(CliR2Outcome::ProjectLifecycle(
+                self.r2_project_canonical_save(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::ProfileCustomRoundTrip(domain) => Ok(CliR2Outcome::ProfileRoundTrip(
-                self.r2_profile_custom_round_trip(domain, project, model_bytes, extra_model_files)?,
+            CliR2Action::ProjectMachineSwapDryRun => Ok(CliR2Outcome::MachineSwap(
+                self.r2_project_machine_swap_dry_run(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::ProfileRejectBuiltinMutation(domain) => Ok(
-                CliR2Outcome::ProfileBuiltinReject(self.r2_profile_reject_builtin_mutation(
-                    domain,
-                    project,
-                    model_bytes,
-                    extra_model_files,
-                )?),
+            CliR2Action::ProjectMachineSwapApply => Ok(CliR2Outcome::MachineSwap(
+                self.r2_project_machine_swap_apply(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::KeepoutAddBox => Ok(CliR2Outcome::KeepoutLifecycle(
+                self.r2_keepout_add_box(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::KeepoutEditClearance => Ok(CliR2Outcome::KeepoutLifecycle(
+                self.r2_keepout_edit_clearance(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::KeepoutApplyToSetup => Ok(CliR2Outcome::KeepoutLifecycle(
+                self.r2_keepout_apply_to_setup(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::KeepoutRemoveBox => Ok(CliR2Outcome::KeepoutLifecycle(
+                self.r2_keepout_remove_box(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::ProfileCustomSeedCloned(domain) => {
+                self.r2_profile_seed_cloned(domain)?;
+                Ok(CliR2Outcome::Seeded)
+            }
+            CliR2Action::ProfileCustomSeedExported(domain) => {
+                self.r2_profile_seed_exported(domain)?;
+                Ok(CliR2Outcome::Seeded)
+            }
+            CliR2Action::ProfileCustomClone(domain) => Ok(CliR2Outcome::ProfileRoundTrip(
+                self.r2_profile_custom_clone(domain)?,
+            )),
+            CliR2Action::ProfileCustomEdit(domain) => Ok(CliR2Outcome::ProfileRoundTrip(
+                self.r2_profile_custom_edit(domain)?,
+            )),
+            CliR2Action::ProfileCustomExport(domain) => Ok(CliR2Outcome::ProfileRoundTrip(
+                self.r2_profile_custom_export(domain)?,
+            )),
+            CliR2Action::ProfileCustomDelete(domain) => Ok(CliR2Outcome::ProfileRoundTrip(
+                self.r2_profile_custom_delete(domain)?,
+            )),
+            CliR2Action::ProfileCustomImport(domain) => Ok(CliR2Outcome::ProfileRoundTrip(
+                self.r2_profile_custom_import(domain)?,
+            )),
+            CliR2Action::ProfileRejectBuiltinEdit(domain) => Ok(
+                CliR2Outcome::ProfileBuiltinReject(self.r2_profile_reject_builtin_edit(domain)?),
+            ),
+            CliR2Action::ProfileRejectBuiltinDelete(domain) => Ok(
+                CliR2Outcome::ProfileBuiltinReject(self.r2_profile_reject_builtin_delete(domain)?),
             ),
             CliR2Action::PipelineFilteredGenerateClData => Ok(CliR2Outcome::FilteredGenerateCl(
                 self.r2_pipeline_filtered_generate_cl(project, model_bytes, extra_model_files)?,
@@ -200,8 +307,11 @@ impl CliDriver {
             CliR2Action::PipelineInspectStepMeshSvg => Ok(CliR2Outcome::InspectFormats(
                 self.r2_pipeline_inspect_formats(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::PipelineAdvisorCheckAndFix => Ok(CliR2Outcome::AdvisorFix(
-                self.r2_pipeline_advisor_check_and_fix(project, model_bytes, extra_model_files)?,
+            CliR2Action::PipelineAdvisorStrictCheck => Ok(CliR2Outcome::AdvisorFix(
+                self.r2_pipeline_advisor_strict_check(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::PipelineAdvisorAutoFix => Ok(CliR2Outcome::AdvisorFix(
+                self.r2_pipeline_advisor_auto_fix(project, model_bytes, extra_model_files)?,
             )),
             CliR2Action::PipelineReachAnalysis => Ok(CliR2Outcome::ReachAnalysis(
                 self.r2_pipeline_reach_analysis(project, model_bytes, extra_model_files)?,
@@ -219,11 +329,20 @@ impl CliDriver {
             CliR2Action::PipelineValidatePhysicsPass => Ok(CliR2Outcome::ValidatePhysicsPass(
                 self.r2_pipeline_validate_physics_pass(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::PipelineValidateRejectInvalidAndStrict => {
-                Ok(CliR2Outcome::ValidateRejections(
-                    self.r2_pipeline_validate_rejections(project, model_bytes, extra_model_files)?,
-                ))
-            }
+            CliR2Action::PipelineValidateRejectMissingTool => Ok(CliR2Outcome::ValidateRejections(
+                self.r2_pipeline_validate_reject_missing_tool(
+                    project,
+                    model_bytes,
+                    extra_model_files,
+                )?,
+            )),
+            CliR2Action::PipelineValidateRejectStrictPhysics => Ok(
+                CliR2Outcome::ValidateRejections(self.r2_pipeline_validate_reject_strict_physics(
+                    project,
+                    model_bytes,
+                    extra_model_files,
+                )?),
+            ),
             CliR2Action::PipelineSimulateRayProbesAndFinish => Ok(CliR2Outcome::SimulateMetrology(
                 self.r2_pipeline_simulate_metrology(project, model_bytes, extra_model_files)?,
             )),
@@ -233,8 +352,15 @@ impl CliDriver {
             CliR2Action::PipelineReloadStepInPlace => Ok(CliR2Outcome::ReloadStep(
                 self.r2_pipeline_reload_step(project, model_bytes, extra_model_files)?,
             )),
-            CliR2Action::PipelineBundlePackAndUnpack => Ok(CliR2Outcome::BundleRoundTrip(
-                self.r2_pipeline_bundle_round_trip(project, model_bytes, extra_model_files)?,
+            CliR2Action::PipelineBundleSeedPacked => {
+                self.r2_pipeline_bundle_seed_packed(project, model_bytes, extra_model_files)?;
+                Ok(CliR2Outcome::Seeded)
+            }
+            CliR2Action::PipelineBundlePack => Ok(CliR2Outcome::BundleRoundTrip(
+                self.r2_pipeline_bundle_pack(project, model_bytes, extra_model_files)?,
+            )),
+            CliR2Action::PipelineBundleUnpack => Ok(CliR2Outcome::BundleRoundTrip(
+                self.r2_pipeline_bundle_unpack(project)?,
             )),
         }
     }

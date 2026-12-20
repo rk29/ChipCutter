@@ -67,6 +67,7 @@ use crate::{
 pub struct McpDriver {
     workspaces: TempWorkspacePool,
     active_http: Option<http_sessions::LiveLoopbackMcpHttp>,
+    pub(super) seed_dir: Option<PathBuf>,
 }
 
 /// Active JSON-RPC 2.0 `McpServer<HeadlessMcpBackend>` session initialized with handshake.
@@ -1275,6 +1276,29 @@ impl BddDriver for McpDriver {
         )
     }
 
+    fn mcp_http_expire_idle_session(
+        &mut self,
+        session_id: &str,
+        original_client_name: &str,
+        original_client_version: Option<&str>,
+        wait_ms: u64,
+    ) -> Result<crate::driver::McpHttpIdleExpiryCapture, StepError> {
+        self.mcp_http_expire_idle_session_impl(
+            session_id,
+            original_client_name,
+            original_client_version,
+            wait_ms,
+        )
+    }
+
+    fn mcp_http_followup_expired_session(
+        &mut self,
+        session_id: &str,
+        capture: &mut crate::driver::McpHttpIdleExpiryCapture,
+    ) -> Result<(), StepError> {
+        self.mcp_http_followup_expired_session_impl(session_id, capture)
+    }
+
     fn mcp_http_send_chunked_message(
         &mut self,
         expected_project_name: &str,
@@ -1375,6 +1399,6 @@ impl BddDriver for McpDriver {
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {
-        self.active_http.is_none()
+        self.active_http.is_none() && self.seed_dir.is_none()
     }
 }

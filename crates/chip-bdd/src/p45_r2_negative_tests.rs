@@ -216,6 +216,7 @@ fn negative_r2_rotary_pose_transform_rejects_unrejected_non_rigid_setup_scale() 
             set_post_human_and_json_ok: true,
             target_bodies_set_and_cleared_ok: true,
             rotary_invalid_inputs_rejected: 5,
+            ..Default::default()
         }),
         transforms: vec![
             tr("project-model", false),

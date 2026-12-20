@@ -23,41 +23,19 @@ use crate::{
 };
 
 impl CliDriver {
-    pub(super) fn r2_tools_project_add_and_edit(
+    pub(super) fn r2_tools_project_add_dovetail(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2ToolsProjectEditOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_tools_proj",
+            "bdd_r2_tools_add",
             project,
             model_bytes,
             Some(extra_model_files),
         )?;
         let p = proj_path.to_string_lossy().into_owned();
-
-        let _add_flat = run_cli_ok(
-            &[
-                "tools",
-                "add",
-                "--project",
-                &p,
-                "--type",
-                "flat",
-                "--id",
-                "t_flat_r2",
-                "--diameter",
-                "6",
-                "--flutes",
-                "3",
-                "--spindle",
-                "cw",
-                "--coolant",
-                "flood",
-            ],
-            "tools add flat",
-        )?;
         let j_dove: Value = run_cli_json(
             &[
                 "tools",
@@ -78,6 +56,33 @@ impl CliDriver {
             ],
             "tools add dovetail (json)",
         )?;
+        let after = reload_project(&proj_path, "after r2 tools add dovetail")?;
+        let mut added_tool_ids = Vec::new();
+        if let Some(id) = j_dove["tool"]["id"].as_str()
+            && after.tools.iter().any(|t| t.id.0 == id)
+        {
+            added_tool_ids.push(id.to_string());
+        }
+        *project = after;
+        Ok(CliR2ToolsProjectEditOutcome {
+            added_tool_ids,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_tools_project_edit_flat(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2ToolsProjectEditOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_tools_edit",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
         let j_edit: Value = run_cli_json(
             &[
                 "tools",
@@ -101,7 +106,7 @@ impl CliDriver {
             &["tools", "inspect", "t_flat_r2", "--project", &p],
             "tools inspect flat (human)",
         )?;
-        let after = reload_project(&proj_path, "after r2 tools project add/edit")?;
+        let after = reload_project(&proj_path, "after r2 tools project edit")?;
         let edited_tool = after.tools.iter().find(|t| t.id.0 == "t_flat_r2");
         let (persisted_diameter_mm, persisted_flutes) = edited_tool
             .map(|t| {
@@ -113,13 +118,7 @@ impl CliDriver {
             })
             .unwrap_or((0.0, 0));
         *project = after;
-
-        let mut added_tool_ids = vec!["t_flat_r2".to_string()];
-        if let Some(id) = j_dove["tool"]["id"].as_str() {
-            added_tool_ids.push(id.to_string());
-        }
         Ok(CliR2ToolsProjectEditOutcome {
-            added_tool_ids,
             edited_tool_id: j_edit["tool"]["id"]
                 .as_str()
                 .unwrap_or_default()
@@ -127,26 +126,41 @@ impl CliDriver {
             persisted_diameter_mm,
             persisted_flutes,
             inspect_human_non_empty: is_human_text(&h_insp.stdout),
+            ..Default::default()
         })
     }
 
-    pub(super) fn r2_tools_global_library_crud(
-        &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<CliR2ToolsGlobalCrudOutcome, StepError> {
-        let (dir, _proj_path) = self.write_project_and_models(
-            "bdd_r2_tools_glob",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
+    pub(super) fn r2_tools_global_seed_flat(&mut self) -> Result<(), StepError> {
+        let dir = self.alloc_workspace("bdd_r2_tools_glob_seed")?;
         let cfg_dir = dir.join("_cfg");
         std::fs::create_dir_all(&cfg_dir)
             .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
         let cfg = cfg_dir.to_string_lossy().into_owned();
+        let _ = run_cli_ok(
+            &[
+                "tools",
+                "add",
+                "--config-dir",
+                &cfg,
+                "--type",
+                "flat",
+                "--id",
+                "g_flat_1",
+                "--diameter",
+                "4",
+            ],
+            "seed tools add global",
+        )?;
+        self.r2_seed_dir = Some(dir);
+        Ok(())
+    }
 
+    pub(super) fn r2_tools_global_add(&mut self) -> Result<CliR2ToolsGlobalCrudOutcome, StepError> {
+        let dir = self.alloc_workspace("bdd_r2_tools_glob_add")?;
+        let cfg_dir = dir.join("_cfg");
+        std::fs::create_dir_all(&cfg_dir)
+            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
+        let cfg = cfg_dir.to_string_lossy().into_owned();
         let g_add = run_cli_ok(
             &[
                 "tools",
@@ -163,6 +177,28 @@ impl CliDriver {
             "tools add global",
         )?;
         let g_list: Value = run_cli_json(
+            &["tools", "list", "--config-dir", &cfg, "--json"],
+            "tools list global (json)",
+        )?;
+        let tool_listed = g_list["tools"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|t| t["id"].as_str() == Some("g_flat_1")));
+        Ok(CliR2ToolsGlobalCrudOutcome {
+            tool_listed,
+            human_output_non_empty: is_human_text(&g_add.stdout),
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_tools_global_list_preferred(
+        &mut self,
+    ) -> Result<CliR2ToolsGlobalCrudOutcome, StepError> {
+        let dir = self
+            .r2_seed_dir
+            .clone()
+            .ok_or_else(|| StepError::MissingState("seeded global tool dir".to_string()))?;
+        let cfg = dir.join("_cfg").to_string_lossy().into_owned();
+        let g_list: Value = run_cli_json(
             &[
                 "tools",
                 "list",
@@ -175,22 +211,77 @@ impl CliDriver {
             ],
             "tools list global preferred-only (json)",
         )?;
-        let g_dup = run_cli_ok(
-            &["tools", "duplicate", "g_flat_1", "--config-dir", &cfg],
-            "tools duplicate global",
+        Ok(CliR2ToolsGlobalCrudOutcome {
+            preferred_count: g_list["preferred_count"].as_u64().unwrap_or(0) as usize,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_tools_global_duplicate(
+        &mut self,
+    ) -> Result<CliR2ToolsGlobalCrudOutcome, StepError> {
+        let dir = self
+            .r2_seed_dir
+            .clone()
+            .ok_or_else(|| StepError::MissingState("seeded global tool dir".to_string()))?;
+        let cfg = dir.join("_cfg").to_string_lossy().into_owned();
+        let g_dup: Value = run_cli_json(
+            &[
+                "tools",
+                "duplicate",
+                "g_flat_1",
+                "--config-dir",
+                &cfg,
+                "--json",
+            ],
+            "tools duplicate global (json)",
         )?;
+        let dup_id = g_dup["tool"]["id"]
+            .as_str()
+            .or_else(|| g_dup["duplicated_tool_id"].as_str())
+            .or_else(|| g_dup["id"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let g_list: Value = run_cli_json(
+            &["tools", "list", "--config-dir", &cfg, "--json"],
+            "tools list global after dup (json)",
+        )?;
+        let tool_listed = !dup_id.is_empty()
+            && g_list["tools"].as_array().is_some_and(|arr| {
+                arr.iter()
+                    .any(|t| t["id"].as_str() == Some(dup_id.as_str()))
+            });
+        Ok(CliR2ToolsGlobalCrudOutcome {
+            duplicate_succeeded: tool_listed,
+            tool_listed,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_tools_global_remove(
+        &mut self,
+    ) -> Result<CliR2ToolsGlobalCrudOutcome, StepError> {
+        let dir = self
+            .r2_seed_dir
+            .clone()
+            .ok_or_else(|| StepError::MissingState("seeded global tool dir".to_string()))?;
+        let cfg = dir.join("_cfg").to_string_lossy().into_owned();
         let g_rm = run_cli_ok(
             &["tools", "remove", "g_flat_1", "--config-dir", &cfg],
             "tools remove global",
         )?;
-
+        let g_list: Value = run_cli_json(
+            &["tools", "list", "--config-dir", &cfg, "--json"],
+            "tools list global after remove (json)",
+        )?;
+        let tool_absent = g_list["tools"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().all(|t| t["id"].as_str() != Some("g_flat_1")));
         Ok(CliR2ToolsGlobalCrudOutcome {
-            preferred_count: g_list["preferred_count"].as_u64().unwrap_or(0) as usize,
-            duplicate_succeeded: g_dup.success(),
             remove_succeeded: g_rm.success(),
-            human_output_non_empty: is_human_text(&g_add.stdout)
-                && is_human_text(&g_dup.stdout)
-                && is_human_text(&g_rm.stdout),
+            tool_absent,
+            human_output_non_empty: is_human_text(&g_rm.stdout),
+            ..Default::default()
         })
     }
 
@@ -254,14 +345,14 @@ impl CliDriver {
         ])
     }
 
-    pub(super) fn r2_tools_presets_author_and_delete(
+    pub(super) fn r2_tools_preset_add_manual(
         &mut self,
         project: &mut ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliR2PresetsCrudOutcome, StepError> {
         let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_presets",
+            "bdd_r2_pr_man",
             project,
             model_bytes,
             Some(extra_model_files),
@@ -294,6 +385,42 @@ impl CliDriver {
             ],
             "preset add manual (json)",
         )?;
+        let after = reload_project(&proj_path, "after r2 preset add manual")?;
+        let preset_present = after
+            .tools
+            .iter()
+            .find(|t| t.id.0 == tid)
+            .is_some_and(|t| t.presets.iter().any(|pr| pr.id == "al_manual_sfm"));
+        *project = after;
+        Ok(CliR2PresetsCrudOutcome {
+            manual_preset_id: j_man["preset"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            preset_present,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_tools_preset_add_derived(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2PresetsCrudOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_pr_der",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let tid = project
+            .tools
+            .first()
+            .map(|t| t.id.0.clone())
+            .ok_or_else(|| StepError::Execution("project has no tool".to_string()))?;
+
         let j_der: Value = run_cli_json(
             &[
                 "tools",
@@ -316,6 +443,42 @@ impl CliDriver {
             ],
             "preset add derived (json)",
         )?;
+        let after = reload_project(&proj_path, "after r2 preset add derived")?;
+        let preset_present = after
+            .tools
+            .iter()
+            .find(|t| t.id.0 == tid)
+            .is_some_and(|t| t.presets.iter().any(|pr| pr.id == "al_derived_ovr"));
+        *project = after;
+        Ok(CliR2PresetsCrudOutcome {
+            derived_preset_id: j_der["preset"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            preset_present,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_tools_preset_overwrite_manual(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2PresetsCrudOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_pr_ovr",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let tid = project
+            .tools
+            .first()
+            .map(|t| t.id.0.clone())
+            .ok_or_else(|| StepError::Execution("project has no tool".to_string()))?;
+
         let h_ovr = run_cli_ok(
             &[
                 "tools",
@@ -336,6 +499,41 @@ impl CliDriver {
             ],
             "preset overwrite existing",
         )?;
+        let after = reload_project(&proj_path, "after r2 preset overwrite")?;
+        let persisted_rpm = after
+            .tools
+            .iter()
+            .find(|t| t.id.0 == tid)
+            .and_then(|t| t.presets.iter().find(|pr| pr.id == "al_manual_sfm"))
+            .map_or(0.0, |pr| pr.spindle_rpm);
+        *project = after;
+        Ok(CliR2PresetsCrudOutcome {
+            manual_preset_id: "al_manual_sfm".to_string(),
+            persisted_rpm,
+            overwrite_succeeded: is_human_text(&h_ovr.stdout),
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn r2_tools_preset_delete_derived(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2PresetsCrudOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_pr_del",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let tid = project
+            .tools
+            .first()
+            .map(|t| t.id.0.clone())
+            .ok_or_else(|| StepError::Execution("project has no tool".to_string()))?;
+
         let j_del: Value = run_cli_json(
             &[
                 "tools",
@@ -351,22 +549,20 @@ impl CliDriver {
             ],
             "preset delete (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 presets")?;
-
+        let after = reload_project(&proj_path, "after r2 preset delete")?;
+        let preset_absent = after
+            .tools
+            .iter()
+            .find(|t| t.id.0 == tid)
+            .is_some_and(|t| t.presets.iter().all(|pr| pr.id != "al_derived_ovr"));
+        *project = after;
         Ok(CliR2PresetsCrudOutcome {
-            manual_preset_id: j_man["preset"]["id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            derived_preset_id: j_der["preset"]["id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            overwrite_succeeded: is_human_text(&h_ovr.stdout),
             deleted_preset_id: j_del["deleted_preset_id"]
                 .as_str()
                 .unwrap_or_default()
                 .to_string(),
+            preset_absent,
+            ..Default::default()
         })
     }
 

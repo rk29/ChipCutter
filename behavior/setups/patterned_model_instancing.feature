@@ -27,7 +27,7 @@ Feature: Patterned Part Model Instancing and Mirroring
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     When I create a polar circular array of part instances rotated around a center point
-    Then the polar array initially places each rotated part instance evenly around the center point
+    Then the polar array places each rotated part instance evenly around the center point
 
   Scenario: Update the instance count and angular span of an existing polar circular array
     Given a prismatic-block 3D model

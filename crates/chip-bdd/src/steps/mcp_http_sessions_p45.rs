@@ -41,8 +41,16 @@ pub fn register(reg: &mut StepRegistry) {
         given_local_automation_server_running_with_project,
     );
     reg.given(
+        "multiple automation clients have connected with distinct client identities",
+        when_multiple_clients_connect_with_distinct_identities,
+    );
+    reg.given(
         "an automation client has established an active session",
         given_automation_client_established_session,
+    );
+    reg.given(
+        "the idle automation session has expired after the inactivity timeout",
+        when_idle_session_exceeds_inactivity_timeout,
     );
 
     reg.when(
@@ -54,8 +62,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_one_client_explicitly_disconnects,
     );
     reg.when(
-        "the idle automation session exceeds the inactivity timeout and the client sends a follow-up request",
-        when_idle_session_expires_and_client_follows_up,
+        "the idle automation session exceeds the inactivity timeout",
+        when_idle_session_exceeds_inactivity_timeout,
+    );
+    reg.when(
+        "the expired automation client sends a follow-up request",
+        when_expired_client_sends_followup,
     );
     reg.when(
         "an automation client sends a chunked automation message",
@@ -83,7 +95,7 @@ pub fn register(reg: &mut StepRegistry) {
         then_disconnected_session_removed_others_stay_active,
     );
     reg.then(
-        "the active session count drops to 0 after inactivity expiry",
+        "the active session count is 0",
         then_idle_session_count_drops_to_zero,
     );
     reg.then(
@@ -173,7 +185,7 @@ fn when_one_client_explicitly_disconnects(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn when_idle_session_expires_and_client_follows_up(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_idle_session_exceeds_inactivity_timeout(world: &mut BddWorld) -> Result<(), StepError> {
     let sid = world
         .mcp_http_sessions
         .established_session_id
@@ -187,7 +199,26 @@ fn when_idle_session_expires_and_client_follows_up(world: &mut BddWorld) -> Resu
     let ver = world.mcp_http_sessions.established_client_version.clone();
     let cap = world
         .driver
-        .mcp_http_expire_and_followup(&sid, &name, ver.as_deref(), 260)?;
+        .mcp_http_expire_idle_session(&sid, &name, ver.as_deref(), 260)?;
+    world.mark_driver_exercised();
+    world.mcp_http_sessions.idle_expiry = Some(cap);
+    Ok(())
+}
+
+fn when_expired_client_sends_followup(world: &mut BddWorld) -> Result<(), StepError> {
+    let sid = world
+        .mcp_http_sessions
+        .established_session_id
+        .clone()
+        .ok_or_else(|| StepError::MissingState("established_session_id".to_string()))?;
+    let mut cap = world
+        .mcp_http_sessions
+        .idle_expiry
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.idle_expiry".to_string()))?;
+    world
+        .driver
+        .mcp_http_followup_expired_session(&sid, &mut cap)?;
     world.mark_driver_exercised();
     world.mcp_http_sessions.idle_expiry = Some(cap);
     Ok(())

@@ -29,9 +29,13 @@ pub use validation::{
 };
 #[cfg(test)]
 pub use validation::{
-    verify_batch_export_all_setups, verify_fixture_plate_hardware_mutations,
-    verify_keepout_and_plate_mutations, verify_keepout_promote_and_detach,
-    verify_pure_2d_reordered_sequence, verify_validation_fault_reported,
+    verify_batch_export_all_setups, verify_detached_shared_keepout_unlinked,
+    verify_fixture_plate_hardware_mutations, verify_keepout_and_plate_mutations,
+    verify_keepout_promote_and_detach, verify_op_links_promoted_shared_keepout,
+    verify_op_restores_local_keepout_selections, verify_plate_clamp_yaw,
+    verify_plate_datum_pin_protrusion, verify_plate_stop_pin_absent,
+    verify_promoted_shared_keepout_present, verify_pure_2d_reordered_sequence,
+    verify_validation_fault_reported,
 };
 
 use crate::{

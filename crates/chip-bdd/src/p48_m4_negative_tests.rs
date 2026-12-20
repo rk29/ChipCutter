@@ -288,6 +288,7 @@ fn negative_cli_full_parity_decomposed_verifiers() {
         fixed_box_stock_persisted: true,
         post_override_linuxcnc: true,
         duplicate_removed: true,
+        ..Default::default()
     };
     assert!(verify_cli_setup_crud(&sc).is_ok());
     let mut bad_sc = sc;
@@ -304,6 +305,7 @@ fn negative_cli_full_parity_decomposed_verifiers() {
         keepout_linked_and_unlinked: true,
         keepout_applied_to_setup: true,
         temp_keepout_removed: true,
+        ..Default::default()
     };
     assert!(verify_cli_op_lifecycle(&ok_ko).is_ok());
     assert!(verify_cli_keepout_apply(&ok_ko).is_ok());
@@ -325,6 +327,7 @@ fn negative_cli_full_parity_decomposed_verifiers() {
         in_use_remove_refused: true,
         forced_remove_succeeded: true,
         forced_remove_detached_op: true,
+        ..Default::default()
     };
     assert!(verify_cli_tools_refuse_in_use(&tools).is_ok());
     assert!(verify_cli_tools_force_remove(&tools).is_ok());
@@ -352,6 +355,7 @@ fn negative_cli_full_parity_decomposed_verifiers() {
         sample_step_generated: true,
         sample_step_face_count: 6,
         sample_step_bounds_valid: true,
+        ..Default::default()
     };
     assert!(verify_cli_posts_list_inspect(&wh).is_ok());
     assert!(verify_cli_samples_generate(&wh).is_ok());
@@ -379,6 +383,7 @@ fn negative_cli_full_parity_decomposed_verifiers() {
         strict_warning_exit_nonzero: true,
         strict_crash_exit_nonzero: true,
         strict_crash_critical_count: 1,
+        ..Default::default()
     };
     assert!(verify_cli_verify_gcode_valid(&vg).is_ok());
     assert!(verify_cli_verify_gcode_strict_crash(&vg).is_ok());
@@ -611,6 +616,7 @@ fn negative_mcp_remediation_r1_decomposed_verifiers() {
         builtin_machine_edit_rejected: true,
         post_clone_edit_export_import_ok: true,
         builtin_post_edit_rejected: true,
+        ..Default::default()
     };
     assert!(verify_mcp_specialty_cutters(&prof).is_ok());
     assert!(verify_mcp_custom_machine_profile(&prof).is_ok());
@@ -711,6 +717,7 @@ fn negative_cli_r2_sketches_and_tools_verifiers() {
         construction_toggled: true,
         removed_entity_id: "e_rect_1".to_string(),
         human_output_non_empty: true,
+        ..Default::default()
     };
     assert!(verify_r2_sketch_edit(&edit).is_ok());
     let mut bad = edit;
@@ -755,6 +762,7 @@ fn negative_cli_r2_sketches_and_tools_verifiers() {
         duplicate_succeeded: true,
         remove_succeeded: true,
         human_output_non_empty: true,
+        ..Default::default()
     };
     assert!(verify_r2_tools_global_crud(&tglob).is_ok());
     let mut bad = tglob;
@@ -766,6 +774,7 @@ fn negative_cli_r2_sketches_and_tools_verifiers() {
         derived_preset_id: "al_derived_ovr".to_string(),
         overwrite_succeeded: true,
         deleted_preset_id: "al_derived_ovr".to_string(),
+        ..Default::default()
     };
     assert!(verify_r2_presets_crud(&pre).is_ok());
     let mut bad = pre;
@@ -841,6 +850,7 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
         link_succeeded: true,
         clear_succeeded: true,
         carryover_cleared_in_project: true,
+        ..Default::default()
     };
     assert!(verify_r2_carryover(&carry).is_ok());
     let mut bad = carry;
@@ -853,6 +863,7 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
         set_post_human_and_json_ok: true,
         target_bodies_set_and_cleared_ok: true,
         rotary_invalid_inputs_rejected: 0,
+        ..Default::default()
     };
     assert!(verify_r2_rotary_post_bodies(&rot).is_ok());
     let mut bad = rot;
@@ -911,6 +922,7 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
         reorder_succeeded: true,
         remove_succeeded: true,
         duplicate_removed_in_project: true,
+        ..Default::default()
     };
     assert!(verify_r2_op_lifecycle(&life).is_ok());
     let mut bad = life;
@@ -931,6 +943,7 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
             fixture_id: "fix_1".to_string(),
             listed_in_setup: true,
             removed_id: "fix_1".to_string(),
+            ..Default::default()
         };
         assert!(verify_r2_workholding_fixture(&out, fixture).is_ok());
         let mut bad = out;
@@ -991,6 +1004,7 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
         created_keepout_id: "ko_box_1".to_string(),
         applied_setup_id: "s1".to_string(),
         removed_keepout_id: "ko_box_1".to_string(),
+        ..Default::default()
     };
     assert!(verify_r2_keepout_lifecycle(&ko).is_ok());
     let mut bad = ko;
@@ -1008,6 +1022,7 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
             export_action: "export".to_string(),
             delete_action: "delete".to_string(),
             import_action: "import".to_string(),
+            ..Default::default()
         };
         assert!(verify_r2_profile_round_trip(&rt, domain).is_ok());
         let mut bad = rt;
@@ -1136,4 +1151,149 @@ fn negative_cli_r2_setup_op_workholding_and_pipeline_verifiers() {
     let mut bad = bun;
     bad.unpacked_setup_count = 0;
     assert!(verify_r2_bundle_round_trip(&bad).is_err());
+}
+
+// ── Single-Action Current-State Split Verifiers (p48-cs-non-gui) ─────────────────────────────────
+
+#[test]
+fn negative_single_action_current_state_verifiers_cli_and_mcp() {
+    // CLI Full Parity atomic current-state verifiers
+    let mut ps = ProjectSetupCrudCapture::default();
+    assert!(verify_cli_model_added(&ps).is_err());
+    assert!(verify_cli_model_removed(&ps).is_err());
+    ps.model_added_and_listed = true;
+    ps.model_removed_cleanly = true;
+    assert!(verify_cli_model_added(&ps).is_ok());
+    assert!(verify_cli_model_removed(&ps).is_ok());
+
+    let mut tools = ToolsFullCrudCapture::default();
+    assert!(verify_cli_preset_added(&tools).is_err());
+    assert!(verify_cli_preset_deleted(&tools).is_err());
+    assert!(verify_cli_tools_synced(&tools).is_err());
+    assert!(verify_cli_cutter_absent_after_force_remove(&tools).is_err());
+    assert!(verify_cli_op_tool_reference_cleared(&tools).is_err());
+    tools.preset_present = true;
+    tools.preset_absent = true;
+    tools.synced_from_machine = true;
+    tools.forced_remove_succeeded = true;
+    tools.forced_remove_detached_op = true;
+    assert!(verify_cli_preset_added(&tools).is_ok());
+    assert!(verify_cli_preset_deleted(&tools).is_ok());
+    assert!(verify_cli_tools_synced(&tools).is_ok());
+    assert!(verify_cli_cutter_absent_after_force_remove(&tools).is_ok());
+    assert!(verify_cli_op_tool_reference_cleared(&tools).is_ok());
+
+    let mut wh = WorkholdingSamplesCapture::default();
+    assert!(verify_cli_fixture_attached(&wh).is_err());
+    assert!(verify_cli_fixture_removed(&wh).is_err());
+    wh.custom_fixture_attached = true;
+    wh.custom_fixture_listed = true;
+    wh.custom_fixture_removed = true;
+    assert!(verify_cli_fixture_attached(&wh).is_ok());
+    assert!(verify_cli_fixture_removed(&wh).is_ok());
+
+    // CLI R2 atomic current-state verifiers
+    let mut carry = CliR2CarryoverOutcome::default();
+    assert!(verify_r2_carryover_linked(&carry).is_err());
+    assert!(verify_r2_carryover_cleared(&carry).is_err());
+    carry.link_succeeded = true;
+    carry.carryover_linked_to_setup0 = true;
+    carry.clear_succeeded = true;
+    carry.carryover_cleared_in_project = true;
+    assert!(verify_r2_carryover_linked(&carry).is_ok());
+    assert!(verify_r2_carryover_cleared(&carry).is_ok());
+
+    let mut fx = CliR2FixtureKindOutcome {
+        kind: CliFixtureKind::Vise.as_str().to_string(),
+        fixture_id: "fx_1".to_string(),
+        listed_in_setup: true,
+        removed_id: "fx_1".to_string(),
+        remaining_fixture_count: 1,
+    };
+    assert!(verify_r2_workholding_fixture_added(&fx, CliFixtureKind::Vise).is_ok());
+    assert!(verify_r2_workholding_fixture_removed(&fx, CliFixtureKind::Vise).is_err());
+    fx.remaining_fixture_count = 0;
+    assert!(verify_r2_workholding_fixture_removed(&fx, CliFixtureKind::Vise).is_ok());
+
+    let mut tglob = CliR2ToolsGlobalCrudOutcome::default();
+    assert!(verify_r2_tools_global_added(&tglob).is_err());
+    assert!(verify_r2_tools_global_removed(&tglob).is_err());
+    tglob.tool_listed = true;
+    tglob.remove_succeeded = true;
+    tglob.tool_absent = true;
+    assert!(verify_r2_tools_global_added(&tglob).is_ok());
+    assert!(verify_r2_tools_global_removed(&tglob).is_ok());
+
+    let mut prof = CliR2ProfileRoundTripOutcome {
+        domain: CliProfileDomain::PostProcessor.as_str().to_string(),
+        ..Default::default()
+    };
+    assert!(verify_r2_profile_listed(&prof, CliProfileDomain::PostProcessor).is_err());
+    assert!(verify_r2_profile_absent(&prof, CliProfileDomain::PostProcessor).is_err());
+    prof.profile_listed = true;
+    prof.profile_absent = true;
+    assert!(verify_r2_profile_listed(&prof, CliProfileDomain::PostProcessor).is_ok());
+    assert!(verify_r2_profile_absent(&prof, CliProfileDomain::PostProcessor).is_ok());
+
+    // MCP full surface & R1 atomic current-state verifiers
+    let mut surf = McpSurfaceActionCapture::default();
+    assert!(verify_mcp_cad_inspect_faces(&surf).is_err());
+    assert!(verify_mcp_project_model_list(&surf).is_err());
+    assert!(verify_mcp_catalog_materials(&surf).is_err());
+    assert!(verify_mcp_catalog_machines_and_posts(&surf).is_err());
+    assert!(verify_mcp_advisor_report(&surf).is_err());
+    surf.completed_tools.insert("cad_inspect".to_string());
+    surf.completed_tools.insert("project_models".to_string());
+    surf.completed_tools.insert("materials_list".to_string());
+    surf.completed_tools.insert("machines_manage".to_string());
+    surf.completed_tools.insert("posts_manage".to_string());
+    surf.completed_tools.insert("advisor_check".to_string());
+    surf.cad_face_count = 6;
+    surf.model_count = 1;
+    surf.material_count = 13;
+    surf.machine_count = 2;
+    surf.post_count = 2;
+    surf.advisor_ok = true;
+    assert!(verify_mcp_cad_inspect_faces(&surf).is_ok());
+    assert!(verify_mcp_project_model_list(&surf).is_ok());
+    assert!(verify_mcp_catalog_materials(&surf).is_ok());
+    assert!(verify_mcp_catalog_machines_and_posts(&surf).is_ok());
+    assert!(verify_mcp_advisor_report(&surf).is_ok());
+
+    let mut mprof = McpProfilesLifecycleCapture::default();
+    assert!(verify_mcp_custom_machine_listed(&mprof).is_err());
+    assert!(verify_mcp_custom_machine_absent(&mprof).is_err());
+    assert!(verify_mcp_custom_post_listed(&mprof).is_err());
+    assert!(verify_mcp_custom_post_absent(&mprof).is_err());
+    assert!(verify_mcp_builtin_machine_edit_refused(&mprof).is_err());
+    assert!(verify_mcp_builtin_post_edit_refused(&mprof).is_err());
+    mprof.machine_listed = true;
+    mprof.machine_absent = true;
+    mprof.post_listed = true;
+    mprof.post_absent = true;
+    mprof.builtin_machine_edit_rejected = true;
+    mprof.builtin_post_edit_rejected = true;
+    assert!(verify_mcp_custom_machine_listed(&mprof).is_ok());
+    assert!(verify_mcp_custom_machine_absent(&mprof).is_ok());
+    assert!(verify_mcp_custom_post_listed(&mprof).is_ok());
+    assert!(verify_mcp_custom_post_absent(&mprof).is_ok());
+    assert!(verify_mcp_builtin_machine_edit_refused(&mprof).is_ok());
+    assert!(verify_mcp_builtin_post_edit_refused(&mprof).is_ok());
+
+    let mut msk = McpSketchAuthoringCapture::default();
+    assert!(verify_mcp_sketch_circle_moved(&msk).is_err());
+    assert!(verify_mcp_sketch_circle_construction(&msk).is_err());
+    assert!(verify_mcp_sketch_features_extracted(&msk).is_err());
+    assert!(verify_mcp_sketch_circle_removed(&msk).is_err());
+    assert!(verify_mcp_parametric_sketch_removed(&msk).is_err());
+    msk.moved_entity_count = 1;
+    msk.construction_toggled = true;
+    msk.extracted_feature_count = 1;
+    msk.entity_removed = true;
+    msk.sketch_removed = true;
+    assert!(verify_mcp_sketch_circle_moved(&msk).is_ok());
+    assert!(verify_mcp_sketch_circle_construction(&msk).is_ok());
+    assert!(verify_mcp_sketch_features_extracted(&msk).is_ok());
+    assert!(verify_mcp_sketch_circle_removed(&msk).is_ok());
+    assert!(verify_mcp_parametric_sketch_removed(&msk).is_ok());
 }
