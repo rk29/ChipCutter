@@ -42,10 +42,18 @@ Feature: Project Browser Controls, Inline Renaming, and Context Menus
     When I invoke undo
     Then undo restores the original operation name in the Project Browser
 
-  Scenario: Project Browser context menu applies and suppresses a keep-out region on active setup operations
+  Scenario: Project Browser context menu applies a keep-out region to active setup operations
     Given an open project with context-menu-items in the Project Browser
-    When I apply and suppress the keep-out region from its Project Browser context menu
-    Then applying and suppressing the keep-out region links it to active operations and marks them out of date
+    When I apply the keep-out region to active setup operations from its Project Browser context menu
+    Then the keep-out region is linked to active setup operations
+    And active setup operations are marked out of date
+
+  Scenario: Project Browser context menu suppresses a keep-out region on active setup operations
+    Given an open project with context-menu-items in the Project Browser
+    And the keep-out region has been applied to active setup operations in the Project Browser
+    When I suppress the keep-out region from its Project Browser context menu
+    Then the keep-out region is suppressed in the Project Browser
+    And active setup operations are marked out of date
 
   Scenario Outline: Project Browser context menu duplicates a <target> and increments its count
     Given an open project with context-menu-items in the Project Browser
@@ -62,10 +70,16 @@ Feature: Project Browser Controls, Inline Renaming, and Context Menus
     When I sync the embedded tool from the machine library via the Project Browser context menu
     Then syncing the embedded tool marks affected operations as out of date
 
-  Scenario: Project Browser context menu collapses and expands all nested tree children
+  Scenario: Project Browser context menu collapses all nested tree children
     Given an open project with context-menu-items in the Project Browser
-    When I collapse and expand all tree children from the project root context menu
-    Then collapsing and expanding all tree children hides and reveals nested items in the Project Browser
+    When I collapse all tree children from the project root context menu
+    Then nested operation rows are hidden in the Project Browser
+
+  Scenario: Project Browser context menu expands all nested tree children
+    Given an open project with context-menu-items in the Project Browser
+    And all nested tree children are collapsed in the Project Browser
+    When I expand all tree children from the project root context menu
+    Then nested sketch entity rows are visible in the Project Browser
 
   Scenario Outline: Undoing a Project Browser <action> context menu action restores the prior project state
     Given an open project with context-menu-items in the Project Browser

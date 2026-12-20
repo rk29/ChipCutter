@@ -1553,9 +1553,9 @@ pub trait BddDriver {
         ))
     }
 
-    /// Invokes live desktop workspace `gui_undo_redo` (`undo` then `redo`) over loopback HTTP MCP
+    /// Invokes live desktop workspace `gui_undo_redo` (`undo`) over loopback HTTP MCP
     /// and records restored item counts in `cap`.
-    fn gui_mcp_invoke_undo_and_redo(
+    fn gui_mcp_invoke_undo(
         &mut self,
         _app: &mut chip_gui::app::ChipCutterApp,
         _ctx: &egui::Context,
@@ -1565,7 +1565,23 @@ pub trait BddDriver {
     ) -> Result<(), StepError> {
         Err(not_applicable(
             self.kind(),
-            "GUI-only live desktop MCP bridge undo/redo",
+            "GUI-only live desktop MCP bridge undo",
+        ))
+    }
+
+    /// Invokes live desktop workspace `gui_undo_redo` (`redo`) over loopback HTTP MCP
+    /// and records re-applied item counts in `cap`.
+    fn gui_mcp_invoke_redo(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _session_id: &str,
+        _auth_token: Option<&str>,
+        _cap: &mut GuiMcpAuthorUndoCapture,
+    ) -> Result<(), StepError> {
+        Err(not_applicable(
+            self.kind(),
+            "GUI-only live desktop MCP bridge redo",
         ))
     }
 

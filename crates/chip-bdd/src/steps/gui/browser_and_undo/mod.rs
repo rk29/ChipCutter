@@ -9,7 +9,6 @@ use expr_swap_pick::*;
 use reorder_and_history::*;
 
 pub(super) use expr_swap_pick::drive_expr_input_submit;
-pub(crate) use reorder_and_history::then_verify_undo_redo_state_restoration;
 pub(super) use reorder_and_history::{
     given_project_with_multiple_reorderable_sections, given_rich_project_in_browser,
 };
@@ -64,16 +63,40 @@ pub fn register(reg: &mut StepRegistry) {
         when_perform_sequential_project_edits,
     );
     reg.given(
+        "sequential project edits have been applied and undone on the open project",
+        given_sequential_edits_applied_and_undone,
+    );
+    reg.given(
         "sequential project edits have been applied, undone, and partially redone",
         given_sequential_edits_undone_and_redone,
+    );
+    reg.given(
+        "a new branching edit has been applied to the project",
+        given_branching_edit_applied,
     );
     reg.when(
         "I apply a new branching edit to the project",
         when_apply_branching_project_edit,
     );
     reg.then(
+        "the current project state matches the prior pre-edit snapshot",
+        then_verify_current_project_matches_pre_edit,
+    );
+    reg.then(
+        "the current project state matches the re-applied edit snapshot",
+        then_verify_current_project_matches_reapplied_edit,
+    );
+    reg.then(
+        "the remaining undone edit stays available on the redo stack",
+        then_verify_remaining_undone_edit_on_redo_stack,
+    );
+    reg.then(
         "the new branching edit clears the remaining Redo history",
         then_verify_branching_edit_clears_redo,
+    );
+    reg.then(
+        "the current project state matches the pre-branch snapshot",
+        then_verify_current_project_matches_pre_branch,
     );
 
     // File 8: expression_input_and_units.feature

@@ -19,13 +19,44 @@ use crate::{
 use super::dispatch_r4;
 
 pub(super) fn register(reg: &mut StepRegistry) {
+    // ── Given Preconditions ──────────────────────────────────────────────────────────────────────
+    reg.given(
+        "a custom machine profile has been cloned in Machine Manager",
+        given_machine_manager_cloned,
+    );
+    reg.given(
+        "the simulation timeline has stepped forward with ArrowRight",
+        given_simulation_stepped_forward,
+    );
+    reg.given(
+        "simulation playback is running on the Simulation timeline",
+        given_simulation_playback_running,
+    );
+    reg.given(
+        "distance-based simulation scrubbing is enabled",
+        given_simulation_scrub_dist_enabled,
+    );
+    reg.given(
+        "the Simulation gouge tolerance has been customized",
+        given_simulation_gouge_tol_customized,
+    );
+
+    // ── When Steps ───────────────────────────────────────────────────────────────────────────────
     reg.when_param(
         "I configure the {group:SettingsSectionGroupParam} section in Application Settings",
         when_run_settings_section_group,
     );
     reg.when(
-        "I clone, edit, and apply a custom machine profile and then delete it in Machine Manager",
-        when_run_machine_manager_crud,
+        "I clone a built-in machine profile in Machine Manager",
+        when_run_machine_manager_clone,
+    );
+    reg.when(
+        "I edit and apply the custom machine profile across all 3 Machine Manager tabs",
+        when_run_machine_manager_edit_and_apply,
+    );
+    reg.when(
+        "I click Delete Custom in Machine Manager",
+        when_run_machine_manager_delete_custom,
     );
     reg.when(
         "I inspect split-by-tool G-code tabs, switch post profiles, and open the backplot G-code viewer",
@@ -36,12 +67,44 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_run_gcode_export_safety_gates,
     );
     reg.when(
-        "I drive Simulation panel transport buttons, arrow-key stepping, and Play and Pause controls",
-        when_run_simulation_transport_and_playback,
+        "I click End on the Simulation timeline",
+        when_run_simulation_jump_end,
     );
     reg.when(
-        "I toggle Distance and Time scrubbing, reset verification tolerances, and inspect Simulation metrology cards",
-        when_run_simulation_scrub_tolerances_and_metrology,
+        "I press ArrowRight in the Simulation timeline",
+        when_run_simulation_step_forward,
+    );
+    reg.when(
+        "I press ArrowLeft in the Simulation timeline",
+        when_run_simulation_step_backward,
+    );
+    reg.when(
+        "I click Next Op and Next Tool on the Simulation timeline",
+        when_run_simulation_next_op_and_tool,
+    );
+    reg.when(
+        "I click Play on the Simulation timeline",
+        when_run_simulation_play,
+    );
+    reg.when(
+        "I click Pause on the Simulation timeline",
+        when_run_simulation_pause,
+    );
+    reg.when(
+        "I click Dist on the Simulation timeline",
+        when_run_simulation_scrub_dist,
+    );
+    reg.when(
+        "I click Time on the Simulation timeline",
+        when_run_simulation_scrub_time,
+    );
+    reg.when(
+        "I click Reset Defaults in Simulation Verification Tolerances",
+        when_run_simulation_reset_tolerances,
+    );
+    reg.when(
+        "I inspect Simulation metrology, finish, and multi-setup summary cards",
+        when_run_simulation_inspect_metrology_cards,
     );
     reg.when_param(
         "I switch the simulation stock display to {mode:SimHeatmapVisualMode} and capture the 3D viewport",
@@ -52,29 +115,94 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_run_viewport_extended_modes,
     );
 
+    // ── Then Steps ───────────────────────────────────────────────────────────────────────────────
     reg.then_param(
         "Application Settings stays within 1 px drift across 10 frames and applies the {group:SettingsSectionGroupParam} preferences",
         then_verify_settings_section_group,
     );
     reg.then(
-        "Machine Manager stays within 1 px drift across 10 frames, visits all 3 tabs, and restores the machine count",
-        then_verify_machine_manager_crud,
+        "Machine Manager stays within 1 px drift across 10 frames",
+        then_verify_machine_manager_stability,
     );
     reg.then(
-        "G-Code Preview renders split files, opens the Post Inspector, switches to the new profile, and renders backplot lines with 0 exotic glyphs",
-        then_verify_gcode_preview_tabs_and_profile,
+        "the Machine Manager search filter matches Carvera",
+        then_verify_machine_manager_search,
+    );
+    reg.then(
+        "the Machine Manager machine count increases by 1 with the cloned profile selected",
+        then_verify_machine_manager_cloned,
+    );
+    reg.then(
+        "all 3 Machine Manager editor tabs render the edited custom machine",
+        then_verify_machine_manager_edited_tabs,
+    );
+    reg.then(
+        "the cloned custom machine is applied as the active project machine",
+        then_verify_machine_manager_applied,
+    );
+    reg.then(
+        "the Machine Manager machine count decreases by 1",
+        then_verify_machine_manager_count_decreased,
+    );
+    reg.then(
+        "the cloned custom machine is absent from the Machine Manager list",
+        then_verify_machine_manager_cloned_absent,
+    );
+    reg.then(
+        "G-Code Preview renders split files and opens the Post Inspector",
+        then_verify_gcode_preview_split_and_inspector,
+    );
+    reg.then(
+        "G-Code Preview switches to the new profile and renders backplot lines with 0 exotic glyphs",
+        then_verify_gcode_preview_profile_and_backplot,
     );
     reg.then(
         "both G-Code Preview safety-gate modals stay within 1 px drift across 10 frames with 0 exotic glyphs",
         then_verify_gcode_export_safety_gates,
     );
     reg.then(
-        "Simulation transport reaches timeline end, steps forward and back, jumps to next op and tool, and advances time on Play",
-        then_verify_simulation_transport_and_playback,
+        "the simulation timeline time equals the total duration with 0 exotic glyphs",
+        then_verify_simulation_at_end,
     );
     reg.then(
-        "Distance scrubbing toggles, tolerances reset to defaults, and metrology and multi-setup summary cards render with 0 exotic glyphs",
-        then_verify_simulation_scrub_tolerances_and_metrology,
+        "the simulation timeline time advances past 0 seconds",
+        then_verify_simulation_stepped_forward,
+    );
+    reg.then(
+        "the simulation timeline time moves back to or before the stepped time",
+        then_verify_simulation_stepped_backward,
+    );
+    reg.then(
+        "the simulation timeline advances to a positive operation timestamp",
+        then_verify_simulation_next_op_and_tool,
+    );
+    reg.then(
+        "simulation playback is currently running at a positive timestamp",
+        then_verify_simulation_playing,
+    );
+    reg.then(
+        "simulation playback is currently paused at a positive timestamp",
+        then_verify_simulation_paused,
+    );
+    reg.then(
+        "distance-based simulation scrubbing is currently enabled",
+        then_verify_simulation_scrub_dist_enabled,
+    );
+    reg.then(
+        "distance-based simulation scrubbing is currently disabled",
+        then_verify_simulation_scrub_dist_disabled,
+    );
+    reg.then(
+        "the Simulation gouge tolerance equals the default value",
+        then_verify_simulation_gouge_tol_default,
+    );
+    reg.then(
+        "Simulation metrology and finish cards render with 0 exotic glyphs",
+        then_verify_simulation_metrology_cards,
+    );
+    reg.then(
+        "the multi-setup summary card renders in the Simulation panel",
+        then_verify_simulation_multi_setup_summary,
     );
     reg.then_param(
         "the {mode:SimHeatmapVisualMode} stock view renders a non-empty legend and non-blank shaded pixels distinct from the baseline",
@@ -86,7 +214,43 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── When Steps ───────────────────────────────────────────────────────────────────────────────────
+// ── Given / When Helpers ─────────────────────────────────────────────────────────────────────────
+
+fn dispatch_machine_mgr(world: &mut BddWorld, req: GuiR4Request) -> Result<(), StepError> {
+    let GuiR4Outcome::MachineManagerCrud(cap) = dispatch_r4(world, req)? else {
+        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
+    };
+    world.gui_state.shell_panels_r4.machine_manager = Some(cap);
+    Ok(())
+}
+
+fn dispatch_sim_ui(world: &mut BddWorld, req: GuiR4Request) -> Result<(), StepError> {
+    let GuiR4Outcome::SimulationUiControls(cap) = dispatch_r4(world, req)? else {
+        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
+    };
+    world.gui_state.shell_panels_r4.simulation_ui = Some(cap);
+    Ok(())
+}
+
+fn given_machine_manager_cloned(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_machine_mgr(world, GuiR4Request::MachineManagerClone)
+}
+
+fn given_simulation_stepped_forward(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationStepForward)
+}
+
+fn given_simulation_playback_running(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationPlay)
+}
+
+fn given_simulation_scrub_dist_enabled(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationScrubDist)
+}
+
+fn given_simulation_gouge_tol_customized(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationCustomizeGougeTolerance)
+}
 
 fn when_run_settings_section_group(
     world: &mut BddWorld,
@@ -101,14 +265,16 @@ fn when_run_settings_section_group(
     Ok(())
 }
 
-fn when_run_machine_manager_crud(world: &mut BddWorld) -> Result<(), StepError> {
-    let GuiR4Outcome::MachineManagerCrud(cap) =
-        dispatch_r4(world, GuiR4Request::MachineManagerCrud)?
-    else {
-        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
-    };
-    world.gui_state.shell_panels_r4.machine_manager = Some(cap);
-    Ok(())
+fn when_run_machine_manager_clone(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_machine_mgr(world, GuiR4Request::MachineManagerClone)
+}
+
+fn when_run_machine_manager_edit_and_apply(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_machine_mgr(world, GuiR4Request::MachineManagerEditAndApply)
+}
+
+fn when_run_machine_manager_delete_custom(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_machine_mgr(world, GuiR4Request::MachineManagerDeleteCustom)
 }
 
 fn when_run_gcode_preview_tabs_and_profile(world: &mut BddWorld) -> Result<(), StepError> {
@@ -131,26 +297,44 @@ fn when_run_gcode_export_safety_gates(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn when_run_simulation_transport_and_playback(world: &mut BddWorld) -> Result<(), StepError> {
-    let GuiR4Outcome::SimulationUiControls(cap) =
-        dispatch_r4(world, GuiR4Request::SimulationTransportAndPlayback)?
-    else {
-        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
-    };
-    world.gui_state.shell_panels_r4.simulation_ui = Some(cap);
-    Ok(())
+fn when_run_simulation_jump_end(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationJumpEnd)
 }
 
-fn when_run_simulation_scrub_tolerances_and_metrology(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let GuiR4Outcome::SimulationUiControls(cap) =
-        dispatch_r4(world, GuiR4Request::SimulationScrubTolerancesAndMetrology)?
-    else {
-        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
-    };
-    world.gui_state.shell_panels_r4.simulation_ui = Some(cap);
-    Ok(())
+fn when_run_simulation_step_forward(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationStepForward)
+}
+
+fn when_run_simulation_step_backward(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationStepBackward)
+}
+
+fn when_run_simulation_next_op_and_tool(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationNextOpAndTool)
+}
+
+fn when_run_simulation_play(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationPlay)
+}
+
+fn when_run_simulation_pause(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationPause)
+}
+
+fn when_run_simulation_scrub_dist(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationScrubDist)
+}
+
+fn when_run_simulation_scrub_time(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationScrubTime)
+}
+
+fn when_run_simulation_reset_tolerances(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationResetTolerances)
+}
+
+fn when_run_simulation_inspect_metrology_cards(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_sim_ui(world, GuiR4Request::SimulationInspectMetrologyCards)
 }
 
 fn when_run_sim_heatmap_visual(
@@ -248,11 +432,86 @@ pub fn verify_r4_settings_all_sections(cap: &GuiR4SettingsCapture) -> Result<(),
     Ok(())
 }
 
-pub fn verify_r4_machine_manager_crud(cap: &GuiR4MachineManagerCapture) -> Result<(), StepError> {
+pub fn verify_r4_machine_manager_stability(
+    cap: &GuiR4MachineManagerCapture,
+) -> Result<(), StepError> {
     let rep = cap.modal_stability.as_ref().ok_or_else(|| {
         StepError::Assertion("missing Machine Manager modal stability report".to_string())
     })?;
-    verify_modal_stability_report("Machine Manager", rep)?;
+    verify_modal_stability_report("Machine Manager", rep)
+}
+
+pub fn verify_r4_machine_manager_search(cap: &GuiR4MachineManagerCapture) -> Result<(), StepError> {
+    if !cap.search_filtered_machines {
+        return Err(StepError::Assertion(
+            "Machine Manager search filter did not match Carvera".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_machine_manager_cloned(cap: &GuiR4MachineManagerCapture) -> Result<(), StepError> {
+    if cap.machine_count_after != cap.machine_count_before + 1
+        || cap.cloned_custom_machine_id.is_none()
+        || !cap.cloned_machine_still_present
+    {
+        return Err(StepError::Assertion(format!(
+            "Machine Manager clone check failed: {} -> {} cloned={:?}",
+            cap.machine_count_before, cap.machine_count_after, cap.cloned_custom_machine_id
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_machine_manager_edited_tabs(
+    cap: &GuiR4MachineManagerCapture,
+) -> Result<(), StepError> {
+    if cap.tabs_visited < 3 || !cap.edited_travel_and_spindle || !cap.edited_rotary_and_tools_tab {
+        return Err(StepError::Assertion(format!(
+            "Machine Manager edited tabs check failed: tabs={} specs={} rot={}",
+            cap.tabs_visited, cap.edited_travel_and_spindle, cap.edited_rotary_and_tools_tab
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_machine_manager_applied(
+    cap: &GuiR4MachineManagerCapture,
+) -> Result<(), StepError> {
+    if !cap.applied_as_project_and_default {
+        return Err(StepError::Assertion(
+            "cloned custom machine was not applied as active project machine".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_machine_manager_count_decreased(
+    cap: &GuiR4MachineManagerCapture,
+) -> Result<(), StepError> {
+    if cap.machine_count_after + 1 != cap.machine_count_before {
+        return Err(StepError::Assertion(format!(
+            "expected Machine Manager count -1 ({} -> {})",
+            cap.machine_count_before, cap.machine_count_after
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_machine_manager_cloned_absent(
+    cap: &GuiR4MachineManagerCapture,
+) -> Result<(), StepError> {
+    if cap.cloned_machine_still_present || !cap.deleted_custom_machine {
+        return Err(StepError::Assertion(
+            "cloned custom machine is still present after Delete Custom".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_r4_machine_manager_crud(cap: &GuiR4MachineManagerCapture) -> Result<(), StepError> {
+    verify_r4_machine_manager_stability(cap)?;
     if cap.tabs_visited < 3
         || !cap.search_filtered_machines
         || cap.cloned_custom_machine_id.is_none()
@@ -263,38 +522,41 @@ pub fn verify_r4_machine_manager_crud(cap: &GuiR4MachineManagerCapture) -> Resul
         || !cap.machine_count_restored
     {
         return Err(StepError::Assertion(format!(
-            "Machine Manager CRUD failed: tabs={} search={} cloned={:?} edit_specs={} edit_rot={} applied={} deleted={} restored={}",
-            cap.tabs_visited,
-            cap.search_filtered_machines,
-            cap.cloned_custom_machine_id,
-            cap.edited_travel_and_spindle,
-            cap.edited_rotary_and_tools_tab,
-            cap.applied_as_project_and_default,
-            cap.deleted_custom_machine,
-            cap.machine_count_restored
+            "Machine Manager CRUD composite failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-pub fn verify_r4_gcode_preview_tabs_and_profile(
+pub fn verify_r4_gcode_preview_split_and_inspector(
     cap: &GuiR4GcodePreviewCapture,
 ) -> Result<(), StepError> {
     if cap.pane_frames_audited < 3
         || cap.split_file_count == 0
         || !cap.file_tab_switched
-        || !cap.post_profile_switched
         || !cap.post_inspector_action_emitted
+    {
+        return Err(StepError::Assertion(format!(
+            "G-Code Preview split/inspector failed: frames={} files={} tab_sw={} post_insp={}",
+            cap.pane_frames_audited,
+            cap.split_file_count,
+            cap.file_tab_switched,
+            cap.post_inspector_action_emitted
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_gcode_preview_profile_and_backplot(
+    cap: &GuiR4GcodePreviewCapture,
+) -> Result<(), StepError> {
+    if !cap.post_profile_switched
         || !cap.backplot_gcode_viewer_rendered
         || !cap.exotic_glyph_violations.is_empty()
     {
         return Err(StepError::Assertion(format!(
-            "G-Code Preview tabs/profile failed: frames={} files={} tab_sw={} prof_sw={} post_insp={} bp={} glyphs={:?}",
-            cap.pane_frames_audited,
-            cap.split_file_count,
-            cap.file_tab_switched,
+            "G-Code Preview profile/backplot failed: prof_sw={} bp={} glyphs={:?}",
             cap.post_profile_switched,
-            cap.post_inspector_action_emitted,
             cap.backplot_gcode_viewer_rendered,
             cap.exotic_glyph_violations
         )));
@@ -330,38 +592,148 @@ pub fn verify_r4_gcode_preview_and_safety_gates(
     cap: &GuiR4GcodePreviewCapture,
 ) -> Result<(), StepError> {
     verify_r4_gcode_export_safety_gates(cap)?;
-    verify_r4_gcode_preview_tabs_and_profile(cap)
+    verify_r4_gcode_preview_split_and_inspector(cap)?;
+    verify_r4_gcode_preview_profile_and_backplot(cap)
 }
 
-pub fn verify_r4_simulation_transport_and_playback(
-    cap: &GuiR4SimulationUiCapture,
-) -> Result<(), StepError> {
-    if cap.pane_frames_audited < 4
-        || !cap.transport_start_and_end_worked
-        || !cap.transport_step_forward_back_worked
-        || !cap.transport_next_op_and_tool_worked
-        || !cap.play_pause_advanced_time
-        || !cap.speed_multiplier_changed
+pub fn verify_r4_simulation_at_end(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
+    if cap.total_time_sec <= 0.0
+        || (cap.current_time_sec - cap.total_time_sec).abs() >= 1e-3
         || !cap.exotic_glyph_violations.is_empty()
     {
         return Err(StepError::Assertion(format!(
-            "Simulation transport/playback failed: frames={} start_end={} step={} next_op_tool={} play={} speed={} glyphs={:?}",
-            cap.pane_frames_audited,
-            cap.transport_start_and_end_worked,
-            cap.transport_step_forward_back_worked,
-            cap.transport_next_op_and_tool_worked,
-            cap.play_pause_advanced_time,
+            "expected simulation time at end ({:.4} vs {:.4}) with 0 glyphs: {:?}",
+            cap.current_time_sec, cap.total_time_sec, cap.exotic_glyph_violations
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_stepped_forward(
+    cap: &GuiR4SimulationUiCapture,
+) -> Result<(), StepError> {
+    if cap.current_time_sec <= 0.0 || !cap.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "expected ArrowRight to advance time > 0, got {:.4}",
+            cap.current_time_sec
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_stepped_backward(
+    cap: &GuiR4SimulationUiCapture,
+) -> Result<(), StepError> {
+    if cap.current_time_sec > cap.time_before_sec || !cap.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "expected ArrowLeft to move time <= {:.4}, got {:.4}",
+            cap.time_before_sec, cap.current_time_sec
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_next_op_and_tool(
+    cap: &GuiR4SimulationUiCapture,
+) -> Result<(), StepError> {
+    if cap.current_time_sec <= 0.0 || !cap.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "expected Next Op / Next Tool time > 0, got {:.4}",
+            cap.current_time_sec
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_playing(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
+    if !cap.is_playing_now
+        || cap.current_time_sec <= 0.0
+        || !cap.speed_multiplier_changed
+        || cap.pane_frames_audited < 4
+        || !cap.exotic_glyph_violations.is_empty()
+    {
+        return Err(StepError::Assertion(format!(
+            "expected active simulation playback > 0s: playing={} t={:.4} speed={} frames={}",
+            cap.is_playing_now,
+            cap.current_time_sec,
             cap.speed_multiplier_changed,
+            cap.pane_frames_audited
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_paused(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
+    if cap.is_playing_now || cap.current_time_sec <= 0.0 || !cap.exotic_glyph_violations.is_empty()
+    {
+        return Err(StepError::Assertion(format!(
+            "expected paused simulation playback at > 0s: playing={} t={:.4}",
+            cap.is_playing_now, cap.current_time_sec
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_scrub_dist(
+    cap: &GuiR4SimulationUiCapture,
+    expected_dist: bool,
+) -> Result<(), StepError> {
+    if cap.scrub_by_distance_now != expected_dist || !cap.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "expected scrub_by_distance={expected_dist}, got {}",
+            cap.scrub_by_distance_now
+        )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_gouge_tol_default(
+    cap: &GuiR4SimulationUiCapture,
+) -> Result<(), StepError> {
+    if !cap.gouge_tol_matches_default || !cap.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(
+            "expected Simulation gouge tolerance to match default after Reset Defaults".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_simulation_metrology_cards(
+    cap: &GuiR4SimulationUiCapture,
+) -> Result<(), StepError> {
+    if cap.pane_frames_audited < 3
+        || !cap.metrology_and_finish_cards_rendered
+        || !cap.exotic_glyph_violations.is_empty()
+    {
+        return Err(StepError::Assertion(format!(
+            "Simulation metrology/finish cards check failed: frames={} cards={} glyphs={:?}",
+            cap.pane_frames_audited,
+            cap.metrology_and_finish_cards_rendered,
             cap.exotic_glyph_violations
         )));
     }
     Ok(())
 }
 
-pub fn verify_r4_simulation_scrub_tolerances_and_metrology(
+pub fn verify_r4_simulation_multi_setup_summary(
     cap: &GuiR4SimulationUiCapture,
 ) -> Result<(), StepError> {
-    if cap.pane_frames_audited < 3
+    if !cap.multi_setup_summary_rendered || !cap.exotic_glyph_violations.is_empty() {
+        return Err(StepError::Assertion(
+            "Simulation multi-setup summary card was not rendered".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_r4_simulation_ui_controls(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
+    if cap.pane_frames_audited < 5
+        || !cap.transport_start_and_end_worked
+        || !cap.transport_step_forward_back_worked
+        || !cap.transport_next_op_and_tool_worked
+        || !cap.play_pause_advanced_time
+        || !cap.speed_multiplier_changed
         || !cap.scrub_distance_mode_toggled
         || !cap.tolerances_customized_and_reset
         || !cap.metrology_and_finish_cards_rendered
@@ -369,28 +741,10 @@ pub fn verify_r4_simulation_scrub_tolerances_and_metrology(
         || !cap.exotic_glyph_violations.is_empty()
     {
         return Err(StepError::Assertion(format!(
-            "Simulation scrub/tolerances/metrology failed: frames={} dist={} tol={} cards={} multi={} glyphs={:?}",
-            cap.pane_frames_audited,
-            cap.scrub_distance_mode_toggled,
-            cap.tolerances_customized_and_reset,
-            cap.metrology_and_finish_cards_rendered,
-            cap.multi_setup_summary_rendered,
-            cap.exotic_glyph_violations
+            "Simulation UI controls composite failed: {cap:?}"
         )));
     }
     Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r4_simulation_ui_controls(cap: &GuiR4SimulationUiCapture) -> Result<(), StepError> {
-    if cap.pane_frames_audited < 5 {
-        return Err(StepError::Assertion(format!(
-            "Simulation UI controls pane_frames_audited {} < 5",
-            cap.pane_frames_audited
-        )));
-    }
-    verify_r4_simulation_transport_and_playback(cap)?;
-    verify_r4_simulation_scrub_tolerances_and_metrology(cap)
 }
 
 pub fn verify_r4_sim_heatmap_visual(
@@ -459,6 +813,33 @@ pub fn verify_r4_viewport_extended_modes(
 
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
 
+fn machine_mgr_cap(world: &BddWorld) -> Result<&GuiR4MachineManagerCapture, StepError> {
+    world
+        .gui_state
+        .shell_panels_r4
+        .machine_manager
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.machine_manager".to_string()))
+}
+
+fn gcode_preview_cap(world: &BddWorld) -> Result<&GuiR4GcodePreviewCapture, StepError> {
+    world
+        .gui_state
+        .shell_panels_r4
+        .gcode_preview
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.gcode_preview".to_string()))
+}
+
+fn sim_ui_cap(world: &BddWorld) -> Result<&GuiR4SimulationUiCapture, StepError> {
+    world
+        .gui_state
+        .shell_panels_r4
+        .simulation_ui
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.simulation_ui".to_string()))
+}
+
 fn then_verify_settings_section_group(
     world: &mut BddWorld,
     group: SettingsSectionGroupParam,
@@ -472,56 +853,88 @@ fn then_verify_settings_section_group(
     verify_r4_settings_section_group(cap, group)
 }
 
-fn then_verify_machine_manager_crud(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .machine_manager
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.machine_manager".to_string()))?;
-    verify_r4_machine_manager_crud(cap)
+fn then_verify_machine_manager_stability(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_machine_manager_stability(machine_mgr_cap(world)?)
 }
 
-fn then_verify_gcode_preview_tabs_and_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .gcode_preview
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.gcode_preview".to_string()))?;
-    verify_r4_gcode_preview_tabs_and_profile(cap)
+fn then_verify_machine_manager_search(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_machine_manager_search(machine_mgr_cap(world)?)
+}
+
+fn then_verify_machine_manager_cloned(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_machine_manager_cloned(machine_mgr_cap(world)?)
+}
+
+fn then_verify_machine_manager_edited_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_machine_manager_edited_tabs(machine_mgr_cap(world)?)
+}
+
+fn then_verify_machine_manager_applied(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_machine_manager_applied(machine_mgr_cap(world)?)
+}
+
+fn then_verify_machine_manager_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_machine_manager_count_decreased(machine_mgr_cap(world)?)
+}
+
+fn then_verify_machine_manager_cloned_absent(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_machine_manager_cloned_absent(machine_mgr_cap(world)?)
+}
+
+fn then_verify_gcode_preview_split_and_inspector(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_gcode_preview_split_and_inspector(gcode_preview_cap(world)?)
+}
+
+fn then_verify_gcode_preview_profile_and_backplot(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_gcode_preview_profile_and_backplot(gcode_preview_cap(world)?)
 }
 
 fn then_verify_gcode_export_safety_gates(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .gcode_preview
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.gcode_preview".to_string()))?;
-    verify_r4_gcode_export_safety_gates(cap)
+    verify_r4_gcode_export_safety_gates(gcode_preview_cap(world)?)
 }
 
-fn then_verify_simulation_transport_and_playback(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .simulation_ui
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.simulation_ui".to_string()))?;
-    verify_r4_simulation_transport_and_playback(cap)
+fn then_verify_simulation_at_end(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_at_end(sim_ui_cap(world)?)
 }
 
-fn then_verify_simulation_scrub_tolerances_and_metrology(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .shell_panels_r4
-        .simulation_ui
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("shell_panels_r4.simulation_ui".to_string()))?;
-    verify_r4_simulation_scrub_tolerances_and_metrology(cap)
+fn then_verify_simulation_stepped_forward(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_stepped_forward(sim_ui_cap(world)?)
+}
+
+fn then_verify_simulation_stepped_backward(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_stepped_backward(sim_ui_cap(world)?)
+}
+
+fn then_verify_simulation_next_op_and_tool(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_next_op_and_tool(sim_ui_cap(world)?)
+}
+
+fn then_verify_simulation_playing(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_playing(sim_ui_cap(world)?)
+}
+
+fn then_verify_simulation_paused(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_paused(sim_ui_cap(world)?)
+}
+
+fn then_verify_simulation_scrub_dist_enabled(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_scrub_dist(sim_ui_cap(world)?, true)
+}
+
+fn then_verify_simulation_scrub_dist_disabled(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_scrub_dist(sim_ui_cap(world)?, false)
+}
+
+fn then_verify_simulation_gouge_tol_default(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_gouge_tol_default(sim_ui_cap(world)?)
+}
+
+fn then_verify_simulation_metrology_cards(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_metrology_cards(sim_ui_cap(world)?)
+}
+
+fn then_verify_simulation_multi_setup_summary(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_r4_simulation_multi_setup_summary(sim_ui_cap(world)?)
 }
 
 fn then_verify_sim_heatmap_visual(

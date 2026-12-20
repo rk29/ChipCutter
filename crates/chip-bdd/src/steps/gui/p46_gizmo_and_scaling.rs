@@ -8,7 +8,7 @@
 use crate::{
     driver::p46_types::{P46GuiOutcome, P46GuiRequest, P46GuiSeedKind},
     registry::{StepError, StepRegistry},
-    steps::sketches_p46::write_temp_multishape_svg,
+    steps::{params::GizmoDragHandleParam, sketches_p46::write_temp_multishape_svg},
     template::StepArgs,
     world::BddWorld,
 };
@@ -18,33 +18,45 @@ const GUI_TOL: f64 = 0.08;
 pub fn register(reg: &mut StepRegistry) {
     // ── Feature 1: viewport_transform_gizmo_and_placement.feature ──
     reg.when(
-        "I activate the 3D transform handle using the keyboard shortcut or Setup Inspector toggle",
-        when_activate_and_switch_gizmo,
+        "I activate the 3D transform handle in Translate mode",
+        when_activate_gizmo_translate,
+    );
+    reg.when(
+        "I switch the 3D transform handle to Rotate mode",
+        when_switch_gizmo_rotate,
     );
     reg.when(
         "I press Escape to dismiss the 3D transform handle",
         when_press_escape_to_dismiss_gizmo,
     );
     reg.then(
-        "the 3D transform handle activates in Translate and Rotate modes and becomes inactive after Escape",
-        then_verify_gizmo_toggle_and_escape,
+        "the 3D transform handle is active in Translate mode",
+        then_verify_gizmo_active_translate,
+    );
+    reg.then(
+        "the 3D transform handle is active in Rotate mode",
+        then_verify_gizmo_active_rotate,
+    );
+    reg.then(
+        "the 3D transform handle is inactive",
+        then_verify_gizmo_inactive,
     );
 
     reg.given(
         "the workspace contains a placed part with the 3D transform handle active",
         given_workspace_placed_part_gizmo_active,
     );
-    reg.given(
-        "axial and planar handles on the 3D transform handle have been dragged with snapping enabled",
-        when_drag_snapped_handles,
+    reg.given_param(
+        "the {handle:GizmoDragHandleParam} handle on the 3D transform handle has been dragged with snapping enabled",
+        when_drag_single_snapped_handle,
     );
-    reg.when(
-        "I drag axial and planar handles on the 3D transform handle with snapping enabled",
-        when_drag_snapped_handles,
+    reg.when_param(
+        "I drag the {handle:GizmoDragHandleParam} handle on the 3D transform handle with snapping enabled",
+        when_drag_single_snapped_handle,
     );
-    reg.then(
-        "dragging the axial and planar handles moves the part by integer multiples of the snap step",
-        then_verify_snapped_drag_only,
+    reg.then_param(
+        "dragging the {handle:GizmoDragHandleParam} handle moves the part by integer multiples of the snap step",
+        then_verify_single_snapped_drag,
     );
     reg.then(
         "undo restores the pre-drag part coordinates in a single undo step",
@@ -100,12 +112,24 @@ pub fn register(reg: &mut StepRegistry) {
         when_transform_via_sketch_inspector,
     );
     reg.when(
+        "I click Center at Origin in the Sketch Inspector group transform controls",
+        when_center_sketch_at_origin,
+    );
+    reg.then(
+        "the imported sketch layer bounding box is centered at origin",
+        then_verify_sketch_centered_at_origin,
+    );
+    reg.when(
         "I scale, move, and rotate the imported sketch layer using the Sketch Inspector group transform controls",
         when_transform_via_sketch_inspector,
     );
     reg.then(
-        "the Sketch Inspector group transform updates the sketch layer bounding box and marks dependent operations out of date",
-        then_verify_sketch_inspector_transform_only,
+        "the Sketch Inspector group transform updates the sketch layer bounding box",
+        then_verify_sketch_inspector_bbox_updated,
+    );
+    reg.then(
+        "dependent operations are marked out of date",
+        then_verify_sketch_dependent_ops_dirty,
     );
     reg.then(
         "undo restores the pre-transform sketch layer bounding box",
@@ -156,29 +180,49 @@ fn when_p46_undo(world: &mut BddWorld) -> Result<(), StepError> {
 
 // ── Feature 1 ────────────────────────────────────────────────────────────────────────────────────
 
-fn when_activate_and_switch_gizmo(world: &mut BddWorld) -> Result<(), StepError> {
-    let P46GuiOutcome::GizmoActivated {
-        activated_translate,
-        activated_rotate,
-    } = run_p46_gui(world, P46GuiRequest::GizmoActivateAndSwitchMode)?
-    else {
-        return Err(StepError::Execution("expected GizmoActivated".into()));
-    };
-    world.p46.gui_activated_outcome = Some((activated_translate, activated_rotate));
+fn when_activate_gizmo_translate(world: &mut BddWorld) -> Result<(), StepError> {
+    let out = run_p46_gui(world, P46GuiRequest::GizmoActivateTranslate)?;
+    world.p46.gui_gizmo_mode_outcome = Some(out);
+    Ok(())
+}
+
+fn when_switch_gizmo_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+    let out = run_p46_gui(world, P46GuiRequest::GizmoSwitchToRotate)?;
+    world.p46.gui_gizmo_mode_outcome = Some(out);
     Ok(())
 }
 
 fn when_press_escape_to_dismiss_gizmo(world: &mut BddWorld) -> Result<(), StepError> {
-    let P46GuiOutcome::GizmoDismissed {
-        dismissed_on_escape,
-    } = run_p46_gui(world, P46GuiRequest::GizmoDismissWithEscape)?
-    else {
-        return Err(StepError::Execution("expected GizmoDismissed".into()));
-    };
-    world.p46.gui_dismissed_outcome = Some(dismissed_on_escape);
+    let out = run_p46_gui(world, P46GuiRequest::GizmoDismissWithEscape)?;
+    world.p46.gui_gizmo_mode_outcome = Some(out);
     Ok(())
 }
 
+pub(crate) fn verify_gizmo_mode_state(
+    outcome: Option<&P46GuiOutcome>,
+    expect_enabled: bool,
+    expect_translate: bool,
+    expect_rotate: bool,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::GizmoModeState {
+        enabled,
+        is_translate,
+        is_rotate,
+    }) = outcome
+    else {
+        return Err(StepError::MissingState("gui_gizmo_mode_outcome".into()));
+    };
+    if *enabled != expect_enabled
+        || (expect_enabled && (*is_translate != expect_translate || *is_rotate != expect_rotate))
+    {
+        return Err(StepError::Assertion(format!(
+            "gizmo current state mismatch: got enabled={enabled} translate={is_translate} rotate={is_rotate}, expected enabled={expect_enabled} translate={expect_translate} rotate={expect_rotate}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) fn verify_gizmo_toggle_and_escape(
     activated: Option<(bool, bool)>,
     dismissed: Option<bool>,
@@ -197,10 +241,20 @@ pub(crate) fn verify_gizmo_toggle_and_escape(
     Ok(())
 }
 
-fn then_verify_gizmo_toggle_and_escape(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_gizmo_toggle_and_escape(
-        world.p46.gui_activated_outcome,
-        world.p46.gui_dismissed_outcome,
+fn then_verify_gizmo_active_translate(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_gizmo_mode_state(world.p46.gui_gizmo_mode_outcome.as_ref(), true, true, false)
+}
+
+fn then_verify_gizmo_active_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_gizmo_mode_state(world.p46.gui_gizmo_mode_outcome.as_ref(), true, false, true)
+}
+
+fn then_verify_gizmo_inactive(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_gizmo_mode_state(
+        world.p46.gui_gizmo_mode_outcome.as_ref(),
+        false,
+        false,
+        false,
     )
 }
 
@@ -214,12 +268,18 @@ fn given_workspace_placed_part_gizmo_active(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_drag_snapped_handles(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_drag_single_snapped_handle(
+    world: &mut BddWorld,
+    handle: GizmoDragHandleParam,
+) -> Result<(), StepError> {
     let snap = world.rng.f64_step("p46_gizmo_snap", 1.0, 5.0, 1.0);
     world.p46.gui_drag_snap_step = snap;
     let out = run_p46_gui(
         world,
-        P46GuiRequest::GizmoDragSnappedHandles { snap_step_mm: snap },
+        P46GuiRequest::GizmoDragSingleHandle {
+            handle,
+            snap_step_mm: snap,
+        },
     )?;
     world.p46.gui_drag_outcome = Some(out);
     world.gui_state.inspectors_modals.undo_hook = Some(when_p46_undo);
@@ -231,6 +291,62 @@ fn is_snapped_multiple(delta: f64, snap_step_mm: f64) -> bool {
     (delta - steps * snap_step_mm).abs() <= GUI_TOL
 }
 
+pub(crate) fn verify_single_snapped_drag(
+    drag: Option<&P46GuiOutcome>,
+    expected_handle: GizmoDragHandleParam,
+    snap_step_mm: f64,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::GizmoSingleDrag {
+        handle,
+        pre_drag_translate: pre,
+        post_drag_translate: post,
+    }) = drag
+    else {
+        return Err(StepError::MissingState("gui_drag_outcome".into()));
+    };
+    if *handle != expected_handle {
+        return Err(StepError::Assertion(format!(
+            "dragged handle mismatch: expected {expected_handle:?}, got {handle:?}"
+        )));
+    }
+    match expected_handle {
+        GizmoDragHandleParam::AxialX => {
+            let dx = post[0] - pre[0];
+            if dx.abs() < snap_step_mm - GUI_TOL || !is_snapped_multiple(dx, snap_step_mm) {
+                return Err(StepError::Assertion(format!(
+                    "axial X drag did not move by snapped increment ({snap_step_mm} mm): pre={pre:?}, post={post:?}"
+                )));
+            }
+        }
+        GizmoDragHandleParam::PlanarXz => {
+            let dx = post[0] - pre[0];
+            let dz = post[2] - pre[2];
+            if dz.abs() < snap_step_mm - GUI_TOL
+                || !is_snapped_multiple(dx, snap_step_mm)
+                || !is_snapped_multiple(dz, snap_step_mm)
+            {
+                return Err(StepError::Assertion(format!(
+                    "planar XZ drag did not move by snapped increment on XZ: pre={pre:?}, post={post:?}"
+                )));
+            }
+        }
+        GizmoDragHandleParam::PlanarYz => {
+            let dy = post[1] - pre[1];
+            let dz = post[2] - pre[2];
+            if dy.abs() < snap_step_mm - GUI_TOL
+                || !is_snapped_multiple(dy, snap_step_mm)
+                || !is_snapped_multiple(dz, snap_step_mm)
+            {
+                return Err(StepError::Assertion(format!(
+                    "planar YZ drag did not move by snapped increment on YZ: pre={pre:?}, post={post:?}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) fn verify_snapped_drag_only(
     drag: Option<&P46GuiOutcome>,
     snap_step_mm: f64,
@@ -284,12 +400,15 @@ pub(crate) fn verify_snapped_drag_undo_only(
     drag: Option<&P46GuiOutcome>,
     undo: Option<&P46GuiOutcome>,
 ) -> Result<(), StepError> {
-    let Some(P46GuiOutcome::GizmoDragSnappedHandles {
-        pre_drag_translate: pre,
-        ..
-    }) = drag
-    else {
-        return Err(StepError::MissingState("gui_drag_outcome".into()));
+    let pre = match drag {
+        Some(P46GuiOutcome::GizmoSingleDrag {
+            pre_drag_translate, ..
+        }) => *pre_drag_translate,
+        #[cfg(test)]
+        Some(P46GuiOutcome::GizmoDragSnappedHandles {
+            pre_drag_translate, ..
+        }) => *pre_drag_translate,
+        _ => return Err(StepError::MissingState("gui_drag_outcome".into())),
     };
     let Some(P46GuiOutcome::UndoRestored {
         part_translate: Some(restored),
@@ -320,9 +439,13 @@ pub(crate) fn verify_snapped_drag_and_undo(
     verify_snapped_drag_undo_only(drag, undo)
 }
 
-fn then_verify_snapped_drag_only(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_snapped_drag_only(
+fn then_verify_single_snapped_drag(
+    world: &mut BddWorld,
+    handle: GizmoDragHandleParam,
+) -> Result<(), StepError> {
+    verify_single_snapped_drag(
         world.p46.gui_drag_outcome.as_ref(),
+        handle,
         world.p46.gui_drag_snap_step,
     )
 }
@@ -592,6 +715,39 @@ fn given_workspace_pure2d_sketch(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
+fn when_center_sketch_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
+    let out = run_p46_gui(world, P46GuiRequest::SketchInspectorCenterAtOrigin)?;
+    world.p46.gui_sketch_center = Some(out);
+    Ok(())
+}
+
+pub(crate) fn verify_sketch_centered_at_origin(
+    outcome: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::SketchCenteredAtOrigin {
+        bbox_center,
+        layer_bounds_rendered,
+    }) = outcome
+    else {
+        return Err(StepError::MissingState("gui_sketch_center".into()));
+    };
+    if !*layer_bounds_rendered {
+        return Err(StepError::Assertion(
+            "Sketch Inspector expanded card did not render 'Layer Bounds:'".into(),
+        ));
+    }
+    if bbox_center[0].abs() >= 0.05 || bbox_center[1].abs() >= 0.05 {
+        return Err(StepError::Assertion(format!(
+            "expected centered sketch layer at (0,0), got {bbox_center:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_sketch_centered_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_sketch_centered_at_origin(world.p46.gui_sketch_center.as_ref())
+}
+
 fn when_transform_via_sketch_inspector(world: &mut BddWorld) -> Result<(), StepError> {
     let scale = world.rng.f64_step("p46_gui_sk_scale", 1.5, 2.5, 0.5);
     let dx_mm = world.rng.f64_step("p46_gui_sk_dx", 5.0, 20.0, 5.0);
@@ -612,7 +768,7 @@ fn when_transform_via_sketch_inspector(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-pub(crate) fn verify_sketch_inspector_transform_only(
+pub(crate) fn verify_sketch_inspector_bbox_updated(
     xf: Option<&P46GuiOutcome>,
 ) -> Result<(), StepError> {
     let Some(P46GuiOutcome::SketchInspectorGroupTransform {
@@ -620,10 +776,8 @@ pub(crate) fn verify_sketch_inspector_transform_only(
         pre_bbox_max,
         post_bbox_min,
         post_bbox_max,
-        dependent_op_dirty,
         layer_bounds_rendered,
-        center_origin_verified,
-        redo_restored_post_bbox,
+        ..
     }) = xf
     else {
         return Err(StepError::MissingState("gui_sketch_transform".into()));
@@ -633,19 +787,48 @@ pub(crate) fn verify_sketch_inspector_transform_only(
             "Sketch Inspector expanded card did not render 'Layer Bounds:'".into(),
         ));
     }
-    if !*center_origin_verified {
+    if pre_bbox_min == post_bbox_min && pre_bbox_max == post_bbox_max {
         return Err(StepError::Assertion(
-            "Sketch Inspector 'Center at Origin' button did not center sketch layer".into(),
+            "sketch bounding box did not change after group transform".into(),
         ));
     }
+    Ok(())
+}
+
+pub(crate) fn verify_sketch_dependent_ops_dirty(
+    xf: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    let Some(P46GuiOutcome::SketchInspectorGroupTransform {
+        dependent_op_dirty, ..
+    }) = xf
+    else {
+        return Err(StepError::MissingState("gui_sketch_transform".into()));
+    };
     if !*dependent_op_dirty {
         return Err(StepError::Assertion(
             "expected dependent CAM operation marked dirty after sketch layer transform".into(),
         ));
     }
-    if pre_bbox_min == post_bbox_min && pre_bbox_max == post_bbox_max {
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn verify_sketch_inspector_transform_only(
+    xf: Option<&P46GuiOutcome>,
+) -> Result<(), StepError> {
+    verify_sketch_inspector_bbox_updated(xf)?;
+    verify_sketch_dependent_ops_dirty(xf)?;
+    let Some(P46GuiOutcome::SketchInspectorGroupTransform {
+        center_origin_verified,
+        redo_restored_post_bbox,
+        ..
+    }) = xf
+    else {
+        return Err(StepError::MissingState("gui_sketch_transform".into()));
+    };
+    if !*center_origin_verified {
         return Err(StepError::Assertion(
-            "sketch bounding box did not change after group transform".into(),
+            "Sketch Inspector 'Center at Origin' button did not center sketch layer".into(),
         ));
     }
     if !*redo_restored_post_bbox {
@@ -697,8 +880,12 @@ pub(crate) fn verify_sketch_inspector_transform_and_undo(
     verify_sketch_inspector_undo_only(xf, undo)
 }
 
-fn then_verify_sketch_inspector_transform_only(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_inspector_transform_only(world.p46.gui_sketch_transform.as_ref())
+fn then_verify_sketch_inspector_bbox_updated(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_sketch_inspector_bbox_updated(world.p46.gui_sketch_transform.as_ref())
+}
+
+fn then_verify_sketch_dependent_ops_dirty(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_sketch_dependent_ops_dirty(world.p46.gui_sketch_transform.as_ref())
 }
 
 fn then_verify_sketch_inspector_undo_only(world: &mut BddWorld) -> Result<(), StepError> {

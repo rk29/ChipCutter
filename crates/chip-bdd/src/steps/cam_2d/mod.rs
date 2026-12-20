@@ -103,10 +103,6 @@ pub fn register(reg: &mut StepRegistry) {
         then_reloading_saved_project_preserves_state,
     );
     reg.then(
-        "undo-and-redo-restore the prior project-state",
-        crate::steps::gui::then_verify_undo_redo_state_restoration,
-    );
-    reg.then(
         "the imported model bounds match the generated dimensions within geometric tolerance",
         then_imported_model_bounds_match,
     );

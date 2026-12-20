@@ -138,6 +138,8 @@ pub struct GuiWorkspaceGizmosCapture {
     pub welcome_modal: Option<WelcomeModalCapture>,
     pub part_gizmo_keepout: Option<PartGizmoKeepoutCapture>,
     pub viewport_overlays: Option<ViewportOverlaysCapture>,
+    pub manual_tab_op_idx: Option<usize>,
+    pub manual_tab_ray: Option<Ray3>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -175,6 +177,18 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a 2D Pocket operation has been added via the Command Palette",
         when_execute_palette_add_pocket,
     );
+    reg.given(
+        "the added operation has been undone via Ctrl+Z",
+        when_invoke_ctrl_z,
+    );
+    reg.given(
+        "the Command Palette is open during Measure mode",
+        given_command_palette_open_during_measure,
+    );
+    reg.given(
+        "Measure pick mode is active with no open modal",
+        given_measure_mode_no_open_modal,
+    );
     reg.when(
         "I open the Command Palette, Shortcuts Cheatsheet, and About dialogs",
         when_open_help_and_palette_dialogs,
@@ -187,13 +201,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I render the top menu bar and toggle the Settings and Shortcuts Cheatsheet global shortcuts",
         when_exercise_top_menus_and_dialog_shortcuts,
     );
+    reg.when("I invoke undo via Ctrl+Z", when_invoke_ctrl_z);
+    reg.when("I invoke redo via Ctrl+Y", when_invoke_ctrl_y);
     reg.when(
-        "I invoke undo via Ctrl+Z and redo via Ctrl+Y",
-        when_invoke_ctrl_z_and_ctrl_y,
-    );
-    reg.when(
-        "I open the Command Palette during Measure mode and press Escape twice",
-        when_exercise_escape_cascade,
+        "I press Escape to cancel the active overlay",
+        when_press_escape_cancel_overlay,
     );
     reg.then(
         "all three help and command dialogs stay within 1 px drift across 10 frames with 0 exotic glyphs",
@@ -208,12 +220,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_menus_and_dialog_shortcuts,
     );
     reg.then(
-        "Ctrl+Z removes the added operation and Ctrl+Y restores it",
-        then_verify_ctrl_z_and_ctrl_y,
+        "the active setup operation count matches the pre-add baseline",
+        then_verify_ctrl_z_restores_baseline,
     );
     reg.then(
-        "the first Escape closes the Command Palette while keeping Measure mode and the second Escape resets to InspectEntity",
-        then_verify_escape_cascade,
+        "the active setup operation count includes the re-applied operation",
+        then_verify_ctrl_y_reapplies_op,
+    );
+    reg.then(
+        "the Command Palette is closed",
+        then_verify_command_palette_closed,
+    );
+    reg.then(
+        "the active viewport pick mode remains Measure",
+        then_verify_pick_mode_is_measure,
+    );
+    reg.then(
+        "the active viewport pick mode resets to InspectEntity",
+        then_verify_pick_mode_is_inspect_entity,
     );
 
     // Embedded Main-Window Welcome Screen
@@ -240,8 +264,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_drag_part_gizmo_with_snap,
     );
     reg.when(
-        "I drag the 3D part transform gizmo with Shift snap-bypass and rotate around Z",
-        when_drag_part_gizmo_shift_bypass_and_rotate,
+        "I drag the 3D part transform gizmo with Shift snap-bypass",
+        when_drag_part_gizmo_shift_bypass,
+    );
+    reg.when(
+        "I rotate the 3D part transform gizmo around Z",
+        when_rotate_part_gizmo_z,
     );
     reg.when(
         "I edit clearances in the Keep-Out Inspector",
@@ -256,22 +284,50 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_part_gizmo_undo,
     );
     reg.then(
-        "the placed part moves off the 5 mm grid and rotates by at least 10 degrees around Z",
-        then_verify_part_gizmo_shift_and_rotate,
+        "the placed part moves off the 5 mm grid",
+        then_verify_part_gizmo_shift_bypass,
+    );
+    reg.then(
+        "the placed part rotates by at least 10 degrees around Z",
+        then_verify_part_gizmo_rotate_z,
     );
     reg.then(
         "the Keep-Out Inspector renders with 0 exotic glyphs and updates the region radial clearance",
         then_verify_keepout_inspector_clearances,
     );
 
-    // Viewport Overlays outline
+    // Viewport Overlays outline + standalone manual holding tab place/remove
+    reg.given(
+        "a tabbed contour operation is ready for manual holding tab placement",
+        given_tabbed_contour_op_ready_for_manual_tabs,
+    );
+    reg.given(
+        "a manual holding tab has been placed on the contour in the 3D viewport",
+        when_place_manual_holding_tab,
+    );
     reg.when_template(
         "I exercise the {overlay:ViewportOverlayKindParam} viewport overlay",
         when_exercise_single_viewport_overlay,
     );
+    reg.when(
+        "I place a manual holding tab on the contour in the 3D viewport",
+        when_place_manual_holding_tab,
+    );
+    reg.when(
+        "I remove the manual holding tab from the contour in the 3D viewport",
+        when_remove_manual_holding_tab,
+    );
     reg.then_template(
         "the {overlay:ViewportOverlayKindParam} viewport overlay renders with 0 exotic glyphs and updates the expected {expected:ViewportOverlayKindParam} state",
         then_verify_single_viewport_overlay,
+    );
+    reg.then(
+        "the contour operation contains 1 manual holding tab",
+        then_contour_has_one_manual_holding_tab,
+    );
+    reg.then(
+        "the contour operation contains 0 manual holding tabs",
+        then_contour_has_zero_manual_holding_tabs,
     );
 }
 
@@ -938,8 +994,8 @@ fn when_exercise_top_menus_and_dialog_shortcuts(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn when_invoke_ctrl_z_and_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_invoke_ctrl_z_and_ctrl_y")?;
+fn when_invoke_ctrl_z(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_invoke_ctrl_z")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -955,6 +1011,33 @@ fn when_invoke_ctrl_z_and_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> 
     };
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::Z, cmd_mod);
     let ops_after_undo = app.project().setups[0].operations.len();
+
+    world.gui_state.workspace_gizmos.frame_time = ft;
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .shortcut_undo_redo
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    cap.ops_after_undo = ops_after_undo;
+    Ok(())
+}
+
+fn when_invoke_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_invoke_ctrl_y")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    let cmd_mod = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::Y, cmd_mod);
     let ops_after_redo = app.project().setups[0].operations.len();
 
@@ -965,13 +1048,12 @@ fn when_invoke_ctrl_z_and_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> 
         .shortcut_undo_redo
         .as_mut()
         .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
-    cap.ops_after_undo = ops_after_undo;
     cap.ops_after_redo = ops_after_redo;
     Ok(())
 }
 
-fn when_exercise_escape_cascade(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_exercise_escape_cascade")?;
+fn given_command_palette_open_during_measure(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_command_palette_open_during_measure")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let app = world
@@ -987,18 +1069,33 @@ fn when_exercise_escape_cascade(world: &mut BddWorld) -> Result<(), StepError> {
     };
     app.set_pick_mode(ViewportPickMode::Measure);
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::K, cmd_mod);
-    let palette_was_open = app.command_palette_modal_mut().open;
-    send_shortcut_key(&ctx, app, &mut ft, egui::Key::Escape, Modifiers::NONE);
-    let palette_closed_by_esc = !app.command_palette_modal_mut().open;
-    let pick_mode_still_measure = app.pick_mode() == ViewportPickMode::Measure;
-    send_shortcut_key(&ctx, app, &mut ft, egui::Key::Escape, Modifiers::NONE);
-    let pick_mode_reset_by_esc = app.pick_mode() == ViewportPickMode::InspectEntity;
-
     world.gui_state.workspace_gizmos.frame_time = ft;
-    ensure_shortcuts_palette_capture(world).escape_cascade_clean = palette_was_open
-        && palette_closed_by_esc
-        && pick_mode_still_measure
-        && pick_mode_reset_by_esc;
+    Ok(())
+}
+
+fn given_measure_mode_no_open_modal(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_measure_mode_no_open_modal")?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.close_all_modals();
+    app.set_pick_mode(ViewportPickMode::Measure);
+    Ok(())
+}
+
+fn when_press_escape_cancel_overlay(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_press_escape_cancel_overlay")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    send_shortcut_key(&ctx, app, &mut ft, egui::Key::Escape, Modifiers::NONE);
+    world.gui_state.workspace_gizmos.frame_time = ft;
     Ok(())
 }
 
@@ -1037,20 +1134,28 @@ pub fn verify_menus_and_dialog_shortcuts(cap: &ShortcutsPaletteCapture) -> Resul
     Ok(())
 }
 
-/// Pure read-only verifier for global Ctrl+Z and Ctrl+Y Undo/Redo shortcuts.
-pub fn verify_ctrl_z_and_ctrl_y(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
-    if cap.ops_after_add != cap.ops_before + 1
-        || cap.ops_after_undo != cap.ops_before
-        || cap.ops_after_redo != cap.ops_after_add
-    {
+/// Pure read-only verifier for standalone Ctrl+Z undo restoring pre-add baseline.
+pub fn verify_ctrl_z_restores_baseline(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
+    if cap.ops_after_add != cap.ops_before + 1 || cap.ops_after_undo != cap.ops_before {
         return Err(StepError::Assertion(format!(
-            "Ctrl+Z / Ctrl+Y Undo/Redo shortcut check failed: {cap:?}"
+            "Ctrl+Z did not restore pre-add operation count: {cap:?}"
         )));
     }
     Ok(())
 }
 
-/// Pure read-only verifier for Escape cancellation cascade.
+/// Pure read-only verifier for standalone Ctrl+Y redo re-applying the undone operation.
+pub fn verify_ctrl_y_reapplies_op(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
+    if cap.ops_after_add != cap.ops_before + 1 || cap.ops_after_redo != cap.ops_after_add {
+        return Err(StepError::Assertion(format!(
+            "Ctrl+Y did not restore added operation count: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Escape cancellation cascade (retained for unit tests).
+#[cfg(test)]
 pub fn verify_escape_cascade(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
     if !cap.escape_cascade_clean {
         return Err(StepError::Assertion(
@@ -1100,24 +1205,68 @@ fn then_verify_menus_and_dialog_shortcuts(world: &mut BddWorld) -> Result<(), St
     verify_menus_and_dialog_shortcuts(cap)
 }
 
-fn then_verify_ctrl_z_and_ctrl_y(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_ctrl_z_restores_baseline(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
         .shortcut_undo_redo
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
-    verify_ctrl_z_and_ctrl_y(cap)
+    verify_ctrl_z_restores_baseline(cap)
 }
 
-fn then_verify_escape_cascade(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_ctrl_y_reapplies_op(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
-        .shortcuts_palette
+        .shortcut_undo_redo
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("shortcuts_palette".to_string()))?;
-    verify_escape_cascade(cap)
+        .ok_or_else(|| StepError::MissingState("shortcut_undo_redo".to_string()))?;
+    verify_ctrl_y_reapplies_op(cap)
+}
+
+fn then_verify_command_palette_closed(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    if app.command_palette_modal_mut().open {
+        return Err(StepError::Assertion(
+            "expected Command Palette to be closed after pressing Escape".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_verify_pick_mode_is_measure(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    if app.pick_mode() != ViewportPickMode::Measure {
+        return Err(StepError::Assertion(format!(
+            "expected active viewport pick mode Measure, got {:?}",
+            app.pick_mode()
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_pick_mode_is_inspect_entity(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    if app.pick_mode() != ViewportPickMode::InspectEntity {
+        return Err(StepError::Assertion(format!(
+            "expected active viewport pick mode InspectEntity, got {:?}",
+            app.pick_mode()
+        )));
+    }
+    Ok(())
 }
 
 // ── Scenario 13: Embedded Main-Window Welcome Screen & Sample Launch ─────────────────────────────
@@ -1411,8 +1560,8 @@ fn invoke_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_drag_part_gizmo_shift_bypass_and_rotate")?;
+fn when_drag_part_gizmo_shift_bypass(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_drag_part_gizmo_shift_bypass")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 800.0);
@@ -1440,7 +1589,6 @@ fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<
     }
     app.part_gizmo_state_mut().snap_enabled = true;
     app.part_gizmo_state_mut().snap_linear_mm = 5.0;
-    app.part_gizmo_state_mut().snap_angle_deg = 15.0;
 
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
@@ -1450,11 +1598,9 @@ fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<
     let base_pivot = app
         .effective_cad_doc_and_rev()
         .map_or(DVec3::ZERO, |(d, _)| d.aabb_mm.center());
-    let cur_tx = initial_pose.translate_mm[0];
-    let cur_pivot = base_pivot + DVec3::X * cur_tx;
+    let cur_pivot = base_pivot + DVec3::X * initial_pose.translate_mm[0];
     let cur_arm = gizmo_arm_length_mm(app.camera(), cur_pivot);
 
-    // 1. Shift-held snap-bypass +X drag.
     let bypass_start_px = app
         .camera()
         .project_world_to_screen(cur_pivot + DVec3::X * (cur_arm * 0.6), viewport_rect)
@@ -1476,13 +1622,52 @@ fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<
         .transform
         .translate_mm[0];
 
-    // 2. Activate Rotate mode via `R` shortcut and drag Z rotation ring.
+    world.gui_state.workspace_gizmos.frame_time = ft;
+    world.gui_state.workspace_gizmos.part_gizmo_keepout = Some(PartGizmoKeepoutCapture {
+        initial_translate_x_mm: initial_pose.translate_mm[0],
+        initial_rotate_z_deg: initial_pose.rotate_deg[2],
+        snapped_translate_x_mm: initial_pose.translate_mm[0],
+        bypass_translate_x_mm,
+        rotated_z_deg: initial_pose.rotate_deg[2],
+        undo_len_before_drag: 0,
+        undo_len_after_drag: 0,
+        translate_x_after_undo_mm: initial_pose.translate_mm[0],
+        keepout_inspector_rendered: false,
+        keepout_clearance_updated: false,
+    });
+    Ok(())
+}
+
+fn when_rotate_part_gizmo_z(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_rotate_part_gizmo_z")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(1280.0, 800.0);
+    let viewport_rect = Rect::from_min_size(Pos2::ZERO, screen);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.set_pick_mode(ViewportPickMode::InspectEntity);
+    let part_key = app.project().setups[0]
+        .part_placements
+        .first()
+        .map(SetupPartPlacement::part_key)
+        .ok_or_else(|| StepError::MissingState("setup part placement".to_string()))?;
+    app.set_selected_setup_part(Some(part_key));
+
+    let initial_pose = app.project().setups[0].part_placements[0].transform;
     send_shortcut_key(&ctx, app, &mut ft, egui::Key::R, Modifiers::NONE);
-    if app.part_gizmo_state().mode != PartGizmoMode::Rotate {
+    if !app.part_gizmo_state().enabled || app.part_gizmo_state().mode != PartGizmoMode::Rotate {
         return Err(StepError::Assertion(
             "pressing R must switch PartTransformGizmo to Rotate mode".to_string(),
         ));
     }
+    app.part_gizmo_state_mut().snap_enabled = true;
+    app.part_gizmo_state_mut().snap_angle_deg = 15.0;
+
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
@@ -1522,24 +1707,18 @@ fn when_drag_part_gizmo_shift_bypass_and_rotate(world: &mut BddWorld) -> Result<
         .rotate_deg[2];
 
     world.gui_state.workspace_gizmos.frame_time = ft;
-    let cap = world
-        .gui_state
-        .workspace_gizmos
-        .part_gizmo_keepout
-        .get_or_insert(PartGizmoKeepoutCapture {
-            initial_translate_x_mm: initial_pose.translate_mm[0],
-            initial_rotate_z_deg: initial_pose.rotate_deg[2],
-            snapped_translate_x_mm: initial_pose.translate_mm[0],
-            bypass_translate_x_mm,
-            rotated_z_deg,
-            undo_len_before_drag: 0,
-            undo_len_after_drag: 0,
-            translate_x_after_undo_mm: initial_pose.translate_mm[0],
-            keepout_inspector_rendered: false,
-            keepout_clearance_updated: false,
-        });
-    cap.bypass_translate_x_mm = bypass_translate_x_mm;
-    cap.rotated_z_deg = rotated_z_deg;
+    world.gui_state.workspace_gizmos.part_gizmo_keepout = Some(PartGizmoKeepoutCapture {
+        initial_translate_x_mm: initial_pose.translate_mm[0],
+        initial_rotate_z_deg: initial_pose.rotate_deg[2],
+        snapped_translate_x_mm: initial_pose.translate_mm[0],
+        bypass_translate_x_mm: initial_pose.translate_mm[0],
+        rotated_z_deg,
+        undo_len_before_drag: 0,
+        undo_len_after_drag: 0,
+        translate_x_after_undo_mm: initial_pose.translate_mm[0],
+        keepout_inspector_rendered: false,
+        keepout_clearance_updated: false,
+    });
     Ok(())
 }
 
@@ -1639,8 +1818,8 @@ pub fn verify_part_gizmo_undo(cap: &PartGizmoKeepoutCapture) -> Result<(), StepE
     Ok(())
 }
 
-/// Pure read-only verifier for Shift snap-bypass translation and Z rotation gizmo drag.
-pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
+/// Pure read-only verifier for Shift snap-bypass translation.
+pub fn verify_part_gizmo_shift_bypass(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     let bypass_delta = (cap.bypass_translate_x_mm - cap.snapped_translate_x_mm).abs();
     let bypass_rem = (bypass_delta % 5.0).min(5.0 - (bypass_delta % 5.0));
     if bypass_delta < 0.25 || bypass_rem < 0.05 {
@@ -1648,6 +1827,11 @@ pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) -> Resu
             "Shift snap-bypass delta {bypass_delta:.4} mm did not bypass 5 mm grid snap"
         )));
     }
+    Ok(())
+}
+
+/// Pure read-only verifier for Z rotation gizmo drag.
+pub fn verify_part_gizmo_rotate_z(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     let rot_delta = (cap.rotated_z_deg - cap.initial_rotate_z_deg).abs();
     if rot_delta < 10.0 {
         return Err(StepError::Assertion(format!(
@@ -1655,6 +1839,13 @@ pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) -> Resu
         )));
     }
     Ok(())
+}
+
+/// Pure read-only composite verifier retained for unit tests.
+#[cfg(test)]
+pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
+    verify_part_gizmo_shift_bypass(cap)?;
+    verify_part_gizmo_rotate_z(cap)
 }
 
 /// Pure read-only verifier for Keep-Out Inspector clearance edits.
@@ -1696,14 +1887,24 @@ fn then_verify_part_gizmo_undo(world: &mut BddWorld) -> Result<(), StepError> {
     verify_part_gizmo_undo(cap)
 }
 
-fn then_verify_part_gizmo_shift_and_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_part_gizmo_shift_bypass(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .workspace_gizmos
         .part_gizmo_keepout
         .as_ref()
         .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
-    verify_part_gizmo_shift_and_rotate(cap)
+    verify_part_gizmo_shift_bypass(cap)
+}
+
+fn then_verify_part_gizmo_rotate_z(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .workspace_gizmos
+        .part_gizmo_keepout
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("part_gizmo_keepout".to_string()))?;
+    verify_part_gizmo_rotate_z(cap)
 }
 
 fn then_verify_keepout_inspector_clearances(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1843,80 +2044,153 @@ fn when_exercise_single_viewport_overlay(
                     || t.contains("Flute")
             });
         }
-        ViewportOverlayKindParam::ManualHoldingTab => {
-            let mut sk = SketchLayer::new("sk_tabs", "Tab Contour Sketch", "setup_1");
-            sk.entities.push(SketchEntityEntry {
-                id: "ent_tab_rect".to_string(),
-                name: "Outer Contour".to_string(),
-                sub_layer: None,
-                is_construction: false,
-                entity: SketchEntity::Rectangle {
-                    anchor: chip_sketch::RectAnchorMode::Center,
-                    x: ParamLength::from_mm(0.0),
-                    y: ParamLength::from_mm(0.0),
-                    width: ParamLength::from_mm(40.0),
-                    height: ParamLength::from_mm(30.0),
-                    corner_radius: ParamLength::from_mm(0.0),
-                    rotation_deg: 0.0,
-                },
-            });
-            sk.rebuild_regions(None);
-            let _ = app.add_sketch_headless(sk);
-
-            let mut contour_op = Operation::new(
-                "op_contour_tabs",
-                "Tabbed Contour",
-                OperationKind::Contour2D,
-            );
-            contour_op
-                .selections
-                .push(GeometrySelectionItem::SketchEntity {
-                    sketch_id: "sk_tabs".to_string(),
-                    entity_id: "ent_tab_rect".to_string(),
-                    reverse: false,
-                    side_flip: false,
-                });
-            if let StrategyParams::Contour2D(ref mut p) = *contour_op.strategy_mut() {
-                p.tabs.enabled = true;
-                p.tabs.placement = TabPlacementMode::Manual;
-            }
-            let op_idx = app
-                .add_operation_with_config_headless(0, contour_op)
-                .map_err(StepError::Execution)?;
-            app.set_pick_mode(ViewportPickMode::PlaceContourTab {
-                setup_idx: 0,
-                op_idx,
-            });
-
-            let rs2 = app
-                .resolve_active_setup_headless()
-                .map_err(|e| StepError::Execution(format!("resolve setup for tabs: {e}")))?;
-            let tab_pt_world = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 0.0));
-            let ray_origin = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 60.0));
-            let tab_ray = Ray3 {
-                origin: ray_origin,
-                dir: (tab_pt_world - ray_origin).normalize(),
-            };
-
-            app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, true, false);
-            cap.manual_tabs_after_place =
-                match app.project().setups[0].operations[op_idx].resolved_strategy() {
-                    StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
-                    _ => 0,
-                };
-
-            app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, false, true);
-            cap.manual_tabs_after_remove =
-                match app.project().setups[0].operations[op_idx].resolved_strategy() {
-                    StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
-                    _ => 0,
-                };
-        }
     }
 
     world.gui_state.workspace_gizmos.frame_time = ft;
     world.gui_state.workspace_gizmos.viewport_overlays = Some(cap);
     Ok(())
+}
+
+fn given_tabbed_contour_op_ready_for_manual_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_tabbed_contour_op_ready_for_manual_tabs")?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    let mut sk = SketchLayer::new("sk_tabs", "Tab Contour Sketch", "setup_1");
+    sk.entities.push(SketchEntityEntry {
+        id: "ent_tab_rect".to_string(),
+        name: "Outer Contour".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::Rectangle {
+            anchor: chip_sketch::RectAnchorMode::Center,
+            x: ParamLength::from_mm(0.0),
+            y: ParamLength::from_mm(0.0),
+            width: ParamLength::from_mm(40.0),
+            height: ParamLength::from_mm(30.0),
+            corner_radius: ParamLength::from_mm(0.0),
+            rotation_deg: 0.0,
+        },
+    });
+    sk.rebuild_regions(None);
+    let _ = app.add_sketch_headless(sk);
+
+    let mut contour_op = Operation::new(
+        "op_contour_tabs",
+        "Tabbed Contour",
+        OperationKind::Contour2D,
+    );
+    contour_op
+        .selections
+        .push(GeometrySelectionItem::SketchEntity {
+            sketch_id: "sk_tabs".to_string(),
+            entity_id: "ent_tab_rect".to_string(),
+            reverse: false,
+            side_flip: false,
+        });
+    if let StrategyParams::Contour2D(ref mut p) = *contour_op.strategy_mut() {
+        p.tabs.enabled = true;
+        p.tabs.placement = TabPlacementMode::Manual;
+    }
+    let op_idx = app
+        .add_operation_with_config_headless(0, contour_op)
+        .map_err(StepError::Execution)?;
+    app.set_pick_mode(ViewportPickMode::PlaceContourTab {
+        setup_idx: 0,
+        op_idx,
+    });
+
+    let rs2 = app
+        .resolve_active_setup_headless()
+        .map_err(|e| StepError::Execution(format!("resolve setup for tabs: {e}")))?;
+    let tab_pt_world = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 0.0));
+    let ray_origin = rs2.frame.local_to_world_point(DVec3::new(0.0, 15.0, 60.0));
+    let tab_ray = Ray3 {
+        origin: ray_origin,
+        dir: (tab_pt_world - ray_origin).normalize(),
+    };
+    world.gui_state.workspace_gizmos.manual_tab_op_idx = Some(op_idx);
+    world.gui_state.workspace_gizmos.manual_tab_ray = Some(tab_ray);
+    Ok(())
+}
+
+fn when_place_manual_holding_tab(world: &mut BddWorld) -> Result<(), StepError> {
+    let op_idx = world
+        .gui_state
+        .workspace_gizmos
+        .manual_tab_op_idx
+        .ok_or_else(|| StepError::MissingState("manual_tab_op_idx".to_string()))?;
+    let tab_ray = world
+        .gui_state
+        .workspace_gizmos
+        .manual_tab_ray
+        .ok_or_else(|| StepError::MissingState("manual_tab_ray".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, true, false);
+    Ok(())
+}
+
+fn when_remove_manual_holding_tab(world: &mut BddWorld) -> Result<(), StepError> {
+    let op_idx = world
+        .gui_state
+        .workspace_gizmos
+        .manual_tab_op_idx
+        .ok_or_else(|| StepError::MissingState("manual_tab_op_idx".to_string()))?;
+    let tab_ray = world
+        .gui_state
+        .workspace_gizmos
+        .manual_tab_ray
+        .ok_or_else(|| StepError::MissingState("manual_tab_ray".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.trigger_manual_tab_click_headless(0, op_idx, tab_ray, 0.25, false, true);
+    Ok(())
+}
+
+/// Pure read-only verifier for current contour manual holding tab count.
+pub fn verify_manual_holding_tab_count(actual: usize, expected: usize) -> Result<(), StepError> {
+    if actual != expected {
+        return Err(StepError::Assertion(format!(
+            "expected {expected} manual holding tab(s) on contour operation, got {actual}"
+        )));
+    }
+    Ok(())
+}
+
+fn current_manual_holding_tab_count(world: &BddWorld) -> Result<usize, StepError> {
+    let op_idx = world
+        .gui_state
+        .workspace_gizmos
+        .manual_tab_op_idx
+        .ok_or_else(|| StepError::MissingState("manual_tab_op_idx".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let count = match app.project().setups[0].operations[op_idx].resolved_strategy() {
+        StrategyParams::Contour2D(p) => p.tabs.manual_anchors.len(),
+        _ => 0,
+    };
+    Ok(count)
+}
+
+fn then_contour_has_one_manual_holding_tab(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_manual_holding_tab_count(current_manual_holding_tab_count(world)?, 1)
+}
+
+fn then_contour_has_zero_manual_holding_tabs(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_manual_holding_tab_count(current_manual_holding_tab_count(world)?, 0)
 }
 
 /// Pure read-only verifier for a single viewport overlay interaction.
@@ -1948,14 +2222,6 @@ pub fn verify_single_viewport_overlay(
                 ));
             }
         }
-        ViewportOverlayKindParam::ManualHoldingTab => {
-            if cap.manual_tabs_after_place != 1 || cap.manual_tabs_after_remove != 0 {
-                return Err(StepError::Assertion(format!(
-                    "manual holding-tab placement/removal failed (after_place={}, after_remove={})",
-                    cap.manual_tabs_after_place, cap.manual_tabs_after_remove
-                )));
-            }
-        }
     }
     Ok(())
 }
@@ -1967,11 +2233,11 @@ pub fn verify_viewport_overlays_capture(cap: &ViewportOverlaysCapture) -> Result
         ViewportOverlayKindParam::Wcs27pt,
         ViewportOverlayKindParam::ViewCubeTop,
         ViewportOverlayKindParam::ReachLegend,
-        ViewportOverlayKindParam::ManualHoldingTab,
     ] {
         verify_single_viewport_overlay(cap, ov)?;
     }
-    Ok(())
+    verify_manual_holding_tab_count(cap.manual_tabs_after_place, 1)?;
+    verify_manual_holding_tab_count(cap.manual_tabs_after_remove, 0)
 }
 
 fn then_verify_single_viewport_overlay(

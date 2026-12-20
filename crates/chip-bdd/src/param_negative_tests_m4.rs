@@ -709,15 +709,22 @@ fn negative_m4_spindle_stall_and_advisor_hazard_templates_reject_inverted_report
 fn negative_m4_history_measurement_and_validation_zero_errors_reject_defects() {
     let reg = build_default_registry();
 
-    // Family 14: Undo and Redo restore the prior project state fails when a check is false.
+    // Family 14: Undo current-snapshot check fails when current project diverges from snapshot.
     let mut w_hist = fresh_world("neg_m4/history");
-    w_hist.gui_state.history_checks = vec![
-        ("undo edit 3 state".to_string(), true),
-        ("redo edit 2 state".to_string(), false),
+    w_hist.project = Some(chip_project::ProjectDocument::new("Diverged Job"));
+    w_hist.gui_state.history_snaps = vec![
+        chip_project::ProjectDocument::new("Snap 0"),
+        chip_project::ProjectDocument::new("Snap 1"),
+        chip_project::ProjectDocument::new("Snap 2"),
     ];
     assert_fails_assertion(
         &reg,
-        "undo-and-redo-restore the prior project-state",
+        "the current project state matches the prior pre-edit snapshot",
+        &mut w_hist,
+    );
+    assert_fails_assertion(
+        &reg,
+        "the current project state matches the re-applied edit snapshot",
         &mut w_hist,
     );
 

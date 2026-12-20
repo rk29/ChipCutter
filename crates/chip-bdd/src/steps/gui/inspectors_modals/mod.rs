@@ -120,6 +120,10 @@ pub struct ToolLibraryModalCapture {
     pub project_tools_before: usize,
     pub project_tools_after_embed: usize,
     pub project_tools_after_undo: usize,
+    pub global_tools_before: usize,
+    pub global_tools_after: usize,
+    pub presets_before: usize,
+    pub presets_after: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -130,6 +134,12 @@ pub struct MachinePostModalsCapture {
     pub custom_machine_cloned_edited_deleted: bool,
     pub builtin_post_readonly: bool,
     pub custom_post_cloned_edited_deleted: bool,
+    pub machine_save_dir: Option<std::path::PathBuf>,
+    pub post_save_dir: Option<std::path::PathBuf>,
+    pub builtin_machine_id: String,
+    pub custom_machine_id: Option<String>,
+    pub builtin_post_id: String,
+    pub custom_post_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -290,36 +300,80 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     // Tool Library Modal + Project Tool Inspector + standalone Undo
     reg.given(
+        "the Tool Library dialog is open",
+        when_open_tool_library_dialog,
+    );
+    reg.given(
+        "a custom cutter has been created in the Tool Library dialog",
+        when_tool_library_create_cutter,
+    );
+    reg.given(
+        "a custom cutter has been cloned in the Tool Library dialog",
+        given_tool_library_cloned_cutter,
+    );
+    reg.given(
+        "a Fusion 360 tool library has been imported in the Tool Library dialog",
+        when_tool_library_import_fusion,
+    );
+    reg.given(
         "a cutter has been embedded into the active project from the Tool Library dialog",
         given_tool_embedded_from_library_dialog,
     );
     reg.when(
-        "I open the Tool Library dialog",
-        when_open_tool_library_dialog,
+        "I create a custom cutter in the Tool Library dialog",
+        when_tool_library_create_cutter,
     );
     reg.when(
-        "I create a cutter, edit its geometry, and add a material cutting preset",
-        when_tool_library_create_edit_and_preset,
+        "I switch the selected custom cutter geometry to Ball Endmill",
+        when_tool_library_edit_ball_geometry,
     );
     reg.when(
-        "I clone and delete a custom cutter in the Tool Library dialog",
-        when_tool_library_clone_and_delete,
+        "I add a material cutting preset to the selected cutter",
+        when_tool_library_add_preset,
     );
     reg.when(
-        "I import a Fusion 360 tool library and embed a cutter into the active project",
-        when_tool_library_fusion_import_and_embed,
+        "I clone the selected custom cutter in the Tool Library dialog",
+        when_tool_library_clone_cutter,
+    );
+    reg.when(
+        "I delete the selected custom cutter in the Tool Library dialog",
+        when_tool_library_delete_cutter,
+    );
+    reg.when(
+        "I import a Fusion 360 tool library in the Tool Library dialog",
+        when_tool_library_import_fusion,
+    );
+    reg.when(
+        "I embed the selected cutter into the active project",
+        when_tool_library_embed_selected,
     );
     reg.then(
-        "the Tool Library dialog stays within 1 px drift across 10 frames and persists the created cutter, ball geometry, and new preset",
-        then_verify_tool_library_create_edit_preset,
+        "global tool count increases by 1",
+        then_verify_global_tool_count_increased,
     );
     reg.then(
-        "cloning increases the global tool count and deleting returns it to the prior count",
-        then_verify_tool_library_clone_delete,
+        "global tool count decreases by 1",
+        then_verify_global_tool_count_decreased,
     );
     reg.then(
-        "at least 1 Fusion cutter is imported, the project tool count increases, and the Project Tool Inspector renders",
-        then_verify_tool_library_fusion_and_embed,
+        "the selected custom cutter has Ball Endmill geometry",
+        then_verify_selected_cutter_ball_geometry,
+    );
+    reg.then(
+        "the selected custom cutter preset count increases by 1",
+        then_verify_selected_cutter_preset_increased,
+    );
+    reg.then(
+        "at least 1 Fusion cutter is imported into the Tool Library",
+        then_verify_fusion_imported_count,
+    );
+    reg.then(
+        "the active project tool count increases by 1",
+        then_verify_project_tool_count_increased,
+    );
+    reg.then(
+        "the Project Tool Inspector renders with 0 exotic glyphs",
+        then_verify_project_tool_inspector_rendered,
     );
     reg.then(
         "the active project tool count returns to its pre-embed count",
@@ -327,21 +381,101 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // Machine Manager & Post Profile Inspector
-    reg.when(
-        "I open the Machine Manager dialog and clone, edit, and delete a custom machine profile",
-        when_manage_machine_profiles_in_dialog,
+    reg.given(
+        "the Machine Manager dialog is open on the built-in machine profile",
+        given_machine_manager_open_on_builtin,
+    );
+    reg.given(
+        "a custom machine profile has been cloned in the Machine Manager dialog",
+        given_custom_machine_cloned_in_dialog,
+    );
+    reg.given(
+        "the Post-Processor Profile dialog is open on the built-in post-processor profile",
+        given_post_profile_dialog_open_on_builtin,
+    );
+    reg.given(
+        "a custom post-processor profile has been cloned in the Post-Processor Profile dialog",
+        given_custom_post_profile_cloned_in_dialog,
     );
     reg.when(
-        "I open the Post-Processor Profile dialog and clone, edit, and delete a custom post-processor profile",
-        when_manage_post_profiles_in_dialog,
+        "I attempt to delete the built-in machine profile",
+        when_attempt_delete_builtin_machine,
+    );
+    reg.when(
+        "I clone a custom machine profile in the Machine Manager dialog",
+        when_clone_custom_machine_in_dialog,
+    );
+    reg.when(
+        "I edit the custom machine profile spindle speed in the Machine Manager dialog",
+        when_edit_custom_machine_in_dialog,
+    );
+    reg.when(
+        "I delete the custom machine profile in the Machine Manager dialog",
+        when_delete_custom_machine_in_dialog,
+    );
+    reg.when(
+        "I attempt to delete the built-in post-processor profile",
+        when_attempt_delete_builtin_post_profile,
+    );
+    reg.when(
+        "I clone a custom post-processor profile in the Post-Processor Profile dialog",
+        when_clone_custom_post_profile_in_dialog,
+    );
+    reg.when(
+        "I edit the custom post-processor profile coordinate decimals in the Post-Processor Profile dialog",
+        when_edit_custom_post_profile_in_dialog,
+    );
+    reg.when(
+        "I delete the custom post-processor profile in the Post-Processor Profile dialog",
+        when_delete_custom_post_profile_in_dialog,
     );
     reg.then(
-        "the Machine Manager dialog stays within 1 px drift across 10 frames, blocks deleting the built-in profile, and deletes the custom clone",
-        then_verify_machine_manager_modal,
+        "the Machine Manager dialog stays within 1 px drift across 10 frames",
+        then_verify_machine_manager_stability,
     );
     reg.then(
-        "the Post-Processor Profile dialog stays within 1 px drift across 10 frames, blocks deleting the built-in profile, and deletes the custom clone",
-        then_verify_post_profile_modal,
+        "deleting the built-in machine profile is rejected",
+        then_verify_builtin_machine_delete_rejected,
+    );
+    reg.then(
+        "the cloned custom machine profile is present in the machine list",
+        then_verify_custom_machine_present,
+    );
+    reg.then(
+        "the custom machine profile persists the edited spindle speed",
+        then_verify_custom_machine_spindle_edited,
+    );
+    reg.then(
+        "the custom machine profile is absent from the machine list",
+        then_verify_custom_machine_absent,
+    );
+    reg.then(
+        "the built-in machine profile remains present",
+        then_verify_builtin_machine_present,
+    );
+    reg.then(
+        "the Post-Processor Profile dialog stays within 1 px drift across 10 frames",
+        then_verify_post_profile_stability,
+    );
+    reg.then(
+        "deleting the built-in post-processor profile is rejected",
+        then_verify_builtin_post_delete_rejected,
+    );
+    reg.then(
+        "the cloned custom post-processor profile is present in the available post profiles",
+        then_verify_custom_post_present,
+    );
+    reg.then(
+        "the custom post-processor profile persists the edited coordinate decimals",
+        then_verify_custom_post_decimals_edited,
+    );
+    reg.then(
+        "the custom post-processor profile is absent from the available post profiles",
+        then_verify_custom_post_absent,
+    );
+    reg.then(
+        "the built-in post-processor profile remains present",
+        then_verify_builtin_post_present,
     );
 
     // Settings & Project Properties

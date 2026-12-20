@@ -163,13 +163,19 @@ pub enum P46GuiSeedKind {
 pub enum P46GuiRequest {
     /// Seed the open desktop workspace with a project + CAD assets via `open_project_headless`.
     SeedWorkspace(P46GuiSeedKind),
-    /// Activate 3D gizmo via `G` (Translate) and switch to `R` (Rotate) in the desktop workspace.
-    GizmoActivateAndSwitchMode,
+    /// Activate 3D gizmo via `G` (Translate) in the desktop workspace.
+    GizmoActivateTranslate,
+    /// Switch active 3D gizmo to `R` (Rotate) in the desktop workspace.
+    GizmoSwitchToRotate,
     /// Press `Escape` in the desktop workspace to dismiss the active 3D gizmo.
     GizmoDismissWithEscape,
-    /// Drag axial (`TranslateX`) + planar (`TranslateXZ`/`TranslateYZ`) handles via real viewport
-    /// pointer events (`handle_part_gizmo_viewport_interaction`) with snapping enabled.
-    GizmoDragSnappedHandles { snap_step_mm: f64 },
+    /// Drag a single axial or planar handle via real viewport pointer events with snapping enabled.
+    GizmoDragSingleHandle {
+        handle: crate::steps::params::GizmoDragHandleParam,
+        snap_step_mm: f64,
+    },
+    /// Click `Center at Origin` in the rendered Sketch Inspector group transform card.
+    SketchInspectorCenterAtOrigin,
     /// Switch gizmo pivot across `PartCenter`, `BottomCenter`, `WcsOrigin` via Setup Inspector
     /// Pivot ComboBox clicks.
     GizmoSwitchPivotModes,
@@ -204,13 +210,21 @@ pub enum P46GuiRequest {
 #[derive(Debug, Clone)]
 pub enum P46GuiOutcome {
     Seeded,
-    GizmoActivated {
-        activated_translate: bool,
-        activated_rotate: bool,
+    GizmoModeState {
+        enabled: bool,
+        is_translate: bool,
+        is_rotate: bool,
     },
-    GizmoDismissed {
-        dismissed_on_escape: bool,
+    GizmoSingleDrag {
+        handle: crate::steps::params::GizmoDragHandleParam,
+        pre_drag_translate: [f64; 3],
+        post_drag_translate: [f64; 3],
     },
+    SketchCenteredAtOrigin {
+        bbox_center: [f64; 2],
+        layer_bounds_rendered: bool,
+    },
+    #[cfg(test)]
     GizmoDragSnappedHandles {
         pre_drag_translate: [f64; 3],
         post_axial_translate: [f64; 3],
@@ -305,8 +319,7 @@ pub struct P46BddState {
     pub vector_file_path: Option<PathBuf>,
     pub sketch_error_msg: Option<String>,
 
-    pub gui_activated_outcome: Option<(bool, bool)>,
-    pub gui_dismissed_outcome: Option<bool>,
+    pub gui_gizmo_mode_outcome: Option<P46GuiOutcome>,
     pub gui_drag_outcome: Option<P46GuiOutcome>,
     pub gui_drag_snap_step: f64,
     pub gui_undo_outcome: Option<P46GuiOutcome>,
@@ -315,6 +328,7 @@ pub struct P46BddState {
     pub gui_viewport_capture: Option<P46GuiOutcome>,
     pub gui_import_preview: Option<P46GuiOutcome>,
     pub gui_import_scale: f64,
+    pub gui_sketch_center: Option<P46GuiOutcome>,
     pub gui_sketch_transform: Option<P46GuiOutcome>,
     pub gui_sketch_scale: f64,
     pub gui_stability: Option<P46GuiOutcome>,

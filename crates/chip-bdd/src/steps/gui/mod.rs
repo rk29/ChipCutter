@@ -24,7 +24,6 @@ mod workspace_polish;
 
 use crate::registry::StepRegistry;
 
-pub(crate) use browser_and_undo::then_verify_undo_redo_state_restoration;
 pub use inspectors_modals::GuiInspectorsModalsCapture;
 pub use mcp_agent_status::McpAgentStatusCapture;
 #[cfg(test)]

@@ -64,6 +64,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a saved project on disk whose referenced STEP model file is missing",
         given_saved_project_with_missing_step,
     );
+    reg.given(
+        "the project with the missing STEP model has been opened in the desktop application",
+        when_open_missing_model_project,
+    );
     reg.when(
         "I open the project with the missing STEP model in the desktop application",
         when_open_missing_model_project,
@@ -73,12 +77,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_load_replacement_step_model,
     );
     reg.then(
-        "the desktop application initially retains the missing part entry for recovery",
-        then_app_retains_missing_part_entry,
+        "no active CAD model is loaded in the desktop workspace",
+        then_no_active_cad_model_loaded,
     );
     reg.then(
-        "loading the replacement STEP model updates the model path and rebinds existing operations without NeedsRepick",
-        then_replacement_step_rebinds_cleanly,
+        "the missing part entry is retained in the project for recovery",
+        then_missing_part_entry_retained,
+    );
+    reg.then(
+        "the primary part model path updates to the replacement STEP file",
+        then_primary_part_model_path_updated,
+    );
+    reg.then(
+        "existing operations rebind without NeedsRepick",
+        then_operations_rebound_without_needs_repick,
     );
 
     reg.given(
@@ -106,12 +118,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_apply_measured_depth_to_bottom_height,
     );
     reg.when(
-        "I clear the measurement and toggle measurement mode with keyboard shortcuts",
-        when_clear_measurement_and_toggle_shortcuts,
+        "I clear the active viewport measurement",
+        when_clear_active_viewport_measurement,
+    );
+    reg.when(
+        "I press Escape during viewport measurement",
+        when_press_escape_during_viewport_measurement,
+    );
+    reg.when(
+        "I press the measurement shortcut key M",
+        when_press_measurement_shortcut_m,
     );
     reg.then(
-        "the measurement tool reports the exact parallel gap and suggested bottom height",
-        then_measure_tool_reports_gap_and_suggested_bottom,
+        "the measurement tool reports the exact parallel gap",
+        then_measure_tool_reports_exact_gap,
+    );
+    reg.then(
+        "the measurement tool suggests the measured floor as bottom height",
+        then_measure_tool_suggests_floor_bottom,
     );
     reg.then(
         "applying the measured depth updates the operation's bottom height to the measured floor",
@@ -122,8 +146,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_undo_restores_op_bottom_height_reference,
     );
     reg.then(
-        "pressing Escape exits measurement mode and the measurement shortcut toggles it on and off",
-        then_verify_measure_mode_shortcuts,
+        "the viewport measurement anchors and result are empty",
+        then_viewport_measurement_anchors_and_result_empty,
+    );
+    reg.then(
+        "the viewport pick mode is InspectEntity",
+        then_viewport_pick_mode_is_inspect_entity,
+    );
+    reg.then(
+        "the viewport pick mode is Measure",
+        then_viewport_pick_mode_is_measure,
     );
 }
 
@@ -490,42 +522,85 @@ fn when_load_replacement_step_model(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn then_app_retains_missing_part_entry(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_no_active_cad_model_loaded(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    if app.effective_cad_doc_and_rev().is_some() {
+        return Err(StepError::Assertion(
+            "expected no active CAD model loaded when referenced STEP file is missing".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_missing_part_entry_retained(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    if app.project().primary_part_model().is_none() {
+        return Err(StepError::Assertion(
+            "missing STEP project must retain the primary part entry for recovery".to_string(),
+        ));
+    }
+    if let Some(cap) = world.gui_state.missing_model.as_ref() {
+        let _ = std::fs::remove_dir_all(&cap.temp_dir);
+    }
+    Ok(())
+}
+
+fn then_primary_part_model_path_updated(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
     let cap = world
         .gui_state
         .missing_model
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing missing_model capture".to_string()))?;
-    if !cap.model_none_initially || !cap.primary_entry_retained_initially {
+    let current_source = app
+        .effective_cad_doc_and_rev()
+        .map(|(doc, _)| doc.source_name.as_str());
+    let current_path = app.project().primary_part_model().map(|m| m.path.as_str());
+    if current_source != Some(cap.recovered_filename.as_str()) {
         return Err(StepError::Assertion(format!(
-            "missing STEP project must load with no active CAD model while retaining primary entry: {cap:?}"
+            "expected recovered source '{}', got {:?}",
+            cap.recovered_filename, current_source
+        )));
+    }
+    if current_path != Some(cap.recovered_filename.as_str()) {
+        return Err(StepError::Assertion(format!(
+            "expected updated model entry path '{}', got {:?}",
+            cap.recovered_filename, current_path
         )));
     }
     Ok(())
 }
 
-fn then_replacement_step_rebinds_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn then_operations_rebound_without_needs_repick(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
         .gui_state
-        .missing_model
+        .app
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing missing_model capture".to_string()))?;
-    if cap.recovered_source_name.as_deref() != Some(cap.recovered_filename.as_str()) {
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let op = app
+        .project()
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .ok_or_else(|| StepError::Execution("missing rebound operation".to_string()))?;
+    if op.selections.is_empty() || matches!(op.runtime_status, OperationStatus::NeedsRepick { .. })
+    {
         return Err(StepError::Assertion(format!(
-            "expected recovered source '{}', got {:?}",
-            cap.recovered_filename, cap.recovered_source_name
-        )));
-    }
-    if cap.updated_entry_path.as_deref() != Some(cap.recovered_filename.as_str()) {
-        return Err(StepError::Assertion(format!(
-            "expected updated model entry path '{}', got {:?}",
-            cap.recovered_filename, cap.updated_entry_path
-        )));
-    }
-    if !cap.op_rebound_cleanly {
-        return Err(StepError::Assertion(format!(
-            "existing operation must rebind cleanly on recovery (not NeedsRepick): status={:?}",
-            cap.op_status_after_rebind
+            "existing operation must rebind cleanly on recovery (not NeedsRepick): status={:?}, selections={}",
+            op.runtime_status,
+            op.selections.len()
         )));
     }
     Ok(())
@@ -711,7 +786,17 @@ pub(super) fn when_undo_measured_bottom_height(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-fn when_clear_measurement_and_toggle_shortcuts(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_clear_active_viewport_measurement(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    app.measure_state_mut().clear_measurement();
+    Ok(())
+}
+
+fn when_press_escape_during_viewport_measurement(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -722,82 +807,75 @@ fn when_clear_measurement_and_toggle_shortcuts(world: &mut BddWorld) -> Result<(
         .app
         .as_mut()
         .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
-    let cap = world
-        .gui_state
-        .vp_measure
-        .as_mut()
-        .ok_or_else(|| StepError::Execution("missing vp_measure state".to_string()))?;
-
-    let top_plane = MeasureSnapTarget::BRepPlanarFace {
-        face_id: FaceId(1),
-        point_wcs: DVec3::new(10.0, 10.0, cap.top_z_mm),
-        normal_wcs: DVec3::Z,
-        z_wcs: cap.top_z_mm,
-        area_mm2: 500.0,
-    };
-
-    // Third click restarts single-entity pick; clear resets anchors & result
-    app.measure_state_mut().on_click_target(top_plane);
-    cap.third_click_restarts_single = matches!(
-        app.measure_state().result,
-        Some(MeasurementResult::SingleEntity { .. })
-    ) && app.measure_state().anchor2.is_none();
-    app.measure_state_mut().clear_measurement();
-    cap.clear_resets_state =
-        app.measure_state().anchor1.is_none() && app.measure_state().result.is_none();
-
-    // Global shortcuts: Escape exits, M toggles on then off
     run_shortcut_frame(app, &ctx, egui::Key::Escape);
-    cap.mode_after_escape = app.pick_mode();
-    run_shortcut_frame(app, &ctx, egui::Key::M);
-    cap.mode_after_first_m = app.pick_mode();
-    run_shortcut_frame(app, &ctx, egui::Key::M);
-    cap.mode_after_second_m = app.pick_mode();
     Ok(())
 }
 
-fn then_measure_tool_reports_gap_and_suggested_bottom(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn when_press_measurement_shortcut_m(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::Execution("missing egui context".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    run_shortcut_frame(app, &ctx, egui::Key::M);
+    Ok(())
+}
+
+fn then_measure_tool_reports_exact_gap(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .vp_measure
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
     if !cap.initial_focus_matches_op {
         return Err(StepError::Assertion(
             "newly added operation must be focused in inspector".to_string(),
         ));
     }
-    if cap.mode_after_palette != ViewportPickMode::Measure || !cap.banner_contains_measure {
+    if app.pick_mode() != ViewportPickMode::Measure || !cap.banner_contains_measure {
         return Err(StepError::Assertion(format!(
-            "ToggleMeasureTool must activate Measure mode with banner: {cap:?}"
+            "ToggleMeasureTool must activate Measure mode with banner: pick_mode={:?}",
+            app.pick_mode()
         )));
     }
-    if !cap.single_pick_is_single_entity || !cap.single_pick_anchor2_none {
-        return Err(StepError::Assertion(
-            "first face pick must produce SingleEntity with empty anchor2".to_string(),
-        ));
-    }
-    match &cap.pair_result {
+    match &app.measure_state().result {
         Some(MeasurementResult::ParallelPlanes {
             perpendicular_gap_mm,
             ..
-        }) if (*perpendicular_gap_mm - cap.depth_mm).abs() < 1e-9 => {}
-        other => {
-            return Err(StepError::Assertion(format!(
-                "expected ParallelPlanes gap {:.4} mm, got {other:?}",
-                cap.depth_mm
-            )));
-        }
+        }) if (*perpendicular_gap_mm - cap.depth_mm).abs() < 1e-9 => Ok(()),
+        other => Err(StepError::Assertion(format!(
+            "expected ParallelPlanes gap {:.4} mm, got {other:?}",
+            cap.depth_mm
+        ))),
     }
-    if cap
-        .suggested_bottom_z
-        .is_none_or(|z| (z - cap.floor_z_mm).abs() > 1e-9)
-    {
+}
+
+fn then_measure_tool_suggests_floor_bottom(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .vp_measure
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let suggested = app.measure_state().suggested_bottom_z_wcs();
+    if suggested.is_none_or(|z| (z - cap.floor_z_mm).abs() > 1e-9) {
         return Err(StepError::Assertion(format!(
-            "expected suggested bottom Z {:.4} mm, got {:?}",
-            cap.floor_z_mm, cap.suggested_bottom_z
+            "expected suggested bottom Z {:.4} mm, got {suggested:?}",
+            cap.floor_z_mm
         )));
     }
     Ok(())
@@ -809,50 +887,94 @@ fn then_apply_updates_op_bottom_height(world: &mut BddWorld) -> Result<(), StepE
         .vp_measure
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
-    if cap.op_bottom_ref_after_apply != HeightReference::WcsOrigin
-        || (cap.op_bottom_offset_after_apply - cap.floor_z_mm).abs() > 1e-9
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let op = app
+        .project()
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .ok_or_else(|| StepError::Execution("missing focused op".to_string()))?;
+    if op.heights.bottom.reference != HeightReference::WcsOrigin
+        || (op.heights.bottom.offset.value_mm - cap.floor_z_mm).abs() > 1e-9
     {
         return Err(StepError::Assertion(format!(
             "applying measured bottom Z must set WcsOrigin at {:.4} mm, got ref={:?}, offset={:.4}",
-            cap.floor_z_mm, cap.op_bottom_ref_after_apply, cap.op_bottom_offset_after_apply
+            cap.floor_z_mm, op.heights.bottom.reference, op.heights.bottom.offset.value_mm
         )));
     }
     Ok(())
 }
 
 fn then_undo_restores_op_bottom_height_reference(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+    let app = world
         .gui_state
-        .vp_measure
+        .app
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
-    if cap.op_bottom_ref_after_undo != HeightReference::FromSelection {
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let op = app
+        .project()
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .ok_or_else(|| StepError::Execution("missing focused op".to_string()))?;
+    if op.heights.bottom.reference != HeightReference::FromSelection {
         return Err(StepError::Assertion(format!(
             "Undo must restore prior bottom height reference FromSelection, got {:?}",
-            cap.op_bottom_ref_after_undo
+            op.heights.bottom.reference
         )));
     }
     Ok(())
 }
 
-fn then_verify_measure_mode_shortcuts(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn then_viewport_measurement_anchors_and_result_empty(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let app = world
         .gui_state
-        .vp_measure
+        .app
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing vp_measure capture".to_string()))?;
-    if !cap.third_click_restarts_single || !cap.clear_resets_state {
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    let ms = app.measure_state();
+    if ms.anchor1.is_some() || ms.anchor2.is_some() || ms.result.is_some() {
         return Err(StepError::Assertion(format!(
-            "third click restart / clear_measurement failed: {cap:?}"
+            "clearing viewport measurement must leave anchors and result empty: a1={} a2={} res={}",
+            ms.anchor1.is_some(),
+            ms.anchor2.is_some(),
+            ms.result.is_some()
         )));
     }
-    if cap.mode_after_escape != ViewportPickMode::InspectEntity
-        || cap.mode_after_first_m != ViewportPickMode::Measure
-        || cap.mode_after_second_m != ViewportPickMode::InspectEntity
-    {
+    Ok(())
+}
+
+fn then_viewport_pick_mode_is_inspect_entity(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    if app.pick_mode() != ViewportPickMode::InspectEntity {
         return Err(StepError::Assertion(format!(
-            "Escape/M shortcuts failed: esc={:?}, m1={:?}, m2={:?}",
-            cap.mode_after_escape, cap.mode_after_first_m, cap.mode_after_second_m
+            "expected current viewport pick mode InspectEntity, got {:?}",
+            app.pick_mode()
+        )));
+    }
+    Ok(())
+}
+
+fn then_viewport_pick_mode_is_measure(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing app".to_string()))?;
+    if app.pick_mode() != ViewportPickMode::Measure {
+        return Err(StepError::Assertion(format!(
+            "expected current viewport pick mode Measure, got {:?}",
+            app.pick_mode()
         )));
     }
     Ok(())

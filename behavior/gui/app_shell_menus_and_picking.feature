@@ -59,16 +59,27 @@ Feature: Desktop Shell Menus, Workspace Panes, Async File Loading, and 3D Viewpo
   Scenario: Picking sketch host faces, keep-outs, holding tabs, measurements, and transform gizmos updates workspace state
     Given an open desktop workspace
     When I pick sketch faces, keep-out and tab targets, and measure and transform gizmo handles in the viewport
-    Then sketch faces, keep-outs, holding tabs, measurement clear, gizmo hover, clamps, and 6 sketch tools update with 0 exotic glyphs
+    Then sketch faces, keep-outs, holding tabs, measurement, gizmo hover, clamps, and 6 sketch tools update with 0 exotic glyphs
 
-  Scenario: Connected automation agent focuses workspace items, toggles viewport modes, and runs backplot
+  Scenario: Connected automation agent focuses workspace items, toggles viewport modes, and opens G-code backplot
     Given an open desktop workspace
     And the workspace contains an imported 3D model, a setup, and a cutting operation
     And the local automation server is configured for local mode
     And the local automation server is running
     When I connect 1 external automation agent to the running automation server
     And the connected automation agent focuses all 8 workspace kinds, toggles viewport heatmaps, and opens G-code backplot
-    Then all 8 item kinds focus, visibility and camera updates succeed, and G-code backplot opens and exits back to CAM mode
+    Then all 8 item kinds focus and visibility and camera updates succeed
+    And the workspace is currently in G-code backplot mode
+
+  Scenario: Exiting G-code backplot mode restores the CAM project workspace
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model, a setup, and a cutting operation
+    And the local automation server is configured for local mode
+    And the local automation server is running
+    And the local automation server has 1 active connection
+    And the connected automation agent has opened G-code backplot in the workspace
+    When I exit G-code backplot mode in the desktop workspace
+    Then the workspace is currently in CAM project mode
 
   Scenario: Connected automation agent receives structured errors for invalid GUI tool requests
     Given an open desktop workspace

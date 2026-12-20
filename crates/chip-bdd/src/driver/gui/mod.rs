@@ -1162,7 +1162,7 @@ impl BddDriver for GuiDriver {
         )
     }
 
-    fn gui_mcp_invoke_undo_and_redo(
+    fn gui_mcp_invoke_undo(
         &mut self,
         app: &mut ChipCutterApp,
         ctx: &egui::Context,
@@ -1170,9 +1170,18 @@ impl BddDriver for GuiDriver {
         auth_token: Option<&str>,
         cap: &mut crate::driver::GuiMcpAuthorUndoCapture,
     ) -> Result<(), StepError> {
-        mcp_bridge_viewport_p45::gui_mcp_invoke_undo_and_redo_impl(
-            app, ctx, session_id, auth_token, cap,
-        )
+        mcp_bridge_viewport_p45::gui_mcp_invoke_undo_impl(app, ctx, session_id, auth_token, cap)
+    }
+
+    fn gui_mcp_invoke_redo(
+        &mut self,
+        app: &mut ChipCutterApp,
+        ctx: &egui::Context,
+        session_id: &str,
+        auth_token: Option<&str>,
+        cap: &mut crate::driver::GuiMcpAuthorUndoCapture,
+    ) -> Result<(), StepError> {
+        mcp_bridge_viewport_p45::gui_mcp_invoke_redo_impl(app, ctx, session_id, auth_token, cap)
     }
 
     fn gui_mcp_run_live_generate_and_simulate(

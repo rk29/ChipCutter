@@ -183,24 +183,17 @@ pub enum ViewportOverlayKindParam {
     Wcs27pt,
     ViewCubeTop,
     ReachLegend,
-    ManualHoldingTab,
 }
 
 impl StepParam for ViewportOverlayKindParam {
     const TYPE_NAME: &'static str = "ViewportOverlayKindParam";
-    const VARIANTS: &'static [&'static str] = &[
-        "wcs-27pt",
-        "viewcube-top",
-        "reach-legend",
-        "manual-holding-tab",
-    ];
+    const VARIANTS: &'static [&'static str] = &["wcs-27pt", "viewcube-top", "reach-legend"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "wcs-27pt" => Some(Self::Wcs27pt),
             "viewcube-top" => Some(Self::ViewCubeTop),
             "reach-legend" => Some(Self::ReachLegend),
-            "manual-holding-tab" => Some(Self::ManualHoldingTab),
             _ => None,
         }
     }
@@ -457,6 +450,68 @@ impl StepParam for M8ModalOptionsParam {
     }
 }
 
+/// 3D Waterline stepdown mode exercised by Operation Inspector parity scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaterlineStepdownModeParam {
+    Adaptive,
+    Fixed,
+}
+
+impl StepParam for WaterlineStepdownModeParam {
+    const TYPE_NAME: &'static str = "WaterlineStepdownModeParam";
+    const VARIANTS: &'static [&'static str] = &["adaptive", "fixed"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "adaptive" => Some(Self::Adaptive),
+            "fixed" => Some(Self::Fixed),
+            _ => None,
+        }
+    }
+}
+
+/// 2D Pocket wall-finishing toggle state exercised by Operation Inspector parity scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WallFinishToggleParam {
+    Enabled,
+    Disabled,
+}
+
+impl StepParam for WallFinishToggleParam {
+    const TYPE_NAME: &'static str = "WallFinishToggleParam";
+    const VARIANTS: &'static [&'static str] = &["enabled", "disabled"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "enabled" => Some(Self::Enabled),
+            "disabled" => Some(Self::Disabled),
+            _ => None,
+        }
+    }
+}
+
+/// Individual 3D transform handle dragged with snapping in viewport gizmo scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GizmoDragHandleParam {
+    AxialX,
+    PlanarXz,
+    PlanarYz,
+}
+
+impl StepParam for GizmoDragHandleParam {
+    const TYPE_NAME: &'static str = "GizmoDragHandleParam";
+    const VARIANTS: &'static [&'static str] = &["axial-x", "planar-xz", "planar-yz"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "axial-x" => Some(Self::AxialX),
+            "planar-xz" => Some(Self::PlanarXz),
+            "planar-yz" => Some(Self::PlanarYz),
+            _ => None,
+        }
+    }
+}
+
 /// Registers GUI clarity `StepParam` domain enums on `reg`.
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<BrowserCtxUndoAction>();
@@ -475,4 +530,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<AsyncCorruptAssetParam>();
     reg.register_param::<SpecialtyInspectorCardParam>();
     reg.register_param::<M8ModalOptionsParam>();
+    reg.register_param::<WaterlineStepdownModeParam>();
+    reg.register_param::<WallFinishToggleParam>();
+    reg.register_param::<GizmoDragHandleParam>();
 }

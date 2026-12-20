@@ -23,31 +23,54 @@ Feature: Live Desktop Automation Bridge Workflows
     When the connected automation agent adds a setup operation, fixture, and keep-out region on the live workspace
     Then the live desktop workspace increments operation, fixture, and keep-out counts by 1
 
-  Scenario: An external automation agent invokes live workspace undo and redo to revert and re-apply authored setup items
+  Scenario: An external automation agent invokes live workspace undo to revert authored setup items
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
     And the local automation server is configured for local mode
     And the local automation server is running
     And the local automation server has 1 active connection
     And the connected automation agent has added a setup operation, fixture, and keep-out region on the live workspace
-    When the connected automation agent invokes live workspace undo and redo
-    Then live workspace undo restores baseline item counts and redo re-applies the added items
+    When the connected automation agent invokes live workspace undo
+    Then live workspace setup counts match the baseline before authoring
+
+  Scenario: An external automation agent invokes live workspace redo to re-apply undone setup items
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    And the local automation server is configured for local mode
+    And the local automation server is running
+    And the local automation server has 1 active connection
+    And the connected automation agent has added a setup operation, fixture, and keep-out region on the live workspace
+    And the connected automation agent has undone the authored live workspace edits
+    When the connected automation agent invokes live workspace redo
+    Then live workspace setup counts include the re-applied operation, fixture, and keep-out region
 
   Scenario: An external automation agent triggers background toolpath generation and stock simulation on the live desktop workspace
     Given an open desktop workspace
     And the workspace contains an imported 3D model, a setup, and a cutting operation
     And the local automation server is configured for local mode
     And the local automation server is running
-    When I connect 1 external automation agent to the running automation server
-    And the connected automation agent runs live toolpath generation and stock simulation
-    Then the background toolpath generation produces cutting segments and stock simulation reports positive removed volume and cycle time
+    And the local automation server has 1 active connection
+    When the connected automation agent runs live toolpath generation and stock simulation
+    Then the background toolpath generation produces cutting segments
+    And stock simulation reports positive removed volume and cycle time
 
-  Scenario: Enabling read-only mode on the local automation server blocks modifying requests while keeping inspection and status bar indicators working
+  Scenario: Enabling read-only mode on the local automation server allows live workspace inspection
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
     And the local automation server is configured for local-read-only mode
     And the local automation server is running
-    When I connect 1 external automation agent to the running automation server
-    And the connected automation agent attempts both read-only inspection and a modifying edit
-    Then the read-only inspection succeeds while the modifying edit is rejected without changing the open project
+    And the local automation server has 1 active connection
+    When the connected automation agent runs a read-only inspection probe on the live workspace
+    Then the read-only live workspace inspection succeeds
+    And the bottom status bar displays 1 active connection
+
+  Scenario: Enabling read-only mode on the local automation server blocks modifying requests without changing the open project
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    And the local automation server is configured for local-read-only mode
+    And the local automation server is running
+    And the local automation server has 1 active connection
+    When the connected automation agent attempts a modifying edit on the read-only live workspace
+    Then the read-only policy rejects modifying live workspace requests
+    And the open project and edit history remain unchanged
     And the bottom status bar displays 1 active connection

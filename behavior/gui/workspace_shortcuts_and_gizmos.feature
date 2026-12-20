@@ -50,17 +50,34 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen,
     Then the File and Edit menus render with 0 exotic glyphs and both global shortcuts open their dialogs
 
   @gui
-  Scenario: Global Ctrl+Z and Ctrl+Y keyboard shortcuts undo and redo a Command Palette operation edit
+  Scenario: Global Ctrl+Z keyboard shortcut undoes a Command Palette operation edit
     Given an open desktop workspace
     And a 2D Pocket operation has been added via the Command Palette
-    When I invoke undo via Ctrl+Z and redo via Ctrl+Y
-    Then Ctrl+Z removes the added operation and Ctrl+Y restores it
+    When I invoke undo via Ctrl+Z
+    Then the active setup operation count matches the pre-add baseline
 
   @gui
-  Scenario: Pressing Escape twice cancels the Command Palette first and then resets Measure pick mode
+  Scenario: Global Ctrl+Y keyboard shortcut redoes an undone Command Palette operation edit
     Given an open desktop workspace
-    When I open the Command Palette during Measure mode and press Escape twice
-    Then the first Escape closes the Command Palette while keeping Measure mode and the second Escape resets to InspectEntity
+    And a 2D Pocket operation has been added via the Command Palette
+    And the added operation has been undone via Ctrl+Z
+    When I invoke redo via Ctrl+Y
+    Then the active setup operation count includes the re-applied operation
+
+  @gui
+  Scenario: Pressing Escape while Command Palette is open during Measure mode closes the palette and preserves Measure mode
+    Given an open desktop workspace
+    And the Command Palette is open during Measure mode
+    When I press Escape to cancel the active overlay
+    Then the Command Palette is closed
+    And the active viewport pick mode remains Measure
+
+  @gui
+  Scenario: Pressing Escape during Measure mode with no open modal resets viewport pick mode to InspectEntity
+    Given an open desktop workspace
+    And Measure pick mode is active with no open modal
+    When I press Escape to cancel the active overlay
+    Then the active viewport pick mode resets to InspectEntity
 
   @gui
   Scenario: Welcome screen opens a built-in sample project into the first workspace tab, tracks recent projects, and fits the 3D viewport camera
@@ -84,11 +101,18 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen,
     Then the placed part X translation returns to its pre-drag value
 
   @gui
-  Scenario: Dragging the 3D part transform gizmo with Shift snap-bypass and rotating around Z applies fractional translation and Z rotation
+  Scenario: Dragging the 3D part transform gizmo with Shift snap-bypass applies fractional translation
     Given an open desktop workspace
     And a workspace project containing a placed part and a reusable keep-out region
-    When I drag the 3D part transform gizmo with Shift snap-bypass and rotate around Z
-    Then the placed part moves off the 5 mm grid and rotates by at least 10 degrees around Z
+    When I drag the 3D part transform gizmo with Shift snap-bypass
+    Then the placed part moves off the 5 mm grid
+
+  @gui
+  Scenario: Rotating the 3D part transform gizmo around Z updates part Z rotation
+    Given an open desktop workspace
+    And a workspace project containing a placed part and a reusable keep-out region
+    When I rotate the 3D part transform gizmo around Z
+    Then the placed part rotates by at least 10 degrees around Z
 
   @gui
   Scenario: Editing clearances in the Keep-Out Inspector persists the updated radial clearance
@@ -105,8 +129,24 @@ Feature: Desktop Workspace Panes, Backplot Inspector, Shortcuts, Welcome Screen,
     Then the <overlay> viewport overlay renders with 0 exotic glyphs and updates the expected <overlay> state
 
     Examples:
-      | overlay            |
-      | wcs-27pt           |
-      | viewcube-top       |
-      | reach-legend       |
-      | manual-holding-tab |
+      | overlay      |
+      | wcs-27pt     |
+      | viewcube-top |
+      | reach-legend |
+
+  @gui
+  Scenario: Placing a manual holding tab in the 3D viewport adds a manual tab anchor to the contour operation
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    And a tabbed contour operation is ready for manual holding tab placement
+    When I place a manual holding tab on the contour in the 3D viewport
+    Then the contour operation contains 1 manual holding tab
+
+  @gui
+  Scenario: Removing a placed manual holding tab in the 3D viewport clears the contour manual tab anchors
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    And a tabbed contour operation is ready for manual holding tab placement
+    And a manual holding tab has been placed on the contour in the 3D viewport
+    When I remove the manual holding tab from the contour in the 3D viewport
+    Then the contour operation contains 0 manual holding tabs

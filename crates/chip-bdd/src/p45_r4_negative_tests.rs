@@ -289,6 +289,7 @@ fn p45_r4_negative_settings_machine_gcode_sim_and_viewport_verifiers() {
         applied_as_project_and_default: true,
         deleted_custom_machine: true,
         machine_count_restored: true,
+        ..Default::default()
     };
     assert!(verify_r4_machine_manager_crud(&good_mm).is_ok());
     let mut bad_mm = good_mm.clone();
@@ -323,6 +324,7 @@ fn p45_r4_negative_settings_machine_gcode_sim_and_viewport_verifiers() {
         metrology_and_finish_cards_rendered: true,
         multi_setup_summary_rendered: true,
         exotic_glyph_violations: Vec::new(),
+        ..Default::default()
     };
     assert!(verify_r4_simulation_ui_controls(&good_sim).is_ok());
     let mut bad_sim = good_sim.clone();

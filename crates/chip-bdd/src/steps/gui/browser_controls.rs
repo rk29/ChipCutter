@@ -78,9 +78,21 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a Project Browser {action:BrowserCtxUndoAction} context menu action has been applied",
         given_browser_context_menu_action_applied,
     );
+    reg.given(
+        "the keep-out region has been applied to active setup operations in the Project Browser",
+        when_context_menu_apply_keepout,
+    );
+    reg.given(
+        "all nested tree children are collapsed in the Project Browser",
+        when_context_menu_collapse_all,
+    );
     reg.when(
-        "I apply and suppress the keep-out region from its Project Browser context menu",
-        when_context_menu_apply_and_suppress_keepout,
+        "I apply the keep-out region to active setup operations from its Project Browser context menu",
+        when_context_menu_apply_keepout,
+    );
+    reg.when(
+        "I suppress the keep-out region from its Project Browser context menu",
+        when_context_menu_suppress_keepout,
     );
     reg.when_param(
         "I duplicate the {target:BrowserDupTarget} from its Project Browser context menu",
@@ -91,12 +103,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_context_menu_sync_tool_from_machine_library,
     );
     reg.when(
-        "I collapse and expand all tree children from the project root context menu",
-        when_context_menu_collapse_and_expand_all,
+        "I collapse all tree children from the project root context menu",
+        when_context_menu_collapse_all,
+    );
+    reg.when(
+        "I expand all tree children from the project root context menu",
+        when_context_menu_expand_all,
     );
     reg.then(
-        "applying and suppressing the keep-out region links it to active operations and marks them out of date",
-        then_verify_keepout_context_menu_actions_only,
+        "the keep-out region is linked to active setup operations",
+        then_verify_keepout_linked_to_active_ops,
+    );
+    reg.then(
+        "the keep-out region is suppressed in the Project Browser",
+        then_verify_keepout_suppressed,
+    );
+    reg.then(
+        "active setup operations are marked out of date",
+        then_verify_active_ops_marked_out_of_date,
     );
     reg.then_param(
         "duplicating the {target:BrowserDupTarget} increments its Project Browser count to 2",
@@ -107,8 +131,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_tool_sync_dirty_only,
     );
     reg.then(
-        "collapsing and expanding all tree children hides and reveals nested items in the Project Browser",
-        then_verify_collapse_and_expand_all_context_menu_actions,
+        "nested operation rows are hidden in the Project Browser",
+        then_verify_nested_ops_hidden_after_collapse,
+    );
+    reg.then(
+        "nested sketch entity rows are visible in the Project Browser",
+        then_verify_nested_entities_visible_after_expand,
     );
     reg.then_param(
         "undo restores the prior state for the {action:BrowserCtxUndoAction} context menu action",
@@ -1003,7 +1031,8 @@ fn given_browser_context_menu_action_applied(
 ) -> Result<(), StepError> {
     match action {
         BrowserCtxUndoAction::KeepOutSuppress => {
-            when_context_menu_apply_and_suppress_keepout(world)
+            when_context_menu_apply_keepout(world)?;
+            when_context_menu_suppress_keepout(world)
         }
         BrowserCtxUndoAction::DuplicateSetup => when_context_menu_duplicate_setup(world),
         BrowserCtxUndoAction::DuplicateFixture => when_context_menu_duplicate_fixture(world),
@@ -1024,7 +1053,7 @@ fn ensure_context_menu_browser(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_context_menu_apply_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
     let (avoid_name, avoid_id) = {
         let cap = world
@@ -1040,7 +1069,6 @@ fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<
         .as_mut()
         .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
 
-    // 1. Keep-Out -> Apply to Active Setup Ops
     click_context_item(h, &avoid_name, false, "Apply to Active Setup Ops")?;
     let linked_after_apply = h
         .project
@@ -1055,7 +1083,31 @@ fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<
         .and_then(|s| s.operations.first())
         .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
 
-    // 2. Keep-Out -> Suppress
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    cap.linked_after_apply = linked_after_apply;
+    cap.dirty_after_apply = dirty_after_apply;
+    Ok(())
+}
+
+fn when_context_menu_suppress_keepout(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_context_menu_browser(world)?;
+    let avoid_name = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?
+        .avoid_name
+        .clone();
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
     if let Some(op) = h
         .project
         .setups
@@ -1082,8 +1134,6 @@ fn when_context_menu_apply_and_suppress_keepout(world: &mut BddWorld) -> Result<
         .menu_capture
         .as_mut()
         .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
-    cap.linked_after_apply = linked_after_apply;
-    cap.dirty_after_apply = dirty_after_apply;
     cap.suppressed_after_ctx = suppressed_after_ctx;
     cap.dirty_after_suppress = dirty_after_suppress;
     cap.last_action = Some(ContextMenuUndoTarget::KeepOutSuppress);
@@ -1202,19 +1252,15 @@ fn when_context_menu_duplicate_fixture(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn when_context_menu_collapse_and_expand_all(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_context_menu_collapse_all(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_context_menu_browser(world)?;
-    let (project_name, op_name, entity_name) = {
+    let (project_name, op_name) = {
         let cap = world
             .gui_state
             .menu_capture
             .as_ref()
             .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
-        (
-            cap.project_name.clone(),
-            cap.op_name.clone(),
-            cap.entity_name.clone(),
-        )
+        (cap.project_name.clone(), cap.op_name.clone())
     };
     let h = world
         .gui_state
@@ -1227,6 +1273,31 @@ fn when_context_menu_collapse_and_expand_all(world: &mut BddWorld) -> Result<(),
     let op_row = format!("1. {op_name}");
     let op_hidden_after_collapse = find_text_rect(&collapsed_shapes, &op_row).is_none();
 
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    cap.op_hidden_after_collapse = op_hidden_after_collapse;
+    Ok(())
+}
+
+fn when_context_menu_expand_all(world: &mut BddWorld) -> Result<(), StepError> {
+    ensure_context_menu_browser(world)?;
+    let (project_name, entity_name) = {
+        let cap = world
+            .gui_state
+            .menu_capture
+            .as_ref()
+            .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+        (cap.project_name.clone(), cap.entity_name.clone())
+    };
+    let h = world
+        .gui_state
+        .browser
+        .as_mut()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+
     click_context_item(h, &project_name, false, "Expand All")?;
     let expanded_shapes = h.step(Vec::new());
     let entity_visible_after_expand = find_text_rect(&expanded_shapes, &entity_name).is_some();
@@ -1236,24 +1307,58 @@ fn when_context_menu_collapse_and_expand_all(world: &mut BddWorld) -> Result<(),
         .menu_capture
         .as_mut()
         .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
-    cap.op_hidden_after_collapse = op_hidden_after_collapse;
     cap.entity_visible_after_expand = entity_visible_after_expand;
     Ok(())
 }
 
-/// Pure read-only verifier for keep-out apply + suppress context menu effects.
-pub fn verify_keepout_context_menu_applied(cap: &ContextMenuCapture) -> Result<(), StepError> {
-    if !cap.linked_after_apply || !cap.dirty_after_apply {
-        return Err(StepError::Assertion(format!(
-            "Apply to Active Setup Ops failed: linked={}, dirty={}",
-            cap.linked_after_apply, cap.dirty_after_apply
-        )));
+/// Pure read-only verifier for keep-out region link on active setup operations.
+pub fn verify_keepout_linked_to_active_ops(cap: &ContextMenuCapture) -> Result<(), StepError> {
+    if !cap.linked_after_apply {
+        return Err(StepError::Assertion(
+            "Apply to Active Setup Ops did not link keep-out region to active operations"
+                .to_string(),
+        ));
     }
-    if !cap.suppressed_after_ctx || !cap.dirty_after_suppress {
-        return Err(StepError::Assertion(format!(
-            "Keep-Out Suppress failed: suppressed={}, dirty={}",
-            cap.suppressed_after_ctx, cap.dirty_after_suppress
-        )));
+    Ok(())
+}
+
+/// Pure read-only verifier for keep-out region suppression state.
+pub fn verify_keepout_suppressed(cap: &ContextMenuCapture) -> Result<(), StepError> {
+    if !cap.suppressed_after_ctx {
+        return Err(StepError::Assertion(
+            "Keep-Out Suppress did not mark keep-out region suppressed".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier that active setup operations are currently marked out of date.
+pub fn verify_active_ops_marked_out_of_date(is_dirty: bool) -> Result<(), StepError> {
+    if !is_dirty {
+        return Err(StepError::Assertion(
+            "active setup operation was not marked out of date (Dirty)".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Project Browser Collapse All current state.
+pub fn verify_browser_tree_collapsed(cap: &ContextMenuCapture) -> Result<(), StepError> {
+    if !cap.op_hidden_after_collapse {
+        return Err(StepError::Assertion(
+            "Collapse All did not hide nested operation rows in the Project Browser".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Project Browser Expand All current state.
+pub fn verify_browser_tree_expanded(cap: &ContextMenuCapture) -> Result<(), StepError> {
+    if !cap.entity_visible_after_expand {
+        return Err(StepError::Assertion(
+            "Expand All did not reveal nested sketch entity rows in the Project Browser"
+                .to_string(),
+        ));
     }
     Ok(())
 }
@@ -1342,13 +1447,37 @@ pub fn verify_context_menu_action_undone(
     Ok(())
 }
 
-fn then_verify_keepout_context_menu_actions_only(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_keepout_linked_to_active_ops(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .menu_capture
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
-    verify_keepout_context_menu_applied(cap)
+    verify_keepout_linked_to_active_ops(cap)
+}
+
+fn then_verify_keepout_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    verify_keepout_suppressed(cap)
+}
+
+fn then_verify_active_ops_marked_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
+    let h = world
+        .gui_state
+        .browser
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing live headless browser".to_string()))?;
+    let is_dirty = h
+        .project
+        .setups
+        .first()
+        .and_then(|s| s.operations.first())
+        .is_some_and(|op| op.runtime_status == OperationStatus::Dirty);
+    verify_active_ops_marked_out_of_date(is_dirty)
 }
 
 fn then_verify_duplicate_target_count(
@@ -1384,22 +1513,22 @@ fn then_verify_context_menu_action_undone(
     verify_context_menu_action_undone(cap, action)
 }
 
-fn then_verify_collapse_and_expand_all_context_menu_actions(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_verify_nested_ops_hidden_after_collapse(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .menu_capture
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    verify_browser_tree_collapsed(cap)
+}
 
-    if !cap.op_hidden_after_collapse || !cap.entity_visible_after_expand {
-        return Err(StepError::Assertion(format!(
-            "Collapse All / Expand All failed: op_hidden={}, entity_visible={}",
-            cap.op_hidden_after_collapse, cap.entity_visible_after_expand
-        )));
-    }
-    Ok(())
+fn then_verify_nested_entities_visible_after_expand(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .menu_capture
+        .as_ref()
+        .ok_or_else(|| StepError::Execution("missing menu_capture".to_string()))?;
+    verify_browser_tree_expanded(cap)
 }
 
 #[cfg(test)]

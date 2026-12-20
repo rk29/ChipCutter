@@ -10,11 +10,21 @@ Feature: Desktop 3D Camera Navigation, Interactive Placement, Sketch Drawing, Pr
     When I cycle through standard camera views in the 3D viewport
     Then each standard camera view aligns forward, right, and up vectors within tolerance
 
-  Scenario: Toggling 3D viewport projection switches between perspective and orthographic modes
+  Scenario: Toggling 3D viewport projection from Perspective switches to Orthographic mode
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
-    When I toggle perspective and orthographic projection mode in the 3D viewport
-    Then toggling projection switches modes and restores finite projection parameters
+    And the 3D viewport is in Perspective projection mode
+    When I toggle the 3D viewport projection mode pill
+    Then the 3D viewport projection mode is Orthographic
+    And camera projection parameters remain finite and positive
+
+  Scenario: Toggling 3D viewport projection from Orthographic switches to Perspective mode
+    Given an open desktop workspace
+    And the workspace contains an imported 3D model and a setup
+    And the 3D viewport is in Orthographic projection mode
+    When I toggle the 3D viewport projection mode pill
+    Then the 3D viewport projection mode is Perspective
+    And camera projection parameters remain finite and positive
 
   Scenario Outline: Orbiting, panning, and zooming the 3D viewport honors the <preset> mouse navigation preset
     Given an open desktop workspace
@@ -28,11 +38,25 @@ Feature: Desktop 3D Camera Navigation, Interactive Placement, Sketch Drawing, Pr
       | solidworks      |
       | freecad-blender |
 
-  Scenario: Navigating the Project Browser tree with arrow keys moves selection focus and toggles row expansion
+  Scenario: Navigating the Project Browser tree with Down and Up arrow keys moves selection focus
     Given an open desktop workspace
     And an open project with inspector-selection-hierarchy in the Project Browser
-    When I navigate, expand, and collapse rows in the Project Browser using arrow keys
-    Then arrow key navigation moves focus and toggles row expansion across 10 audited frames
+    When I navigate Project Browser rows using Down and Up arrow keys
+    Then arrow key focus navigation succeeds across 10 audited frames
+
+  Scenario: Pressing Left arrow on an expanded Project Browser row collapses its children
+    Given an open desktop workspace
+    And an open project with inspector-selection-hierarchy in the Project Browser
+    And the setup row is focused in the Project Browser
+    When I press Left arrow in the Project Browser
+    Then child operation rows are hidden in the Project Browser
+
+  Scenario: Pressing Right arrow on a collapsed Project Browser row expands its children
+    Given an open desktop workspace
+    And an open project with inspector-selection-hierarchy in the Project Browser
+    And the setup row is collapsed in the Project Browser
+    When I press Right arrow in the Project Browser
+    Then child operation rows are visible in the Project Browser
 
   Scenario: Triggering the Project Browser rename shortcut commits a new row name
     Given an open desktop workspace
@@ -86,18 +110,19 @@ Feature: Desktop 3D Camera Navigation, Interactive Placement, Sketch Drawing, Pr
 
   Scenario: Saving desktop preferences persists theme and display unit choices across reload
     Given an open desktop workspace
-    When I change theme and display unit preferences and save preferences
+    When I save updated theme and display unit preferences
     Then reloading saved desktop preferences preserves the theme and display unit with layout drift within 1 px
 
   Scenario: Resetting workspace layout restores default dock split proportions
     Given an open desktop workspace
-    When I reset the workspace layout from perturbed panel proportions
+    And workspace dock split proportions have been perturbed
+    When I reset the workspace layout
     Then resetting the workspace layout restores default dock split proportions
 
-  Scenario: Searching and executing a workspace action from the Command Palette creates the target operation
+  Scenario: Executing a filtered workspace action from the Command Palette creates the target operation
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
-    When I search and execute a workspace action from the Command Palette
+    When I execute a filtered workspace action from the Command Palette
     Then the Command Palette action increments operation count with modal layout drift within 1 px
 
   Scenario: Browsing every Post-Processor profile tab renders tab contents with stable layout

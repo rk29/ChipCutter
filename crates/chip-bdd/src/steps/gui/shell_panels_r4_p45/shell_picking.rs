@@ -19,6 +19,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the focused operation has been deleted via the DeleteSelected palette command",
         given_focused_op_deleted_for_undo,
     );
+    reg.given(
+        "the connected automation agent has opened G-code backplot in the workspace",
+        when_run_extended_mcp_controls_positive,
+    );
     reg.when(
         "I open all 8 top desktop menus and invoke Setup and View menu actions",
         when_run_top_menus_and_setup_actions,
@@ -54,6 +58,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.when(
         "the connected automation agent focuses all 8 workspace kinds, toggles viewport heatmaps, and opens G-code backplot",
         when_run_extended_mcp_controls_positive,
+    );
+    reg.when(
+        "I exit G-code backplot mode in the desktop workspace",
+        when_exit_gcode_backplot_mode,
     );
     reg.when(
         "the connected automation agent sends 17 invalid GUI automation requests",
@@ -97,12 +105,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_viewport_picking_wcs_and_ops,
     );
     reg.then(
-        "sketch faces, keep-outs, holding tabs, measurement clear, gizmo hover, clamps, and 6 sketch tools update with 0 exotic glyphs",
+        "sketch faces, keep-outs, holding tabs, measurement, gizmo hover, clamps, and 6 sketch tools update with 0 exotic glyphs",
         then_verify_viewport_picking_sketch_tabs_measure_gizmo,
     );
     reg.then(
-        "all 8 item kinds focus, visibility and camera updates succeed, and G-code backplot opens and exits back to CAM mode",
+        "all 8 item kinds focus and visibility and camera updates succeed",
         then_verify_extended_mcp_controls_positive,
+    );
+    reg.then(
+        "the workspace is currently in G-code backplot mode",
+        then_verify_workspace_in_gcode_backplot_mode,
+    );
+    reg.then(
+        "the workspace is currently in CAM project mode",
+        then_verify_workspace_in_cam_project_mode,
     );
     reg.then(
         "all 17 invalid GUI automation requests are rejected with structured JSON-RPC errors",
@@ -250,6 +266,16 @@ fn when_run_extended_mcp_controls_positive(world: &mut BddWorld) -> Result<(), S
             auth_token,
         },
     )?
+    else {
+        return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
+    };
+    world.gui_state.shell_panels_r4.extended_mcp = Some(cap);
+    Ok(())
+}
+
+fn when_exit_gcode_backplot_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    let GuiR4Outcome::ExtendedMcpControls(cap) =
+        dispatch_r4(world, GuiR4Request::ExitGcodeBackplotMode)?
     else {
         return Err(StepError::Execution("unexpected GuiR4Outcome".to_string()));
     };
@@ -552,18 +578,34 @@ pub fn verify_r4_extended_mcp_controls_positive(
         || !cap.visibility_heatmaps_toggled
         || !cap.camera_explicit_eye_and_ortho_ok
         || !cap.select_model_and_part_ok
-        || !cap.backplot_opened_and_passed
-        || !cap.workspace_restored_to_cam_mode
     {
         return Err(StepError::Assertion(format!(
-            "Extended GUI MCP controls failed: focus_kinds={} vis={} cam={} sel_part={} backplot={} restored={}",
+            "Extended GUI MCP controls failed: focus_kinds={} vis={} cam={} sel_part={}",
             cap.focus_kinds_succeeded,
             cap.visibility_heatmaps_toggled,
             cap.camera_explicit_eye_and_ortho_ok,
             cap.select_model_and_part_ok,
-            cap.backplot_opened_and_passed,
-            cap.workspace_restored_to_cam_mode
         )));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_workspace_in_backplot_mode(
+    cap: &GuiR4ExtendedMcpCapture,
+) -> Result<(), StepError> {
+    if !cap.backplot_opened_and_passed {
+        return Err(StepError::Assertion(
+            "expected workspace to be currently in G-code backplot mode".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn verify_r4_workspace_in_cam_mode(cap: &GuiR4ExtendedMcpCapture) -> Result<(), StepError> {
+    if !cap.workspace_restored_to_cam_mode {
+        return Err(StepError::Assertion(
+            "expected workspace to be currently in CAM project mode".to_string(),
+        ));
     }
     Ok(())
 }
@@ -585,6 +627,8 @@ pub fn verify_r4_extended_mcp_controls_invalid(
 #[cfg(test)]
 pub fn verify_r4_extended_mcp_controls(cap: &GuiR4ExtendedMcpCapture) -> Result<(), StepError> {
     verify_r4_extended_mcp_controls_positive(cap)?;
+    verify_r4_workspace_in_backplot_mode(cap)?;
+    verify_r4_workspace_in_cam_mode(cap)?;
     verify_r4_extended_mcp_controls_invalid(cap)
 }
 
@@ -723,6 +767,26 @@ fn then_verify_extended_mcp_controls_positive(world: &mut BddWorld) -> Result<()
         .as_ref()
         .ok_or_else(|| StepError::MissingState("shell_panels_r4.extended_mcp".to_string()))?;
     verify_r4_extended_mcp_controls_positive(cap)
+}
+
+fn then_verify_workspace_in_gcode_backplot_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .shell_panels_r4
+        .extended_mcp
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.extended_mcp".to_string()))?;
+    verify_r4_workspace_in_backplot_mode(cap)
+}
+
+fn then_verify_workspace_in_cam_project_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .shell_panels_r4
+        .extended_mcp
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("shell_panels_r4.extended_mcp".to_string()))?;
+    verify_r4_workspace_in_cam_mode(cap)
 }
 
 fn then_verify_extended_mcp_controls_invalid(world: &mut BddWorld) -> Result<(), StepError> {

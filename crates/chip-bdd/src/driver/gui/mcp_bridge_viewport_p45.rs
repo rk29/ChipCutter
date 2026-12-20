@@ -704,7 +704,7 @@ pub(crate) fn gui_mcp_add_op_fixture_keepout_impl(
     })
 }
 
-pub(crate) fn gui_mcp_invoke_undo_and_redo_impl(
+pub(crate) fn gui_mcp_invoke_undo_impl(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
     session_id: &str,
@@ -738,7 +738,16 @@ pub(crate) fn gui_mcp_invoke_undo_and_redo_impl(
     cap.fixtures_after_undo = app.project().setups[0].fixtures.len();
     cap.keepouts_after_undo = app.project().avoid_regions.len();
     cap.undo_calls_applied = undo_applied;
+    Ok(())
+}
 
+pub(crate) fn gui_mcp_invoke_redo_impl(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+    session_id: &str,
+    auth_token: Option<&str>,
+    cap: &mut GuiMcpAuthorUndoCapture,
+) -> Result<(), StepError> {
     let mut redo_applied = 0usize;
     for step in 0..3_u64 {
         let res = call_gui_mcp_tool(

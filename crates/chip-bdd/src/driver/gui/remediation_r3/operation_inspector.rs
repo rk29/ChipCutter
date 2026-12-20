@@ -260,7 +260,7 @@ pub(super) fn prepare_op_tool_library_workspace(
     Ok(())
 }
 
-pub(super) fn drive_op_tool_incompat_and_assign(
+pub(super) fn drive_op_tool_inspect_empty(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
@@ -270,11 +270,25 @@ pub(super) fn drive_op_tool_incompat_and_assign(
         op_idx: 0,
     });
     app.set_operation_tab(OperationTab::Tool);
-
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "tool_tab_empty")?;
     cap.empty_tool_banner_rendered = ui.has_text_containing("Assign a tool above");
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn drive_op_tool_select_incompatible(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpToolTabCapture, StepError> {
+    let mut cap = OpToolTabCapture::default();
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+    app.set_operation_tab(OperationTab::Tool);
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "tool_tab_incompat_init")?;
     let _ = ui.select_row_combo_containing("Active Cutter", "Show incompatible")?;
     if ui.has_text_containing("[Incompat]") {
         let _ = ui.click_containing_last("[Incompat]")?;
@@ -283,7 +297,22 @@ pub(super) fn drive_op_tool_incompat_and_assign(
     }
     let _ = ui.settle(2, "tool_tab_incompat")?;
     cap.incompatible_tool_warning_rendered = ui.has_text_containing("is not compatible with");
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn drive_op_tool_assign_compatible(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpToolTabCapture, StepError> {
+    let mut cap = OpToolTabCapture::default();
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+    app.set_operation_tab(OperationTab::Tool);
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "tool_tab_compat_init")?;
     let _ = ui.select_row_combo_containing("Active Cutter", "6mm 3FL Flat Endmill")?;
     let _ = ui.settle(2, "tool_tab_compat")?;
     cap.compatible_tool_assigned = ui.app.project().setups[0].operations[0]
@@ -294,7 +323,7 @@ pub(super) fn drive_op_tool_incompat_and_assign(
     Ok(cap)
 }
 
-pub(super) fn drive_op_tool_preset_materialize(
+pub(super) fn drive_op_tool_select_mismatched_preset(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
@@ -304,20 +333,46 @@ pub(super) fn drive_op_tool_preset_materialize(
         op_idx: 0,
     });
     app.set_operation_tab(OperationTab::Tool);
-
     let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_preset_init")?;
-    let _ = ui.select_row_combo_containing("Active Cutter", "6mm 3FL Flat Endmill")?;
-    let _ = ui.settle(2, "tool_tab_preset_compat")?;
-
+    let _ = ui.settle(2, "tool_tab_mismatch_init")?;
     let _ = ui.select_row_combo_containing("Material Preset", "Mild Steel Slotting")?;
     let _ = ui.settle(2, "tool_tab_mismatch")?;
     cap.mismatched_preset_badge_rendered = ui.has_text_containing("Mismatch");
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn drive_op_tool_use_derived_preset(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpToolTabCapture, StepError> {
+    let mut cap = OpToolTabCapture::default();
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+    app.set_operation_tab(OperationTab::Tool);
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "tool_tab_derived_init")?;
     if ui.click_exact("Use Derived")? {
         cap.switched_to_derived_preset = ui.has_text_containing("Auto");
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn drive_op_tool_save_derived_preset(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpToolTabCapture, StepError> {
+    let mut cap = OpToolTabCapture::default();
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+    app.set_operation_tab(OperationTab::Tool);
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "tool_tab_save_preset_init")?;
     let presets_before = ui
         .app
         .project()
@@ -335,7 +390,7 @@ pub(super) fn drive_op_tool_preset_materialize(
     Ok(cap)
 }
 
-pub(super) fn drive_op_tool_coupled_feeds_and_reset(
+pub(super) fn drive_op_tool_edit_coupled_feeds(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
@@ -348,8 +403,6 @@ pub(super) fn drive_op_tool_coupled_feeds_and_reset(
 
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "tool_tab_feeds_init")?;
-    let _ = ui.select_row_combo_containing("Active Cutter", "6mm 3FL Flat Endmill")?;
-    let _ = ui.settle(2, "tool_tab_feeds_compat")?;
 
     let _ = ui.edit_row_value("Spindle Speed", "15000")?;
     let _ = ui.settle(1, "tool_tab_rpm")?;
@@ -379,26 +432,37 @@ pub(super) fn drive_op_tool_coupled_feeds_and_reset(
     let _ = ui.edit_row_value("Axial Stepdown", "2.0")?;
     let _ = ui.edit_row_value("Radial Stepover", "0.9")?;
     let _ = ui.settle(2, "tool_tab_feeds")?;
+    let cool_set = ui.select_row_combo_containing("Coolant", "Mist")?;
+    let _ = ui.settle(1, "tool_tab_coolant")?;
     {
         let ov = &ui.app.project().setups[0].operations[0].feed_overrides;
         cap.chipload_and_feed_edited = ov.cutting_feed_mm_min.is_some()
             && ov.plunge_feed_mm_min.is_some()
             && ov.stepover_mm.is_some();
         cap.rct_banner_rendered = ui.has_text_containing("RCT (");
+        cap.coolant_override_is_mist = cool_set && ov.coolant == Some(CoolantMode::Mist);
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    let cool_set = ui.select_row_combo_containing("Coolant", "Mist")?;
-    let cool_ov_active = ui.app.project().setups[0].operations[0]
-        .feed_overrides
-        .coolant
-        == Some(CoolantMode::Mist);
+pub(super) fn drive_op_tool_reset_overrides(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpToolTabCapture, StepError> {
+    let mut cap = OpToolTabCapture::default();
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    });
+    app.set_operation_tab(OperationTab::Tool);
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "tool_tab_reset_init")?;
     let reset_clicked = ui.click_exact("Reset")?;
     let all_cleared = ui.app.project().setups[0].operations[0]
         .feed_overrides
         .is_all_inherited();
-    cap.coolant_changed_and_reset = cool_set && cool_ov_active && all_cleared;
     cap.all_overrides_reset = reset_clicked && all_cleared;
-
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
@@ -639,7 +703,7 @@ pub(super) fn drive_op_geometry_rotary_window(
     Ok(cap)
 }
 
-pub(super) fn drive_op_geometry_pocket_contour_and_picks(
+pub(super) fn drive_op_geometry_pocket_contour_and_quick_add(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
@@ -674,23 +738,14 @@ pub(super) fn drive_op_geometry_pocket_contour_and_picks(
         }
     }
     let mut sk_add = false;
-    let mut had_sels = false;
-    let mut clr = false;
-    for action_btn in ["+ All", "+ Coplanar", "+ Same Ø", "Clear All"] {
-        let ok = ui.click_exact(action_btn)?;
-        if action_btn == "+ All" {
+    for btn in ["+ All", "+ Coplanar", "+ Same Ø"] {
+        let ok = ui.click_exact(btn)?;
+        if btn == "+ All" {
             sk_add = ok;
-            had_sels = !ui.app.project().setups[0].operations[1]
-                .selections
-                .is_empty();
-        } else if action_btn == "Clear All" {
-            clr = ok;
         }
     }
-    cap.auto_expand_and_sketch_quick_add_worked = sk_add
-        && had_sels
-        && clr
-        && ui.app.project().setups[0].operations[1]
+    cap.selections_non_empty = sk_add
+        && !ui.app.project().setups[0].operations[1]
             .selections
             .is_empty();
 
@@ -714,7 +769,29 @@ pub(super) fn drive_op_geometry_pocket_contour_and_picks(
     Ok(cap)
 }
 
-pub(super) fn drive_op_geometry_shared_avoid(
+pub(super) fn drive_op_geometry_clear_selections(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpGeometryCapture, StepError> {
+    let mut cap = OpGeometryCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+    ui.app.set_active_setup_idx(0);
+    ui.app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 1,
+    });
+    ui.app.set_operation_tab(OperationTab::Geometry);
+    let _ = ui.settle(2, "geom_clear_init")?;
+    let clr = ui.click_exact("Clear All")?;
+    cap.selections_cleared = clr
+        && ui.app.project().setups[0].operations[1]
+            .selections
+            .is_empty();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_op_geometry_create_shared_avoid(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
@@ -734,11 +811,53 @@ pub(super) fn drive_op_geometry_shared_avoid(
     let new_shared = ui.click_exact("+ New Shared")?;
     let shared_after = ui.app.project().avoid_regions.len();
     let done_edit = ui.click_exact("Done")?;
-    let avoid_fix = ui.click_exact("Avoid All Setup Fixtures")?;
-    let detach = ui.click_exact("Detach to Local")?;
-    cap.shared_avoid_created_linked_edited_detached =
-        new_shared && shared_after > shared_before && done_edit && avoid_fix && detach;
+    cap.shared_avoid_created = new_shared && shared_after == shared_before + 1 && done_edit;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn drive_op_geometry_enable_avoid_all_fixtures(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpGeometryCapture, StepError> {
+    let mut cap = OpGeometryCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+    ui.app.set_active_setup_idx(0);
+    ui.app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 1,
+    });
+    ui.app.set_operation_tab(OperationTab::Geometry);
+    let _ = ui.settle(2, "geom_avoid_fix_init")?;
+
+    let _ = ui.click_containing("Avoid / Keep-Out Regions")?;
+    let _ = ui.settle(2, "avoid_fix_card_open")?;
+    let clicked = ui.click_exact("Avoid All Setup Fixtures")?;
+    cap.avoid_all_fixtures_enabled = clicked
+        && ui.app.project().setups[0].operations[1]
+            .avoid
+            .avoid_all_fixtures;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_op_geometry_detach_shared_avoid(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<OpGeometryCapture, StepError> {
+    let mut cap = OpGeometryCapture::default();
+    let mut ui = UiDriver::inspector(app, ctx);
+    ui.app.set_active_setup_idx(0);
+    ui.app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx: 0,
+        op_idx: 1,
+    });
+    ui.app.set_operation_tab(OperationTab::Geometry);
+    let _ = ui.settle(2, "geom_avoid_detach_init")?;
+
+    let detach = ui.click_exact("Detach to Local")?;
+    let op = &ui.app.project().setups[0].operations[1];
+    cap.detached_to_local_keepout = detach && op.avoid.shared_region_ids.is_empty();
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }

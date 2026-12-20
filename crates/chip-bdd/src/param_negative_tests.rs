@@ -650,17 +650,18 @@ fn negative_undo_restore_scope_template_rejects_unrestored_preset_and_project_st
         Err(StepError::Assertion(_))
     ));
 
-    // Failing undo/redo history check -> MUST fail.
+    // Failing undo/redo current-snapshot check -> MUST fail.
     let mut proj_world = fresh_world("neg/undo_project");
-    proj_world.gui_state.history_checks = vec![
-        ("undo edit 1".to_string(), true),
-        ("redo edit 1".to_string(), false),
+    proj_world.project = Some(chip_project::ProjectDocument::new("Modified Job"));
+    proj_world.gui_state.history_snaps = vec![
+        chip_project::ProjectDocument::new("Initial Job"),
+        chip_project::ProjectDocument::new("Expected Pre-Edit Job"),
     ];
     assert!(matches!(
         invoke_step(
             &reg,
             StepKind::Then,
-            "undo-and-redo-restore the prior project-state",
+            "the current project state matches the prior pre-edit snapshot",
             &mut proj_world
         ),
         Err(StepError::Assertion(_))

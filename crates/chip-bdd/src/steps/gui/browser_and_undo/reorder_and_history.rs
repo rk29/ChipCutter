@@ -514,12 +514,22 @@ pub(super) fn given_project_with_undo_history(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-pub(super) fn given_sequential_edits_undone_and_redone(
+pub(super) fn given_sequential_edits_applied_and_undone(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     when_perform_sequential_project_edits(world)?;
-    when_undo_recent_project_edits(world)?;
+    when_undo_recent_project_edits(world)
+}
+
+pub(super) fn given_sequential_edits_undone_and_redone(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    given_sequential_edits_applied_and_undone(world)?;
     when_redo_undone_project_edit(world)
+}
+
+pub(super) fn given_branching_edit_applied(world: &mut BddWorld) -> Result<(), StepError> {
+    when_apply_branching_project_edit(world)
 }
 
 pub(super) fn when_perform_sequential_project_edits(world: &mut BddWorld) -> Result<(), StepError> {
@@ -613,6 +623,13 @@ fn when_undo_recent_project_edits(world: &mut BddWorld) -> Result<(), StepError>
     let snap_1 = &world.gui_state.history_snaps[1];
     let snap_2 = &world.gui_state.history_snaps[2];
 
+    if history.peek_undo_label() == Some("Rename Project Branch") {
+        let label = history.undo(project);
+        world.gui_state.history_undo_branch_restored =
+            label.as_deref() == Some("Rename Project Branch") && *project == *snap_2;
+        return Ok(());
+    }
+
     // Undo Edit 3 -> must equal snap_2
     let u3 = history.undo(project);
     world.gui_state.history_checks.push((
@@ -683,33 +700,45 @@ pub(super) fn when_apply_branching_project_edit(world: &mut BddWorld) -> Result<
     if world.gui_state.history_snaps.len() < 3 {
         return Err(StepError::MissingState("history_snaps".to_string()));
     }
-    let snap_0 = world.gui_state.history_snaps[0].clone();
-    let snap_2 = world.gui_state.history_snaps[2].clone();
 
-    // New branching edit from snap_2 -> MUST clear remaining redo stack!
+    // New branching edit from snap_2 -> MUST clear remaining redo stack and stay at branched state!
     history.record_before_edit("Rename Project Branch", None, project);
     project.project_name = format!("Branched Job {suffix_branch}");
-    let can_redo_after = history.can_redo();
-    let redo_lbl_after = history.peek_redo_label().map(str::to_string);
+    world.gui_state.history_can_redo_after_branch = history.can_redo();
+    world.gui_state.history_redo_label_after_branch = history.peek_redo_label().map(str::to_string);
+    Ok(())
+}
 
-    // Undoing the branching edit restores snap_2; undoing twice more restores snap_0!
-    let _ = history.undo(project);
-    let restored_snap_2 = *project == snap_2;
-    let _ = history.undo(project);
-    let _ = history.undo(project);
-    let restored_snap_0 = *project == snap_0 && !history.can_undo();
+/// Verifies the current project document matches an expected snapshot.
+pub fn verify_current_project_matches_snapshot(
+    current: &ProjectDocument,
+    expected: &ProjectDocument,
+    context: &str,
+) -> Result<(), StepError> {
+    if current != expected {
+        return Err(StepError::Assertion(format!(
+            "current project state does not match expected {context} snapshot"
+        )));
+    }
+    Ok(())
+}
 
-    world
-        .gui_state
-        .history_checks
-        .push(("undo all to initial snapshot".to_string(), restored_snap_0));
-    world.gui_state.history_can_redo_after_branch = can_redo_after;
-    world.gui_state.history_redo_label_after_branch = redo_lbl_after;
-    world.gui_state.history_undo_branch_restored = restored_snap_2;
+/// Verifies the remaining undone edit stays available on the current redo stack.
+pub fn verify_redo_stack_pending(
+    can_redo: bool,
+    peek_label: Option<&str>,
+    expected_label: &str,
+) -> Result<(), StepError> {
+    if !can_redo || peek_label != Some(expected_label) {
+        return Err(StepError::Assertion(format!(
+            "expected redo stack to retain '{expected_label}', got can_redo={can_redo} label={peek_label:?}"
+        )));
+    }
     Ok(())
 }
 
 /// Verifies Undo/Redo state restoration checks (without requiring a branching edit).
+#[cfg(test)]
 pub fn verify_undo_redo_sequence_checks(checks: &[(String, bool)]) -> Result<(), StepError> {
     if checks.is_empty() {
         return Err(StepError::Assertion(
@@ -727,6 +756,7 @@ pub fn verify_undo_redo_sequence_checks(checks: &[(String, bool)]) -> Result<(),
 }
 
 /// Verifies Undo/Redo state restoration across edits and branch undo.
+#[cfg(test)]
 pub fn verify_undo_redo_state_checks(
     checks: &[(String, bool)],
     undo_branch_restored: bool,
@@ -766,21 +796,69 @@ pub fn verify_undo_redo_history(
     verify_branch_clears_redo_stack(can_redo_after_branch, redo_label_after_branch)
 }
 
-pub(crate) fn then_verify_undo_redo_state_restoration(
+pub(super) fn then_verify_current_project_matches_pre_edit(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    verify_undo_redo_sequence_checks(&world.gui_state.history_checks)
+    let current = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let expected = world
+        .gui_state
+        .history_snaps
+        .get(1)
+        .ok_or_else(|| StepError::MissingState("history_snaps[1]".to_string()))?;
+    verify_current_project_matches_snapshot(current, expected, "pre-edit")
+}
+
+pub(super) fn then_verify_current_project_matches_reapplied_edit(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let current = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let expected = world
+        .gui_state
+        .history_snaps
+        .get(2)
+        .ok_or_else(|| StepError::MissingState("history_snaps[2]".to_string()))?;
+    verify_current_project_matches_snapshot(current, expected, "re-applied edit")
+}
+
+pub(super) fn then_verify_remaining_undone_edit_on_redo_stack(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let history = world
+        .gui_state
+        .history
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    verify_redo_stack_pending(history.can_redo(), history.peek_redo_label(), "Add Setup")
 }
 
 pub(super) fn then_verify_branching_edit_clears_redo(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    verify_undo_redo_state_checks(
-        &world.gui_state.history_checks,
-        world.gui_state.history_undo_branch_restored,
-    )?;
-    verify_branch_clears_redo_stack(
-        world.gui_state.history_can_redo_after_branch,
-        world.gui_state.history_redo_label_after_branch.as_deref(),
-    )
+    let history = world
+        .gui_state
+        .history
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("history".to_string()))?;
+    verify_branch_clears_redo_stack(history.can_redo(), history.peek_redo_label())
+}
+
+pub(super) fn then_verify_current_project_matches_pre_branch(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let current = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let expected = world
+        .gui_state
+        .history_snaps
+        .get(2)
+        .ok_or_else(|| StepError::MissingState("history_snaps[2]".to_string()))?;
+    verify_current_project_matches_snapshot(current, expected, "pre-branch")
 }

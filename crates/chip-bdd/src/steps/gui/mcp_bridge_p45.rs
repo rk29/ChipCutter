@@ -36,6 +36,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the connected automation agent has added a setup operation, fixture, and keep-out region on the live workspace",
         when_agent_adds_op_fixture_keepout,
     );
+    reg.given(
+        "the connected automation agent has undone the authored live workspace edits",
+        when_agent_invokes_undo,
+    );
 
     reg.when(
         "the connected automation agent queries live workspace state and project details",
@@ -46,15 +50,23 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_agent_adds_op_fixture_keepout,
     );
     reg.when(
-        "the connected automation agent invokes live workspace undo and redo",
-        when_agent_invokes_undo_and_redo,
+        "the connected automation agent invokes live workspace undo",
+        when_agent_invokes_undo,
+    );
+    reg.when(
+        "the connected automation agent invokes live workspace redo",
+        when_agent_invokes_redo,
     );
     reg.when(
         "the connected automation agent runs live toolpath generation and stock simulation",
         when_agent_runs_live_generate_and_simulate,
     );
     reg.when(
-        "the connected automation agent attempts both read-only inspection and a modifying edit",
+        "the connected automation agent runs a read-only inspection probe on the live workspace",
+        when_agent_attempts_read_only_and_modifying_edit,
+    );
+    reg.when(
+        "the connected automation agent attempts a modifying edit on the read-only live workspace",
         when_agent_attempts_read_only_and_modifying_edit,
     );
 
@@ -71,16 +83,32 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_live_workspace_increments_item_counts,
     );
     reg.then(
-        "live workspace undo restores baseline item counts and redo re-applies the added items",
-        then_live_workspace_undo_redo_restores_counts,
+        "live workspace setup counts match the baseline before authoring",
+        then_live_workspace_undo_restores_baseline_counts,
     );
     reg.then(
-        "the background toolpath generation produces cutting segments and stock simulation reports positive removed volume and cycle time",
-        then_background_generate_and_simulate_report_valid_results,
+        "live workspace setup counts include the re-applied operation, fixture, and keep-out region",
+        then_live_workspace_redo_reapplies_counts,
     );
     reg.then(
-        "the read-only inspection succeeds while the modifying edit is rejected without changing the open project",
-        then_read_only_inspection_succeeds_and_edit_rejected,
+        "the background toolpath generation produces cutting segments",
+        then_background_generate_produces_segments,
+    );
+    reg.then(
+        "stock simulation reports positive removed volume and cycle time",
+        then_background_simulate_reports_positive_metrics,
+    );
+    reg.then(
+        "the read-only live workspace inspection succeeds",
+        then_read_only_inspection_succeeds,
+    );
+    reg.then(
+        "the read-only policy rejects modifying live workspace requests",
+        then_read_only_rejects_modifying_requests,
+    );
+    reg.then(
+        "the open project and edit history remain unchanged",
+        then_read_only_preserves_project_and_undo_stack,
     );
 }
 
@@ -159,7 +187,7 @@ fn when_agent_adds_op_fixture_keepout(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn when_agent_invokes_undo_and_redo(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_agent_invokes_undo(world: &mut BddWorld) -> Result<(), StepError> {
     let (sid, auth_token) = active_bridge_session(world)?;
     let ctx = world
         .gui_state
@@ -179,7 +207,33 @@ fn when_agent_invokes_undo_and_redo(world: &mut BddWorld) -> Result<(), StepErro
         .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.author_undo".to_string()))?;
     world
         .driver
-        .gui_mcp_invoke_undo_and_redo(app, &ctx, &sid, auth_token.as_deref(), &mut cap)?;
+        .gui_mcp_invoke_undo(app, &ctx, &sid, auth_token.as_deref(), &mut cap)?;
+    world.mark_driver_exercised();
+    world.gui_state.mcp_bridge_p45.author_undo = Some(cap);
+    Ok(())
+}
+
+fn when_agent_invokes_redo(world: &mut BddWorld) -> Result<(), StepError> {
+    let (sid, auth_token) = active_bridge_session(world)?;
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    let mut cap = world
+        .gui_state
+        .mcp_bridge_p45
+        .author_undo
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.author_undo".to_string()))?;
+    world
+        .driver
+        .gui_mcp_invoke_redo(app, &ctx, &sid, auth_token.as_deref(), &mut cap)?;
     world.mark_driver_exercised();
     world.gui_state.mcp_bridge_p45.author_undo = Some(cap);
     Ok(())
@@ -350,12 +404,14 @@ pub fn verify_live_mcp_authoring_counts(cap: &GuiMcpAuthorUndoCapture) -> Result
     Ok(())
 }
 
-/// Verifies live MCP Undo restores baseline item counts and Redo re-applies the added items.
-pub fn verify_live_mcp_undo_redo_counts(cap: &GuiMcpAuthorUndoCapture) -> Result<(), StepError> {
-    if cap.undo_calls_applied != 3 || cap.redo_calls_applied != 3 {
+/// Verifies live MCP Undo restores baseline item counts (current state).
+pub fn verify_live_mcp_undo_restores_baseline(
+    cap: &GuiMcpAuthorUndoCapture,
+) -> Result<(), StepError> {
+    if cap.undo_calls_applied != 3 {
         return Err(StepError::Assertion(format!(
-            "expected 3 undo and 3 redo calls applied, got undo={} redo={}",
-            cap.undo_calls_applied, cap.redo_calls_applied
+            "expected 3 undo calls applied, got {}",
+            cap.undo_calls_applied
         )));
     }
     if cap.ops_after_undo != cap.ops_before
@@ -370,6 +426,19 @@ pub fn verify_live_mcp_undo_redo_counts(cap: &GuiMcpAuthorUndoCapture) -> Result
             cap.fixtures_before,
             cap.keepouts_after_undo,
             cap.keepouts_before
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies live MCP Redo re-applies the authored item counts (current state).
+pub fn verify_live_mcp_redo_reapplies_items(
+    cap: &GuiMcpAuthorUndoCapture,
+) -> Result<(), StepError> {
+    if cap.redo_calls_applied != 3 {
+        return Err(StepError::Assertion(format!(
+            "expected 3 redo calls applied, got {}",
+            cap.redo_calls_applied
         )));
     }
     if cap.ops_after_redo != cap.ops_after_add
@@ -389,6 +458,13 @@ pub fn verify_live_mcp_undo_redo_counts(cap: &GuiMcpAuthorUndoCapture) -> Result
     Ok(())
 }
 
+/// Verifies live MCP Undo restores baseline item counts and Redo re-applies the added items.
+#[cfg(test)]
+pub fn verify_live_mcp_undo_redo_counts(cap: &GuiMcpAuthorUndoCapture) -> Result<(), StepError> {
+    verify_live_mcp_undo_restores_baseline(cap)?;
+    verify_live_mcp_redo_reapplies_items(cap)
+}
+
 /// Verifies Lever A Scenario 2 live authoring and atomic Undo/Redo restoration.
 #[cfg(test)]
 pub fn verify_live_mcp_authoring_and_undo_redo(
@@ -398,8 +474,10 @@ pub fn verify_live_mcp_authoring_and_undo_redo(
     verify_live_mcp_undo_redo_counts(cap)
 }
 
-/// Verifies Lever A Scenario 3 async background `generate` & `simulate` completions.
-pub fn verify_live_mcp_async_pipeline(cap: &GuiMcpAsyncPipelineCapture) -> Result<(), StepError> {
+/// Verifies live MCP background `generate` produced cutting segments.
+pub fn verify_live_mcp_generate_segments(
+    cap: &GuiMcpAsyncPipelineCapture,
+) -> Result<(), StepError> {
     if cap.generate_http_status != 200
         || cap.generate_is_error
         || !cap.generate_passed
@@ -415,6 +493,11 @@ pub fn verify_live_mcp_async_pipeline(cap: &GuiMcpAsyncPipelineCapture) -> Resul
             cap.total_segment_count
         )));
     }
+    Ok(())
+}
+
+/// Verifies live MCP background `simulate` reported positive removed volume and cycle time.
+pub fn verify_live_mcp_simulate_metrics(cap: &GuiMcpAsyncPipelineCapture) -> Result<(), StepError> {
     if cap.simulate_http_status != 200
         || cap.simulate_is_error
         || !cap.simulate_passed
@@ -437,8 +520,17 @@ pub fn verify_live_mcp_async_pipeline(cap: &GuiMcpAsyncPipelineCapture) -> Resul
     Ok(())
 }
 
-/// Verifies Lever A Scenario 4 read-only write-policy refusal and project immutability.
-pub fn verify_live_mcp_read_only_guard(cap: &GuiMcpReadOnlyGuardCapture) -> Result<(), StepError> {
+/// Verifies Lever A Scenario 3 async background `generate` & `simulate` completions.
+#[cfg(test)]
+pub fn verify_live_mcp_async_pipeline(cap: &GuiMcpAsyncPipelineCapture) -> Result<(), StepError> {
+    verify_live_mcp_generate_segments(cap)?;
+    verify_live_mcp_simulate_metrics(cap)
+}
+
+/// Verifies read-only mode allows inspection queries with stable status bar layout.
+pub fn verify_live_mcp_read_only_inspection(
+    cap: &GuiMcpReadOnlyGuardCapture,
+) -> Result<(), StepError> {
     if !cap.read_only_enabled {
         return Err(StepError::Assertion(
             "expected desktop MCP server to have read-only policy enabled".to_string(),
@@ -449,6 +541,22 @@ pub fn verify_live_mcp_read_only_guard(cap: &GuiMcpReadOnlyGuardCapture) -> Resu
             "read-only inspection failed under local-read-only mode: state={} info={} resource={}",
             cap.session_state_ok, cap.project_info_ok, cap.gui_state_resource_ok
         )));
+    }
+    verify_workspace_layout_stability_and_ascii(
+        cap.status_bar_frame_count,
+        cap.status_bar_max_height_drift_px,
+        &cap.status_bar_exotic_glyph_violations,
+    )
+}
+
+/// Verifies read-only policy rejects modifying live workspace requests.
+pub fn verify_live_mcp_read_only_rejects_writes(
+    cap: &GuiMcpReadOnlyGuardCapture,
+) -> Result<(), StepError> {
+    if !cap.read_only_enabled {
+        return Err(StepError::Assertion(
+            "expected desktop MCP server to have read-only policy enabled".to_string(),
+        ));
     }
     if !cap.write_op_add_rejected
         || !cap.write_op_add_mentions_read_only
@@ -465,6 +573,13 @@ pub fn verify_live_mcp_read_only_guard(cap: &GuiMcpReadOnlyGuardCapture) -> Resu
             cap.write_generate_rejected
         )));
     }
+    Ok(())
+}
+
+/// Verifies rejected write calls left the desktop project and undo stack unchanged.
+pub fn verify_live_mcp_read_only_project_unchanged(
+    cap: &GuiMcpReadOnlyGuardCapture,
+) -> Result<(), StepError> {
     if !cap.project_unchanged || !cap.undo_len_unchanged {
         return Err(StepError::Assertion(format!(
             "rejected write calls mutated desktop project or undo stack: project_unchanged={} undo_unchanged={}",
@@ -476,6 +591,14 @@ pub fn verify_live_mcp_read_only_guard(cap: &GuiMcpReadOnlyGuardCapture) -> Resu
         cap.status_bar_max_height_drift_px,
         &cap.status_bar_exotic_glyph_violations,
     )
+}
+
+/// Verifies Lever A Scenario 4 read-only write-policy refusal and project immutability.
+#[cfg(test)]
+pub fn verify_live_mcp_read_only_guard(cap: &GuiMcpReadOnlyGuardCapture) -> Result<(), StepError> {
+    verify_live_mcp_read_only_inspection(cap)?;
+    verify_live_mcp_read_only_rejects_writes(cap)?;
+    verify_live_mcp_read_only_project_unchanged(cap)
 }
 
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
@@ -516,17 +639,39 @@ fn then_live_workspace_increments_item_counts(world: &mut BddWorld) -> Result<()
     verify_live_mcp_authoring_counts(cap)
 }
 
-fn then_live_workspace_undo_redo_restores_counts(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_live_workspace_undo_restores_baseline_counts(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .mcp_bridge_p45
         .author_undo
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.author_undo".to_string()))?;
-    verify_live_mcp_undo_redo_counts(cap)
+    verify_live_mcp_undo_restores_baseline(cap)
 }
 
-fn then_background_generate_and_simulate_report_valid_results(
+fn then_live_workspace_redo_reapplies_counts(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .mcp_bridge_p45
+        .author_undo
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.author_undo".to_string()))?;
+    verify_live_mcp_redo_reapplies_items(cap)
+}
+
+fn then_background_generate_produces_segments(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .mcp_bridge_p45
+        .async_pipeline
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.async_pipeline".to_string()))?;
+    verify_live_mcp_generate_segments(cap)
+}
+
+fn then_background_simulate_reports_positive_metrics(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let cap = world
@@ -535,17 +680,35 @@ fn then_background_generate_and_simulate_report_valid_results(
         .async_pipeline
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.async_pipeline".to_string()))?;
-    verify_live_mcp_async_pipeline(cap)
+    verify_live_mcp_simulate_metrics(cap)
 }
 
-fn then_read_only_inspection_succeeds_and_edit_rejected(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_read_only_inspection_succeeds(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .mcp_bridge_p45
         .read_only_guard
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.read_only_guard".to_string()))?;
-    verify_live_mcp_read_only_guard(cap)
+    verify_live_mcp_read_only_inspection(cap)
+}
+
+fn then_read_only_rejects_modifying_requests(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .mcp_bridge_p45
+        .read_only_guard
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.read_only_guard".to_string()))?;
+    verify_live_mcp_read_only_rejects_writes(cap)
+}
+
+fn then_read_only_preserves_project_and_undo_stack(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .mcp_bridge_p45
+        .read_only_guard
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("mcp_bridge_p45.read_only_guard".to_string()))?;
+    verify_live_mcp_read_only_project_unchanged(cap)
 }

@@ -103,16 +103,7 @@ fn drive_settings_general(
         |ui| app.render_headless_modals_frame(ui.ctx()),
         violations,
     );
-    let became_inch = app.display_unit() == DisplayUnit::Inch;
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        ft,
-        "Millimeters (mm)",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        violations,
-    );
-    cap.units_switched = became_inch && app.display_unit() == DisplayUnit::Millimeter;
+    cap.units_switched = app.display_unit() == DisplayUnit::Inch;
 
     let orig_theme = app.active_theme();
     app.set_theme(ctx, orig_theme.toggled());
@@ -262,19 +253,19 @@ fn drive_settings_mcp_server(
 
 // ── Scenario 2: Machine Manager Browse, Search, Clone, Edit, Apply & Delete ──────────────────
 
-pub(super) fn run_machine_manager_crud(
+pub(super) fn run_machine_manager_clone(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiR4MachineManagerCapture::default();
-    let mut ft = 1.0_f64;
+    let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
     let mut violations = Vec::new();
 
     let dir = make_temp_dir("machine_mgr")?;
-    let initial_count = app.machines().len();
+    cap.machine_count_before = app.machines().len();
 
     app.open_machine_manager_modal(None);
-    app.machine_manager_modal_mut().custom_save_dir = Some(dir.clone());
+    app.machine_manager_modal_mut().custom_save_dir = Some(dir);
 
     let stability = assert_modal_stability_and_ascii_glyphs(
         ctx,
@@ -287,7 +278,6 @@ pub(super) fn run_machine_manager_crud(
     )?;
     cap.modal_stability = Some(stability);
 
-    // Exercise search filter and clear it.
     app.machine_manager_modal_mut().search_query = "Carvera".to_string();
     let (_, search_texts, _) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
         app.render_headless_modals_frame(ui.ctx());
@@ -295,7 +285,6 @@ pub(super) fn run_machine_manager_crud(
     cap.search_filtered_machines = search_texts.iter().any(|t| t.contains("Carvera"));
     app.machine_manager_modal_mut().search_query.clear();
 
-    // Clone the selected built-in machine into isolated `custom_save_dir`.
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
@@ -313,14 +302,27 @@ pub(super) fn run_machine_manager_crud(
         &mut violations,
     );
 
-    if app.machines().len() == initial_count + 1 {
+    cap.machine_count_after = app.machines().len();
+    if cap.machine_count_after == cap.machine_count_before + 1 {
         let idx = app.machine_manager_modal_mut().selected_idx;
         if let Some(cloned) = app.machines().get(idx) {
             cap.cloned_custom_machine_id = Some(cloned.id.clone());
+            cap.cloned_machine_still_present = true;
         }
     }
+    Ok(GuiR4Outcome::MachineManagerCrud(cap))
+}
 
-    // Visit all 3 MachineEditorTab tabs on the editable custom machine and render every editor!
+pub(super) fn run_machine_manager_edit_and_apply(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4MachineManagerCapture::default();
+    let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
+    let mut violations = Vec::new();
+    let idx = app.machine_manager_modal_mut().selected_idx;
+    cap.cloned_custom_machine_id = app.machines().get(idx).map(|m| m.id.clone());
+
     let tabs = [
         MachineEditorTab::SpecsKinematics,
         MachineEditorTab::Rotary,
@@ -337,7 +339,6 @@ pub(super) fn run_machine_manager_crud(
         }
     }
 
-    // Edit travel/spindle/rotary fields on the custom machine and render the updated card.
     if let Some(cid) = cap.cloned_custom_machine_id.clone()
         && let Some(m) = app.machines_mut().iter_mut().find(|m| m.id == cid)
     {
@@ -360,7 +361,6 @@ pub(super) fn run_machine_manager_crud(
     });
     cap.edited_rotary_and_tools_tab = rot_texts.iter().any(|t| t.contains("Rotary"));
 
-    // Click "Use in Current Project" and "Set as Default".
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
@@ -383,8 +383,24 @@ pub(super) fn run_machine_manager_crud(
                 .effective_machine_id()
                 .eq_ignore_ascii_case(cid)
         });
+    if let Some(dir) = app.machine_manager_modal_mut().custom_save_dir.take() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    app.close_all_modals();
+    Ok(GuiR4Outcome::MachineManagerCrud(cap))
+}
 
-    // Delete the custom machine cleanly via the real danger button.
+pub(super) fn run_machine_manager_delete_custom(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4MachineManagerCapture::default();
+    let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
+    let mut violations = Vec::new();
+    cap.machine_count_before = app.machines().len();
+    let idx = app.machine_manager_modal_mut().selected_idx;
+    cap.cloned_custom_machine_id = app.machines().get(idx).map(|m| m.id.clone());
+
     let _ = click_rendered_label(
         ctx,
         MODAL_SCREEN,
@@ -393,11 +409,19 @@ pub(super) fn run_machine_manager_crud(
         |ui| app.render_headless_modals_frame(ui.ctx()),
         &mut violations,
     );
-    cap.deleted_custom_machine = app.machines().len() == initial_count;
-    cap.machine_count_restored = app.machines().len() == initial_count;
+    cap.machine_count_after = app.machines().len();
+    cap.cloned_machine_still_present = cap
+        .cloned_custom_machine_id
+        .as_deref()
+        .is_some_and(|cid| app.machines().iter().any(|m| m.id == cid));
+    cap.deleted_custom_machine = cap.machine_count_after + 1 == cap.machine_count_before
+        && !cap.cloned_machine_still_present;
+    cap.machine_count_restored = cap.deleted_custom_machine;
 
+    if let Some(dir) = app.machine_manager_modal_mut().custom_save_dir.take() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     app.close_all_modals();
-    let _ = std::fs::remove_dir_all(&dir);
     Ok(GuiR4Outcome::MachineManagerCrud(cap))
 }
 
@@ -500,7 +524,6 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
     cap.backplot_gcode_viewer_rendered = bp_texts
         .iter()
         .any(|t| t.contains("G21") || t.contains("G1"));
-    app.exit_gcode_backplot_mode_headless();
 
     Ok(GuiR4Outcome::GcodePreviewAndSafetyGates(cap))
 }
@@ -653,19 +676,19 @@ fn ensure_simulated_setup(app: &mut ChipCutterApp, ctx: &egui::Context) -> Resul
     Ok(())
 }
 
-pub(super) fn run_simulation_transport_and_playback(
+pub(super) fn run_simulation_jump_end(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiR4SimulationUiCapture::default();
     let mut ft = 1.0_f64;
     ensure_simulated_setup(app, ctx)?;
-    let total_t = app
+    cap.total_time_sec = app
         .sim_panel_mut()
         .active_result
         .as_ref()
         .map_or(0.0, |r| r.timeline.total_time_sec);
-
+    cap.time_before_sec = app.sim_panel_mut().current_time_sec;
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -674,12 +697,23 @@ pub(super) fn run_simulation_transport_and_playback(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    let at_end = (app.sim_panel_mut().current_time_sec - total_t).abs() < 1e-3;
-    app.sim_panel_mut().current_time_sec = 0.0;
-    cap.transport_start_and_end_worked = at_end && total_t > 0.0;
+    cap.pane_frames_audited += 1;
+    cap.current_time_sec = app.sim_panel_mut().current_time_sec;
+    cap.transport_start_and_end_worked =
+        cap.total_time_sec > 0.0 && (cap.current_time_sec - cap.total_time_sec).abs() < 1e-3;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
 
-    let t0 = app.sim_panel_mut().current_time_sec;
-    let _ = pump_checked_frame(
+pub(super) fn run_simulation_step_forward(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = 1.0_f64;
+    ensure_simulated_setup(app, ctx)?;
+    app.sim_panel_mut().current_time_sec = 0.0;
+    cap.time_before_sec = app.sim_panel_mut().current_time_sec;
+    let (_, _, v) = pump_checked_frame(
         ctx,
         WORKSPACE_SCREEN,
         &mut ft,
@@ -689,8 +723,22 @@ pub(super) fn run_simulation_transport_and_playback(
         )],
         |ui| app.render_headless_workspace_frame(ui),
     );
-    let t_fwd = app.sim_panel_mut().current_time_sec;
-    let _ = pump_checked_frame(
+    cap.exotic_glyph_violations.extend(v);
+    cap.pane_frames_audited += 1;
+    cap.current_time_sec = app.sim_panel_mut().current_time_sec;
+    cap.transport_step_forward_back_worked = cap.current_time_sec > cap.time_before_sec;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
+
+pub(super) fn run_simulation_step_backward(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
+    ensure_simulated_setup(app, ctx)?;
+    cap.time_before_sec = app.sim_panel_mut().current_time_sec;
+    let (_, _, v) = pump_checked_frame(
         ctx,
         WORKSPACE_SCREEN,
         &mut ft,
@@ -700,9 +748,21 @@ pub(super) fn run_simulation_transport_and_playback(
         )],
         |ui| app.render_headless_workspace_frame(ui),
     );
-    let t_back = app.sim_panel_mut().current_time_sec;
-    cap.transport_step_forward_back_worked = t_fwd > t0 && t_back <= t_fwd;
+    cap.exotic_glyph_violations.extend(v);
+    cap.pane_frames_audited += 1;
+    cap.current_time_sec = app.sim_panel_mut().current_time_sec;
+    cap.transport_step_forward_back_worked = cap.current_time_sec <= cap.time_before_sec;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
 
+pub(super) fn run_simulation_next_op_and_tool(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = 1.0_f64;
+    ensure_simulated_setup(app, ctx)?;
+    app.sim_panel_mut().current_time_sec = 0.0;
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -711,7 +771,6 @@ pub(super) fn run_simulation_transport_and_playback(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    let t_next_op = app.sim_panel_mut().current_time_sec;
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -720,8 +779,19 @@ pub(super) fn run_simulation_transport_and_playback(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    cap.transport_next_op_and_tool_worked = t_next_op > 0.0;
+    cap.pane_frames_audited += 2;
+    cap.current_time_sec = app.sim_panel_mut().current_time_sec;
+    cap.transport_next_op_and_tool_worked = cap.current_time_sec > 0.0;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
 
+pub(super) fn run_simulation_play(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = 1.0_f64;
+    ensure_simulated_setup(app, ctx)?;
     app.sim_panel_mut().current_time_sec = 0.0;
     app.sim_panel_mut().speed_multiplier = 10.0;
     cap.speed_multiplier_changed = (app.sim_panel_mut().speed_multiplier - 10.0).abs() < 1e-6;
@@ -741,7 +811,19 @@ pub(super) fn run_simulation_transport_and_playback(
         cap.exotic_glyph_violations.extend(v);
         cap.pane_frames_audited += 1;
     }
-    let t_after_play = app.sim_panel_mut().current_time_sec;
+    cap.current_time_sec = app.sim_panel_mut().current_time_sec;
+    cap.is_playing_now = app.sim_panel_mut().is_playing;
+    cap.play_pause_advanced_time = cap.current_time_sec > 0.0 && cap.is_playing_now;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
+
+pub(super) fn run_simulation_pause(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
+    ensure_simulated_setup(app, ctx)?;
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -750,24 +832,20 @@ pub(super) fn run_simulation_transport_and_playback(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    cap.play_pause_advanced_time = t_after_play > 0.0 && !app.sim_panel_mut().is_playing;
-
+    cap.pane_frames_audited += 1;
+    cap.current_time_sec = app.sim_panel_mut().current_time_sec;
+    cap.is_playing_now = app.sim_panel_mut().is_playing;
+    cap.play_pause_advanced_time = cap.current_time_sec > 0.0 && !cap.is_playing_now;
     Ok(GuiR4Outcome::SimulationUiControls(cap))
 }
 
-pub(super) fn run_simulation_scrub_tolerances_and_metrology(
+pub(super) fn run_simulation_scrub_dist(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
     let mut cap = GuiR4SimulationUiCapture::default();
     let mut ft = 1.0_f64;
     ensure_simulated_setup(app, ctx)?;
-    let total_t = app
-        .sim_panel_mut()
-        .active_result
-        .as_ref()
-        .map_or(0.0, |r| r.timeline.total_time_sec);
-
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -776,7 +854,19 @@ pub(super) fn run_simulation_scrub_tolerances_and_metrology(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    let is_dist = app.sim_panel_mut().scrub_by_distance;
+    cap.pane_frames_audited += 1;
+    cap.scrub_by_distance_now = app.sim_panel_mut().scrub_by_distance;
+    cap.scrub_distance_mode_toggled = cap.scrub_by_distance_now;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
+
+pub(super) fn run_simulation_scrub_time(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
+    ensure_simulated_setup(app, ctx)?;
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -785,9 +875,30 @@ pub(super) fn run_simulation_scrub_tolerances_and_metrology(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    cap.scrub_distance_mode_toggled = is_dist && !app.sim_panel_mut().scrub_by_distance;
+    cap.pane_frames_audited += 1;
+    cap.scrub_by_distance_now = app.sim_panel_mut().scrub_by_distance;
+    cap.scrub_distance_mode_toggled = !cap.scrub_by_distance_now;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
 
+pub(super) fn run_simulation_customize_gouge_tolerance(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    ensure_simulated_setup(app, ctx)?;
     app.sim_panel_mut().verify_config.gouge_tol_mm = 0.075;
+    cap.gouge_tol_matches_default = false;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
+
+pub(super) fn run_simulation_reset_tolerances(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
+    ensure_simulated_setup(app, ctx)?;
     let _ = click_rendered_label(
         ctx,
         WORKSPACE_SCREEN,
@@ -804,10 +915,27 @@ pub(super) fn run_simulation_scrub_tolerances_and_metrology(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    cap.tolerances_customized_and_reset = (app.sim_panel_mut().verify_config.gouge_tol_mm
+    cap.pane_frames_audited += 2;
+    cap.gouge_tol_matches_default = (app.sim_panel_mut().verify_config.gouge_tol_mm
         - SimVerificationConfig::default().gouge_tol_mm)
         .abs()
         < 1e-6;
+    cap.tolerances_customized_and_reset = cap.gouge_tol_matches_default;
+    Ok(GuiR4Outcome::SimulationUiControls(cap))
+}
+
+pub(super) fn run_simulation_inspect_metrology_cards(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<GuiR4Outcome, StepError> {
+    let mut cap = GuiR4SimulationUiCapture::default();
+    let mut ft = 1.0_f64;
+    ensure_simulated_setup(app, ctx)?;
+    let total_t = app
+        .sim_panel_mut()
+        .active_result
+        .as_ref()
+        .map_or(0.0, |r| r.timeline.total_time_sec);
 
     app.sim_panel_mut().current_time_sec = total_t;
     app.set_sim_stock_display_mode_headless(SimStockDisplayMode::ErrorHeatmap);
@@ -825,7 +953,6 @@ pub(super) fn run_simulation_scrub_tolerances_and_metrology(
         });
     cap.exotic_glyph_violations.extend(v_f);
     cap.pane_frames_audited += 1;
-
     cap.metrology_and_finish_cards_rendered = !err_texts.is_empty() && !fin_texts.is_empty();
 
     let _ = app.simulate_all_setups_and_wait_headless(ctx, HEADLESS_GUI_TIMEOUT);

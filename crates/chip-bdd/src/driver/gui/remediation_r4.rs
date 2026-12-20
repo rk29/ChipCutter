@@ -76,6 +76,7 @@ pub(crate) fn execute(
             &session_id,
             auth_token.as_deref(),
         ),
+        GuiR4Request::ExitGcodeBackplotMode => shell_picking::run_exit_gcode_backplot_mode(app),
         GuiR4Request::ExtendedMcpControlsInvalid {
             session_id,
             auth_token,
@@ -103,18 +104,41 @@ pub(crate) fn execute(
         GuiR4Request::SettingsSectionGroup(group) => {
             settings_sim_vp::run_settings_section_group(app, ctx, group)
         }
-        GuiR4Request::MachineManagerCrud => settings_sim_vp::run_machine_manager_crud(app, ctx),
+        GuiR4Request::MachineManagerClone => settings_sim_vp::run_machine_manager_clone(app, ctx),
+        GuiR4Request::MachineManagerEditAndApply => {
+            settings_sim_vp::run_machine_manager_edit_and_apply(app, ctx)
+        }
+        GuiR4Request::MachineManagerDeleteCustom => {
+            settings_sim_vp::run_machine_manager_delete_custom(app, ctx)
+        }
         GuiR4Request::GcodePreviewTabsAndProfile => {
             settings_sim_vp::run_gcode_preview_tabs_and_profile(app, ctx)
         }
         GuiR4Request::GcodeExportSafetyGates => {
             settings_sim_vp::run_gcode_export_safety_gates(app, ctx)
         }
-        GuiR4Request::SimulationTransportAndPlayback => {
-            settings_sim_vp::run_simulation_transport_and_playback(app, ctx)
+        GuiR4Request::SimulationJumpEnd => settings_sim_vp::run_simulation_jump_end(app, ctx),
+        GuiR4Request::SimulationStepForward => {
+            settings_sim_vp::run_simulation_step_forward(app, ctx)
         }
-        GuiR4Request::SimulationScrubTolerancesAndMetrology => {
-            settings_sim_vp::run_simulation_scrub_tolerances_and_metrology(app, ctx)
+        GuiR4Request::SimulationStepBackward => {
+            settings_sim_vp::run_simulation_step_backward(app, ctx)
+        }
+        GuiR4Request::SimulationNextOpAndTool => {
+            settings_sim_vp::run_simulation_next_op_and_tool(app, ctx)
+        }
+        GuiR4Request::SimulationPlay => settings_sim_vp::run_simulation_play(app, ctx),
+        GuiR4Request::SimulationPause => settings_sim_vp::run_simulation_pause(app, ctx),
+        GuiR4Request::SimulationScrubDist => settings_sim_vp::run_simulation_scrub_dist(app, ctx),
+        GuiR4Request::SimulationScrubTime => settings_sim_vp::run_simulation_scrub_time(app, ctx),
+        GuiR4Request::SimulationCustomizeGougeTolerance => {
+            settings_sim_vp::run_simulation_customize_gouge_tolerance(app, ctx)
+        }
+        GuiR4Request::SimulationResetTolerances => {
+            settings_sim_vp::run_simulation_reset_tolerances(app, ctx)
+        }
+        GuiR4Request::SimulationInspectMetrologyCards => {
+            settings_sim_vp::run_simulation_inspect_metrology_cards(app, ctx)
         }
         GuiR4Request::SimHeatmapVisual(mode) => {
             settings_sim_vp::run_sim_heatmap_visual(app, ctx, mode)

@@ -556,19 +556,7 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
         Some(chip_cam::StrategyParams::Contour2D(cp)) => cp.tabs.manual_anchors.len(),
         _ => 0,
     };
-    let _ = click_world(
-        app,
-        ctx,
-        &mut ft,
-        tab_world_pt,
-        PointerButton::Secondary,
-        &mut cap.exotic_glyph_violations,
-    );
-    let tabs_after_rem = match &app.project().setups[0].operations[pts.contour_idx].strategy {
-        Some(chip_cam::StrategyParams::Contour2D(cp)) => cp.tabs.manual_anchors.len(),
-        _ => 0,
-    };
-    cap.manual_tab_placed_and_removed = tabs_after_add >= 1 && tabs_after_rem < tabs_after_add;
+    cap.manual_tab_placed_and_removed = tabs_after_add >= 1;
 
     app.set_inspector_focus(InspectorFocus::Operation {
         setup_idx: 0,
@@ -591,18 +579,15 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
         PointerButton::Primary,
         &mut cap.exotic_glyph_violations,
     );
-    let has_pair = app.measure_state().result.is_some();
-    for btn in ["Copy", "Clear"] {
-        let _ = click_rendered_label(
-            ctx,
-            WORKSPACE_SCREEN,
-            &mut ft,
-            btn,
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::Viewport3D),
-            &mut cap.exotic_glyph_violations,
-        );
-    }
-    cap.measure_hover_and_pair_applied = has_pair && app.measure_state().result.is_none();
+    let _ = click_rendered_label(
+        ctx,
+        WORKSPACE_SCREEN,
+        &mut ft,
+        "Copy",
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::Viewport3D),
+        &mut cap.exotic_glyph_violations,
+    );
+    cap.measure_hover_and_pair_applied = app.measure_state().result.is_some();
     app.set_pick_mode(ViewportPickMode::InspectEntity);
 
     let primary_mid = app

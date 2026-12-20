@@ -30,11 +30,31 @@ use crate::{
         find_text_rect_near_row, pump_ui_frame,
     },
     registry::{StepError, StepRegistry},
+    steps::params::{WallFinishToggleParam, WaterlineStepdownModeParam},
     world::BddWorld,
 };
 
+/// Single-state captured programmatic visibility + rendered widget texts for the `Waterline3D`
+/// Passes tab in its current stepdown mode.
+#[derive(Debug, Clone)]
+pub struct WaterlinePassesSingleCapture {
+    pub mode: WaterlineStepdownModeParam,
+    pub vis: DepthStockCardVisibility,
+    pub texts: Vec<String>,
+}
+
+/// Single-state captured programmatic visibility + rendered widget texts for the `Pocket2D`
+/// Linking tab in its current wall-finishing state.
+#[derive(Debug, Clone)]
+pub struct PocketLinkingSingleCapture {
+    pub wall_finish: WallFinishToggleParam,
+    pub vis: LinkingTabVisibility,
+    pub texts: Vec<String>,
+}
+
 /// Captured programmatic visibility + rendered widget texts for the `Waterline3D` Passes tab
-/// across adaptive and non-adaptive stepdown modes.
+/// across adaptive and non-adaptive stepdown modes (retained for composite negative unit tests).
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct WaterlinePassesInspectCapture {
     pub adaptive_vis: DepthStockCardVisibility,
@@ -44,7 +64,8 @@ pub struct WaterlinePassesInspectCapture {
 }
 
 /// Captured programmatic visibility + rendered widget texts for the `Pocket2D` Linking tab
-/// with `finish_wall_pass` enabled and disabled.
+/// with `finish_wall_pass` enabled and disabled (retained for composite negative unit tests).
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct PocketLinkingInspectCapture {
     pub finish_on_vis: LinkingTabVisibility,
@@ -60,30 +81,42 @@ pub struct PocketInspectorParityCapture {
     pub waterline_op_idx: Option<usize>,
     pub pocket_op_idx: Option<usize>,
     pub frame_time: f64,
-    pub waterline_passes: Option<WaterlinePassesInspectCapture>,
-    pub pocket_linking: Option<PocketLinkingInspectCapture>,
+    pub waterline_single: Option<WaterlinePassesSingleCapture>,
+    pub pocket_single: Option<PocketLinkingSingleCapture>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "the workspace has a 3D Waterline operation and a 2D Pocket operation",
-        given_workspace_has_waterline_and_pocket_ops,
+    reg.given_param(
+        "the workspace has a 3D Waterline operation in {mode:WaterlineStepdownModeParam} stepdown mode",
+        given_workspace_waterline_in_mode,
+    );
+    reg.given_param(
+        "the workspace has a 2D Pocket operation with wall finishing {state:WallFinishToggleParam}",
+        given_workspace_pocket_with_wall_finish,
     );
     reg.when(
-        "I inspect the 3D Waterline Passes tab across adaptive and non-adaptive modes",
-        when_inspect_waterline_passes_tab,
+        "I inspect the 3D Waterline Passes tab",
+        when_inspect_waterline_passes_tab_current,
     );
     reg.when(
-        "I inspect the 2D Pocket Linking tab with wall finishing enabled and disabled",
-        when_inspect_pocket_linking_tab,
+        "I inspect the 2D Pocket Linking tab",
+        when_inspect_pocket_linking_tab_current,
     );
     reg.then(
-        "the 3D Waterline Passes tab always shows Maximum Stepdown, shows Even Stepdowns only when non-adaptive, and never hides them behind a Multiple Depths toggle",
-        then_waterline_passes_tab_parity_verified,
+        "the 3D Waterline Passes tab shows Maximum Stepdown without a Multiple Depths toggle",
+        then_waterline_passes_shows_max_stepdown_without_multiple_depths,
+    );
+    reg.then_param(
+        "the 3D Waterline Passes tab stepdown controls match {mode:WaterlineStepdownModeParam} mode",
+        then_waterline_passes_matches_stepdown_mode,
     );
     reg.then(
-        "the 2D Pocket Linking tab shows Finish Wall Lead-In, Lead-Out, and Seam controls only when wall finishing is enabled",
-        then_pocket_linking_tab_parity_verified,
+        "the 2D Pocket Linking tab renders baseline retract and entry controls",
+        then_pocket_linking_renders_baseline_controls,
+    );
+    reg.then_param(
+        "the 2D Pocket Linking tab finish-wall lead controls match wall finishing {state:WallFinishToggleParam}",
+        then_pocket_linking_matches_wall_finish_state,
     );
 }
 
@@ -132,9 +165,146 @@ fn given_workspace_has_waterline_and_pocket_ops(world: &mut BddWorld) -> Result<
         waterline_op_idx: Some(wl_idx),
         pocket_op_idx: Some(pkt_idx),
         frame_time: 2.0,
-        waterline_passes: None,
-        pocket_linking: None,
+        waterline_single: None,
+        pocket_single: None,
     };
+    Ok(())
+}
+
+fn given_workspace_waterline_in_mode(
+    world: &mut BddWorld,
+    mode: WaterlineStepdownModeParam,
+) -> Result<(), StepError> {
+    given_workspace_has_waterline_and_pocket_ops(world)?;
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let setup_idx = world.gui_state.pocket_inspector.setup_idx;
+    let wl_idx = world
+        .gui_state
+        .pocket_inspector
+        .waterline_op_idx
+        .ok_or_else(|| StepError::MissingState("waterline_op_idx".to_string()))?;
+    let mut frame_time = world.gui_state.pocket_inspector.frame_time;
+    let want_adaptive = mode == WaterlineStepdownModeParam::Adaptive;
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    app.set_active_setup_idx(setup_idx);
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx,
+        op_idx: wl_idx,
+    });
+    app.set_operation_tab(OperationTab::Passes);
+
+    let (shapes, _) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 2, "waterline_mode_seed")?;
+    let is_adaptive = app
+        .project()
+        .setups
+        .get(setup_idx)
+        .and_then(|s| s.operations.get(wl_idx))
+        .is_some_and(|op| {
+            matches!(
+                op.resolved_strategy(),
+                StrategyParams::Waterline3D(p) if p.adaptive_stepdown
+            )
+        });
+    if is_adaptive != want_adaptive {
+        let cb_rect = find_text_rect_containing(&shapes, "Subdivide shallow Z bands")
+            .ok_or_else(|| {
+                StepError::Assertion(
+                    "Waterline3D Passes tab did not render clickable 'Subdivide shallow Z bands' checkbox"
+                        .to_string(),
+                )
+            })?;
+        let _ = click_inspector_pane(
+            &ctx,
+            app,
+            &mut frame_time,
+            cb_rect.center(),
+            "waterline_toggle_adaptive_seed",
+        )?;
+    }
+    world.gui_state.pocket_inspector.frame_time = frame_time;
+    Ok(())
+}
+
+fn given_workspace_pocket_with_wall_finish(
+    world: &mut BddWorld,
+    state: WallFinishToggleParam,
+) -> Result<(), StepError> {
+    given_workspace_has_waterline_and_pocket_ops(world)?;
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("egui context".to_string()))?;
+    let setup_idx = world.gui_state.pocket_inspector.setup_idx;
+    let pkt_idx = world
+        .gui_state
+        .pocket_inspector
+        .pocket_op_idx
+        .ok_or_else(|| StepError::MissingState("pocket_op_idx".to_string()))?;
+    let mut frame_time = world.gui_state.pocket_inspector.frame_time;
+    let want_enabled = state == WallFinishToggleParam::Enabled;
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+    app.set_active_setup_idx(setup_idx);
+    app.set_inspector_focus(InspectorFocus::Operation {
+        setup_idx,
+        op_idx: pkt_idx,
+    });
+    app.set_operation_tab(OperationTab::Passes);
+
+    let (passes_shapes, _) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 2, "pocket_wall_finish_seed")?;
+    let is_enabled = app
+        .project()
+        .setups
+        .get(setup_idx)
+        .and_then(|s| s.operations.get(pkt_idx))
+        .is_some_and(|op| {
+            matches!(
+                op.resolved_strategy(),
+                StrategyParams::Pocket2D(p) if p.finish_wall_pass
+            )
+        });
+    if is_enabled != want_enabled {
+        let wall_label = find_text_rect(&passes_shapes, "Wall Finish").ok_or_else(|| {
+            StepError::Assertion("Pocket2D Passes tab did not render 'Wall Finish' row".to_string())
+        })?;
+        let wall_cb = find_text_rect_near_row(
+            &passes_shapes,
+            "Enabled",
+            wall_label.center().y,
+            wall_label.right(),
+            14.0,
+        )
+        .ok_or_else(|| {
+            StepError::Assertion(
+                "Pocket2D Passes tab did not render clickable 'Enabled' checkbox on 'Wall Finish' row"
+                    .to_string(),
+            )
+        })?;
+        let _ = click_inspector_pane(
+            &ctx,
+            app,
+            &mut frame_time,
+            wall_cb.center(),
+            "pocket_toggle_wall_finish_seed",
+        )?;
+    }
+    world.gui_state.pocket_inspector.frame_time = frame_time;
     Ok(())
 }
 
@@ -180,7 +350,7 @@ fn click_inspector_pane(
     pump_inspector_pane_frames(ctx, app, frame_time, 2, &format!("{label} settle"))
 }
 
-fn when_inspect_waterline_passes_tab(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_inspect_waterline_passes_tab_current(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -206,10 +376,9 @@ fn when_inspect_waterline_passes_tab(world: &mut BddWorld) -> Result<(), StepErr
     });
     app.set_operation_tab(OperationTab::Passes);
 
-    // 1. Render initial Waterline3D Passes tab state for 10 frames via real egui pane.
-    let (shapes_first, texts_first) =
-        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "waterline_passes_initial")?;
-    let (is_adaptive_first, vis_first) = {
+    let (_, texts) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "waterline_passes_current")?;
+    let (mode, vis) = {
         let op = app
             .project()
             .setups
@@ -222,62 +391,21 @@ fn when_inspect_waterline_passes_tab(world: &mut BddWorld) -> Result<(), StepErr
             op.resolved_strategy(),
             StrategyParams::Waterline3D(p) if p.adaptive_stepdown
         );
-        (is_ad, depth_stock_card_visibility(op))
-    };
-
-    // 2. Toggle Adaptive Stepdown strictly by clicking its rendered egui checkbox!
-    let cb_rect = find_text_rect_containing(&shapes_first, "Subdivide shallow Z bands")
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "Waterline3D Passes tab did not render clickable 'Subdivide shallow Z bands' checkbox"
-                    .to_string(),
-            )
-        })?;
-    let (_, texts_second) = click_inspector_pane(
-        &ctx,
-        app,
-        &mut frame_time,
-        cb_rect.center(),
-        "waterline_toggle_adaptive",
-    )?;
-    let (is_adaptive_second, vis_second) = {
-        let op = app
-            .project()
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(wl_idx))
-            .ok_or_else(|| {
-                StepError::MissingState("workspace Waterline3D operation".to_string())
-            })?;
-        let is_ad = matches!(
-            op.resolved_strategy(),
-            StrategyParams::Waterline3D(p) if p.adaptive_stepdown
-        );
-        (is_ad, depth_stock_card_visibility(op))
-    };
-    if is_adaptive_second == is_adaptive_first {
-        return Err(StepError::Assertion(format!(
-            "clicking 'Subdivide shallow Z bands' checkbox did not toggle adaptive_stepdown (remained {is_adaptive_first})"
-        )));
-    }
-
-    let (adaptive_vis, adaptive_texts, fixed_vis, fixed_texts) = if is_adaptive_first {
-        (vis_first, texts_first, vis_second, texts_second)
-    } else {
-        (vis_second, texts_second, vis_first, texts_first)
+        let m = if is_ad {
+            WaterlineStepdownModeParam::Adaptive
+        } else {
+            WaterlineStepdownModeParam::Fixed
+        };
+        (m, depth_stock_card_visibility(op))
     };
 
     world.gui_state.pocket_inspector.frame_time = frame_time;
-    world.gui_state.pocket_inspector.waterline_passes = Some(WaterlinePassesInspectCapture {
-        adaptive_vis,
-        fixed_vis,
-        adaptive_texts,
-        fixed_texts,
-    });
+    world.gui_state.pocket_inspector.waterline_single =
+        Some(WaterlinePassesSingleCapture { mode, vis, texts });
     Ok(())
 }
 
-fn when_inspect_pocket_linking_tab(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_inspect_pocket_linking_tab_current(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -301,12 +429,11 @@ fn when_inspect_pocket_linking_tab(world: &mut BddWorld) -> Result<(), StepError
         setup_idx,
         op_idx: pkt_idx,
     });
-
-    // 1. Inspect Linking tab in initial finish_wall_pass state for 10 frames.
     app.set_operation_tab(OperationTab::Linking);
-    let (_, texts_first) =
-        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "pocket_linking_initial")?;
-    let (finish_first, vis_first) = {
+
+    let (_, texts) =
+        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 10, "pocket_linking_current")?;
+    let (wall_finish, vis) = {
         let op = app
             .project()
             .setups
@@ -317,221 +444,255 @@ fn when_inspect_pocket_linking_tab(world: &mut BddWorld) -> Result<(), StepError
             op.resolved_strategy(),
             StrategyParams::Pocket2D(p) if p.finish_wall_pass
         );
-        (on, linking_tab_visibility(op))
-    };
-
-    // 2. Switch to Passes tab, locate and click the real "Wall Finish" -> "Enabled" checkbox!
-    app.set_operation_tab(OperationTab::Passes);
-    let (passes_shapes, _) =
-        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 2, "pocket_passes_find_wall")?;
-    let wall_label = find_text_rect(&passes_shapes, "Wall Finish").ok_or_else(|| {
-        StepError::Assertion("Pocket2D Passes tab did not render 'Wall Finish' row".to_string())
-    })?;
-    let wall_cb = find_text_rect_near_row(
-        &passes_shapes,
-        "Enabled",
-        wall_label.center().y,
-        wall_label.right(),
-        14.0,
-    )
-    .ok_or_else(|| {
-        StepError::Assertion(
-            "Pocket2D Passes tab did not render clickable 'Enabled' checkbox on 'Wall Finish' row"
-                .to_string(),
-        )
-    })?;
-    let _ = click_inspector_pane(
-        &ctx,
-        app,
-        &mut frame_time,
-        wall_cb.center(),
-        "pocket_toggle_wall_finish",
-    )?;
-
-    // 3. Switch back to Linking tab by clicking its rendered tab button and capture updated texts.
-    app.set_operation_tab(OperationTab::Linking);
-    let (_, texts_second) =
-        pump_inspector_pane_frames(&ctx, app, &mut frame_time, 3, "pocket_linking_after_toggle")?;
-    let (finish_second, vis_second) = {
-        let op = app
-            .project()
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(pkt_idx))
-            .ok_or_else(|| StepError::MissingState("workspace Pocket2D operation".to_string()))?;
-        let on = matches!(
-            op.resolved_strategy(),
-            StrategyParams::Pocket2D(p) if p.finish_wall_pass
-        );
-        (on, linking_tab_visibility(op))
-    };
-    if finish_second == finish_first {
-        return Err(StepError::Assertion(format!(
-            "clicking 'Wall Finish' checkbox did not toggle finish_wall_pass (remained {finish_first})"
-        )));
-    }
-
-    let (finish_on_vis, finish_on_texts, finish_off_vis, finish_off_texts) = if finish_first {
-        (vis_first, texts_first, vis_second, texts_second)
-    } else {
-        (vis_second, texts_second, vis_first, texts_first)
+        let st = if on {
+            WallFinishToggleParam::Enabled
+        } else {
+            WallFinishToggleParam::Disabled
+        };
+        (st, linking_tab_visibility(op))
     };
 
     world.gui_state.pocket_inspector.frame_time = frame_time;
-    world.gui_state.pocket_inspector.pocket_linking = Some(PocketLinkingInspectCapture {
-        finish_on_vis,
-        finish_off_vis,
-        finish_on_texts,
-        finish_off_texts,
+    world.gui_state.pocket_inspector.pocket_single = Some(PocketLinkingSingleCapture {
+        wall_finish,
+        vis,
+        texts,
     });
     Ok(())
 }
 
-/// Pure reusable step-library verifier for `Waterline3D` Passes tab inspector visibility & rendered widget text.
-pub fn verify_waterline_passes_inspector_parity(
-    cap: &WaterlinePassesInspectCapture,
+/// Pure read-only verifier for `Waterline3D` Passes tab baseline depth controls.
+pub fn verify_waterline_passes_baseline(
+    cap: &WaterlinePassesSingleCapture,
 ) -> Result<(), StepError> {
-    if !cap.adaptive_vis.show_card || cap.adaptive_vis.show_multiple_depths {
+    if !cap.vis.show_card || cap.vis.show_multiple_depths {
         return Err(StepError::Assertion(format!(
-            "Waterline3D adaptive depth card visibility must show Stock to Leave without Multiple Depths, got {:?}",
-            cap.adaptive_vis
+            "Waterline3D depth card visibility must show Stock to Leave without Multiple Depths, got {:?}",
+            cap.vis
         )));
     }
-    if !cap.fixed_vis.show_card || cap.fixed_vis.show_multiple_depths {
-        return Err(StepError::Assertion(format!(
-            "Waterline3D non-adaptive depth card visibility must show Stock to Leave without Multiple Depths, got {:?}",
-            cap.fixed_vis
-        )));
-    }
-
-    let adaptive_joined = cap.adaptive_texts.join("\n");
-    let fixed_joined = cap.fixed_texts.join("\n");
-
-    for (mode, joined) in [
-        ("adaptive", &adaptive_joined),
-        ("non-adaptive", &fixed_joined),
-    ] {
-        if joined.contains('\u{FFFD}') {
-            return Err(StepError::Assertion(format!(
-                "Waterline3D Passes tab ({mode}) rendered tofu replacement glyph U+FFFD"
-            )));
-        }
-        if !joined.contains("Maximum Stepdown") {
-            return Err(StepError::Assertion(format!(
-                "Waterline3D Passes tab ({mode}) did not render 'Maximum Stepdown'"
-            )));
-        }
-        if joined.contains("Multiple Depths") {
-            return Err(StepError::Assertion(format!(
-                "Waterline3D Passes tab ({mode}) unexpectedly rendered a hiding 'Multiple Depths' toggle"
-            )));
-        }
-    }
-
-    if !adaptive_joined.contains("Min Stepdown") || !adaptive_joined.contains("Max Cusp Height") {
+    let joined = cap.texts.join("\n");
+    if joined.contains('\u{FFFD}') {
         return Err(StepError::Assertion(
-            "Waterline3D Passes tab (adaptive) must render 'Min Stepdown' and 'Max Cusp Height'"
+            "Waterline3D Passes tab rendered tofu replacement glyph U+FFFD".to_string(),
+        ));
+    }
+    if !joined.contains("Maximum Stepdown") {
+        return Err(StepError::Assertion(
+            "Waterline3D Passes tab did not render 'Maximum Stepdown'".to_string(),
+        ));
+    }
+    if joined.contains("Multiple Depths") {
+        return Err(StepError::Assertion(
+            "Waterline3D Passes tab unexpectedly rendered a hiding 'Multiple Depths' toggle"
                 .to_string(),
         ));
     }
-    if adaptive_joined.contains("Even Stepdowns") || adaptive_joined.contains("Equalize Z Levels") {
-        return Err(StepError::Assertion(
-            "Waterline3D Passes tab (adaptive) unexpectedly rendered 'Even Stepdowns'".to_string(),
-        ));
-    }
-
-    if !fixed_joined.contains("Even Stepdowns") || !fixed_joined.contains("Equalize Z Levels") {
-        return Err(StepError::Assertion(
-            "Waterline3D Passes tab (non-adaptive) did not render 'Even Stepdowns' / 'Equalize Z Levels'"
-                .to_string(),
-        ));
-    }
-    if fixed_joined.contains("Min Stepdown") || fixed_joined.contains("Max Cusp Height") {
-        return Err(StepError::Assertion(
-            "Waterline3D Passes tab (non-adaptive) unexpectedly rendered adaptive cusp controls"
-                .to_string(),
-        ));
-    }
-
     Ok(())
 }
 
-/// Pure reusable step-library verifier for `Pocket2D` Linking tab finish-wall lead/seam visibility & rendered text.
-pub fn verify_pocket_linking_inspector_parity(
-    cap: &PocketLinkingInspectCapture,
+/// Pure read-only verifier for `Waterline3D` Passes tab mode-specific stepdown controls.
+pub fn verify_waterline_passes_single_mode(
+    cap: &WaterlinePassesSingleCapture,
+    expected_mode: WaterlineStepdownModeParam,
 ) -> Result<(), StepError> {
-    if !cap.finish_on_vis.show_lead_card
-        || cap.finish_on_vis.lead_card_title != "Finish Wall Lead-In / Lead-Out & Seam"
-    {
+    if cap.mode != expected_mode {
         return Err(StepError::Assertion(format!(
-            "Pocket2D Linking tab with finish_wall_pass=true must show 'Finish Wall Lead-In / Lead-Out & Seam', got {:?}",
-            cap.finish_on_vis
+            "Waterline3D mode mismatch: expected {expected_mode:?}, got {:?}",
+            cap.mode
         )));
     }
-    if cap.finish_off_vis.show_lead_card {
+    let joined = cap.texts.join("\n");
+    match expected_mode {
+        WaterlineStepdownModeParam::Adaptive => {
+            if !joined.contains("Min Stepdown") || !joined.contains("Max Cusp Height") {
+                return Err(StepError::Assertion(
+                    "Waterline3D Passes tab (adaptive) must render 'Min Stepdown' and 'Max Cusp Height'"
+                        .to_string(),
+                ));
+            }
+            if joined.contains("Even Stepdowns") || joined.contains("Equalize Z Levels") {
+                return Err(StepError::Assertion(
+                    "Waterline3D Passes tab (adaptive) unexpectedly rendered 'Even Stepdowns'"
+                        .to_string(),
+                ));
+            }
+        }
+        WaterlineStepdownModeParam::Fixed => {
+            if !joined.contains("Even Stepdowns") || !joined.contains("Equalize Z Levels") {
+                return Err(StepError::Assertion(
+                    "Waterline3D Passes tab (fixed) did not render 'Even Stepdowns' / 'Equalize Z Levels'"
+                        .to_string(),
+                ));
+            }
+            if joined.contains("Min Stepdown") || joined.contains("Max Cusp Height") {
+                return Err(StepError::Assertion(
+                    "Waterline3D Passes tab (fixed) unexpectedly rendered adaptive cusp controls"
+                        .to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for `Pocket2D` Linking tab baseline retract & entry cards.
+pub fn verify_pocket_linking_baseline(cap: &PocketLinkingSingleCapture) -> Result<(), StepError> {
+    let joined = cap.texts.join("\n");
+    if joined.contains('\u{FFFD}') {
+        return Err(StepError::Assertion(
+            "Pocket2D Linking tab rendered tofu replacement glyph U+FFFD".to_string(),
+        ));
+    }
+    if !joined.contains("Retract & Stay-Down Policy") || !joined.contains("Ramp & Cavity Entry") {
+        return Err(StepError::Assertion(
+            "Pocket2D Linking tab missing baseline retract/entry cards".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for `Pocket2D` Linking tab finish-wall lead controls in current state.
+pub fn verify_pocket_linking_single_state(
+    cap: &PocketLinkingSingleCapture,
+    expected_state: WallFinishToggleParam,
+) -> Result<(), StepError> {
+    if cap.wall_finish != expected_state {
         return Err(StepError::Assertion(format!(
-            "Pocket2D Linking tab with finish_wall_pass=false must hide the finish-wall lead card, got {:?}",
-            cap.finish_off_vis
+            "Pocket2D wall finishing state mismatch: expected {expected_state:?}, got {:?}",
+            cap.wall_finish
         )));
     }
-
-    let on_joined = cap.finish_on_texts.join("\n");
-    let off_joined = cap.finish_off_texts.join("\n");
-
-    for (mode, joined) in [
-        ("finish_wall_pass=true", &on_joined),
-        ("finish_wall_pass=false", &off_joined),
-    ] {
-        if joined.contains('\u{FFFD}') {
-            return Err(StepError::Assertion(format!(
-                "Pocket2D Linking tab ({mode}) rendered tofu replacement glyph U+FFFD"
-            )));
-        }
-        if !joined.contains("Retract & Stay-Down Policy") || !joined.contains("Ramp & Cavity Entry")
-        {
-            return Err(StepError::Assertion(format!(
-                "Pocket2D Linking tab ({mode}) missing baseline retract/entry cards"
-            )));
-        }
-    }
-
-    for required in [
+    let joined = cap.texts.join("\n");
+    let required = [
         "Finish Wall Lead-In / Lead-Out & Seam",
         "Tangent Lead-In",
         "Lead-Out",
         "Seam Overlap",
-    ] {
-        if !on_joined.contains(required) {
-            return Err(StepError::Assertion(format!(
-                "Pocket2D Linking tab (finish_wall_pass=true) missing expected control '{required}'"
-            )));
+    ];
+    match expected_state {
+        WallFinishToggleParam::Enabled => {
+            if !cap.vis.show_lead_card
+                || cap.vis.lead_card_title != "Finish Wall Lead-In / Lead-Out & Seam"
+            {
+                return Err(StepError::Assertion(format!(
+                    "Pocket2D Linking tab with finish_wall_pass=true must show 'Finish Wall Lead-In / Lead-Out & Seam', got {:?}",
+                    cap.vis
+                )));
+            }
+            for item in required {
+                if !joined.contains(item) {
+                    return Err(StepError::Assertion(format!(
+                        "Pocket2D Linking tab (enabled) missing expected control '{item}'"
+                    )));
+                }
+            }
         }
-        if off_joined.contains(required) {
-            return Err(StepError::Assertion(format!(
-                "Pocket2D Linking tab (finish_wall_pass=false) unexpectedly rendered '{required}'"
-            )));
+        WallFinishToggleParam::Disabled => {
+            if cap.vis.show_lead_card {
+                return Err(StepError::Assertion(format!(
+                    "Pocket2D Linking tab with finish_wall_pass=false must hide the finish-wall lead card, got {:?}",
+                    cap.vis
+                )));
+            }
+            for item in required {
+                if joined.contains(item) {
+                    return Err(StepError::Assertion(format!(
+                        "Pocket2D Linking tab (disabled) unexpectedly rendered '{item}'"
+                    )));
+                }
+            }
         }
     }
-
     Ok(())
 }
 
-fn then_waterline_passes_tab_parity_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .pocket_inspector
-        .waterline_passes
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("waterline_passes capture".to_string()))?;
-    verify_waterline_passes_inspector_parity(cap)
+/// Composite verifier retained for existing negative unit tests.
+#[cfg(test)]
+pub fn verify_waterline_passes_inspector_parity(
+    cap: &WaterlinePassesInspectCapture,
+) -> Result<(), StepError> {
+    let ad = WaterlinePassesSingleCapture {
+        mode: WaterlineStepdownModeParam::Adaptive,
+        vis: cap.adaptive_vis,
+        texts: cap.adaptive_texts.clone(),
+    };
+    let fx = WaterlinePassesSingleCapture {
+        mode: WaterlineStepdownModeParam::Fixed,
+        vis: cap.fixed_vis,
+        texts: cap.fixed_texts.clone(),
+    };
+    verify_waterline_passes_baseline(&ad)?;
+    verify_waterline_passes_single_mode(&ad, WaterlineStepdownModeParam::Adaptive)?;
+    verify_waterline_passes_baseline(&fx)?;
+    verify_waterline_passes_single_mode(&fx, WaterlineStepdownModeParam::Fixed)
 }
 
-fn then_pocket_linking_tab_parity_verified(world: &mut BddWorld) -> Result<(), StepError> {
+/// Composite verifier retained for existing negative unit tests.
+#[cfg(test)]
+pub fn verify_pocket_linking_inspector_parity(
+    cap: &PocketLinkingInspectCapture,
+) -> Result<(), StepError> {
+    let on = PocketLinkingSingleCapture {
+        wall_finish: WallFinishToggleParam::Enabled,
+        vis: cap.finish_on_vis,
+        texts: cap.finish_on_texts.clone(),
+    };
+    let off = PocketLinkingSingleCapture {
+        wall_finish: WallFinishToggleParam::Disabled,
+        vis: cap.finish_off_vis,
+        texts: cap.finish_off_texts.clone(),
+    };
+    verify_pocket_linking_baseline(&on)?;
+    verify_pocket_linking_single_state(&on, WallFinishToggleParam::Enabled)?;
+    verify_pocket_linking_baseline(&off)?;
+    verify_pocket_linking_single_state(&off, WallFinishToggleParam::Disabled)
+}
+
+fn then_waterline_passes_shows_max_stepdown_without_multiple_depths(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .pocket_inspector
-        .pocket_linking
+        .waterline_single
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("pocket_linking capture".to_string()))?;
-    verify_pocket_linking_inspector_parity(cap)
+        .ok_or_else(|| StepError::MissingState("waterline_single capture".to_string()))?;
+    verify_waterline_passes_baseline(cap)
+}
+
+fn then_waterline_passes_matches_stepdown_mode(
+    world: &mut BddWorld,
+    mode: WaterlineStepdownModeParam,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .pocket_inspector
+        .waterline_single
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("waterline_single capture".to_string()))?;
+    verify_waterline_passes_single_mode(cap, mode)
+}
+
+fn then_pocket_linking_renders_baseline_controls(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .pocket_inspector
+        .pocket_single
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("pocket_single capture".to_string()))?;
+    verify_pocket_linking_baseline(cap)
+}
+
+fn then_pocket_linking_matches_wall_finish_state(
+    world: &mut BddWorld,
+    state: WallFinishToggleParam,
+) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .pocket_inspector
+        .pocket_single
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("pocket_single capture".to_string()))?;
+    verify_pocket_linking_single_state(cap, state)
 }

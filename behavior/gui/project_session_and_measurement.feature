@@ -22,20 +22,31 @@ Feature: Project Session Guards, Missing Model Recovery, and Viewport Measuremen
     When I confirm discarding unsaved changes on close
     Then confirming discard allows closing without prompting again
 
-  Scenario: Recovering a project whose referenced CAD file is missing rebinds existing operations when a replacement model is loaded
+  Scenario: Opening a project whose referenced CAD file is missing retains the part entry for recovery
     Given a saved project on disk whose referenced STEP model file is missing
     When I open the project with the missing STEP model in the desktop application
-    And I load a replacement STEP model to recover the missing part
-    Then the desktop application initially retains the missing part entry for recovery
-    And loading the replacement STEP model updates the model path and rebinds existing operations without NeedsRepick
+    Then no active CAD model is loaded in the desktop workspace
+    And the missing part entry is retained in the project for recovery
 
-  Scenario: Measuring two parallel planar faces reports the perpendicular gap and applies the measured depth to operation bottom height
+  Scenario: Loading a replacement STEP model recovers a missing part and rebinds existing operations
+    Given a saved project on disk whose referenced STEP model file is missing
+    And the project with the missing STEP model has been opened in the desktop application
+    When I load a replacement STEP model to recover the missing part
+    Then the primary part model path updates to the replacement STEP file
+    And existing operations rebind without NeedsRepick
+
+  Scenario: Measuring two parallel planar faces reports the perpendicular gap and suggested bottom height
     Given an open project with a focused operation in the desktop application
     And the viewport measurement tool is active
     When I pick two parallel planar faces at generated heights in the 3D viewport
-    And I apply the measured depth to the focused operation's bottom height
-    Then the measurement tool reports the exact parallel gap and suggested bottom height
-    And applying the measured depth updates the operation's bottom height to the measured floor
+    Then the measurement tool reports the exact parallel gap
+    And the measurement tool suggests the measured floor as bottom height
+
+  Scenario: Applying a measured planar face depth updates the focused operation bottom height
+    Given an open project with a focused operation in the desktop application
+    And two parallel planar faces have been measured in the 3D viewport
+    When I apply the measured depth to the focused operation's bottom height
+    Then applying the measured depth updates the operation's bottom height to the measured floor
 
   Scenario: Undoing an applied measured bottom height restores the operation's prior height reference
     Given an open project with a focused operation in the desktop application
@@ -43,8 +54,25 @@ Feature: Project Session Guards, Missing Model Recovery, and Viewport Measuremen
     When I invoke undo
     Then undo restores the operation's prior bottom height reference
 
-  Scenario: Clearing a measurement and pressing Escape or the measurement shortcut toggles measurement mode
+  Scenario: Clearing an active viewport measurement resets anchors and measurement result
     Given an open project with a focused operation in the desktop application
     And two parallel planar faces have been measured in the 3D viewport
-    When I clear the measurement and toggle measurement mode with keyboard shortcuts
-    Then pressing Escape exits measurement mode and the measurement shortcut toggles it on and off
+    When I clear the active viewport measurement
+    Then the viewport measurement anchors and result are empty
+
+  Scenario: Pressing Escape while measuring exits viewport measurement mode
+    Given an open project with a focused operation in the desktop application
+    And the viewport measurement tool is active
+    When I press Escape during viewport measurement
+    Then the viewport pick mode is InspectEntity
+
+  Scenario: Pressing the measurement shortcut enables viewport measurement mode
+    Given an open project with a focused operation in the desktop application
+    When I press the measurement shortcut key M
+    Then the viewport pick mode is Measure
+
+  Scenario: Pressing the measurement shortcut while measuring disables viewport measurement mode
+    Given an open project with a focused operation in the desktop application
+    And the viewport measurement tool is active
+    When I press the measurement shortcut key M
+    Then the viewport pick mode is InspectEntity

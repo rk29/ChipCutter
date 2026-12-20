@@ -4,23 +4,63 @@ Feature: Operation Inspector Tool Data, Cutting Areas, Strategy Passes, Z-Height
   I want to select cutters and material presets, edit coupled speeds and feeds, define cutting areas and keep-out regions, tune 2.5D, 3D, and 4th-axis rotary passes, and configure Z-height planes and linking entries directly in the Operation Inspector
   So that every machining operation reflects my exact tooling, boundary, pass, and lead-in choices with stable inspector layout
 
-  Scenario: Assigning an incompatible cutter warns and switching to a compatible cutter binds it in the Operation Inspector Tool tab
+  Scenario: Unassigned operation displays the empty-tool guidance banner in the Operation Inspector Tool tab
     Given an open desktop workspace
     And the workspace contains an operation with compatible and incompatible cutters available in the tool library
-    When I select an incompatible cutter and then assign a compatible cutter in the Operation Inspector Tool tab
-    Then the Operation Inspector Tool tab displays the empty and incompatibility banners and binds the compatible cutter
+    When I inspect the Operation Inspector Tool tab for an unassigned operation
+    Then the Operation Inspector Tool tab displays the empty-tool guidance banner
 
-  Scenario: Switching to a mismatched material preset and saving a derived preset materializes it on the tool
+  Scenario: Selecting an incompatible cutter displays an incompatibility warning in the Operation Inspector Tool tab
     Given an open desktop workspace
     And the workspace contains an operation with compatible and incompatible cutters available in the tool library
-    When I select a mismatched material preset, switch to Use Derived, and save the preset in the Tool tab
-    Then the Operation Inspector Tool tab displays the Mismatch badge, activates Auto derived speeds, and saves a new tool preset
+    When I select an incompatible cutter in the Operation Inspector Tool tab
+    Then the Operation Inspector Tool tab displays an incompatibility warning
 
-  Scenario: Editing coupled speeds, feeds, chipload, and coolant overrides resets all overrides to inherited defaults
+  Scenario: Assigning a compatible cutter binds it to the active operation in the Operation Inspector Tool tab
     Given an open desktop workspace
     And the workspace contains an operation with compatible and incompatible cutters available in the tool library
-    When I edit coupled cutting speeds, feeds, and coolant overrides and click Reset in the Tool tab
-    Then coupled speeds and feeds update with an RCT banner and clicking Reset restores every override to inherited
+    When I assign a compatible cutter in the Operation Inspector Tool tab
+    Then the active operation binds the compatible cutter
+
+  Scenario: Selecting a mismatched material preset displays the Mismatch badge in the Operation Inspector Tool tab
+    Given an open desktop workspace
+    And the workspace contains an operation with compatible and incompatible cutters available in the tool library
+    And a compatible cutter has been assigned in the Operation Inspector Tool tab
+    When I select a mismatched material preset in the Operation Inspector Tool tab
+    Then the Operation Inspector Tool tab displays the Mismatch badge
+
+  Scenario: Switching to Use Derived activates Auto derived speeds in the Operation Inspector Tool tab
+    Given an open desktop workspace
+    And the workspace contains an operation with compatible and incompatible cutters available in the tool library
+    And a compatible cutter has been assigned in the Operation Inspector Tool tab
+    And a mismatched material preset is selected in the Operation Inspector Tool tab
+    When I switch to Use Derived in the Operation Inspector Tool tab
+    Then the Operation Inspector Tool tab displays Auto derived speeds
+
+  Scenario: Saving a derived material preset materializes a new preset on the active cutter
+    Given an open desktop workspace
+    And the workspace contains an operation with compatible and incompatible cutters available in the tool library
+    And a compatible cutter has been assigned in the Operation Inspector Tool tab
+    And the Operation Inspector Tool tab is using Auto derived speeds
+    When I click Save Preset in the Operation Inspector Tool tab
+    Then the active cutter gains a new saved material preset
+
+  Scenario: Editing coupled speeds, feeds, chipload, and coolant overrides updates operation overrides with an RCT banner
+    Given an open desktop workspace
+    And the workspace contains an operation with compatible and incompatible cutters available in the tool library
+    And a compatible cutter has been assigned in the Operation Inspector Tool tab
+    When I edit coupled cutting speeds, feeds, and coolant overrides in the Tool tab
+    Then coupled speed and feed overrides are active on the operation
+    And the Operation Inspector Tool tab displays the RCT banner
+    And the active operation coolant override is Mist
+
+  Scenario: Resetting operation overrides restores every speed, feed, and coolant override to inherited defaults
+    Given an open desktop workspace
+    And the workspace contains an operation with compatible and incompatible cutters available in the tool library
+    And a compatible cutter has been assigned in the Operation Inspector Tool tab
+    And coupled cutting speeds, feeds, and coolant overrides have been edited in the Tool tab
+    When I click Reset in the Operation Inspector Tool tab
+    Then every operation speed, feed, and coolant override is inherited
 
   Scenario: Cycling 3D machining boundary sources and tool containment modes updates the Operation Inspector Geometry tab
     Given an open desktop workspace
@@ -37,14 +77,36 @@ Feature: Operation Inspector Tool Data, Cutting Areas, Strategy Passes, Z-Height
   Scenario: Configuring 2D pocket and contour cutting areas, pick modes, and sketch quick-select updates operation selections
     Given an open desktop workspace
     And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
-    When I toggle 2D pocket and contour cutting areas, pick modes, and sketch quick-select in the Geometry tab
-    Then pocket boundary mode, 6 pick modes, sketch quick-add and clear, and contour stock clipping all update
+    When I configure 2D pocket and contour cutting areas and quick-add sketch selections in the Geometry tab
+    Then pocket boundary mode and 6 pick modes update
+    And the 2D pocket operation contains the quick-added sketch selections
+    And contour stock clipping toggles
 
-  Scenario: Creating, linking, and detaching shared keep-out regions works inside the Operation Inspector Geometry tab
+  Scenario: Clearing selections in the Operation Inspector Geometry tab empties the active operation selection list
     Given an open desktop workspace
     And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
-    When I create a shared keep-out region, toggle Avoid All Setup Fixtures, and detach it to local in the Geometry tab
-    Then the shared keep-out region count increments and fixture avoidance and local detachment both succeed
+    And sketch selections have been quick-added to the 2D pocket operation in the Geometry tab
+    When I click Clear All in the Operation Inspector Geometry tab
+    Then the 2D pocket operation selection list is empty
+
+  Scenario: Creating a shared keep-out region in the Geometry tab increments the shared region count
+    Given an open desktop workspace
+    And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
+    When I create a shared keep-out region in the Operation Inspector Geometry tab
+    Then the project shared keep-out region count increases by 1
+
+  Scenario: Enabling Avoid All Setup Fixtures in the Geometry tab activates fixture avoidance on the operation
+    Given an open desktop workspace
+    And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
+    When I enable Avoid All Setup Fixtures in the Operation Inspector Geometry tab
+    Then Avoid All Setup Fixtures is enabled on the active operation
+
+  Scenario: Detaching a linked shared keep-out region in the Geometry tab converts it to a local keep-out
+    Given an open desktop workspace
+    And the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions
+    And a shared keep-out region has been created and linked in the Geometry tab
+    When I detach the linked shared keep-out region to local in the Geometry tab
+    Then the active operation has a local keep-out region with no shared keep-out link
 
   Scenario Outline: Editing <strategy> pass parameters in the Operation Inspector Passes tab persists strategy controls
     Given an open desktop workspace

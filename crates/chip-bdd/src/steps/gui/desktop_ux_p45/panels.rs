@@ -50,13 +50,17 @@ const WIN_ABOUT: &str = "chipcutter_about_modal";
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // Scenario 7a & 7b: Preferences TOML persistence vs workspace layout reset
+    reg.given(
+        "workspace dock split proportions have been perturbed",
+        given_workspace_layout_perturbed,
+    );
     reg.when(
-        "I change theme and display unit preferences and save preferences",
+        "I save updated theme and display unit preferences",
         when_change_save_prefs_and_reset_layout,
     );
     reg.when(
-        "I reset the workspace layout from perturbed panel proportions",
-        when_change_save_prefs_and_reset_layout,
+        "I reset the workspace layout",
+        when_reset_workspace_layout_only,
     );
     reg.then(
         "reloading saved desktop preferences preserves the theme and display unit with layout drift within 1 px",
@@ -67,9 +71,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_layout_reset_only,
     );
 
-    // Scenario 8a & 8b: Command Palette search/execute vs Post-Processor profile tabs
+    // Scenario 8a & 8b: Command Palette execute vs Post-Processor profile tabs
     reg.when(
-        "I search and execute a workspace action from the Command Palette",
+        "I execute a filtered workspace action from the Command Palette",
         when_search_command_palette_and_browse_post_tabs,
     );
     reg.when(
@@ -115,6 +119,77 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the G-code preview jumps to and highlights the offending line with layout drift within 1 px",
         then_verify_backplot_diagnostic_line_jump,
     );
+}
+
+fn given_workspace_layout_perturbed(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_workspace_layout_perturbed")?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let perturbed = WorkspaceLayoutShares {
+        browser_share: 0.34,
+        viewport_share: 0.36,
+        inspector_share: 0.30,
+        top_row_share: 0.58,
+    };
+    app.set_workspace_layout_shares_headless(perturbed);
+    Ok(())
+}
+
+fn when_reset_workspace_layout_only(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_reset_workspace_layout_only")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(1280.0, 900.0);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let perturbed_shares_diverged = !app
+        .workspace_layout_shares()
+        .approx_eq(WorkspaceLayoutShares::default());
+    app.close_all_modals();
+    app.open_settings_modal(SettingsSection::General);
+    let settings_stability = assert_modal_stability_and_ascii_glyphs(
+        &ctx,
+        "settings-layout-reset",
+        WIN_SETTINGS,
+        screen,
+        &mut ft,
+        STABILITY_FRAMES,
+        |ui| app.render_headless_modals_frame(ui.ctx()),
+    )?;
+    ft += 0.05;
+    let reset_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let reset_btn =
+        find_text_rect(&reset_shapes, "Reset Default Workspace Layout").ok_or_else(|| {
+            StepError::Assertion(
+                "Settings modal missing 'Reset Default Workspace Layout' button".to_string(),
+            )
+        })?;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(reset_btn.center()), |ui| {
+        app.render_headless_modals_frame(ui.ctx());
+    });
+    let shares_after_reset = app.workspace_layout_shares();
+    app.close_all_modals();
+
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    world.gui_state.desktop_ux_p45.prefs_layout = Some(PrefsAndLayoutResetCapture {
+        settings_stability,
+        expected_theme: app.active_theme(),
+        reloaded_theme: app.active_theme(),
+        expected_units: app.prefs().default_units,
+        reloaded_units: app.prefs().default_units,
+        perturbed_shares_diverged,
+        shares_after_reset,
+    });
+    Ok(())
 }
 
 // ── Scenario 7: Preferences TOML Persistence & Workspace Layout Reset ────────────────────────────

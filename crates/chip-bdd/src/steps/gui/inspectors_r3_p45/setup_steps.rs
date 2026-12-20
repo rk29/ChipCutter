@@ -15,10 +15,14 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // ── Raw Stock Modes, Carryover & Standalone Undo ─────────────────────────────────────────────
+    // ── Raw Stock Modes, Carryover, Pure-2D & Standalone Undo ────────────────────────────────────
     reg.given(
         "the workspace contains a multi-setup project with an imported 3D solid model",
         given_multi_setup_solid_workspace,
+    );
+    reg.given(
+        "the workspace contains a Pure-2D project with no 3D solid model",
+        given_pure2d_stock_workspace,
     );
     reg.given(
         "stock carryover from Setup 1 has been enabled on Setup 2",
@@ -29,16 +33,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_configure_raw_stock_mode,
     );
     reg.when(
-        "I enable stock carryover from Setup 1 on Setup 2 and inspect Pure-2D stock views",
-        when_configure_stock_carryover_and_pure2d,
+        "I enable stock carryover from Setup 1 on Setup 2",
+        when_enable_setup2_stock_carryover,
+    );
+    reg.when(
+        "I inspect Pure-2D raw stock views in the Setup Inspector",
+        when_inspect_pure2d_stock_views,
     );
     reg.then_template(
         "the Setup Inspector persists {mode:RawStockModeChoice} raw stock configuration with 0 exotic glyphs",
         then_verify_single_raw_stock_mode,
     );
     reg.then(
-        "Setup 2 links carryover with a dirty-upstream warning and Pure-2D stock displays Sheet Thickness and Pure-2D Anchor",
-        then_verify_stock_carryover_and_pure2d,
+        "Setup 2 links carryover to Setup 1",
+        then_verify_setup2_carryover_linked,
+    );
+    reg.then(
+        "the Setup Inspector displays a dirty-upstream warning",
+        then_verify_setup2_dirty_warning,
+    );
+    reg.then(
+        "Pure-2D stock displays Sheet Thickness and Pure-2D Anchor controls",
+        then_verify_pure2d_stock_controls,
     );
     reg.then(
         "Setup 2 reverts to independent raw stock with no carryover link",
@@ -50,41 +66,89 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the workspace contains a multi-body 3D solid model, a fixture plate with locating pins, and a legacy project pose",
         given_multibody_plate_legacy_workspace,
     );
-    reg.when(
-        "I reset target bodies, migrate and clear the legacy pose, and apply all 5 quick pose presets",
-        when_wcs_bodies_and_legacy_pose,
+    reg.given(
+        "Setup WCS Fine Z Rotation has been set to 15 degrees",
+        given_wcs_fine_rot_set_to_15,
     );
     reg.when(
-        "I switch the WCS slot to G55 and invert spindle, invert table, and clock Model XYZ",
+        "I reset stale target bodies in the Setup Inspector",
+        when_wcs_reset_target_bodies,
+    );
+    reg.when(
+        "I migrate the legacy project pose to the active setup",
+        when_wcs_migrate_legacy_pose,
+    );
+    reg.when(
+        "I clear the legacy project pose in the Setup Inspector",
+        when_wcs_clear_legacy_pose,
+    );
+    reg.when(
+        "I apply quick model pose presets in the Setup Inspector",
+        when_wcs_apply_quick_pose_presets,
+    );
+    reg.when(
+        "I switch the WCS slot to G55 and adjust Model XYZ orientation",
         when_wcs_slot_and_model_xyz,
     );
     reg.when(
-        "I switch WCS orientation to Select Z and X Axes and flip, clock, and clear axis references",
+        "I configure Select Z and X Axes orientation mode in the Setup Inspector",
         when_wcs_select_zx_mode,
     );
     reg.when(
-        "I switch WCS orientation to Select XY Plane and edit and reset Fine Z Rotation",
-        when_wcs_select_xy_and_fine_rot,
+        "I switch WCS orientation to Select XY Plane and set Fine Z Rotation to 15 degrees",
+        when_wcs_select_xy_and_set_fine_rot,
+    );
+    reg.when(
+        "I reset Setup WCS Fine Z Rotation to 0 degrees",
+        when_wcs_reset_fine_rot,
     );
     reg.when_param(
-        "I switch WCS origin source to {source:WcsOriginSourceChoice} in the Setup Inspector and update its datum controls",
+        "I switch WCS origin source to {source:WcsOriginSourceChoice} in the Setup Inspector",
         when_wcs_switch_origin_source,
     );
     reg.then(
-        "target bodies reset to all, legacy pose migrates and clears, and all 5 quick pose presets apply",
-        then_verify_wcs_bodies_and_legacy_pose,
+        "the setup targets all part bodies",
+        then_verify_wcs_target_bodies_reset,
     );
     reg.then(
-        "the setup work offset slot becomes G55 and Model XYZ flips and clocking apply",
-        then_verify_wcs_slot_and_model_xyz,
+        "the active setup receives the migrated non-identity model transform",
+        then_verify_wcs_legacy_pose_migrated,
     );
     reg.then(
-        "Select Z and X Axes mode flips both axes, clocks X by 90 degrees, and clears the X reference",
+        "the project-level model rotation is zeroed",
+        then_verify_wcs_legacy_pose_cleared,
+    );
+    reg.then(
+        "all 5 quick model pose presets apply to the active setup",
+        then_verify_wcs_quick_pose_presets,
+    );
+    reg.then(
+        "the setup work offset slot becomes G55",
+        then_verify_wcs_slot_is_g55,
+    );
+    reg.then(
+        "Model XYZ flips and clocking apply",
+        then_verify_wcs_model_xyz_flips_and_clocking,
+    );
+    reg.then(
+        "Select Z and X Axes mode flips both axes and clocks X by 90 degrees",
         then_verify_wcs_select_zx_mode,
     );
     reg.then(
-        "Select XY Plane orientation toggles spindle and clocking and Fine Z Rotation resets to 0 degrees",
-        then_verify_wcs_select_xy_and_fine_rot,
+        "the Select Z and X Axes reference clears to Auto",
+        then_verify_wcs_select_zx_ref_cleared,
+    );
+    reg.then(
+        "Select XY Plane orientation is active with spindle and clocking toggled",
+        then_verify_wcs_select_xy_active,
+    );
+    reg.then(
+        "Setup WCS Fine Z Rotation is 15 degrees",
+        then_verify_wcs_fine_rot_is_15,
+    );
+    reg.then(
+        "Setup WCS Fine Z Rotation is 0 degrees",
+        then_verify_wcs_fine_rot_is_0,
     );
     reg.then_template(
         "the Setup Inspector activates {source:WcsOriginSourceChoice} WCS origin and applies its {expected:WcsOriginSourceChoice} datum controls",
@@ -96,46 +160,141 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the workspace contains an imported 3D solid model and a setup",
         given_single_solid_setup_workspace,
     );
+    reg.given(
+        "the setup contains standard workholding fixtures",
+        given_standard_fixtures_seeded,
+    );
+    reg.given(
+        "the setup contains a duplicated workholding fixture",
+        given_duplicated_fixture_seeded,
+    );
+    reg.given(
+        "an SMW modular fixture plate has been added to the setup",
+        given_smw_fixture_plate_added,
+    );
+    reg.given(
+        "an SMW modular fixture plate has a locating pin on an invalid checkerboard slot",
+        given_smw_fixture_plate_invalid_pin,
+    );
+    reg.given(
+        "an SMW modular fixture plate has 2 locating pins",
+        given_smw_fixture_plate_with_2_pins,
+    );
+    reg.given(
+        "an SMW modular fixture plate has 2 bolt-down clamps",
+        given_smw_fixture_plate_with_2_clamps,
+    );
     reg.when_template(
-        "I add and configure the {fixture:WorkholdingFixtureCatalogParam} fixture family in the Setup Inspector",
+        "I configure the {fixture:WorkholdingFixtureCatalogParam} fixture family in the Setup Inspector",
         when_configure_fixture_catalog_family,
     );
     reg.when(
-        "I toggle fixture visibility and rapid auto-avoidance and duplicate and delete fixtures in the Setup Inspector",
-        when_configure_fixtures_visibility_and_crud,
+        "I toggle fixture visibility and rapid auto-avoidance in the Setup Inspector",
+        when_toggle_fixtures_display_and_avoidance,
     );
     reg.when(
-        "I align WCS and cylindrical stock on the Setup Rotary tab and inspect the Setup Heights tab",
-        when_configure_setup_rotary_and_heights,
+        "I duplicate a workholding fixture in the Setup Inspector",
+        when_duplicate_fixture_row,
+    );
+    reg.when(
+        "I delete the duplicated workholding fixture in the Setup Inspector",
+        when_delete_duplicated_fixture_row,
+    );
+    reg.when(
+        "I align WCS and cylindrical stock on the Setup Rotary tab",
+        when_align_setup_rotary_tab,
+    );
+    reg.when(
+        "I inspect the Setup Heights tab in the Setup Inspector",
+        when_inspect_setup_heights_tab,
+    );
+    reg.when(
+        "I configure an SMW fixture plate preset, hole pattern, and Top Z Ref",
+        when_configure_fixture_plate_presets_and_grid,
+    );
+    reg.when(
+        "I mount 2 dowel pins and switch the reference datum pin",
+        when_mount_fixture_plate_pins_and_ref_datum,
+    );
+    reg.when(
+        "I snap the locating pin to a valid fixture plate hole",
+        when_snap_invalid_fixture_plate_pin,
+    );
+    reg.when(
+        "I delete Pin 2 from the modular fixture plate",
+        when_delete_fixture_plate_pin2,
+    );
+    reg.when(
+        "I mount 2 bolt-down clamps and adjust clamp rotation and snap",
+        when_mount_rotate_snap_fixture_plate_clamps,
+    );
+    reg.when(
+        "I delete Clamp 2 from the modular fixture plate",
+        when_delete_fixture_plate_clamp2,
     );
     reg.then_template(
         "the Setup Inspector renders {fixture:WorkholdingFixtureCatalogParam} controls and persists {expected:WorkholdingFixtureCatalogParam} fixture configuration",
         then_verify_fixture_catalog_family,
     );
     reg.then(
-        "fixture visibility and rapid avoidance toggle and fixture duplication and deletion update the fixture count",
-        then_verify_fixtures_visibility_and_crud,
+        "fixture viewport visibility is toggled from its initial state",
+        then_verify_fixture_visibility_toggled,
     );
     reg.then(
-        "Setup Rotary alignment buttons execute and Setup Heights displays clearance and retract controls",
-        then_verify_setup_rotary_and_heights,
-    );
-
-    reg.when(
-        "I add an SMW fixture plate, cycle 3 presets, and switch Hole Pattern and Top Z Ref",
-        when_configure_fixture_plate_presets_and_grid,
-    );
-    reg.when(
-        "I mount, snap, and delete dowel pins and bolt-down clamps on a modular fixture plate",
-        when_configure_fixture_plate_pins_and_clamps,
+        "rapid fixture auto-avoidance is toggled from its initial state",
+        then_verify_fixture_rapid_avoid_toggled,
     );
     reg.then(
-        "the modular fixture plate is added, all 3 presets apply, and Hole Pattern and Top Z Ref update",
-        then_verify_fixture_plate_presets_and_grid,
+        "the setup fixture count increases by 1",
+        then_verify_fixture_count_increased,
     );
     reg.then(
-        "locating pins switch reference datum and snap off invalid slots while clamps rotate, snap, and delete",
-        then_verify_fixture_plate_pins_and_clamps,
+        "the setup fixture count decreases by 1",
+        then_verify_fixture_count_decreased,
+    );
+    reg.then(
+        "Setup Rotary alignment buttons execute",
+        then_verify_setup_rotary_alignment,
+    );
+    reg.then(
+        "Setup Heights displays clearance and retract controls",
+        then_verify_setup_heights_controls,
+    );
+    reg.then(
+        "the modular fixture plate is added with all 3 presets exercised",
+        then_verify_fixture_plate_presets,
+    );
+    reg.then(
+        "the modular fixture plate Hole Pattern and Top Z Ref update",
+        then_verify_fixture_plate_grid_and_zref,
+    );
+    reg.then(
+        "the modular fixture plate has 2 locating pins",
+        then_verify_fixture_plate_has_2_pins,
+    );
+    reg.then(
+        "Pin 2 is the active reference datum pin",
+        then_verify_fixture_plate_pin2_ref_datum,
+    );
+    reg.then(
+        "the fixture plate slot error banner is absent",
+        then_verify_fixture_plate_slot_error_absent,
+    );
+    reg.then(
+        "the modular fixture plate has 1 locating pin",
+        then_verify_fixture_plate_has_1_pin,
+    );
+    reg.then(
+        "the modular fixture plate has 2 bolt-down clamps",
+        then_verify_fixture_plate_has_2_clamps,
+    );
+    reg.then(
+        "the clamp yaw rotation and grid snap apply",
+        then_verify_fixture_plate_clamp_yaw_and_snap,
+    );
+    reg.then(
+        "the modular fixture plate has 1 bolt-down clamp",
+        then_verify_fixture_plate_has_1_clamp,
     );
 
     // ── Multi-Part Placements Card ───────────────────────────────────────────────────────────────
@@ -143,21 +302,85 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the workspace contains multiple imported 3D part models in the setup",
         given_multipart_setup_workspace,
     );
-    reg.when(
-        "I toggle part inclusion and click Arrange Parts in XY in the Setup Inspector",
-        when_configure_multipart_inclusion_and_arrange,
+    reg.given(
+        "beta_cover has been excluded from the setup",
+        given_multipart_beta_excluded,
+    );
+    reg.given(
+        "the Move part placement gizmo is active in the Setup Inspector",
+        given_multipart_gizmo_move_active,
+    );
+    reg.given(
+        "per-part orientation presets have been applied to the active part",
+        given_multipart_presets_applied,
     );
     reg.when(
-        "I cycle Move, Rotate, and Off placement gizmo modes and apply and reset 4 part orientation presets",
-        when_configure_multipart_gizmo_and_presets,
+        "I exclude beta_cover from the setup in the Setup Inspector",
+        when_multipart_exclude_beta,
+    );
+    reg.when(
+        "I re-include beta_cover in the Setup Inspector",
+        when_multipart_reinclude_beta,
+    );
+    reg.when(
+        "I click Arrange Parts in XY in the Setup Inspector",
+        when_multipart_arrange_xy,
+    );
+    reg.when(
+        "I activate Move placement gizmo mode in the Setup Inspector",
+        when_multipart_gizmo_move,
+    );
+    reg.when(
+        "I activate Rotate placement gizmo mode in the Setup Inspector",
+        when_multipart_gizmo_rotate,
+    );
+    reg.when(
+        "I click Off for the part placement gizmo in the Setup Inspector",
+        when_multipart_gizmo_off,
+    );
+    reg.when(
+        "I apply all 4 per-part orientation presets in the Setup Inspector",
+        when_multipart_apply_presets,
+    );
+    reg.when(
+        "I click Reset Part Placement in the Setup Inspector",
+        when_multipart_reset_placement,
     );
     reg.then(
-        "excluding and re-including toggles the Excluded badge and XY arrangement separates part origins by over 10 mm",
-        then_verify_multipart_inclusion_and_arrange,
+        "the Setup Inspector renders the Excluded badge",
+        then_verify_multipart_excluded_badge,
     );
     reg.then(
-        "all 3 gizmo modes cycle, all 4 orientation presets apply, and Reset restores identity placement",
-        then_verify_multipart_gizmo_and_presets,
+        "beta_cover is marked excluded in the setup",
+        then_verify_multipart_beta_excluded,
+    );
+    reg.then(
+        "all setup part models are marked included",
+        then_verify_multipart_all_included,
+    );
+    reg.then(
+        "XY arrangement separates part origins by over 10 mm",
+        then_verify_multipart_arranged_xy,
+    );
+    reg.then(
+        "the part placement gizmo is currently enabled in translate mode",
+        then_verify_multipart_gizmo_translate,
+    );
+    reg.then(
+        "the part placement gizmo is currently enabled in rotate mode",
+        then_verify_multipart_gizmo_rotate,
+    );
+    reg.then(
+        "the part placement gizmo is currently inactive",
+        then_verify_multipart_gizmo_inactive,
+    );
+    reg.then(
+        "all 4 per-part orientation presets apply to the active part",
+        then_verify_multipart_presets_applied,
+    );
+    reg.then(
+        "the active part placement transform is identity",
+        then_verify_multipart_placement_identity,
     );
 }
 
@@ -169,6 +392,13 @@ fn given_multi_setup_solid_workspace(world: &mut BddWorld) -> Result<(), StepErr
         world,
         GuiR3Request::PrepareMultiSetupSolidWorkspace { suffix },
     )?;
+    world.gui_state.inspectors_r3_p45.stock_steps.clear();
+    Ok(())
+}
+
+fn given_pure2d_stock_workspace(world: &mut BddWorld) -> Result<(), StepError> {
+    let suffix = world.rng.u32_range("p45_r3_pure2d_suffix", 100, 999);
+    let _ = invoke_r3(world, GuiR3Request::PreparePure2dStockWorkspace { suffix })?;
     world.gui_state.inspectors_r3_p45.stock_steps.clear();
     Ok(())
 }
@@ -213,14 +443,26 @@ fn when_configure_raw_stock_mode(world: &mut BddWorld, args: &StepArgs) -> Resul
     }
 }
 
-fn when_configure_stock_carryover_and_pure2d(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(world, GuiR3Request::SetupStockCarryoverAndPure2d)? {
+fn when_enable_setup2_stock_carryover(world: &mut BddWorld) -> Result<(), StepError> {
+    match invoke_r3(world, GuiR3Request::SetupStockEnableCarryoverOnly)? {
         GuiR3Outcome::SetupStockStep(cap) => {
             world.gui_state.inspectors_r3_p45.stock_steps.push(cap);
             Ok(())
         }
         other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for carryover & pure2d: {other:?}"
+            "unexpected r3 outcome for setup2 carryover: {other:?}"
+        ))),
+    }
+}
+
+fn when_inspect_pure2d_stock_views(world: &mut BddWorld) -> Result<(), StepError> {
+    match invoke_r3(world, GuiR3Request::SetupStockInspectPure2d)? {
+        GuiR3Outcome::SetupStockStep(cap) => {
+            world.gui_state.inspectors_r3_p45.stock_steps.push(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected r3 outcome for pure2d stock views: {other:?}"
         ))),
     }
 }
@@ -248,8 +490,24 @@ fn dispatch_wcs_orient(world: &mut BddWorld, req: GuiR3Request) -> Result<(), St
     }
 }
 
-fn when_wcs_bodies_and_legacy_pose(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_wcs_orient(world, GuiR3Request::SetupWcsBodiesAndLegacyPose)
+fn given_wcs_fine_rot_set_to_15(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_wcs_orient(world, GuiR3Request::SetupWcsSelectXyAndSetFineRot)
+}
+
+fn when_wcs_reset_target_bodies(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_wcs_orient(world, GuiR3Request::SetupWcsResetTargetBodies)
+}
+
+fn when_wcs_migrate_legacy_pose(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_wcs_orient(world, GuiR3Request::SetupWcsMigrateLegacyPose)
+}
+
+fn when_wcs_clear_legacy_pose(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_wcs_orient(world, GuiR3Request::SetupWcsClearLegacyPose)
+}
+
+fn when_wcs_apply_quick_pose_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_wcs_orient(world, GuiR3Request::SetupWcsApplyQuickPosePresets)
 }
 
 fn when_wcs_slot_and_model_xyz(world: &mut BddWorld) -> Result<(), StepError> {
@@ -260,8 +518,12 @@ fn when_wcs_select_zx_mode(world: &mut BddWorld) -> Result<(), StepError> {
     dispatch_wcs_orient(world, GuiR3Request::SetupWcsSelectZxMode)
 }
 
-fn when_wcs_select_xy_and_fine_rot(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_wcs_orient(world, GuiR3Request::SetupWcsSelectXyAndFineRot)
+fn when_wcs_select_xy_and_set_fine_rot(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_wcs_orient(world, GuiR3Request::SetupWcsSelectXyAndSetFineRot)
+}
+
+fn when_wcs_reset_fine_rot(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_wcs_orient(world, GuiR3Request::SetupWcsResetFineRot)
 }
 
 fn when_wcs_switch_origin_source(
@@ -290,68 +552,110 @@ fn given_single_solid_setup_workspace(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
+fn dispatch_fixtures_catalog(world: &mut BddWorld, req: GuiR3Request) -> Result<(), StepError> {
+    match invoke_r3(world, req)? {
+        GuiR3Outcome::SetupFixturesCatalog(cap) => {
+            world.gui_state.inspectors_r3_p45.fixtures_catalog = Some(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected r3 outcome for fixtures catalog: {other:?}"
+        ))),
+    }
+}
+
+fn given_standard_fixtures_seeded(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = invoke_r3(world, GuiR3Request::SetupFixturesSeedStandard)?;
+    Ok(())
+}
+
+fn given_duplicated_fixture_seeded(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = invoke_r3(world, GuiR3Request::SetupFixturesSeedStandard)?;
+    dispatch_fixtures_catalog(world, GuiR3Request::SetupFixturesDuplicateRow)
+}
+
+fn given_smw_fixture_plate_added(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = invoke_r3(world, GuiR3Request::SetupFixturePlateAddSmw)?;
+    Ok(())
+}
+
+fn given_smw_fixture_plate_invalid_pin(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = invoke_r3(world, GuiR3Request::SetupFixturePlateSeedInvalidPin)?;
+    Ok(())
+}
+
+fn dispatch_fixture_plate(world: &mut BddWorld, req: GuiR3Request) -> Result<(), StepError> {
+    match invoke_r3(world, req)? {
+        GuiR3Outcome::SetupFixturePlate(cap) => {
+            world.gui_state.inspectors_r3_p45.fixture_plate = Some(cap);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected r3 outcome for fixture plate: {other:?}"
+        ))),
+    }
+}
+
+fn given_smw_fixture_plate_with_2_pins(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = invoke_r3(world, GuiR3Request::SetupFixturePlateAddSmw)?;
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlateMountPinsAndRefDatum)
+}
+
+fn given_smw_fixture_plate_with_2_clamps(world: &mut BddWorld) -> Result<(), StepError> {
+    let _ = invoke_r3(world, GuiR3Request::SetupFixturePlateAddSmw)?;
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlateMountRotateSnapClamps)
+}
+
 fn when_configure_fixture_catalog_family(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let fixture: WorkholdingFixtureCatalogParam = args.param("fixture")?;
-    match invoke_r3(world, GuiR3Request::SetupFixturesCatalogFamily { fixture })? {
-        GuiR3Outcome::SetupFixturesCatalog(cap) => {
-            world.gui_state.inspectors_r3_p45.fixtures_catalog = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for fixture family {fixture:?}: {other:?}"
-        ))),
-    }
+    dispatch_fixtures_catalog(world, GuiR3Request::SetupFixturesCatalogFamily { fixture })
 }
 
-fn when_configure_fixtures_visibility_and_crud(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(world, GuiR3Request::SetupFixturesVisibilityAndCrud)? {
-        GuiR3Outcome::SetupFixturesCatalog(cap) => {
-            world.gui_state.inspectors_r3_p45.fixtures_catalog = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for fixtures visibility/crud: {other:?}"
-        ))),
-    }
+fn when_toggle_fixtures_display_and_avoidance(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixtures_catalog(world, GuiR3Request::SetupFixturesToggleDisplayAndAvoidance)
 }
 
-fn when_configure_setup_rotary_and_heights(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(world, GuiR3Request::SetupRotaryAndHeightsTabs)? {
-        GuiR3Outcome::SetupFixturesCatalog(cap) => {
-            world.gui_state.inspectors_r3_p45.fixtures_catalog = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for setup rotary/heights: {other:?}"
-        ))),
-    }
+fn when_duplicate_fixture_row(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixtures_catalog(world, GuiR3Request::SetupFixturesDuplicateRow)
+}
+
+fn when_delete_duplicated_fixture_row(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixtures_catalog(world, GuiR3Request::SetupFixturesDeleteDuplicatedRow)
+}
+
+fn when_align_setup_rotary_tab(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixtures_catalog(world, GuiR3Request::SetupRotaryAlignControls)
+}
+
+fn when_inspect_setup_heights_tab(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixtures_catalog(world, GuiR3Request::SetupHeightsInspectTab)
 }
 
 fn when_configure_fixture_plate_presets_and_grid(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(world, GuiR3Request::SetupFixturePlatePresetsAndGrid)? {
-        GuiR3Outcome::SetupFixturePlate(cap) => {
-            world.gui_state.inspectors_r3_p45.fixture_plate = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for fixture plate presets: {other:?}"
-        ))),
-    }
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlatePresetsAndGrid)
 }
 
-fn when_configure_fixture_plate_pins_and_clamps(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(world, GuiR3Request::SetupFixturePlatePinsAndClamps)? {
-        GuiR3Outcome::SetupFixturePlate(cap) => {
-            world.gui_state.inspectors_r3_p45.fixture_plate = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for fixture plate pins/clamps: {other:?}"
-        ))),
-    }
+fn when_mount_fixture_plate_pins_and_ref_datum(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlateMountPinsAndRefDatum)
+}
+
+fn when_snap_invalid_fixture_plate_pin(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlateSnapInvalidPin)
+}
+
+fn when_delete_fixture_plate_pin2(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlateDeletePin2)
+}
+
+fn when_mount_rotate_snap_fixture_plate_clamps(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlateMountRotateSnapClamps)
+}
+
+fn when_delete_fixture_plate_clamp2(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_fixture_plate(world, GuiR3Request::SetupFixturePlateDeleteClamp2)
 }
 
 fn given_multipart_setup_workspace(world: &mut BddWorld) -> Result<(), StepError> {
@@ -364,28 +668,60 @@ fn given_multipart_setup_workspace(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-fn when_configure_multipart_inclusion_and_arrange(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(world, GuiR3Request::SetupMultiPartInclusionAndArrange)? {
+fn dispatch_multipart(world: &mut BddWorld, req: GuiR3Request) -> Result<(), StepError> {
+    match invoke_r3(world, req)? {
         GuiR3Outcome::SetupMultiPart(cap) => {
             world.gui_state.inspectors_r3_p45.multi_part = Some(cap);
             Ok(())
         }
         other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for multi-part inclusion/arrange: {other:?}"
+            "unexpected r3 outcome for multi-part placement: {other:?}"
         ))),
     }
 }
 
-fn when_configure_multipart_gizmo_and_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(world, GuiR3Request::SetupMultiPartGizmoAndPresets)? {
-        GuiR3Outcome::SetupMultiPart(cap) => {
-            world.gui_state.inspectors_r3_p45.multi_part = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for multi-part gizmo/presets: {other:?}"
-        ))),
-    }
+fn given_multipart_beta_excluded(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartExcludeBeta)
+}
+
+fn given_multipart_gizmo_move_active(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartGizmoMove)
+}
+
+fn given_multipart_presets_applied(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartApplyPresets)
+}
+
+fn when_multipart_exclude_beta(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartExcludeBeta)
+}
+
+fn when_multipart_reinclude_beta(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartReincludeBeta)
+}
+
+fn when_multipart_arrange_xy(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartArrangeXy)
+}
+
+fn when_multipart_gizmo_move(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartGizmoMove)
+}
+
+fn when_multipart_gizmo_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartGizmoRotate)
+}
+
+fn when_multipart_gizmo_off(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartGizmoOff)
+}
+
+fn when_multipart_apply_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartApplyPresets)
+}
+
+fn when_multipart_reset_placement(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_multipart(world, GuiR3Request::SetupMultiPartResetPlacement)
 }
 
 // ── Pure Read-Only Verifiers ─────────────────────────────────────────────────────────────────────
@@ -433,11 +769,31 @@ pub fn verify_single_raw_stock_mode(
     Ok(())
 }
 
-/// Pure read-only verifier for Setup 2 stock carryover + Pure-2D stock rendering.
-pub fn verify_stock_carryover_and_pure2d(cap: &SetupStockStepCapture) -> Result<(), StepError> {
-    if !cap.carryover_enabled_on_setup2 || !cap.pure_2d_stock_rendered || cap.frames_audited < 2 {
+/// Pure read-only verifier for Setup 2 stock carryover link.
+pub fn verify_setup2_carryover_linked(cap: &SetupStockStepCapture) -> Result<(), StepError> {
+    if !cap.carryover_linked_to_setup1 || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "stock carryover / Pure-2D verification failed: {cap:?}"
+            "Setup 2 carryover link check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Setup 2 dirty-upstream carryover warning.
+pub fn verify_setup2_dirty_warning(cap: &SetupStockStepCapture) -> Result<(), StepError> {
+    if !cap.carryover_dirty_warning_visible || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Setup 2 dirty-upstream warning check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Pure-2D stock Sheet Thickness & Pure-2D Anchor controls.
+pub fn verify_pure2d_stock_controls(cap: &SetupStockStepCapture) -> Result<(), StepError> {
+    if !cap.pure_2d_stock_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Pure-2D stock controls check failed: {cap:?}"
         )));
     }
     Ok(())
@@ -474,7 +830,11 @@ pub fn verify_setup_stock_steps(steps: &[SetupStockStepCapture]) -> Result<(), S
         .ok_or_else(|| {
             StepError::Assertion("missing relative-box stock observation".to_string())
         })?;
-    verify_stock_carryover_and_pure2d(rel)?;
+    if !rel.carryover_enabled_on_setup2 || !rel.pure_2d_stock_rendered {
+        return Err(StepError::Assertion(format!(
+            "stock carryover / Pure-2D verification failed: {rel:?}"
+        )));
+    }
     verify_stock_carryover_undo(rel)?;
     let total_frames: usize = steps.iter().map(|s| s.frames_audited).sum();
     if total_frames < 10 {
@@ -485,67 +845,117 @@ pub fn verify_setup_stock_steps(steps: &[SetupStockStepCapture]) -> Result<(), S
     Ok(())
 }
 
+fn last_stock_cap(world: &BddWorld) -> Result<&SetupStockStepCapture, StepError> {
+    world
+        .gui_state
+        .inspectors_r3_p45
+        .stock_steps
+        .last()
+        .ok_or_else(|| StepError::MissingState("stock_steps".to_string()))
+}
+
 fn then_verify_single_raw_stock_mode(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let mode: RawStockModeChoice = args.param("mode")?;
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .stock_steps
-        .last()
-        .ok_or_else(|| StepError::MissingState("stock_steps".to_string()))?;
-    verify_single_raw_stock_mode(cap, mode)
+    verify_single_raw_stock_mode(last_stock_cap(world)?, mode)
 }
 
-fn then_verify_stock_carryover_and_pure2d(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .stock_steps
-        .last()
-        .ok_or_else(|| StepError::MissingState("stock_steps".to_string()))?;
-    verify_stock_carryover_and_pure2d(cap)
+fn then_verify_setup2_carryover_linked(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_setup2_carryover_linked(last_stock_cap(world)?)
+}
+
+fn then_verify_setup2_dirty_warning(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_setup2_dirty_warning(last_stock_cap(world)?)
+}
+
+fn then_verify_pure2d_stock_controls(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_pure2d_stock_controls(last_stock_cap(world)?)
 }
 
 fn then_verify_stock_carryover_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .stock_steps
-        .last()
-        .ok_or_else(|| StepError::MissingState("stock_steps".to_string()))?;
-    verify_stock_carryover_undo(cap)
+    verify_stock_carryover_undo(last_stock_cap(world)?)
 }
 
-/// Pure read-only verifier for WCS target bodies, legacy pose migration/clear, and pose presets.
-pub fn verify_wcs_bodies_and_legacy_pose(
+fn wcs_orient_cap(world: &BddWorld) -> Result<&SetupWcsOrientationCapture, StepError> {
+    world
+        .gui_state
+        .inspectors_r3_p45
+        .wcs_orientation
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("wcs_orientation".to_string()))
+}
+
+/// Pure read-only verifier for WCS stale target bodies reset.
+pub fn verify_wcs_target_bodies_reset(
     orient: &SetupWcsOrientationCapture,
 ) -> Result<(), StepError> {
     if !orient.target_bodies_filtered_and_reset
-        || !orient.legacy_pose_migrated
-        || !orient.legacy_pose_cleared_on_secondary
-        || orient.model_pose_presets_applied < 5
         || !orient.undo_recorded
         || orient.frames_audited < 2
     {
         return Err(StepError::Assertion(format!(
-            "WCS target bodies / legacy pose / presets verification failed: {orient:?}"
+            "WCS target bodies reset check failed: {orient:?}"
         )));
     }
     Ok(())
 }
 
-/// Pure read-only verifier for WCS slot switch and Model XYZ flips/clocking.
-pub fn verify_wcs_slot_and_model_xyz(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
-    if !orient.wcs_slot_changed
-        || !orient.model_xyz_flipped_and_clocked
+/// Pure read-only verifier for migrating a legacy pose to the active setup.
+pub fn verify_wcs_legacy_pose_migrated(
+    orient: &SetupWcsOrientationCapture,
+) -> Result<(), StepError> {
+    if !orient.legacy_pose_migrated || !orient.undo_recorded || orient.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "WCS legacy pose migration check failed: {orient:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for clearing a legacy project pose.
+pub fn verify_wcs_legacy_pose_cleared(
+    orient: &SetupWcsOrientationCapture,
+) -> Result<(), StepError> {
+    if !orient.legacy_pose_cleared_on_secondary
         || !orient.undo_recorded
         || orient.frames_audited < 2
     {
         return Err(StepError::Assertion(format!(
-            "WCS slot / Model XYZ verification failed: {orient:?}"
+            "WCS legacy pose clear check failed: {orient:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for applying quick model pose presets.
+pub fn verify_wcs_quick_pose_presets(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
+    if orient.model_pose_presets_applied < 5 || !orient.undo_recorded || orient.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "WCS quick pose presets check failed: {orient:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for WCS work offset slot becoming G55.
+pub fn verify_wcs_slot_is_g55(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
+    if !orient.wcs_slot_changed || !orient.undo_recorded || orient.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "WCS slot G55 check failed: {orient:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Model XYZ flips and clocking.
+pub fn verify_wcs_model_xyz_flips_and_clocking(
+    orient: &SetupWcsOrientationCapture,
+) -> Result<(), StepError> {
+    if !orient.model_xyz_flipped_and_clocked || !orient.undo_recorded || orient.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "WCS Model XYZ flips/clocking check failed: {orient:?}"
         )));
     }
     Ok(())
@@ -561,13 +971,48 @@ pub fn verify_wcs_select_zx_mode(orient: &SetupWcsOrientationCapture) -> Result<
     Ok(())
 }
 
-/// Pure read-only verifier for Select XY Plane orientation mode & Fine Z Rotation reset.
-pub fn verify_wcs_select_xy_and_fine_rot(
+/// Pure read-only verifier for clearing the Select Z & X reference to Auto.
+pub fn verify_wcs_select_zx_ref_cleared(
     orient: &SetupWcsOrientationCapture,
 ) -> Result<(), StepError> {
-    if !orient.select_xy_plane_configured || !orient.fine_z_rot_reset || orient.frames_audited < 2 {
+    if !orient.select_zx_x_ref_cleared || orient.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "WCS Select XY Plane / Fine Z Rotation verification failed: {orient:?}"
+            "WCS Select Z & X reference clear check failed: {orient:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Select XY Plane orientation mode active.
+pub fn verify_wcs_select_xy_active(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
+    if !orient.select_xy_plane_configured
+        || !orient.select_xy_plane_active
+        || orient.frames_audited < 2
+    {
+        return Err(StepError::Assertion(format!(
+            "WCS Select XY Plane active check failed: {orient:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Setup WCS Fine Z Rotation set to 15 degrees.
+pub fn verify_wcs_fine_rot_is_15(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
+    if (orient.fine_z_rot_deg - 15.0).abs() > 1e-3 || orient.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected Fine Z Rotation = 15 deg, got {:.3}: {orient:?}",
+            orient.fine_z_rot_deg
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Setup WCS Fine Z Rotation reset to 0 degrees.
+pub fn verify_wcs_fine_rot_is_0(orient: &SetupWcsOrientationCapture) -> Result<(), StepError> {
+    if !orient.fine_z_rot_reset || orient.fine_z_rot_deg.abs() > 1e-3 || orient.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected Fine Z Rotation reset to 0 deg, got {:.3}: {orient:?}",
+            orient.fine_z_rot_deg
         )));
     }
     Ok(())
@@ -597,10 +1042,18 @@ pub fn verify_setup_wcs_capture(
     orient: &SetupWcsOrientationCapture,
     origins: &[SetupWcsOriginStepCapture],
 ) -> Result<(), StepError> {
-    verify_wcs_bodies_and_legacy_pose(orient)?;
-    verify_wcs_slot_and_model_xyz(orient)?;
+    verify_wcs_target_bodies_reset(orient)?;
+    verify_wcs_legacy_pose_migrated(orient)?;
+    verify_wcs_legacy_pose_cleared(orient)?;
+    verify_wcs_quick_pose_presets(orient)?;
+    verify_wcs_slot_is_g55(orient)?;
+    verify_wcs_model_xyz_flips_and_clocking(orient)?;
     verify_wcs_select_zx_mode(orient)?;
-    verify_wcs_select_xy_and_fine_rot(orient)?;
+    if !orient.select_xy_plane_configured || !orient.fine_z_rot_reset {
+        return Err(StepError::Assertion(format!(
+            "WCS Select XY / Fine Z Rotation check failed: {orient:?}"
+        )));
+    }
     for req_src in [
         WcsOriginSourceChoice::StockBox,
         WcsOriginSourceChoice::ModelBox,
@@ -624,44 +1077,48 @@ pub fn verify_setup_wcs_capture(
     Ok(())
 }
 
-fn then_verify_wcs_bodies_and_legacy_pose(world: &mut BddWorld) -> Result<(), StepError> {
-    let orient = world
-        .gui_state
-        .inspectors_r3_p45
-        .wcs_orientation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wcs_orientation".to_string()))?;
-    verify_wcs_bodies_and_legacy_pose(orient)
+fn then_verify_wcs_target_bodies_reset(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_target_bodies_reset(wcs_orient_cap(world)?)
 }
 
-fn then_verify_wcs_slot_and_model_xyz(world: &mut BddWorld) -> Result<(), StepError> {
-    let orient = world
-        .gui_state
-        .inspectors_r3_p45
-        .wcs_orientation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wcs_orientation".to_string()))?;
-    verify_wcs_slot_and_model_xyz(orient)
+fn then_verify_wcs_legacy_pose_migrated(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_legacy_pose_migrated(wcs_orient_cap(world)?)
+}
+
+fn then_verify_wcs_legacy_pose_cleared(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_legacy_pose_cleared(wcs_orient_cap(world)?)
+}
+
+fn then_verify_wcs_quick_pose_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_quick_pose_presets(wcs_orient_cap(world)?)
+}
+
+fn then_verify_wcs_slot_is_g55(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_slot_is_g55(wcs_orient_cap(world)?)
+}
+
+fn then_verify_wcs_model_xyz_flips_and_clocking(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_model_xyz_flips_and_clocking(wcs_orient_cap(world)?)
 }
 
 fn then_verify_wcs_select_zx_mode(world: &mut BddWorld) -> Result<(), StepError> {
-    let orient = world
-        .gui_state
-        .inspectors_r3_p45
-        .wcs_orientation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wcs_orientation".to_string()))?;
-    verify_wcs_select_zx_mode(orient)
+    verify_wcs_select_zx_mode(wcs_orient_cap(world)?)
 }
 
-fn then_verify_wcs_select_xy_and_fine_rot(world: &mut BddWorld) -> Result<(), StepError> {
-    let orient = world
-        .gui_state
-        .inspectors_r3_p45
-        .wcs_orientation
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("wcs_orientation".to_string()))?;
-    verify_wcs_select_xy_and_fine_rot(orient)
+fn then_verify_wcs_select_zx_ref_cleared(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_select_zx_ref_cleared(wcs_orient_cap(world)?)
+}
+
+fn then_verify_wcs_select_xy_active(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_select_xy_active(wcs_orient_cap(world)?)
+}
+
+fn then_verify_wcs_fine_rot_is_15(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_fine_rot_is_15(wcs_orient_cap(world)?)
+}
+
+fn then_verify_wcs_fine_rot_is_0(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_wcs_fine_rot_is_0(wcs_orient_cap(world)?)
 }
 
 fn then_verify_single_wcs_origin_source(
@@ -682,6 +1139,15 @@ fn then_verify_single_wcs_origin_source(
         .last()
         .ok_or_else(|| StepError::MissingState("wcs_origin_steps".to_string()))?;
     verify_single_wcs_origin_source(obs, source)
+}
+
+fn fixtures_catalog_cap(world: &BddWorld) -> Result<&SetupFixturesCatalogCapture, StepError> {
+    world
+        .gui_state
+        .inspectors_r3_p45
+        .fixtures_catalog
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("fixtures_catalog".to_string()))
 }
 
 /// Pure read-only verifier for a single workholding fixture family outline row.
@@ -708,26 +1174,67 @@ pub fn verify_fixture_catalog_family(
     Ok(())
 }
 
-/// Pure read-only verifier for fixture visibility, rapid avoidance, and CRUD actions.
-pub fn verify_fixtures_visibility_and_crud(
+/// Pure read-only verifier for fixture viewport visibility toggle.
+pub fn verify_fixture_visibility_toggled(
     cap: &SetupFixturesCatalogCapture,
 ) -> Result<(), StepError> {
-    if !cap.visibility_and_rapid_avoid_toggled
-        || !cap.duplicate_toggle_and_delete_worked
-        || cap.frames_audited < 2
-    {
+    if !cap.visibility_toggled || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "Setup Fixtures visibility/CRUD verification failed: {cap:?}"
+            "fixture visibility toggle check failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-/// Pure read-only verifier for Setup Rotary alignment buttons & Heights tab.
-pub fn verify_setup_rotary_and_heights(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
-    if !cap.rotary_and_heights_tabs_exercised || cap.frames_audited < 2 {
+/// Pure read-only verifier for rapid fixture auto-avoidance toggle.
+pub fn verify_fixture_rapid_avoid_toggled(
+    cap: &SetupFixturesCatalogCapture,
+) -> Result<(), StepError> {
+    if !cap.rapid_avoid_toggled || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "Setup Rotary/Heights tab verification failed: {cap:?}"
+            "rapid fixture auto-avoidance toggle check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for setup fixture count increasing by 1.
+pub fn verify_fixture_count_increased(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
+    if cap.fixture_count_after != cap.fixture_count_before + 1 || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected fixture count +1 ({} -> {}): {cap:?}",
+            cap.fixture_count_before, cap.fixture_count_after
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for setup fixture count decreasing by 1.
+pub fn verify_fixture_count_decreased(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
+    if cap.fixture_count_after + 1 != cap.fixture_count_before || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected fixture count -1 ({} -> {}): {cap:?}",
+            cap.fixture_count_before, cap.fixture_count_after
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Setup Rotary alignment buttons.
+pub fn verify_setup_rotary_alignment(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
+    if !cap.rotary_alignment_executed || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Setup Rotary alignment verification failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Setup Heights tab controls.
+pub fn verify_setup_heights_controls(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
+    if !cap.heights_controls_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Setup Heights controls verification failed: {cap:?}"
         )));
     }
     Ok(())
@@ -747,12 +1254,13 @@ pub fn verify_setup_fixtures_catalog(cap: &SetupFixturesCatalogCapture) -> Resul
     ] {
         verify_fixture_catalog_family(cap, fam)?;
     }
-    verify_fixtures_visibility_and_crud(cap)?;
-    verify_setup_rotary_and_heights(cap)?;
-    if cap.frames_audited < 10 {
+    if !cap.visibility_and_rapid_avoid_toggled
+        || !cap.duplicate_toggle_and_delete_worked
+        || !cap.rotary_and_heights_tabs_exercised
+        || cap.frames_audited < 10
+    {
         return Err(StepError::Assertion(format!(
-            "Setup Fixtures frames_audited too low: {}",
-            cap.frames_audited
+            "Setup Fixtures composite verification failed: {cap:?}"
         )));
     }
     Ok(())
@@ -769,68 +1277,121 @@ fn then_verify_fixture_catalog_family(
             "mismatched WorkholdingFixtureCatalogParam: {fixture:?} != {expected:?}"
         )));
     }
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .fixtures_catalog
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixtures_catalog".to_string()))?;
-    verify_fixture_catalog_family(cap, fixture)
+    verify_fixture_catalog_family(fixtures_catalog_cap(world)?, fixture)
 }
 
-fn then_verify_fixtures_visibility_and_crud(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .fixtures_catalog
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixtures_catalog".to_string()))?;
-    verify_fixtures_visibility_and_crud(cap)
+fn then_verify_fixture_visibility_toggled(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_visibility_toggled(fixtures_catalog_cap(world)?)
 }
 
-fn then_verify_setup_rotary_and_heights(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .fixtures_catalog
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixtures_catalog".to_string()))?;
-    verify_setup_rotary_and_heights(cap)
+fn then_verify_fixture_rapid_avoid_toggled(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_rapid_avoid_toggled(fixtures_catalog_cap(world)?)
 }
 
-/// Pure read-only verifier for modular fixture plate presets, hole pattern, and Z reference.
-pub fn verify_fixture_plate_presets_and_grid(
-    cap: &SetupFixturePlateCapture,
-) -> Result<(), StepError> {
-    if !cap.plate_added_via_menu
-        || cap.presets_switched_count < 3
-        || !cap.hole_pattern_and_zref_switched
-        || cap.frames_audited < 2
-    {
+fn then_verify_fixture_count_increased(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_count_increased(fixtures_catalog_cap(world)?)
+}
+
+fn then_verify_fixture_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_count_decreased(fixtures_catalog_cap(world)?)
+}
+
+fn then_verify_setup_rotary_alignment(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_setup_rotary_alignment(fixtures_catalog_cap(world)?)
+}
+
+fn then_verify_setup_heights_controls(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_setup_heights_controls(fixtures_catalog_cap(world)?)
+}
+
+fn fixture_plate_cap(world: &BddWorld) -> Result<&SetupFixturePlateCapture, StepError> {
+    world
+        .gui_state
+        .inspectors_r3_p45
+        .fixture_plate
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("fixture_plate".to_string()))
+}
+
+/// Pure read-only verifier for modular fixture plate addition and presets.
+pub fn verify_fixture_plate_presets(cap: &SetupFixturePlateCapture) -> Result<(), StepError> {
+    if !cap.plate_added_via_menu || cap.presets_switched_count < 3 || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "Modular fixture plate presets/grid verification failed: {cap:?}"
+            "Modular fixture plate presets verification failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-/// Pure read-only verifier for modular fixture plate locating pins & bolt-down clamps.
-pub fn verify_fixture_plate_pins_and_clamps(
+/// Pure read-only verifier for modular fixture plate hole pattern & Top Z Ref.
+pub fn verify_fixture_plate_grid_and_zref(cap: &SetupFixturePlateCapture) -> Result<(), StepError> {
+    if !cap.hole_pattern_and_zref_switched || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Modular fixture plate hole pattern/Z-ref verification failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for current locating pin count on modular fixture plate.
+pub fn verify_fixture_plate_pin_count(
+    cap: &SetupFixturePlateCapture,
+    expected: usize,
+) -> Result<(), StepError> {
+    if cap.current_pin_count != expected || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected {expected} locating pins on modular plate, got {}: {cap:?}",
+            cap.current_pin_count
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Pin 2 as active reference datum pin.
+pub fn verify_fixture_plate_pin2_ref_datum(
     cap: &SetupFixturePlateCapture,
 ) -> Result<(), StepError> {
-    if !cap.plate_added_via_menu
-        || cap.pins_added_count < 2
-        || !cap.ref_datum_pin_switched
-        || !cap.slot_error_banner_rendered
-        || !cap.pin_snapped_to_valid_hole
-        || !cap.pin_deleted
-        || cap.clamps_added_count < 2
-        || !cap.clamp_snapped_and_rotated
-        || !cap.clamp_deleted
-        || cap.frames_audited < 2
-    {
+    if !cap.ref_datum_pin_switched || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
-            "Modular fixture plate pins/clamps verification failed: {cap:?}"
+            "Pin 2 reference datum check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for fixture plate slot error banner absence after snapping.
+pub fn verify_fixture_plate_slot_error_absent(
+    cap: &SetupFixturePlateCapture,
+) -> Result<(), StepError> {
+    if !cap.slot_error_currently_absent || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "fixture plate slot error absence check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for current bolt-down clamp count on modular fixture plate.
+pub fn verify_fixture_plate_clamp_count(
+    cap: &SetupFixturePlateCapture,
+    expected: usize,
+) -> Result<(), StepError> {
+    if cap.current_clamp_count != expected || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "expected {expected} bolt-down clamps on modular plate, got {}: {cap:?}",
+            cap.current_clamp_count
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for clamp yaw rotation and grid snap.
+pub fn verify_fixture_plate_clamp_yaw_and_snap(
+    cap: &SetupFixturePlateCapture,
+) -> Result<(), StepError> {
+    if !cap.clamp_snapped_and_rotated || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "clamp yaw rotation & grid snap check failed: {cap:?}"
         )));
     }
     Ok(())
@@ -839,63 +1400,158 @@ pub fn verify_fixture_plate_pins_and_clamps(
 /// Pure read-only composite verifier retained for unit tests.
 #[cfg(test)]
 pub fn verify_setup_fixture_plate(cap: &SetupFixturePlateCapture) -> Result<(), StepError> {
-    verify_fixture_plate_presets_and_grid(cap)?;
-    verify_fixture_plate_pins_and_clamps(cap)?;
-    if cap.frames_audited < 10 {
-        return Err(StepError::Assertion(format!(
-            "Modular fixture plate frames_audited too low: {}",
-            cap.frames_audited
-        )));
-    }
-    Ok(())
-}
-
-fn then_verify_fixture_plate_presets_and_grid(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .fixture_plate
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixture_plate".to_string()))?;
-    verify_fixture_plate_presets_and_grid(cap)
-}
-
-fn then_verify_fixture_plate_pins_and_clamps(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .fixture_plate
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixture_plate".to_string()))?;
-    verify_fixture_plate_pins_and_clamps(cap)
-}
-
-/// Pure read-only verifier for multi-part inclusion toggle & XY arrangement.
-pub fn verify_multipart_inclusion_and_arrange(
-    cap: &SetupMultiPartCapture,
-) -> Result<(), StepError> {
-    if cap.initial_part_count < 2
-        || !cap.excluded_and_reincluded_part
-        || !cap.arranged_parts_in_xy
-        || cap.frames_audited < 2
+    verify_fixture_plate_presets(cap)?;
+    verify_fixture_plate_grid_and_zref(cap)?;
+    if cap.pins_added_count < 2
+        || !cap.ref_datum_pin_switched
+        || !cap.slot_error_banner_rendered
+        || !cap.pin_snapped_to_valid_hole
+        || !cap.pin_deleted
+        || cap.clamps_added_count < 2
+        || !cap.clamp_snapped_and_rotated
+        || !cap.clamp_deleted
+        || cap.frames_audited < 10
     {
         return Err(StepError::Assertion(format!(
-            "Multi-part inclusion/XY arrange verification failed: {cap:?}"
+            "Modular fixture plate composite verification failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-/// Pure read-only verifier for multi-part 3D placement gizmo modes & orientation presets.
-pub fn verify_multipart_gizmo_and_presets(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+fn then_verify_fixture_plate_presets(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_presets(fixture_plate_cap(world)?)
+}
+
+fn then_verify_fixture_plate_grid_and_zref(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_grid_and_zref(fixture_plate_cap(world)?)
+}
+
+fn then_verify_fixture_plate_has_2_pins(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_pin_count(fixture_plate_cap(world)?, 2)
+}
+
+fn then_verify_fixture_plate_pin2_ref_datum(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_pin2_ref_datum(fixture_plate_cap(world)?)
+}
+
+fn then_verify_fixture_plate_slot_error_absent(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_slot_error_absent(fixture_plate_cap(world)?)
+}
+
+fn then_verify_fixture_plate_has_1_pin(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_pin_count(fixture_plate_cap(world)?, 1)
+}
+
+fn then_verify_fixture_plate_has_2_clamps(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_clamp_count(fixture_plate_cap(world)?, 2)
+}
+
+fn then_verify_fixture_plate_clamp_yaw_and_snap(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_clamp_yaw_and_snap(fixture_plate_cap(world)?)
+}
+
+fn then_verify_fixture_plate_has_1_clamp(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_fixture_plate_clamp_count(fixture_plate_cap(world)?, 1)
+}
+
+fn multi_part_cap(world: &BddWorld) -> Result<&SetupMultiPartCapture, StepError> {
+    world
+        .gui_state
+        .inspectors_r3_p45
+        .multi_part
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("multi_part".to_string()))
+}
+
+/// Pure read-only verifier for Excluded badge rendered in multi-part Setup Inspector.
+pub fn verify_multipart_excluded_badge(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if cap.initial_part_count < 2 || !cap.excluded_badge_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part Excluded badge check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for beta_cover currently excluded in setup.
+pub fn verify_multipart_beta_excluded(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if cap.initial_part_count < 2 || !cap.beta_currently_excluded || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part beta_cover excluded check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for all setup part models currently included.
+pub fn verify_multipart_all_included(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if cap.initial_part_count < 2 || !cap.all_parts_currently_included || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part all-included check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for XY part arrangement separation.
+pub fn verify_multipart_arranged_xy(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if cap.initial_part_count < 2 || !cap.arranged_parts_in_xy || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part XY arrange check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for placement gizmo currently enabled in translate mode.
+pub fn verify_multipart_gizmo_translate(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if !cap.gizmo_currently_enabled || !cap.gizmo_mode_is_translate || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part translate gizmo check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for placement gizmo currently enabled in rotate mode.
+pub fn verify_multipart_gizmo_rotate(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if !cap.gizmo_currently_enabled || !cap.gizmo_mode_is_rotate || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part rotate gizmo check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for placement gizmo currently inactive.
+pub fn verify_multipart_gizmo_inactive(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if cap.gizmo_currently_enabled || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part inactive gizmo check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for applying 4 per-part orientation presets.
+pub fn verify_multipart_presets_applied(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
     if cap.initial_part_count < 2
-        || cap.gizmo_modes_cycled < 3
         || cap.part_orientation_presets_applied < 4
-        || !cap.part_placement_reset
         || cap.frames_audited < 2
     {
         return Err(StepError::Assertion(format!(
-            "Multi-part gizmo/presets verification failed: {cap:?}"
+            "Multi-part orientation presets check failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for Reset Part Placement restoring identity transform.
+pub fn verify_multipart_placement_identity(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
+    if cap.initial_part_count < 2 || !cap.part_placement_reset || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Multi-part identity placement check failed: {cap:?}"
         )));
     }
     Ok(())
@@ -904,33 +1560,53 @@ pub fn verify_multipart_gizmo_and_presets(cap: &SetupMultiPartCapture) -> Result
 /// Pure read-only composite verifier retained for unit tests.
 #[cfg(test)]
 pub fn verify_setup_multipart_placements(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
-    verify_multipart_inclusion_and_arrange(cap)?;
-    verify_multipart_gizmo_and_presets(cap)?;
-    if cap.frames_audited < 10 {
+    if cap.initial_part_count < 2
+        || !cap.excluded_and_reincluded_part
+        || !cap.arranged_parts_in_xy
+        || cap.gizmo_modes_cycled < 3
+        || cap.part_orientation_presets_applied < 4
+        || !cap.part_placement_reset
+        || cap.frames_audited < 10
+    {
         return Err(StepError::Assertion(format!(
-            "Multi-part placements frames_audited too low: {}",
-            cap.frames_audited
+            "Multi-part placements composite verification failed: {cap:?}"
         )));
     }
     Ok(())
 }
 
-fn then_verify_multipart_inclusion_and_arrange(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .multi_part
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("multi_part".to_string()))?;
-    verify_multipart_inclusion_and_arrange(cap)
+fn then_verify_multipart_excluded_badge(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_excluded_badge(multi_part_cap(world)?)
 }
 
-fn then_verify_multipart_gizmo_and_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .multi_part
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("multi_part".to_string()))?;
-    verify_multipart_gizmo_and_presets(cap)
+fn then_verify_multipart_beta_excluded(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_beta_excluded(multi_part_cap(world)?)
+}
+
+fn then_verify_multipart_all_included(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_all_included(multi_part_cap(world)?)
+}
+
+fn then_verify_multipart_arranged_xy(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_arranged_xy(multi_part_cap(world)?)
+}
+
+fn then_verify_multipart_gizmo_translate(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_gizmo_translate(multi_part_cap(world)?)
+}
+
+fn then_verify_multipart_gizmo_rotate(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_gizmo_rotate(multi_part_cap(world)?)
+}
+
+fn then_verify_multipart_gizmo_inactive(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_gizmo_inactive(multi_part_cap(world)?)
+}
+
+fn then_verify_multipart_presets_applied(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_presets_applied(multi_part_cap(world)?)
+}
+
+fn then_verify_multipart_placement_identity(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_multipart_placement_identity(multi_part_cap(world)?)
 }

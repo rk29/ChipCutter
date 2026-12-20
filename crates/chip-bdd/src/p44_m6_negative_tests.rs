@@ -222,6 +222,10 @@ fn p44_m6_negative_modals_and_sketch_verifiers() {
         project_tools_before: 0,
         project_tools_after_embed: 1,
         project_tools_after_undo: 0,
+        global_tools_before: 10,
+        global_tools_after: 11,
+        presets_before: 1,
+        presets_after: 2,
     };
     assert!(verify_tool_library_modal_capture(&base_tl).is_ok());
     let mut bad_tl = base_tl;
@@ -239,6 +243,12 @@ fn p44_m6_negative_modals_and_sketch_verifiers() {
         custom_machine_cloned_edited_deleted: true,
         builtin_post_readonly: true,
         custom_post_cloned_edited_deleted: true,
+        machine_save_dir: None,
+        post_save_dir: None,
+        builtin_machine_id: String::new(),
+        custom_machine_id: None,
+        builtin_post_id: String::new(),
+        custom_post_id: None,
     };
     assert!(verify_machine_post_modals_capture(&base_mp).is_ok());
     let mut bad_mp = base_mp;

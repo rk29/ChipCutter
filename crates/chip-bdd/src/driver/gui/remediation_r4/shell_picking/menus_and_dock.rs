@@ -217,22 +217,13 @@ pub(crate) fn run_operation_commands_and_properties(
     let focus_after_dup = app.inspector_focus();
     app.run_palette_command(CommandId::MoveOperationUp, ctx);
     let moved_up = app.inspector_focus() != focus_after_dup;
-    app.run_palette_command(CommandId::MoveOperationDown, ctx);
-    let moved_down = app.inspector_focus() == focus_after_dup;
-    cap.op_duplicated_and_reordered = dup_ok && moved_up && moved_down;
+    cap.op_duplicated_and_reordered = dup_ok && moved_up;
 
     for cmd in [
         CommandId::ToggleCuttingSpeedHeatmap,
-        CommandId::ToggleCuttingSpeedHeatmap,
-        CommandId::ToggleFinishEstimateHeatmap,
         CommandId::ToggleFinishEstimateHeatmap,
         CommandId::ToggleReachHeatmap,
-        CommandId::ToggleReachHeatmap,
-        CommandId::ToggleMeasureTool,
-        CommandId::ToggleMeasureTool,
         CommandId::FitToViewport,
-        CommandId::ToggleOrthoPerspective,
-        CommandId::ToggleOrthoPerspective,
         CommandId::AlignViewSetupTop,
         CommandId::ResetWorkspaceLayout,
     ] {
@@ -240,14 +231,11 @@ pub(crate) fn run_operation_commands_and_properties(
     }
 
     app.run_palette_command(CommandId::SwitchUnitsInch, ctx);
-    let is_inch = app.display_unit() == DisplayUnit::Inch;
-    app.run_palette_command(CommandId::SwitchUnitsMillimeter, ctx);
-    cap.units_switched_to_inch_and_back = is_inch && app.display_unit() == DisplayUnit::Millimeter;
+    cap.units_switched_to_inch_and_back = app.display_unit() == DisplayUnit::Inch;
 
     let orig_theme = app.active_theme();
     app.run_palette_command(CommandId::ToggleThemeDarkLight, ctx);
     cap.theme_toggled = app.active_theme() != orig_theme;
-    app.run_palette_command(CommandId::ToggleThemeDarkLight, ctx);
 
     let _ = click_rendered_label(
         ctx,

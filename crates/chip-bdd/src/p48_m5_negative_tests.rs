@@ -71,10 +71,18 @@ use crate::{
                     verify_m8_viewport_rotary_sector_and_gpu_cylinder,
                 },
                 settings_sim_vp::{
-                    verify_r4_gcode_export_safety_gates, verify_r4_gcode_preview_tabs_and_profile,
-                    verify_r4_settings_section_group,
-                    verify_r4_simulation_scrub_tolerances_and_metrology,
-                    verify_r4_simulation_transport_and_playback,
+                    verify_r4_gcode_export_safety_gates,
+                    verify_r4_gcode_preview_profile_and_backplot,
+                    verify_r4_gcode_preview_split_and_inspector, verify_r4_machine_manager_applied,
+                    verify_r4_machine_manager_cloned, verify_r4_machine_manager_cloned_absent,
+                    verify_r4_machine_manager_count_decreased,
+                    verify_r4_machine_manager_edited_tabs, verify_r4_machine_manager_search,
+                    verify_r4_machine_manager_stability, verify_r4_settings_section_group,
+                    verify_r4_simulation_at_end, verify_r4_simulation_gouge_tol_default,
+                    verify_r4_simulation_metrology_cards, verify_r4_simulation_multi_setup_summary,
+                    verify_r4_simulation_next_op_and_tool, verify_r4_simulation_paused,
+                    verify_r4_simulation_playing, verify_r4_simulation_scrub_dist,
+                    verify_r4_simulation_stepped_backward, verify_r4_simulation_stepped_forward,
                 },
                 shell_picking::{
                     verify_r4_async_corrupt_asset, verify_r4_async_valid_loaders,
@@ -84,7 +92,8 @@ use crate::{
                     verify_r4_operation_commands_and_properties,
                     verify_r4_top_menus_and_setup_actions,
                     verify_r4_viewport_picking_sketch_tabs_measure_gizmo,
-                    verify_r4_viewport_picking_wcs_and_ops,
+                    verify_r4_viewport_picking_wcs_and_ops, verify_r4_workspace_in_backplot_mode,
+                    verify_r4_workspace_in_cam_mode,
                 },
                 wizards_sketch::{
                     verify_r4_import_modal_single, verify_r4_sketch_editor_entities_and_controls,
@@ -95,11 +104,12 @@ use crate::{
         },
         params::{
             AsyncCorruptAssetParam, BottomWorkspacePaneParam, BrowserCtxUndoAction,
-            BrowserNodeMenuCategoryParam, BrowserSetupMenuCategoryParam, GuiWorkholdingWizard,
-            ImportDialogFormatParam, InteractiveSketchShapeParam, M8ModalOptionsParam,
-            MouseNavPresetParam, OpPasses25dStrategyParam, PartPatternUiMode, RawStockModeChoice,
-            SettingsSectionGroupParam, SetupInspectorTabParam, SpecialtyInspectorCardParam,
-            ViewportOverlayKindParam, WcsOriginSourceChoice, WorkholdingFixtureCatalogParam,
+            BrowserNodeMenuCategoryParam, BrowserSetupMenuCategoryParam, GizmoDragHandleParam,
+            GuiWorkholdingWizard, ImportDialogFormatParam, InteractiveSketchShapeParam,
+            M8ModalOptionsParam, MouseNavPresetParam, OpPasses25dStrategyParam, PartPatternUiMode,
+            RawStockModeChoice, SettingsSectionGroupParam, SetupInspectorTabParam,
+            SpecialtyInspectorCardParam, ViewportOverlayKindParam, WallFinishToggleParam,
+            WaterlineStepdownModeParam, WcsOriginSourceChoice, WorkholdingFixtureCatalogParam,
             WorkholdingWizardParam,
         },
     },
@@ -184,6 +194,9 @@ fn p48_m5_all_new_step_param_enums_validate_strictly() {
     assert_step_param_hygiene::<AsyncCorruptAssetParam>();
     assert_step_param_hygiene::<SpecialtyInspectorCardParam>();
     assert_step_param_hygiene::<M8ModalOptionsParam>();
+    assert_step_param_hygiene::<WaterlineStepdownModeParam>();
+    assert_step_param_hygiene::<WallFinishToggleParam>();
+    assert_step_param_hygiene::<GizmoDragHandleParam>();
 }
 
 #[test]
@@ -326,6 +339,10 @@ fn p48_m5_inspectors_modals_granular_verifiers_reject_defects() {
         project_tools_before: 1,
         project_tools_after_embed: 2,
         project_tools_after_undo: 1,
+        global_tools_before: 10,
+        global_tools_after: 11,
+        presets_before: 1,
+        presets_after: 2,
     };
     assert!(verify_tool_library_create_edit_preset(&tl).is_ok());
     assert!(verify_tool_library_clone_delete(&tl).is_ok());
@@ -348,6 +365,12 @@ fn p48_m5_inspectors_modals_granular_verifiers_reject_defects() {
         custom_machine_cloned_edited_deleted: true,
         builtin_post_readonly: true,
         custom_post_cloned_edited_deleted: true,
+        machine_save_dir: None,
+        post_save_dir: None,
+        builtin_machine_id: String::new(),
+        custom_machine_id: None,
+        builtin_post_id: String::new(),
+        custom_post_id: None,
     };
     assert!(verify_machine_manager_modal(&mp).is_ok());
     assert!(verify_post_profile_modal(&mp).is_ok());
@@ -465,6 +488,7 @@ fn p48_m5_r3_granular_verifiers_reject_defects() {
         pure_2d_stock_rendered: true,
         undo_restored_stock: true,
         frames_audited: 2,
+        ..Default::default()
     };
     assert!(verify_single_raw_stock_mode(&stock_step, RawStockModeChoice::FixedBox).is_ok());
     assert!(verify_single_raw_stock_mode(&stock_step, RawStockModeChoice::RelativeBox).is_err());
@@ -497,6 +521,7 @@ fn p48_m5_r3_granular_verifiers_reject_defects() {
         duplicate_toggle_and_delete_worked: true,
         rotary_and_heights_tabs_exercised: true,
         frames_audited: 2,
+        ..Default::default()
     };
     assert!(verify_fixture_catalog_family(&fix_cat, WorkholdingFixtureCatalogParam::Vise).is_ok());
     let mut bad_fix = fix_cat.clone();
@@ -575,32 +600,76 @@ fn p48_m5_r4_settings_sim_wizards_and_shell_verifiers_reject_defects() {
         backplot_gcode_viewer_rendered: true,
         exotic_glyph_violations: Vec::new(),
     };
-    assert!(verify_r4_gcode_preview_tabs_and_profile(&gc_cap).is_ok());
+    assert!(verify_r4_gcode_preview_split_and_inspector(&gc_cap).is_ok());
+    assert!(verify_r4_gcode_preview_profile_and_backplot(&gc_cap).is_ok());
     assert!(verify_r4_gcode_export_safety_gates(&gc_cap).is_ok());
     gc_cap.backplot_gcode_viewer_rendered = false;
-    assert!(verify_r4_gcode_preview_tabs_and_profile(&gc_cap).is_err());
+    assert!(verify_r4_gcode_preview_profile_and_backplot(&gc_cap).is_err());
+    gc_cap.split_file_count = 0;
+    assert!(verify_r4_gcode_preview_split_and_inspector(&gc_cap).is_err());
     gc_cap.crash_safety_gate_stability = None;
     assert!(verify_r4_gcode_export_safety_gates(&gc_cap).is_err());
 
+    let mut mm_cap = crate::driver::GuiR4MachineManagerCapture {
+        modal_stability: Some(valid_stability("mm")),
+        tabs_visited: 3,
+        search_filtered_machines: true,
+        machine_count_before: 5,
+        machine_count_after: 6,
+        cloned_custom_machine_id: Some("custom_1".to_string()),
+        cloned_machine_still_present: true,
+        edited_travel_and_spindle: true,
+        edited_rotary_and_tools_tab: true,
+        applied_as_project_and_default: true,
+        deleted_custom_machine: false,
+        machine_count_restored: false,
+    };
+    assert!(verify_r4_machine_manager_stability(&mm_cap).is_ok());
+    assert!(verify_r4_machine_manager_search(&mm_cap).is_ok());
+    assert!(verify_r4_machine_manager_cloned(&mm_cap).is_ok());
+    assert!(verify_r4_machine_manager_edited_tabs(&mm_cap).is_ok());
+    assert!(verify_r4_machine_manager_applied(&mm_cap).is_ok());
+    mm_cap.machine_count_before = 6;
+    mm_cap.machine_count_after = 5;
+    mm_cap.cloned_machine_still_present = false;
+    mm_cap.deleted_custom_machine = true;
+    assert!(verify_r4_machine_manager_count_decreased(&mm_cap).is_ok());
+    assert!(verify_r4_machine_manager_cloned_absent(&mm_cap).is_ok());
+    mm_cap.cloned_machine_still_present = true;
+    assert!(verify_r4_machine_manager_cloned_absent(&mm_cap).is_err());
+
     let mut sim_cap = GuiR4SimulationUiCapture {
         pane_frames_audited: 4,
-        transport_start_and_end_worked: true,
-        transport_step_forward_back_worked: true,
-        transport_next_op_and_tool_worked: true,
-        play_pause_advanced_time: true,
+        total_time_sec: 12.0,
+        time_before_sec: 3.0,
+        current_time_sec: 12.0,
+        is_playing_now: true,
+        scrub_by_distance_now: true,
+        gouge_tol_matches_default: true,
         speed_multiplier_changed: true,
-        scrub_distance_mode_toggled: true,
-        tolerances_customized_and_reset: true,
         metrology_and_finish_cards_rendered: true,
         multi_setup_summary_rendered: true,
         exotic_glyph_violations: Vec::new(),
+        ..Default::default()
     };
-    assert!(verify_r4_simulation_transport_and_playback(&sim_cap).is_ok());
-    assert!(verify_r4_simulation_scrub_tolerances_and_metrology(&sim_cap).is_ok());
-    sim_cap.play_pause_advanced_time = false;
-    assert!(verify_r4_simulation_transport_and_playback(&sim_cap).is_err());
-    sim_cap.tolerances_customized_and_reset = false;
-    assert!(verify_r4_simulation_scrub_tolerances_and_metrology(&sim_cap).is_err());
+    assert!(verify_r4_simulation_at_end(&sim_cap).is_ok());
+    assert!(verify_r4_simulation_stepped_forward(&sim_cap).is_ok());
+    assert!(verify_r4_simulation_next_op_and_tool(&sim_cap).is_ok());
+    assert!(verify_r4_simulation_playing(&sim_cap).is_ok());
+    assert!(verify_r4_simulation_scrub_dist(&sim_cap, true).is_ok());
+    assert!(verify_r4_simulation_gouge_tol_default(&sim_cap).is_ok());
+    assert!(verify_r4_simulation_metrology_cards(&sim_cap).is_ok());
+    assert!(verify_r4_simulation_multi_setup_summary(&sim_cap).is_ok());
+    sim_cap.current_time_sec = 2.5;
+    assert!(verify_r4_simulation_stepped_backward(&sim_cap).is_ok());
+    sim_cap.is_playing_now = false;
+    assert!(verify_r4_simulation_paused(&sim_cap).is_ok());
+    assert!(verify_r4_simulation_playing(&sim_cap).is_err());
+    sim_cap.scrub_by_distance_now = false;
+    assert!(verify_r4_simulation_scrub_dist(&sim_cap, false).is_ok());
+    assert!(verify_r4_simulation_scrub_dist(&sim_cap, true).is_err());
+    sim_cap.gouge_tol_matches_default = false;
+    assert!(verify_r4_simulation_gouge_tol_default(&sim_cap).is_err());
 
     let mut ww = GuiR4WorkholdingWizardCapture {
         wizard: GuiWorkholdingWizard::SoftJaw,
@@ -755,7 +824,13 @@ fn p48_m5_r4_settings_sim_wizards_and_shell_verifiers_reject_defects() {
         workspace_restored_to_cam_mode: true,
     };
     assert!(verify_r4_extended_mcp_controls_positive(&mcp).is_ok());
+    assert!(verify_r4_workspace_in_backplot_mode(&mcp).is_ok());
+    assert!(verify_r4_workspace_in_cam_mode(&mcp).is_ok());
     assert!(verify_r4_extended_mcp_controls_invalid(&mcp).is_ok());
+    mcp.backplot_opened_and_passed = false;
+    assert!(verify_r4_workspace_in_backplot_mode(&mcp).is_err());
+    mcp.workspace_restored_to_cam_mode = false;
+    assert!(verify_r4_workspace_in_cam_mode(&mcp).is_err());
     mcp.invalid_tool_errors_rejected = 16;
     assert!(verify_r4_extended_mcp_controls_invalid(&mcp).is_err());
     mcp.focus_kinds_succeeded = 7;

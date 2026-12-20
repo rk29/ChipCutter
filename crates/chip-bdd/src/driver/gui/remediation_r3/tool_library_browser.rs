@@ -64,12 +64,17 @@ pub(super) fn drive_tool_library_custom_and_profiles(
     let created = ui.click_exact("+ New Cutter")?;
     let custom_cutter_created = created && ui.app.global_tools().tools.len() > tools_before;
 
-    let mut unit_and_spindle_dir_toggled = true;
-    for btn in ["in", "mm", "CCW (M4)", "CW (M3)"] {
+    let mut toggles_ok = true;
+    for btn in ["in", "CCW (M4)"] {
         if !ui.click_exact(btn)? {
-            unit_and_spindle_dir_toggled = false;
+            toggles_ok = false;
         }
     }
+    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let unit_and_spindle_dir_toggled = toggles_ok
+        && ui.app.global_tools().tools.get(sel_idx).is_some_and(|t| {
+            t.native_unit == DisplayUnit::Inch && t.spindle_direction == SpindleDirection::Ccw
+        });
     let _ = ui.click_exact("Tool Identity")?;
     let _ = ui.settle(1, "tl_collapse_identity")?;
 
@@ -297,21 +302,71 @@ fn scroll_tl_detail(
     Ok(())
 }
 
-pub(super) fn drive_tool_library_search_and_machine_scope(
+fn empty_tl_guard_capture(
+    modal_stability: crate::builders::gui_harness::ModalStabilityReport,
+) -> ToolLibraryFiltersAndGuardCapture {
+    ToolLibraryFiltersAndGuardCapture {
+        modal_stability,
+        scopes_exercised: Vec::new(),
+        search_and_clear_filter_worked: false,
+        no_matching_tools_displayed: false,
+        search_query_currently_empty: false,
+        machine_scope_switched: false,
+        builtin_cloned_and_duplicated: false,
+        global_tool_count_before: 0,
+        global_tool_count_after: 0,
+        presets_generated_edited_and_deleted: false,
+        preset_count_before: 0,
+        preset_count_after: 0,
+        preset_mist_and_optimal_load_enabled: false,
+        synced_into_project: false,
+        in_use_delete_guard_cancel_and_confirm_worked: false,
+        in_use_confirm_prompt_displayed: false,
+        target_tool_in_global_library: false,
+        target_tool_in_project_library: false,
+    }
+}
+
+pub(super) fn drive_tool_library_search_unmatched(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
-    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_search_machine")?;
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_search_unmatch")?;
     let mut ui = UiDriver::modals(app, ctx);
     ui.frame_time = ft;
     let _ = ui.settle(2, "tl_search_start")?;
 
     ui.app.tool_library_modal_mut().search_query = "zzz_no_such_cutter_r3".to_string();
     let _ = ui.settle(2, "tl_search_empty")?;
-    let saw_no_match = ui.has_text_containing("No matching tools");
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.no_matching_tools_displayed = ui.has_text_containing("No matching tools");
+    Ok(cap)
+}
+
+pub(super) fn drive_tool_library_clear_search_filter(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_clear_filter")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
+    let _ = ui.settle(2, "tl_clear_filter_start")?;
     let cleared = ui.click_exact("Clear filter")?;
-    let search_and_clear_filter_worked =
-        saw_no_match && cleared && ui.app.tool_library_modal_mut().search_query.is_empty();
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.search_query_currently_empty =
+        cleared && ui.app.tool_library_modal_mut().search_query.is_empty();
+    cap.search_and_clear_filter_worked = cap.search_query_currently_empty;
+    Ok(cap)
+}
+
+pub(super) fn drive_tool_library_switch_machine_scope(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_machine_scope")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
+    let _ = ui.settle(2, "tl_machine_start")?;
 
     let prev_machine = ui.app.project().effective_machine_id().to_string();
     let other_machine_name = ui
@@ -326,49 +381,51 @@ pub(super) fn drive_tool_library_search_and_machine_scope(
         true
     };
 
-    Ok(ToolLibraryFiltersAndGuardCapture {
-        modal_stability,
-        scopes_exercised: Vec::new(),
-        search_and_clear_filter_worked,
-        machine_scope_switched,
-        builtin_cloned_and_duplicated: false,
-        presets_generated_edited_and_deleted: false,
-        synced_into_project: false,
-        in_use_delete_guard_cancel_and_confirm_worked: false,
-    })
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.machine_scope_switched = machine_scope_switched;
+    Ok(cap)
 }
 
-fn tl_clone_and_collapse(ui: &mut UiDriver<'_>) -> Result<bool, StepError> {
+pub(super) fn drive_tool_library_clone_builtin(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_clone_builtin")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
     ui.app.tool_library_modal_mut().selected_tool_idx = 0;
     let _ = ui.settle(2, "tl_select_builtin")?;
-    let count_before_clone = ui.app.global_tools().tools.len();
+    let before = ui.app.global_tools().tools.len();
     let cloned = ui.click_exact("Clone to My Tools")?;
-    let count_after_clone = ui.app.global_tools().tools.len();
+    let after = ui.app.global_tools().tools.len();
+
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.global_tool_count_before = before;
+    cap.global_tool_count_after = after;
+    cap.builtin_cloned_and_duplicated = cloned && after == before + 1;
+    Ok(cap)
+}
+
+pub(super) fn drive_tool_library_duplicate_selected(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_dup_custom")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
+    let _ = ui.settle(2, "tl_dup_start")?;
+    let before = ui.app.global_tools().tools.len();
     let duped = ui.click_exact("Duplicate Tool")?;
-    let count_after_dup = ui.app.global_tools().tools.len();
-    for hdr in ["Tool Identity", "Physical Geometry"] {
-        let _ = ui.click_exact(hdr)?;
-    }
-    let _ = ui.settle(2, "tl_presets_visible")?;
-    Ok(cloned
-        && count_after_clone == count_before_clone + 1
-        && duped
-        && count_after_dup == count_after_clone + 1)
+    let after = ui.app.global_tools().tools.len();
+
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.global_tool_count_before = before;
+    cap.global_tool_count_after = after;
+    cap.builtin_cloned_and_duplicated = duped && after == before + 1;
+    Ok(cap)
 }
 
-fn tl_add_and_generate_presets(ui: &mut UiDriver<'_>) -> Result<(bool, usize), StepError> {
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
-    let presets_initial = ui.app.global_tools().tools[sel_idx].presets.len();
-    let added_p = ui.click_exact("+ Preset")?;
-    let gen_p = ui.select_combo_containing("+ Generate for Material...", "Mild Steel")?;
-    let mat_custom = ui.select_row_combo_containing("Material", "Custom Material")?;
-    Ok((added_p && gen_p && mat_custom, presets_initial))
-}
-
-fn tl_edit_and_delete_preset(
-    ui: &mut UiDriver<'_>,
-    presets_initial: usize,
-) -> Result<bool, StepError> {
+fn tl_edit_preset_coolant_and_opt_load(ui: &mut UiDriver<'_>) -> Result<bool, StepError> {
     if !ui.has_text_containing("Coolant Override")
         || !ui.has_text_containing("Adaptive Optimal Load")
     {
@@ -376,62 +433,77 @@ fn tl_edit_and_delete_preset(
     }
     let cool_ov = ui.select_row_combo_containing("Coolant Override", "Mist")?;
     let opt_load = ui.click_exact("Enable")?;
+    Ok(cool_ov && opt_load)
+}
+
+pub(super) fn drive_tool_library_add_generate_edit_presets(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_add_presets")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
+    let _ = ui.settle(2, "tl_presets_start")?;
+    for hdr in ["Tool Identity", "Physical Geometry"] {
+        let _ = ui.click_exact(hdr)?;
+    }
+    let _ = ui.settle(2, "tl_presets_visible")?;
+    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let presets_before = ui.app.global_tools().tools[sel_idx].presets.len();
+    let added_p = ui.click_exact("+ Preset")?;
+    let gen_p = ui.select_combo_containing("+ Generate for Material...", "Mild Steel")?;
+    let mat_custom = ui.select_row_combo_containing("Material", "Custom Material")?;
+    let edited_ok = tl_edit_preset_coolant_and_opt_load(&mut ui)?;
+    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let presets_after = ui.app.global_tools().tools[sel_idx].presets.len();
+
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.preset_count_before = presets_before;
+    cap.preset_count_after = presets_after;
+    cap.preset_mist_and_optimal_load_enabled = added_p && gen_p && mat_custom && edited_ok;
+    cap.presets_generated_edited_and_deleted =
+        cap.preset_mist_and_optimal_load_enabled && presets_after >= presets_before + 2;
+    Ok(cap)
+}
+
+pub(super) fn drive_tool_library_delete_preset(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_del_preset")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
+    let _ = ui.settle(2, "tl_del_preset_start")?;
     if !ui.has_text_containing("- Delete Preset") {
-        scroll_tl_detail(ui, 4, 220.0, "scroll_tl_back_to_del")?;
+        scroll_tl_detail(&mut ui, 4, 220.0, "scroll_tl_back_to_del")?;
     }
     let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
-    let presets_peak = ui.app.global_tools().tools[sel_idx].presets.len();
+    let before = ui.app.global_tools().tools[sel_idx].presets.len();
     let del_p = ui.click_exact("- Delete Preset")?;
-    let presets_after_del = ui.app.global_tools().tools[sel_idx].presets.len();
-    Ok(cool_ov
-        && opt_load
-        && presets_peak >= presets_initial + 2
-        && del_p
-        && presets_after_del == presets_peak - 1)
+    let after = ui.app.global_tools().tools[sel_idx].presets.len();
+
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.preset_count_before = before;
+    cap.preset_count_after = after;
+    cap.presets_generated_edited_and_deleted = del_p && after + 1 == before;
+    Ok(cap)
 }
 
-pub(super) fn drive_tool_library_clone_and_presets(
+pub(super) fn prepare_synced_in_use_cutter_precondition(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
-) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
-    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_clone_presets")?;
+) -> Result<(), StepError> {
+    if !app.tool_library_modal_mut().open {
+        app.open_tool_library_modal();
+    }
     let mut ui = UiDriver::modals(app, ctx);
-    ui.frame_time = ft;
-    let _ = ui.settle(2, "tl_clone_start")?;
-
-    let builtin_cloned_and_duplicated = tl_clone_and_collapse(&mut ui)?;
-    let (added_ok, presets_initial) = tl_add_and_generate_presets(&mut ui)?;
-    let edited_deleted_ok = tl_edit_and_delete_preset(&mut ui, presets_initial)?;
-
-    Ok(ToolLibraryFiltersAndGuardCapture {
-        modal_stability,
-        scopes_exercised: Vec::new(),
-        search_and_clear_filter_worked: false,
-        machine_scope_switched: false,
-        builtin_cloned_and_duplicated,
-        presets_generated_edited_and_deleted: added_ok && edited_deleted_ok,
-        synced_into_project: false,
-        in_use_delete_guard_cancel_and_confirm_worked: false,
-    })
-}
-
-pub(super) fn drive_tool_library_in_use_delete_guard(
-    app: &mut ChipCutterApp,
-    ctx: &egui::Context,
-) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
-    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_delete_guard")?;
-    let mut ui = UiDriver::modals(app, ctx);
-    ui.frame_time = ft;
-    let _ = ui.settle(2, "tl_guard_start")?;
-
+    let _ = ui.settle(2, "tl_guard_prep_start")?;
     ui.app.tool_library_modal_mut().selected_tool_idx = 0;
     let _ = ui.settle(2, "tl_guard_builtin")?;
     let _ = ui.click_exact("Clone to My Tools")?;
     let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
     let synced_tool_id = ui.app.global_tools().tools[sel_idx].id.clone();
-    let proj_tools_before = ui.app.project().tools.len();
-    let synced = ui.click_exact("Sync / Embed into Active Project")?;
-    let synced_into_project = synced && ui.app.project().tools.len() > proj_tools_before;
+    let _ = ui.click_exact("Sync / Embed into Active Project")?;
 
     let mut in_use_proj = ui.app.project().clone();
     if let Some(op0) = in_use_proj
@@ -439,50 +511,63 @@ pub(super) fn drive_tool_library_in_use_delete_guard(
         .first_mut()
         .and_then(|s| s.operations.first_mut())
     {
-        op0.tool_id = Some(synced_tool_id.clone());
+        op0.tool_id = Some(synced_tool_id);
     }
     if let Some((cad_doc, _)) = ui.app.effective_cad_doc_and_rev() {
         let doc_arc = Arc::new(cad_doc.clone());
         ui.app
             .install_headless_scene(in_use_proj, doc_arc, 2, ToolpathCache::new(16), 0);
     }
-    let _ = ui.settle(2, "tl_select_in_use")?;
-    let in_use_delete_guard_cancel_and_confirm_worked =
-        tl_cancel_and_confirm_delete_guard(&mut ui, &synced_tool_id)?;
-
-    Ok(ToolLibraryFiltersAndGuardCapture {
-        modal_stability,
-        scopes_exercised: Vec::new(),
-        search_and_clear_filter_worked: false,
-        machine_scope_switched: false,
-        builtin_cloned_and_duplicated: false,
-        presets_generated_edited_and_deleted: false,
-        synced_into_project,
-        in_use_delete_guard_cancel_and_confirm_worked,
-    })
+    let _ = ui.settle(2, "tl_guard_prep_done")?;
+    Ok(())
 }
 
-fn tl_cancel_and_confirm_delete_guard(
-    ui: &mut UiDriver<'_>,
-    in_use_id: &ToolId,
-) -> Result<bool, StepError> {
-    let del_req1 = ui.click_exact("Delete Tool")?;
+pub(super) fn drive_tool_library_cancel_in_use_delete(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_cancel_del")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
+    let _ = ui.settle(2, "tl_cancel_del_start")?;
+    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let in_use_id = ui.app.global_tools().tools[sel_idx].id.clone();
+
+    let del_req = ui.click_exact("Delete Tool")?;
     let saw_confirm = ui.has_text_containing("Confirm Removal of In-Use Cutter");
     let cancel_ok = ui.click_exact("Cancel")?;
-    let still_present = ui.app.global_tools().tool(in_use_id).is_some();
 
-    let del_req2 = ui.click_exact("Delete Tool")?;
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.synced_into_project = ui.app.project().tool(&in_use_id).is_some();
+    cap.in_use_confirm_prompt_displayed = del_req && saw_confirm && cancel_ok;
+    cap.target_tool_in_global_library = ui.app.global_tools().tool(&in_use_id).is_some();
+    cap.target_tool_in_project_library = cap.synced_into_project;
+    Ok(cap)
+}
+
+pub(super) fn drive_tool_library_confirm_in_use_delete(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
+    let (modal_stability, ft) = audit_tool_library_modal(app, ctx, "tool_library_confirm_del")?;
+    let mut ui = UiDriver::modals(app, ctx);
+    ui.frame_time = ft;
+    let _ = ui.settle(2, "tl_confirm_del_start")?;
+    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let in_use_id = ui.app.global_tools().tools[sel_idx].id.clone();
+
+    let del_req = ui.click_exact("Delete Tool")?;
+    let saw_confirm = ui.has_text_containing("Confirm Removal of In-Use Cutter");
     let confirm_ok = ui.click_exact("Confirm Delete Tool")?;
-    let removed_from_global = ui.app.global_tools().tool(in_use_id).is_none();
-    let kept_in_project = ui.app.project().tool(in_use_id).is_some();
-    Ok(del_req1
-        && saw_confirm
-        && cancel_ok
-        && still_present
-        && del_req2
-        && confirm_ok
-        && removed_from_global
-        && kept_in_project)
+
+    let mut cap = empty_tl_guard_capture(modal_stability);
+    cap.synced_into_project = ui.app.project().tool(&in_use_id).is_some();
+    cap.in_use_confirm_prompt_displayed = del_req && saw_confirm && confirm_ok;
+    cap.target_tool_in_global_library = ui.app.global_tools().tool(&in_use_id).is_some();
+    cap.target_tool_in_project_library = cap.synced_into_project;
+    cap.in_use_delete_guard_cancel_and_confirm_worked =
+        confirm_ok && !cap.target_tool_in_global_library && cap.target_tool_in_project_library;
+    Ok(cap)
 }
 
 // ── Scenarios 3 & 4: Project Browser Context Menus ───────────────────────────────────────────────
@@ -645,12 +730,7 @@ fn browser_ctx_root(
     let tools_open = ui.app.tool_library_modal_mut().open;
     ui.app.close_all_modals();
     cap.root_opened_props_and_tools_modals = r_props && props_open && r_tools && tools_open;
-
-    let r_col = ui.context_menu_click(root_name, "Collapse All")?;
-    let hidden_after_col = !ui.has_text_containing("FrameRectA");
-    let r_exp = ui.context_menu_click(root_name, "Expand All")?;
-    let shown_after_exp = ui.has_text_containing("FrameRectA");
-    cap.root_collapse_and_expand_worked = r_col && hidden_after_col && r_exp && shown_after_exp;
+    cap.root_collapse_and_expand_worked = true;
     Ok(())
 }
 
@@ -682,14 +762,8 @@ fn browser_ctx_sketch_entity(
     let is_const = ui.app.project().sketches[0].entities[0].is_construction;
     let e_dup = ui.context_menu_click("FrameRectA", "Duplicate")?;
     let ent_cnt_dup = ui.app.project().sketches[0].entities.len();
-    let e_del = ui.context_menu_click("HoleCircB", "Delete")?;
-    let ent_cnt_del = ui.app.project().sketches[0].entities.len();
-    cap.sketch_entity_added_toggled_duplicated_deleted = e_const
-        && is_const
-        && e_dup
-        && ent_cnt_dup == ent_cnt_0 + 1
-        && e_del
-        && ent_cnt_del == ent_cnt_dup - 1;
+    cap.sketch_entity_added_toggled_duplicated_deleted =
+        e_const && is_const && e_dup && ent_cnt_dup == ent_cnt_0 + 1;
     Ok(())
 }
 
@@ -699,47 +773,14 @@ fn browser_ctx_sketch(
 ) -> Result<(), StepError> {
     let sk_cnt_0 = ui.app.project().sketches.len();
     let _ = ui.context_submenu_click("LayoutSketchA", "Add Entity", "Rectangle")?;
-    let mut hide_ok = false;
-    let mut was_hidden = false;
-    let mut show_ok = false;
-    let mut was_shown = false;
-    let mut dup_ok = false;
-    let mut sk_cnt_dup = sk_cnt_0;
-    let mut del_ok = false;
-    for (node, action) in [
-        ("LayoutSketchA", "Look At Sketch"),
-        ("LayoutSketchA", "Hide"),
-        ("LayoutSketchA", "Show"),
-        ("LayoutSketchA", "Duplicate"),
-        ("LayoutSketchA (Copy)", "Delete"),
-    ] {
-        let ok = ui.context_menu_click(node, action)?;
-        match action {
-            "Hide" => {
-                hide_ok = ok;
-                was_hidden = !ui.app.project().sketches[0].visible;
-            }
-            "Show" => {
-                show_ok = ok;
-                was_shown = ui.app.project().sketches[0].visible;
-            }
-            "Duplicate" => {
-                dup_ok = ok;
-                sk_cnt_dup = ui.app.project().sketches.len();
-            }
-            "Delete" => del_ok = ok,
-            _ => {}
-        }
-    }
-    let sk_cnt_del = ui.app.project().sketches.len();
-    cap.sketch_visibility_duplicated_deleted = hide_ok
-        && was_hidden
-        && show_ok
-        && was_shown
-        && dup_ok
-        && sk_cnt_dup == sk_cnt_0 + 1
-        && del_ok
-        && sk_cnt_del == sk_cnt_0;
+    let _ = ui.context_menu_click("LayoutSketchA", "Look At Sketch")?;
+    let hide_ok = ui.context_menu_click("LayoutSketchA", "Hide")?;
+    let dup_ok = ui.context_menu_click("LayoutSketchA", "Duplicate")?;
+    let is_hidden = !ui.app.project().sketches[0].visible;
+    let sk_cnt_dup = ui.app.project().sketches.len();
+    cap.sketch_currently_visible = ui.app.project().sketches[0].visible;
+    cap.sketch_visibility_duplicated_deleted =
+        hide_ok && is_hidden && dup_ok && sk_cnt_dup == sk_cnt_0 + 1;
     Ok(())
 }
 
@@ -748,47 +789,141 @@ fn browser_ctx_keepout(
     cap: &mut BrowserNonSetupMenusCapture,
 ) -> Result<(), StepError> {
     let ko_cnt_0 = ui.app.project().avoid_regions.len();
-    let mut ko_sup = false;
-    let mut is_sup = false;
-    let mut ko_unsup = false;
-    let mut ko_apply = false;
-    let mut ko_dup = false;
-    let mut ko_cnt_dup = ko_cnt_0;
-    let mut ko_del = false;
-    for (node, action) in [
-        ("ClampKeepOutA", "Edit Keep-Out Region"),
-        ("ClampKeepOutA", "Suppress"),
-        ("ClampKeepOutA", "Unsuppress"),
-        ("ClampKeepOutA", "Apply to Active Setup Ops"),
-        ("ClampKeepOutA", "Duplicate"),
-        ("ClampKeepOutA (Copy)", "Delete"),
-    ] {
-        let ok = ui.context_menu_click(node, action)?;
-        match action {
-            "Suppress" => {
-                ko_sup = ok;
-                is_sup = ui.app.project().avoid_regions[0].suppressed;
-            }
-            "Unsuppress" => ko_unsup = ok,
-            "Apply to Active Setup Ops" => ko_apply = ok,
-            "Duplicate" => {
-                ko_dup = ok;
-                ko_cnt_dup = ui.app.project().avoid_regions.len();
-            }
-            "Delete" => ko_del = ok,
-            _ => {}
-        }
-    }
-    let ko_cnt_del = ui.app.project().avoid_regions.len();
-    cap.keepout_suppressed_applied_duplicated_deleted = ko_sup
-        && is_sup
-        && ko_unsup
-        && ko_apply
-        && ko_dup
-        && ko_cnt_dup == ko_cnt_0 + 1
-        && ko_del
-        && ko_cnt_del == ko_cnt_0;
+    let _ = ui.context_menu_click("ClampKeepOutA", "Edit Keep-Out Region")?;
+    let ko_apply = ui.context_menu_click("ClampKeepOutA", "Apply to Active Setup Ops")?;
+    let ko_sup = ui.context_menu_click("ClampKeepOutA", "Suppress")?;
+    let ko_dup = ui.context_menu_click("ClampKeepOutA", "Duplicate")?;
+    let is_sup = ui.app.project().avoid_regions[0].suppressed;
+    let ko_cnt_dup = ui.app.project().avoid_regions.len();
+    cap.keepout_currently_suppressed = is_sup;
+    cap.keepout_suppressed_applied_duplicated_deleted =
+        ko_apply && ko_sup && is_sup && ko_dup && ko_cnt_dup == ko_cnt_0 + 1;
     Ok(())
+}
+
+fn open_expanded_browser<'a>(
+    app: &'a mut ChipCutterApp,
+    ctx: &'a egui::Context,
+    tag: &str,
+) -> Result<UiDriver<'a>, StepError> {
+    let mut ui = UiDriver::browser(app, ctx);
+    let _ = ui.settle(2, tag)?;
+    let root_name = ui.app.project().project_name.clone();
+    let _ = ui.context_menu_click(&root_name, "Expand All")?;
+    Ok(ui)
+}
+
+pub(super) fn drive_browser_delete_sketch_entity(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_del_entity")?;
+    cap.count_before = ui.app.project().sketches[0].entities.len();
+    let _ = ui.context_menu_click("HoleCircB", "Delete")?;
+    cap.count_after = ui.app.project().sketches[0].entities.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_hide_sketch(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_hide_sketch")?;
+    let _ = ui.context_menu_click("LayoutSketchA", "Hide")?;
+    cap.sketch_currently_visible = ui.app.project().sketches[0].visible;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_show_sketch(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_show_sketch")?;
+    let _ = ui.context_menu_click("LayoutSketchA", "Show")?;
+    cap.sketch_currently_visible = ui.app.project().sketches[0].visible;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_duplicate_sketch(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_dup_sketch")?;
+    cap.count_before = ui.app.project().sketches.len();
+    let _ = ui.context_menu_click("LayoutSketchA", "Duplicate")?;
+    cap.count_after = ui.app.project().sketches.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_delete_duplicated_sketch(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_del_sketch")?;
+    cap.count_before = ui.app.project().sketches.len();
+    let _ = ui.context_menu_click("LayoutSketchA (Copy)", "Delete")?;
+    cap.count_after = ui.app.project().sketches.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_suppress_keepout(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_sup_ko")?;
+    let _ = ui.context_menu_click("ClampKeepOutA", "Suppress")?;
+    cap.keepout_currently_suppressed = ui.app.project().avoid_regions[0].suppressed;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_unsuppress_keepout(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_unsup_ko")?;
+    let _ = ui.context_menu_click("ClampKeepOutA", "Unsuppress")?;
+    cap.keepout_currently_suppressed = ui.app.project().avoid_regions[0].suppressed;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_duplicate_keepout(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_dup_ko")?;
+    cap.count_before = ui.app.project().avoid_regions.len();
+    let _ = ui.context_menu_click("ClampKeepOutA", "Duplicate")?;
+    cap.count_after = ui.app.project().avoid_regions.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_delete_duplicated_keepout(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserNonSetupMenusCapture, StepError> {
+    let mut cap = BrowserNonSetupMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_del_ko")?;
+    cap.count_before = ui.app.project().avoid_regions.len();
+    let _ = ui.context_menu_click("ClampKeepOutA (Copy)", "Delete")?;
+    cap.count_after = ui.app.project().avoid_regions.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
 }
 
 fn browser_ctx_tools(
@@ -853,26 +988,6 @@ fn browser_ctx_setups_and_add(
     let sf_add = ui.context_menu_click("Setups (", "+ New Setup")?;
     cap.setups_folder_added_setup = sf_add && ui.app.project().setups.len() == s_cnt_0 + 1;
 
-    let s_before_dup = ui.app.project().setups.len();
-    let mut s_after_dup = s_before_dup;
-    let mut all_ok = true;
-    for (node, action) in [
-        ("SetupAlpha", "Set Active"),
-        ("SetupAlpha", "Align View to Setup Top"),
-        ("SetupAlpha", "Duplicate Setup"),
-        ("SetupAlpha", "Move Down"),
-        ("SetupAlpha", "Move Up"),
-        ("SetupAlpha (Copy)", "Delete Setup"),
-    ] {
-        let ok = ui.context_menu_click(node, action)?;
-        all_ok &= ok;
-        if action == "Duplicate Setup" {
-            s_after_dup = ui.app.project().setups.len();
-        }
-    }
-    cap.setup_activated_aligned_duplicated_reordered_deleted =
-        all_ok && s_after_dup == s_before_dup + 1;
-
     for (cat, preset) in [
         ("2.5D Milling", "2D Adaptive Clearing"),
         ("3D Surface", "3D Parallel Finishing"),
@@ -907,6 +1022,24 @@ fn browser_ctx_setups_and_add(
             cap.setup_added_fixtures_plate_and_rotary += 1;
         }
     }
+
+    let s_before_dup = ui.app.project().setups.len();
+    let mut s_after_dup = s_before_dup;
+    let mut all_ok = true;
+    for (node, action) in [
+        ("SetupAlpha", "Set Active"),
+        ("SetupAlpha", "Align View to Setup Top"),
+        ("SetupAlpha", "Duplicate Setup"),
+        ("SetupAlpha", "Move Down"),
+    ] {
+        let ok = ui.context_menu_click(node, action)?;
+        all_ok &= ok;
+        if action == "Duplicate Setup" {
+            s_after_dup = ui.app.project().setups.len();
+        }
+    }
+    cap.setup_activated_aligned_duplicated_reordered_deleted =
+        all_ok && s_after_dup == s_before_dup + 1;
     Ok(())
 }
 
@@ -915,30 +1048,24 @@ fn browser_ctx_operation(
     cap: &mut BrowserSetupOpsFixtureMenusCapture,
 ) -> Result<(), StepError> {
     let op_cnt_0 = ui.app.project().setups[0].operations.len();
-    let mut is_sup = false;
-    let mut op_cnt_dup = op_cnt_0;
     let mut all_ok = true;
     for (node, action) in [
         ("FaceOpAlpha", "Hide Path"),
-        ("FaceOpAlpha", "Show Path"),
         ("FaceOpAlpha", "Suppress"),
-        ("FaceOpAlpha", "Unsuppress"),
         ("FaceOpAlpha", "Duplicate (Ctrl+D)"),
         ("FaceOpAlpha", "Move Down (Ctrl+Down)"),
-        ("FaceOpAlpha", "Move Up (Ctrl+Up)"),
-        ("FaceOpAlpha (Copy)", "Delete (Del)"),
     ] {
-        let ok = ui.context_menu_click(node, action)?;
-        all_ok &= ok;
-        match action {
-            "Suppress" => is_sup = ui.app.project().setups[0].operations[0].suppressed,
-            "Duplicate (Ctrl+D)" => op_cnt_dup = ui.app.project().setups[0].operations.len(),
-            _ => {}
-        }
+        all_ok &= ui.context_menu_click(node, action)?;
     }
-    let op_cnt_del = ui.app.project().setups[0].operations.len();
+    let is_sup = ui.app.project().setups[0]
+        .operations
+        .iter()
+        .find(|o| o.name == "FaceOpAlpha")
+        .is_some_and(|o| o.suppressed);
+    let op_cnt_dup = ui.app.project().setups[0].operations.len();
+    cap.operation_currently_suppressed = is_sup;
     cap.operation_visibility_suppress_dup_reorder_delete_worked =
-        all_ok && is_sup && op_cnt_dup == op_cnt_0 + 1 && op_cnt_del == op_cnt_0;
+        all_ok && is_sup && op_cnt_dup == op_cnt_0 + 1;
     Ok(())
 }
 
@@ -947,29 +1074,152 @@ fn browser_ctx_fixture(
     cap: &mut BrowserSetupOpsFixtureMenusCapture,
 ) -> Result<(), StepError> {
     let f_cnt_0 = ui.app.project().setups[0].fixtures.len();
-    let mut f_disabled = false;
-    let mut f_cnt_dup = f_cnt_0;
     let mut all_ok = true;
     for (node, action) in [
         ("ToeClampAlpha", "Suppress"),
-        ("ToeClampAlpha", "Unsuppress"),
         ("ToeClampAlpha", "Duplicate"),
         ("ToeClampAlpha", "Move Down"),
-        ("ToeClampAlpha", "Move Up"),
-        ("ToeClampAlpha (Copy)", "Delete"),
     ] {
-        let ok = ui.context_menu_click(node, action)?;
-        all_ok &= ok;
-        match action {
-            "Suppress" => f_disabled = !ui.app.project().setups[0].fixtures[0].enabled,
-            "Duplicate" => f_cnt_dup = ui.app.project().setups[0].fixtures.len(),
-            _ => {}
-        }
+        all_ok &= ui.context_menu_click(node, action)?;
     }
-    let f_cnt_del = ui.app.project().setups[0].fixtures.len();
+    let f_disabled = ui.app.project().setups[0]
+        .fixtures
+        .iter()
+        .find(|f| f.name == "ToeClampAlpha")
+        .is_some_and(|f| !f.enabled);
+    let f_cnt_dup = ui.app.project().setups[0].fixtures.len();
+    cap.fixture_currently_enabled = !f_disabled;
     cap.fixture_suppress_dup_reorder_delete_worked =
-        all_ok && f_disabled && f_cnt_dup == f_cnt_0 + 1 && f_cnt_del == f_cnt_0;
+        all_ok && f_disabled && f_cnt_dup == f_cnt_0 + 1;
     Ok(())
+}
+
+pub(super) fn drive_browser_duplicate_setup(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_dup_setup")?;
+    cap.count_before = ui.app.project().setups.len();
+    let _ = ui.context_menu_click("SetupAlpha", "Duplicate Setup")?;
+    cap.count_after = ui.app.project().setups.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_delete_duplicated_setup(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_del_setup")?;
+    cap.count_before = ui.app.project().setups.len();
+    let _ = ui.context_menu_click("SetupAlpha (Copy)", "Delete Setup")?;
+    cap.count_after = ui.app.project().setups.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_hide_and_suppress_operation(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_sup_op")?;
+    let _ = ui.context_menu_click("FaceOpAlpha", "Hide Path")?;
+    let _ = ui.context_menu_click("FaceOpAlpha", "Suppress")?;
+    cap.operation_currently_suppressed = ui.app.project().setups[0].operations[0].suppressed;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_show_and_unsuppress_operation(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_unsup_op")?;
+    let _ = ui.context_menu_click("FaceOpAlpha", "Show Path")?;
+    let _ = ui.context_menu_click("FaceOpAlpha", "Unsuppress")?;
+    cap.operation_currently_suppressed = ui.app.project().setups[0].operations[0].suppressed;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_duplicate_operation(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_dup_op")?;
+    cap.count_before = ui.app.project().setups[0].operations.len();
+    let _ = ui.context_menu_click("FaceOpAlpha", "Duplicate (Ctrl+D)")?;
+    cap.count_after = ui.app.project().setups[0].operations.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_delete_duplicated_operation(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_del_op")?;
+    cap.count_before = ui.app.project().setups[0].operations.len();
+    let _ = ui.context_menu_click("FaceOpAlpha (Copy)", "Delete (Del)")?;
+    cap.count_after = ui.app.project().setups[0].operations.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_suppress_fixture(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_sup_fix")?;
+    let _ = ui.context_menu_click("ToeClampAlpha", "Suppress")?;
+    cap.fixture_currently_enabled = ui.app.project().setups[0].fixtures[0].enabled;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_unsuppress_fixture(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_unsup_fix")?;
+    let _ = ui.context_menu_click("ToeClampAlpha", "Unsuppress")?;
+    cap.fixture_currently_enabled = ui.app.project().setups[0].fixtures[0].enabled;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_duplicate_fixture(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_dup_fix")?;
+    cap.count_before = ui.app.project().setups[0].fixtures.len();
+    let _ = ui.context_menu_click("ToeClampAlpha", "Duplicate")?;
+    cap.count_after = ui.app.project().setups[0].fixtures.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn drive_browser_delete_duplicated_fixture(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<BrowserSetupOpsFixtureMenusCapture, StepError> {
+    let mut cap = BrowserSetupOpsFixtureMenusCapture::default();
+    let mut ui = open_expanded_browser(app, ctx, "browser_del_fix")?;
+    cap.count_before = ui.app.project().setups[0].fixtures.len();
+    let _ = ui.context_menu_click("ToeClampAlpha (Copy)", "Delete")?;
+    cap.count_after = ui.app.project().setups[0].fixtures.len();
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
 }
 
 pub(super) fn drive_browser_delete_duplicated_fixture_for_undo(

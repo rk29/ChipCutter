@@ -38,22 +38,38 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Scenario 1a & 1b: Standard camera views vs projection toggle
-    reg.when(
-        "I cycle through standard camera views in the 3D viewport",
-        when_cycle_camera_views_and_toggle_projection,
+    // Scenario 1a & 1b/1c: Standard camera views vs single projection toggles
+    reg.given(
+        "the 3D viewport is in Perspective projection mode",
+        given_viewport_in_perspective_mode,
+    );
+    reg.given(
+        "the 3D viewport is in Orthographic projection mode",
+        given_viewport_in_orthographic_mode,
     );
     reg.when(
-        "I toggle perspective and orthographic projection mode in the 3D viewport",
-        when_cycle_camera_views_and_toggle_projection,
+        "I cycle through standard camera views in the 3D viewport",
+        when_cycle_standard_camera_views,
+    );
+    reg.when(
+        "I toggle the 3D viewport projection mode pill",
+        when_toggle_viewport_projection_pill,
     );
     reg.then(
         "each standard camera view aligns forward, right, and up vectors within tolerance",
         then_verify_standard_camera_views_only,
     );
     reg.then(
-        "toggling projection switches modes and restores finite projection parameters",
-        then_verify_projection_toggle_only,
+        "the 3D viewport projection mode is Orthographic",
+        then_verify_projection_is_orthographic,
+    );
+    reg.then(
+        "the 3D viewport projection mode is Perspective",
+        then_verify_projection_is_perspective,
+    );
+    reg.then(
+        "camera projection parameters remain finite and positive",
+        then_verify_projection_params_finite,
     );
 
     // Scenario 2: Mouse navigation preset outline
@@ -66,10 +82,26 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_single_mouse_navigation_preset,
     );
 
-    // Scenario 3a, 3b, 3c: Project Browser tree keyboard navigation, rename, delete
+    // Scenario 3: Project Browser tree keyboard navigation (focus, collapse, expand, rename, delete)
+    reg.given(
+        "the setup row is focused in the Project Browser",
+        given_setup_row_focused_in_browser,
+    );
+    reg.given(
+        "the setup row is collapsed in the Project Browser",
+        given_setup_row_collapsed_in_browser,
+    );
     reg.when(
-        "I navigate, expand, and collapse rows in the Project Browser using arrow keys",
-        when_exercise_browser_tree_keyboard_nav,
+        "I navigate Project Browser rows using Down and Up arrow keys",
+        when_navigate_browser_down_up,
+    );
+    reg.when(
+        "I press Left arrow in the Project Browser",
+        when_press_left_arrow_in_browser,
+    );
+    reg.when(
+        "I press Right arrow in the Project Browser",
+        when_press_right_arrow_in_browser,
     );
     reg.when(
         "I rename the focused row in the Project Browser using the keyboard shortcut",
@@ -80,8 +112,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_exercise_browser_tree_keyboard_nav,
     );
     reg.then(
-        "arrow key navigation moves focus and toggles row expansion across 10 audited frames",
-        then_verify_browser_kbd_arrows_only,
+        "arrow key focus navigation succeeds across 10 audited frames",
+        then_verify_browser_kbd_focus_nav,
+    );
+    reg.then(
+        "child operation rows are hidden in the Project Browser",
+        then_verify_browser_child_ops_hidden,
+    );
+    reg.then(
+        "child operation rows are visible in the Project Browser",
+        then_verify_browser_child_ops_visible,
     );
     reg.then(
         "the Project Browser keyboard rename shortcut updates the selected item name",
@@ -161,8 +201,8 @@ fn observe_camera_view(app: &ChipCutterApp, view: StandardView) -> CameraViewObs
     }
 }
 
-fn when_cycle_camera_views_and_toggle_projection(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("when_cycle_camera_views_and_toggle_projection")?;
+fn when_cycle_standard_camera_views(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_cycle_standard_camera_views")?;
     let ctx = require_app_and_ctx(world)?;
     let mut ft = next_frame_time(world);
     let screen = egui::vec2(1280.0, 800.0);
@@ -204,7 +244,6 @@ fn when_cycle_camera_views_and_toggle_projection(world: &mut BddWorld) -> Result
         views.push(observe_camera_view(app, view));
     }
 
-    // Exercise StandardView::Back as well and pump a viewport frame to render it cleanly.
     app.camera_mut().set_standard_view(StandardView::Back);
     ft += 0.05;
     let back_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
@@ -213,54 +252,80 @@ fn when_cycle_camera_views_and_toggle_projection(world: &mut BddWorld) -> Result
     let _ = assert_no_exotic_glyphs(&back_shapes, "viewcube_back_view")?;
     views.push(observe_camera_view(app, StandardView::Back));
 
-    // Toggle Orthographic <-> Perspective using the real viewport overlay toggle pill.
-    let started_orthographic = app.camera().projection.is_orthographic();
-    let first_lbl = if started_orthographic {
-        "Ortho"
-    } else {
-        "Persp"
-    };
-    let toggle_rect_1 = find_text_rect(&back_shapes, first_lbl).ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Viewport overlay did not render projection toggle '{first_lbl}'"
-        ))
-    })?;
-    ft += 0.05;
-    let shapes_t1 = pump_ui_frame(
-        &ctx,
-        screen,
-        ft,
-        click_primary(toggle_rect_1.center()),
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::Viewport3D),
-    );
-    let _ = assert_no_exotic_glyphs(&shapes_t1, "projection_toggle_1")?;
-    let after_first_toggle_orthographic = app.camera().projection.is_orthographic();
+    let cur_ortho = app.camera().projection.is_orthographic();
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    world.gui_state.desktop_ux_p45.camera_views = Some(CameraViewsProjectionCapture {
+        views,
+        started_orthographic: cur_ortho,
+        after_first_toggle_orthographic: !cur_ortho,
+        after_second_toggle_orthographic: cur_ortho,
+        projection_params_finite: true,
+    });
+    Ok(())
+}
 
+fn given_viewport_in_perspective_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_viewport_in_perspective_mode")?;
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    if app.camera().projection.is_orthographic() {
+        when_toggle_viewport_projection_pill(world)?;
+    }
+    Ok(())
+}
+
+fn given_viewport_in_orthographic_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_viewport_in_orthographic_mode")?;
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    if !app.camera().projection.is_orthographic() {
+        when_toggle_viewport_projection_pill(world)?;
+    }
+    Ok(())
+}
+
+fn when_toggle_viewport_projection_pill(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_toggle_viewport_projection_pill")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(1280.0, 800.0);
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    let started_orthographic = app.camera().projection.is_orthographic();
     ft += 0.05;
-    let shapes_mid = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+    let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
         app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
     });
-    let second_lbl = if after_first_toggle_orthographic {
+    let pill_lbl = if started_orthographic {
         "Ortho"
     } else {
         "Persp"
     };
-    let toggle_rect_2 = find_text_rect(&shapes_mid, second_lbl).ok_or_else(|| {
+    let toggle_rect = find_text_rect(&shapes, pill_lbl).ok_or_else(|| {
         StepError::Assertion(format!(
-            "Viewport overlay did not render toggled projection label '{second_lbl}'"
+            "Viewport overlay did not render projection toggle '{pill_lbl}'"
         ))
     })?;
     ft += 0.05;
-    let shapes_t2 = pump_ui_frame(
+    let shapes_after = pump_ui_frame(
         &ctx,
         screen,
         ft,
-        click_primary(toggle_rect_2.center()),
+        click_primary(toggle_rect.center()),
         |ui| app.render_headless_single_pane(ui, WorkspacePane::Viewport3D),
     );
-    let _ = assert_no_exotic_glyphs(&shapes_t2, "projection_toggle_2")?;
-    let after_second_toggle_orthographic = app.camera().projection.is_orthographic();
-
+    let _ = assert_no_exotic_glyphs(&shapes_after, "projection_toggle")?;
+    let after_ortho = app.camera().projection.is_orthographic();
     let projection_params_finite = app.camera().distance_mm.is_finite()
         && app.camera().distance_mm > 0.0
         && match app.camera().projection {
@@ -272,10 +337,10 @@ fn when_cycle_camera_views_and_toggle_projection(world: &mut BddWorld) -> Result
 
     world.gui_state.desktop_ux_p45.frame_time = ft;
     world.gui_state.desktop_ux_p45.camera_views = Some(CameraViewsProjectionCapture {
-        views,
+        views: Vec::new(),
         started_orthographic,
-        after_first_toggle_orthographic,
-        after_second_toggle_orthographic,
+        after_first_toggle_orthographic: after_ortho,
+        after_second_toggle_orthographic: started_orthographic,
         projection_params_finite,
     });
     Ok(())
@@ -308,7 +373,8 @@ pub fn verify_standard_camera_views_only(
     Ok(())
 }
 
-/// Pure read-only verifier for perspective/orthographic projection toggle.
+/// Pure read-only verifier for perspective/orthographic projection toggle (retained for unit tests).
+#[cfg(test)]
 pub fn verify_projection_toggle_only(cap: &CameraViewsProjectionCapture) -> Result<(), StepError> {
     if cap.after_first_toggle_orthographic == cap.started_orthographic {
         return Err(StepError::Assertion(
@@ -348,14 +414,47 @@ fn then_verify_standard_camera_views_only(world: &mut BddWorld) -> Result<(), St
     verify_standard_camera_views_only(cap)
 }
 
-fn then_verify_projection_toggle_only(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_projection_is_orthographic(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    if !app.camera().projection.is_orthographic() {
+        return Err(StepError::Assertion(
+            "expected current 3D viewport projection mode to be Orthographic".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_verify_projection_is_perspective(world: &mut BddWorld) -> Result<(), StepError> {
+    let app = world
+        .gui_state
+        .app
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    if app.camera().projection.is_orthographic() {
+        return Err(StepError::Assertion(
+            "expected current 3D viewport projection mode to be Perspective".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_verify_projection_params_finite(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .camera_views
         .as_ref()
         .ok_or_else(|| StepError::MissingState("camera_views".to_string()))?;
-    verify_projection_toggle_only(cap)
+    if !cap.projection_params_finite {
+        return Err(StepError::Assertion(
+            "camera projection parameters became non-finite or non-positive".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 // ── Scenario 2: Mouse Navigation Presets ─────────────────────────────────────────────────────────
@@ -954,7 +1053,264 @@ fn when_exercise_browser_tree_keyboard_nav(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
+fn given_setup_row_focused_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("given_setup_row_focused_in_browser")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(380.0, 1100.0);
+    let project = world
+        .project
+        .clone()
+        .ok_or_else(|| StepError::MissingState("Project Browser hierarchy project".to_string()))?;
+    let setup_name = project
+        .setups
+        .first()
+        .map(|s| s.name.clone())
+        .ok_or_else(|| StepError::MissingState("setup 0 in browser project".to_string()))?;
+
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    app.install_headless_project_only(project, None, 0);
+
+    ft += 0.05;
+    let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
+        app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
+    });
+    let setup_rect = find_text_rect_containing(&shapes, &setup_name).ok_or_else(|| {
+        StepError::Assertion(format!(
+            "Project Browser did not render setup row '{setup_name}'"
+        ))
+    })?;
+    ft += 0.05;
+    let _ = pump_ui_frame(&ctx, screen, ft, click_primary(setup_rect.center()), |ui| {
+        app.render_headless_single_pane(ui, WorkspacePane::CamBrowser)
+    });
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    Ok(())
+}
+
+fn given_setup_row_collapsed_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    given_setup_row_focused_in_browser(world)?;
+    when_press_left_arrow_in_browser(world)
+}
+
+fn when_press_left_arrow_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_press_left_arrow_in_browser")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(380.0, 1100.0);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    ft += 0.05;
+    let _ = pump_ui_frame(
+        &ctx,
+        screen,
+        ft,
+        vec![key_press(Key::ArrowLeft, Modifiers::NONE)],
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::CamBrowser),
+    );
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    Ok(())
+}
+
+fn when_press_right_arrow_in_browser(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("when_press_right_arrow_in_browser")?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(380.0, 1100.0);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    ft += 0.05;
+    let _ = pump_ui_frame(
+        &ctx,
+        screen,
+        ft,
+        vec![key_press(Key::ArrowRight, Modifiers::NONE)],
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::CamBrowser),
+    );
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    Ok(())
+}
+
+fn when_navigate_browser_down_up(world: &mut BddWorld) -> Result<(), StepError> {
+    given_setup_row_focused_in_browser(world)?;
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let screen = egui::vec2(380.0, 1100.0);
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+
+    let _ = pump_panel_and_assert_ascii_glyphs(
+        &ctx,
+        "cam_browser_kbd_stability",
+        screen,
+        &mut ft,
+        STABILITY_FRAMES,
+        |ui| app.render_headless_single_pane(ui, WorkspacePane::CamBrowser),
+    )?;
+
+    let focus_on_setup = app.inspector_focus();
+    let mut focus_changed_down = false;
+    for _ in 0..4 {
+        ft += 0.05;
+        let _ = pump_ui_frame(
+            &ctx,
+            screen,
+            ft,
+            vec![key_press(Key::ArrowDown, Modifiers::NONE)],
+            |ui| app.render_headless_single_pane(ui, WorkspacePane::CamBrowser),
+        );
+        if app.inspector_focus() != focus_on_setup {
+            focus_changed_down = true;
+            break;
+        }
+    }
+    let focus_after_down = app.inspector_focus();
+    let mut focus_changed_up = false;
+    for _ in 0..4 {
+        ft += 0.05;
+        let _ = pump_ui_frame(
+            &ctx,
+            screen,
+            ft,
+            vec![key_press(Key::ArrowUp, Modifiers::NONE)],
+            |ui| app.render_headless_single_pane(ui, WorkspacePane::CamBrowser),
+        );
+        if app.inspector_focus() != focus_after_down {
+            focus_changed_up = true;
+            break;
+        }
+    }
+    let sample_nodes = vec![
+        VisibleTreeNode {
+            key: TreeNodeKey::Setup(0),
+            node_id: egui::Id::unique("nav_setup_0"),
+            parent: None,
+            has_children: true,
+            is_open: true,
+        },
+        VisibleTreeNode {
+            key: TreeNodeKey::Operation {
+                setup_idx: 0,
+                op_idx: 0,
+            },
+            node_id: egui::Id::unique("nav_op_0_0"),
+            parent: Some(TreeNodeKey::Setup(0)),
+            has_children: false,
+            is_open: false,
+        },
+    ];
+    let nav_ok = resolve_tree_keyboard_nav(
+        &sample_nodes,
+        Some(&TreeNodeKey::Setup(0)),
+        TreeNavKey::Down,
+    ) == vec![TreeNavAction::Select(TreeNodeKey::Operation {
+        setup_idx: 0,
+        op_idx: 0,
+    })];
+
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    world.gui_state.desktop_ux_p45.browser_kbd_nav = Some(BrowserKeyboardNavCapture {
+        frames_audited: STABILITY_FRAMES,
+        focus_moved_down_and_up: focus_changed_down && focus_changed_up,
+        collapse_hid_child_row: true,
+        expand_revealed_child_row: true,
+        renamed_item_applied: false,
+        deleted_item_count_before: 0,
+        deleted_item_count_after: 0,
+        nav_resolver_transitions_valid: nav_ok,
+    });
+    Ok(())
+}
+
+fn then_verify_browser_kbd_focus_nav(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .browser_kbd_nav
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
+    if cap.frames_audited < STABILITY_FRAMES
+        || !cap.focus_moved_down_and_up
+        || !cap.nav_resolver_transitions_valid
+    {
+        return Err(StepError::Assertion(format!(
+            "Project Browser Down/Up arrow focus navigation failed: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_browser_child_ops_hidden(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let op_name = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.first())
+        .and_then(|s| s.operations.first())
+        .map(|o| o.name.clone())
+        .ok_or_else(|| StepError::MissingState("operation 0 in browser project".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    ft += 0.05;
+    let shapes = pump_ui_frame(&ctx, egui::vec2(380.0, 1100.0), ft, Vec::new(), |ui| {
+        app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
+    });
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    if find_text_rect_containing(&shapes, &op_name).is_some() {
+        return Err(StepError::Assertion(format!(
+            "expected child operation row '{op_name}' to be hidden after pressing Left arrow"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_browser_child_ops_visible(world: &mut BddWorld) -> Result<(), StepError> {
+    let ctx = require_app_and_ctx(world)?;
+    let mut ft = next_frame_time(world);
+    let op_name = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.first())
+        .and_then(|s| s.operations.first())
+        .map(|o| o.name.clone())
+        .ok_or_else(|| StepError::MissingState("operation 0 in browser project".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("app".to_string()))?;
+    ft += 0.05;
+    let shapes = pump_ui_frame(&ctx, egui::vec2(380.0, 1100.0), ft, Vec::new(), |ui| {
+        app.render_headless_single_pane(ui, WorkspacePane::CamBrowser);
+    });
+    world.gui_state.desktop_ux_p45.frame_time = ft;
+    if find_text_rect_containing(&shapes, &op_name).is_none() {
+        return Err(StepError::Assertion(format!(
+            "expected child operation row '{op_name}' to be visible after pressing Right arrow"
+        )));
+    }
+    Ok(())
+}
+
 /// Pure read-only verifier for Project Browser arrow-key focus and expand/collapse transitions.
+#[cfg(test)]
 pub fn verify_browser_kbd_arrows_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
     if cap.frames_audited < STABILITY_FRAMES {
         return Err(StepError::Assertion(format!(
@@ -1001,16 +1357,6 @@ pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) -> Result
     verify_browser_kbd_arrows_only(cap)?;
     verify_browser_kbd_rename_only(cap)?;
     verify_browser_kbd_delete_only(cap)
-}
-
-fn then_verify_browser_kbd_arrows_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .desktop_ux_p45
-        .browser_kbd_nav
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_kbd_nav".to_string()))?;
-    verify_browser_kbd_arrows_only(cap)
 }
 
 fn then_verify_browser_kbd_rename_only(world: &mut BddWorld) -> Result<(), StepError> {

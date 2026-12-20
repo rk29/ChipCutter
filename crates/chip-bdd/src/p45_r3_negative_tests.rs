@@ -134,6 +134,7 @@ fn p45_r3_f1_s02_setup_wcs_rejects_missing_origin_or_legacy_migration_failure() 
         fine_z_rot_reset: true,
         undo_recorded: true,
         frames_audited: 14,
+        ..Default::default()
     };
     let valid_origins = vec![
         SetupWcsOriginStepCapture {
@@ -203,6 +204,7 @@ fn p45_r3_f1_s03_setup_fixtures_catalog_rejects_missing_hardware_editors() {
         duplicate_toggle_and_delete_worked: true,
         rotary_and_heights_tabs_exercised: true,
         frames_audited: 20,
+        ..Default::default()
     };
     assert!(verify_setup_fixtures_catalog(&valid).is_ok());
 
@@ -233,6 +235,7 @@ fn p45_r3_f1_s04_setup_fixture_plate_rejects_missing_snap_or_delete() {
         clamp_snapped_and_rotated: true,
         clamp_deleted: true,
         frames_audited: 18,
+        ..Default::default()
     };
     assert!(verify_setup_fixture_plate(&valid).is_ok());
 
@@ -255,6 +258,7 @@ fn p45_r3_f1_s05_setup_multipart_rejects_missing_arrange_or_gizmo() {
         part_orientation_presets_applied: 4,
         part_placement_reset: true,
         frames_audited: 14,
+        ..Default::default()
     };
     assert!(verify_setup_multipart_placements(&valid).is_ok());
 
@@ -291,6 +295,7 @@ fn p45_r3_f2_s01_op_tool_tab_rejects_broken_coupling_or_reset() {
         rct_banner_rendered: true,
         all_overrides_reset: true,
         frames_audited: 18,
+        ..Default::default()
     };
     assert!(verify_op_tool_tab(&valid).is_ok());
 
@@ -318,6 +323,7 @@ fn p45_r3_f2_s02_op_geometry_rejects_missing_rotary_or_keepout() {
         auto_expand_and_sketch_quick_add_worked: true,
         shared_avoid_created_linked_edited_detached: true,
         frames_audited: 24,
+        ..Default::default()
     };
     assert!(verify_op_geometry_tab(&valid).is_ok());
 
@@ -430,11 +436,21 @@ fn p45_r3_f3_s02_tool_library_filters_guard_rejects_missing_scope_or_delete_guar
             ToolLibraryScopeChoice::All,
         ],
         search_and_clear_filter_worked: true,
+        no_matching_tools_displayed: true,
+        search_query_currently_empty: true,
         machine_scope_switched: true,
         builtin_cloned_and_duplicated: true,
+        global_tool_count_before: 10,
+        global_tool_count_after: 11,
         presets_generated_edited_and_deleted: true,
+        preset_count_before: 1,
+        preset_count_after: 3,
+        preset_mist_and_optimal_load_enabled: true,
         synced_into_project: true,
         in_use_delete_guard_cancel_and_confirm_worked: true,
+        in_use_confirm_prompt_displayed: true,
+        target_tool_in_global_library: false,
+        target_tool_in_project_library: true,
     };
     assert!(verify_tool_library_filters_and_guard(&valid).is_ok());
 
@@ -465,6 +481,7 @@ fn p45_r3_f3_s03_browser_non_setup_menus_rejects_failed_actions() {
         keepout_suppressed_applied_duplicated_deleted: true,
         tools_edited_and_unused_pruned: true,
         frames_audited: 24,
+        ..Default::default()
     };
     assert!(verify_browser_non_setup_menus(&valid).is_ok());
 
@@ -494,6 +511,7 @@ fn p45_r3_f3_s04_browser_setup_ops_fixture_menus_rejects_missing_undo_or_categor
         fixture_suppress_dup_reorder_delete_worked: true,
         undo_restored_browser_mutation: true,
         frames_audited: 28,
+        ..Default::default()
     };
     assert!(verify_browser_setup_ops_fixture_menus(&valid).is_ok());
 

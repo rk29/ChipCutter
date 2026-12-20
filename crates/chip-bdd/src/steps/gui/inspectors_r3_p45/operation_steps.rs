@@ -19,35 +19,107 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the workspace contains an operation with compatible and incompatible cutters available in the tool library",
         given_op_tool_library_workspace,
     );
-    reg.when(
-        "I select an incompatible cutter and then assign a compatible cutter in the Operation Inspector Tool tab",
-        when_drive_op_tool_incompat_and_assign,
+    reg.given(
+        "a compatible cutter has been assigned in the Operation Inspector Tool tab",
+        when_drive_op_tool_assign_compatible,
+    );
+    reg.given(
+        "a mismatched material preset is selected in the Operation Inspector Tool tab",
+        when_drive_op_tool_select_mismatched_preset,
+    );
+    reg.given(
+        "the Operation Inspector Tool tab is using Auto derived speeds",
+        given_op_tool_using_derived_preset,
+    );
+    reg.given(
+        "coupled cutting speeds, feeds, and coolant overrides have been edited in the Tool tab",
+        when_drive_op_tool_edit_coupled_feeds,
     );
     reg.when(
-        "I select a mismatched material preset, switch to Use Derived, and save the preset in the Tool tab",
-        when_drive_op_tool_preset_materialize,
+        "I inspect the Operation Inspector Tool tab for an unassigned operation",
+        when_drive_op_tool_inspect_empty,
     );
     reg.when(
-        "I edit coupled cutting speeds, feeds, and coolant overrides and click Reset in the Tool tab",
-        when_drive_op_tool_coupled_feeds_and_reset,
+        "I select an incompatible cutter in the Operation Inspector Tool tab",
+        when_drive_op_tool_select_incompatible,
+    );
+    reg.when(
+        "I assign a compatible cutter in the Operation Inspector Tool tab",
+        when_drive_op_tool_assign_compatible,
+    );
+    reg.when(
+        "I select a mismatched material preset in the Operation Inspector Tool tab",
+        when_drive_op_tool_select_mismatched_preset,
+    );
+    reg.when(
+        "I switch to Use Derived in the Operation Inspector Tool tab",
+        when_drive_op_tool_use_derived_preset,
+    );
+    reg.when(
+        "I click Save Preset in the Operation Inspector Tool tab",
+        when_drive_op_tool_save_derived_preset,
+    );
+    reg.when(
+        "I edit coupled cutting speeds, feeds, and coolant overrides in the Tool tab",
+        when_drive_op_tool_edit_coupled_feeds,
+    );
+    reg.when(
+        "I click Reset in the Operation Inspector Tool tab",
+        when_drive_op_tool_reset_overrides,
     );
     reg.then(
-        "the Operation Inspector Tool tab displays the empty and incompatibility banners and binds the compatible cutter",
-        then_verify_op_tool_incompat_and_assign,
+        "the Operation Inspector Tool tab displays the empty-tool guidance banner",
+        then_verify_op_tool_empty_banner,
     );
     reg.then(
-        "the Operation Inspector Tool tab displays the Mismatch badge, activates Auto derived speeds, and saves a new tool preset",
-        then_verify_op_tool_preset_materialize,
+        "the Operation Inspector Tool tab displays an incompatibility warning",
+        then_verify_op_tool_incompat_warning,
     );
     reg.then(
-        "coupled speeds and feeds update with an RCT banner and clicking Reset restores every override to inherited",
-        then_verify_op_tool_coupled_feeds_and_reset,
+        "the active operation binds the compatible cutter",
+        then_verify_op_tool_compatible_assigned,
+    );
+    reg.then(
+        "the Operation Inspector Tool tab displays the Mismatch badge",
+        then_verify_op_tool_mismatch_badge,
+    );
+    reg.then(
+        "the Operation Inspector Tool tab displays Auto derived speeds",
+        then_verify_op_tool_auto_derived,
+    );
+    reg.then(
+        "the active cutter gains a new saved material preset",
+        then_verify_op_tool_saved_preset,
+    );
+    reg.then(
+        "coupled speed and feed overrides are active on the operation",
+        then_verify_op_tool_coupled_overrides_active,
+    );
+    reg.then(
+        "the Operation Inspector Tool tab displays the RCT banner",
+        then_verify_op_tool_rct_banner,
+    );
+    reg.then(
+        "the active operation coolant override is Mist",
+        then_verify_op_tool_coolant_mist,
+    );
+    reg.then(
+        "every operation speed, feed, and coolant override is inherited",
+        then_verify_op_tool_overrides_inherited,
     );
 
     // ── Geometry, Cutting Area & Keep-Out Regions ────────────────────────────────────────────────
     reg.given(
         "the workspace contains 2D, 3D, and 4th-axis rotary operations with a 3D model, 2D sketches, and shared keep-out regions",
         given_op_geometry_boundaries_workspace,
+    );
+    reg.given(
+        "sketch selections have been quick-added to the 2D pocket operation in the Geometry tab",
+        when_drive_op_geometry_pocket_contour_and_quick_add,
+    );
+    reg.given(
+        "a shared keep-out region has been created and linked in the Geometry tab",
+        when_drive_op_geometry_create_shared_avoid,
     );
     reg.when(
         "I cycle 3D machining boundary sources, silhouette hole fill, and tool containment modes in the Geometry tab",
@@ -58,12 +130,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_drive_op_geometry_rotary_window,
     );
     reg.when(
-        "I toggle 2D pocket and contour cutting areas, pick modes, and sketch quick-select in the Geometry tab",
-        when_drive_op_geometry_pocket_contour_and_picks,
+        "I configure 2D pocket and contour cutting areas and quick-add sketch selections in the Geometry tab",
+        when_drive_op_geometry_pocket_contour_and_quick_add,
     );
     reg.when(
-        "I create a shared keep-out region, toggle Avoid All Setup Fixtures, and detach it to local in the Geometry tab",
-        when_drive_op_geometry_shared_avoid,
+        "I click Clear All in the Operation Inspector Geometry tab",
+        when_drive_op_geometry_clear_selections,
+    );
+    reg.when(
+        "I create a shared keep-out region in the Operation Inspector Geometry tab",
+        when_drive_op_geometry_create_shared_avoid,
+    );
+    reg.when(
+        "I enable Avoid All Setup Fixtures in the Operation Inspector Geometry tab",
+        when_drive_op_geometry_enable_avoid_all_fixtures,
+    );
+    reg.when(
+        "I detach the linked shared keep-out region to local in the Geometry tab",
+        when_drive_op_geometry_detach_shared_avoid,
     );
     reg.then(
         "all 4 boundary sources and 3 tool containment modes update and silhouette fill-through-holes toggles",
@@ -74,12 +158,32 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_op_geometry_rotary_window,
     );
     reg.then(
-        "pocket boundary mode, 6 pick modes, sketch quick-add and clear, and contour stock clipping all update",
-        then_verify_op_geometry_pocket_contour_and_picks,
+        "pocket boundary mode and 6 pick modes update",
+        then_verify_op_geometry_pocket_and_picks,
     );
     reg.then(
-        "the shared keep-out region count increments and fixture avoidance and local detachment both succeed",
-        then_verify_op_geometry_shared_avoid,
+        "the 2D pocket operation contains the quick-added sketch selections",
+        then_verify_op_geometry_selections_non_empty,
+    );
+    reg.then(
+        "contour stock clipping toggles",
+        then_verify_op_geometry_contour_clip_toggled,
+    );
+    reg.then(
+        "the 2D pocket operation selection list is empty",
+        then_verify_op_geometry_selections_cleared,
+    );
+    reg.then(
+        "the project shared keep-out region count increases by 1",
+        then_verify_op_geometry_shared_avoid_created,
+    );
+    reg.then(
+        "Avoid All Setup Fixtures is enabled on the active operation",
+        then_verify_op_geometry_avoid_all_fixtures,
+    );
+    reg.then(
+        "the active operation has a local keep-out region with no shared keep-out link",
+        then_verify_op_geometry_detached_to_local,
     );
 
     // ── 2.5D & Specialty Passes (9-row Scenario Outline) ─────────────────────────────────────────
@@ -151,16 +255,41 @@ fn dispatch_op_tool(world: &mut BddWorld, req: GuiR3Request) -> Result<(), StepE
     }
 }
 
-fn when_drive_op_tool_incompat_and_assign(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_op_tool(world, GuiR3Request::OpToolTabIncompatAndAssign)
+fn when_drive_op_tool_inspect_empty(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabInspectEmpty)
 }
 
-fn when_drive_op_tool_preset_materialize(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_op_tool(world, GuiR3Request::OpToolTabPresetMaterialize)
+fn when_drive_op_tool_select_incompatible(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabSelectIncompatible)
 }
 
-fn when_drive_op_tool_coupled_feeds_and_reset(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_op_tool(world, GuiR3Request::OpToolTabCoupledFeedsAndReset)
+fn when_drive_op_tool_assign_compatible(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabAssignCompatible)
+}
+
+fn when_drive_op_tool_select_mismatched_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabSelectMismatchedPreset)
+}
+
+fn when_drive_op_tool_use_derived_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabUseDerivedPreset)
+}
+
+fn given_op_tool_using_derived_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    when_drive_op_tool_select_mismatched_preset(world)?;
+    when_drive_op_tool_use_derived_preset(world)
+}
+
+fn when_drive_op_tool_save_derived_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabSaveDerivedPreset)
+}
+
+fn when_drive_op_tool_edit_coupled_feeds(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabEditCoupledFeeds)
+}
+
+fn when_drive_op_tool_reset_overrides(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_tool(world, GuiR3Request::OpToolTabResetOverrides)
 }
 
 fn given_op_geometry_boundaries_workspace(world: &mut BddWorld) -> Result<(), StepError> {
@@ -193,12 +322,26 @@ fn when_drive_op_geometry_rotary_window(world: &mut BddWorld) -> Result<(), Step
     dispatch_op_geometry(world, GuiR3Request::OpGeometryRotaryWindow)
 }
 
-fn when_drive_op_geometry_pocket_contour_and_picks(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_op_geometry(world, GuiR3Request::OpGeometryPocketContourAndPickModes)
+fn when_drive_op_geometry_pocket_contour_and_quick_add(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    dispatch_op_geometry(world, GuiR3Request::OpGeometryPocketContourAndQuickAdd)
 }
 
-fn when_drive_op_geometry_shared_avoid(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_op_geometry(world, GuiR3Request::OpGeometrySharedAvoidRegions)
+fn when_drive_op_geometry_clear_selections(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_geometry(world, GuiR3Request::OpGeometryClearSelections)
+}
+
+fn when_drive_op_geometry_create_shared_avoid(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_geometry(world, GuiR3Request::OpGeometryCreateSharedAvoid)
+}
+
+fn when_drive_op_geometry_enable_avoid_all_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_geometry(world, GuiR3Request::OpGeometryEnableAvoidAllFixtures)
+}
+
+fn when_drive_op_geometry_detach_shared_avoid(world: &mut BddWorld) -> Result<(), StepError> {
+    dispatch_op_geometry(world, GuiR3Request::OpGeometryDetachSharedAvoid)
 }
 
 fn given_op_passes_25d_workspace(world: &mut BddWorld) -> Result<(), StepError> {
@@ -266,7 +409,8 @@ fn when_drive_op_linking_retract_entry_and_leads(world: &mut BddWorld) -> Result
 
 // ── Pure Read-Only Verifiers ─────────────────────────────────────────────────────────────────────
 
-/// Pure read-only verifier for Tool tab incompatible warning + compatible assignment.
+/// Pure read-only verifier for Tool tab incompatible warning + compatible assignment (unit tests).
+#[cfg(test)]
 pub fn verify_op_tool_incompat_and_assign(cap: &OpToolTabCapture) -> Result<(), StepError> {
     if !cap.empty_tool_banner_rendered
         || !cap.incompatible_tool_warning_rendered
@@ -280,7 +424,8 @@ pub fn verify_op_tool_incompat_and_assign(cap: &OpToolTabCapture) -> Result<(), 
     Ok(())
 }
 
-/// Pure read-only verifier for Tool tab mismatched preset + derived preset materialization.
+/// Pure read-only verifier for Tool tab mismatched preset + derived preset materialization (unit tests).
+#[cfg(test)]
 pub fn verify_op_tool_preset_materialize(cap: &OpToolTabCapture) -> Result<(), StepError> {
     if !cap.mismatched_preset_badge_rendered
         || !cap.switched_to_derived_preset
@@ -294,7 +439,8 @@ pub fn verify_op_tool_preset_materialize(cap: &OpToolTabCapture) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only verifier for Tool tab coupled speeds/feeds + RCT banner + Reset.
+/// Pure read-only verifier for Tool tab coupled speeds/feeds + RCT banner + Reset (unit tests).
+#[cfg(test)]
 pub fn verify_op_tool_coupled_feeds_and_reset(cap: &OpToolTabCapture) -> Result<(), StepError> {
     if !cap.rpm_coupled_feed_updated
         || !cap.surface_speed_updated_rpm
@@ -326,34 +472,117 @@ pub fn verify_op_tool_tab(cap: &OpToolTabCapture) -> Result<(), StepError> {
     Ok(())
 }
 
-fn then_verify_op_tool_incompat_and_assign(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn require_op_tool_cap(world: &BddWorld) -> Result<&OpToolTabCapture, StepError> {
+    world
         .gui_state
         .inspectors_r3_p45
         .op_tool_tab
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_tool_tab".to_string()))?;
-    verify_op_tool_incompat_and_assign(cap)
+        .ok_or_else(|| StepError::MissingState("op_tool_tab".to_string()))
 }
 
-fn then_verify_op_tool_preset_materialize(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .op_tool_tab
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_tool_tab".to_string()))?;
-    verify_op_tool_preset_materialize(cap)
+fn then_verify_op_tool_empty_banner(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.empty_tool_banner_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "empty-tool guidance banner did not render: {cap:?}"
+        )));
+    }
+    Ok(())
 }
 
-fn then_verify_op_tool_coupled_feeds_and_reset(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .op_tool_tab
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_tool_tab".to_string()))?;
-    verify_op_tool_coupled_feeds_and_reset(cap)
+fn then_verify_op_tool_incompat_warning(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.incompatible_tool_warning_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "incompatibility warning did not render: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_compatible_assigned(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.compatible_tool_assigned || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "compatible cutter was not bound to active operation: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_mismatch_badge(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.mismatched_preset_badge_rendered || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Mismatch badge did not render: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_auto_derived(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.switched_to_derived_preset || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Auto derived speeds did not activate: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_saved_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.derived_preset_materialized || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "saving derived preset did not add a preset to cutter: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_coupled_overrides_active(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.rpm_coupled_feed_updated
+        || !cap.surface_speed_updated_rpm
+        || !cap.chipload_and_feed_edited
+        || cap.frames_audited < 2
+    {
+        return Err(StepError::Assertion(format!(
+            "coupled speed/feed overrides did not update: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_rct_banner(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.rct_banner_rendered {
+        return Err(StepError::Assertion(format!(
+            "RCT banner did not render: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_coolant_mist(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.coolant_override_is_mist {
+        return Err(StepError::Assertion(format!(
+            "coolant override did not become Mist: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_tool_overrides_inherited(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_tool_cap(world)?;
+    if !cap.all_overrides_reset || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "clicking Reset did not restore every override to inherited: {cap:?}"
+        )));
+    }
+    Ok(())
 }
 
 /// Pure read-only verifier for Geometry tab 3D machining boundaries & tool containment.
@@ -384,7 +613,8 @@ pub fn verify_op_geometry_rotary_window(cap: &OpGeometryCapture) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only verifier for Geometry tab 2D pocket/contour modes & pick/quick-select controls.
+/// Pure read-only verifier for Geometry tab 2D pocket/contour modes & pick/quick-select controls (unit tests).
+#[cfg(test)]
 pub fn verify_op_geometry_pocket_contour_and_picks(
     cap: &OpGeometryCapture,
 ) -> Result<(), StepError> {
@@ -401,7 +631,8 @@ pub fn verify_op_geometry_pocket_contour_and_picks(
     Ok(())
 }
 
-/// Pure read-only verifier for Geometry tab shared keep-out region CRUD & detach.
+/// Pure read-only verifier for Geometry tab shared keep-out region CRUD & detach (unit tests).
+#[cfg(test)]
 pub fn verify_op_geometry_shared_avoid(cap: &OpGeometryCapture) -> Result<(), StepError> {
     if !cap.shared_avoid_created_linked_edited_detached || cap.frames_audited < 2 {
         return Err(StepError::Assertion(format!(
@@ -427,44 +658,94 @@ pub fn verify_op_geometry_tab(cap: &OpGeometryCapture) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_verify_op_geometry_3d_boundaries(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
+fn require_op_geometry_cap(world: &BddWorld) -> Result<&OpGeometryCapture, StepError> {
+    world
         .gui_state
         .inspectors_r3_p45
         .op_geometry
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_geometry".to_string()))?;
-    verify_op_geometry_3d_boundaries(cap)
+        .ok_or_else(|| StepError::MissingState("op_geometry".to_string()))
+}
+
+fn then_verify_op_geometry_3d_boundaries(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_op_geometry_3d_boundaries(require_op_geometry_cap(world)?)
 }
 
 fn then_verify_op_geometry_rotary_window(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .op_geometry
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_geometry".to_string()))?;
-    verify_op_geometry_rotary_window(cap)
+    verify_op_geometry_rotary_window(require_op_geometry_cap(world)?)
 }
 
-fn then_verify_op_geometry_pocket_contour_and_picks(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .op_geometry
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_geometry".to_string()))?;
-    verify_op_geometry_pocket_contour_and_picks(cap)
+fn then_verify_op_geometry_pocket_and_picks(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_geometry_cap(world)?;
+    if !cap.pocket_area_modes_toggled
+        || cap.pick_targets_and_modes_cycled < 6
+        || cap.frames_audited < 2
+    {
+        return Err(StepError::Assertion(format!(
+            "2D pocket boundary mode / pick modes did not update: {cap:?}"
+        )));
+    }
+    Ok(())
 }
 
-fn then_verify_op_geometry_shared_avoid(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world
-        .gui_state
-        .inspectors_r3_p45
-        .op_geometry
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op_geometry".to_string()))?;
-    verify_op_geometry_shared_avoid(cap)
+fn then_verify_op_geometry_selections_non_empty(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_geometry_cap(world)?;
+    if !cap.selections_non_empty {
+        return Err(StepError::Assertion(format!(
+            "2D pocket operation did not store quick-added sketch selections: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_geometry_contour_clip_toggled(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_geometry_cap(world)?;
+    if !cap.contour_stock_clip_toggled {
+        return Err(StepError::Assertion(format!(
+            "contour stock clipping did not toggle: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_geometry_selections_cleared(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_geometry_cap(world)?;
+    if !cap.selections_cleared || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Clear All did not empty 2D pocket operation selections: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_geometry_shared_avoid_created(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_geometry_cap(world)?;
+    if !cap.shared_avoid_created || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "creating shared keep-out region did not increment count: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_geometry_avoid_all_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_geometry_cap(world)?;
+    if !cap.avoid_all_fixtures_enabled || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "Avoid All Setup Fixtures did not enable on active operation: {cap:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_op_geometry_detached_to_local(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_op_geometry_cap(world)?;
+    if !cap.detached_to_local_keepout || cap.frames_audited < 2 {
+        return Err(StepError::Assertion(format!(
+            "detaching linked shared keep-out region to local failed: {cap:?}"
+        )));
+    }
+    Ok(())
 }
 
 /// Pure read-only verifier for a single 2.5D/specialty Passes strategy row.

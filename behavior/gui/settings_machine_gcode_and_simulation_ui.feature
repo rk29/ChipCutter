@@ -15,32 +15,102 @@ Feature: Application Settings, Machine Manager, G-Code Preview, and Simulation U
       | simulation-and-machine |
       | mcp-server             |
 
-  Scenario: Cloning, editing, applying, and deleting a custom profile in Machine Manager restores machine count
+  Scenario: Cloning a custom profile in Machine Manager increments machine count
     Given an open desktop workspace
-    When I clone, edit, and apply a custom machine profile and then delete it in Machine Manager
-    Then Machine Manager stays within 1 px drift across 10 frames, visits all 3 tabs, and restores the machine count
+    When I clone a built-in machine profile in Machine Manager
+    Then Machine Manager stays within 1 px drift across 10 frames
+    And the Machine Manager search filter matches Carvera
+    And the Machine Manager machine count increases by 1 with the cloned profile selected
+
+  Scenario: Editing and applying a custom machine profile in Machine Manager updates the active machine
+    Given an open desktop workspace
+    And a custom machine profile has been cloned in Machine Manager
+    When I edit and apply the custom machine profile across all 3 Machine Manager tabs
+    Then all 3 Machine Manager editor tabs render the edited custom machine
+    And the cloned custom machine is applied as the active project machine
+
+  Scenario: Deleting a custom machine profile in Machine Manager removes it
+    Given an open desktop workspace
+    And a custom machine profile has been cloned in Machine Manager
+    When I click Delete Custom in Machine Manager
+    Then the Machine Manager machine count decreases by 1
+    And the cloned custom machine is absent from the Machine Manager list
 
   Scenario: Inspecting split-by-tool G-code tabs, Post Inspector, post profile switch, and backplot viewer
     Given an open desktop workspace
     When I inspect split-by-tool G-code tabs, switch post profiles, and open the backplot G-code viewer
-    Then G-Code Preview renders split files, opens the Post Inspector, switches to the new profile, and renders backplot lines with 0 exotic glyphs
+    Then G-Code Preview renders split files and opens the Post Inspector
+    And G-Code Preview switches to the new profile and renders backplot lines with 0 exotic glyphs
 
   Scenario: Triggering G-Code Preview export safety gates enforces unverified and critical-crash confirmations
     Given an open desktop workspace
     When I trigger the unverified and critical-crash G-Code Preview export safety gates
     Then both G-Code Preview safety-gate modals stay within 1 px drift across 10 frames with 0 exotic glyphs
 
-  Scenario: Driving Simulation panel transport controls and playback advances the timeline
+  Scenario: Jumping to the simulation timeline end moves playback time to total duration
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
-    When I drive Simulation panel transport buttons, arrow-key stepping, and Play and Pause controls
-    Then Simulation transport reaches timeline end, steps forward and back, jumps to next op and tool, and advances time on Play
+    When I click End on the Simulation timeline
+    Then the simulation timeline time equals the total duration with 0 exotic glyphs
 
-  Scenario: Toggling Simulation panel scrubbing modes, tolerance reset, and metrology cards updates panels
+  Scenario: Stepping forward with ArrowRight advances simulation timeline time
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
-    When I toggle Distance and Time scrubbing, reset verification tolerances, and inspect Simulation metrology cards
-    Then Distance scrubbing toggles, tolerances reset to defaults, and metrology and multi-setup summary cards render with 0 exotic glyphs
+    When I press ArrowRight in the Simulation timeline
+    Then the simulation timeline time advances past 0 seconds
+
+  Scenario: Stepping backward with ArrowLeft moves simulation timeline time backward
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    And the simulation timeline has stepped forward with ArrowRight
+    When I press ArrowLeft in the Simulation timeline
+    Then the simulation timeline time moves back to or before the stepped time
+
+  Scenario: Jumping to Next Op and Next Tool advances simulation timeline time
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    When I click Next Op and Next Tool on the Simulation timeline
+    Then the simulation timeline advances to a positive operation timestamp
+
+  Scenario: Clicking Play on the Simulation timeline advances playback while running
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    When I click Play on the Simulation timeline
+    Then simulation playback is currently running at a positive timestamp
+
+  Scenario: Clicking Pause on a running Simulation timeline stops playback
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    And simulation playback is running on the Simulation timeline
+    When I click Pause on the Simulation timeline
+    Then simulation playback is currently paused at a positive timestamp
+
+  Scenario: Switching Simulation scrubbing to Distance enables distance-based scrubbing
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    When I click Dist on the Simulation timeline
+    Then distance-based simulation scrubbing is currently enabled
+
+  Scenario: Switching Simulation scrubbing to Time disables distance-based scrubbing
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    And distance-based simulation scrubbing is enabled
+    When I click Time on the Simulation timeline
+    Then distance-based simulation scrubbing is currently disabled
+
+  Scenario: Resetting Simulation verification tolerances restores default gouge tolerance
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    And the Simulation gouge tolerance has been customized
+    When I click Reset Defaults in Simulation Verification Tolerances
+    Then the Simulation gouge tolerance equals the default value
+
+  Scenario: Inspecting Simulation metrology and multi-setup summary cards renders diagnostics
+    Given an open desktop workspace
+    And the workspace contains generated toolpaths and completed stock simulation results
+    When I inspect Simulation metrology, finish, and multi-setup summary cards
+    Then Simulation metrology and finish cards render with 0 exotic glyphs
+    And the multi-setup summary card renders in the Simulation panel
 
   Scenario Outline: Switching the simulation stock display to <mode> renders the shaded heatmap and legend
     Given an open desktop workspace

@@ -196,9 +196,20 @@ pub(crate) fn run_extended_mcp_controls_positive(
         }),
     )?;
     cap.backplot_opened_and_passed = !bp_err && app.is_gcode_backplot_mode();
-    app.exit_gcode_backplot_mode_headless();
     cap.workspace_restored_to_cam_mode = !app.is_gcode_backplot_mode();
 
+    Ok(GuiR4Outcome::ExtendedMcpControls(cap))
+}
+
+pub(crate) fn run_exit_gcode_backplot_mode(
+    app: &mut ChipCutterApp,
+) -> Result<GuiR4Outcome, StepError> {
+    app.exit_gcode_backplot_mode_headless();
+    let cap = GuiR4ExtendedMcpCapture {
+        backplot_opened_and_passed: app.is_gcode_backplot_mode(),
+        workspace_restored_to_cam_mode: !app.is_gcode_backplot_mode(),
+        ..Default::default()
+    };
     Ok(GuiR4Outcome::ExtendedMcpControls(cap))
 }
 

@@ -258,13 +258,16 @@ fn configure_relative_box_options(
         ));
     }
 
-    let mut saw_neg_x = false;
-    for step_idx in 0..2 {
-        if ui.click_exact("Mirror ±X / ±Y")? && step_idx == 0 {
-            saw_neg_x = ui.has_text_containing("Side -X Margin");
-        }
+    if ui.click_exact("Mirror ±X / ±Y")? {
+        cap.asymmetric_xy_toggled = ui.has_text_containing("Side -X Margin")
+            && matches!(
+                ui.app.project().setups[0].stock,
+                StockConfig::RelativeBox {
+                    symmetric_xy: false,
+                    ..
+                }
+            );
     }
-    cap.asymmetric_xy_toggled = saw_neg_x;
 
     let before_round = matches!(
         ui.app.project().setups[0].stock,
@@ -299,6 +302,28 @@ fn configure_relative_box_options(
     Ok(cap)
 }
 
+pub(super) fn prepare_pure2d_stock_workspace(
+    app: &mut ChipCutterApp,
+    suffix: u32,
+) -> Result<(), StepError> {
+    let mut pure2d_proj = ProjectDocument::new(format!("Pure2D Stock Check {suffix}"));
+    pure2d_proj.setups[0].stock = StockConfig::RelativeBox {
+        side_pos_x: ParamLength::from_mm(5.0),
+        side_neg_x: ParamLength::from_mm(5.0),
+        side_pos_y: ParamLength::from_mm(5.0),
+        side_neg_y: ParamLength::from_mm(5.0),
+        symmetric_xy: true,
+        top_offset_z: ParamLength::from_mm(0.0),
+        bottom_offset_z: ParamLength::from_mm(0.0),
+        sheet_thickness_z: ParamLength::from_mm(12.0),
+        round_increment_mm: None,
+    };
+    app.install_headless_project_only(pure2d_proj, None, 0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Stock);
+    Ok(())
+}
+
 pub(super) fn enable_setup2_stock_carryover_only(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
@@ -317,61 +342,34 @@ pub(super) fn enable_setup2_stock_carryover_only(
     let carry_opt = format!("Carry Over From: {s0_name}");
     if ui.select_combo_exact("Independent Raw Stock", &carry_opt)? {
         let dirty_warn_seen = ui.has_text_containing("has ungenerated or dirty toolpaths");
-        cap.carryover_enabled_on_setup2 =
-            ui.app.project().setups[1].carryover_from_setup_id.is_some() && dirty_warn_seen;
+        let linked = ui.app.project().setups[1].carryover_from_setup_id.is_some();
+        cap.carryover_linked_to_setup1 = linked;
+        cap.carryover_dirty_warning_visible = dirty_warn_seen;
+        cap.carryover_enabled_on_setup2 = linked && dirty_warn_seen;
     }
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
 
-pub(super) fn configure_stock_carryover_and_pure2d(
+pub(super) fn inspect_pure2d_stock_views(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupStockStepCapture, StepError> {
-    let mut cap = enable_setup2_stock_carryover_only(app, ctx)?;
-    let mut ui = UiDriver::inspector(app, ctx);
-
-    let saved_project = ui.app.project().clone();
-    let saved_cad = ui.app.effective_cad_doc_and_rev().map(|(d, _)| d.clone());
-    let mut pure2d_proj = ProjectDocument::new("Pure2D Stock Check");
-    pure2d_proj.setups[0].stock = StockConfig::RelativeBox {
-        side_pos_x: ParamLength::from_mm(5.0),
-        side_neg_x: ParamLength::from_mm(5.0),
-        side_pos_y: ParamLength::from_mm(5.0),
-        side_neg_y: ParamLength::from_mm(5.0),
-        symmetric_xy: true,
-        top_offset_z: ParamLength::from_mm(0.0),
-        bottom_offset_z: ParamLength::from_mm(0.0),
-        sheet_thickness_z: ParamLength::from_mm(12.0),
-        round_increment_mm: None,
+    let mut cap = SetupStockStepCapture {
+        mode: Some(RawStockModeChoice::RelativeBox),
+        ..Default::default()
     };
-    ui.app.install_headless_project_only(pure2d_proj, None, 0);
-    ui.app
-        .set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    ui.app.set_setup_tab(SetupTab::Stock);
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Stock);
+
+    let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "pure2d_rel")?;
     let saw_sheet = ui.has_text_containing("Sheet Thickness (Z)");
     let _ = ui.select_combo_exact("Relative Box Stock", "Fixed-Size Box Stock")?;
     let saw_pure2d_anchor = ui.has_text_containing("Pure-2D Anchor");
     cap.pure_2d_stock_rendered = saw_sheet && saw_pure2d_anchor;
-
-    if let Some(cad_doc) = saved_cad {
-        ui.app.install_headless_scene(
-            saved_project,
-            Arc::new(cad_doc),
-            2,
-            ToolpathCache::new(16),
-            1,
-        );
-    } else {
-        ui.app.install_headless_project_only(saved_project, None, 1);
-    }
-    ui.app
-        .set_inspector_focus(InspectorFocus::Setup { setup_idx: 1 });
-    ui.app.set_setup_tab(SetupTab::Stock);
-    let _ = ui.settle(2, "stock_restored")?;
-
-    cap.frames_audited += ui.frames_audited;
+    cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
 
@@ -440,7 +438,7 @@ pub(super) fn prepare_multibody_plate_legacy_workspace(
     Ok(())
 }
 
-pub(super) fn configure_wcs_bodies_and_legacy_pose(
+pub(super) fn reset_wcs_target_bodies(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
@@ -451,49 +449,44 @@ pub(super) fn configure_wcs_bodies_and_legacy_pose(
 
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "wcs_initial")?;
-
     let reset_clicked = ui.click_exact("Reset to All")?;
-    let cleared_after_reset = ui.app.project().setups[0].target_bodies.is_empty();
-    let mut filter_proj = ui.app.project().clone();
-    filter_proj.setups[0].target_bodies.push(BodyId(0));
-    if let Some((cad_doc, _)) = ui.app.effective_cad_doc_and_rev() {
-        let doc_arc = Arc::new(cad_doc.clone());
-        ui.app
-            .install_headless_scene(filter_proj, doc_arc, 2, ToolpathCache::new(16), 0);
-        ui.app
-            .set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-        ui.app.set_setup_tab(SetupTab::Wcs);
-    }
-    let _ = ui.settle(2, "wcs_explicit_body")?;
-    let all_bodies_clicked = ui.click_exact("All Part Bodies")?;
-    cap.target_bodies_filtered_and_reset = reset_clicked
-        && cleared_after_reset
-        && all_bodies_clicked
-        && ui.app.project().setups[0].target_bodies.is_empty();
+    cap.target_bodies_filtered_and_reset =
+        reset_clicked && ui.app.project().setups[0].target_bodies.is_empty();
+    cap.undo_recorded = ui.app.undo_len() > 0;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn migrate_wcs_legacy_pose(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupWcsOrientationCapture, StepError> {
+    let mut cap = SetupWcsOrientationCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "wcs_migrate_initial")?;
     if ui.click_exact("Migrate Pose to Active Setup")? {
         cap.legacy_pose_migrated = !ui.app.project().setups[0].model_transform.is_identity();
     }
-    let mut clear_proj = ui.app.project().clone();
-    if let Some(m_idx) = clear_proj.primary_part_model_index()
-        && let Some(entry) = clear_proj.models.get_mut(m_idx)
-    {
-        entry.transform = ModelTransform {
-            rotate_deg: [0.0, 90.0, 0.0],
-            translate_mm: [4.0, 0.0, 0.0],
-            scale: [1.0, 1.0, 1.0],
-            mirror_x: false,
-        };
-    }
-    if let Some((cad_doc, _)) = ui.app.effective_cad_doc_and_rev() {
-        let doc_arc = Arc::new(cad_doc.clone());
-        ui.app
-            .install_headless_scene(clear_proj, doc_arc, 3, ToolpathCache::new(16), 0);
-        ui.app
-            .set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-        ui.app.set_setup_tab(SetupTab::Wcs);
-    }
-    let _ = ui.settle(2, "wcs_legacy_clear_ready")?;
+    cap.undo_recorded = ui.app.undo_len() > 0;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn clear_wcs_legacy_pose(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupWcsOrientationCapture, StepError> {
+    let mut cap = SetupWcsOrientationCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "wcs_clear_initial")?;
     if ui.click_exact("Clear Legacy Pose")? {
         cap.legacy_pose_cleared_on_secondary = ui
             .app
@@ -502,7 +495,22 @@ pub(super) fn configure_wcs_bodies_and_legacy_pose(
             .and_then(|idx| ui.app.project().models.get(idx))
             .is_some_and(|m| m.transform.rotate_deg.iter().all(|v| v.abs() < 1e-6));
     }
+    cap.undo_recorded = ui.app.undo_len() > 0;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn apply_wcs_quick_pose_presets(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupWcsOrientationCapture, StepError> {
+    let mut cap = SetupWcsOrientationCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "wcs_presets_initial")?;
     for btn in [
         "Y-Up -> Z-Up (+90 X)",
         "Center XY",
@@ -514,7 +522,6 @@ pub(super) fn configure_wcs_bodies_and_legacy_pose(
             cap.model_pose_presets_applied += 1;
         }
     }
-
     cap.undo_recorded = ui.app.undo_len() > 0;
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
@@ -577,14 +584,33 @@ pub(super) fn configure_wcs_select_zx_mode(
             .map_err(StepError::Execution)?;
         let _ = ui.settle(2, "wcs_zx_clear")?;
         let cleared_x = ui.click_exact("Clear (Auto)")?;
-        cap.select_zx_mode_configured = p_z && p_x && c_x && cleared_x;
+        let x_ref_is_none = matches!(
+            &ui.app.project().setups[0].wcs.orientation,
+            WcsOrientationMode::SelectZAndX { x_ref: None, .. }
+        );
+        cap.select_zx_x_ref_cleared = cleared_x && x_ref_is_none;
+        cap.select_zx_mode_configured = p_z && p_x && c_x && cap.select_zx_x_ref_cleared;
     }
     cap.undo_recorded = ui.app.undo_len() > 0;
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
 
-pub(super) fn configure_wcs_select_xy_and_fine_rot(
+fn current_fine_z_rot_deg(orientation: &WcsOrientationMode) -> f64 {
+    match orientation {
+        WcsOrientationMode::ModelOrientation {
+            extra_z_rot_deg, ..
+        }
+        | WcsOrientationMode::SelectZAndX {
+            extra_z_rot_deg, ..
+        }
+        | WcsOrientationMode::SelectXYPlane {
+            extra_z_rot_deg, ..
+        } => *extra_z_rot_deg,
+    }
+}
+
+pub(super) fn configure_wcs_select_xy_and_set_fine_rot(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
@@ -626,10 +652,32 @@ pub(super) fn configure_wcs_select_xy_and_fine_rot(
 
     if ui.edit_row_value("Fine Z Rot (°)", "15")? {
         let _ = ui.settle(1, "wcs_fine_z_after")?;
-        cap.fine_z_rot_reset = ui.click_exact("0°")?;
     }
-    let _ = ui.select_combo_exact("Select XY Plane", "Model XYZ")?;
 
+    let orient = &ui.app.project().setups[0].wcs.orientation;
+    cap.select_xy_plane_active = matches!(orient, WcsOrientationMode::SelectXYPlane { .. });
+    cap.fine_z_rot_deg = current_fine_z_rot_deg(orient);
+    cap.undo_recorded = ui.app.undo_len() > 0;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn reset_wcs_fine_rot(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupWcsOrientationCapture, StepError> {
+    let mut cap = SetupWcsOrientationCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "wcs_fine_z_reset_start")?;
+    let clicked = ui.click_exact("0°")?;
+    let orient = &ui.app.project().setups[0].wcs.orientation;
+    cap.select_xy_plane_active = matches!(orient, WcsOrientationMode::SelectXYPlane { .. });
+    cap.fine_z_rot_deg = current_fine_z_rot_deg(orient);
+    cap.fine_z_rot_reset = clicked && cap.fine_z_rot_deg.abs() < 1e-6;
     cap.undo_recorded = ui.app.undo_len() > 0;
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
@@ -703,13 +751,7 @@ pub(super) fn configure_wcs_origin_source(
 
 fn wcs_origin_stock_box(ui: &mut UiDriver<'_>) -> Result<(bool, bool), StepError> {
     let mut all_ok = true;
-    for btn in [
-        "Mid",
-        "Bot",
-        "Top",
-        "Show 27-pt overlay",
-        "Show 27-pt overlay",
-    ] {
+    for btn in ["Mid", "Bot", "Top", "Show 27-pt overlay"] {
         if !ui.click_exact(btn)? {
             all_ok = false;
         }
@@ -836,28 +878,17 @@ fn fixture_catalog_vise(
     if ui.select_combo_exact("+ Vise", "Standard 4\" Machinist Vise")? {
         let p_inc = ui.select_row_combo_containing("Vise Preset", "Inception")?;
         let j_step = ui.select_row_combo_containing("Jaw Mode", "Smooth 3 mm Step")?;
-        let mut base_t = false;
-        let mut par_t = false;
-        for (idx, lbl) in [
-            "Include base body",
-            "Include base body",
-            "Include under-stock parallels",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let ok = ui.click_exact(lbl)?;
-            if idx == 0 {
-                base_t = ok;
-            } else if idx == 2 {
-                par_t = ok;
+        let mut toggles_ok = true;
+        for lbl in ["Include base body", "Include under-stock parallels"] {
+            if !ui.click_exact(lbl)? {
+                toggles_ok = false;
             }
         }
         let _ = ui.select_row_combo_containing("Clamp Axis", "X")?;
         let _ = ui.edit_row_value("Max Jaw Opening", "10")?;
         let _ = ui.settle(2, "vise_capacity_banner")?;
         let cap_banner = ui.has_text_containing("exceeds vise max jaw opening");
-        cap.vise_presets_and_capacity_exercised = p_inc && j_step && base_t && par_t && cap_banner;
+        cap.vise_presets_and_capacity_exercised = p_inc && j_step && toggles_ok && cap_banner;
     }
     Ok(())
 }
@@ -1000,7 +1031,7 @@ fn fixture_catalog_imported_model(
     Ok(())
 }
 
-pub(super) fn configure_fixtures_visibility_and_crud(
+pub(super) fn toggle_fixtures_display_and_avoidance(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
@@ -1010,40 +1041,82 @@ pub(super) fn configure_fixtures_visibility_and_crud(
     app.set_setup_tab(SetupTab::Fixtures);
 
     let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "fix_crud_start")?;
+    let _ = ui.settle(2, "fix_toggle_start")?;
 
     let vis_before = ui.app.highlight().show_fixtures;
     let vis_clicked = ui.click_exact("Show in viewport")?;
-    let vis_toggled = vis_clicked && ui.app.highlight().show_fixtures != vis_before;
+    cap.visibility_toggled = vis_clicked && ui.app.highlight().show_fixtures != vis_before;
+
     let rapid_before = ui.app.project().setups[0].auto_avoid_fixtures_on_rapids;
     let rapid_clicked = ui.click_exact("Auto-avoid on rapids")?;
-    let rapid_toggled =
+    cap.rapid_avoid_toggled =
         rapid_clicked && ui.app.project().setups[0].auto_avoid_fixtures_on_rapids != rapid_before;
-    for restore_lbl in ["Show in viewport", "Auto-avoid on rapids"] {
-        let _ = ui.click_exact(restore_lbl)?;
-    }
-    cap.visibility_and_rapid_avoid_toggled = vis_toggled && rapid_toggled;
 
+    cap.visibility_and_rapid_avoid_toggled = cap.visibility_toggled && cap.rapid_avoid_toggled;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn seed_standard_fixtures(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<(), StepError> {
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "fix_seed_start")?;
     for add_btn in ["+ Toe Clamp", "+ Keep-Out", "+ Cylinder", "+ 1-2-3 Block"] {
         let _ = ui.click_exact(add_btn)?;
     }
-    let count_before = ui.app.project().setups[0].fixtures.len();
+    Ok(())
+}
+
+pub(super) fn duplicate_fixture_row(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturesCatalogCapture, StepError> {
+    let mut cap = SetupFixturesCatalogCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "fix_dup_start")?;
+    cap.fixture_count_before = ui.app.project().setups[0].fixtures.len();
     let mut dup_worked = false;
-    let mut del_worked = false;
-    for target_row in ["Toe Clamp 1", "Keep-Out Box 1", "Keep-Out Pin 1", "1-2-3"] {
-        if let Some(row_rect) =
-            super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, target_row, false)
-        {
-            let clusters =
-                trailing_widget_clusters(&ui.last_shapes, row_rect.center().y, row_rect.right());
-            if clusters.len() >= 2 {
-                let dup_rect = clusters[clusters.len() - 2];
-                ui.click_pos(dup_rect.center(), "dup_fixture")?;
-                dup_worked = true;
-            }
+    if let Some(row_rect) =
+        super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, "Toe Clamp 1", false)
+    {
+        let clusters =
+            trailing_widget_clusters(&ui.last_shapes, row_rect.center().y, row_rect.right());
+        if clusters.len() >= 2 {
+            let dup_rect = clusters[clusters.len() - 2];
+            ui.click_pos(dup_rect.center(), "dup_fixture")?;
+            dup_worked = true;
         }
     }
-    let count_after_dup = ui.app.project().setups[0].fixtures.len();
+    cap.fixture_count_after = ui.app.project().setups[0].fixtures.len();
+    cap.duplicate_toggle_and_delete_worked =
+        dup_worked && cap.fixture_count_after == cap.fixture_count_before + 1;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn delete_duplicated_fixture_row(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturesCatalogCapture, StepError> {
+    let mut cap = SetupFixturesCatalogCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "fix_del_start")?;
+    cap.fixture_count_before = ui.app.project().setups[0].fixtures.len();
+    let mut del_worked = false;
     if let Some(row_rect) =
         super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, "Copy", false)
     {
@@ -1051,16 +1124,17 @@ pub(super) fn configure_fixtures_visibility_and_crud(
             trailing_widget_clusters(&ui.last_shapes, row_rect.center().y, row_rect.right());
         if let Some(del_rect) = clusters.last() {
             ui.click_pos(del_rect.center(), "del_fixture")?;
-            del_worked = ui.app.project().setups[0].fixtures.len() < count_after_dup;
+            del_worked = true;
         }
     }
+    cap.fixture_count_after = ui.app.project().setups[0].fixtures.len();
     cap.duplicate_toggle_and_delete_worked =
-        dup_worked && count_after_dup > count_before && del_worked;
+        del_worked && cap.fixture_count_after + 1 == cap.fixture_count_before;
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
 
-pub(super) fn configure_setup_rotary_and_heights_tabs(
+pub(super) fn align_setup_rotary_tab(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
@@ -1081,10 +1155,26 @@ pub(super) fn configure_setup_rotary_and_heights_tabs(
     let _ = ui.settle(2, "setup_rotary_tab")?;
     let r_center = ui.click_exact("Center WCS on Rotary Axis")?;
     let r_align = ui.click_exact("Align Cylindrical Stock to Rotary Axis")?;
-    ui.app.set_setup_tab(SetupTab::Heights);
+    cap.rotary_alignment_executed = r_center && r_align;
+    cap.rotary_and_heights_tabs_exercised = cap.rotary_alignment_executed;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn inspect_setup_heights_tab(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturesCatalogCapture, StepError> {
+    let mut cap = SetupFixturesCatalogCapture::default();
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Heights);
+
+    let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "setup_heights_tab")?;
-    let saw_heights = ui.has_text_containing("Clearance") || ui.has_text_containing("Retract");
-    cap.rotary_and_heights_tabs_exercised = r_center && r_align && saw_heights;
+    cap.heights_controls_rendered =
+        ui.has_text_containing("Clearance") || ui.has_text_containing("Retract");
+    cap.rotary_and_heights_tabs_exercised = cap.heights_controls_rendered;
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
@@ -1123,97 +1213,166 @@ pub(super) fn configure_fixture_plate_presets_and_grid(
     Ok(cap)
 }
 
-pub(super) fn configure_fixture_plate_pins_and_clamps(
+pub(super) fn add_smw_fixture_plate_precondition(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
-) -> Result<SetupFixturePlateCapture, StepError> {
-    let mut cap = SetupFixturePlateCapture::default();
+) -> Result<(), StepError> {
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
     app.set_setup_tab(SetupTab::Fixtures);
 
     let mut ui = UiDriver::inspector(app, ctx);
     let _ = ui.settle(2, "plate_hw_start")?;
-    if ui.select_combo_containing("+ Fixture Plate", "SMW Metric 20")? {
-        cap.plate_added_via_menu = true;
+    if !ui.select_combo_containing("+ Fixture Plate", "SMW Metric 20")? {
+        return Err(StepError::Execution(
+            "failed to add SMW Metric 20 fixture plate".to_string(),
+        ));
     }
     let _ = ui.select_row_combo_containing("Hole Pattern", "Alternating Checkerboard")?;
-    fixture_plate_exercise_pins(&mut ui, &mut cap)?;
-    fixture_plate_exercise_clamps(&mut ui, &mut cap)?;
-    cap.frames_audited = ui.frames_audited;
-    Ok(cap)
+    Ok(())
 }
 
-fn fixture_plate_exercise_pins(
-    ui: &mut UiDriver<'_>,
-    cap: &mut SetupFixturePlateCapture,
-) -> Result<(), StepError> {
+pub(super) fn mount_fixture_plate_pins_and_ref_datum(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturePlateCapture, StepError> {
+    let mut cap = SetupFixturePlateCapture {
+        plate_added_via_menu: true,
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "plate_pins_start")?;
     let mut added_both = true;
     for _ in 0..2 {
         if !ui.click_exact("+ Pin")? {
             added_both = false;
         }
     }
-    if let Some(FixtureKind::FixturePlate { pins, .. }) =
-        ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
-    {
-        cap.pins_added_count = pins.len();
-    }
     if added_both {
         let switched = ui.click_exact_last("Ref Datum")?;
         if let Some(FixtureKind::FixturePlate { pins, .. }) =
             ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
         {
+            cap.pins_added_count = pins.len();
+            cap.current_pin_count = pins.len();
             cap.ref_datum_pin_switched = switched
                 && pins.len() >= 2
                 && pins[1].is_reference_datum
                 && !pins[0].is_reference_datum;
         }
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    if let Some(col_rect) =
+pub(super) fn seed_invalid_fixture_plate_pin(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<(), StepError> {
+    add_smw_fixture_plate_precondition(app, ctx)?;
+    let _ = mount_fixture_plate_pins_and_ref_datum(app, ctx)?;
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "plate_invalid_pin_prep")?;
+    let col_rect =
         super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, "col ", false)
-    {
-        let _ = ui.step(click_primary(col_rect.center()), "edit_pin_col")?;
-        let _ = ui.step(
-            vec![
-                crate::builders::gui_harness::key_press(egui::Key::A, egui::Modifiers::COMMAND),
-                crate::builders::gui_harness::key_press(
-                    egui::Key::Backspace,
-                    egui::Modifiers::NONE,
-                ),
-                egui::Event::Text("0".to_string()),
-                crate::builders::gui_harness::key_press(egui::Key::Enter, egui::Modifiers::NONE),
-            ],
-            "set_pin_col_0",
-        )?;
-        let _ = ui.settle(2, "pin_invalid_check")?;
-        cap.slot_error_banner_rendered =
-            ui.has_text_containing("slot error") || ui.has_text_containing("ERR");
-        if ui.click_exact("Snap")? {
-            cap.pin_snapped_to_valid_hole = !ui.has_text_containing("slot error");
-        }
+            .ok_or_else(|| {
+                StepError::Execution("failed to locate pin column input for invalid slot".into())
+            })?;
+    let _ = ui.step(click_primary(col_rect.center()), "edit_pin_col")?;
+    let _ = ui.step(
+        vec![
+            crate::builders::gui_harness::key_press(egui::Key::A, egui::Modifiers::COMMAND),
+            crate::builders::gui_harness::key_press(egui::Key::Backspace, egui::Modifiers::NONE),
+            egui::Event::Text("0".to_string()),
+            crate::builders::gui_harness::key_press(egui::Key::Enter, egui::Modifiers::NONE),
+        ],
+        "set_pin_col_0",
+    )?;
+    let _ = ui.settle(2, "pin_invalid_check")?;
+    if !(ui.has_text_containing("slot error") || ui.has_text_containing("ERR")) {
+        return Err(StepError::Execution(
+            "expected slot error banner after moving pin to invalid checkerboard column".into(),
+        ));
     }
+    Ok(())
+}
 
+pub(super) fn snap_invalid_fixture_plate_pin(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturePlateCapture, StepError> {
+    let mut cap = SetupFixturePlateCapture {
+        plate_added_via_menu: true,
+        slot_error_banner_rendered: true,
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "plate_snap_pin_start")?;
+    let snapped = ui.click_exact("Snap")?;
+    cap.slot_error_currently_absent = snapped && !ui.has_text_containing("slot error");
+    cap.pin_snapped_to_valid_hole = cap.slot_error_currently_absent;
+    if let Some(FixtureKind::FixturePlate { pins, .. }) =
+        ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
+    {
+        cap.current_pin_count = pins.len();
+    }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn delete_fixture_plate_pin2(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturePlateCapture, StepError> {
+    let mut cap = SetupFixturePlateCapture {
+        plate_added_via_menu: true,
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "plate_del_pin_start")?;
     if let Some(pin_rect) = find_text_rect(&ui.last_shapes, "Pin 2") {
         let clusters =
             trailing_widget_clusters(&ui.last_shapes, pin_rect.center().y, pin_rect.right());
         if let Some(trash) = clusters.last() {
             ui.click_pos(trash.center(), "del_pin_2")?;
-            if let Some(FixtureKind::FixturePlate { pins, .. }) =
-                ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
-            {
-                cap.pin_deleted = pins.len() == 1;
-            }
         }
     }
-    Ok(())
+    if let Some(FixtureKind::FixturePlate { pins, .. }) =
+        ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
+    {
+        cap.current_pin_count = pins.len();
+        cap.pin_deleted = pins.len() == 1;
+    }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
 }
 
-fn fixture_plate_exercise_clamps(
-    ui: &mut UiDriver<'_>,
-    cap: &mut SetupFixturePlateCapture,
-) -> Result<(), StepError> {
+pub(super) fn mount_rotate_snap_fixture_plate_clamps(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturePlateCapture, StepError> {
+    let mut cap = SetupFixturePlateCapture {
+        plate_added_via_menu: true,
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "plate_clamps_start")?;
     let mut added_both = true;
     for _ in 0..2 {
         if !ui.click_exact("+ Clamp")? {
@@ -1224,26 +1383,46 @@ fn fixture_plate_exercise_clamps(
         ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
     {
         cap.clamps_added_count = clamps.len();
+        cap.current_clamp_count = clamps.len();
     }
     if added_both {
         let yaw_step = ui.click_exact("+90°")?;
         let snap_cl = ui.click_exact_last("Snap")?;
         cap.clamp_snapped_and_rotated = yaw_step && snap_cl;
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn delete_fixture_plate_clamp2(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupFixturePlateCapture, StepError> {
+    let mut cap = SetupFixturePlateCapture {
+        plate_added_via_menu: true,
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Fixtures);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "plate_del_clamp_start")?;
     if let Some(clamp_rect) = find_text_rect(&ui.last_shapes, "Clamp 2") {
         let clusters =
             trailing_widget_clusters(&ui.last_shapes, clamp_rect.center().y, clamp_rect.right());
         if let Some(trash) = clusters.last() {
             ui.click_pos(trash.center(), "del_clamp_2")?;
-            if let Some(FixtureKind::FixturePlate { clamps, .. }) =
-                ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
-            {
-                cap.clamp_deleted = clamps.len() == 1;
-            }
         }
     }
-    Ok(())
+    if let Some(FixtureKind::FixturePlate { clamps, .. }) =
+        ui.app.project().setups[0].fixtures.first().map(|f| &f.kind)
+    {
+        cap.current_clamp_count = clamps.len();
+        cap.clamp_deleted = clamps.len() == 1;
+    }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
 }
 
 // ── Scenario 5: Multi-Part Placements Card ───────────────────────────────────────────────────────
@@ -1282,7 +1461,19 @@ pub(super) fn prepare_multipart_setup_workspace(
     Ok(())
 }
 
-pub(super) fn configure_multipart_inclusion_and_arrange(
+fn click_beta_cover_checkbox(ui: &mut UiDriver<'_>, tag: &str) -> Result<bool, StepError> {
+    if let Some(beta_rect) =
+        super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, "beta_cover", false)
+    {
+        let cb_pos = egui::pos2((beta_rect.left() - 14.0).max(4.0), beta_rect.center().y);
+        ui.click_pos(cb_pos, tag)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+pub(super) fn exclude_multipart_beta(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupMultiPartCapture, StepError> {
@@ -1295,37 +1486,72 @@ pub(super) fn configure_multipart_inclusion_and_arrange(
     app.set_setup_tab(SetupTab::Wcs);
 
     let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_start")?;
+    let _ = ui.settle(2, "mp_exclude_start")?;
+    if click_beta_cover_checkbox(&mut ui, "exclude_beta")? {
+        cap.excluded_badge_rendered = ui.has_text_containing("Excluded");
+        cap.beta_currently_excluded = ui.app.project().setups[0]
+            .part_placements
+            .iter()
+            .any(|p| p.model_id == "part_beta" && !p.included);
+    }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    if let Some(beta_rect) =
-        super::ui_helpers::find_visible_text_rect_containing(&ui.last_shapes, "beta_cover", false)
-    {
-        let cb_pos = egui::pos2((beta_rect.left() - 14.0).max(4.0), beta_rect.center().y);
-        ui.click_pos(cb_pos, "exclude_beta")?;
-        let excluded_seen = ui.has_text_containing("Excluded")
-            && ui.app.project().setups[0]
-                .part_placements
-                .iter()
-                .any(|p| p.model_id == "part_beta" && !p.included);
-        ui.click_pos(cb_pos, "reinclude_beta")?;
-        let reincluded = ui.app.project().setups[0]
+pub(super) fn reinclude_multipart_beta(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupMultiPartCapture, StepError> {
+    let mut cap = SetupMultiPartCapture {
+        initial_part_count: app.project().models.len(),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "mp_reinclude_start")?;
+    if click_beta_cover_checkbox(&mut ui, "reinclude_beta")? {
+        cap.all_parts_currently_included = ui.app.project().setups[0]
             .part_placements
             .iter()
             .all(|p| p.included);
-        cap.excluded_and_reincluded_part = excluded_seen && reincluded;
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
+pub(super) fn arrange_multipart_xy(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupMultiPartCapture, StepError> {
+    let mut cap = SetupMultiPartCapture {
+        initial_part_count: app.project().models.len(),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "mp_arrange_start")?;
     if ui.click_exact("Arrange Parts in XY")? {
         let pls = &ui.app.project().setups[0].part_placements;
         cap.arranged_parts_in_xy = pls.len() >= 2
             && (pls[1].transform.translate_mm[0] - pls[0].transform.translate_mm[0]).abs() > 10.0;
     }
-
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
 
-pub(super) fn configure_multipart_gizmo_and_presets(
+fn select_alpha_active_part(ui: &mut UiDriver<'_>) -> Result<(), StepError> {
+    let _ = ui.select_row_combo_containing("Active Part", "alpha_bracket")?;
+    let _ = ui.settle(2, "mp_selected_alpha")?;
+    Ok(())
+}
+
+pub(super) fn activate_multipart_gizmo_move(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<SetupMultiPartCapture, StepError> {
@@ -1338,34 +1564,74 @@ pub(super) fn configure_multipart_gizmo_and_presets(
     app.set_setup_tab(SetupTab::Wcs);
 
     let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_gizmo_start")?;
+    let _ = ui.settle(2, "mp_gizmo_move_start")?;
+    select_alpha_active_part(&mut ui)?;
+    let _ = ui.click_exact("Move (G)")?;
+    let _ = ui.click_exact("Snap")?;
+    cap.gizmo_currently_enabled = ui.app.part_gizmo_state().enabled;
+    cap.gizmo_mode_is_translate = ui.app.part_gizmo_state().mode == PartGizmoMode::Translate;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
 
-    let _ = ui.select_row_combo_containing("Active Part", "alpha_bracket")?;
-    let _ = ui.settle(2, "mp_selected_alpha")?;
-    for btn in ["Move (G)", "Snap", "Rotate (R)", "Snap", "Off"] {
-        let ok = ui.click_exact(btn)?;
-        match btn {
-            "Move (G)"
-                if ok
-                    && ui.app.part_gizmo_state().enabled
-                    && ui.app.part_gizmo_state().mode == PartGizmoMode::Translate =>
-            {
-                cap.gizmo_modes_cycled += 1;
-            }
-            "Rotate (R)"
-                if ok
-                    && ui.app.part_gizmo_state().enabled
-                    && ui.app.part_gizmo_state().mode == PartGizmoMode::Rotate =>
-            {
-                cap.gizmo_modes_cycled += 1;
-            }
-            "Off" if ok && !ui.app.part_gizmo_state().enabled => {
-                cap.gizmo_modes_cycled += 1;
-            }
-            _ => {}
-        }
-    }
+pub(super) fn activate_multipart_gizmo_rotate(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupMultiPartCapture, StepError> {
+    let mut cap = SetupMultiPartCapture {
+        initial_part_count: app.project().models.len(),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
 
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "mp_gizmo_rotate_start")?;
+    select_alpha_active_part(&mut ui)?;
+    let _ = ui.click_exact("Rotate (R)")?;
+    let _ = ui.click_exact("Snap")?;
+    cap.gizmo_currently_enabled = ui.app.part_gizmo_state().enabled;
+    cap.gizmo_mode_is_rotate = ui.app.part_gizmo_state().mode == PartGizmoMode::Rotate;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn disable_multipart_gizmo(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupMultiPartCapture, StepError> {
+    let mut cap = SetupMultiPartCapture {
+        initial_part_count: app.project().models.len(),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "mp_gizmo_off_start")?;
+    let _ = ui.click_exact("Off")?;
+    cap.gizmo_currently_enabled = ui.app.part_gizmo_state().enabled;
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn apply_multipart_orientation_presets(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupMultiPartCapture, StepError> {
+    let mut cap = SetupMultiPartCapture {
+        initial_part_count: app.project().models.len(),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "mp_presets_start")?;
+    select_alpha_active_part(&mut ui)?;
     for btn in [
         "Y-Up -> Z-Up (+90 X)",
         "Center XY",
@@ -1376,6 +1642,24 @@ pub(super) fn configure_multipart_gizmo_and_presets(
             cap.part_orientation_presets_applied += 1;
         }
     }
+    cap.frames_audited = ui.frames_audited;
+    Ok(cap)
+}
+
+pub(super) fn reset_multipart_placement(
+    app: &mut ChipCutterApp,
+    ctx: &egui::Context,
+) -> Result<SetupMultiPartCapture, StepError> {
+    let mut cap = SetupMultiPartCapture {
+        initial_part_count: app.project().models.len(),
+        ..Default::default()
+    };
+    app.set_active_setup_idx(0);
+    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
+    app.set_setup_tab(SetupTab::Wcs);
+
+    let mut ui = UiDriver::inspector(app, ctx);
+    let _ = ui.settle(2, "mp_reset_start")?;
     if ui.click_exact("Reset Part Placement")? {
         cap.part_placement_reset = ui.app.project().setups[0]
             .part_placements
@@ -1383,7 +1667,6 @@ pub(super) fn configure_multipart_gizmo_and_presets(
             .find(|p| p.model_id == "part_alpha")
             .is_some_and(|p| p.transform.is_identity());
     }
-
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
 }
