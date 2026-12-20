@@ -4,12 +4,14 @@
 use chip_cad::{CadDocument, CadKernel, ModelTransform, MonstertruckKernel, TopologyGraph};
 use chip_cam::OperationStatus;
 use chip_fixtures::{
-    SampleStepError, format_builtin_sample_uri, sample_cam_torture_block_step,
-    sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
-    sample_eccentric_crankshaft_stl_bytes, sample_helical_flute_shaft_stl_bytes,
+    SampleStepError, format_builtin_sample_uri, sample_batch_clamp_plate_step_bytes,
+    sample_cam_torture_block_step, sample_curved_deburr_overhang_step_bytes,
+    sample_dovetail_rail_keyway_step_bytes, sample_eccentric_crankshaft_stl_bytes,
+    sample_handed_mounting_bracket_step_bytes, sample_helical_flute_shaft_stl_bytes,
     sample_indexed_4sided_bar_step_bytes, sample_keepout_clamp_plate_step_bytes,
     sample_machined_plate_step, sample_multi_feature_bracket_step,
-    sample_multibody_oriented_part_step_bytes, sample_overhang_flange_step,
+    sample_multibody_oriented_part_step_bytes, sample_nested_l_gusset_step_bytes,
+    sample_overhang_flange_step, sample_radial_clamp_lug_step_bytes,
     sample_reach_measure_bosses_step_bytes, sample_relief_wave_obj_text,
     sample_revised_part_pair_step, sample_rotary_shaft_stl_bytes, sample_router_panel_dxf,
     sample_sculpted_dome_stl_bytes, sample_sculpted_mount_3mf_bytes,
@@ -28,27 +30,30 @@ use chip_tools::Tool;
 
 use crate::{
     build_adaptive_rest_demo_project, build_aluminum_6063_deep_bore_project,
-    build_cam_torture_project, build_curved_deburr_3d_project, build_dovetail_rail_keyway_project,
+    build_batch_rectangular_array_project, build_cam_torture_project,
+    build_curved_deburr_3d_project, build_dovetail_rail_keyway_project,
     build_engraved_nameplate_demo_project, build_feed_opt_pocket_project,
     build_fixture_plate_dowel_flip_project, build_flip_jig_softjaws_project,
     build_indexed_model_bounds_project, build_keepout_clamps_project,
-    build_mesh_3mf_bracket_project, build_multi_feature_bracket_project,
-    build_multi_setup_oriented_stock_project, build_pure2d_router_panel_demo_project,
+    build_mesh_3mf_bracket_project, build_mirrored_pair_brackets_project,
+    build_multi_feature_bracket_project, build_multi_setup_oriented_stock_project,
+    build_polar_radial_array_project, build_pure2d_router_panel_demo_project,
     build_reach_measure_bosses_project, build_relief_wave_mesh_project,
     build_revision_v1_demo_project, build_rotary_b_axis_fixture_project,
     build_rotary_crankshaft_fixture_project, build_rotary_helical_flute_project,
     build_rotary_shaft_preview_project, build_rotary_wrapped_engraving_project,
-    build_sculpted_mesh_dome_project, build_svg_badge_sign_project,
-    build_thread_mill_manifold_project, build_triple_helix_overhang_project,
-    build_tutorial_3d_adaptive_waterline_project, build_tutorial_3d_surface_finishing_project,
-    build_tutorial_16_tilted_step_project, build_tutorial_16_yup_stl_project,
-    build_tutorial_adaptive_rest_project, build_tutorial_chamfer_trace_project,
-    build_tutorial_contour_project, build_tutorial_drill_bore_project,
-    build_tutorial_facing_project, build_tutorial_indexed_step_multiface_project,
-    build_tutorial_pocket_project, build_tutorial_rotary_4axis_flowline_project,
-    build_tutorial_rotary_axial_parallel_project, build_tutorial_vcarve_inlay_project,
-    build_two_sided_vise_workholding_project, build_undercut_deburr_block_project,
-    build_vcarve_sign_and_inlay_demo_project, build_yup_stl_rescue_project,
+    build_sculpted_mesh_dome_project, build_sheet_nesting_shared_tabs_project,
+    build_svg_badge_sign_project, build_thread_mill_manifold_project,
+    build_triple_helix_overhang_project, build_tutorial_3d_adaptive_waterline_project,
+    build_tutorial_3d_surface_finishing_project, build_tutorial_16_tilted_step_project,
+    build_tutorial_16_yup_stl_project, build_tutorial_adaptive_rest_project,
+    build_tutorial_chamfer_trace_project, build_tutorial_contour_project,
+    build_tutorial_drill_bore_project, build_tutorial_facing_project,
+    build_tutorial_indexed_step_multiface_project, build_tutorial_pocket_project,
+    build_tutorial_rotary_4axis_flowline_project, build_tutorial_rotary_axial_parallel_project,
+    build_tutorial_vcarve_inlay_project, build_two_sided_vise_workholding_project,
+    build_undercut_deburr_block_project, build_vcarve_sign_and_inlay_demo_project,
+    build_yup_stl_rescue_project,
 };
 
 /// Asset format produced by a [`SampleId`].
@@ -135,6 +140,10 @@ pub enum SampleId {
     TripleHelixOverhang,
     ReachMeasureBosses,
     YupStlRescue,
+    SheetNestingSharedTabs,
+    MirroredPairBrackets,
+    BatchRectangularArray,
+    PolarRadialArray,
 
     // Pure-2D / Vector / Procedural Demos
     SvgBadgeSign,
@@ -691,6 +700,58 @@ pub const SAMPLE_CATALOG: &[SampleSpec] = &[
         auto_generate_and_sim: true,
     },
     SampleSpec {
+        id: SampleId::SheetNestingSharedTabs,
+        canonical_slug: "sheet-nesting-shared-tabs",
+        aliases: &["sheet-nesting", "nested-plywood", "shared-tabs"],
+        asset_kind: SampleAssetKind::Step,
+        default_filename: "sheet_l_gusset.step",
+        load_status_message: "Generating Nested Plywood Gusset & Rib Sheet (2D True-Shape Nesting + Shared Tabs) STEP sample…",
+        focus_hint: SampleFocusHint::LastOperationPasses,
+        prefer_tridexel_sim: false,
+        show_fixtures: false,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::MirroredPairBrackets,
+        canonical_slug: "mirrored-pair-brackets",
+        aliases: &["mirrored-brackets", "lr-brackets", "mirror-pair"],
+        asset_kind: SampleAssetKind::Step,
+        default_filename: "handed_mounting_bracket.step",
+        load_status_message: "Generating Left/Right Mirrored Bracket Pair (YZ Mirror + Shared Bridge Tabs) STEP sample…",
+        focus_hint: SampleFocusHint::LastOperationPasses,
+        prefer_tridexel_sim: false,
+        show_fixtures: false,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::BatchRectangularArray,
+        canonical_slug: "batch-rectangular-array",
+        aliases: &["batch-array", "rectangular-array", "multi-up-batch"],
+        asset_kind: SampleAssetKind::Step,
+        default_filename: "batch_clamp_plate.step",
+        load_status_message: "Generating Multi-Up Batch Plate (3×2 Rectangular Array + Shared Bridges) STEP sample…",
+        focus_hint: SampleFocusHint::LastOperationPasses,
+        prefer_tridexel_sim: false,
+        show_fixtures: false,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
+        id: SampleId::PolarRadialArray,
+        canonical_slug: "polar-radial-array",
+        aliases: &["polar-array", "radial-lugs", "radial-clamp-lugs"],
+        asset_kind: SampleAssetKind::Step,
+        default_filename: "radial_clamp_lug.step",
+        load_status_message: "Generating Radial Clamp Lugs (6× Polar Array + Bolt Circle) STEP sample…",
+        focus_hint: SampleFocusHint::LastOperationPasses,
+        prefer_tridexel_sim: false,
+        show_fixtures: false,
+        hide_27pt_dots: true,
+        auto_generate_and_sim: true,
+    },
+    SampleSpec {
         id: SampleId::TutorialFacing,
         canonical_slug: "01-facing",
         aliases: &["facing"],
@@ -1018,6 +1079,10 @@ impl SampleId {
             Self::TripleHelixOverhang => Ok(Some(sample_triple_helix_loft_stl_bytes())),
             Self::ReachMeasureBosses => Ok(Some(sample_reach_measure_bosses_step_bytes()?)),
             Self::YupStlRescue => Ok(Some(tutorial_yup_bracket_stl_bytes())),
+            Self::SheetNestingSharedTabs => Ok(Some(sample_nested_l_gusset_step_bytes()?)),
+            Self::MirroredPairBrackets => Ok(Some(sample_handed_mounting_bracket_step_bytes()?)),
+            Self::BatchRectangularArray => Ok(Some(sample_batch_clamp_plate_step_bytes()?)),
+            Self::PolarRadialArray => Ok(Some(sample_radial_clamp_lug_step_bytes()?)),
             Self::SvgBadgeSign => Ok(Some(sample_svg_badge_bytes())),
             Self::Pure2dRouterPanel => Ok(Some(sample_router_panel_dxf())),
             Self::RotaryWrappedEngraving
@@ -1336,6 +1401,54 @@ impl SampleId {
             Self::YupStlRescue => {
                 let mut p =
                     build_yup_stl_rescue_project(model_path(), ctx.sha256_hex, ctx.available_tools);
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::SheetNestingSharedTabs => {
+                let mut p = build_sheet_nesting_shared_tabs_project(
+                    need_doc()?,
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                )?;
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::MirroredPairBrackets => {
+                let mut p = build_mirrored_pair_brackets_project(
+                    need_doc()?,
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                )?;
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::BatchRectangularArray => {
+                let mut p = build_batch_rectangular_array_project(
+                    need_doc()?,
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                )?;
+                if ctx.empty_project {
+                    p.setups[0].operations.clear();
+                }
+                p
+            }
+            Self::PolarRadialArray => {
+                let mut p = build_polar_radial_array_project(
+                    need_doc()?,
+                    model_path(),
+                    ctx.sha256_hex,
+                    ctx.available_tools,
+                )?;
                 if ctx.empty_project {
                     p.setups[0].operations.clear();
                 }

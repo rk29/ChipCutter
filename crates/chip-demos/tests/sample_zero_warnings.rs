@@ -15,7 +15,8 @@ use chip_cam::{MachinabilityCheckKind, MachinabilitySeverity};
 use chip_demos::{SAMPLE_CATALOG, SampleAssetKind, SampleBuildContext};
 use chip_machines::{builtin_generic_machine, resolve_machine_definition};
 use chip_project::{
-    DiagnosticSeverity, analyze_project_machinability, compute_sha256_hex, validate_project,
+    DiagnosticSeverity, analyze_project_machinability, compose_setup_cad_document,
+    compute_sha256_hex, load_project_part_cads, validate_project, validate_project_with_parts,
     validate_setup_machine_limits,
 };
 use chip_tools::default_starter_tool_library;
@@ -23,8 +24,8 @@ use chip_tools::default_starter_tool_library;
 #[test]
 fn all_50_builtin_samples_pass_zero_warning_audit() {
     assert!(
-        SAMPLE_CATALOG.len() >= 50,
-        "expected at least 50 built-in samples in SAMPLE_CATALOG, got {}",
+        SAMPLE_CATALOG.len() >= 55,
+        "expected at least 55 built-in samples in SAMPLE_CATALOG, got {}",
         SAMPLE_CATALOG.len()
     );
 
@@ -80,8 +81,29 @@ fn all_50_builtin_samples_pass_zero_warning_audit() {
         let machine = resolve_machine_definition(project.effective_machine_id(), None)
             .unwrap_or_else(|_| builtin_generic_machine());
 
+        let has_multi_part_or_placements =
+            project.models.iter().filter(|m| m.role.is_part()).count() > 1
+                || project.setups.iter().any(|s| !s.part_placements.is_empty());
+        let part_cads =
+            if has_multi_part_or_placements {
+                Some(load_project_part_cads(&project, None).unwrap_or_else(|e| {
+                    panic!("sample '{slug}' load_project_part_cads failed: {e}")
+                }))
+            } else {
+                None
+            };
+        let composed_setup0_cad = part_cads.as_ref().map(|parts| {
+            compose_setup_cad_document(&project, 0, parts)
+                .unwrap_or_else(|e| panic!("sample '{slug}' compose setup 0 failed: {e}"))
+                .doc
+        });
+
         // 1. Project validation (0 errors, 0 warnings)
-        let val_report = validate_project(&project, None, loaded_cad.as_ref());
+        let val_report = if let Some(parts) = part_cads.as_ref() {
+            validate_project_with_parts(&project, None, Some(parts))
+        } else {
+            validate_project(&project, None, loaded_cad.as_ref())
+        };
         for diag in &val_report.diagnostics {
             match diag.severity {
                 DiagnosticSeverity::Error => total_validation_errors += 1,
@@ -111,8 +133,16 @@ fn all_50_builtin_samples_pass_zero_warning_audit() {
 
         // 3. Setup machine limits (0 warnings across every setup)
         for (setup_idx, setup) in project.setups.iter().enumerate() {
+            let setup_composed = part_cads.as_ref().map(|parts| {
+                compose_setup_cad_document(&project, setup_idx, parts)
+                    .unwrap_or_else(|e| {
+                        panic!("sample '{slug}' compose setup {setup_idx} failed: {e}")
+                    })
+                    .doc
+            });
+            let cad_for_limits = setup_composed.as_ref().or(loaded_cad.as_ref());
             let lim_warns =
-                validate_setup_machine_limits(&project, setup, &machine, loaded_cad.as_ref());
+                validate_setup_machine_limits(&project, setup, &machine, cad_for_limits);
             for w in lim_warns {
                 total_machine_limit_warnings += 1;
                 violations.push(format!(
@@ -123,7 +153,8 @@ fn all_50_builtin_samples_pass_zero_warning_audit() {
         }
 
         // 4. Physics & Machinability Advisor (0 Warning | Critical findings)
-        let mach_report = analyze_project_machinability(&project, &machine, loaded_cad.as_ref());
+        let cad_for_mach = composed_setup0_cad.as_ref().or(loaded_cad.as_ref());
+        let mach_report = analyze_project_machinability(&project, &machine, cad_for_mach);
         for setup_rep in &mach_report.setups {
             for op_rep in &setup_rep.operations {
                 if op_rep.suppressed {

@@ -57,6 +57,10 @@ pub enum SampleProjectId {
     TripleHelixOverhang,
     ReachMeasureBosses,
     YupStlRescue,
+    SheetNestingSharedTabs,
+    MirroredPairBrackets,
+    BatchRectangularArray,
+    PolarRadialArray,
 }
 
 impl SampleProjectId {
@@ -97,6 +101,10 @@ impl SampleProjectId {
             Self::TripleHelixOverhang => "triple-helix-overhang",
             Self::ReachMeasureBosses => "reach-measure-bosses",
             Self::YupStlRescue => "yup-stl-rescue",
+            Self::SheetNestingSharedTabs => "sheet-nesting-shared-tabs",
+            Self::MirroredPairBrackets => "mirrored-pair-brackets",
+            Self::BatchRectangularArray => "batch-rectangular-array",
+            Self::PolarRadialArray => "polar-radial-array",
         }
     }
 
@@ -157,8 +165,20 @@ impl SampleProjectId {
                 Ok(Self::ReachMeasureBosses)
             }
             "yup-stl-rescue" | "yup-stl" | "orient-stl-rescue" => Ok(Self::YupStlRescue),
+            "sheet-nesting-shared-tabs" | "sheet-nesting" | "nested-plywood" | "shared-tabs" => {
+                Ok(Self::SheetNestingSharedTabs)
+            }
+            "mirrored-pair-brackets" | "mirrored-brackets" | "lr-brackets" | "mirror-pair" => {
+                Ok(Self::MirroredPairBrackets)
+            }
+            "batch-rectangular-array" | "batch-array" | "rectangular-array" | "multi-up-batch" => {
+                Ok(Self::BatchRectangularArray)
+            }
+            "polar-radial-array" | "polar-array" | "radial-lugs" | "radial-clamp-lugs" => {
+                Ok(Self::PolarRadialArray)
+            }
             other => Err(format!(
-                "invalid --sample '{other}'; expected one of: cam-torture, adaptive-rest, pure-2d, nameplate, vcarve, multi-feature, tilted-bracket, revision-v1, revision-v2, sample-plate, mesh-dome, mesh-wave, rotary-shaft, rotary-wrap, rotary-4axis, thread-mill, two-sided-vise, undercut-deburr, feed-opt-pocket, flip-jig-softjaws, curved-deburr-3d, dovetail-rail-keyway, svg-badge, mesh-3mf-bracket, keepout-clamps, indexed-model-bounds, fixture-plate-dowel-flip, rotary-crankshaft-fixture, rotary-b-axis-fixture, multi-setup-oriented-stock, aluminum-6063-deep-bore, triple-helix-overhang, reach-measure-bosses, yup-stl-rescue"
+                "invalid --sample '{other}'; expected one of: cam-torture, adaptive-rest, pure-2d, nameplate, vcarve, multi-feature, tilted-bracket, revision-v1, revision-v2, sample-plate, mesh-dome, mesh-wave, rotary-shaft, rotary-wrap, rotary-4axis, thread-mill, two-sided-vise, undercut-deburr, feed-opt-pocket, flip-jig-softjaws, curved-deburr-3d, dovetail-rail-keyway, svg-badge, mesh-3mf-bracket, keepout-clamps, indexed-model-bounds, fixture-plate-dowel-flip, rotary-crankshaft-fixture, rotary-b-axis-fixture, multi-setup-oriented-stock, aluminum-6063-deep-bore, triple-helix-overhang, reach-measure-bosses, yup-stl-rescue, sheet-nesting-shared-tabs, mirrored-pair-brackets, batch-rectangular-array, polar-radial-array"
             )),
         }
     }
@@ -479,6 +499,38 @@ pub const SAMPLE_CATALOG: &[SampleCardSpec] = &[
         title: "Y-Up STL Orientation & 1.5x Scale Rescue",
         badge: "Per-Setup Pose · 3D STL",
         summary: "Promotes the Y-Up STL bracket into a 1-click showcase separating project-level uniform 1.5x scale (ModelEntry.transform) from per-setup rigid Y-Up -> Z-Up placement (Setup.model_transform).",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::SheetNestingSharedTabs,
+        category: SampleCategory::Step3D,
+        icon: IconKind::StepModel,
+        title: "Nested Plywood Gusset & Rib Sheet (Shared Tabs)",
+        badge: "2D Sheet Nest · Shared Tabs",
+        summary: "12mm Baltic Birch plywood sheet nesting 2x asymmetric L-gussets + 3x tapered ribs with 0°/180° grain lock, 52.6% utilization, and 7 cyan shared holding-tab bridges.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::MirroredPairBrackets,
+        category: SampleCategory::Step3D,
+        icon: IconKind::StepModel,
+        title: "Left/Right Mirrored Bracket Pair",
+        badge: "YZ Mirror · Shared Bridge",
+        summary: "Handed 6061-T6 aluminum mounting bracket mirrored across YZ into an opposite-handed L/R pair with batch pocketing, drilling, and a shared holding bridge across the 7mm spine channel.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::BatchRectangularArray,
+        category: SampleCategory::Step3D,
+        icon: IconKind::StepModel,
+        title: "Multi-Up Batch Plate (3×2 Rectangular Array)",
+        badge: "3×2 Array · Shared Bridges",
+        summary: "Six-up 3×2 batch array of 6061-T6 filleted clamp plates spaced at 7mm cutter channels with Facing, 6x pockets, 12x mounting holes, and 7 shared holding bridges linking rows and columns.",
+    },
+    SampleCardSpec {
+        id: SampleProjectId::PolarRadialArray,
+        category: SampleCategory::Step3D,
+        icon: IconKind::StepModel,
+        title: "Radial Clamp Lugs (6× Polar Array)",
+        badge: "6× Polar · Bolt Circle",
+        summary: "Six tapered 6061-T6 radial clamp lugs arrayed at 60° increments with automatic rotation around the center datum, Facing, Ø88mm bolt-circle drilling, and tabbed silhouette profiling.",
     },
 ];
 
@@ -1257,7 +1309,23 @@ mod tests {
             SampleProjectId::from_cli_slug("yup-stl-rescue"),
             Ok(SampleProjectId::YupStlRescue)
         );
-        assert_eq!(SAMPLE_CATALOG.len(), 33);
+        assert_eq!(
+            SampleProjectId::from_cli_slug("sheet-nesting-shared-tabs"),
+            Ok(SampleProjectId::SheetNestingSharedTabs)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("mirrored-pair-brackets"),
+            Ok(SampleProjectId::MirroredPairBrackets)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("batch-rectangular-array"),
+            Ok(SampleProjectId::BatchRectangularArray)
+        );
+        assert_eq!(
+            SampleProjectId::from_cli_slug("polar-radial-array"),
+            Ok(SampleProjectId::PolarRadialArray)
+        );
+        assert_eq!(SAMPLE_CATALOG.len(), 37);
         assert!(SampleProjectId::from_cli_slug("nonexistent").is_err());
     }
 

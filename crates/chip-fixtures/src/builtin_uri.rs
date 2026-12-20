@@ -5,14 +5,17 @@
 //! registered `(canonical_slug, asset_filename)` pairs from ChipCutter's built-in sample catalog.
 
 use crate::{
-    SampleStepError, sample_cam_torture_block_step, sample_curved_deburr_overhang_step_bytes,
-    sample_dovetail_rail_keyway_step_bytes, sample_eccentric_crankshaft_stl_bytes,
+    SampleStepError, sample_batch_clamp_plate_step_bytes, sample_cam_torture_block_step,
+    sample_curved_deburr_overhang_step_bytes, sample_dovetail_rail_keyway_step_bytes,
+    sample_eccentric_crankshaft_stl_bytes, sample_handed_mounting_bracket_step_bytes,
     sample_helical_flute_shaft_stl_bytes, sample_indexed_4sided_bar_step_bytes,
     sample_keepout_clamp_plate_step_bytes, sample_machined_plate_step,
     sample_multi_feature_bracket_step, sample_multibody_oriented_part_step_bytes,
-    sample_overhang_flange_step, sample_reach_measure_bosses_step_bytes,
-    sample_relief_wave_obj_text, sample_revised_part_pair_step, sample_rotary_shaft_stl_bytes,
-    sample_router_panel_dxf, sample_sculpted_dome_stl_bytes, sample_sculpted_mount_3mf_bytes,
+    sample_nested_l_gusset_step_bytes, sample_nested_tapered_rib_step_bytes,
+    sample_overhang_flange_step, sample_radial_clamp_lug_step_bytes,
+    sample_reach_measure_bosses_step_bytes, sample_relief_wave_obj_text,
+    sample_revised_part_pair_step, sample_rotary_shaft_stl_bytes, sample_router_panel_dxf,
+    sample_sculpted_dome_stl_bytes, sample_sculpted_mount_3mf_bytes,
     sample_sloped_boss_stepped_pocket_step, sample_step_stop_fixture_stl_bytes,
     sample_svg_badge_bytes, sample_threaded_manifold_step, sample_triple_helix_loft_stl_bytes,
     sample_two_sided_vise_part_stl_bytes, sample_undercut_deburr_block_step_bytes,
@@ -116,6 +119,11 @@ enum BuiltinAssetGenerator {
     TutorialIndexed4SideBlockStep,
     SlopedBossSteppedPocketStep,
     OverhangFlangeStep,
+    NestedLGussetStep,
+    NestedTaperedRibStep,
+    HandedMountingBracketStep,
+    BatchClampPlateStep,
+    RadialClampLugStep,
 }
 
 impl BuiltinAssetGenerator {
@@ -166,6 +174,11 @@ impl BuiltinAssetGenerator {
                 Ok(sample_sloped_boss_stepped_pocket_step()?.into_bytes())
             }
             Self::OverhangFlangeStep => Ok(sample_overhang_flange_step()?.into_bytes()),
+            Self::NestedLGussetStep => sample_nested_l_gusset_step_bytes(),
+            Self::NestedTaperedRibStep => sample_nested_tapered_rib_step_bytes(),
+            Self::HandedMountingBracketStep => sample_handed_mounting_bracket_step_bytes(),
+            Self::BatchClampPlateStep => sample_batch_clamp_plate_step_bytes(),
+            Self::RadialClampLugStep => sample_radial_clamp_lug_step_bytes(),
         }
     }
 }
@@ -325,6 +338,32 @@ const ALLOWLIST: &[(&str, &str, BuiltinAssetGenerator)] = &[
         "yup-stl-rescue",
         "16-yup-bracket.stl",
         BuiltinAssetGenerator::YupBracketStl,
+    ),
+    // Phase 47 Nesting, Patterning & Shared Holding Tabs Showcases
+    (
+        "sheet-nesting-shared-tabs",
+        "sheet_l_gusset.step",
+        BuiltinAssetGenerator::NestedLGussetStep,
+    ),
+    (
+        "sheet-nesting-shared-tabs",
+        "sheet_tapered_rib.step",
+        BuiltinAssetGenerator::NestedTaperedRibStep,
+    ),
+    (
+        "mirrored-pair-brackets",
+        "handed_mounting_bracket.step",
+        BuiltinAssetGenerator::HandedMountingBracketStep,
+    ),
+    (
+        "batch-rectangular-array",
+        "batch_clamp_plate.step",
+        BuiltinAssetGenerator::BatchClampPlateStep,
+    ),
+    (
+        "polar-radial-array",
+        "radial_clamp_lug.step",
+        BuiltinAssetGenerator::RadialClampLugStep,
     ),
     // CLI Tutorial Starters
     (

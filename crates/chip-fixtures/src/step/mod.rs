@@ -1,4 +1,5 @@
 mod builder;
+mod nesting_patterns;
 mod periodic_helical;
 mod prismatic;
 mod specialty;
@@ -15,6 +16,13 @@ pub enum SampleStepError {
     InvalidBuiltinUri(String),
 }
 
+pub use nesting_patterns::{
+    sample_batch_clamp_plate_step, sample_batch_clamp_plate_step_bytes,
+    sample_handed_mounting_bracket_step, sample_handed_mounting_bracket_step_bytes,
+    sample_nested_l_gusset_step, sample_nested_l_gusset_step_bytes, sample_nested_tapered_rib_step,
+    sample_nested_tapered_rib_step_bytes, sample_radial_clamp_lug_step,
+    sample_radial_clamp_lug_step_bytes,
+};
 pub use periodic_helical::sample_periodic_helical_sweep_step;
 pub use prismatic::{
     sample_ambiguous_twin_hole_step, sample_cam_torture_block_step,

@@ -181,6 +181,64 @@ impl ComposedCadProvenance {
             .map(|(_, &id)| id)
     }
 
+    fn resolve_all_composed_entries<Id: Copy + Eq + Ord>(
+        map: &BTreeMap<(PartKey, Id), Id>,
+        primary_model_id: Option<&str>,
+        model_id: Option<&str>,
+        local_body_id: BodyId,
+        local_id: Id,
+    ) -> Vec<Id> {
+        let Some(effective_mid) = model_id.or(primary_model_id) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Id> = map
+            .iter()
+            .filter(|((k, lid), _)| {
+                *lid == local_id
+                    && k.model_id == effective_mid
+                    && (k.body_index == Some(local_body_id.0) || k.body_index.is_none())
+            })
+            .map(|(_, &id)| id)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Resolves a part-local `(model_id, local_body_id, local_face_id)` triple to every live
+    /// composed [`FaceId`] across all included instances of that part in deterministic order.
+    pub fn resolve_all_composed_faces(
+        &self,
+        model_id: Option<&str>,
+        local_body_id: BodyId,
+        local_face_id: FaceId,
+    ) -> Vec<FaceId> {
+        Self::resolve_all_composed_entries(
+            &self.local_to_face,
+            self.primary_model_id.as_deref(),
+            model_id,
+            local_body_id,
+            local_face_id,
+        )
+    }
+
+    /// Resolves a part-local `(model_id, local_body_id, local_loop_id)` triple to every live
+    /// composed [`LoopId`] across all included instances of that part in deterministic order.
+    pub fn resolve_all_composed_loops(
+        &self,
+        model_id: Option<&str>,
+        local_body_id: BodyId,
+        local_loop_id: LoopId,
+    ) -> Vec<LoopId> {
+        Self::resolve_all_composed_entries(
+            &self.local_to_loop,
+            self.primary_model_id.as_deref(),
+            model_id,
+            local_body_id,
+            local_loop_id,
+        )
+    }
+
     /// Resolves a part-local `(model_id, local_body_id, local_face_id)` triple to its composed
     /// [`FaceId`], honoring per-body STEP placements (`body_index: Some(...)`), whole-model
     /// placements (`body_index: None`), and deterministic instanced fallback when only instanced

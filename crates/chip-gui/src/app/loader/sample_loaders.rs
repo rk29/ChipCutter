@@ -257,6 +257,22 @@ impl ChipCutterApp {
         self.spawn_catalog_sample_load(SampleId::YupStlRescue, true, egui_ctx);
     }
 
+    pub(crate) fn spawn_sheet_nesting_shared_tabs_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::SheetNestingSharedTabs, true, egui_ctx);
+    }
+
+    pub(crate) fn spawn_mirrored_pair_brackets_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::MirroredPairBrackets, true, egui_ctx);
+    }
+
+    pub(crate) fn spawn_batch_rectangular_array_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::BatchRectangularArray, true, egui_ctx);
+    }
+
+    pub(crate) fn spawn_polar_radial_array_load(&mut self, egui_ctx: egui::Context) {
+        self.spawn_catalog_sample_load(SampleId::PolarRadialArray, true, egui_ctx);
+    }
+
     pub fn load_svg_badge_sign_demo(&mut self, egui_ctx: &egui::Context) {
         self.load_catalog_pure2d_demo(SampleId::SvgBadgeSign, egui_ctx);
     }

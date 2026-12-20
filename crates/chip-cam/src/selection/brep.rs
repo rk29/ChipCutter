@@ -35,6 +35,23 @@ pub(super) fn extract_planar_face(
     acc: &mut BRepExtractAccum<'_>,
     binding: &SelectionBinding,
 ) -> Result<(), CamError> {
+    let fids = acc.doc.resolve_face_bindings_all(binding);
+    if fids.is_empty() {
+        return Err(CamError::MissingSelectedEntity {
+            index: binding.last_index,
+        });
+    }
+    for fid in fids {
+        extract_single_planar_face(acc, fid, binding.last_index)?;
+    }
+    Ok(())
+}
+
+fn extract_single_planar_face(
+    acc: &mut BRepExtractAccum<'_>,
+    fid: FaceId,
+    binding_index: u32,
+) -> Result<(), CamError> {
     let doc = acc.doc;
     let setup = acc.setup;
     let stock_top_z = acc.stock_top_z;
@@ -43,13 +60,8 @@ pub(super) fn extract_planar_face(
     let top_candidates = &mut *acc.top_candidates;
     let bottom_candidates = &mut *acc.bottom_candidates;
     let features = &mut *acc.features;
-    let fid = doc
-        .resolve_face_binding(binding)
-        .ok_or(CamError::MissingSelectedEntity {
-            index: binding.last_index,
-        })?;
     let face = doc.face(fid).ok_or(CamError::MissingSelectedEntity {
-        index: binding.last_index,
+        index: binding_index,
     })?;
 
     // Check horizontal planar face first; otherwise check modeled angled chamfer face!
@@ -213,6 +225,25 @@ pub(super) fn extract_closed_loop(
     reverse: bool,
     side_flip: bool,
 ) -> Result<(), CamError> {
+    let lids = acc.doc.resolve_loop_bindings_all(binding);
+    if lids.is_empty() {
+        return Err(CamError::MissingSelectedEntity {
+            index: binding.last_index,
+        });
+    }
+    for lid in lids {
+        extract_single_closed_loop(acc, lid, binding.last_index, reverse, side_flip)?;
+    }
+    Ok(())
+}
+
+fn extract_single_closed_loop(
+    acc: &mut BRepExtractAccum<'_>,
+    lid: LoopId,
+    binding_index: u32,
+    reverse: bool,
+    side_flip: bool,
+) -> Result<(), CamError> {
     let doc = acc.doc;
     let setup = acc.setup;
     let stock_top_z = acc.stock_top_z;
@@ -225,13 +256,8 @@ pub(super) fn extract_closed_loop(
     let features = &mut *acc.features;
     let reverse = &reverse;
     let side_flip = &side_flip;
-    let lid = doc
-        .resolve_loop_binding(binding)
-        .ok_or(CamError::MissingSelectedEntity {
-            index: binding.last_index,
-        })?;
     let lp = doc.brep_loop(lid).ok_or(CamError::MissingSelectedEntity {
-        index: binding.last_index,
+        index: binding_index,
     })?;
     let mut source_edge_ids = Vec::with_capacity(lp.edges.len());
     for u in &lp.edges {
@@ -378,33 +404,36 @@ pub(super) fn collect_cylindrical_hole(
     let doc = acc.doc;
     let setup = acc.setup;
     let raw_hole_faces = &mut *acc.raw_hole_faces;
-    let fid = doc
-        .resolve_face_binding(binding)
-        .ok_or(CamError::MissingSelectedEntity {
+    let fids = doc.resolve_face_bindings_all(binding);
+    if fids.is_empty() {
+        return Err(CamError::MissingSelectedEntity {
             index: binding.last_index,
-        })?;
-    let face = doc.face(fid).ok_or(CamError::MissingSelectedEntity {
-        index: binding.last_index,
-    })?;
-    let SurfaceKind::Cylinder {
-        axis_dir,
-        is_internal: true,
-        ..
-    } = face.surface
-    else {
-        return Err(CamError::HoleNotAlignedWithWcsZ {
-            face_id: fid.0,
-            cos_z: 0.0,
-        });
-    };
-    let axis_wcs = setup.frame.world_to_local_dir(axis_dir.normalize_or_zero());
-    if axis_wcs.z.abs() < 0.999 {
-        return Err(CamError::HoleNotAlignedWithWcsZ {
-            face_id: fid.0,
-            cos_z: axis_wcs.z.abs(),
         });
     }
-    raw_hole_faces.push(fid);
+    for fid in fids {
+        let face = doc.face(fid).ok_or(CamError::MissingSelectedEntity {
+            index: binding.last_index,
+        })?;
+        let SurfaceKind::Cylinder {
+            axis_dir,
+            is_internal: true,
+            ..
+        } = face.surface
+        else {
+            return Err(CamError::HoleNotAlignedWithWcsZ {
+                face_id: fid.0,
+                cos_z: 0.0,
+            });
+        };
+        let axis_wcs = setup.frame.world_to_local_dir(axis_dir.normalize_or_zero());
+        if axis_wcs.z.abs() < 0.999 {
+            return Err(CamError::HoleNotAlignedWithWcsZ {
+                face_id: fid.0,
+                cos_z: axis_wcs.z.abs(),
+            });
+        }
+        raw_hole_faces.push(fid);
+    }
 
     Ok(())
 }

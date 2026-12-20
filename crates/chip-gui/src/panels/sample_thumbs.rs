@@ -127,6 +127,18 @@ pub const fn embedded_sample_thumb_jpeg(id: SampleProjectId) -> Option<&'static 
         SampleProjectId::YupStlRescue => Some(include_bytes!(
             "../../assets/sample_thumbs/yup-stl-rescue.jpg"
         )),
+        SampleProjectId::SheetNestingSharedTabs => Some(include_bytes!(
+            "../../assets/sample_thumbs/sheet-nesting-shared-tabs.jpg"
+        )),
+        SampleProjectId::MirroredPairBrackets => Some(include_bytes!(
+            "../../assets/sample_thumbs/mirrored-pair-brackets.jpg"
+        )),
+        SampleProjectId::BatchRectangularArray => Some(include_bytes!(
+            "../../assets/sample_thumbs/batch-rectangular-array.jpg"
+        )),
+        SampleProjectId::PolarRadialArray => Some(include_bytes!(
+            "../../assets/sample_thumbs/polar-radial-array.jpg"
+        )),
     }
 }
 

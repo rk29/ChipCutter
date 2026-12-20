@@ -496,6 +496,42 @@ impl CadDocument {
         Some(b)
     }
 
+    /// Resolves a part-local [`SelectionBinding`] to all live [`FaceId`]s inside `self`, expanding
+    /// automatically across every included patterned/mirrored/nested instance of the target part.
+    pub fn resolve_face_bindings_all(&self, binding: &SelectionBinding) -> Vec<FaceId> {
+        if let Some(prov) = &self.composed_provenance {
+            return prov
+                .resolve_all_composed_faces(
+                    binding.model_id.as_deref(),
+                    binding.body_id,
+                    FaceId(binding.last_index),
+                )
+                .into_iter()
+                .filter(|&fid| self.face(fid).is_some())
+                .collect();
+        }
+        let fid = FaceId(binding.last_index);
+        self.face(fid).map(|_| vec![fid]).unwrap_or_default()
+    }
+
+    /// Resolves a part-local [`SelectionBinding`] to all live [`LoopId`]s inside `self`, expanding
+    /// automatically across every included patterned/mirrored/nested instance of the target part.
+    pub fn resolve_loop_bindings_all(&self, binding: &SelectionBinding) -> Vec<LoopId> {
+        if let Some(prov) = &self.composed_provenance {
+            return prov
+                .resolve_all_composed_loops(
+                    binding.model_id.as_deref(),
+                    binding.body_id,
+                    LoopId(binding.last_index),
+                )
+                .into_iter()
+                .filter(|&lid| self.brep_loop(lid).is_some())
+                .collect();
+        }
+        let lid = LoopId(binding.last_index);
+        self.brep_loop(lid).map(|_| vec![lid]).unwrap_or_default()
+    }
+
     /// Resolves a part-local [`SelectionBinding`] to its live [`FaceId`] inside `self`, consulting
     /// [`Self::composed_provenance`] when present (multi-model / per-part Setup documents) and
     /// falling back to direct O(1) index lookup for single-model documents.

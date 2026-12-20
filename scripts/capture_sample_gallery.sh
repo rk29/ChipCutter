@@ -884,10 +884,44 @@ done
 fi
 
 if should_capture "yup-stl-rescue"; then
-echo "==> 34/34: yup-stl-rescue (2 operations, Phase 34 Project-Level 1.5x Scale + Per-Setup Y-Up Rescue)"
+echo "==> 34/38: yup-stl-rescue (2 operations, Phase 34 Project-Level 1.5x Scale + Per-Setup Y-Up Rescue)"
 capture_hero_sim "yup-stl-rescue" "iso"
 capture_op_done "yup-stl-rescue" 0 0 "op_01_adaptive_3d.png"
 capture_op_done "yup-stl-rescue" 0 1 "op_02_parallel_3d.png"
+fi
+
+if should_capture "sheet-nesting-shared-tabs"; then
+echo "==> 35/38: sheet-nesting-shared-tabs (3 operations, 12mm Baltic Birch 2D Sheet Nest + 7 Shared Bridges)"
+capture_hero_sim "sheet-nesting-shared-tabs" "iso"
+capture_op_done "sheet-nesting-shared-tabs" 0 0 "op_01_drill_holes.png"
+capture_op_done "sheet-nesting-shared-tabs" 0 1 "op_02_gusset_pockets.png"
+capture_op_done "sheet-nesting-shared-tabs" 0 2 "op_03_nested_contour.png"
+fi
+
+if should_capture "mirrored-pair-brackets"; then
+echo "==> 36/38: mirrored-pair-brackets (4 operations, YZ Mirror L/R Pair + Shared Bridge Tab)"
+capture_hero_sim "mirrored-pair-brackets" "iso"
+capture_op_done "mirrored-pair-brackets" 0 0 "op_01_face.png"
+capture_op_done "mirrored-pair-brackets" 0 1 "op_02_pockets.png"
+capture_op_done "mirrored-pair-brackets" 0 2 "op_03_drill.png"
+capture_op_done "mirrored-pair-brackets" 0 3 "op_04_contour_shared_tabs.png"
+fi
+
+if should_capture "batch-rectangular-array"; then
+echo "==> 37/38: batch-rectangular-array (4 operations, 3x2 Batch Plate + 7 Shared Holding Bridges)"
+capture_hero_sim "batch-rectangular-array" "iso"
+capture_op_done "batch-rectangular-array" 0 0 "op_01_face.png"
+capture_op_done "batch-rectangular-array" 0 1 "op_02_pockets.png"
+capture_op_done "batch-rectangular-array" 0 2 "op_03_drill.png"
+capture_op_done "batch-rectangular-array" 0 3 "op_04_contour_shared_tabs.png"
+fi
+
+if should_capture "polar-radial-array"; then
+echo "==> 38/38: polar-radial-array (3 operations, 6x Polar Radial Clamp Lugs + Bolt Circle)"
+capture_hero_sim "polar-radial-array" "iso"
+capture_op_done "polar-radial-array" 0 0 "op_01_face.png"
+capture_op_done "polar-radial-array" 0 1 "op_02_bolt_circle.png"
+capture_op_done "polar-radial-array" 0 2 "op_03_radial_contours.png"
 fi
 
 echo "==> Done! Captured $(find "$OUT_ROOT" -name '*.png' | wc -l) PNG images under $OUT_ROOT"

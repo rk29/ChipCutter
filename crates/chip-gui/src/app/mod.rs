@@ -1243,6 +1243,18 @@ impl ChipCutterApp {
             SampleProjectId::YupStlRescue => {
                 self.spawn_yup_stl_rescue_load(ctx.clone());
             }
+            SampleProjectId::SheetNestingSharedTabs => {
+                self.spawn_sheet_nesting_shared_tabs_load(ctx.clone());
+            }
+            SampleProjectId::MirroredPairBrackets => {
+                self.spawn_mirrored_pair_brackets_load(ctx.clone());
+            }
+            SampleProjectId::BatchRectangularArray => {
+                self.spawn_batch_rectangular_array_load(ctx.clone());
+            }
+            SampleProjectId::PolarRadialArray => {
+                self.spawn_polar_radial_array_load(ctx.clone());
+            }
         }
     }
 
