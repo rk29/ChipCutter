@@ -1,7 +1,7 @@
 @cam @tools @cad
 Feature: Blind Undercuts, Explicit 3D Deburring, Simultaneous Rotary Spirals, Fixture Rapid Bridging, Avoid Surfaces, Specialty Fusion Import, and Multi-Part Composition
   As a CNC Machinist
-  I want blind T-slot entry-bore undercuts, explicit planar-to-cylindrical 3D edge deburring, partial-sector and box-stock simultaneous 4th-axis spirals, automatic rapid bridging over clamps, CAD face avoid zones, aligned fixed-box stock, specialty Fusion 360 cutter import, and mixed solid-and-mesh multi-part setups to behave accurately
+  I want blind T-slot entry-bore undercuts, explicit planar-to-cylindrical 3D edge deburring, partial-sector and box-stock simultaneous 4th-axis spirals, automatic rapid bridging over clamps, CAD face avoid zones, aligned fixed-box stock, specialty Fusion 360 cutter import, and mixed solid-and-mesh multi-part setups to behave predictably
   So that complex shop setups generate collision-free toolpaths with trustworthy geometry and tool conversion
 
   @undercut @simulation
@@ -15,26 +15,31 @@ Feature: Blind Undercuts, Explicit 3D Deburring, Simultaneous Rotary Spirals, Fi
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   @undercut
-  Scenario: Blind T-slot undercut without an entry bore or exceeding cutter neck reach is rejected cleanly
+  Scenario Outline: Blind T-slot undercut with <fault> is rejected with a specific undercut error
     Given a pure-2d setup with deep-rectangular-box stock
     And a slot-undercut operation with a slot-mill cutter
-    And the slot undercut uses a blind centerline without a valid entry bore
+    And the blind slot undercut triggers the <fault> rejection fault
     When I attempt to generate toolpaths for the setup
-    Then toolpath generation fails with an actionable error
+    Then toolpath generation fails with a <fault> blind-slot error
+
+    Examples:
+      | fault               |
+      | missing-entry-bore  |
+      | neck-reach-exceeded |
 
   @undercut @simulation
-  Scenario: Explicit 3D edge deburring traces selected planar-to-cylindrical bore rims and extended open edge chains cleanly
+  Scenario: Explicit 3D edge deburring traces selected planar-to-cylindrical bore rims and extended open edge chains
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     And a 3d-edge-deburring operation with a chamfer-mill cutter
     And the 3D edge deburring selects explicit bore rim loops and an open edge chain with lead extensions
     When I generate toolpaths for the setup
     And I run machined-part-volumetric-3d stock simulation
-    Then the explicit 3D deburring toolpath traces both the circular bore rim and the extended open edge chain cleanly
+    Then the explicit 3D deburring toolpath traces the circular bore rim and extends the open edge chain
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   @rotary @simulation
-  Scenario: Simultaneous 4th-axis partial-sector spiral machining honors selected CAD face axial boundaries cleanly
+  Scenario: Simultaneous 4th-axis partial-sector spiral machining honors selected CAD face axial boundaries
     Given a helical-flute-shaft 3D model
     And a 4-axis-rotary setup with cylindrical stock
     And a rotary-4-axis-sim operation with a ball-nose cutter
@@ -52,7 +57,7 @@ Feature: Blind Undercuts, Explicit 3D Deburring, Simultaneous Rotary Spirals, Fi
     And simultaneous 4th-axis spiral machining uses full-turn-box-stock coverage
     When I generate toolpaths for the setup
     And I run 4th-axis-rotary stock simulation
-    Then the simultaneous 4th-axis spiral clears the rectangular stock corners across multiple radial depth passes cleanly
+    Then the simultaneous 4th-axis spiral clears the rectangular stock corners across at least two radial depth passes over a full rotation
     And 4th-axis-rotary stock simulation reports zero collisions
 
   @simulation
@@ -79,44 +84,65 @@ Feature: Blind Undercuts, Explicit 3D Deburring, Simultaneous Rotary Spirals, Fi
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   @simulation
-  Scenario: Fixed-box stock with explicit per-axis alignment and rotated stock placement resolves accurate facing bounds
+  Scenario: Fixed-box stock with explicit per-axis alignment and rotated stock placement resolves facing bounds
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And the setup uses aligned fixed-box stock with a rotated and translated stock placement
     And a facing operation with a flat-endmill cutter
     When I generate toolpaths for the setup
     And I run setup stock simulation
-    Then the facing toolpath covers the resolved aligned fixed-box stock envelope accurately
+    Then the facing toolpath covers the resolved aligned fixed-box stock XY envelope
     And setup stock simulation reports zero critical-crashes-or-gouges
 
   @tools
-  Scenario: Importing a Fusion 360 specialty cutter library converts bull-nose, face-mill, lollipop, slot-mill, dovetail, and engraving cutters accurately
-    Given a Fusion 360 specialty cutter library archive with bull-nose, face-mill, lollipop, slot-mill, dovetail, and engraving tools
+  Scenario Outline: Importing a Fusion 360 <cutter> specialty tool converts its canonical geometry dimensions
+    Given a Fusion 360 specialty library containing a <cutter> tool
     When I import the fusion-360-tool-library
-    Then every specialty Fusion 360 cutter geometry and coolant preset is converted accurately with warnings for invalid diameters
+    Then the imported library contains the converted <cutter> geometry with expected millimeter dimensions
+
+    Examples:
+      | cutter    |
+      | bull-nose |
+      | face-mill |
+      | lollipop  |
+      | slot-mill |
+      | dovetail  |
+      | engraving |
+
+  @tools
+  Scenario: Importing Fusion 360 specialty tools preserves flood and disabled coolant mode presets
+    Given a Fusion 360 specialty library with flood and disabled coolant tools
+    When I import the fusion-360-tool-library
+    Then the imported specialty tools preserve Flood and Disabled default coolant modes
+
+  @tools
+  Scenario: Importing a Fusion 360 tool with zero cutting diameter skips the tool and emits a warning
+    Given a Fusion 360 library containing a zero-diameter invalid tool
+    When I import the fusion-360-tool-library
+    Then the Fusion 360 import skips the zero-diameter tool and emits a warning
 
   @cad @simulation
-  Scenario: Multi-part setup combining a positioned STEP solid and a rotated mesh block generates clean toolpaths across both composed parts
+  Scenario: Multi-part setup combining a positioned STEP solid and a rotated mesh block generates toolpaths across both composed parts
     Given a multi-part setup combining a positioned STEP solid with a through-hole and a rotated triangle mesh block
     And a 3d-parallel operation with a ball-nose cutter
     When I generate toolpaths for the setup
     And I run setup stock simulation
-    Then the composed multi-part setup toolpath spans both the positioned STEP solid and the rotated mesh block accurately
+    Then the composed multi-part setup toolpath spans cutting segments over both the positioned STEP solid and the rotated mesh block
     And setup stock simulation reports zero critical-crashes-or-gouges
 
   @rotary @simulation
-  Scenario: 2-linear-plus-rotary axial-parallel machining honors selected STEP face and edge axial boundaries cleanly
+  Scenario: 2-linear-plus-rotary axial-parallel machining honors selected STEP face and edge axial boundaries
     Given a through-hole-plate 3D model
     And a 4-axis-rotary setup with cylindrical stock
     And a rotary-2-linear operation with a ball-nose cutter
     And the rotary-2-linear operation uses axial-parallel partial-sector passes bounded by selected STEP faces and edges
     When I generate toolpaths for the setup
     And I run 4th-axis-rotary stock simulation
-    Then the axial-parallel rotary toolpath stays within the projected STEP face and edge axial window cleanly
+    Then the axial-parallel rotary toolpath stays within the projected STEP face and edge axial U window and angular sector
     And 4th-axis-rotary stock simulation reports zero collisions
 
   @rotary @simulation
-  Scenario: Relative cylindrical stock oriented along the B rotary axis resolves accurate bounds for rotary machining
+  Scenario: Relative cylindrical stock oriented along the B rotary axis resolves bounds for rotary machining
     Given a prismatic-block 3D model
     And a 4-axis-rotary setup with cylindrical stock
     And the setup uses Y-axis relative cylindrical stock for B-axis rotary machining
@@ -124,5 +150,5 @@ Feature: Blind Undercuts, Explicit 3D Deburring, Simultaneous Rotary Spirals, Fi
     And the rotary-2-linear operation uses coarse single-depth spiral passes
     When I generate toolpaths for the setup
     And I run 4th-axis-rotary stock simulation
-    Then the B-axis rotary toolpath spans the resolved Y-axis cylindrical stock cleanly
+    Then the B-axis rotary toolpath advances along the resolved Y-axis cylindrical stock over a full 360-degree sweep
     And 4th-axis-rotary stock simulation reports zero collisions

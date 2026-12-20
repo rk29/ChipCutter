@@ -63,10 +63,6 @@ fn when_configure_encroaching_fixture_pass(world: &mut BddWorld) -> Result<(), S
     {
         return crate::steps::setups::configure_encroaching_parallels_pass(world);
     }
-    if world.orientation_workholding.rotary_req.is_some() {
-        world.orientation_workholding.pending_rotary_encroach = true;
-        return Ok(());
-    }
     super::volumetric_and_collision::when_configure_clamp_strike_pass(world)
 }
 
@@ -378,6 +374,26 @@ pub fn verify_zero_fixture_collisions_in_results(
     Ok(())
 }
 
+/// Verifies every simulation result in `sims` contains zero `RapidIntoStock` diagnostics.
+/// Exposed publicly for negative unit tests.
+pub fn verify_zero_rapid_into_stock_in_results(
+    sims: &[crate::driver::DriverSimResult],
+    label: &str,
+) -> Result<(), StepError> {
+    if sims.is_empty() {
+        return Err(StepError::MissingState("driver_sim_results".to_string()));
+    }
+    for (idx, sim) in sims.iter().enumerate() {
+        let count = sim.diagnostic_counts().rapid_into_stock;
+        if count > 0 {
+            return Err(StepError::Assertion(format!(
+                "{label} result[{idx}] reported {count} rapid-into-stock diagnostic(s)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn verify_zero_critical_sim_diagnostics(world: &BddWorld, label: &str) -> Result<(), StepError> {
     verify_zero_critical_diagnostics_in_results(&world.driver_sim_results, label)
 }
@@ -395,6 +411,9 @@ fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<
             verify_zero_critical_sim_diagnostics(world, scope_label)
         }
         SimCleanOutcome::FixtureCollisions => then_stock_sim_zero_fixture_collisions(world),
+        SimCleanOutcome::RapidIntoStockCrashes => {
+            verify_zero_rapid_into_stock_in_results(&world.driver_sim_results, scope_label)
+        }
         SimCleanOutcome::ShankRubs => {
             crate::steps::cam_boundaries::then_volumetric_sim_reports_zero_shank_rubs(world)
         }
@@ -410,19 +429,6 @@ fn then_stock_sim_reports_zero(world: &mut BddWorld, args: &StepArgs) -> Result<
 }
 
 fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) =
-        crate::steps::keepout_reach::try_verify_fixture_trimmed_zero_collisions(world)
-    {
-        return res;
-    }
-    if let Some(res) = crate::steps::setups::try_verify_safe_parallels_zero_collisions(world) {
-        return res;
-    }
-    if let Some(res) =
-        crate::steps::orientation_workholding::try_verify_safe_rotary_zero_collisions(world)
-    {
-        return res;
-    }
     verify_zero_fixture_collisions_in_results(&world.driver_sim_results, "stock simulation")
 }
 
@@ -503,11 +509,6 @@ fn then_stock_sim_reports_diagnostic(
 }
 
 fn then_stock_sim_critical_fixture_collision(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) =
-        crate::steps::orientation_workholding::try_verify_encroaching_rotary_collision(world)
-    {
-        return res;
-    }
     if world
         .setups_state
         .expanded_workholding

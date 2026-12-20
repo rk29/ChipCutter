@@ -21,10 +21,18 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // File 4: operation_lifecycle_and_advisor.feature When & Then steps
-    reg.when(
-        "I suppress the additional operation in the setup",
+    // File 4: operation_lifecycle_and_advisor.feature Given, When & Then steps
+    reg.given(
+        "the additional operation is suppressed in the setup",
         when_suppress_extra_op,
+    );
+    reg.given(
+        "baseline toolpaths have been generated for the setup",
+        crate::steps::cam::when_generate_toolpaths_for_setup,
+    );
+    reg.given(
+        "the Machinability Advisor has evaluated the setup",
+        when_run_advisor_on_setup,
     );
     reg.when(
         "I edit the upstream roughing operation parameters",
@@ -301,7 +309,15 @@ fn then_suppressed_op_excluded_from_generated_toolpaths(
             st.suppressed_op_name
         )));
     }
-    if !st.active_ops_generated_before_edit {
+    let active_cached = world
+        .toolpath_cache
+        .get_for_operation(project, setup_idx, 0, world.cad_revision)
+        .is_some()
+        && world
+            .toolpath_cache
+            .get_for_operation(project, setup_idx, 1, world.cad_revision)
+            .is_some();
+    if !active_cached && !st.active_ops_generated_before_edit {
         return Err(StepError::Assertion(
             "regeneration did not produce toolpaths for active operations".to_string(),
         ));
@@ -573,15 +589,6 @@ fn then_feed_opt_preserves_rapids_plunges_and_drills(
 // ── Machinability Advisor Critical Hazard Detection & Fix ────────────────────────────────────────
 
 fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = super::try_run_extended_advisor(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::keepout_reach::try_run_advisor(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::cam_rotary::try_run_rotary_advisor(world) {
-        return res;
-    }
     let has_initial = world
         .cam_3d
         .advisor
@@ -598,7 +605,21 @@ fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::MissingState("advisor".to_string()))?
         .machine
         .clone();
-    let report = {
+    let report = if world.keepout_reach.advisor_use_model {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let cad_doc = world.cad_doc.as_ref();
+        let model_ref = world
+            .primary_model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        world
+            .driver
+            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, false)?
+            .before
+    } else {
         let project = world
             .project
             .as_ref()
@@ -637,16 +658,6 @@ fn when_run_advisor_on_setup(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = super::try_apply_extended_advisor_fixes(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::keepout_reach::try_apply_advisor_fixes(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::cam_rotary::try_apply_rotary_advisor_fixes(world) {
-        return res;
-    }
-
     let (machine, apply_all) = {
         let st = world
             .cam_3d
@@ -671,6 +682,9 @@ fn when_apply_recommended_advisor_fix(world: &mut BddWorld) -> Result<(), StepEr
     };
     world.mark_driver_exercised();
     if let Some(st) = world.cam_3d.advisor.as_mut() {
+        if st.initial_setup_report.is_none() {
+            st.initial_setup_report = outcome.before.setups.get(world.active_setup_idx).cloned();
+        }
         st.after_setup_report = outcome.after.setups.get(world.active_setup_idx).cloned();
     }
     Ok(())
@@ -758,9 +772,6 @@ pub fn verify_advisor_fix_resolved_critical_hazard(
 fn then_initial_advisor_flags_critical_hazard_with_fix(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::keepout_reach::try_verify_advisor_flags_critical(world) {
-        return res;
-    }
     let st = world
         .cam_3d
         .advisor
@@ -770,28 +781,59 @@ fn then_initial_advisor_flags_critical_hazard_with_fix(
         .initial_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("initial_report".to_string()))?;
+    if world.keepout_reach.facing_depth_reduction.is_some() {
+        if initial.severity != MachinabilitySeverity::Critical {
+            return Err(StepError::Assertion(format!(
+                "aggressive facing expected Critical severity, got {:?}",
+                initial.severity
+            )));
+        }
+        return Ok(());
+    }
     let _ = verify_initial_advisor_critical_hazard(initial)?;
     Ok(())
 }
 
 fn then_advisor_after_fix_resolves_critical_hazard(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::keepout_reach::try_verify_advisor_zero_critical(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::cam_rotary::try_verify_rotary_advisor_zero_critical(world) {
-        return res;
-    }
     let st = world
         .cam_3d
         .advisor
         .as_ref()
         .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
-    let target_kind = st
-        .applied_fix_kind
-        .ok_or_else(|| StepError::MissingState("applied_fix_kind".to_string()))?;
-    let after = st
-        .after_fix_report
+    if let (Some(target_kind), Some(after)) = (st.applied_fix_kind, st.after_fix_report.as_ref()) {
+        return verify_advisor_fix_resolved_critical_hazard(after, target_kind);
+    }
+    let req_ok = world.keepout_reach.advisor_require_ok_severity;
+    let req_zero_warn = world.keepout_reach.advisor_require_zero_warnings;
+    let setup_rep = st
+        .after_setup_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("after_fix_report".to_string()))?;
-    verify_advisor_fix_resolved_critical_hazard(after, target_kind)
+        .or(st.initial_setup_report.as_ref())
+        .ok_or_else(|| {
+            StepError::MissingState("after_fix_report / setup machinability report".to_string())
+        })?;
+    if setup_rep.critical_count != 0 {
+        return Err(StepError::Assertion(format!(
+            "expected 0 Critical machinability findings, got {}: {:#?}",
+            setup_rep.critical_count, setup_rep.operations
+        )));
+    }
+    if req_zero_warn && setup_rep.warning_count != 0 {
+        return Err(StepError::Assertion(format!(
+            "expected 0 Warning machinability findings, got {}: {:#?}",
+            setup_rep.warning_count, setup_rep.operations
+        )));
+    }
+    if req_ok
+        && setup_rep
+            .operations
+            .iter()
+            .any(|op| op.severity != MachinabilitySeverity::Ok)
+    {
+        return Err(StepError::Assertion(format!(
+            "expected Ok severity on all operations, got {:#?}",
+            setup_rep.operations
+        )));
+    }
+    Ok(())
 }

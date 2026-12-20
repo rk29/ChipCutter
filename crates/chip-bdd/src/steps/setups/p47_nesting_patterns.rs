@@ -27,7 +27,8 @@ use crate::{
         },
     },
     registry::{StepError, StepRegistry},
-    steps::params::GrainRotationMode,
+    steps::params::{GrainRotationMode, PartPatternFault, SheetNestFault},
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -36,12 +37,16 @@ const ANG_TOL_DEG: f64 = 0.5;
 
 pub fn register(reg: &mut StepRegistry) {
     // ── patterned_model_instancing.feature ──────────────────────────────────────────────────────
-    reg.when(
-        "I create a rectangular array of part instances with generated row and column counts and positive spacing",
+    reg.when_template(
+        "I create a rectangular array of part instances with gap {gap:VarNum} mm",
         when_create_rectangular_array,
     );
-    reg.then(
-        "the setup contains every rectangular-array part instance at the configured grid spacing",
+    reg.given_template(
+        "a rectangular array of part instances created with gap {gap:VarNum} mm",
+        when_create_rectangular_array,
+    );
+    reg.then_template(
+        "the setup contains every rectangular-array part instance spaced by part size plus {gap:VarNum} mm",
         then_verify_rectangular_array_instances,
     );
     reg.then(
@@ -49,6 +54,10 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_toolpaths_cover_all_patterned_instances,
     );
 
+    reg.given(
+        "a polar circular array of part instances rotated around a center point",
+        when_create_polar_array,
+    );
     reg.when(
         "I create a polar circular array of part instances rotated around a center point",
         when_create_polar_array,
@@ -78,6 +87,10 @@ pub fn register(reg: &mut StepRegistry) {
         "an asymmetric 3D part model placed in a 3-axis setup with rectangular-box stock",
         given_asymmetric_part_in_3axis_setup,
     );
+    reg.given(
+        "a mirrored part instance created across the symmetry axis",
+        when_create_mirrored_instance,
+    );
     reg.when(
         "I create a mirrored part instance across the symmetry axis",
         when_create_mirrored_instance,
@@ -91,13 +104,13 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_toolpaths_cover_source_and_mirror,
     );
 
-    reg.when(
-        "I attempt to create a part pattern with an invalid instance count or negative spacing",
-        when_attempt_invalid_part_pattern,
+    reg.when_param(
+        "I attempt to create a rectangular part pattern with {fault:PartPatternFault}",
+        when_attempt_single_part_pattern_fault,
     );
-    reg.then(
-        "the invalid part pattern request is rejected with a clear error without modifying existing placements",
-        then_verify_invalid_part_pattern_rejected,
+    reg.then_param(
+        "the part pattern request fails with a {fault:PartPatternFault} error without modifying existing placements",
+        then_verify_single_part_pattern_fault_rejected,
     );
 
     // ── sheet_nesting_and_shared_tabs.feature ───────────────────────────────────────────────────
@@ -105,12 +118,12 @@ pub fn register(reg: &mut StepRegistry) {
         "a multi-model project with multiple part models and requested instance quantities in one 3-axis setup",
         given_multimodel_project_for_sheet_nesting,
     );
-    reg.when(
-        "I nest the setup parts onto a fixed sheet with generated tool-diameter clearance, border margin, and sheet stock sizing",
+    reg.when_template(
+        "I nest the setup parts onto a fixed sheet with clearance {clearance:VarNum} mm and border margin {margin:VarNum} mm",
         when_nest_parts_onto_fixed_sheet_with_stock_sync,
     );
-    reg.then(
-        "every placed part fits inside the sheet border margin with at least the required tool-diameter clearance between neighbors",
+    reg.then_template(
+        "every placed part fits inside the {margin:VarNum} mm sheet border margin with at least {clearance:VarNum} mm clearance between neighbors",
         then_verify_nested_parts_margin_and_clearance,
     );
     reg.then(
@@ -126,9 +139,9 @@ pub fn register(reg: &mut StepRegistry) {
         "I nest the setup parts under {mode:GrainRotationMode} grain-direction rotation mode",
         when_nest_parts_with_grain_mode,
     );
-    reg.then(
-        "every grain-direction rotation mode restricts each placed part orientation strictly to its allowed rotation angles",
-        then_verify_grain_rotation_angles,
+    reg.then_param(
+        "the {mode:GrainRotationMode} grain-direction rotation mode restricts each placed part orientation strictly to its allowed rotation angles",
+        then_verify_single_grain_rotation_mode,
     );
 
     reg.given(
@@ -165,13 +178,13 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_shared_bridges_intact_in_sim,
     );
 
-    reg.when(
-        "I attempt to nest the setup parts with non-positive sheet dimensions or invalid tool spacing",
-        when_attempt_invalid_sheet_nest,
+    reg.when_param(
+        "I attempt to nest the setup parts with {fault:SheetNestFault}",
+        when_attempt_single_sheet_nest_fault,
     );
-    reg.then(
-        "the invalid sheet nesting request is rejected with a clear error without modifying existing placements",
-        then_verify_invalid_sheet_nest_rejected,
+    reg.then_param(
+        "the sheet nesting request fails with a {fault:SheetNestFault} error without modifying existing placements",
+        then_verify_single_sheet_nest_fault_rejected,
     );
 }
 
@@ -231,7 +244,7 @@ fn active_setup_id(world: &BddWorld) -> Result<(usize, String), StepError> {
 
 // ── Patterned Model Instancing Steps ─────────────────────────────────────────────────────────────
 
-fn when_create_rectangular_array(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_create_rectangular_array(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let (setup_idx, setup_id) = active_setup_id(world)?;
     let part_size = world
         .cad_doc
@@ -239,7 +252,7 @@ fn when_create_rectangular_array(world: &mut BddWorld) -> Result<(), StepError> 
         .map_or(DVec3::new(40.0, 30.0, 10.0), |d| d.aabb_mm.size());
     let count_x = world.rng.u32_range("p47_rect_cx", 2, 3);
     let count_y = world.rng.u32_range("p47_rect_cy", 2, 2);
-    let extra_gap = world.rng.f64_step("p47_rect_gap", 10.0, 16.0, 2.0);
+    let extra_gap = args.var_num("gap")?;
     let spacing_x_mm = part_size.x + extra_gap;
     let spacing_y_mm = part_size.y + extra_gap;
 
@@ -277,6 +290,10 @@ fn when_create_rectangular_array(world: &mut BddWorld) -> Result<(), StepError> 
             "expected PatternApplied outcome".into(),
         ));
     };
+    world.record_observation(
+        "rect_array_instances",
+        format!("{} ({count_x}x{count_y})", pat.placements.len()),
+    );
     world.p47.rect_outcome = Some(pat);
     refresh_composed_cad_for_setup(world, setup_idx)?;
     Ok(())
@@ -322,18 +339,28 @@ pub fn verify_rectangular_array_instances(
     Ok(())
 }
 
-fn then_verify_rectangular_array_instances(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_rectangular_array_instances(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let gap_mm = args.var_num("gap")?;
     let out = world
         .p47
         .rect_outcome
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.rect_outcome".into()))?;
+    let first_part = out
+        .composed_parts
+        .first()
+        .ok_or_else(|| StepError::MissingState("composed_parts[0]".into()))?;
+    let part_sx = first_part.max_mm[0] - first_part.min_mm[0];
+    let part_sy = first_part.max_mm[1] - first_part.min_mm[1];
     verify_rectangular_array_instances(
         out,
         world.p47.rect_count_x,
         world.p47.rect_count_y,
-        world.p47.rect_spacing_x_mm,
-        world.p47.rect_spacing_y_mm,
+        part_sx + gap_mm,
+        part_sy + gap_mm,
     )
 }
 
@@ -677,7 +704,12 @@ fn then_verify_cleared_part_pattern(world: &mut BddWorld) -> Result<(), StepErro
         .clear_outcome
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.clear_outcome".into()))?;
-    let expected_removed = world.p47.polar_updated_count.saturating_sub(1) as usize;
+    let active_count = if world.p47.polar_updated_count > 0 {
+        world.p47.polar_updated_count
+    } else {
+        world.p47.polar_initial_count
+    };
+    let expected_removed = active_count.saturating_sub(1) as usize;
     verify_cleared_part_pattern(clr, expected_removed.max(1))
 }
 
@@ -846,21 +878,35 @@ fn then_verify_toolpaths_cover_source_and_mirror(world: &mut BddWorld) -> Result
     verify_toolpaths_cover_instance_bounds(&refs, &bounds, "source+mirrored toolpath")
 }
 
-fn when_attempt_invalid_part_pattern(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_single_part_pattern_fault(
+    world: &mut BddWorld,
+    fault: PartPatternFault,
+) -> Result<(), StepError> {
     let (_setup_idx, setup_id) = active_setup_id(world)?;
     let project = world
         .project
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".into()))?;
     let src_id = primary_model_id(project)?;
-    let bad_spec = PartPatternSpec::Rectangular2D {
-        pattern_id: "pat_invalid".to_string(),
-        source: PartSelector::whole_model(src_id),
-        count_x: 0,
-        count_y: 2,
-        spacing_x_mm: -10.0,
-        spacing_y_mm: 50.0,
-        alternating_mirror_x: false,
+    let bad_spec = match fault {
+        PartPatternFault::NonPositiveCount => PartPatternSpec::Rectangular2D {
+            pattern_id: "pat_invalid_count".to_string(),
+            source: PartSelector::whole_model(src_id),
+            count_x: 0,
+            count_y: 2,
+            spacing_x_mm: 60.0,
+            spacing_y_mm: 50.0,
+            alternating_mirror_x: false,
+        },
+        PartPatternFault::NegativeSpacing => PartPatternSpec::Rectangular2D {
+            pattern_id: "pat_invalid_spacing".to_string(),
+            source: PartSelector::whole_model(src_id),
+            count_x: 2,
+            count_y: 2,
+            spacing_x_mm: -10.0,
+            spacing_y_mm: 50.0,
+            alternating_mirror_x: false,
+        },
     };
     let out = world.driver.p47_execute(
         project,
@@ -901,13 +947,44 @@ pub fn verify_rejected_request_clean(
     Ok(())
 }
 
-fn then_verify_invalid_part_pattern_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier checking a single [`PartPatternFault`] rejection message and stability.
+pub fn verify_part_pattern_fault_rejected(
+    rej: &P47RejectedRequestOutcome,
+    fault: PartPatternFault,
+) -> Result<(), StepError> {
+    verify_rejected_request_clean(rej, "invalid part pattern")?;
+    let lower = rej.error_message.to_ascii_lowercase();
+    let matches_fault = match fault {
+        PartPatternFault::NonPositiveCount => {
+            lower.contains("count") || lower.contains(">= 1") || lower.contains("positive")
+        }
+        PartPatternFault::NegativeSpacing => {
+            lower.contains("spacing")
+                || lower.contains("negative")
+                || lower.contains(">= 0")
+                || lower.contains("> 0")
+                || lower.contains("positive")
+        }
+    };
+    if !matches_fault {
+        return Err(StepError::Assertion(format!(
+            "part pattern rejection error did not identify {fault:?}: '{}'",
+            rej.error_message
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_single_part_pattern_fault_rejected(
+    world: &mut BddWorld,
+    fault: PartPatternFault,
+) -> Result<(), StepError> {
     let rej = world
         .p47
         .pattern_rejected
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.pattern_rejected".into()))?;
-    verify_rejected_request_clean(rej, "invalid part pattern")
+    verify_part_pattern_fault_rejected(rej, fault)
 }
 
 // ── 2D Sheet Nesting & Shared Holding Tabs Steps ─────────────────────────────────────────────────
@@ -965,10 +1042,13 @@ fn given_multimodel_project_for_sheet_nesting(world: &mut BddWorld) -> Result<()
     seed_two_part_nesting_project(world, [42.0, 30.0, 10.0], [36.0, 26.0, 10.0], 60.0)
 }
 
-fn when_nest_parts_onto_fixed_sheet_with_stock_sync(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_nest_parts_onto_fixed_sheet_with_stock_sync(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
     let (_setup_idx, setup_id) = active_setup_id(world)?;
-    let tool_d = world.rng.f64_step("p47_nest_td", 4.0, 6.0, 1.0);
-    let margin = world.rng.f64_step("p47_nest_margin", 6.0, 10.0, 2.0);
+    let tool_d = args.var_num("clearance")?;
+    let margin = args.var_num("margin")?;
     let sheet_w = 220.0;
     let sheet_h = 140.0;
     let qty_a = 2_u32;
@@ -1014,6 +1094,10 @@ fn when_nest_parts_onto_fixed_sheet_with_stock_sync(world: &mut BddWorld) -> Res
     let P47CoreOutcome::SheetNested(nest) = out else {
         return Err(StepError::Execution("expected SheetNested outcome".into()));
     };
+    world.record_observation(
+        "nested_placed_count",
+        format!("{}", nest.report.placed_count),
+    );
     world.p47.nest_outcome = Some(nest);
     Ok(())
 }
@@ -1047,17 +1131,24 @@ pub fn verify_nested_margin_and_clearance(
     Ok(())
 }
 
-fn then_verify_nested_parts_margin_and_clearance(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_nested_parts_margin_and_clearance(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let margin_mm = args.var_num("margin")?;
+    let clearance_mm = args.var_num("clearance")?;
     let out = world
         .p47
         .nest_outcome
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.nest_outcome".into()))?;
-    verify_nested_margin_and_clearance(
-        out,
-        world.p47.nest_requested_total,
-        world.p47.nest_tool_dia_mm,
-    )
+    if (out.report.border_margin_mm - margin_mm).abs() > POS_TOL_MM {
+        return Err(StepError::Assertion(format!(
+            "nesting border margin {:.2} mm != expected {margin_mm:.2} mm",
+            out.report.border_margin_mm
+        )));
+    }
+    verify_nested_margin_and_clearance(out, world.p47.nest_requested_total, clearance_mm)
 }
 
 /// Pure read-only verifier ensuring setup stock dimensions match the configured nesting sheet.
@@ -1151,8 +1242,46 @@ fn when_nest_parts_with_grain_mode(
     Ok(())
 }
 
+/// Pure read-only verifier ensuring a single grain-direction rotation mode strictly restricts placed
+/// Z rotation angles to its legal set.
+pub fn verify_single_grain_rotation_outcome(
+    mode: GrainRotationMode,
+    step_deg: f64,
+    out: &P47SheetNestOutcome,
+) -> Result<(), StepError> {
+    if out.report.placed_instances.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "grain mode {mode:?} placed 0 parts"
+        )));
+    }
+    for rec in &out.report.placed_instances {
+        let ang = normalize_deg_0_360(rec.rotate_z_deg);
+        let allowed = match mode {
+            GrainRotationMode::Locked => angle_diff_deg(ang, 0.0) <= ANG_TOL_DEG,
+            GrainRotationMode::GrainParallel => {
+                angle_diff_deg(ang, 0.0) <= ANG_TOL_DEG || angle_diff_deg(ang, 180.0) <= ANG_TOL_DEG
+            }
+            GrainRotationMode::Orthogonal => [0.0, 90.0, 180.0, 270.0]
+                .iter()
+                .any(|&a| angle_diff_deg(ang, a) <= ANG_TOL_DEG),
+            GrainRotationMode::AngleStep => {
+                let k = (ang / step_deg).round();
+                angle_diff_deg(ang, k * step_deg) <= ANG_TOL_DEG
+            }
+        };
+        if !allowed {
+            return Err(StepError::Assertion(format!(
+                "grain mode {mode:?} placed '{}' at forbidden angle {:.2} deg",
+                rec.part_key, rec.rotate_z_deg
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Pure read-only verifier ensuring every grain-direction rotation mode strictly restricts placed
 /// Z rotation angles to its legal set.
+#[cfg(test)]
 pub fn verify_grain_rotation_outcomes(
     outcomes: &[(GrainRotationMode, f64, P47SheetNestOutcome)],
 ) -> Result<(), StepError> {
@@ -1163,40 +1292,26 @@ pub fn verify_grain_rotation_outcomes(
         )));
     }
     for (mode, step_deg, out) in outcomes {
-        if out.report.placed_instances.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "grain mode {mode:?} placed 0 parts"
-            )));
-        }
-        for rec in &out.report.placed_instances {
-            let ang = normalize_deg_0_360(rec.rotate_z_deg);
-            let allowed = match mode {
-                GrainRotationMode::Locked => angle_diff_deg(ang, 0.0) <= ANG_TOL_DEG,
-                GrainRotationMode::GrainParallel => {
-                    angle_diff_deg(ang, 0.0) <= ANG_TOL_DEG
-                        || angle_diff_deg(ang, 180.0) <= ANG_TOL_DEG
-                }
-                GrainRotationMode::Orthogonal => [0.0, 90.0, 180.0, 270.0]
-                    .iter()
-                    .any(|&a| angle_diff_deg(ang, a) <= ANG_TOL_DEG),
-                GrainRotationMode::AngleStep => {
-                    let k = (ang / step_deg).round();
-                    angle_diff_deg(ang, k * step_deg) <= ANG_TOL_DEG
-                }
-            };
-            if !allowed {
-                return Err(StepError::Assertion(format!(
-                    "grain mode {mode:?} placed '{}' at forbidden angle {:.2} deg",
-                    rec.part_key, rec.rotate_z_deg
-                )));
-            }
-        }
+        verify_single_grain_rotation_outcome(*mode, *step_deg, out)?;
     }
     Ok(())
 }
 
-fn then_verify_grain_rotation_angles(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_grain_rotation_outcomes(&world.p47.grain_mode_outcomes)
+fn then_verify_single_grain_rotation_mode(
+    world: &mut BddWorld,
+    mode: GrainRotationMode,
+) -> Result<(), StepError> {
+    let (actual_mode, step_deg, out) = world
+        .p47
+        .grain_mode_outcomes
+        .last()
+        .ok_or_else(|| StepError::MissingState("p47.grain_mode_outcomes".into()))?;
+    if *actual_mode != mode {
+        return Err(StepError::Assertion(format!(
+            "expected grain mode {mode:?}, got {actual_mode:?}"
+        )));
+    }
+    verify_single_grain_rotation_outcome(mode, *step_deg, out)
 }
 
 fn given_overflow_parts_for_sheet_nesting(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1476,19 +1591,28 @@ fn then_verify_shared_bridges_intact_in_sim(world: &mut BddWorld) -> Result<(), 
     verify_shared_bridges_intact_in_sim(sim, sim.tab_verification.as_ref())
 }
 
-fn when_attempt_invalid_sheet_nest(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_single_sheet_nest_fault(
+    world: &mut BddWorld,
+    fault: SheetNestFault,
+) -> Result<(), StepError> {
     let (_setup_idx, setup_id) = active_setup_id(world)?;
-    let bad_spec = SheetNestSpec {
-        sheet_width_mm: -100.0,
-        sheet_height_mm: 0.0,
-        border_margin_mm: -2.0,
-        part_spacing_mm: -5.0,
-        tool_diameter_mm: Some(-3.0),
+    let mut bad_spec = SheetNestSpec {
+        sheet_width_mm: 200.0,
+        sheet_height_mm: 140.0,
+        border_margin_mm: 6.0,
+        part_spacing_mm: 6.0,
+        tool_diameter_mm: Some(6.0),
         grain_rule: GrainDirectionRule::Locked0,
         allow_mirror: false,
         sync_stock: false,
         quantities: Vec::new(),
     };
+    match fault {
+        SheetNestFault::NonPositiveSheetWidth => bad_spec.sheet_width_mm = -100.0,
+        SheetNestFault::NonPositiveSheetHeight => bad_spec.sheet_height_mm = 0.0,
+        SheetNestFault::NegativeToolClearance => bad_spec.tool_diameter_mm = Some(-3.0),
+        SheetNestFault::NegativeBorderMargin => bad_spec.border_margin_mm = -2.0,
+    }
     let project = world
         .project
         .as_mut()
@@ -1509,11 +1633,55 @@ fn when_attempt_invalid_sheet_nest(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-fn then_verify_invalid_sheet_nest_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier checking a single [`SheetNestFault`] rejection message and stability.
+pub fn verify_sheet_nest_fault_rejected(
+    rej: &P47RejectedRequestOutcome,
+    fault: SheetNestFault,
+) -> Result<(), StepError> {
+    verify_rejected_request_clean(rej, "invalid sheet nesting")?;
+    let lower = rej.error_message.to_ascii_lowercase();
+    let matches_fault = match fault {
+        SheetNestFault::NonPositiveSheetWidth => {
+            lower.contains("width") || lower.contains("sheet") || lower.contains("positive")
+        }
+        SheetNestFault::NonPositiveSheetHeight => {
+            lower.contains("height") || lower.contains("sheet") || lower.contains("positive")
+        }
+        SheetNestFault::NegativeToolClearance => {
+            lower.contains("tool")
+                || lower.contains("diameter")
+                || lower.contains("spacing")
+                || lower.contains("negative")
+                || lower.contains("non-negative")
+                || lower.contains("positive")
+                || lower.contains(">= 0")
+                || lower.contains("> 0")
+        }
+        SheetNestFault::NegativeBorderMargin => {
+            lower.contains("margin")
+                || lower.contains("border")
+                || lower.contains("negative")
+                || lower.contains("non-negative")
+                || lower.contains(">= 0")
+        }
+    };
+    if !matches_fault {
+        return Err(StepError::Assertion(format!(
+            "sheet nesting rejection error did not identify {fault:?}: '{}'",
+            rej.error_message
+        )));
+    }
+    Ok(())
+}
+
+fn then_verify_single_sheet_nest_fault_rejected(
+    world: &mut BddWorld,
+    fault: SheetNestFault,
+) -> Result<(), StepError> {
     let rej = world
         .p47
         .nest_rejected
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.nest_rejected".into()))?;
-    verify_rejected_request_clean(rej, "invalid sheet nesting")
+    verify_sheet_nest_fault_rejected(rej, fault)
 }

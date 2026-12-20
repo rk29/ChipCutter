@@ -30,6 +30,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the subsequent indexed rotary roughing pass carries remaining stock from the preceding angle and cuts less material than without stock carryover",
         then_indexed_rotary_carries_stock_and_cuts_less,
     );
+    reg.then(
+        "project validation reports a wrapped-chuck-intrusion CAM warning",
+        then_validation_warns_wrapped_chuck_intrusion,
+    );
 }
 
 // ── 4th-Axis Rotary Bounds & Chuck Keep-Out ──────────────────────────────────────────────────────

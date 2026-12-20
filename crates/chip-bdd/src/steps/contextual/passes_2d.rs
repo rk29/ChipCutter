@@ -182,14 +182,24 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_d = if world.cam_2d.pocket_tool_r_mm > 0.0 {
         2.0 * world.cam_2d.pocket_tool_r_mm
     } else {
-        active_tool_diameter_mm(world)?
+        world.rng.f64_step("pkt_tool_d_mm", 4.0, 6.0, 1.0)
     };
-    let setup_id = world
-        .project
-        .as_ref()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
+    let setup_id = if world.cam_2d.pocket_stock_x_mm <= 0.0 {
+        let stock_x = world.rng.f64_step("pkt_stock_x_mm", 80.0, 100.0, 4.0);
+        let stock_y = world.rng.f64_step("pkt_stock_y_mm", 68.0, 84.0, 4.0);
+        let stock_z = world.rng.f64_step("pkt_stock_z_mm", 14.0, 20.0, 2.0);
+        world.cam_2d.pocket_stock_x_mm = stock_x;
+        world.cam_2d.pocket_stock_y_mm = stock_y;
+        world.cam_2d.pocket_depth_mm = depth;
+        ensure_centered_pure2d_stock(world, stock_x, stock_y, stock_z)?
+    } else {
+        world
+            .project
+            .as_ref()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.id.clone())
+            .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?
+    };
 
     let sk_id = format!("sk_boss_{}_{}", setup_idx + 1, op_idx + 1);
     let mut sk = SketchLayer::new(&sk_id, "Raised Boss", &setup_id);
@@ -213,6 +223,22 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
         .and_then(|p| p.tool(&chip_tools::ToolId("ctx_pkt_flat".to_string())))
         .map(|t| (t.id.clone(), t.presets.first().map(|pr| pr.id.clone())));
 
+    let (tid, pid) = if let Some(found) = existing_tool {
+        found
+    } else {
+        let tool = flat_endmill("ctx_pkt_flat", 1, tool_d)
+            .overall_length(60.0)
+            .build();
+        let tid = tool.id.clone();
+        let pid = tool.presets.first().map(|pr| pr.id.clone());
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&tool);
+        (tid, pid)
+    };
+
     {
         let project = world
             .project
@@ -222,10 +248,8 @@ fn apply_outside_boss_to_stock(world: &mut BddWorld) -> Result<(), StepError> {
     }
 
     let op = active_op_mut(world)?;
-    if let Some((tid, pid)) = existing_tool {
-        op.tool_id = Some(tid);
-        op.preset_id = pid;
-    }
+    op.tool_id = Some(tid);
+    op.preset_id = pid;
     op.selections = vec![GeometrySelectionItem::SketchRegion {
         sketch_id: sk_id,
         region_id: reg_id,

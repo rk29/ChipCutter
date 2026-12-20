@@ -55,7 +55,6 @@ pub struct Cam2dState {
     pub expected_validation_error: Option<StepHandler>,
     pub expected_validation_warning: Option<StepHandler>,
     pub expected_gen_error: Option<StepHandler>,
-    pub expected_import_error: Option<StepHandler>,
     pub expected_reload_check: Option<StepHandler>,
     pub expected_undo_check: Option<StepHandler>,
     pub expected_model_bounds_check: Option<StepHandler>,

@@ -16,23 +16,21 @@ use chip_cam::{
 };
 use chip_fixtures::sample_sculpted_dome_stl_bytes;
 use chip_math::{DVec2, DisplayUnit, ParamLength};
-use chip_project::{ModelEntry, ProjectDocument, ToolpathCache, compute_sha256_hex};
+use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
 use chip_sim::{SimEngineKind, SimIssueKind};
 
 use crate::{
     registry::{StepError, StepRegistry},
     steps::{
-        common::{
-            ball_endmill, box_stl_bytes, flat_endmill, generate_for_project,
-            generate_project_for_world, make_rect_sketch, simulate_project_setup, sketch_layer_all,
-        },
+        common::{ball_endmill, box_stl_bytes, flat_endmill, make_rect_sketch, sketch_layer_all},
         params::EnableDisable,
     },
+    template::StepArgs,
     world::BddWorld,
 };
 
 use super::{
-    state::{FixtureTrim25d3dState, FixtureTrimSimCheck, SketchedKeepoutCheck},
+    state::SketchedKeepoutCheck,
     verify::{
         verify_drill_skips_blocked_hole, verify_no_cuts_inside_keepout_rect,
         verify_unblocked_cuts_remain,
@@ -40,10 +38,10 @@ use super::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // K1
-    reg.when_param(
-        "I {toggle:EnableDisable} automatic rapid fixture avoidance for the setup",
-        when_toggle_rapid_avoid,
+    // K1: automatic rapid fixture avoidance disabled vs enabled
+    reg.given_param(
+        "automatic rapid fixture avoidance is {toggle:EnableDisable} for the setup",
+        given_set_rapid_avoid_mode,
     );
     reg.then(
         "disabling automatic rapid fixture avoidance inserts zero rapid lifts and reports a fixture collision",
@@ -54,13 +52,25 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_rapid_avoid_enabled_lifts_cleanly,
     );
 
-    // K2
-    reg.then(
-        "cutting passes remove expected material while ignoring the spoilboard beneath the stock",
-        then_fixture_trimmed_removes_expected_material,
+    // K2: honest single-project 2.5D and 3D Avoid All Setup Fixtures setups
+    reg.given(
+        "a 2.5D block setup with an east toe clamp, an MDF spoilboard, and avoid-all-fixtures enabled",
+        given_25d_block_with_clamp_and_spoilboard,
+    );
+    reg.given(
+        "a 3D circular-dome setup with a pedestal toe clamp and avoid-all-fixtures enabled",
+        given_3d_dome_with_pedestal_clamp,
+    );
+    reg.then_template(
+        "cutting passes remove at least {min_vol:usize} mm3 of stock while ignoring the spoilboard beneath the stock",
+        then_removed_volume_at_least,
+    );
+    reg.then_template(
+        "cutting passes remove at least {min_vol:usize} mm3 of stock while avoiding the pedestal clamp",
+        then_removed_volume_at_least,
     );
 
-    // K3
+    // K3: sketched keep-out regions
     reg.then(
         "every operation excludes cutting moves inside its inflated keep-out region",
         then_multi_op_keepout_excludes_blocked_moves,
@@ -73,29 +83,47 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "every operation still cuts its remaining unblocked areas",
         then_multi_op_keepout_cuts_unblocked_areas,
     );
+
+    // K4: 100%-excluded cutting area fails with empty-toolpath error
+    reg.then(
+        "toolpath generation fails with a keepout-excludes-all-geometry error",
+        then_fully_blocked_empty_toolpath,
+    );
 }
 
-// ── Scenario K1: Automatic rapid fixture avoidance off vs on ─────────────────────────────────────
+// ── Scenario K1: Automatic rapid fixture avoidance disabled vs enabled ───────────────────────────
 
-fn when_toggle_rapid_avoid(world: &mut BddWorld, toggle: EnableDisable) -> Result<(), StepError> {
-    match toggle {
-        EnableDisable::Disable => when_disable_rapid_avoid(world),
-        EnableDisable::Enable => when_enable_rapid_avoid(world),
-    }
-}
-
-fn when_disable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .rapid_avoid
+fn given_set_rapid_avoid_mode(
+    world: &mut BddWorld,
+    toggle: EnableDisable,
+) -> Result<(), StepError> {
+    let enabled = matches!(toggle, EnableDisable::Enable);
+    let project = world
+        .project
         .as_mut()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
-    st.rapid_avoid_enabled = false;
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    project.setups[0].auto_avoid_fixtures_on_rapids = enabled;
+    world.toolpath_cache.clear();
     Ok(())
 }
 
-fn when_enable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
-    // Capture the fixture collision result from the immediately preceding disabled-mode simulation.
+fn total_rapid_lifts_for_setup0(world: &BddWorld) -> Result<usize, StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut lifts = 0usize;
+    for op_idx in 0..project.setups[0].operations.len() {
+        let (_, tp) = world
+            .toolpath_cache
+            .get_for_operation(project, 0, op_idx, world.cad_revision)
+            .ok_or_else(|| StepError::MissingState(format!("toolpath for setup 0 op {op_idx}")))?;
+        lifts += tp.rapid_lifts_inserted;
+    }
+    Ok(lifts)
+}
+
+fn then_rapid_avoid_disabled_collides(world: &mut BddWorld) -> Result<(), StepError> {
     let clamp_id = world
         .keepout_reach
         .rapid_avoid
@@ -103,78 +131,19 @@ fn when_enable_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
         .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
         .clamp_id
         .clone();
-    let collided_off = world
+    let lifts_off = total_rapid_lifts_for_setup0(world)?;
+    let sim = world
         .driver_sim_results
         .first()
-        .is_some_and(|sim| sim.colliding_fixture_ids().contains(&clamp_id));
-    let st = world
-        .keepout_reach
-        .rapid_avoid
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
-    st.collision_off = collided_off;
-    st.rapid_avoid_enabled = true;
-    Ok(())
-}
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let collision_off = sim.colliding_fixture_ids().contains(&clamp_id);
 
-pub(super) fn when_gen_rapid_avoid(world: &mut BddWorld) -> Result<(), StepError> {
-    let enabled = world
-        .keepout_reach
-        .rapid_avoid
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?
-        .rapid_avoid_enabled;
-    generate_rapid_avoid_mode(world, enabled)
-}
-
-fn generate_rapid_avoid_mode(world: &mut BddWorld, enabled: bool) -> Result<(), StepError> {
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.setups[0].auto_avoid_fixtures_on_rapids = enabled;
-    }
-    world.toolpath_cache = ToolpathCache::new(16);
-    let batch = generate_project_for_world(world, None, None)?;
-    if !batch.is_ok() {
-        return Err(StepError::Execution(format!(
-            "auto_avoid={enabled} gen failed: {:?}",
-            batch.errors
-        )));
-    }
-    let lifts: usize = batch
-        .generated
-        .iter()
-        .map(|(_, _, tp)| tp.rapid_lifts_inserted)
-        .sum();
-    let st = world
-        .keepout_reach
-        .rapid_avoid
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
-    if enabled {
-        st.lifts_on = lifts;
-    } else {
-        st.lifts_off = lifts;
-    }
-    Ok(())
-}
-
-fn then_rapid_avoid_disabled_collides(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .rapid_avoid
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
-
-    if st.lifts_off != 0 {
+    if lifts_off != 0 {
         return Err(StepError::Assertion(format!(
-            "expected 0 rapid lifts when disabled, got {}",
-            st.lifts_off
+            "expected 0 rapid lifts when disabled, got {lifts_off}"
         )));
     }
-    if !st.collision_off {
+    if !collision_off {
         return Err(StepError::Assertion(
             "expected FixtureCollision on bridge clamp when automatic rapid avoidance is disabled"
                 .to_string(),
@@ -184,11 +153,7 @@ fn then_rapid_avoid_disabled_collides(world: &mut BddWorld) -> Result<(), StepEr
 }
 
 fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .rapid_avoid
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rapid_avoid".to_string()))?;
+    let lifts_on = total_rapid_lifts_for_setup0(world)?;
     let collision_on = world
         .driver_sim_results
         .first()
@@ -196,7 +161,7 @@ fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), St
         .diagnostic_counts()
         .has_kind(SimIssueKind::FixtureCollision);
 
-    if st.lifts_on < 1 {
+    if lifts_on < 1 {
         return Err(StepError::Assertion(
             "expected >= 1 rapid lift inserted when automatic rapid avoidance is enabled"
                 .to_string(),
@@ -211,31 +176,29 @@ fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-// ── Scenario K2: Avoid All Setup Fixtures trims 2.5D & 3D while ignoring spoilboard ──────────────
+// ── Scenario K2: Avoid All Setup Fixtures (split into honest 2.5D and 3D single-project setups) ──
 
-pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_25d_block_with_clamp_and_spoilboard(world: &mut BddWorld) -> Result<(), StepError> {
     let radial_clr = world
         .rng
         .f64_step("avoid_radial_clearance_mm", 0.8, 1.4, 0.2);
     let overhang_25d = world.rng.f64_step("clamp_25d_overhang_mm", 7.0, 9.5, 0.5);
-    let overhang_3d = world.rng.f64_step("clamp_3d_overhang_mm", 9.0, 11.0, 0.5);
 
-    // 1. 2.5D Facing + Pocket2D with east toe clamp + spoilboard beneath stock
-    let mut project_25d = ProjectDocument::new("Fixture Trimmed 2.5D");
+    let mut project = ProjectDocument::new("Fixture Trimmed 2.5D");
     let tool_25d = flat_endmill("flat_6", 1, 6.0)
         .flute_length(20.0)
         .stickout(40.0)
         .build();
-    project_25d.tools.push(tool_25d.clone());
+    project.tools.push(tool_25d.clone());
     let box_bytes = box_stl_bytes(-40.0, -30.0, -20.0, 40.0, 30.0, -1.0);
     let sha_25d = compute_sha256_hex(&box_bytes);
-    project_25d
+    project
         .models
         .push(ModelEntry::new("model_1", "block.stl", &sha_25d));
     let cad_25d = load_mesh_cad_document("block.stl", &box_bytes, &MeshImportOptions::default())
         .map_err(|e| StepError::Execution(format!("load 2.5D block STL: {e}")))?;
 
-    let setup = &mut project_25d.setups[0];
+    let setup = &mut project.setups[0];
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::TOP_CENTER,
     };
@@ -266,7 +229,7 @@ pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(
         .push(FixtureBody::default_spoilboard("spoil_1", "MDF Spoilboard"));
 
     let sk_pkt = make_rect_sketch("sk_pkt", "Top Pocket", &setup.id, -35.0, -22.0, 70.0, 44.0);
-    project_25d.sketches.push(sk_pkt);
+    project.sketches.push(sk_pkt);
 
     let mut op_face = Operation::new("op_face", "Face Around Clamp", OperationKind::Facing);
     op_face.tool_id = Some(tool_25d.id.clone());
@@ -274,7 +237,7 @@ pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(
     op_face.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
     op_face.avoid.avoid_all_fixtures = true;
     op_face.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
-    project_25d.setups[0].operations.push(op_face);
+    project.setups[0].operations.push(op_face);
 
     let mut op_pkt = Operation::new("op_pkt", "Pocket Around Clamp", OperationKind::Pocket2D);
     op_pkt.tool_id = Some(tool_25d.id.clone());
@@ -288,9 +251,22 @@ pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(
     }));
     op_pkt.avoid.avoid_all_fixtures = true;
     op_pkt.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
-    project_25d.setups[0].operations.push(op_pkt);
+    project.setups[0].operations.push(op_pkt);
 
-    // 2. 3D Adaptive + Parallel on sculpted dome with pedestal toe clamp
+    world.project = Some(project);
+    world.cad_doc = Some(cad_25d);
+    world.set_primary_model_bytes("block.stl", box_bytes);
+    world.set_active_setup(0);
+    world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::Heightmap);
+    Ok(())
+}
+
+fn given_3d_dome_with_pedestal_clamp(world: &mut BddWorld) -> Result<(), StepError> {
+    let radial_clr = world
+        .rng
+        .f64_step("avoid_radial_clearance_mm", 0.8, 1.4, 0.2);
+    let overhang_3d = world.rng.f64_step("clamp_3d_overhang_mm", 9.0, 11.0, 0.5);
+
     let dome_stl = sample_sculpted_dome_stl_bytes();
     let cad_3d = load_mesh_cad_document(
         "sculpted_dome.stl",
@@ -299,9 +275,9 @@ pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(
     )
     .map_err(|e| StepError::Execution(format!("load dome STL: {e}")))?;
 
-    let mut project_3d = ProjectDocument::new("Fixture Trimmed 3D");
+    let mut project = ProjectDocument::new("Fixture Trimmed 3D");
     let sha_3d = compute_sha256_hex(&dome_stl);
-    project_3d
+    project
         .models
         .push(ModelEntry::new("model_1", "sculpted_dome.stl", &sha_3d));
     let rough_tool = flat_endmill("flat_6", 1, 6.0)
@@ -312,9 +288,9 @@ pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(
         .flute_length(26.0)
         .stickout(48.0)
         .build();
-    project_3d.tools = vec![rough_tool.clone(), fin_tool.clone()];
+    project.tools = vec![rough_tool.clone(), fin_tool.clone()];
 
-    let s3 = &mut project_3d.setups[0];
+    let s3 = &mut project.setups[0];
     s3.wcs.origin = WcsOriginMode::ModelBoxPoint {
         anchor: BoxAnchor27::BOTTOM_FRONT_LEFT,
     };
@@ -360,7 +336,7 @@ pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(
     op_adap.strategy = Some(StrategyParams::Adaptive3D(adap_p));
     op_adap.avoid.avoid_all_fixtures = true;
     op_adap.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
-    project_3d.setups[0].operations.push(op_adap);
+    project.setups[0].operations.push(op_adap);
 
     let mut op_par = Operation::new("op_par3d", "Parallel 3D", OperationKind::Parallel3D);
     op_par.tool_id = Some(fin_tool.id.clone());
@@ -376,167 +352,26 @@ pub(crate) fn setup_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(
     op_par.strategy = Some(StrategyParams::Parallel3D(par_p));
     op_par.avoid.avoid_all_fixtures = true;
     op_par.avoid.radial_clearance = ParamLength::from_mm(radial_clr);
-    project_3d.setups[0].operations.push(op_par);
+    project.setups[0].operations.push(op_par);
 
-    world.keepout_reach.fixture_trim_25d_3d = Some(FixtureTrim25d3dState {
-        project_25d,
-        cad_25d,
-        bytes_25d: box_bytes,
-        cache_25d: ToolpathCache::new(16),
-        project_3d,
-        cad_3d,
-        bytes_3d: dome_stl,
-        cache_3d: ToolpathCache::new(16),
-        checks: Vec::new(),
-    });
+    world.project = Some(project);
+    world.cad_doc = Some(cad_3d);
+    world.set_primary_model_bytes("sculpted_dome.stl", dome_stl);
+    world.set_active_setup(0);
     Ok(())
 }
 
-pub(super) fn when_gen_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .fixture_trim_25d_3d
-        .take()
-        .ok_or_else(|| StepError::MissingState("fixture_trim_25d_3d".to_string()))?;
-
-    let rep_25d = generate_for_project(
-        world,
-        &mut st.project_25d,
-        &st.cad_25d,
-        1,
-        &mut st.cache_25d,
-        Some(("block.stl", st.bytes_25d.as_slice())),
-    )?;
-    if !rep_25d.is_ok() {
-        return Err(StepError::Execution(format!(
-            "2.5D Facing+Pocket generation errors: {:?}",
-            rep_25d.errors
-        )));
-    }
-    let rep_3d = generate_for_project(
-        world,
-        &mut st.project_3d,
-        &st.cad_3d,
-        1,
-        &mut st.cache_3d,
-        Some(("sculpted_dome.stl", st.bytes_3d.as_slice())),
-    )?;
-    if !rep_3d.is_ok() {
-        return Err(StepError::Execution(format!(
-            "3D Adaptive+Parallel generation errors: {:?}",
-            rep_3d.errors
-        )));
-    }
-    world.keepout_reach.fixture_trim_25d_3d = Some(st);
-    Ok(())
-}
-
-pub(super) fn when_sim_fixture_trimmed_25d_and_3d(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .fixture_trim_25d_3d
-        .take()
-        .ok_or_else(|| StepError::MissingState("fixture_trim_25d_3d".to_string()))?;
-    st.checks.clear();
-    world.driver_sim_results.clear();
-
-    for (label, proj, cad, cache, model_ref, min_removed, check_target_gouges) in [
-        (
-            "2.5D Facing+Pocket",
-            &st.project_25d,
-            &st.cad_25d,
-            &st.cache_25d,
-            Some(("block.stl", st.bytes_25d.as_slice())),
-            5_000.0,
-            false,
-        ),
-        (
-            "3D Adaptive+Parallel",
-            &st.project_3d,
-            &st.cad_3d,
-            &st.cache_3d,
-            Some(("sculpted_dome.stl", st.bytes_3d.as_slice())),
-            20_000.0,
-            true,
-        ),
-    ] {
-        for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
-            let sim = simulate_project_setup(world, proj, cad, cache, model_ref, engine)?;
-            let counts = sim.diagnostic_counts();
-            st.checks.push(FixtureTrimSimCheck {
-                label: format!("{label} ({engine:?})"),
-                fixture_collisions: counts.fixture_collision,
-                rapid_hits: counts.rapid_into_stock,
-                target_gouges: counts.target_model_gouge,
-                check_target_gouges,
-                removed_volume_mm3: sim.removed_volume_mm3,
-                min_expected_removed_mm3: min_removed,
-            });
-            if check_target_gouges {
-                world.driver_sim_results.push(sim);
-            }
-        }
-    }
-    world.keepout_reach.fixture_trim_25d_3d = Some(st);
-    Ok(())
-}
-
-fn then_fixture_trimmed_removes_expected_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .fixture_trim_25d_3d
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixture_trim_25d_3d".to_string()))?;
-    if st.checks.len() != 4 {
+fn then_removed_volume_at_least(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let min_vol = args.usize("min_vol")? as f64;
+    let sim = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    if sim.removed_volume_mm3 < min_vol {
         return Err(StepError::Assertion(format!(
-            "expected 4 fixture-trim simulation checks, got {}",
-            st.checks.len()
+            "removed {:.1} mm³ < expected minimum {min_vol:.1} mm³",
+            sim.removed_volume_mm3
         )));
-    }
-    for chk in &st.checks {
-        if chk.removed_volume_mm3 <= chk.min_expected_removed_mm3 {
-            return Err(StepError::Assertion(format!(
-                "{}: removed {:.1} mm³ <= {:.1} mm³ (spoilboard or over-trimming blocked valid cuts)",
-                chk.label, chk.removed_volume_mm3, chk.min_expected_removed_mm3
-            )));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn then_fixture_trimmed_zero_collisions_and_crashes(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .fixture_trim_25d_3d
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fixture_trim_25d_3d".to_string()))?;
-    if st.checks.len() != 4 {
-        return Err(StepError::Assertion(format!(
-            "expected 4 fixture-trim simulation checks, got {}",
-            st.checks.len()
-        )));
-    }
-    for chk in &st.checks {
-        if chk.fixture_collisions != 0 {
-            return Err(StepError::Assertion(format!(
-                "{}: expected 0 FixtureCollision, got {}",
-                chk.label, chk.fixture_collisions
-            )));
-        }
-        if chk.rapid_hits != 0 {
-            return Err(StepError::Assertion(format!(
-                "{}: expected 0 RapidIntoStock, got {}",
-                chk.label, chk.rapid_hits
-            )));
-        }
-        if chk.check_target_gouges && chk.target_gouges != 0 {
-            return Err(StepError::Assertion(format!(
-                "{}: expected 0 TargetModelGouge, got {}",
-                chk.label, chk.target_gouges
-            )));
-        }
     }
     Ok(())
 }

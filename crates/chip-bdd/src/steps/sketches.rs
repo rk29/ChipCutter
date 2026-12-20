@@ -85,21 +85,6 @@ pub struct SvgImportScenarioState {
     pub report: Option<SvgImportReport>,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum MalformedVectorKind {
-    CorruptDxf,
-    CorruptSvgXml,
-    NonXmlSvg,
-}
-
-#[derive(Debug, Clone)]
-pub struct MalformedVectorState {
-    kind: MalformedVectorKind,
-    payload: Vec<u8>,
-    dxf_error: Option<String>,
-    svg_error: Option<String>,
-}
-
 #[derive(Debug, Clone)]
 pub struct TypographyScenarioState {
     pub sketch: SketchLayer,
@@ -117,7 +102,6 @@ pub struct SketchesState {
     pub face_anchored: Option<FaceAnchoredSketchState>,
     pub dxf_import: Option<DxfImportScenarioState>,
     pub svg_import: Option<SvgImportScenarioState>,
-    pub malformed_vector: Option<MalformedVectorState>,
     pub typography: Option<TypographyScenarioState>,
     pub p44_m4: super::sketches_p44::SketchesP44State,
     pub p45_m2: super::sketches_hershey_snap_p45::SketchesHersheySnapP45State,
@@ -1313,110 +1297,11 @@ fn then_svg_upper_shape_flipped_y_up(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-pub(crate) fn given_malformed_dxf_or_svg_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let kind = world
-        .rng
-        .pick(
-            "malformed_vector_kind",
-            &[
-                MalformedVectorKind::CorruptDxf,
-                MalformedVectorKind::CorruptSvgXml,
-                MalformedVectorKind::NonXmlSvg,
-            ],
-        )
-        .copied()
-        .ok_or_else(|| {
-            StepError::Execution("failed to pick malformed vector variant".to_string())
-        })?;
-
-    let payload = match kind {
-        MalformedVectorKind::CorruptDxf => {
-            b"NOT_A_VALID_GROUP_CODE\nCORRUPT_DXF_CONTENT\n".to_vec()
-        }
-        MalformedVectorKind::CorruptSvgXml => {
-            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"100\" unclosed".to_vec()
-        }
-        MalformedVectorKind::NonXmlSvg => b"THIS IS DEFINITELY NOT AN SVG DOCUMENT".to_vec(),
-    };
-
-    world.sketches.malformed_vector = Some(MalformedVectorState {
-        kind,
-        payload,
-        dxf_error: None,
-        svg_error: None,
-    });
-    world.cam_2d.expected_import_error = Some(then_vector_import_fails_with_parse_error);
-    Ok(())
-}
-
 fn then_imported_sketch_dimensions_match(world: &mut BddWorld) -> Result<(), StepError> {
     if world.sketches.dxf_import.is_some() {
         return then_dxf_dimensions_match_mm(world);
     }
     then_svg_dimensions_match_dpi(world)
-}
-
-pub(crate) fn try_attempt_import_malformed_vector(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.sketches.malformed_vector.is_some() {
-        return Some(when_attempt_import_malformed_vector(world));
-    }
-    None
-}
-
-fn when_attempt_import_malformed_vector(world: &mut BddWorld) -> Result<(), StepError> {
-    let (kind, payload) = {
-        let st = world
-            .sketches
-            .malformed_vector
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("sketches.malformed_vector".to_string()))?;
-        (st.kind, st.payload.clone())
-    };
-
-    match kind {
-        MalformedVectorKind::CorruptDxf => {
-            let err = world
-                .driver
-                .import_dxf(&payload, VectorImportUnits::default(), 0.05)?
-                .err();
-            world.mark_driver_exercised();
-            if let Some(st) = world.sketches.malformed_vector.as_mut() {
-                st.dxf_error = err;
-            }
-        }
-        MalformedVectorKind::CorruptSvgXml | MalformedVectorKind::NonXmlSvg => {
-            let err = world.driver.import_svg(&payload, 96.0)?.err();
-            world.mark_driver_exercised();
-            if let Some(st) = world.sketches.malformed_vector.as_mut() {
-                st.svg_error = err;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn then_vector_import_fails_with_parse_error(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .sketches
-        .malformed_vector
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("sketches.malformed_vector".to_string()))?;
-
-    let msg = match st.kind {
-        MalformedVectorKind::CorruptDxf => st.dxf_error.as_deref(),
-        MalformedVectorKind::CorruptSvgXml | MalformedVectorKind::NonXmlSvg => {
-            st.svg_error.as_deref()
-        }
-    };
-    match msg {
-        Some(m) if !m.trim().is_empty() => Ok(()),
-        _ => Err(StepError::Assertion(format!(
-            "expected malformed {:?} import to fail with a clear parse error, got {:?}",
-            st.kind, msg
-        ))),
-    }
 }
 
 // ── 9. CAM Typography (outline & single-line engraving) ──────────────────────────────────────────

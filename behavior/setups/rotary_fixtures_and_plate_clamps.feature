@@ -4,26 +4,36 @@ Feature: 4th-Axis Rotary Module Fixtures, Metric Fixture Plate Defaults, and Bal
   I want built-in 4th-axis rotary module collision fixtures with selectable jaw chucks and tailstocks, staggered metric modular fixture plates, friendly machine alias resolution, and opposing balanced clamps
   So that 4th-axis and modular fixture-plate setups stay protected against headstock, chuck, tailstock, and clamp collisions
 
-  Scenario: Built-in 4th-axis rotary module fixtures protect headstock, chuck, and tailstock from collisions
+  Scenario: Built-in 4th-axis rotary module fixture defaults to a four-jaw chuck and clears safe rotary passes without collisions
     Given a target machine of class 4-axis-rotary
-    When I add rotary-module-with-chuck-and-tailstock to the setup
-    And I generate toolpaths for the setup
+    And rotary-module-with-chuck-and-tailstock mounted on the setup
+    When I generate toolpaths for the setup
     And I run setup stock simulation
-    And I configure a cutter pass encroaching into the setup fixture
-    And I run 4th-axis-rotary stock simulation
     Then the rotary module fixture defaults to a four-jaw chuck and resolves headstock, chuck, and tailstock keep-out geometry
     And setup stock simulation reports zero fixture-collisions
-    And setup stock simulation reports critical fixture-collision diagnostic
 
-  Scenario: Metric modular fixture plate defaults to staggered combined holes, resolves friendly machine aliases, and balances clamps on opposite ends
+  Scenario: A rotary cutter pass encroaching into the 4th-axis rotary module fixture reports a critical fixture collision
+    Given a target machine of class 4-axis-rotary with an encroaching rotary pass
+    And rotary-module-with-chuck-and-tailstock mounted on the setup
+    When I generate toolpaths for the setup
+    And I run setup stock simulation
+    Then setup stock simulation reports critical fixture-collision diagnostic
+
+  Scenario: Default metric modular fixture plate uses a staggered combined hole grid
     Given a 3-axis setup with fixture-plate-flip-box stock
     When I add default-metric-fixture-plate to the setup
-    And I resolve the Makera Z1 machine alias
-    And I run the modular-fixture-plate-flip wizard
-    And I generate toolpaths for the setup
-    And I run multi-setup stock simulation
     Then the metric modular fixture plate defaults to a staggered combined hole grid
-    And the Makera Z1 machine alias resolves cleanly to the Makera Z1 profile
-    And the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece
+
+  Scenario: Resolving the Makera Z1 machine alias returns canonical ID carvera-z1 and display name Makera Z1
+    Given a 3-axis setup with fixture-plate-flip-box stock
+    When I resolve the Makera Z1 machine alias
+    Then the Makera Z1 machine alias resolves to canonical ID carvera-z1 and display name Makera Z1
+
+  Scenario: Modular fixture plate flip wizard places balanced opposing clamps and simulates collision-free
+    Given a 3-axis setup with fixture-plate-flip-box stock
+    And the modular-fixture-plate-flip wizard has been executed
+    When I generate toolpaths for the setup
+    And I run multi-setup stock simulation
+    Then the two generated low-profile clamps are positioned on opposing ends or sides of the workpiece
     And setup stock simulation reports zero fixture-collisions
     And setup stock simulation reports zero critical-crashes-or-gouges

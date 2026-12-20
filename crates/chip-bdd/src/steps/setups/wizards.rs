@@ -25,6 +25,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a setup with a 3D part model",
         given_setup_with_3d_part_model,
     );
+    reg.given_param(
+        "the {wizard:WorkholdingWizardKind} wizard has been executed",
+        when_run_workholding_wizard,
+    );
     reg.when_param(
         "I run the {wizard:WorkholdingWizardKind} wizard",
         when_run_workholding_wizard,

@@ -88,15 +88,10 @@ impl McpDriver {
         }
     }
 
-    pub(super) fn author_sketch_entity_impl(
-        &mut self,
-        project: &mut ProjectDocument,
+    fn author_sketch_entity_payload(
         sketch_id: &str,
         entry: &SketchEntityEntry,
-    ) -> Result<(), StepError> {
-        let (_dir, _proj_path, mut session) =
-            self.open_session_for_project("bdd_mcp_sketch_ent", project, None, None)?;
-
+    ) -> Result<serde_json::Value, StepError> {
         match &entry.entity {
             SketchEntity::Slot {
                 x,
@@ -104,21 +99,16 @@ impl McpDriver {
                 length,
                 width,
                 ..
-            } => {
-                let _ = session.call_tool_ok(
-                    "sketch_manage",
-                    json!({
-                        "action": "add_slot",
-                        "sketch": sketch_id,
-                        "id": entry.id,
-                        "name": entry.name,
-                        "x": x.value_mm,
-                        "y": y.value_mm,
-                        "length": length.value_mm,
-                        "width": width.value_mm,
-                    }),
-                )?;
-            }
+            } => Ok(json!({
+                "action": "add_slot",
+                "sketch": sketch_id,
+                "id": entry.id,
+                "name": entry.name,
+                "x": x.value_mm,
+                "y": y.value_mm,
+                "length": length.value_mm,
+                "width": width.value_mm,
+            })),
             SketchEntity::RegularPolygon {
                 center_x,
                 center_y,
@@ -126,35 +116,27 @@ impl McpDriver {
                 diameter,
                 corner_radius,
                 ..
-            } => {
-                let _ = session.call_tool_ok(
-                    "sketch_manage",
-                    json!({
-                        "action": "add_polygon",
-                        "sketch": sketch_id,
-                        "id": entry.id,
-                        "name": entry.name,
-                        "x": center_x.value_mm,
-                        "y": center_y.value_mm,
-                        "sides": sides,
-                        "diameter": diameter.value_mm,
-                        "corner_radius": corner_radius.value_mm,
-                    }),
-                )?;
-            }
+            } => Ok(json!({
+                "action": "add_polygon",
+                "sketch": sketch_id,
+                "id": entry.id,
+                "name": entry.name,
+                "x": center_x.value_mm,
+                "y": center_y.value_mm,
+                "sides": sides,
+                "diameter": diameter.value_mm,
+                "corner_radius": corner_radius.value_mm,
+            })),
             SketchEntity::Polyline { polyline, .. } => {
                 let poly_val = serde_json::to_value(polyline)
                     .map_err(|e| StepError::Execution(format!("serialize ArcPolyline2D: {e}")))?;
-                let _ = session.call_tool_ok(
-                    "sketch_manage",
-                    json!({
-                        "action": "add_polyline",
-                        "sketch": sketch_id,
-                        "id": entry.id,
-                        "name": entry.name,
-                        "polyline": poly_val,
-                    }),
-                )?;
+                Ok(json!({
+                    "action": "add_polyline",
+                    "sketch": sketch_id,
+                    "id": entry.id,
+                    "name": entry.name,
+                    "polyline": poly_val,
+                }))
             }
             SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
                 origin_x,
@@ -165,25 +147,20 @@ impl McpDriver {
                 spacing_y,
                 angle_deg,
                 hole_diameter,
-            }) => {
-                let _ = session.call_tool_ok(
-                    "sketch_manage",
-                    json!({
-                        "action": "add_linear_grid",
-                        "sketch": sketch_id,
-                        "id": entry.id,
-                        "name": entry.name,
-                        "x": origin_x.value_mm,
-                        "y": origin_y.value_mm,
-                        "count_x": count_x,
-                        "count_y": count_y,
-                        "spacing_x": spacing_x.value_mm,
-                        "spacing_y": spacing_y.value_mm,
-                        "angle_deg": angle_deg,
-                        "hole_diameter": hole_diameter.value_mm,
-                    }),
-                )?;
-            }
+            }) => Ok(json!({
+                "action": "add_linear_grid",
+                "sketch": sketch_id,
+                "id": entry.id,
+                "name": entry.name,
+                "x": origin_x.value_mm,
+                "y": origin_y.value_mm,
+                "count_x": count_x,
+                "count_y": count_y,
+                "spacing_x": spacing_x.value_mm,
+                "spacing_y": spacing_y.value_mm,
+                "angle_deg": angle_deg,
+                "hole_diameter": hole_diameter.value_mm,
+            })),
             SketchEntity::PointPattern(PointPatternSpec::BoltCircle {
                 center_x,
                 center_y,
@@ -191,23 +168,18 @@ impl McpDriver {
                 hole_diameter,
                 count,
                 start_angle_deg,
-            }) => {
-                let _ = session.call_tool_ok(
-                    "sketch_manage",
-                    json!({
-                        "action": "add_bolt_circle",
-                        "sketch": sketch_id,
-                        "id": entry.id,
-                        "name": entry.name,
-                        "x": center_x.value_mm,
-                        "y": center_y.value_mm,
-                        "bcd": bolt_circle_diameter.value_mm,
-                        "hole_diameter": hole_diameter.value_mm,
-                        "count": count,
-                        "start_angle_deg": start_angle_deg,
-                    }),
-                )?;
-            }
+            }) => Ok(json!({
+                "action": "add_bolt_circle",
+                "sketch": sketch_id,
+                "id": entry.id,
+                "name": entry.name,
+                "x": center_x.value_mm,
+                "y": center_y.value_mm,
+                "bcd": bolt_circle_diameter.value_mm,
+                "hole_diameter": hole_diameter.value_mm,
+                "count": count,
+                "start_angle_deg": start_angle_deg,
+            })),
             SketchEntity::Rectangle {
                 anchor,
                 x,
@@ -221,49 +193,52 @@ impl McpDriver {
                     RectAnchorMode::Center => "center",
                     RectAnchorMode::FrontLeft => "front_left",
                 };
-                let _ = session.call_tool_ok(
-                    "sketch_manage",
-                    json!({
-                        "action": "add_rect",
-                        "sketch": sketch_id,
-                        "id": entry.id,
-                        "name": entry.name,
-                        "anchor": anchor_s,
-                        "x": x.value_mm,
-                        "y": y.value_mm,
-                        "width": width.value_mm,
-                        "height": height.value_mm,
-                        "corner_radius": corner_radius.value_mm,
-                    }),
-                )?;
+                Ok(json!({
+                    "action": "add_rect",
+                    "sketch": sketch_id,
+                    "id": entry.id,
+                    "name": entry.name,
+                    "anchor": anchor_s,
+                    "x": x.value_mm,
+                    "y": y.value_mm,
+                    "width": width.value_mm,
+                    "height": height.value_mm,
+                    "corner_radius": corner_radius.value_mm,
+                }))
             }
             SketchEntity::Circle {
                 center_x,
                 center_y,
                 diameter,
                 ..
-            } => {
-                let _ = session.call_tool_ok(
-                    "sketch_manage",
-                    json!({
-                        "action": "add_circle",
-                        "sketch": sketch_id,
-                        "id": entry.id,
-                        "name": entry.name,
-                        "x": center_x.value_mm,
-                        "y": center_y.value_mm,
-                        "diameter": diameter.value_mm,
-                    }),
-                )?;
-            }
+            } => Ok(json!({
+                "action": "add_circle",
+                "sketch": sketch_id,
+                "id": entry.id,
+                "name": entry.name,
+                "x": center_x.value_mm,
+                "y": center_y.value_mm,
+                "diameter": diameter.value_mm,
+            })),
             SketchEntity::PointPattern(PointPatternSpec::Single { .. }) | SketchEntity::Text(_) => {
-                return Err(StepError::Execution(format!(
+                Err(StepError::Execution(format!(
                     "unexpected entity variant in MCP author_sketch_entity: {:?}",
                     entry.entity
-                )));
+                )))
             }
         }
+    }
 
+    pub(super) fn author_sketch_entity_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entry: &SketchEntityEntry,
+    ) -> Result<(), StepError> {
+        let (_dir, _proj_path, mut session) =
+            self.open_session_for_project("bdd_mcp_sketch_ent", project, None, None)?;
+        let payload = Self::author_sketch_entity_payload(sketch_id, entry)?;
+        let _ = session.call_tool_ok("sketch_manage", payload)?;
         let mut reloaded = session.read_project_manifest()?;
         for sk in &mut reloaded.sketches {
             sk.rebuild_regions(None);

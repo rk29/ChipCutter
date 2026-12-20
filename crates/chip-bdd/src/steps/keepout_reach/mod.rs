@@ -13,12 +13,12 @@ mod state;
 mod verify;
 
 pub(crate) use keepout_25d_3d::{
-    setup_fixture_trimmed_25d_and_3d, setup_sketched_partial_keepout_on_active_op,
-    then_fully_blocked_empty_toolpath,
+    setup_sketched_partial_keepout_on_active_op, then_fully_blocked_empty_toolpath,
 };
-pub(crate) use reach_advisor::{
-    try_apply_advisor_fixes, try_run_advisor, try_verify_advisor_flags_critical,
-    try_verify_advisor_zero_critical,
+#[cfg(test)]
+pub use reach_advisor::{
+    verify_deep_helical_bore_three_hazards, verify_single_tool_reach_finding,
+    verify_spindle_power_tier_outcome,
 };
 pub use state::*;
 #[cfg(test)]
@@ -27,46 +27,11 @@ pub use verify::{
     verify_unblocked_cuts_remain,
 };
 
-use crate::{
-    registry::{StepError, StepRegistry},
-    world::BddWorld,
-};
+use crate::registry::StepRegistry;
 
 /// Registers all fixture/keep-out avoidance, reach inspection, and Machinability Advisor steps.
 pub fn register(reg: &mut StepRegistry) {
     keepout_25d_3d::register(reg);
     keepout_rotary::register(reg);
     reach_advisor::register(reg);
-}
-
-/// Dispatches canonical `When I generate toolpaths for the setup` when keep-out / rapid-avoidance
-/// scenario state is active.
-pub(crate) fn try_generate_keepout_toolpaths(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.keepout_reach.rapid_avoid.is_some() {
-        return Some(keepout_25d_3d::when_gen_rapid_avoid(world));
-    }
-    if world.keepout_reach.fixture_trim_25d_3d.is_some() {
-        return Some(keepout_25d_3d::when_gen_fixture_trimmed_25d_and_3d(world));
-    }
-    None
-}
-
-/// Dispatches canonical `When I run stock simulation across all setups` when 2.5D/3D fixture-trimmed
-/// scenario state is active.
-pub(crate) fn try_sim_fixture_trimmed(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.keepout_reach.fixture_trim_25d_3d.is_some() {
-        return Some(keepout_25d_3d::when_sim_fixture_trimmed_25d_and_3d(world));
-    }
-    None
-}
-
-pub(crate) fn try_verify_fixture_trimmed_zero_collisions(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.keepout_reach.fixture_trim_25d_3d.is_some() {
-        return Some(keepout_25d_3d::then_fixture_trimmed_zero_collisions_and_crashes(world));
-    }
-    None
 }

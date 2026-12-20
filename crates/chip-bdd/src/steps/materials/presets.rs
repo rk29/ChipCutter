@@ -18,9 +18,13 @@ use crate::{
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── Shared canonical steps (step-library self-testing — reused across workpiece_material_presets &
     //    global_tools_and_derived_presets) ──
-    reg.when(
-        "I apply a manual spindle override to the operation",
-        when_apply_manual_spindle_override_to_operation,
+    reg.given(
+        "a manual spindle override is applied to the operation",
+        given_apply_manual_spindle_override_to_operation,
+    );
+    reg.then(
+        "the operation cutting preset reverts to its prior preset ID",
+        then_undo_restores_prior_cutting_preset,
     );
 
     // ── behavior/cam/workpiece_material_presets.feature ──────────────────────────────────────
@@ -37,13 +41,25 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_exact_materials_select_matching_presets,
     );
     reg.then(
-        "the related alloy falls back cleanly to a preset in the same material family",
+        "the related alloy falls back to a preset in the same material family",
         then_related_alloy_falls_back_within_family,
     );
 
     reg.given(
         "a project configured for an ATC-capable machine with a selected workpiece material",
         given_atc_project_with_workpiece_material,
+    );
+    reg.given(
+        "standard and adaptive operations with a manual spindle override exist in the project",
+        given_standard_and_adaptive_ops_with_override,
+    );
+    reg.given(
+        "a mixed workpiece-material project with one unmatched operation with manual overrides and one already-matched operation",
+        given_mixed_workpiece_material_project,
+    );
+    reg.given(
+        "matching cutting presets were applied after switching the project workpiece material",
+        given_presets_applied_after_material_switch,
     );
     reg.when(
         "I add new standard and adaptive operations to the project",
@@ -62,14 +78,18 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_new_ops_automatch_active_material_preset,
     );
     reg.then(
+        "applying matching presets updates the operation preset while preserving the manual spindle override",
+        then_apply_matching_presets_updates_switched_op_and_preserves_override,
+    );
+    reg.then(
         "applying matching presets updates unmatched operations while preserving manual overrides and leaving already-matched operations up to date",
-        then_apply_matching_presets_updates_and_preserves_overrides,
+        then_apply_matching_presets_updates_mixed_project,
     );
 }
 
 // ── Shared canonical steps (reusable step library) ──────────────────────────────────────────────────────────────
 
-fn when_apply_manual_spindle_override_to_operation(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_apply_manual_spindle_override_to_operation(world: &mut BddWorld) -> Result<(), StepError> {
     let rpm = world
         .materials
         .manual_rpm_override
@@ -252,6 +272,29 @@ fn given_atc_project_with_workpiece_material(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
+fn given_standard_and_adaptive_ops_with_override(world: &mut BddWorld) -> Result<(), StepError> {
+    when_add_standard_and_adaptive_ops_for_material(world)?;
+    given_apply_manual_spindle_override_to_operation(world)
+}
+
+fn given_mixed_workpiece_material_project(world: &mut BddWorld) -> Result<(), StepError> {
+    let expected_doc_rpm = world
+        .rng
+        .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
+    let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
+    let doc = build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
+    world.materials.expected_doc_rpm = Some(expected_doc_rpm);
+    world.materials.expected_doc_feed = Some(expected_doc_feed);
+    world.project = Some(doc);
+    Ok(())
+}
+
+fn given_presets_applied_after_material_switch(world: &mut BddWorld) -> Result<(), StepError> {
+    given_standard_and_adaptive_ops_with_override(world)?;
+    when_switch_project_workpiece_material(world)?;
+    when_apply_matching_cutting_presets(world)
+}
+
 fn when_add_standard_and_adaptive_ops_for_material(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world.driver.create_project_and_add_ops_for_material(
         CARVERA_MACHINE_ID,
@@ -327,17 +370,10 @@ fn when_switch_material_and_apply_matching_presets(world: &mut BddWorld) -> Resu
 }
 
 fn when_apply_matching_presets_to_mixed_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_doc_rpm = world
-        .materials
-        .expected_doc_rpm
-        .ok_or_else(|| StepError::MissingState("expected_doc_rpm".to_string()))?;
-    let expected_doc_feed = world
-        .materials
-        .expected_doc_feed
-        .ok_or_else(|| StepError::MissingState("expected_doc_feed".to_string()))?;
-
-    let mut doc =
-        build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
+    let mut doc = world
+        .project
+        .take()
+        .ok_or_else(|| StepError::MissingState("mixed project".to_string()))?;
     let doc_unmatched_before = doc.count_operations_needing_preset_match();
     let doc_updated_count =
         world
@@ -365,6 +401,7 @@ fn when_apply_matching_presets_to_mixed_project(world: &mut BddWorld) -> Result<
     world.materials.doc_op0_feed_after = doc_op0.feed_overrides.cutting_feed_mm_min;
     world.materials.doc_op0_status_after = Some(doc_op0.runtime_status.clone());
     world.materials.doc_op1_status_after = Some(doc_op1.runtime_status.clone());
+    world.project = Some(doc);
     Ok(())
 }
 
@@ -390,7 +427,7 @@ fn then_new_ops_automatch_active_material_preset(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn then_apply_matching_presets_updates_and_preserves_overrides(
+fn then_apply_matching_presets_updates_switched_op_and_preserves_override(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let manual_rpm = world
@@ -408,7 +445,12 @@ fn then_apply_matching_presets_updates_and_preserves_overrides(
             world.materials.op0_preset_after_apply, world.materials.op0_rpm_after_apply
         )));
     }
+    Ok(())
+}
 
+fn then_apply_matching_presets_updates_mixed_project(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
     let expected_doc_rpm = world
         .materials
         .expected_doc_rpm

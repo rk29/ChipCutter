@@ -25,8 +25,8 @@ use crate::{
     builders::geometry::{box_triangles, build_parametric_plate_step, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
     steps::params::{
-        CadMeasurementMetric, InvalidAssetFault, InvalidAssetFixture, InvalidModelScaleKind,
-        InvalidStepFixture, MeshArchiveErrorKind, MeshArchiveFault, StepImportErrorClass,
+        CadMeasurementMetric, InvalidModelScaleKind, InvalidStepFixture, MeshArchiveErrorKind,
+        MeshArchiveFault, StepImportErrorClass,
     },
     template::StepArgs,
     world::BddWorld,
@@ -58,20 +58,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "the hole operation preserves its configured tool, preset, and machining parameters",
         then_hole_op_preserves_machining_parameters,
-    );
-
-    // Unified invalid/malformed/path-traversal file & archive rejection (vector/fusion/font)
-    reg.given_param(
-        "{fixture:InvalidAssetFixture} on disk",
-        given_invalid_asset_fixture_on_disk,
-    );
-    reg.when(
-        "I attempt to import the invalid file",
-        when_attempt_import_invalid_file,
-    );
-    reg.then_param(
-        "attempting to import rejects the {fault:InvalidAssetFault} with a clear error",
-        then_attempt_import_rejects_fault,
     );
 
     // Single-fault STEP import error reporting
@@ -153,43 +139,6 @@ pub fn register(reg: &mut StepRegistry) {
         "the measurement tool reports the exact generated {metric:CadMeasurementMetric} within tolerance",
         then_measurement_tool_reports_metric,
     );
-}
-
-fn given_invalid_asset_fixture_on_disk(
-    world: &mut BddWorld,
-    fixture: InvalidAssetFixture,
-) -> Result<(), StepError> {
-    match fixture {
-        InvalidAssetFixture::MalformedVectorFile => {
-            crate::steps::sketches::given_malformed_dxf_or_svg_file(world)
-        }
-        InvalidAssetFixture::InvalidFusionArchives => {
-            crate::steps::cam_2d::given_invalid_and_traversal_fusion_archives(world)
-        }
-        InvalidAssetFixture::CorruptFontFile => {
-            crate::steps::sketches_p44::given_corrupt_font_file_on_disk(world)
-        }
-    }
-}
-
-fn then_attempt_import_rejects_fault(
-    world: &mut BddWorld,
-    fault: InvalidAssetFault,
-) -> Result<(), StepError> {
-    match fault {
-        InvalidAssetFault::InvalidFile => {
-            crate::steps::cam_2d::then_importing_invalid_file_fails(world)
-        }
-        InvalidAssetFault::MalformedFusionArchive => {
-            crate::steps::cam_2d::then_fusion_malformed_fails(world)
-        }
-        InvalidAssetFault::PathTraversalFusionArchive => {
-            crate::steps::cam_2d::then_fusion_traversal_rejected(world)
-        }
-        InvalidAssetFault::CorruptFontFile => {
-            crate::steps::sketches_p44::then_rejects_corrupt_font_file(world)
-        }
-    }
 }
 
 fn then_measurement_tool_reports_metric(
@@ -437,21 +386,6 @@ fn given_invalid_step_fixture_on_disk(
             Ok(())
         }
     }
-}
-
-fn when_attempt_import_invalid_file(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::sketches_p44::try_attempt_import_corrupt_font(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::sketches::try_attempt_import_malformed_vector(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::cam_2d::try_attempt_import_invalid_fusion(world) {
-        return res;
-    }
-    Err(StepError::MissingState(
-        "invalid file import scenario state".to_string(),
-    ))
 }
 
 fn when_measure_target_cad_geometry(world: &mut BddWorld) -> Result<(), StepError> {

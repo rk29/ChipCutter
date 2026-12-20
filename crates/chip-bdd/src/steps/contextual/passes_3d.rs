@@ -1078,27 +1078,25 @@ fn apply_uniform_even_stepdown_waterline(world: &mut BddWorld) -> Result<(), Ste
 
 fn apply_uniform_uneven_stepdown_waterline(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let sibling = world
+    let (max_step, rem_step, level_count, z_bottom) = if let Ok(sibling) = world
         .cursor
         .op_params_by_tag(OpTag::WaterlineUniformEven)
-        .ok()
-        .cloned();
-    let max_step = sibling
-        .as_ref()
-        .and_then(|p| p.max_stepdown_mm)
-        .unwrap_or(3.5);
-    let rem_step = sibling
-        .as_ref()
-        .and_then(|p| p.remainder_stepdown_mm)
-        .unwrap_or(1.4);
-    let level_count = sibling
-        .as_ref()
-        .and_then(|p| p.expected_level_count)
-        .unwrap_or(3);
-    let z_bottom = sibling
-        .as_ref()
-        .and_then(|p| p.cut_z_bottom_wcs)
-        .unwrap_or(-8.4);
+        .cloned()
+    {
+        (
+            sibling.max_stepdown_mm.unwrap_or(3.5),
+            sibling.remainder_stepdown_mm.unwrap_or(1.4),
+            sibling.expected_level_count.unwrap_or(3),
+            sibling.cut_z_bottom_wcs.unwrap_or(-8.4),
+        )
+    } else {
+        let full_steps = world.rng.usize_range("wl_s2_full_steps", 2, 3);
+        let max_step = world.rng.f64_step("wl_s2_max_step_mm", 3.0, 4.0, 0.5);
+        let rem_frac = world.rng.f64_step("wl_s2_rem_frac", 0.30, 0.60, 0.10);
+        let rem_step = (rem_frac * max_step * 100.0).round() / 100.0;
+        let span = full_steps as f64 * max_step + rem_step;
+        (max_step, rem_step, full_steps + 1, -span)
+    };
 
     let op = active_op_mut(world)?;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);

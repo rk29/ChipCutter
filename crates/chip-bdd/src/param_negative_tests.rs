@@ -426,18 +426,9 @@ fn negative_critical_sim_diagnostic_template_rejects_clean_and_wrong_kind_result
 fn negative_validation_severity_template_rejects_clean_and_mismatched_severity() {
     let reg = build_default_registry();
 
-    // Clean report rejects both `error` and `warning`.
+    // Clean report rejects `validation-warning` while passing `zero-errors`.
     let mut clean = fresh_world("neg/val_clean");
     clean.cam_2d.validation_report = Some(ProjectValidationReport::default());
-    assert!(matches!(
-        invoke_step(
-            &reg,
-            StepKind::Then,
-            "project validation reports validation-error",
-            &mut clean
-        ),
-        Err(StepError::Assertion(_))
-    ));
     assert!(matches!(
         invoke_step(
             &reg,
@@ -447,8 +438,17 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         ),
         Err(StepError::Assertion(_))
     ));
+    assert!(
+        invoke_step(
+            &reg,
+            StepKind::Then,
+            "project validation reports zero-errors",
+            &mut clean
+        )
+        .is_ok()
+    );
 
-    // Warning-only report rejects `error` while passing `warning`.
+    // Warning-only report passes `validation-warning`.
     let mut warn_only = fresh_world("neg/val_warn");
     warn_only.cam_2d.validation_report = Some(ProjectValidationReport {
         diagnostics: vec![ValidationDiagnostic {
@@ -457,15 +457,6 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
             message: "advisory warning".to_string(),
         }],
     });
-    assert!(matches!(
-        invoke_step(
-            &reg,
-            StepKind::Then,
-            "project validation reports validation-error",
-            &mut warn_only
-        ),
-        Err(StepError::Assertion(_))
-    ));
     assert!(
         invoke_step(
             &reg,
@@ -476,7 +467,7 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         .is_ok()
     );
 
-    // Error-only report rejects `warning` while passing `error`.
+    // Error-only report rejects both `validation-warning` and `zero-errors`.
     let mut err_only = fresh_world("neg/val_err");
     err_only.cam_2d.validation_report = Some(ProjectValidationReport {
         diagnostics: vec![ValidationDiagnostic {
@@ -494,15 +485,15 @@ fn negative_validation_severity_template_rejects_clean_and_mismatched_severity()
         ),
         Err(StepError::Assertion(_))
     ));
-    assert!(
+    assert!(matches!(
         invoke_step(
             &reg,
             StepKind::Then,
-            "project validation reports validation-error",
+            "project validation reports zero-errors",
             &mut err_only
-        )
-        .is_ok()
-    );
+        ),
+        Err(StepError::Assertion(_))
+    ));
 }
 
 // ── 4. ViewportPickRole Template ─────────────────────────────────────────────────────────────────
@@ -653,7 +644,7 @@ fn negative_undo_restore_scope_template_rejects_unrestored_preset_and_project_st
         invoke_step(
             &reg,
             StepKind::Then,
-            "undo-restores the prior cutting-preset",
+            "the operation cutting preset reverts to its prior preset ID",
             &mut preset_world
         ),
         Err(StepError::Assertion(_))

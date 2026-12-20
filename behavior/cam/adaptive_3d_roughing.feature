@@ -50,8 +50,8 @@ Feature: 3D Adaptive Roughing Step-Ups, Cavity Entry, Rest Machining, and Valida
     Then the analytical previous-tool 3D Adaptive rest rougher skips wide open stock and cuts only tight cavity corners unreachable by the larger reference cutter
     And setup stock simulation reports zero critical-crashes-or-gouges
 
-  Scenario: Attempting 3D Adaptive roughing in a pure-2D setup without a 3D model fails with a clear error
+  Scenario: Attempting 3D Adaptive roughing in a pure-2D setup without a 3D model fails with a requires-3d-model error
     Given a pure-2d setup with rectangular-box stock
     And a 3d-adaptive operation with a flat-endmill cutter
     When I attempt to generate toolpaths for the setup
-    Then toolpath generation fails with an actionable error
+    Then toolpath generation fails with a requires-3d-model CAM error

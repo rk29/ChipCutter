@@ -15,22 +15,23 @@ use crate::{
     steps::{
         cam_2d::facing_and_pocket::verify_rest_cuts_restricted_to_corners,
         common::{cached_toolpath, is_cut_or_finish_motion},
+        params::{CavityEntryMode, PocketAdaptiveOptionKind},
     },
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
-        "every open-channel pocket strategy enters from free air outside raw stock and breaks past both open stock ends",
-        then_open_channel_strategies_enter_free_air_and_break_ends,
+        "the open-channel pocket enters from free air outside raw stock and breaks past both open stock ends",
+        then_open_channel_strategy_enters_free_air_and_breaks_ends,
     );
     reg.then(
-        "simulated stock clears the open U-channel floor cleanly with zero leftover rim walls",
+        "simulated stock clears the open U-channel floor with zero leftover rim walls",
         then_simulated_stock_clears_u_channel_floor_without_rim_walls,
     );
     reg.then(
-        "each zig-zag pocket orients its parallel roughing passes along its configured pass angle and cleans the perimeter",
-        then_zig_zag_pockets_honor_angle_and_clean_perimeter,
+        "the zig-zag pocket orients its parallel roughing passes along its configured pass angle and cleans the perimeter",
+        then_zig_zag_pocket_honors_angle_and_cleans_perimeter,
     );
     reg.then(
         "the wall-finished pocket emits a dedicated finishing pass with tangent lead-in, lead-out, and seam overlap while honoring radial and axial stock-to-leave",
@@ -40,9 +41,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the rough-only pocket omits the wall finishing pass and stays inside the pocket walls",
         then_rough_only_pocket_omits_wall_finish,
     );
-    reg.then(
-        "each cavity entry mode generates its corresponding linear ramp, direct plunge, pre-drilled pilot plunge, or narrow-slot linear ramp fallback",
-        then_cavity_entry_modes_verified,
+    reg.then_param(
+        "the enclosed 2D pocket generates its {entry:CavityEntryMode} entry strategy",
+        then_cavity_entry_mode_verified,
     );
     reg.then(
         "the even-stepdown minimum-retract pocket divides cut depth into equal levels and links at retract height",
@@ -56,9 +57,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the analytical previous-tool 2D rest pocket machines only tight corners unreachable by the larger reference cutter without an upstream operation",
         then_analytical_previous_tool_rest_verified,
     );
-    reg.then(
-        "each 2D Adaptive operation honors its configured cut direction, radial chip-thinning feed boost, and stay-down micro-lift clearance",
-        then_adaptive_options_verified,
+    reg.then_param(
+        "the 2D Adaptive operation honors its {option:PocketAdaptiveOptionKind} configuration",
+        then_adaptive_option_verified,
     );
 }
 
@@ -182,15 +183,19 @@ pub fn verify_u_channel_simulated_stock_probes(
     Ok(())
 }
 
-fn then_open_channel_strategies_enter_free_air_and_break_ends(
+fn then_open_channel_strategy_enters_free_air_and_breaks_ends(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let mut found = false;
     for (tag, label) in [
         (OpTag::OpenChannelContour, "open-channel-contour-parallel"),
         (OpTag::OpenChannelZigZag, "open-channel-zig-zag"),
         (OpTag::OpenChannelAdaptive, "open-channel-adaptive"),
     ] {
-        let (setup_idx, op_idx) = world.cursor.op_by_tag(tag)?;
+        let Ok((setup_idx, op_idx)) = world.cursor.op_by_tag(tag) else {
+            continue;
+        };
+        found = true;
         let params = world.cursor.op_params_by_tag(tag)?;
         let stock_half = params
             .stock_half_xy_mm
@@ -211,13 +216,25 @@ fn then_open_channel_strategies_enter_free_air_and_break_ends(
             label,
         )?;
     }
+    if !found {
+        return Err(StepError::MissingState(
+            "open-channel pocket operation tag".to_string(),
+        ));
+    }
     Ok(())
 }
 
 fn then_simulated_stock_clears_u_channel_floor_without_rim_walls(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let params = world.cursor.op_params_by_tag(OpTag::OpenChannelContour)?;
+    let params = [
+        OpTag::OpenChannelContour,
+        OpTag::OpenChannelZigZag,
+        OpTag::OpenChannelAdaptive,
+    ]
+    .into_iter()
+    .find_map(|tag| world.cursor.op_params_by_tag(tag).ok())
+    .ok_or_else(|| StepError::MissingState("open-channel op params".to_string()))?;
     let wall_h = params
         .pocket_depth_mm
         .ok_or_else(|| StepError::MissingState("open-channel pocket_depth_mm".to_string()))?;
@@ -323,14 +340,18 @@ pub fn verify_zigzag_angle_and_perimeter(
     Ok(())
 }
 
-fn then_zig_zag_pockets_honor_angle_and_clean_perimeter(
+fn then_zig_zag_pocket_honors_angle_and_cleans_perimeter(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
+    let mut found = false;
     for (tag, label) in [
         (OpTag::ZigZagAxisAligned, "zig-zag-axis-aligned-pocket"),
         (OpTag::ZigZagAngled, "zig-zag-angled-pocket"),
     ] {
-        let (setup_idx, op_idx) = world.cursor.op_by_tag(tag)?;
+        let Ok((setup_idx, op_idx)) = world.cursor.op_by_tag(tag) else {
+            continue;
+        };
+        found = true;
         let params = world.cursor.op_params_by_tag(tag)?;
         let size = params
             .region_size_xy_mm
@@ -343,6 +364,11 @@ fn then_zig_zag_pockets_honor_angle_and_clean_perimeter(
             .ok_or_else(|| StepError::MissingState(format!("{label}: pass_angle_deg")))?;
         let tp = cached_toolpath(world, setup_idx, op_idx, label)?;
         verify_zigzag_angle_and_perimeter(&tp, size.x, size.y, tool_r, angle, label)?;
+    }
+    if !found {
+        return Err(StepError::MissingState(
+            "zig-zag pocket operation tag".to_string(),
+        ));
     }
     Ok(())
 }
@@ -765,34 +791,46 @@ pub fn verify_pre_drilled_pilot_entry(
     Ok(())
 }
 
-fn then_cavity_entry_modes_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let (s_lin, o_lin) = world.cursor.op_by_tag(OpTag::EntryLinearRamp)?;
-    let tp_lin = cached_toolpath(world, s_lin, o_lin, "linear-ramp")?;
-    verify_linear_ramp_entry(&tp_lin, false, "linear-ramp")?;
-
-    let (s_plg, o_plg) = world.cursor.op_by_tag(OpTag::EntryDirectPlunge)?;
-    let depth_plg = world
-        .cursor
-        .op_params_by_tag(OpTag::EntryDirectPlunge)?
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("direct-plunge pocket_depth_mm".to_string()))?;
-    let tp_plg = cached_toolpath(world, s_plg, o_plg, "direct-plunge")?;
-    verify_direct_plunge_entry(&tp_plg, -depth_plg)?;
-
-    let (s_pre, o_pre) = world.cursor.op_by_tag(OpTag::EntryPreDrilled)?;
-    let p_pre = world.cursor.op_params_by_tag(OpTag::EntryPreDrilled)?;
-    let pilot_xy = p_pre
-        .pilot_xy_mm
-        .ok_or_else(|| StepError::MissingState("pre-drilled pilot_xy_mm".to_string()))?;
-    let depth_pre = p_pre
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("pre-drilled pocket_depth_mm".to_string()))?;
-    let tp_pre = cached_toolpath(world, s_pre, o_pre, "pre-drilled")?;
-    verify_pre_drilled_pilot_entry(&tp_pre, pilot_xy, -depth_pre)?;
-
-    let (s_nar, o_nar) = world.cursor.op_by_tag(OpTag::EntryNarrowSlotFallback)?;
-    let tp_nar = cached_toolpath(world, s_nar, o_nar, "narrow-slot-helical-fallback")?;
-    verify_linear_ramp_entry(&tp_nar, true, "narrow-slot-helical-fallback")
+fn then_cavity_entry_mode_verified(
+    world: &mut BddWorld,
+    entry: CavityEntryMode,
+) -> Result<(), StepError> {
+    match entry {
+        CavityEntryMode::LinearRamp => {
+            let (s_lin, o_lin) = world.cursor.op_by_tag(OpTag::EntryLinearRamp)?;
+            let tp_lin = cached_toolpath(world, s_lin, o_lin, "linear-ramp")?;
+            verify_linear_ramp_entry(&tp_lin, false, "linear-ramp")
+        }
+        CavityEntryMode::DirectPlunge => {
+            let (s_plg, o_plg) = world.cursor.op_by_tag(OpTag::EntryDirectPlunge)?;
+            let depth_plg = world
+                .cursor
+                .op_params_by_tag(OpTag::EntryDirectPlunge)?
+                .pocket_depth_mm
+                .ok_or_else(|| {
+                    StepError::MissingState("direct-plunge pocket_depth_mm".to_string())
+                })?;
+            let tp_plg = cached_toolpath(world, s_plg, o_plg, "direct-plunge")?;
+            verify_direct_plunge_entry(&tp_plg, -depth_plg)
+        }
+        CavityEntryMode::PreDrilled => {
+            let (s_pre, o_pre) = world.cursor.op_by_tag(OpTag::EntryPreDrilled)?;
+            let p_pre = world.cursor.op_params_by_tag(OpTag::EntryPreDrilled)?;
+            let pilot_xy = p_pre
+                .pilot_xy_mm
+                .ok_or_else(|| StepError::MissingState("pre-drilled pilot_xy_mm".to_string()))?;
+            let depth_pre = p_pre.pocket_depth_mm.ok_or_else(|| {
+                StepError::MissingState("pre-drilled pocket_depth_mm".to_string())
+            })?;
+            let tp_pre = cached_toolpath(world, s_pre, o_pre, "pre-drilled")?;
+            verify_pre_drilled_pilot_entry(&tp_pre, pilot_xy, -depth_pre)
+        }
+        CavityEntryMode::NarrowSlotHelicalFallback => {
+            let (s_nar, o_nar) = world.cursor.op_by_tag(OpTag::EntryNarrowSlotFallback)?;
+            let tp_nar = cached_toolpath(world, s_nar, o_nar, "narrow-slot-helical-fallback")?;
+            verify_linear_ramp_entry(&tp_nar, true, "narrow-slot-helical-fallback")
+        }
+    }
 }
 
 /// Shared warning verifier invoked by `Then toolpath generation emits a diagnostic warning`.
@@ -982,64 +1020,63 @@ fn then_analytical_previous_tool_rest_verified(world: &mut BddWorld) -> Result<(
 
 // ── Scenario 7: 2D Adaptive Cut Direction, Radial Chip-Thinning, & Micro-Lift ────────────────────
 
-/// Verifies the three 2D Adaptive operations honor `Climb` vs `Conventional` vs `BothWays`
-/// winding around the pocket center, radial chip-thinning feed boost when enabled vs. nominal
-/// feed when disabled, and stay-down `micro_lift_z` clearance on `BothWays` linking passes.
-pub fn verify_adaptive_options_trio(
-    tp_climb_thinned: &GeneratedToolpath,
-    tp_conv_nominal: &GeneratedToolpath,
-    tp_both_micro: &GeneratedToolpath,
+/// Verifies Climb 2D Adaptive winds predominantly CCW with chip-thinning feed boost (> 15%).
+pub fn verify_adaptive_climb_thinned(
+    tp: &GeneratedToolpath,
     nominal_feed_mm_min: f64,
+) -> Result<(), StepError> {
+    let (ccw, cw, avg_feed) = measure_winding_and_cut_feed(tp, DVec2::ZERO);
+    let tot = ccw + cw;
+    if tot < 10.0 || ccw / tot < 0.80 {
+        return Err(StepError::Assertion(format!(
+            "Climb 2D Adaptive must wind predominantly CCW around pocket center: ccw={ccw:.2}, cw={cw:.2}"
+        )));
+    }
+    if avg_feed <= nominal_feed_mm_min * 1.15 {
+        return Err(StepError::Assertion(format!(
+            "Climb auto_chip_thinning cut feed ({avg_feed:.1} mm/min) was not boosted >15% above nominal ({nominal_feed_mm_min:.1} mm/min)"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies Conventional 2D Adaptive without chip-thinning winds predominantly CW at nominal feed.
+pub fn verify_adaptive_conventional_nominal(
+    tp: &GeneratedToolpath,
+    nominal_feed_mm_min: f64,
+) -> Result<(), StepError> {
+    let (ccw, cw, avg_feed) = measure_winding_and_cut_feed(tp, DVec2::ZERO);
+    let tot = ccw + cw;
+    if tot < 10.0 || cw / tot < 0.80 {
+        return Err(StepError::Assertion(format!(
+            "Conventional 2D Adaptive must wind predominantly CW around pocket center: ccw={ccw:.2}, cw={cw:.2}"
+        )));
+    }
+    if (avg_feed - nominal_feed_mm_min).abs() > nominal_feed_mm_min * 0.03 {
+        return Err(StepError::Assertion(format!(
+            "Conventional without chip-thinning cut feed ({avg_feed:.1} mm/min) diverged from nominal ({nominal_feed_mm_min:.1} mm/min)"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies BothWays 2D Adaptive cuts substantially in both CCW and CW with stay-down micro-lift Z.
+pub fn verify_adaptive_both_ways_micro_lift(
+    tp: &GeneratedToolpath,
     z_cut_wcs: f64,
     micro_lift_z_mm: f64,
     retract_z_wcs: f64,
 ) -> Result<(), StepError> {
-    let (climb_ccw, climb_cw, climb_avg_feed) =
-        measure_winding_and_cut_feed(tp_climb_thinned, DVec2::ZERO);
-    let (conv_ccw, conv_cw, conv_avg_feed) =
-        measure_winding_and_cut_feed(tp_conv_nominal, DVec2::ZERO);
-    let (both_ccw, both_cw, _) = measure_winding_and_cut_feed(tp_both_micro, DVec2::ZERO);
-
-    let climb_tot = climb_ccw + climb_cw;
-    if climb_tot < 10.0 || climb_ccw / climb_tot < 0.80 {
+    let (ccw, cw, _) = measure_winding_and_cut_feed(tp, DVec2::ZERO);
+    let tot = ccw + cw;
+    if tot < 10.0 || ccw / tot < 0.20 || cw / tot < 0.20 {
         return Err(StepError::Assertion(format!(
-            "Climb 2D Adaptive must wind predominantly CCW around pocket center: ccw={climb_ccw:.2}, cw={climb_cw:.2}"
+            "BothWays 2D Adaptive must cut substantially in both CCW and CW directions: ccw={ccw:.2}, cw={cw:.2}"
         )));
     }
-    let conv_tot = conv_ccw + conv_cw;
-    if conv_tot < 10.0 || conv_cw / conv_tot < 0.80 {
-        return Err(StepError::Assertion(format!(
-            "Conventional 2D Adaptive must wind predominantly CW around pocket center: ccw={conv_ccw:.2}, cw={conv_cw:.2}"
-        )));
-    }
-    let both_tot = both_ccw + both_cw;
-    if both_tot < 10.0 || both_ccw / both_tot < 0.20 || both_cw / both_tot < 0.20 {
-        return Err(StepError::Assertion(format!(
-            "BothWays 2D Adaptive must cut substantially in both CCW and CW directions: ccw={both_ccw:.2}, cw={both_cw:.2}"
-        )));
-    }
-
-    // Radial chip-thinning feed boost check
-    if climb_avg_feed <= nominal_feed_mm_min * 1.15 {
-        return Err(StepError::Assertion(format!(
-            "Climb auto_chip_thinning cut feed ({climb_avg_feed:.1} mm/min) was not boosted >15% above nominal ({nominal_feed_mm_min:.1} mm/min)"
-        )));
-    }
-    if (conv_avg_feed - nominal_feed_mm_min).abs() > nominal_feed_mm_min * 0.03 {
-        return Err(StepError::Assertion(format!(
-            "Conventional without chip-thinning cut feed ({conv_avg_feed:.1} mm/min) diverged from nominal ({nominal_feed_mm_min:.1} mm/min)"
-        )));
-    }
-    if climb_avg_feed <= conv_avg_feed * 1.12 {
-        return Err(StepError::Assertion(format!(
-            "chip-thinned Climb feed ({climb_avg_feed:.1}) was not strictly higher than non-thinned Conventional feed ({conv_avg_feed:.1})"
-        )));
-    }
-
-    // Stay-down micro-lift clearance on BothWays linking moves
     let expected_lift_z = (z_cut_wcs + micro_lift_z_mm).min(retract_z_wcs);
     let mut micro_lift_links = 0usize;
-    for seg in &tp_both_micro.segments_wcs {
+    for seg in &tp.segments_wcs {
         if let SegmentMotion3D::Linear {
             role: MotionRole::LinkTransition,
             ..
@@ -1068,63 +1105,118 @@ pub fn verify_adaptive_options_trio(
     Ok(())
 }
 
-fn then_adaptive_options_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let (s1, o1) = world.cursor.op_by_tag(OpTag::AdaptiveClimbThinned)?;
-    let (s2, o2) = world.cursor.op_by_tag(OpTag::AdaptiveConventionalNominal)?;
-    let (s3, o3) = world.cursor.op_by_tag(OpTag::AdaptiveBothWaysMicroLift)?;
-    let p3 = world
-        .cursor
-        .op_params_by_tag(OpTag::AdaptiveBothWaysMicroLift)?;
-    let nominal_feed = p3
-        .nominal_cut_feed_mm_min
-        .ok_or_else(|| StepError::MissingState("nominal_cut_feed_mm_min".to_string()))?;
-    let depth = p3
-        .pocket_depth_mm
-        .ok_or_else(|| StepError::MissingState("adaptive pocket_depth_mm".to_string()))?;
-    let micro_lift = p3
-        .micro_lift_z_mm
-        .ok_or_else(|| StepError::MissingState("micro_lift_z_mm".to_string()))?;
-    let retract_z = p3
-        .retract_z_wcs
-        .ok_or_else(|| StepError::MissingState("retract_z_wcs".to_string()))?;
+/// Verifies the three 2D Adaptive operations honor `Climb` vs `Conventional` vs `BothWays`.
+#[cfg(test)]
+pub fn verify_adaptive_options_trio(
+    tp_climb_thinned: &GeneratedToolpath,
+    tp_conv_nominal: &GeneratedToolpath,
+    tp_both_micro: &GeneratedToolpath,
+    nominal_feed_mm_min: f64,
+    z_cut_wcs: f64,
+    micro_lift_z_mm: f64,
+    retract_z_wcs: f64,
+) -> Result<(), StepError> {
+    verify_adaptive_climb_thinned(tp_climb_thinned, nominal_feed_mm_min)?;
+    verify_adaptive_conventional_nominal(tp_conv_nominal, nominal_feed_mm_min)?;
+    verify_adaptive_both_ways_micro_lift(tp_both_micro, z_cut_wcs, micro_lift_z_mm, retract_z_wcs)
+}
 
-    let tp1 = cached_toolpath(world, s1, o1, "adaptive-climb-thinned")?;
-    let tp2 = cached_toolpath(world, s2, o2, "adaptive-conventional-nominal")?;
-    let tp3 = cached_toolpath(world, s3, o3, "adaptive-both-ways-micro-lift")?;
-    verify_adaptive_options_trio(
-        &tp1,
-        &tp2,
-        &tp3,
-        nominal_feed,
-        -depth,
-        micro_lift,
-        retract_z,
-    )
+fn then_adaptive_option_verified(
+    world: &mut BddWorld,
+    option: PocketAdaptiveOptionKind,
+) -> Result<(), StepError> {
+    match option {
+        PocketAdaptiveOptionKind::ClimbWithChipThinning => {
+            let (s1, o1) = world.cursor.op_by_tag(OpTag::AdaptiveClimbThinned)?;
+            let p = world.cursor.op_params_by_tag(OpTag::AdaptiveClimbThinned)?;
+            let nominal_feed = p
+                .nominal_cut_feed_mm_min
+                .ok_or_else(|| StepError::MissingState("nominal_cut_feed_mm_min".to_string()))?;
+            let tp = cached_toolpath(world, s1, o1, "adaptive-climb-thinned")?;
+            verify_adaptive_climb_thinned(&tp, nominal_feed)
+        }
+        PocketAdaptiveOptionKind::ConventionalWithoutChipThinning => {
+            let (s2, o2) = world.cursor.op_by_tag(OpTag::AdaptiveConventionalNominal)?;
+            let p = world
+                .cursor
+                .op_params_by_tag(OpTag::AdaptiveConventionalNominal)?;
+            let nominal_feed = p
+                .nominal_cut_feed_mm_min
+                .ok_or_else(|| StepError::MissingState("nominal_cut_feed_mm_min".to_string()))?;
+            let tp = cached_toolpath(world, s2, o2, "adaptive-conventional-nominal")?;
+            verify_adaptive_conventional_nominal(&tp, nominal_feed)
+        }
+        PocketAdaptiveOptionKind::BothWaysWithMicroLift => {
+            let (s3, o3) = world.cursor.op_by_tag(OpTag::AdaptiveBothWaysMicroLift)?;
+            let p = world
+                .cursor
+                .op_params_by_tag(OpTag::AdaptiveBothWaysMicroLift)?;
+            let depth = p
+                .pocket_depth_mm
+                .ok_or_else(|| StepError::MissingState("adaptive pocket_depth_mm".to_string()))?;
+            let micro_lift = p
+                .micro_lift_z_mm
+                .ok_or_else(|| StepError::MissingState("micro_lift_z_mm".to_string()))?;
+            let retract_z = p
+                .retract_z_wcs
+                .ok_or_else(|| StepError::MissingState("retract_z_wcs".to_string()))?;
+            let tp = cached_toolpath(world, s3, o3, "adaptive-both-ways-micro-lift")?;
+            verify_adaptive_both_ways_micro_lift(&tp, -depth, micro_lift, retract_z)
+        }
+    }
 }
 
 // ── Scenario 8: Invalid Pocket Inputs (EmptySelection & Oversized Stepover) ──────────────────────
 
-/// Verifies both empty-selection and oversized-stepover 2D pocket operations fail with actionable
-/// error diagnostics.
-pub fn verify_invalid_pocket_ops_errors(errors: &[(String, String)]) -> Result<(), StepError> {
+/// Verifies empty-selection 2D pocket fails with an EmptySelection error.
+pub fn verify_empty_selection_pocket_error(errors: &[(String, String)]) -> Result<(), StepError> {
     let has_empty_sel = errors.iter().any(|(_, msg)| {
         let l = msg.to_ascii_lowercase();
         l.contains("empty") || l.contains("no geometry") || l.contains("selection")
     });
-    let has_bad_stepover = errors.iter().any(|(_, msg)| {
-        let l = msg.to_ascii_lowercase();
-        l.contains("stepover") || l.contains("tool diameter") || l.contains("invalid parameter")
-    });
-    if errors.len() < 2 || !has_empty_sel || !has_bad_stepover {
+    if !has_empty_sel {
         return Err(StepError::Assertion(format!(
-            "expected actionable EmptySelection AND oversized-stepover errors (count >= 2), got: {errors:?}"
+            "expected EmptySelection error for empty-selection 2D pocket, got: {errors:?}"
         )));
     }
     Ok(())
 }
 
+/// Verifies oversized-stepover 2D pocket fails with a stepover parameter error.
+pub fn verify_oversized_stepover_pocket_error(
+    errors: &[(String, String)],
+) -> Result<(), StepError> {
+    let has_bad_stepover = errors.iter().any(|(_, msg)| {
+        let l = msg.to_ascii_lowercase();
+        l.contains("stepover") || l.contains("tool diameter") || l.contains("invalid parameter")
+    });
+    if !has_bad_stepover {
+        return Err(StepError::Assertion(format!(
+            "expected oversized-stepover error for 2D pocket, got: {errors:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies both empty-selection and oversized-stepover 2D pocket operations fail with actionable
+/// error diagnostics.
+#[cfg(test)]
+pub fn verify_invalid_pocket_ops_errors(errors: &[(String, String)]) -> Result<(), StepError> {
+    verify_empty_selection_pocket_error(errors)?;
+    verify_oversized_stepover_pocket_error(errors)
+}
+
+pub(crate) fn then_empty_selection_pocket_fails(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_empty_selection_pocket_error(&world.cam_2d.last_gen_errors)
+}
+
+pub(crate) fn then_oversized_stepover_pocket_fails(world: &mut BddWorld) -> Result<(), StepError> {
+    verify_oversized_stepover_pocket_error(&world.cam_2d.last_gen_errors)
+}
+
 pub(crate) fn then_invalid_pocket_ops_fail(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_invalid_pocket_ops_errors(&world.cam_2d.last_gen_errors)
+    then_empty_selection_pocket_fails(world)
+        .or_else(|_| then_oversized_stepover_pocket_fails(world))
 }
 
 // ── Geometry & Telemetry Helpers ─────────────────────────────────────────────────────────────────

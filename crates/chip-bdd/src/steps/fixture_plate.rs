@@ -29,7 +29,7 @@ use crate::{
     },
     gen_ctx::GenCtx,
     registry::{StepError, StepRegistry},
-    steps::params::{DowelPinZDatum, PostDialect},
+    steps::params::{DowelPinZDatum, MisplacedPlateHardwareKind, PostDialect},
     world::BddWorld,
 };
 
@@ -56,21 +56,25 @@ pub fn register(reg: &mut StepRegistry) {
         "a setup with a 3D part model mounted on a modular fixture plate with a named reference dowel pin",
         given_setup_with_plate_and_named_ref_pin,
     );
-    reg.when(
-        "I attempt to place a dowel pin on a threaded hole and a clamp on a reamed hole",
-        when_attempt_incompatible_plate_slot_placement,
-    );
     reg.when_param(
-        "I anchor the setup work coordinate system to the reference dowel pin with a {datum:DowelPinZDatum} top Z datum",
+        "I attempt to place a {hardware:MisplacedPlateHardwareKind} on the fixture plate",
+        when_attempt_single_incompatible_plate_slot,
+    );
+    reg.given_param(
+        "the setup WCS is anchored to the reference dowel pin with a {datum:DowelPinZDatum} top Z datum",
         when_anchor_wcs_to_pin_with_z_datum,
     );
-    reg.when(
-        "I keep the setup work coordinate system at stock center with the opt-in probe macro header enabled",
+    reg.given(
+        "the setup WCS remains at stock center with the opt-in probe macro header enabled",
         when_keep_center_wcs_with_probe_macro,
     );
-    reg.then(
-        "misplaced dowel pins on threaded holes and clamps on reamed holes are rejected",
-        then_misplaced_plate_hardware_rejected,
+    reg.when_param(
+        "I post {dialect:PostDialect} G-code for the setup",
+        when_post_fixture_plate_gcode_dialect,
+    );
+    reg.then_param(
+        "the misplaced {hardware:MisplacedPlateHardwareKind} placement is rejected",
+        then_single_misplaced_plate_hardware_rejected,
     );
     reg.then(
         "valid grid-snapped pins and clamps pass fixture-plate slot validation",
@@ -88,13 +92,13 @@ pub fn register(reg: &mut StepRegistry) {
         "all three setups simulate with 180-degree stock carryover from Setup 1 to Setup 2",
         then_three_setups_simulate_with_carryover,
     );
-    reg.then(
-        "the resolved work coordinate system places the reference dowel pin at XY zero with shifted part coordinates matching each Z datum",
-        then_probed_pin_wcs_places_pin_at_zero_and_shifts_part,
+    reg.then_param(
+        "the resolved WCS places the reference dowel pin at XY zero with shifted part coordinates for {datum:DowelPinZDatum} top Z datum",
+        then_probed_pin_wcs_places_pin_at_zero_for_datum,
     );
-    reg.then(
-        "the posted G-code includes GRBL-safe setup-sheet datum callouts for both Z datums",
-        then_posted_gcode_has_grbl_safe_datum_callouts,
+    reg.then_param(
+        "the posted G-code includes GRBL-safe setup-sheet datum callouts for {datum:DowelPinZDatum} top Z datum",
+        then_posted_gcode_has_grbl_safe_datum_callouts_for_datum,
     );
     reg.then(
         "the posted G-code emits shifted toolpath coordinates matching the probed pin datum",
@@ -385,18 +389,29 @@ pub(crate) fn when_add_plate_with_grid_snapped_hardware(
     Ok(())
 }
 
-fn when_attempt_incompatible_plate_slot_placement(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_single_incompatible_plate_slot(
+    world: &mut BddWorld,
+    hardware: MisplacedPlateHardwareKind,
+) -> Result<(), StepError> {
     let preset = need(world.fixture_plate.selected_preset, "selected_preset")?;
-    let bad_pin = pick_one(
-        &mut world.rng,
-        "fp_s1_bad_pin_grid",
-        &[GridCoord::new(0, 0), GridCoord::new(2, 0)],
-    )?;
-    let bad_clamp = pick_one(
-        &mut world.rng,
-        "fp_s1_bad_clamp_grid",
-        &[GridCoord::new(1, 0), GridCoord::new(-1, 0)],
-    )?;
+    let (invalid_pin_grid, invalid_clamp_grid) = match hardware {
+        MisplacedPlateHardwareKind::DowelPinOnThreadedHole => (
+            Some(pick_one(
+                &mut world.rng,
+                "fp_s1_bad_pin_grid",
+                &[GridCoord::new(0, 0), GridCoord::new(2, 0)],
+            )?),
+            None,
+        ),
+        MisplacedPlateHardwareKind::ClampOnReamedHole => (
+            None,
+            Some(pick_one(
+                &mut world.rng,
+                "fp_s1_bad_clamp_grid",
+                &[GridCoord::new(1, 0), GridCoord::new(-1, 0)],
+            )?),
+        ),
+    };
 
     let project = need(world.project.as_ref(), "project")?;
     let cad_doc = need(world.cad_doc.clone(), "cad_doc")?;
@@ -408,8 +423,8 @@ fn when_attempt_incompatible_plate_slot_placement(world: &mut BddWorld) -> Resul
         pins: Vec::new(),
         clamps: Vec::new(),
         snap_to_nearest_valid: false,
-        invalid_pin_grid: Some(bad_pin),
-        invalid_clamp_grid: Some(bad_clamp),
+        invalid_pin_grid,
+        invalid_clamp_grid,
     };
     let mb = model_ref(&world.primary_model_bytes);
     let probe_summary =
@@ -518,14 +533,17 @@ fn when_keep_center_wcs_with_probe_macro(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-pub(crate) fn try_post_grbl_and_linuxcnc(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.fixture_plate.center_wcs_datum.is_some() {
-        return Some((|| {
-            when_post_fixture_plate_gcode_grbl(world)?;
-            when_post_fixture_plate_gcode_linuxcnc(world)
-        })());
+fn when_post_fixture_plate_gcode_dialect(
+    world: &mut BddWorld,
+    dialect: PostDialect,
+) -> Result<(), StepError> {
+    match dialect {
+        PostDialect::Grbl => when_post_fixture_plate_gcode_grbl(world),
+        PostDialect::LinuxCnc => when_post_fixture_plate_gcode_linuxcnc(world),
+        other => Err(StepError::InvalidParameter(format!(
+            "fixture-plate probe macro headers expect grbl or linuxcnc, got {other:?}"
+        ))),
     }
-    None
 }
 
 fn when_post_fixture_plate_gcode_grbl(world: &mut BddWorld) -> Result<(), StepError> {
@@ -671,15 +689,20 @@ pub(crate) fn verify_toolpath_avoids_resolved_fixtures(
 
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────
 
-fn then_misplaced_plate_hardware_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    ensure(
-        world.fixture_plate.invalid_pin_rejected,
-        "dowel pin on threaded hole was not rejected",
-    )?;
-    ensure(
-        world.fixture_plate.invalid_clamp_rejected,
-        "bolt-down clamp on reamed hole was not rejected",
-    )
+fn then_single_misplaced_plate_hardware_rejected(
+    world: &mut BddWorld,
+    hardware: MisplacedPlateHardwareKind,
+) -> Result<(), StepError> {
+    match hardware {
+        MisplacedPlateHardwareKind::DowelPinOnThreadedHole => ensure(
+            world.fixture_plate.invalid_pin_rejected,
+            "dowel pin on threaded hole was not rejected",
+        ),
+        MisplacedPlateHardwareKind::ClampOnReamedHole => ensure(
+            world.fixture_plate.invalid_clamp_rejected,
+            "bolt-down clamp on reamed hole was not rejected",
+        ),
+    }
 }
 
 fn then_valid_plate_hardware_passes_slot_validation(world: &mut BddWorld) -> Result<(), StepError> {
@@ -874,82 +897,90 @@ fn then_three_setups_simulate_with_carryover(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn then_probed_pin_wcs_places_pin_at_zero_and_shifts_part(
+fn then_probed_pin_wcs_places_pin_at_zero_for_datum(
     world: &mut BddWorld,
+    datum: DowelPinZDatum,
 ) -> Result<(), StepError> {
     let base = need(
         world.fixture_plate.baseline_resolved.as_ref(),
         "baseline_resolved",
     )?;
-    let st = need(
-        world.fixture_plate.stock_top_datum.as_ref(),
-        "stock_top_datum",
-    )?;
-    let pt = need(
-        world.fixture_plate.plate_top_datum.as_ref(),
-        "plate_top_datum",
-    )?;
+    let (label, active) = match datum {
+        DowelPinZDatum::Stock => (
+            "StockTop",
+            need(
+                world.fixture_plate.stock_top_datum.as_ref(),
+                "stock_top_datum",
+            )?,
+        ),
+        DowelPinZDatum::Plate => (
+            "PlateTop",
+            need(
+                world.fixture_plate.plate_top_datum.as_ref(),
+                "plate_top_datum",
+            )?,
+        ),
+    };
     let grid = need(world.fixture_plate.ref_pin_grid, "ref_pin_grid")?;
 
-    verify_probed_pin_at_wcs_zero(&st.datum).map_err(StepError::Assertion)?;
-    verify_probed_pin_at_wcs_zero(&pt.datum).map_err(StepError::Assertion)?;
+    verify_probed_pin_at_wcs_zero(&active.datum).map_err(StepError::Assertion)?;
 
     let project = need(world.project.as_ref(), "project")?;
     let pattern = active_plate_pattern(&project.setups[0]);
-    let pitch = st.datum.grid_pitch_mm;
+    let pitch = active.datum.grid_pitch_mm;
     let pin_xy = grid_coord_to_xy_mm(DVec2::ZERO, pitch, pattern, grid);
     let shift = -pin_xy;
     let base_c = base.model_aabb_wcs.center();
     let exp_xy = [base_c.x + shift.x, base_c.y + shift.y];
-    for (label, d) in [("StockTop", st), ("PlateTop", pt)] {
-        let c = d.resolved_setup.model_aabb_wcs.center();
-        assert_xy_near(&format!("{label} model center"), [c.x, c.y], exp_xy, 1e-3)?;
-        assert_xy_near(
-            &format!("{label} part_center_from_pin"),
-            d.datum.part_center_from_pin_xy_mm,
-            exp_xy,
-            1e-3,
-        )?;
-    }
-    ensure(
-        st.resolved_setup.stock.aabb_wcs().max.z.abs() <= 1e-3,
-        "StockTop must place stock max Z at 0",
+    let c = active.resolved_setup.model_aabb_wcs.center();
+    assert_xy_near(&format!("{label} model center"), [c.x, c.y], exp_xy, 1e-3)?;
+    assert_xy_near(
+        &format!("{label} part_center_from_pin"),
+        active.datum.part_center_from_pin_xy_mm,
+        exp_xy,
+        1e-3,
     )?;
-    ensure(
-        pt.resolved_setup.stock.aabb_wcs().min.z.abs() <= 1e-3,
-        "PlateTop must place stock min Z at 0",
-    )
+    match datum {
+        DowelPinZDatum::Stock => ensure(
+            active.resolved_setup.stock.aabb_wcs().max.z.abs() <= 1e-3,
+            "StockTop must place stock max Z at 0",
+        ),
+        DowelPinZDatum::Plate => ensure(
+            active.resolved_setup.stock.aabb_wcs().min.z.abs() <= 1e-3,
+            "PlateTop must place stock min Z at 0",
+        ),
+    }
 }
 
-fn then_posted_gcode_has_grbl_safe_datum_callouts(world: &mut BddWorld) -> Result<(), StepError> {
-    let st_file = need(
-        world.fixture_plate.stock_top_gcode.first(),
-        "stock_top_gcode",
-    )?;
-    let pt_file = need(world.posted_files.first(), "plate_top_gcode")?;
-    verify_datum_header_contract(st_file, true, false, true).map_err(StepError::Assertion)?;
-    verify_datum_header_contract(pt_file, true, false, true).map_err(StepError::Assertion)?;
+fn then_posted_gcode_has_grbl_safe_datum_callouts_for_datum(
+    world: &mut BddWorld,
+    datum: DowelPinZDatum,
+) -> Result<(), StepError> {
+    let file = need(world.posted_files.first(), "posted G-code file")?;
+    verify_datum_header_contract(file, true, false, true).map_err(StepError::Assertion)?;
+    let expected_marker = match datum {
+        DowelPinZDatum::Stock => "Stock Top",
+        DowelPinZDatum::Plate => "Plate Top",
+    };
     ensure(
-        st_file.content.contains("Stock Top") && pt_file.content.contains("Plate Top"),
-        "missing Stock Top / Plate Top Z callouts",
+        file.content.contains(expected_marker),
+        format!(
+            "missing '{expected_marker}' Z callout in '{}'",
+            file.filename
+        ),
     )
 }
 
 fn then_posted_gcode_emits_shifted_toolpath_coords(world: &mut BddWorld) -> Result<(), StepError> {
-    let st_file = need(
-        world.fixture_plate.stock_top_gcode.first(),
-        "stock_top_gcode",
-    )?;
-    let expected_cx = need(
-        world.fixture_plate.stock_top_datum.as_ref(),
-        "stock_top_datum",
-    )?
-    .resolved_setup
-    .stock
-    .aabb_wcs()
-    .center()
-    .x;
-    let xs = extract_gcode_axis_coords(&st_file.content, 'X');
+    let file = need(world.posted_files.first(), "posted G-code file")?;
+    let active_datum = world
+        .fixture_plate
+        .stock_top_datum
+        .as_ref()
+        .or(world.fixture_plate.plate_top_datum.as_ref())
+        .ok_or_else(|| StepError::MissingState("probed pin datum".to_string()))?;
+    let expected_cx = active_datum.resolved_setup.stock.aabb_wcs().center().x;
+    let xs = extract_gcode_axis_coords(&file.content, 'X');
     ensure(!xs.is_empty(), "no X coordinates in posted G-code")?;
     let avg_x = xs.iter().sum::<f64>() / (xs.len() as f64);
     ensure(

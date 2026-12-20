@@ -10,8 +10,8 @@ Feature: Setup Work Coordinate System Orientation and Origin
     Then the resolved work coordinate system places the anchored stock point shifted by the generated offset at the origin
     And the resolved part bounds match the generated model dimensions relative to the shifted work coordinate system
 
-  Scenario: Selecting a 3D CAD feature work coordinate system mode on a pure-2D project is rejected with a clear error
+  Scenario: Selecting a 3D CAD feature work coordinate system mode on a pure-2D project is rejected during validation
     Given a pure-2D project with flat stock
     When I configure the setup work coordinate system to reference a 3D CAD feature
     And I validate the project
-    Then project validation reports validation-error
+    Then project validation reports a cad-feature-wcs-on-pure-2d setup error

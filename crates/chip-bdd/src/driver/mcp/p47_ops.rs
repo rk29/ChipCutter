@@ -135,174 +135,233 @@ impl McpDriver {
         model_files: &BTreeMap<String, Vec<u8>>,
         req: P47CoreRequest,
     ) -> Result<P47CoreOutcome, StepError> {
-        let extra = (!model_files.is_empty()).then_some(model_files);
         match req {
             P47CoreRequest::ApplyPartPattern { setup_id, spec } => {
-                let (_dir, proj_path, mut session) =
-                    self.open_session_for_project("bdd_mcp_p47_pat", project, None, extra)?;
-                let val = session.call_tool_ok(
-                    "setup_pattern_parts",
-                    build_pattern_mcp_args(&setup_id, &spec),
-                )?;
-                let pattern_id = val["pattern_id"].as_str().unwrap_or_default().to_string();
-                let _ = session.call_tool_ok("project_save", json!({}))?;
-                *project = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let part_cads = load_part_cads_from_files(project, model_files)?;
-                let (composed_parts, all_outward_normals_valid) =
-                    summarize_composed_setup_parts(project, setup_idx, &part_cads)?;
-                Ok(P47CoreOutcome::PatternApplied(P47PatternOutcome {
-                    pattern_id,
-                    placements: project.setups[setup_idx].part_placements.clone(),
-                    composed_parts,
-                    all_outward_normals_valid,
-                }))
+                self.mcp_apply_part_pattern(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::ClearPartPattern {
                 setup_id,
                 pattern_id,
-            } => {
-                let (_dir, proj_path, mut session) =
-                    self.open_session_for_project("bdd_mcp_p47_clr", project, None, extra)?;
-                let mut args = json!({
-                    "setup": setup_id,
-                    "action": "clear",
-                });
-                if let Some(pid) = pattern_id
-                    && let Some(obj) = args.as_object_mut()
-                {
-                    obj.insert("pattern_id".into(), json!(pid));
-                }
-                let val = session.call_tool_ok("setup_pattern_parts", args)?;
-                let removed = val["removed_instance_count"].as_u64().unwrap_or(0) as usize;
-                let _ = session.call_tool_ok("project_save", json!({}))?;
-                *project = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                Ok(P47CoreOutcome::PatternCleared(P47ClearPatternOutcome {
-                    removed_instance_count: removed,
-                    remaining_placements: project.setups[setup_idx].part_placements.clone(),
-                }))
-            }
+            } => self.mcp_clear_part_pattern(project, model_files, &setup_id, pattern_id),
             P47CoreRequest::AttemptInvalidPartPattern { setup_id, spec } => {
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let before = project.setups[setup_idx].part_placements.clone();
-                let (_dir, proj_path, mut session) =
-                    self.open_session_for_project("bdd_mcp_p47_badp", project, None, extra)?;
-                let res = session.call_tool_ok(
-                    "setup_pattern_parts",
-                    build_pattern_mcp_args(&setup_id, &spec),
-                );
-                let _ = session.call_tool_ok("project_save", json!({}))?;
-                let reloaded = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
-                let after = reloaded.setups[setup_idx].part_placements.clone();
-                match res {
-                    Ok(_) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
-                        rejected: false,
-                        error_message: String::new(),
-                        placements_unchanged: before == after,
-                    })),
-                    Err(e) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
-                        rejected: true,
-                        error_message: e.to_string(),
-                        placements_unchanged: before == after,
-                    })),
-                }
+                self.mcp_attempt_invalid_part_pattern(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::NestSheet { setup_id, spec } => {
-                let (_dir, proj_path, mut session) =
-                    self.open_session_for_project("bdd_mcp_p47_nest", project, None, extra)?;
-                let val = session
-                    .call_tool_ok("setup_nest_sheet", build_nest_mcp_args(&setup_id, &spec))?;
-                let report: SheetNestReport = serde_json::from_value(val).map_err(|e| {
-                    StepError::Assertion(format!("parse MCP setup_nest_sheet report: {e}"))
-                })?;
-                let _ = session.call_tool_ok("project_save", json!({}))?;
-                *project = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let part_cads = load_part_cads_from_files(project, model_files)?;
-                Ok(P47CoreOutcome::SheetNested(build_sheet_nest_outcome(
-                    project, setup_idx, &part_cads, report,
-                )))
+                self.mcp_nest_sheet(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::AttemptInvalidSheetNest { setup_id, spec } => {
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let before = project.setups[setup_idx].part_placements.clone();
-                let (_dir, proj_path, mut session) =
-                    self.open_session_for_project("bdd_mcp_p47_badn", project, None, extra)?;
-                let res =
-                    session.call_tool_ok("setup_nest_sheet", build_nest_mcp_args(&setup_id, &spec));
-                let _ = session.call_tool_ok("project_save", json!({}))?;
-                let reloaded = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
-                let after = reloaded.setups[setup_idx].part_placements.clone();
-                match res {
-                    Ok(_) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
-                        rejected: false,
-                        error_message: String::new(),
-                        placements_unchanged: before == after,
-                    })),
-                    Err(e) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
-                        rejected: true,
-                        error_message: e.to_string(),
-                        placements_unchanged: before == after,
-                    })),
-                }
+                self.mcp_attempt_invalid_sheet_nest(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::AuditSample { slug, project_dir } => {
-                let mut merged_files = model_files.clone();
-                if let Some(src_dir) = project_dir.as_deref()
-                    && let Ok(entries) = std::fs::read_dir(src_dir)
-                {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        if p.is_file()
-                            && let Some(fname) = p.file_name().and_then(|s| s.to_str())
-                            && fname != "project.chip.toml"
-                            && !merged_files.contains_key(fname)
-                            && let Ok(bytes) = std::fs::read(&p)
-                        {
-                            merged_files.insert(fname.to_string(), bytes);
-                        }
-                    }
-                }
-                let merged_extra = (!merged_files.is_empty()).then_some(&merged_files);
-                let (dir, _proj_path, mut session) =
-                    self.open_session_for_project("bdd_mcp_p47_smp", project, None, merged_extra)?;
-                let machine = resolve_machine_definition(project.effective_machine_id(), None)
-                    .unwrap_or_else(|_| builtin_generic_machine());
-                let machine_arg = machine_mcp_arg(&dir, &machine, "p47_sample_audit")?;
-                let parsed: ValidateReportMcpJson = session.call_tool_typed(
-                    "validate",
-                    json!({ "machine": machine_arg, "physics": true }),
-                )?;
-                let val_report = chip_project::ProjectValidationReport {
-                    diagnostics: parsed.diagnostics,
-                };
-                let mach_report = parsed.physics.ok_or_else(|| {
-                    StepError::Assertion(format!(
-                        "MCP validate(physics=true) omitted physics report for sample '{slug}'"
-                    ))
-                })?;
-                let part_cads = if model_files.is_empty() {
-                    BTreeMap::new()
-                } else {
-                    load_part_cads_from_files(project, model_files).unwrap_or_default()
-                };
-                let primary_cad = project
-                    .primary_part_model()
-                    .and_then(|m| part_cads.get(&m.id));
-                Ok(P47CoreOutcome::SampleAudited(assemble_sample_audit_record(
-                    &slug,
-                    project,
-                    &val_report,
-                    &mach_report,
-                    primary_cad,
-                )))
+                self.mcp_audit_sample(project, model_files, &slug, project_dir)
             }
         }
+    }
+
+    fn mcp_apply_part_pattern(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &PartPatternSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let extra = (!model_files.is_empty()).then_some(model_files);
+        let (_dir, proj_path, mut session) =
+            self.open_session_for_project("bdd_mcp_p47_pat", project, None, extra)?;
+        let val = session.call_tool_ok(
+            "setup_pattern_parts",
+            build_pattern_mcp_args(setup_id, spec),
+        )?;
+        let pattern_id = val["pattern_id"].as_str().unwrap_or_default().to_string();
+        let _ = session.call_tool_ok("project_save", json!({}))?;
+        *project = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let part_cads = load_part_cads_from_files(project, model_files)?;
+        let (composed_parts, all_outward_normals_valid) =
+            summarize_composed_setup_parts(project, setup_idx, &part_cads)?;
+        Ok(P47CoreOutcome::PatternApplied(P47PatternOutcome {
+            pattern_id,
+            placements: project.setups[setup_idx].part_placements.clone(),
+            composed_parts,
+            all_outward_normals_valid,
+        }))
+    }
+
+    fn mcp_clear_part_pattern(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        pattern_id: Option<String>,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let extra = (!model_files.is_empty()).then_some(model_files);
+        let (_dir, proj_path, mut session) =
+            self.open_session_for_project("bdd_mcp_p47_clr", project, None, extra)?;
+        let mut args = json!({
+            "setup": setup_id,
+            "action": "clear",
+        });
+        if let Some(pid) = pattern_id
+            && let Some(obj) = args.as_object_mut()
+        {
+            obj.insert("pattern_id".into(), json!(pid));
+        }
+        let val = session.call_tool_ok("setup_pattern_parts", args)?;
+        let removed = val["removed_instance_count"].as_u64().unwrap_or(0) as usize;
+        let _ = session.call_tool_ok("project_save", json!({}))?;
+        *project = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        Ok(P47CoreOutcome::PatternCleared(P47ClearPatternOutcome {
+            removed_instance_count: removed,
+            remaining_placements: project.setups[setup_idx].part_placements.clone(),
+        }))
+    }
+
+    fn mcp_attempt_invalid_part_pattern(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &PartPatternSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let extra = (!model_files.is_empty()).then_some(model_files);
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let before = project.setups[setup_idx].part_placements.clone();
+        let (_dir, proj_path, mut session) =
+            self.open_session_for_project("bdd_mcp_p47_badp", project, None, extra)?;
+        let res = session.call_tool_ok(
+            "setup_pattern_parts",
+            build_pattern_mcp_args(setup_id, spec),
+        );
+        let _ = session.call_tool_ok("project_save", json!({}))?;
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
+        let after = reloaded.setups[setup_idx].part_placements.clone();
+        match res {
+            Ok(_) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
+                rejected: false,
+                error_message: String::new(),
+                placements_unchanged: before == after,
+            })),
+            Err(e) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
+                rejected: true,
+                error_message: e.to_string(),
+                placements_unchanged: before == after,
+            })),
+        }
+    }
+
+    fn mcp_nest_sheet(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &chip_cam::SheetNestSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let extra = (!model_files.is_empty()).then_some(model_files);
+        let (_dir, proj_path, mut session) =
+            self.open_session_for_project("bdd_mcp_p47_nest", project, None, extra)?;
+        let val = session.call_tool_ok("setup_nest_sheet", build_nest_mcp_args(setup_id, spec))?;
+        let report: SheetNestReport = serde_json::from_value(val)
+            .map_err(|e| StepError::Assertion(format!("parse MCP setup_nest_sheet report: {e}")))?;
+        let _ = session.call_tool_ok("project_save", json!({}))?;
+        *project = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let part_cads = load_part_cads_from_files(project, model_files)?;
+        Ok(P47CoreOutcome::SheetNested(build_sheet_nest_outcome(
+            project, setup_idx, &part_cads, report,
+        )))
+    }
+
+    fn mcp_attempt_invalid_sheet_nest(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &chip_cam::SheetNestSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let extra = (!model_files.is_empty()).then_some(model_files);
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let before = project.setups[setup_idx].part_placements.clone();
+        let (_dir, proj_path, mut session) =
+            self.open_session_for_project("bdd_mcp_p47_badn", project, None, extra)?;
+        let res = session.call_tool_ok("setup_nest_sheet", build_nest_mcp_args(setup_id, spec));
+        let _ = session.call_tool_ok("project_save", json!({}))?;
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload MCP project: {e}")))?;
+        let after = reloaded.setups[setup_idx].part_placements.clone();
+        match res {
+            Ok(_) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
+                rejected: false,
+                error_message: String::new(),
+                placements_unchanged: before == after,
+            })),
+            Err(e) => Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
+                rejected: true,
+                error_message: e.to_string(),
+                placements_unchanged: before == after,
+            })),
+        }
+    }
+
+    fn mcp_audit_sample(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        slug: &str,
+        project_dir: Option<std::path::PathBuf>,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let mut merged_files = model_files.clone();
+        if let Some(src_dir) = project_dir.as_deref()
+            && let Ok(entries) = std::fs::read_dir(src_dir)
+        {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file()
+                    && let Some(fname) = p.file_name().and_then(|s| s.to_str())
+                    && fname != "project.chip.toml"
+                    && !merged_files.contains_key(fname)
+                    && let Ok(bytes) = std::fs::read(&p)
+                {
+                    merged_files.insert(fname.to_string(), bytes);
+                }
+            }
+        }
+        let merged_extra = (!merged_files.is_empty()).then_some(&merged_files);
+        let (dir, _proj_path, mut session) =
+            self.open_session_for_project("bdd_mcp_p47_smp", project, None, merged_extra)?;
+        let machine = resolve_machine_definition(project.effective_machine_id(), None)
+            .unwrap_or_else(|_| builtin_generic_machine());
+        let machine_arg = machine_mcp_arg(&dir, &machine, "p47_sample_audit")?;
+        let parsed: ValidateReportMcpJson = session.call_tool_typed(
+            "validate",
+            json!({ "machine": machine_arg, "physics": true }),
+        )?;
+        let val_report = chip_project::ProjectValidationReport {
+            diagnostics: parsed.diagnostics,
+        };
+        let mach_report = parsed.physics.ok_or_else(|| {
+            StepError::Assertion(format!(
+                "MCP validate(physics=true) omitted physics report for sample '{slug}'"
+            ))
+        })?;
+        let part_cads = if model_files.is_empty() {
+            BTreeMap::new()
+        } else {
+            load_part_cads_from_files(project, model_files).unwrap_or_default()
+        };
+        let primary_cad = project
+            .primary_part_model()
+            .and_then(|m| part_cads.get(&m.id));
+        Ok(P47CoreOutcome::SampleAudited(assemble_sample_audit_record(
+            slug,
+            project,
+            &val_report,
+            &mach_report,
+            primary_cad,
+        )))
     }
 }

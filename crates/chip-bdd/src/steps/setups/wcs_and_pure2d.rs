@@ -23,7 +23,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_tilted_step_and_relative_stock,
     );
     reg.when(
-        "I align the setup work coordinate system to the model's primary planar face and longest linear edge with origin at stock top center",
+        "I align the setup WCS to the primary planar face and longest edge at stock top center",
         when_align_wcs_to_tilted_face_and_edge,
     );
     reg.then(
@@ -36,13 +36,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     reg.given(
-        "a sketch containing a circle at generated coordinates",
-        given_pure2d_circle_sketch_at_generated_coords,
+        "a resolved pure-2D fixed-box setup with a circle at generated coordinates",
+        given_resolved_pure2d_circle_sketch,
     );
-    reg.when("I resolve the pure-2D setup", when_resolve_pure2d_setup);
     reg.when(
-        "I move the circle to new generated sketch coordinates",
-        when_move_pure2d_sketch_circle,
+        "I move the circle to new generated sketch coordinates and re-resolve the pure-2D setup",
+        when_move_pure2d_circle_and_reresolve,
     );
     reg.then(
         "the raw stock bounds and work coordinate system origin remain completely stationary",
@@ -225,14 +224,13 @@ fn then_verify_tilted_wcs_bounds_and_allowances(world: &mut BddWorld) -> Result<
     )
 }
 
-fn given_pure2d_circle_sketch_at_generated_coords(world: &mut BddWorld) -> Result<(), StepError> {
-    given_pure2d_fixed_box_and_sketch(world)
+fn given_resolved_pure2d_circle_sketch(world: &mut BddWorld) -> Result<(), StepError> {
+    given_pure2d_fixed_box_and_sketch(world)?;
+    when_resolve_pure2d_before_edit(world)
 }
 
-fn when_resolve_pure2d_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.setups_state.pure2d_first_resolved.is_none() {
-        return when_resolve_pure2d_before_edit(world);
-    }
+fn when_move_pure2d_circle_and_reresolve(world: &mut BddWorld) -> Result<(), StepError> {
+    when_move_pure2d_sketch_circle(world)?;
     when_resolve_pure2d_after_edit(world)
 }
 

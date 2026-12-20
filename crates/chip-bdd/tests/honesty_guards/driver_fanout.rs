@@ -38,36 +38,7 @@ const FANOUT_CALL_PATTERNS: &[&str] = &[
     "trigger_command(",
 ];
 
-const DRIVER_FANOUT_ALLOWLIST: &[(&str, &str, usize, &str)] = &[
-    // ── p48-m3 ──
-    (
-        "driver/cli/p44_m4_ops.rs",
-        "author_sketch_entity_impl",
-        8,
-        "p48-m3",
-    ),
-    ("driver/cli/p47_ops.rs", "p47_execute_impl", 6, "p48-m3"),
-    (
-        "driver/cli/workholding.rs",
-        "add_fixture_plate_with_hardware_impl",
-        6,
-        "p48-m3",
-    ),
-    (
-        "driver/mcp/p44_m4_ops.rs",
-        "author_sketch_entity_impl",
-        7,
-        "p48-m3",
-    ),
-    ("driver/mcp/p47_ops.rs", "p47_execute_impl", 10, "p48-m3"),
-    (
-        "driver/mcp/workholding.rs",
-        "add_workholding_fixtures_impl",
-        6,
-        "p48-m3",
-    ),
-    // ── p48-m5 ── (burned down to 0)
-];
+const DRIVER_FANOUT_ALLOWLIST: &[(&str, &str, usize, &str)] = &[];
 
 #[test]
 fn driver_call_fanout_ceiling() {

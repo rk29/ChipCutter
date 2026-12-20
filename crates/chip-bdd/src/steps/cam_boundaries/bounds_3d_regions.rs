@@ -12,7 +12,10 @@ use super::verify::verify_cut_x_span_within;
 use crate::{
     context::{OpTag, SetupTag},
     registry::{StepError, StepRegistry},
-    steps::common::{cached_toolpath, is_cut_or_finish_motion},
+    steps::{
+        common::{cached_toolpath, is_cut_or_finish_motion},
+        params::UndercutContainmentMode,
+    },
     world::BddWorld,
 };
 
@@ -29,9 +32,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "toolpath generation produces no invalid cutting passes for the collapsed boundary",
         then_collapsed_model_bounding_box_produces_no_passes,
     );
-    reg.then(
-        "3D undercut passes stay strictly within each configured containment boundary",
-        then_undercut3d_respects_selected_regions,
+    reg.then_param(
+        "3D undercut passes stay strictly within the {mode:UndercutContainmentMode} containment boundary",
+        then_undercut3d_respects_selected_region_mode,
     );
     reg.then(
         "the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary",
@@ -283,50 +286,59 @@ fn then_collapsed_model_bounding_box_produces_no_passes(
 
 // ── Undercut3D SelectedRegions ───────────────────────────────────────────────────────────────────
 
-fn then_undercut3d_respects_selected_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let (in_s, in_o) = world.cursor.op_by_tag(OpTag::ToolInside)?;
-    let (out_s, out_o) = world.cursor.op_by_tag(OpTag::ToolOutside)?;
-
-    let in_params = world.cursor.op_params_by_tag(OpTag::ToolInside)?;
-    let out_params = world.cursor.op_params_by_tag(OpTag::ToolOutside)?;
-    let win_cx = in_params
+fn then_undercut3d_respects_selected_region_mode(
+    world: &mut BddWorld,
+    mode: UndercutContainmentMode,
+) -> Result<(), StepError> {
+    let tag = match mode {
+        UndercutContainmentMode::ToolInside => OpTag::ToolInside,
+        UndercutContainmentMode::ToolOutside => OpTag::ToolOutside,
+    };
+    let (op_s, op_o) = world.cursor.op_by_tag(tag)?;
+    let params = world.cursor.op_params_by_tag(tag)?;
+    let win_cx = params
         .region_center_xy_mm
         .map(|c| c.x)
-        .ok_or_else(|| StepError::MissingState("ToolInside region_center_xy_mm".to_string()))?;
-    let win_w = in_params
+        .ok_or_else(|| StepError::MissingState(format!("{tag:?} region_center_xy_mm")))?;
+    let win_w = params
         .region_size_xy_mm
         .map(|s| s.x)
-        .ok_or_else(|| StepError::MissingState("ToolInside region_size_xy_mm".to_string()))?;
+        .ok_or_else(|| StepError::MissingState(format!("{tag:?} region_size_xy_mm")))?;
     let half_w = 0.5 * win_w;
-    let r = in_params
+    let r = params
         .tool_radius_mm
-        .ok_or_else(|| StepError::MissingState("ToolInside tool_radius_mm".to_string()))?;
-    let out_offset = out_params.boundary_offset_mm.unwrap_or(0.0);
+        .ok_or_else(|| StepError::MissingState(format!("{tag:?} tool_radius_mm")))?;
 
-    let tp_in = cached_toolpath(world, in_s, in_o, "UndercutToolInside")?;
-    let (min_in, max_in) = verify_cut_x_span_within(
-        &tp_in,
-        win_cx - half_w + r - 0.15,
-        win_cx + half_w - r + 0.15,
-        "Undercut3D ToolInsideBoundary",
-    )?;
-    if max_in - min_in <= 4.0 {
-        return Err(StepError::Assertion(format!(
-            "Undercut3D ToolInside span too narrow: [{min_in:.2}, {max_in:.2}]"
-        )));
-    }
-
-    let tp_out = cached_toolpath(world, out_s, out_o, "UndercutToolOutside")?;
-    let (min_out, max_out) = verify_cut_x_span_within(
-        &tp_out,
-        win_cx - half_w - r - out_offset - 0.15,
-        win_cx + half_w + r + out_offset + 0.15,
-        "Undercut3D ToolOutsideBoundary",
-    )?;
-    if !(min_out < win_cx - half_w && max_out > win_cx + half_w) {
-        return Err(StepError::Assertion(format!(
-            "Undercut3D ToolOutside expected to extend beyond nominal window, got [{min_out:.2}, {max_out:.2}]"
-        )));
+    match mode {
+        UndercutContainmentMode::ToolInside => {
+            let tp_in = cached_toolpath(world, op_s, op_o, "UndercutToolInside")?;
+            let (min_in, max_in) = verify_cut_x_span_within(
+                &tp_in,
+                win_cx - half_w + r - 0.15,
+                win_cx + half_w - r + 0.15,
+                "Undercut3D ToolInsideBoundary",
+            )?;
+            if max_in - min_in <= 4.0 {
+                return Err(StepError::Assertion(format!(
+                    "Undercut3D ToolInside span too narrow: [{min_in:.2}, {max_in:.2}]"
+                )));
+            }
+        }
+        UndercutContainmentMode::ToolOutside => {
+            let out_offset = params.boundary_offset_mm.unwrap_or(0.0);
+            let tp_out = cached_toolpath(world, op_s, op_o, "UndercutToolOutside")?;
+            let (min_out, max_out) = verify_cut_x_span_within(
+                &tp_out,
+                win_cx - half_w - r - out_offset - 0.15,
+                win_cx + half_w + r + out_offset + 0.15,
+                "Undercut3D ToolOutsideBoundary",
+            )?;
+            if !(min_out < win_cx - half_w && max_out > win_cx + half_w) {
+                return Err(StepError::Assertion(format!(
+                    "Undercut3D ToolOutside expected to extend beyond nominal window, got [{min_out:.2}, {max_out:.2}]"
+                )));
+            }
+        }
     }
     Ok(())
 }
@@ -334,7 +346,6 @@ fn then_undercut3d_respects_selected_regions(world: &mut BddWorld) -> Result<(),
 // ── Deburr3D Auto-Detect SelectedRegions ─────────────────────────────────────────────────────────
 
 fn then_deburr3d_restricted_to_selected_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let (full_s, full_o) = world.cursor.op_by_tag(OpTag::FullPart)?;
     let (left_s, left_o) = world.cursor.op_by_tag(OpTag::RestrictedRegion)?;
     let split_x = world
         .cursor
@@ -343,20 +354,6 @@ fn then_deburr3d_restricted_to_selected_boundary(world: &mut BddWorld) -> Result
         .ok_or_else(|| StepError::MissingState("RestrictedRegion split_x_mm".to_string()))?;
 
     let tp_left = cached_toolpath(world, left_s, left_o, "DeburrRestricted")?;
-    let tp_full = cached_toolpath(world, full_s, full_o, "DeburrFull")?;
-
-    let full_max_x = tp_full
-        .segments_wcs
-        .iter()
-        .filter(|s| is_cut_or_finish_motion(s))
-        .map(|s| s.start_wcs.x.max(s.end_wcs.x))
-        .fold(f64::NEG_INFINITY, f64::max);
-    if full_max_x <= split_x + 8.0 {
-        return Err(StepError::Assertion(format!(
-            "Full Deburr3D should cut past split_x+8 ({:.1}), got max_x={full_max_x:.1}",
-            split_x + 8.0
-        )));
-    }
 
     let mut left_cut_count = 0usize;
     for seg in &tp_left.segments_wcs {

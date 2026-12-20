@@ -31,6 +31,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<BackplotDialectProgram>();
     reg.register_param::<BackplotParseRejectKind>();
     reg.register_param::<ViewportHeatmapMode>();
+    reg.register_param::<SetupStockModeChoice>();
+    reg.register_param::<StockValidationErrorKind>();
+    reg.register_param::<SetupConfigValidationErrorKind>();
+    reg.register_param::<MultiModelAlignPlane>();
+    reg.register_param::<MultiModelPoseOp>();
+    reg.register_param::<MultiModelArrangeFault>();
+    reg.register_param::<Block123OrientationChoice>();
+    reg.register_param::<MisplacedPlateHardwareKind>();
+    reg.register_param::<RotaryKeepoutOpKind>();
 }
 
 // ── StockSimMode ─────────────────────────────────────────────────────────────────────────────────
@@ -175,6 +184,7 @@ impl StepParam for SimDiagnosticKind {
 pub enum SimCleanOutcome {
     CriticalCrashesOrGouges,
     FixtureCollisions,
+    RapidIntoStockCrashes,
     Collisions,
     ShankRubs,
     TargetPartGougesOrHolderCollisions,
@@ -186,6 +196,7 @@ impl StepParam for SimCleanOutcome {
     const VARIANTS: &'static [&'static str] = &[
         "critical-crashes-or-gouges",
         "fixture-collisions",
+        "rapid-into-stock-crashes",
         "collisions",
         "shank-rubs",
         "target-part-gouges-or-holder-collisions",
@@ -196,6 +207,7 @@ impl StepParam for SimCleanOutcome {
         match token {
             "critical-crashes-or-gouges" => Some(Self::CriticalCrashesOrGouges),
             "fixture-collisions" => Some(Self::FixtureCollisions),
+            "rapid-into-stock-crashes" => Some(Self::RapidIntoStockCrashes),
             "collisions" => Some(Self::Collisions),
             "shank-rubs" => Some(Self::ShankRubs),
             "target-part-gouges-or-holder-collisions" => {
@@ -845,6 +857,253 @@ impl StepParam for ViewportHeatmapMode {
             "error" => Some(Self::Error),
             "cutting-speed" => Some(Self::CuttingSpeed),
             "surface-finish" => Some(Self::SurfaceFinish),
+            _ => None,
+        }
+    }
+}
+
+// ── SetupStockModeChoice ─────────────────────────────────────────────────────────────────────────
+
+/// Individual setup stock mode exercised in `stock_modes_and_validation.feature`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupStockModeChoice {
+    RelativeBox,
+    FixedBox,
+    RelativeCylinder,
+    FixedCylinder,
+}
+
+impl StepParam for SetupStockModeChoice {
+    const TYPE_NAME: &'static str = "SetupStockModeChoice";
+    const VARIANTS: &'static [&'static str] = &[
+        "relative-box",
+        "fixed-box",
+        "relative-cylinder",
+        "fixed-cylinder",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "relative-box" => Some(Self::RelativeBox),
+            "fixed-box" => Some(Self::FixedBox),
+            "relative-cylinder" => Some(Self::RelativeCylinder),
+            "fixed-cylinder" => Some(Self::FixedCylinder),
+            _ => None,
+        }
+    }
+}
+
+// ── StockValidationErrorKind ─────────────────────────────────────────────────────────────────────
+
+/// Specific stock validation error reason asserted in `stock_modes_and_validation.feature`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockValidationErrorKind {
+    StockSmallerThanPart,
+    NonPositiveStockBounds,
+    SameSetupCarryover,
+    LaterSetupCarryover,
+}
+
+impl StepParam for StockValidationErrorKind {
+    const TYPE_NAME: &'static str = "StockValidationErrorKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "stock-smaller-than-part",
+        "non-positive-stock-bounds",
+        "same-setup-carryover",
+        "later-setup-carryover",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "stock-smaller-than-part" => Some(Self::StockSmallerThanPart),
+            "non-positive-stock-bounds" => Some(Self::NonPositiveStockBounds),
+            "same-setup-carryover" => Some(Self::SameSetupCarryover),
+            "later-setup-carryover" => Some(Self::LaterSetupCarryover),
+            _ => None,
+        }
+    }
+}
+
+// ── SetupConfigValidationErrorKind ───────────────────────────────────────────────────────────────
+
+/// Specific setup configuration validation error reason asserted across `behavior/setups/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupConfigValidationErrorKind {
+    StockExceedsViseJawCapacity,
+    InvertedZHeightPlanes,
+    RotaryOpOn3AxisSetup,
+    CadFeatureWcsOnPure2d,
+    NegativeKeepoutClearance,
+}
+
+impl StepParam for SetupConfigValidationErrorKind {
+    const TYPE_NAME: &'static str = "SetupConfigValidationErrorKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "stock-exceeds-vise-jaw-capacity",
+        "inverted-z-height-planes",
+        "rotary-op-on-3-axis-setup",
+        "cad-feature-wcs-on-pure-2d",
+        "negative-keepout-clearance",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "stock-exceeds-vise-jaw-capacity" => Some(Self::StockExceedsViseJawCapacity),
+            "inverted-z-height-planes" => Some(Self::InvertedZHeightPlanes),
+            "rotary-op-on-3-axis-setup" => Some(Self::RotaryOpOn3AxisSetup),
+            "cad-feature-wcs-on-pure-2d" => Some(Self::CadFeatureWcsOnPure2d),
+            "negative-keepout-clearance" => Some(Self::NegativeKeepoutClearance),
+            _ => None,
+        }
+    }
+}
+
+// ── MultiModelAlignPlane ─────────────────────────────────────────────────────────────────────────
+
+/// Shared reference plane for multi-model part alignment (`bottom`, `top`, `center`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiModelAlignPlane {
+    Bottom,
+    Top,
+    Center,
+}
+
+impl StepParam for MultiModelAlignPlane {
+    const TYPE_NAME: &'static str = "MultiModelAlignPlane";
+    const VARIANTS: &'static [&'static str] = &["bottom", "top", "center"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "bottom" => Some(Self::Bottom),
+            "top" => Some(Self::Top),
+            "center" => Some(Self::Center),
+            _ => None,
+        }
+    }
+}
+
+// ── MultiModelPoseOp ─────────────────────────────────────────────────────────────────────────────
+
+/// Individual part pose operation (`axis-angle`, `flat-face`, `z-level`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiModelPoseOp {
+    AxisAngle,
+    FlatFace,
+    ZLevel,
+}
+
+impl StepParam for MultiModelPoseOp {
+    const TYPE_NAME: &'static str = "MultiModelPoseOp";
+    const VARIANTS: &'static [&'static str] = &["axis-angle", "flat-face", "z-level"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "axis-angle" => Some(Self::AxisAngle),
+            "flat-face" => Some(Self::FlatFace),
+            "z-level" => Some(Self::ZLevel),
+            _ => None,
+        }
+    }
+}
+
+// ── MultiModelArrangeFault ───────────────────────────────────────────────────────────────────────
+
+/// Single invalid arrangement fault (`negative-spacing`, `unknown-part-id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MultiModelArrangeFault {
+    NegativeSpacing,
+    UnknownPartId,
+}
+
+impl StepParam for MultiModelArrangeFault {
+    const TYPE_NAME: &'static str = "MultiModelArrangeFault";
+    const VARIANTS: &'static [&'static str] = &["negative-spacing", "unknown-part-id"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "negative-spacing" => Some(Self::NegativeSpacing),
+            "unknown-part-id" => Some(Self::UnknownPartId),
+            _ => None,
+        }
+    }
+}
+
+// ── Block123OrientationChoice ────────────────────────────────────────────────────────────────────
+
+/// Face-up orientation for 1-2-3 setup block workholding (`flat-1-up`, `on-edge-2-up`, `standing-3-up`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
+pub enum Block123OrientationChoice {
+    Flat1Up,
+    OnEdge2Up,
+    Standing3Up,
+}
+
+impl Block123OrientationChoice {
+    #[must_use]
+    pub const fn to_cam_orientation(self) -> chip_cam::Block123Orientation {
+        match self {
+            Self::Flat1Up => chip_cam::Block123Orientation::Flat1Up,
+            Self::OnEdge2Up => chip_cam::Block123Orientation::OnEdge2Up,
+            Self::Standing3Up => chip_cam::Block123Orientation::Standing3Up,
+        }
+    }
+}
+
+impl StepParam for Block123OrientationChoice {
+    const TYPE_NAME: &'static str = "Block123OrientationChoice";
+    const VARIANTS: &'static [&'static str] = &["flat-1-up", "on-edge-2-up", "standing-3-up"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "flat-1-up" => Some(Self::Flat1Up),
+            "on-edge-2-up" => Some(Self::OnEdge2Up),
+            "standing-3-up" => Some(Self::Standing3Up),
+            _ => None,
+        }
+    }
+}
+
+// ── MisplacedPlateHardwareKind ───────────────────────────────────────────────────────────────────
+
+/// Single incompatible fixture-plate hardware placement (`dowel-pin-on-threaded-hole`, `clamp-on-reamed-hole`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MisplacedPlateHardwareKind {
+    DowelPinOnThreadedHole,
+    ClampOnReamedHole,
+}
+
+impl StepParam for MisplacedPlateHardwareKind {
+    const TYPE_NAME: &'static str = "MisplacedPlateHardwareKind";
+    const VARIANTS: &'static [&'static str] =
+        &["dowel-pin-on-threaded-hole", "clamp-on-reamed-hole"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "dowel-pin-on-threaded-hole" => Some(Self::DowelPinOnThreadedHole),
+            "clamp-on-reamed-hole" => Some(Self::ClampOnReamedHole),
+            _ => None,
+        }
+    }
+}
+
+// ── RotaryKeepoutOpKind ──────────────────────────────────────────────────────────────────────────
+
+/// Rotary operation strategy exercised in rotary axial keep-out avoidance scenarios.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotaryKeepoutOpKind {
+    Rotary2Linear,
+    Rotary4AxisSim,
+}
+
+impl StepParam for RotaryKeepoutOpKind {
+    const TYPE_NAME: &'static str = "RotaryKeepoutOpKind";
+    const VARIANTS: &'static [&'static str] = &["rotary-2-linear", "rotary-4-axis-sim"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "rotary-2-linear" => Some(Self::Rotary2Linear),
+            "rotary-4-axis-sim" => Some(Self::Rotary4AxisSim),
             _ => None,
         }
     }

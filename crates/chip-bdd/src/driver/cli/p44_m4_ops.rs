@@ -86,16 +86,12 @@ impl CliDriver {
         }
     }
 
-    pub(super) fn author_sketch_entity_impl(
-        &mut self,
-        project: &mut ProjectDocument,
+    fn author_sketch_primitive_cli(
+        dir: &Path,
+        p_arg: &str,
         sketch_id: &str,
         entry: &SketchEntityEntry,
-    ) -> Result<(), StepError> {
-        let (dir, proj_path) =
-            self.write_project_and_optional_model("bdd_cli_sketch_ent", project, None)?;
-        let p_arg = proj_path.to_string_lossy().into_owned();
-
+    ) -> Result<bool, StepError> {
         match &entry.entity {
             SketchEntity::Slot {
                 mode,
@@ -117,7 +113,7 @@ impl CliDriver {
                 let mut args = vec![
                     "sketch",
                     "add-slot",
-                    &p_arg,
+                    p_arg,
                     "--sketch",
                     sketch_id,
                     "--id",
@@ -142,6 +138,7 @@ impl CliDriver {
                     args.push("--construction");
                 }
                 run_cli_ok(&args, "sketch add-slot")?;
+                Ok(true)
             }
             SketchEntity::RegularPolygon {
                 center_x,
@@ -166,7 +163,7 @@ impl CliDriver {
                 let mut args = vec![
                     "sketch",
                     "add-polygon",
-                    &p_arg,
+                    p_arg,
                     "--sketch",
                     sketch_id,
                     "--id",
@@ -193,6 +190,7 @@ impl CliDriver {
                     args.push("--construction");
                 }
                 run_cli_ok(&args, "sketch add-polygon")?;
+                Ok(true)
             }
             SketchEntity::Polyline {
                 polyline,
@@ -204,7 +202,7 @@ impl CliDriver {
                 let poly_json = serde_json::to_string(polyline)
                     .map_err(|e| StepError::Execution(format!("serialize ArcPolyline2D: {e}")))?;
                 let poly_path =
-                    TempWorkspacePool::write_file(&dir, "polyline.json", poly_json.as_bytes())?;
+                    TempWorkspacePool::write_file(dir, "polyline.json", poly_json.as_bytes())?;
                 let poly_arg = format!("@{}", poly_path.display());
                 let tx_s = translate_x.value_mm.to_string();
                 let ty_s = translate_y.value_mm.to_string();
@@ -213,7 +211,7 @@ impl CliDriver {
                 let mut args = vec![
                     "sketch",
                     "add-polyline",
-                    &p_arg,
+                    p_arg,
                     "--sketch",
                     sketch_id,
                     "--id",
@@ -236,7 +234,20 @@ impl CliDriver {
                     args.push("--construction");
                 }
                 run_cli_ok(&args, "sketch add-polyline")?;
+                Ok(true)
             }
+            _ => Ok(false),
+        }
+    }
+
+    fn author_sketch_basic_or_pattern_cli(
+        project: &ProjectDocument,
+        proj_path: &Path,
+        p_arg: &str,
+        sketch_id: &str,
+        entry: &SketchEntityEntry,
+    ) -> Result<(), StepError> {
+        match &entry.entity {
             SketchEntity::Rectangle {
                 anchor,
                 x,
@@ -260,7 +271,7 @@ impl CliDriver {
                     &[
                         "sketch",
                         "add-rect",
-                        &p_arg,
+                        p_arg,
                         "--sketch",
                         sketch_id,
                         "--id",
@@ -299,7 +310,7 @@ impl CliDriver {
                     &[
                         "sketch",
                         "add-circle",
-                        &p_arg,
+                        p_arg,
                         "--sketch",
                         sketch_id,
                         "--id",
@@ -335,7 +346,7 @@ impl CliDriver {
                     &[
                         "sketch",
                         "add-bolt-circle",
-                        &p_arg,
+                        p_arg,
                         "--sketch",
                         sketch_id,
                         "--id",
@@ -363,8 +374,6 @@ impl CliDriver {
                 PointPatternSpec::LinearGrid { .. } | PointPatternSpec::Single { .. },
             )
             | SketchEntity::Text(_) => {
-                // Persist into the `.chip.toml` manifest and drive real CLI `sketch rebuild` +
-                // `sketch inspect` so CLI schema parsing, evaluation, and region rebuild are verified.
                 let mut updated = project.clone();
                 let sk = updated
                     .sketches
@@ -373,19 +382,36 @@ impl CliDriver {
                     .ok_or_else(|| StepError::MissingState(format!("sketch '{sketch_id}'")))?;
                 sk.entities.push(entry.clone());
                 updated
-                    .save_to_path(&proj_path)
+                    .save_to_path(proj_path)
                     .map_err(|e| StepError::Execution(format!("save project with pattern: {e}")))?;
                 run_cli_ok(
-                    &["sketch", "rebuild", &p_arg, "--sketch", sketch_id, "--json"],
+                    &["sketch", "rebuild", p_arg, "--sketch", sketch_id, "--json"],
                     "sketch rebuild",
                 )?;
                 let _inspected: serde_json::Value = run_cli_json(
-                    &["sketch", "inspect", &p_arg, "--sketch", sketch_id, "--json"],
+                    &["sketch", "inspect", p_arg, "--sketch", sketch_id, "--json"],
                     "sketch inspect",
                 )?;
             }
+            _ => {}
         }
+        Ok(())
+    }
 
+    pub(super) fn author_sketch_entity_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        sketch_id: &str,
+        entry: &SketchEntityEntry,
+    ) -> Result<(), StepError> {
+        let (dir, proj_path) =
+            self.write_project_and_optional_model("bdd_cli_sketch_ent", project, None)?;
+        let p_arg = proj_path.to_string_lossy().into_owned();
+        if !Self::author_sketch_primitive_cli(&dir, &p_arg, sketch_id, entry)? {
+            Self::author_sketch_basic_or_pattern_cli(
+                project, &proj_path, &p_arg, sketch_id, entry,
+            )?;
+        }
         let mut reloaded = reload_project(&proj_path, "after sketch entity add")?;
         for sk in &mut reloaded.sketches {
             sk.rebuild_regions(None);

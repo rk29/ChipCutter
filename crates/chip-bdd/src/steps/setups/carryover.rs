@@ -30,10 +30,6 @@ pub fn register(reg: &mut StepRegistry) {
 pub(super) fn when_run_stock_simulation_across_all_setups(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::keepout_reach::try_sim_fixture_trimmed(world) {
-        return res;
-    }
-
     let mut project = world
         .project
         .take()

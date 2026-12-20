@@ -17,9 +17,10 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         common::generate_project_for_world,
-        params::{HistoryRestoreAction, UndoRestoreScope, ValidationOutcome},
+        params::{
+            CamGenErrorKind, CamToolValidationErrorKind, HistoryRestoreAction, ValidationOutcome,
+        },
     },
-    template::StepArgs,
     world::BddWorld,
 };
 
@@ -38,8 +39,9 @@ pub use drilling_and_thread::{
 };
 #[cfg(test)]
 pub use extended_presets_p45::{
-    verify_external_boss_thread_mill, verify_narrow_slot_reach_blocked,
-    verify_one_way_conventional_facing, verify_rest_corner_slowdown_and_plate_clearance,
+    verify_external_boss_thread_mill, verify_finishing_plate_clearance,
+    verify_narrow_slot_reach_blocked, verify_one_way_conventional_facing,
+    verify_rest_corner_slowdown, verify_rest_corner_slowdown_and_plate_clearance,
     verify_standard_slot_undercut_preset_toolpath, verify_vcarve_adaptive_flat_clearing,
 };
 pub(crate) use facing_and_pocket::{
@@ -52,9 +54,11 @@ pub use facing_and_pocket::{
 };
 #[cfg(test)]
 pub use pocket_strategies::{
-    WallFinishExpectation, verify_adaptive_options_trio, verify_direct_plunge_entry,
-    verify_even_stepdown_minimum_retract, verify_invalid_pocket_ops_errors,
-    verify_linear_ramp_entry, verify_open_channel_free_air_and_breakout,
+    WallFinishExpectation, verify_adaptive_both_ways_micro_lift, verify_adaptive_climb_thinned,
+    verify_adaptive_conventional_nominal, verify_adaptive_options_trio, verify_direct_plunge_entry,
+    verify_empty_selection_pocket_error, verify_even_stepdown_minimum_retract,
+    verify_invalid_pocket_ops_errors, verify_linear_ramp_entry,
+    verify_open_channel_free_air_and_breakout, verify_oversized_stepover_pocket_error,
     verify_pre_drilled_pilot_entry, verify_rough_only_pocket_omits_finish,
     verify_u_channel_simulated_stock_probes, verify_uneven_stepdown_full_clearance,
     verify_wall_finish_leads_overlap_and_allowance, verify_zigzag_angle_and_perimeter,
@@ -68,8 +72,9 @@ pub(crate) use tools_and_fusion::{
 };
 #[cfg(test)]
 pub use tools_and_fusion::{
-    verify_coupled_feeds_and_speeds, verify_fusion_traversal_rejected,
-    verify_invalid_cutter_diagnostics, verify_radial_chip_thinning_hint,
+    verify_coupled_feeds_and_speeds, verify_fusion_malformed_rejected,
+    verify_fusion_traversal_rejected, verify_invalid_cutter_diagnostics,
+    verify_radial_chip_thinning_hint,
 };
 
 pub fn register(reg: &mut StepRegistry) {
@@ -83,17 +88,25 @@ pub fn register(reg: &mut StepRegistry) {
         "project validation reports {outcome:ValidationOutcome}",
         then_project_validation_reports_outcome,
     );
+    reg.then_param(
+        "project validation reports {kind:CamToolValidationErrorKind} CAM error",
+        then_cam_validation_reports_error_kind,
+    );
+    reg.then_param(
+        "toolpath generation fails with a {kind:CamGenErrorKind} CAM error",
+        then_cam_toolpath_gen_fails_with_kind,
+    );
     reg.then(
-        "toolpath generation fails with an actionable error",
-        then_toolpath_generation_fails_with_error,
+        "toolpath generation fails with an incompatible-cutter CAM error",
+        tools_and_fusion::then_generation_rejects_incompatible_cutters,
     );
     reg.then(
         "reloading the saved project preserves the configured state identically",
         then_reloading_saved_project_preserves_state,
     );
-    reg.then_template(
-        "{history:HistoryRestoreAction} the prior {scope:UndoRestoreScope}",
-        then_history_restores_prior_scope,
+    reg.then_param(
+        "{history:HistoryRestoreAction} the prior project-state",
+        then_history_restores_prior_project_state,
     );
     reg.then(
         "the imported model bounds match the generated dimensions within geometric tolerance",
@@ -139,40 +152,18 @@ pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepErro
 pub(super) fn when_attempt_generate_toolpaths_for_setup(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::cam_rotary::try_attempt_generate_rotary_toolpaths(world) {
-        return res;
-    }
     let outcome = generate_project_for_world(world, None, None)?;
     world.cam_2d.last_gen_errors = outcome.errors;
     Ok(())
-}
-
-pub(crate) fn try_attempt_import_invalid_fusion(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    tools_and_fusion::try_attempt_import_invalid_fusion(world)
 }
 
 pub(crate) fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
     tools_and_fusion::when_import_fusion_library(world)
 }
 
-pub(crate) fn given_invalid_and_traversal_fusion_archives(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    tools_and_fusion::given_invalid_and_traversal_fusion_archives(world)
-}
-
-pub(crate) fn then_fusion_malformed_fails(world: &mut BddWorld) -> Result<(), StepError> {
-    tools_and_fusion::then_fusion_malformed_fails(world)
-}
-
-pub(crate) fn then_fusion_traversal_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    tools_and_fusion::then_fusion_traversal_rejected(world)
-}
-
 /// Verifies `report` contains at least one `Severity::Error` diagnostic.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_validation_report_has_error(
     report: Option<&chip_project::ProjectValidationReport>,
 ) -> Result<(), StepError> {
@@ -207,6 +198,7 @@ pub fn verify_validation_report_has_warning(
 
 /// Verifies `errors` is non-empty with at least one non-blank actionable error message.
 /// Exposed publicly for negative unit tests.
+#[cfg(test)]
 pub fn verify_toolpath_generation_failed_actionably(
     errors: &[(String, String)],
 ) -> Result<(), StepError> {
@@ -226,12 +218,6 @@ fn then_project_validation_reports_outcome(
         ValidationOutcome::ZeroErrors => {
             crate::steps::project::then_project_validation_succeeds_with_zero_errors(world)
         }
-        ValidationOutcome::ValidationError => {
-            if let Some(check) = world.cam_2d.expected_validation_error {
-                return check(world);
-            }
-            verify_validation_report_has_error(world.cam_2d.validation_report.as_ref())
-        }
         ValidationOutcome::ValidationWarning => {
             if let Some(check) = world.cam_2d.expected_validation_warning {
                 return check(world);
@@ -241,22 +227,62 @@ fn then_project_validation_reports_outcome(
     }
 }
 
-fn then_toolpath_generation_fails_with_error(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::cam_rotary::try_verify_rotary_gen_error(world) {
-        return res;
+fn then_cam_validation_reports_error_kind(
+    world: &mut BddWorld,
+    kind: CamToolValidationErrorKind,
+) -> Result<(), StepError> {
+    match kind {
+        CamToolValidationErrorKind::InvalidCutterDimensions => {
+            tools_and_fusion::then_validation_reports_invalid_cutter_dimensions(world)
+        }
+        CamToolValidationErrorKind::IncompatibleCutterForOperation => {
+            tools_and_fusion::then_validation_rejects_incompatible_cutters(world)
+        }
+        CamToolValidationErrorKind::IncompatibleUndersideDeburrCutter => {
+            crate::steps::cam_3d::then_validation_rejects_incompatible_underside_deburr(world)
+        }
+        CamToolValidationErrorKind::DovetailAngleMismatch => {
+            crate::steps::cam_3d::then_validation_rejects_dovetail_angle_mismatch(world)
+        }
+        CamToolValidationErrorKind::InsufficientNeckClearance => {
+            crate::steps::cam_3d::then_validation_rejects_insufficient_neck_clearance(world)
+        }
+        CamToolValidationErrorKind::InvertedRotaryAngularSpan => {
+            crate::steps::cam_3d::then_validation_fails_for_inverted_rotary_span(world)
+        }
     }
-    if let Some(check) = world.cam_2d.expected_gen_error {
-        return check(world);
-    }
-    verify_toolpath_generation_failed_actionably(&world.cam_2d.last_gen_errors)
 }
 
-pub(crate) fn then_importing_invalid_file_fails(world: &mut BddWorld) -> Result<(), StepError> {
-    let check = world
-        .cam_2d
-        .expected_import_error
-        .ok_or_else(|| StepError::MissingState("expected_import_error".to_string()))?;
-    check(world)
+fn then_cam_toolpath_gen_fails_with_kind(
+    world: &mut BddWorld,
+    kind: CamGenErrorKind,
+) -> Result<(), StepError> {
+    match kind {
+        CamGenErrorKind::Requires3dModel => {
+            crate::steps::cam_3d::then_adaptive3d_empty_cad_error(world)
+        }
+        CamGenErrorKind::HoleSmallerThanCutter => {
+            drilling_and_thread::then_hole_smaller_than_cutter_error(world)
+        }
+        CamGenErrorKind::CutterExceedsPocketWidth => {
+            facing_and_pocket::then_narrow_pocket_generation_fails(world)
+        }
+        CamGenErrorKind::ThreadPitchMismatch => {
+            drilling_and_thread::then_thread_pitch_mismatch_error(world)
+        }
+        CamGenErrorKind::InsufficientPilotClearance => {
+            drilling_and_thread::then_insufficient_pilot_clearance_error(world)
+        }
+        CamGenErrorKind::EmptyPocketSelection => {
+            pocket_strategies::then_empty_selection_pocket_fails(world)
+        }
+        CamGenErrorKind::OversizedPocketStepover => {
+            pocket_strategies::then_oversized_stepover_pocket_fails(world)
+        }
+        CamGenErrorKind::SlopeBandExcludesAllGeometry => {
+            crate::steps::cam_3d::then_waterline_excluded_slope_error(world)
+        }
+    }
 }
 
 fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<(), StepError> {
@@ -267,30 +293,20 @@ fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<
     check(world)
 }
 
-fn then_history_restores_prior_scope(
+fn then_history_restores_prior_project_state(
     world: &mut BddWorld,
-    args: &StepArgs,
+    history: HistoryRestoreAction,
 ) -> Result<(), StepError> {
-    let history: HistoryRestoreAction = args.param("history")?;
-    let scope: UndoRestoreScope = args.param("scope")?;
-    match (history, scope) {
-        (HistoryRestoreAction::UndoRestores, UndoRestoreScope::CuttingPreset) => {
-            crate::steps::materials::then_undo_restores_prior_cutting_preset(world)
-        }
-        (HistoryRestoreAction::UndoRestores, UndoRestoreScope::ProjectState) => {
+    match history {
+        HistoryRestoreAction::UndoRestores => {
             let check = world
                 .cam_2d
                 .expected_undo_check
                 .ok_or_else(|| StepError::MissingState("expected_undo_check".to_string()))?;
             check(world)
         }
-        (HistoryRestoreAction::UndoAndRedoRestore, UndoRestoreScope::ProjectState) => {
+        HistoryRestoreAction::UndoAndRedoRestore => {
             crate::steps::gui::then_verify_undo_redo_state_restoration(world)
-        }
-        (HistoryRestoreAction::UndoAndRedoRestore, UndoRestoreScope::CuttingPreset) => {
-            Err(StepError::InvalidParameter(
-                "Undo and Redo restore is only defined for project state".to_string(),
-            ))
         }
     }
 }

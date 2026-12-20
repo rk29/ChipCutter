@@ -18,8 +18,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<AdvisorHazardOutcome>();
     reg.register_param::<ThreadMillFault>();
     reg.register_param::<UncoveredMaterialScope>();
-    reg.register_param::<InvalidAssetFixture>();
-    reg.register_param::<InvalidAssetFault>();
     reg.register_param::<StepRevisionChange>();
     reg.register_param::<OperationFlagStatus>();
     reg.register_param::<PostDialect>();
@@ -30,7 +28,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<TypographyStyle>();
     reg.register_param::<CadMeasurementMetric>();
     reg.register_param::<SketchPrimitiveKind>();
-    reg.register_param::<SketchEntityEdit>();
+    reg.register_param::<SketchFitMode>();
+    reg.register_param::<InvalidGroupScaleKind>();
+    reg.register_param::<VectorParseErrorKind>();
+    reg.register_param::<FusionArchiveFault>();
+    reg.register_param::<FusionArchiveErrorKind>();
     reg.register_param::<SampleCategoryKind>();
     reg.register_param::<MeshEdgeAssetKind>();
     reg.register_param::<MeshErrorFixture>();
@@ -74,19 +76,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationOutcome {
     ZeroErrors,
-    ValidationError,
     ValidationWarning,
 }
 
 impl StepParam for ValidationOutcome {
     const TYPE_NAME: &'static str = "ValidationOutcome";
-    const VARIANTS: &'static [&'static str] =
-        &["zero-errors", "validation-error", "validation-warning"];
+    const VARIANTS: &'static [&'static str] = &["zero-errors", "validation-warning"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "zero-errors" => Some(Self::ZeroErrors),
-            "validation-error" => Some(Self::ValidationError),
             "validation-warning" => Some(Self::ValidationWarning),
             _ => None,
         }
@@ -95,7 +94,7 @@ impl StepParam for ValidationOutcome {
 
 // ── EnableDisable ────────────────────────────────────────────────────────────────────────────────
 
-/// Binary feature toggle verb (`disable` vs `enable`).
+/// Binary feature toggle state (`disabled` vs `enabled`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnableDisable {
     Disable,
@@ -104,12 +103,12 @@ pub enum EnableDisable {
 
 impl StepParam for EnableDisable {
     const TYPE_NAME: &'static str = "EnableDisable";
-    const VARIANTS: &'static [&'static str] = &["disable", "enable"];
+    const VARIANTS: &'static [&'static str] = &["disabled", "enabled"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "disable" => Some(Self::Disable),
-            "enable" => Some(Self::Enable),
+            "disabled" => Some(Self::Disable),
+            "enabled" => Some(Self::Enable),
             _ => None,
         }
     }
@@ -302,6 +301,7 @@ pub enum ToolReachFinding {
     ZeroIssues,
     CriticalStickoutError,
     FluteLengthWarning,
+    TightCornerWarning,
     TightCornersAndBlockedHole,
 }
 
@@ -311,6 +311,7 @@ impl StepParam for ToolReachFinding {
         "zero-reach-issues",
         "critical-stickout-error",
         "flute-length-warning",
+        "tight-corner-warning",
         "tight-corners-and-blocked-hole",
     ];
 
@@ -319,6 +320,7 @@ impl StepParam for ToolReachFinding {
             "zero-reach-issues" => Some(Self::ZeroIssues),
             "critical-stickout-error" => Some(Self::CriticalStickoutError),
             "flute-length-warning" => Some(Self::FluteLengthWarning),
+            "tight-corner-warning" => Some(Self::TightCornerWarning),
             "tight-corners-and-blocked-hole" => Some(Self::TightCornersAndBlockedHole),
             _ => None,
         }
@@ -435,65 +437,6 @@ impl StepParam for UncoveredMaterialScope {
         match token {
             "target" => Some(Self::Target),
             "active" => Some(Self::Active),
-            _ => None,
-        }
-    }
-}
-
-// ── InvalidAssetFixture ──────────────────────────────────────────────────────────────────────────
-
-/// Malformed, corrupted, unsupported-version, or path-traversal asset prepared on disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InvalidAssetFixture {
-    MalformedVectorFile,
-    InvalidFusionArchives,
-    CorruptFontFile,
-}
-
-impl StepParam for InvalidAssetFixture {
-    const TYPE_NAME: &'static str = "InvalidAssetFixture";
-    const VARIANTS: &'static [&'static str] = &[
-        "malformed-vector-file",
-        "invalid-fusion-archives",
-        "corrupt-font-file",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "malformed-vector-file" => Some(Self::MalformedVectorFile),
-            "invalid-fusion-archives" => Some(Self::InvalidFusionArchives),
-            "corrupt-font-file" => Some(Self::CorruptFontFile),
-            _ => None,
-        }
-    }
-}
-
-// ── InvalidAssetFault ────────────────────────────────────────────────────────────────────────────
-
-/// Specific malformed/corrupt/path-traversal/future-version fault rejected during loading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InvalidAssetFault {
-    InvalidFile,
-    MalformedFusionArchive,
-    PathTraversalFusionArchive,
-    CorruptFontFile,
-}
-
-impl StepParam for InvalidAssetFault {
-    const TYPE_NAME: &'static str = "InvalidAssetFault";
-    const VARIANTS: &'static [&'static str] = &[
-        "invalid-file",
-        "malformed-fusion-360-archive",
-        "path-traversal-fusion-360-archive",
-        "corrupt-font-file",
-    ];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "invalid-file" => Some(Self::InvalidFile),
-            "malformed-fusion-360-archive" => Some(Self::MalformedFusionArchive),
-            "path-traversal-fusion-360-archive" => Some(Self::PathTraversalFusionArchive),
-            "corrupt-font-file" => Some(Self::CorruptFontFile),
             _ => None,
         }
     }
@@ -796,23 +739,111 @@ impl StepParam for SketchPrimitiveKind {
     }
 }
 
-// ── SketchEntityEdit ─────────────────────────────────────────────────────────────────────────────
+// ── SketchFitMode ────────────────────────────────────────────────────────────────────────────────
 
-/// Mutation applied to the active entity in a 2D sketch (`move` vs `remove`).
+/// Overall dimension axis targeted when fitting a 2D drawing group while preserving aspect ratio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SketchEntityEdit {
-    Move,
-    Remove,
+pub enum SketchFitMode {
+    FitWidth,
+    FitHeight,
 }
 
-impl StepParam for SketchEntityEdit {
-    const TYPE_NAME: &'static str = "SketchEntityEdit";
-    const VARIANTS: &'static [&'static str] = &["move", "remove"];
+impl StepParam for SketchFitMode {
+    const TYPE_NAME: &'static str = "SketchFitMode";
+    const VARIANTS: &'static [&'static str] = &["fit-width", "fit-height"];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "move" => Some(Self::Move),
-            "remove" => Some(Self::Remove),
+            "fit-width" => Some(Self::FitWidth),
+            "fit-height" => Some(Self::FitHeight),
+            _ => None,
+        }
+    }
+}
+
+// ── InvalidGroupScaleKind ────────────────────────────────────────────────────────────────────────
+
+/// Non-positive group scale factor kind rejected by 2D sketch group transforms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidGroupScaleKind {
+    ZeroScale,
+    NegativeScale,
+}
+
+impl StepParam for InvalidGroupScaleKind {
+    const TYPE_NAME: &'static str = "InvalidGroupScaleKind";
+    const VARIANTS: &'static [&'static str] = &["zero-scale", "negative-scale"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "zero-scale" => Some(Self::ZeroScale),
+            "negative-scale" => Some(Self::NegativeScale),
+            _ => None,
+        }
+    }
+}
+
+// ── VectorParseErrorKind ─────────────────────────────────────────────────────────────────────────
+
+/// Format-specific 2D vector parse error expected when rejecting an invalid DXF or SVG file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorParseErrorKind {
+    DxfParseError,
+    SvgParseError,
+}
+
+impl StepParam for VectorParseErrorKind {
+    const TYPE_NAME: &'static str = "VectorParseErrorKind";
+    const VARIANTS: &'static [&'static str] = &["dxf-parse-error", "svg-parse-error"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "dxf-parse-error" => Some(Self::DxfParseError),
+            "svg-parse-error" => Some(Self::SvgParseError),
+            _ => None,
+        }
+    }
+}
+
+// ── FusionArchiveFault ───────────────────────────────────────────────────────────────────────────
+
+/// Single invalid Fusion 360 tool archive prepared on disk for negative import testing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FusionArchiveFault {
+    MalformedArchive,
+    PathTraversalArchive,
+}
+
+impl StepParam for FusionArchiveFault {
+    const TYPE_NAME: &'static str = "FusionArchiveFault";
+    const VARIANTS: &'static [&'static str] = &["malformed-archive", "path-traversal-archive"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "malformed-archive" => Some(Self::MalformedArchive),
+            "path-traversal-archive" => Some(Self::PathTraversalArchive),
+            _ => None,
+        }
+    }
+}
+
+// ── FusionArchiveErrorKind ───────────────────────────────────────────────────────────────────────
+
+/// Concrete Fusion 360 tool archive rejection error class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FusionArchiveErrorKind {
+    ArchiveParseError,
+    UnsafeArchivePathError,
+}
+
+impl StepParam for FusionArchiveErrorKind {
+    const TYPE_NAME: &'static str = "FusionArchiveErrorKind";
+    const VARIANTS: &'static [&'static str] = &["archive-parse-error", "unsafe-archive-path-error"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "archive-parse-error" => Some(Self::ArchiveParseError),
+            "unsafe-archive-path-error" => Some(Self::UnsafeArchivePathError),
             _ => None,
         }
     }
@@ -1094,16 +1125,25 @@ impl StepParam for SketchPickEntityKind {
 /// Single empty or malformed 2D vector drawing fixture rejected during import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum VectorErrorFixture {
+    MalformedDxfFile,
+    MalformedSvgFile,
     EmptyDxfFile,
     MalformedSvgXml,
 }
 
 impl StepParam for VectorErrorFixture {
     const TYPE_NAME: &'static str = "VectorErrorFixture";
-    const VARIANTS: &'static [&'static str] = &["empty-dxf-file", "malformed-svg-xml"];
+    const VARIANTS: &'static [&'static str] = &[
+        "malformed-dxf-file",
+        "malformed-svg-file",
+        "empty-dxf-file",
+        "malformed-svg-xml",
+    ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
+            "malformed-dxf-file" => Some(Self::MalformedDxfFile),
+            "malformed-svg-file" => Some(Self::MalformedSvgFile),
             "empty-dxf-file" => Some(Self::EmptyDxfFile),
             "malformed-svg-xml" => Some(Self::MalformedSvgXml),
             _ => None,

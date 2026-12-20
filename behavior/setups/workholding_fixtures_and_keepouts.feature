@@ -30,4 +30,4 @@ Feature: Workholding Fixtures and Reusable Keep-Out Regions
     And a bare-reusable keep-out region
     When I configure a negative clearance margin on the keep-out region
     And I validate the project
-    Then project validation reports validation-error
+    Then project validation reports a negative-keepout-clearance setup error

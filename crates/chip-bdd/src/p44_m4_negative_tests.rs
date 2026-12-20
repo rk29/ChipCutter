@@ -23,9 +23,8 @@ use crate::{
         },
         params::{
             CadMeasurementMetric, ChipzPackFault, ChipzUnpackFault, ImportAssetKind,
-            InvalidAssetFault, InvalidAssetFixture, SampleCategoryKind, SimDiagnosticKind,
-            SketchEntityEdit, SketchPrimitiveKind, StepRevisionChange, StockSimMode,
-            TimelineScrubPoint,
+            SampleCategoryKind, SimDiagnosticKind, SketchPrimitiveKind, StepRevisionChange,
+            StockSimMode, TimelineScrubPoint,
         },
         project_p44::verify_bundle_security_rejection,
         simulation::gpu_and_scrub::{
@@ -88,8 +87,6 @@ fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
         "svg-nested-transforms",
         "fusion-360-json-library",
     ]);
-    assert_param_strict_kebab::<InvalidAssetFixture>(&["corrupt-font-file"]);
-    assert_param_strict_kebab::<InvalidAssetFault>(&["corrupt-font-file"]);
     assert_param_strict_kebab::<ChipzUnpackFault>(&[
         "chipz-oversized-archive",
         "chipz-missing-manifest",
@@ -108,7 +105,6 @@ fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
         "arc-polyline",
         "linear-hole-grid",
     ]);
-    assert_param_strict_kebab::<SketchEntityEdit>(&["move", "remove"]);
     assert_param_strict_kebab::<SampleCategoryKind>(&[
         "2d-milling",
         "3d-surfacing",

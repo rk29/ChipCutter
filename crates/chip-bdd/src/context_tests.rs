@@ -979,13 +979,13 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
     let mut empty_world = test_world("ctx::pilot_missing_state", 0);
     for then_text in [
         "the model silhouette matches the circular part outline without corner air-cuts",
-        "3D Adaptive roughing honors tool inside, center, outside, and negative boundary offsets on box stock",
+        "3D Adaptive roughing honors the tool-inside stock-box containment margin",
         "3D Adaptive roughing stays within the circular cylindrical raw stock footprint",
         "the model bounding-box boundary applies signed per-side offsets while preserving sharp corners",
-        "3D undercut passes stay strictly within each configured containment boundary",
+        "3D undercut passes stay strictly within the tool-inside containment boundary",
         "the restricted 3D edge deburring toolpath chamfers only sharp edges inside the selected boundary",
         "the closed 2D pocket stays strictly inside the pocket boundary",
-        "the clipped 2D contour cutting pass trims cleanly to the raw stock footprint without overtravel",
+        "the clipped 2D contour cutting pass trims to the raw stock footprint without overtravel",
     ] {
         let resolved = match reg.resolve(StepKind::Then, then_text) {
             Ok(r) => r,

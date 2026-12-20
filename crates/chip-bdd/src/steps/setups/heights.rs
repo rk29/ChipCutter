@@ -2,23 +2,38 @@
 
 use chip_cam::{HeightReference, HeightSpec};
 
-use super::helpers::verify_validation_report_has_error_matching;
+use super::{
+    expanded_workholding::then_validation_reports_jaw_opening_error,
+    fixtures_keepout::then_validation_fails_with_keepout_clearance_error,
+    helpers::verify_validation_report_has_error_matching,
+    rotary::then_validation_fails_with_rotary_requirement_error,
+    wcs::then_validation_fails_with_wcs_error,
+};
 use crate::{
     registry::{StepError, StepRegistry},
+    steps::params::SetupConfigValidationErrorKind,
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── Height hierarchy validation ────────────────────────────────────────────────────────────
-    reg.when(
-        "I invert an operation Z height plane order",
-        when_invert_height_planes,
+    reg.given(
+        "inverted operation Z height planes",
+        given_inverted_height_planes,
+    );
+    reg.then_param(
+        "project validation reports a {reason:SetupConfigValidationErrorKind} setup error",
+        then_validation_reports_setup_config_error,
+    );
+    reg.then(
+        "toolpath generation fails with a inverted-z-height-planes error",
+        then_toolpath_generation_failed_without_toolpath,
     );
 }
 
 // ── Operation Z Height Hierarchy Validation ──────────────────────────────────────────────────────
 
-fn when_invert_height_planes(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_inverted_height_planes(world: &mut BddWorld) -> Result<(), StepError> {
     world.cam_2d.expected_validation_error = Some(then_validation_rejects_inverted_heights);
     world.cam_2d.expected_gen_error = Some(then_toolpath_generation_failed_without_toolpath);
     let inversion_kind = world.rng.usize_range("height_inversion_pair", 0, 3);
@@ -64,17 +79,46 @@ fn when_invert_height_planes(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
+fn then_validation_reports_setup_config_error(
+    world: &mut BddWorld,
+    reason: SetupConfigValidationErrorKind,
+) -> Result<(), StepError> {
+    match reason {
+        SetupConfigValidationErrorKind::StockExceedsViseJawCapacity => {
+            then_validation_reports_jaw_opening_error(world)
+        }
+        SetupConfigValidationErrorKind::InvertedZHeightPlanes => {
+            then_validation_rejects_inverted_heights(world)
+        }
+        SetupConfigValidationErrorKind::RotaryOpOn3AxisSetup => {
+            then_validation_fails_with_rotary_requirement_error(world)
+        }
+        SetupConfigValidationErrorKind::CadFeatureWcsOnPure2d => {
+            then_validation_fails_with_wcs_error(world)
+        }
+        SetupConfigValidationErrorKind::NegativeKeepoutClearance => {
+            then_validation_fails_with_keepout_clearance_error(world)
+        }
+    }
+}
+
+pub fn verify_inverted_heights_validation_error(
+    report: &chip_project::ProjectValidationReport,
+) -> Result<(), StepError> {
+    verify_validation_report_has_error_matching(
+        report,
+        &["height hierarchy", "must be >="],
+        "inverted Z height planes",
+    )
+}
+
 fn then_validation_rejects_inverted_heights(world: &mut BddWorld) -> Result<(), StepError> {
     let report = world
         .cam_2d
         .validation_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
-    verify_validation_report_has_error_matching(
-        report,
-        &["height hierarchy", "must be >="],
-        "inverted Z height planes",
-    )
+    verify_inverted_heights_validation_error(report)
 }
 
 fn then_toolpath_generation_failed_without_toolpath(world: &mut BddWorld) -> Result<(), StepError> {

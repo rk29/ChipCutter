@@ -8,7 +8,7 @@ use chip_math::{Aabb2, DVec2, DVec3};
 use chip_project::{FlipJigConfig, SoftJawConfig};
 use chip_sketch::SketchLayer;
 
-use crate::driver::{DriverFlipJigOutcome, DriverSimResult, DriverSoftJawOutcome};
+use crate::driver::{DriverFlipJigOutcome, DriverSoftJawOutcome};
 
 /// Geometric tolerance (`mm`) for WCS-aligned tilted STEP part dimensions.
 pub const TILTED_WCS_BOUND_TOL_MM: f64 = 0.08;
@@ -65,7 +65,6 @@ pub struct ExpandedWorkholdingState {
     pub expected_vblock: Option<VBlockSpec>,
     pub expected_parallels: Option<ParallelsSpec>,
     pub expected_block123: Option<SetupBlock123Spec>,
-    pub safe_parallels_sim: Option<DriverSimResult>,
 }
 
 /// Expected stock bounds used to verify RelativeBox, FixedBox, RelativeCylinder, and FixedCylinder.

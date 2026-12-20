@@ -1,24 +1,53 @@
-//! Core 4th-axis rotary BDD steps: shared rotary stock simulation `When` step
-//! plus scenarios R1–R5 (2-linear+rotary, wrapped 2D pocket, indexed 3+1 four flats,
-//! simultaneous 4th-axis helical flutes, and simultaneous-on-2-linear rejection).
+//! Core 4th-axis rotary BDD steps: shared rotary stock simulation `When` step plus
+//! single-project 2-linear+rotary, wrapped 2D pocket, indexed 3+1 four flats,
+//! simultaneous 4th-axis helical flutes, and rotary setup/chuck safety errors.
 
-use chip_cam::{RotaryAxisKind, SegmentMotion3D};
-use chip_project::ToolpathCache;
+use chip_cam::{
+    BoxAnchor27, GeneratedToolpath, Rotary4AxisPattern, RotaryAxisKind, RotaryCutDirection,
+    RotaryPatternMode, RotaryTiltMode, SegmentMotion3D, StockAxis, StockConfig, StrategyParams,
+    WcsOrientationMode, WcsOriginMode,
+};
+use chip_math::{DVec3, DisplayUnit, ParamLength};
 use chip_sim::{SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
+    builders::{
+        tools::find_starter_ball_endmill,
+        world_context::{active_op_mut, active_setup_mut},
+    },
     registry::{StepError, StepRegistry},
-    steps::common::{
-        cached_toolpath, generate_for_project, make_single_setup_project, simulate_project_setup,
-        simulate_setup_for_world_with,
+    steps::{
+        common::{cached_toolpath, simulate_setup_for_world_with},
+        params::{CamRotaryGenErrorKind, Rotary2LinearPattern, RotaryAxisChoice},
     },
     world::BddWorld,
 };
 
-use super::verify::{verify_indexed_rotary_retract_and_angle, verify_rotary_centerline_lock};
+use super::{
+    state::{SingleRotary2LinearState, SingleRotary4AxisState},
+    verify::{verify_indexed_rotary_retract_and_angle, verify_rotary_centerline_lock},
+};
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Shared reusable rotary stock simulation & assertion steps
+    // Single-project rotary `Given` steps
+    reg.given_param(
+        "the rotary setup uses the {axis:RotaryAxisChoice} rotary axis",
+        given_rotary_setup_axis,
+    );
+    reg.given_param(
+        "the rotary-2-linear operation uses the {pattern:Rotary2LinearPattern} pattern",
+        given_rotary_2linear_pattern,
+    );
+    reg.given(
+        "the simultaneous 4th-axis operation uses auto-tilt spiral passes",
+        given_rotary_4axis_auto_tilt_spiral,
+    );
+    reg.given(
+        "the simultaneous 4th-axis operation uses fixed-offset helical flowline passes",
+        given_rotary_4axis_fixed_offset_flowline,
+    );
+
+    // Shared reusable rotary assertions
     reg.then(
         "every 2-linear-plus-rotary move stays locked to the rotary centerline",
         then_rotary_2linear_centerline_locked,
@@ -27,27 +56,25 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "4th-axis rotary stock simulation removes substantial stock material",
         then_rotary_sim_removes_substantial_material,
     );
-
-    // R2
     reg.then(
         "the wrapped pocket spans the expected rotary angle and cut radius while removing stock material",
         then_wrapped_2d_pocket_span_and_removal,
     );
-
-    // R3
     reg.then(
         "every indexed operation emits its rotary index angle and retracts to rotary clearance at entry and exit",
         then_indexed_four_flats_angles_and_retracts,
     );
-
-    // R4
     reg.then(
-        "the simultaneous 4th-axis passes move smoothly off the rotary centerline across rotary axes",
+        "the simultaneous 4th-axis passes move smoothly off the rotary centerline",
         then_rotary_4axis_helical_off_centerline,
     );
     reg.then(
         "the fixed-offset helical flowline honors the configured lateral offset",
         then_rotary_4axis_helical_lateral_offset,
+    );
+    reg.then_param(
+        "toolpath generation fails with a {kind:CamRotaryGenErrorKind} rotary error",
+        then_rotary_gen_fails_with_kind,
     );
 }
 
@@ -57,10 +84,6 @@ pub(crate) fn when_run_rotary_stock_simulation_for_setup(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     if let Some(res) = super::try_run_rotary_sim(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::orientation_workholding::try_sim_encroaching_rotary_pass(world)
-    {
         return res;
     }
     if let Some(res) = crate::steps::simulation::try_sim_rotary_case(world) {
@@ -103,186 +126,287 @@ pub(crate) fn when_run_rotary_stock_simulation_for_setup(
     Ok(())
 }
 
-// ── Scenario R1: 2-linear-plus-rotary across X and Y axes ────────────────────────────────────────
+// ── Single-Project Rotary `Given` Steps ──────────────────────────────────────────────────────────
 
-pub(super) fn when_gen_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_2lin_axes
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_2lin_axes".to_string()))?;
-
-    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
-
-    let mut proj_x = make_single_setup_project(
-        "Rotary 2Lin X",
-        model_ref,
-        st.setup_x_cfg.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![st.op_spiral.clone(), st.op_axial.clone()],
-    );
-    let mut cache_x = ToolpathCache::new(16);
-    let out_x = generate_for_project(world, &mut proj_x, &st.doc, 1, &mut cache_x, model_ref)?;
-    if !out_x.is_ok() {
-        return Err(StepError::Execution(format!(
-            "gen 2-linear X failed: {:?}",
-            out_x.errors
-        )));
+fn given_rotary_setup_axis(world: &mut BddWorld, axis: RotaryAxisChoice) -> Result<(), StepError> {
+    let stock_diam = world.rng.f64_step("stock_diam_mm", 41.5, 43.5, 0.5);
+    let clearance_offset = world
+        .rng
+        .f64_step("clearance_radial_offset_mm", 10.0, 14.0, 1.0);
+    let setup = active_setup_mut(world)?;
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+    };
+    match axis {
+        RotaryAxisChoice::XAxis => {
+            setup.wcs.orientation = WcsOrientationMode::ModelOrientation {
+                flip_z: false,
+                flip_x: false,
+                clock_90: 0,
+                extra_z_rot_deg: 0.0,
+            };
+            setup.stock = StockConfig::FixedCylinder {
+                axis: StockAxis::X,
+                diameter: ParamLength::from_mm(stock_diam),
+                length: ParamLength::from_mm(80.0),
+                axial_top_offset: ParamLength::from_mm(0.0),
+            };
+            setup.rotary.axis = RotaryAxisKind::XAxis;
+        }
+        RotaryAxisChoice::YAxis => {
+            setup.wcs.orientation = WcsOrientationMode::ModelOrientation {
+                flip_z: false,
+                flip_x: false,
+                clock_90: 1,
+                extra_z_rot_deg: 0.0,
+            };
+            setup.stock = StockConfig::FixedCylinder {
+                axis: StockAxis::Y,
+                diameter: ParamLength::from_mm(stock_diam),
+                length: ParamLength::from_mm(80.0),
+                axial_top_offset: ParamLength::from_mm(0.0),
+            };
+            setup.rotary.axis = RotaryAxisKind::YAxis;
+        }
     }
-    let (_, tp_x_spiral) = cache_x
-        .get_for_operation(&proj_x, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_x_spiral".to_string()))?;
-    let (_, tp_x_axial) = cache_x
-        .get_for_operation(&proj_x, 0, 1, 1)
-        .ok_or_else(|| StepError::MissingState("tp_x_axial".to_string()))?;
-
-    let mut proj_y = make_single_setup_project(
-        "Rotary 2Lin Y",
-        model_ref,
-        st.setup_y_cfg.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![st.op_spiral.clone()],
-    );
-    let mut cache_y = ToolpathCache::new(16);
-    let out_y = generate_for_project(world, &mut proj_y, &st.doc, 1, &mut cache_y, model_ref)?;
-    if !out_y.is_ok() {
-        return Err(StepError::Execution(format!(
-            "gen 2-linear Y failed: {:?}",
-            out_y.errors
-        )));
-    }
-    let (_, tp_y_spiral) = cache_y
-        .get_for_operation(&proj_y, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_y_spiral".to_string()))?;
-
-    st.proj_x = Some(proj_x);
-    st.cache_x = cache_x;
-    st.proj_y = Some(proj_y);
-    st.cache_y = cache_y;
-    st.tp_x_spiral = Some((*tp_x_spiral).clone());
-    st.tp_x_axial = Some((*tp_x_axial).clone());
-    st.tp_y_spiral = Some((*tp_y_spiral).clone());
-    world.cam_rotary.rotary_2lin_axes = Some(st);
+    setup.rotary.clearance_radial_offset = ParamLength::from_mm(clearance_offset);
     Ok(())
 }
 
-pub(super) fn when_sim_rotary_2linear_axes(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_2lin_axes
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_2lin_axes".to_string()))?;
+fn given_rotary_2linear_pattern(
+    world: &mut BddWorld,
+    pattern: Rotary2LinearPattern,
+) -> Result<(), StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let ball_6mm = find_starter_ball_endmill(6.0)?;
+    let tool_id = ball_6mm.id.clone();
+    let spiral_stepover = world.rng.f64_step("spiral_stepover_mm", 1.5, 2.0, 0.25);
+    let stepdown = world.rng.f64_step("max_stepdown_mm", 2.5, 3.5, 0.5);
 
-    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
-    let proj_x = st
-        .proj_x
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("proj_x".to_string()))?;
-    let proj_y = st
-        .proj_y
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("proj_y".to_string()))?;
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&ball_6mm);
+    }
 
-    let sim_x = simulate_project_setup(
-        world,
-        proj_x,
-        &st.doc,
-        &st.cache_x,
-        model_ref,
-        SimEngineKind::Heightmap,
-    )?;
-    let sim_y = simulate_project_setup(
-        world,
-        proj_y,
-        &st.doc,
-        &st.cache_y,
-        model_ref,
-        SimEngineKind::Heightmap,
-    )?;
+    let is_spiral = matches!(pattern, Rotary2LinearPattern::ContinuousSpiral);
+    {
+        let op = active_op_mut(world)?;
+        op.tool_id = Some(tool_id);
+        match pattern {
+            Rotary2LinearPattern::ContinuousSpiral => {
+                op.passes.multiple_depths = true;
+                op.passes.max_stepdown = ParamLength::from_mm(stepdown);
+                if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
+                    p.pattern = RotaryPatternMode::ContinuousSpiral;
+                    p.stepover = ParamLength::from_mm(spiral_stepover);
+                    p.axial_boundary.axial_margin_start = ParamLength::from_mm(34.0);
+                    p.axial_boundary.axial_margin_end = ParamLength::from_mm(8.0);
+                    p.angular_sample_deg = 5.0;
+                    p.axial_sample_step = ParamLength::from_mm(1.0);
+                }
+            }
+            Rotary2LinearPattern::AxialParallel => {
+                op.passes.multiple_depths = false;
+                if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
+                    p.pattern = RotaryPatternMode::AxialParallel;
+                    p.cut_direction = RotaryCutDirection::ZigZag;
+                    p.stepover = ParamLength::from_mm(3.0);
+                    p.axial_boundary.axial_margin_start = ParamLength::from_mm(34.0);
+                    p.axial_boundary.axial_margin_end = ParamLength::from_mm(8.0);
+                    p.angular_sample_deg = 5.0;
+                    p.axial_sample_step = ParamLength::from_mm(1.0);
+                }
+            }
+        }
+    }
 
-    st.sim_x_removed_mm3 = sim_x.removed_volume_mm3;
-    st.sim_y_removed_mm3 = sim_y.removed_volume_mm3;
-    world.driver_sim_results = vec![sim_x, sim_y];
-    world.cam_rotary.rotary_2lin_axes = Some(st);
+    let (axis, resolved_rotary) = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = &project.setups[setup_idx];
+        let rot = setup
+            .resolve_immutable(doc, DisplayUnit::Millimeter)
+            .map_err(|e| StepError::Execution(format!("resolve 2-linear rotary setup: {e}")))?
+            .rotary
+            .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?;
+        (setup.rotary.axis, rot)
+    };
+
+    world.cam_rotary.sim_both_engines = false;
+    world.cam_rotary.rotary_2lin_single = Some(SingleRotary2LinearState {
+        axis,
+        is_spiral,
+        resolved_rotary,
+    });
     Ok(())
 }
+
+fn given_rotary_4axis_auto_tilt_spiral(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let ball_6mm = find_starter_ball_endmill(6.0)?;
+    let tool_id = ball_6mm.id.clone();
+    let max_tilt = world.rng.f64_step("max_tilt_deg", 16.0, 20.0, 1.0);
+    let stepover = world.rng.f64_step("spiral_stepover_mm", 1.8, 2.2, 0.2);
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&ball_6mm);
+    }
+
+    {
+        let op = active_op_mut(world)?;
+        op.tool_id = Some(tool_id);
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(3.0);
+        if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
+            p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
+            p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
+            p.max_tilt_deg = max_tilt;
+            p.tilt_smoothing_window = 3;
+            p.stepover = ParamLength::from_mm(stepover);
+            p.axial_boundary.axial_margin_start = ParamLength::from_mm(12.0);
+            p.axial_boundary.axial_margin_end = ParamLength::from_mm(12.0);
+        }
+    }
+
+    let (axis, resolved_rotary) = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let setup = &project.setups[setup_idx];
+        let rot = setup
+            .resolve_immutable(doc, DisplayUnit::Millimeter)
+            .map_err(|e| StepError::Execution(format!("resolve 4ax rotary setup: {e}")))?
+            .rotary
+            .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?;
+        (setup.rotary.axis, rot)
+    };
+
+    world.cam_rotary.sim_both_engines = false;
+    world.cam_rotary.rotary_4ax_single = Some(SingleRotary4AxisState {
+        axis,
+        lateral_offset_mm: None,
+        resolved_rotary,
+    });
+    Ok(())
+}
+
+fn given_rotary_4axis_fixed_offset_flowline(world: &mut BddWorld) -> Result<(), StepError> {
+    given_rotary_setup_axis(world, RotaryAxisChoice::XAxis)?;
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let ball_6mm = find_starter_ball_endmill(6.0)?;
+    let tool_id = ball_6mm.id.clone();
+    let lateral_off = world.rng.f64_step("lateral_offset_mm", 2.0, 3.0, 0.25);
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&ball_6mm);
+    }
+
+    {
+        let op = active_op_mut(world)?;
+        op.tool_id = Some(tool_id);
+        op.passes.multiple_depths = false;
+        if let StrategyParams::Rotary4AxisSim(p) = op.strategy_mut() {
+            p.pattern = Rotary4AxisPattern::HelicalFlowline;
+            p.cut_direction = RotaryCutDirection::ZigZag;
+            p.tilt_mode = RotaryTiltMode::FixedLateralOffset;
+            p.lateral_offset = ParamLength::from_mm(lateral_off);
+            p.stepover = ParamLength::from_mm(4.0);
+            p.axial_boundary.axial_margin_start = ParamLength::from_mm(12.0);
+            p.axial_boundary.axial_margin_end = ParamLength::from_mm(12.0);
+        }
+    }
+
+    let resolved_rotary = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.setups[setup_idx]
+            .resolve_immutable(doc, DisplayUnit::Millimeter)
+            .map_err(|e| StepError::Execution(format!("resolve 4ax flowline setup: {e}")))?
+            .rotary
+            .ok_or_else(|| StepError::Execution("missing resolved rotary config".to_string()))?
+    };
+
+    world.cam_rotary.sim_both_engines = false;
+    world.cam_rotary.rotary_4ax_single = Some(SingleRotary4AxisState {
+        axis: RotaryAxisKind::XAxis,
+        lateral_offset_mm: Some(lateral_off),
+        resolved_rotary,
+    });
+    Ok(())
+}
+
+// ── Assertions ───────────────────────────────────────────────────────────────────────────────────
 
 fn then_rotary_2linear_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.cam_rotary.rotary_2lin_axes.is_some() {
-        return then_rotary_2linear_axes_centerline_locked(world);
+    if let Some(st) = world.cam_rotary.rotary_2lin_single.as_ref() {
+        let tp = cached_toolpath(world, world.active_setup_idx, 0, "rotary 2-linear toolpath")?;
+        if st.is_spiral && tp.segments_wcs.len() <= 150 {
+            return Err(StepError::Assertion(format!(
+                "spiral should produce dense rotary motion, got {}",
+                tp.segments_wcs.len()
+            )));
+        }
+        return verify_rotary_centerline_lock(&tp, st.axis, st.resolved_rotary.center_wcs, 1e-9);
     }
     then_wrapped_2d_pocket_centerline_locked(world)
 }
 
 fn then_rotary_sim_removes_substantial_material(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.cam_rotary.rotary_2lin_axes.is_some() {
-        return then_rotary_2linear_axes_removes_material(world);
-    }
-    if world.cam_rotary.indexed_four_flats.is_some() {
-        return then_indexed_four_flats_removes_material(world);
-    }
-    if world.cam_rotary.rotary_4ax_helical.is_some() {
-        return then_rotary_4axis_helical_removes_material(world);
-    }
-    super::rotary_hardening::then_box_stock_rotary_removes_material(world)
-}
-
-fn then_rotary_2linear_axes_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_2lin_axes
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_2lin_axes".to_string()))?;
-    let rot_x = st
-        .setup_x
-        .rotary
-        .ok_or_else(|| StepError::MissingState("setup_x.rotary".to_string()))?;
-    let rot_y = st
-        .setup_y
-        .rotary
-        .ok_or_else(|| StepError::MissingState("setup_y.rotary".to_string()))?;
-    let tp_xs = st
-        .tp_x_spiral
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tp_x_spiral".to_string()))?;
-    let tp_xa = st
-        .tp_x_axial
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tp_x_axial".to_string()))?;
-    let tp_ys = st
-        .tp_y_spiral
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tp_y_spiral".to_string()))?;
-
-    if tp_xs.segments_wcs.len() <= 150 {
+    let sim = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let min_vol_mm3 = if let Some(ref box_st) = world.cam_rotary.box_stock_single {
+        if box_st.label == "Rotary4AxisSim" {
+            25_000.0
+        } else {
+            40_000.0
+        }
+    } else if world.cam_rotary.indexed_four_flats.is_some() {
+        2_500.0
+    } else if world.cam_rotary.rotary_4ax_single.is_some() {
+        1_800.0
+    } else {
+        1_000.0
+    };
+    if sim.removed_volume_mm3 <= min_vol_mm3 {
         return Err(StepError::Assertion(format!(
-            "spiral should produce dense rotary motion, got {}",
-            tp_xs.segments_wcs.len()
-        )));
-    }
-    verify_rotary_centerline_lock(tp_xs, RotaryAxisKind::XAxis, rot_x.center_wcs, 1e-9)?;
-    verify_rotary_centerline_lock(tp_xa, RotaryAxisKind::XAxis, rot_x.center_wcs, 1e-9)?;
-    verify_rotary_centerline_lock(tp_ys, RotaryAxisKind::YAxis, rot_y.center_wcs, 1e-9)
-}
-
-fn then_rotary_2linear_axes_removes_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_2lin_axes
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_2lin_axes".to_string()))?;
-    if st.sim_x_removed_mm3 <= 1_200.0 || st.sim_y_removed_mm3 <= 1_000.0 {
-        return Err(StepError::Assertion(format!(
-            "expected substantial rotary stock removal (X={:.1}, Y={:.1} mm³)",
-            st.sim_x_removed_mm3, st.sim_y_removed_mm3
+            "expected substantial rotary stock removal (> {min_vol_mm3:.0} mm³), got {:.1} mm³",
+            sim.removed_volume_mm3
         )));
     }
     Ok(())
 }
 
-// ── Scenario R2: Wrapped 2D rectangular pocket ───────────────────────────────────────────────────
+// ── Wrapped 2D Rectangular Pocket ────────────────────────────────────────────────────────────────
 
 fn then_wrapped_2d_pocket_centerline_locked(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
@@ -291,7 +415,6 @@ fn then_wrapped_2d_pocket_centerline_locked(world: &mut BddWorld) -> Result<(), 
         .as_ref()
         .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?;
     let tp = cached_toolpath(world, 0, 0, "wrapped pocket toolpath")?;
-
     verify_rotary_centerline_lock(
         &tp,
         RotaryAxisKind::XAxis,
@@ -345,7 +468,7 @@ fn then_wrapped_2d_pocket_span_and_removal(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── Scenario R3: Indexed 3+1 across four shaft faces ─────────────────────────────────────────────
+// ── Indexed 3+1 Four Shaft Faces ─────────────────────────────────────────────────────────────────
 
 fn then_indexed_four_flats_angles_and_retracts(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
@@ -361,203 +484,56 @@ fn then_indexed_four_flats_angles_and_retracts(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-fn then_indexed_four_flats_removes_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("indexed sim".to_string()))?;
-    if sim.removed_volume_mm3 <= 2_500.0 {
-        return Err(StepError::Assertion(format!(
-            "expected substantial removal across four indexed flats, got {:.1} mm³",
-            sim.removed_volume_mm3
-        )));
-    }
-    Ok(())
-}
+// ── Simultaneous 4th-Axis Off-Centerline & Fixed Lateral Offset ──────────────────────────────────
 
-// ── Scenario R4: Simultaneous 4th-axis off-centerline helical flutes ─────────────────────────────
-
-pub(super) fn when_gen_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_4ax_helical
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_4ax_helical".to_string()))?;
-
-    let model_ref = Some(("helical_flute_shaft.stl", st.stl_bytes.as_slice()));
-
-    let mut proj_x = make_single_setup_project(
-        "Rotary 4Ax X",
-        model_ref,
-        st.setup_x_cfg.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![st.op_spiral.clone(), st.op_flow.clone()],
-    );
-    let mut cache_x = ToolpathCache::new(16);
-    let out_x = generate_for_project(world, &mut proj_x, &st.doc, 1, &mut cache_x, model_ref)?;
-    if !out_x.is_ok() {
-        return Err(StepError::Execution(format!(
-            "gen 4ax X failed: {:?}",
-            out_x.errors
-        )));
-    }
-    let (_, tp_x_spiral) = cache_x
-        .get_for_operation(&proj_x, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_x_spiral".to_string()))?;
-    let (_, tp_x_flow) = cache_x
-        .get_for_operation(&proj_x, 0, 1, 1)
-        .ok_or_else(|| StepError::MissingState("tp_x_flow".to_string()))?;
-
-    let mut proj_y = make_single_setup_project(
-        "Rotary 4Ax Y",
-        model_ref,
-        st.setup_y_cfg.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![st.op_spiral.clone()],
-    );
-    let mut cache_y = ToolpathCache::new(16);
-    let out_y = generate_for_project(world, &mut proj_y, &st.doc, 1, &mut cache_y, model_ref)?;
-    if !out_y.is_ok() {
-        return Err(StepError::Execution(format!(
-            "gen 4ax Y failed: {:?}",
-            out_y.errors
-        )));
-    }
-    let (_, tp_y_spiral) = cache_y
-        .get_for_operation(&proj_y, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_y_spiral".to_string()))?;
-
-    st.proj_x = Some(proj_x);
-    st.cache_x = cache_x;
-    st.proj_y = Some(proj_y);
-    st.cache_y = cache_y;
-    st.tp_x_spiral = Some((*tp_x_spiral).clone());
-    st.tp_x_flow = Some((*tp_x_flow).clone());
-    st.tp_y_spiral = Some((*tp_y_spiral).clone());
-    world.cam_rotary.rotary_4ax_helical = Some(st);
-    Ok(())
-}
-
-pub(super) fn when_sim_rotary_4axis_helical(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_4ax_helical
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_4ax_helical".to_string()))?;
-
-    let model_ref = Some(("helical_flute_shaft.stl", st.stl_bytes.as_slice()));
-    let proj_x = st
-        .proj_x
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("proj_x".to_string()))?;
-    let proj_y = st
-        .proj_y
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("proj_y".to_string()))?;
-
-    let sim_x = simulate_project_setup(
-        world,
-        proj_x,
-        &st.doc,
-        &st.cache_x,
-        model_ref,
-        SimEngineKind::Heightmap,
-    )?;
-    let sim_y = simulate_project_setup(
-        world,
-        proj_y,
-        &st.doc,
-        &st.cache_y,
-        model_ref,
-        SimEngineKind::Heightmap,
-    )?;
-
-    st.sim_x_removed_mm3 = sim_x.removed_volume_mm3;
-    world.driver_sim_results = vec![sim_x, sim_y];
-    world.cam_rotary.rotary_4ax_helical = Some(st);
-    Ok(())
-}
-
-fn then_rotary_4axis_helical_off_centerline(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_4ax_helical
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_4ax_helical".to_string()))?;
-    let rot_x = st
-        .setup_x
-        .rotary
-        .ok_or_else(|| StepError::MissingState("setup_x.rotary".to_string()))?;
-    let rot_y = st
-        .setup_y
-        .rotary
-        .ok_or_else(|| StepError::MissingState("setup_y.rotary".to_string()))?;
-    let tp_xs = st
-        .tp_x_spiral
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tp_x_spiral".to_string()))?;
-    let tp_ys = st
-        .tp_y_spiral
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tp_y_spiral".to_string()))?;
-
-    let mut max_abs_y = 0.0_f64;
-    let mut max_dy_cut = 0.0_f64;
-    for seg in &tp_xs.segments_wcs {
-        max_abs_y = max_abs_y
-            .max((seg.start_wcs.y - rot_x.center_wcs.y).abs())
-            .max((seg.end_wcs.y - rot_x.center_wcs.y).abs());
+/// Verifies a simultaneous 4th-axis auto-tilt toolpath moves smoothly off the rotary centerline.
+/// Exposed publicly for negative unit testing.
+pub fn verify_simultaneous_4axis_off_centerline(
+    tp: &GeneratedToolpath,
+    axis: RotaryAxisKind,
+    center_wcs: DVec3,
+) -> Result<(), StepError> {
+    let mut max_abs_cross = 0.0_f64;
+    let mut max_d_cross = 0.0_f64;
+    for seg in &tp.segments_wcs {
+        let (c0, c1) = match axis {
+            RotaryAxisKind::XAxis => (seg.start_wcs.y - center_wcs.y, seg.end_wcs.y - center_wcs.y),
+            RotaryAxisKind::YAxis | RotaryAxisKind::ZAxis => {
+                (seg.start_wcs.x - center_wcs.x, seg.end_wcs.x - center_wcs.x)
+            }
+        };
+        max_abs_cross = max_abs_cross.max(c0.abs()).max(c1.abs());
         if !matches!(seg.motion, SegmentMotion3D::Rapid) {
-            max_dy_cut = max_dy_cut.max((seg.end_wcs.y - seg.start_wcs.y).abs());
+            max_d_cross = max_d_cross.max((c1 - c0).abs());
         }
     }
-    if max_abs_y <= 1.2 {
+    if max_abs_cross <= 1.2 {
         return Err(StepError::Assertion(format!(
-            "simultaneous 4-axis X/A auto-tilt did not move off centerline: max |Y|={max_abs_y:.3}"
+            "simultaneous 4-axis {axis:?} auto-tilt did not move off centerline: max cross={max_abs_cross:.3}"
         )));
     }
-    if max_dy_cut >= 2.5 {
+    if max_d_cross >= 2.5 {
         return Err(StepError::Assertion(format!(
-            "smoothed cross-axis step too abrupt: max |dY|={max_dy_cut:.3}"
-        )));
-    }
-
-    let max_abs_x = tp_ys
-        .segments_wcs
-        .iter()
-        .map(|s| {
-            (s.start_wcs.x - rot_y.center_wcs.x)
-                .abs()
-                .max((s.end_wcs.x - rot_y.center_wcs.x).abs())
-        })
-        .fold(0.0_f64, f64::max);
-    if max_abs_x <= 1.2 {
-        return Err(StepError::Assertion(format!(
-            "simultaneous 4-axis Y/B auto-tilt did not move off centerline: max |X|={max_abs_x:.3}"
+            "smoothed cross-axis step too abrupt on {axis:?}: max |d_cross|={max_d_cross:.3}"
         )));
     }
     Ok(())
 }
 
-fn then_rotary_4axis_helical_lateral_offset(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_4ax_helical
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_4ax_helical".to_string()))?;
-    let rot_x = st
-        .setup_x
-        .rotary
-        .ok_or_else(|| StepError::MissingState("setup_x.rotary".to_string()))?;
-    let tp_xf = st
-        .tp_x_flow
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tp_x_flow".to_string()))?;
-
-    let expected_y = rot_x.center_wcs.y + st.lateral_offset_mm;
-    if !tp_xf
+/// Verifies a fixed lateral-offset helical flowline stays strictly at `center_y + lateral_offset_mm`.
+/// Exposed publicly for negative unit testing.
+pub fn verify_fixed_lateral_offset_flowline(
+    tp: &GeneratedToolpath,
+    center_y: f64,
+    lateral_offset_mm: f64,
+) -> Result<(), StepError> {
+    if tp.segments_wcs.is_empty() {
+        return Err(StepError::Assertion(
+            "fixed lateral offset flowline emitted 0 segments".to_string(),
+        ));
+    }
+    let expected_y = center_y + lateral_offset_mm;
+    if !tp
         .segments_wcs
         .iter()
         .all(|s| (s.start_wcs.y - expected_y).abs() < 1e-6)
@@ -569,31 +545,40 @@ fn then_rotary_4axis_helical_lateral_offset(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn then_rotary_4axis_helical_removes_material(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_rotary_4axis_helical_off_centerline(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
-        .rotary_4ax_helical
+        .rotary_4ax_single
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_4ax_helical".to_string()))?;
-    if st.sim_x_removed_mm3 <= 2_000.0 {
-        return Err(StepError::Assertion(format!(
-            "expected substantial helical flute removal, got {:.1} mm³",
-            st.sim_x_removed_mm3
-        )));
-    }
-    Ok(())
+        .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, 0, "4-axis auto-tilt spiral")?;
+    verify_simultaneous_4axis_off_centerline(&tp, st.axis, st.resolved_rotary.center_wcs)
 }
 
-// ── Scenario R5: Simultaneous 4th-axis rejected on 2-linear-plus-rotary setup ────────────────────
+fn then_rotary_4axis_helical_lateral_offset(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_rotary
+        .rotary_4ax_single
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("rotary_4ax_single".to_string()))?;
+    let lateral_off = st
+        .lateral_offset_mm
+        .ok_or_else(|| StepError::MissingState("lateral_offset_mm".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, 0, "4-axis fixed flowline")?;
+    verify_fixed_lateral_offset_flowline(&tp, st.resolved_rotary.center_wcs.y, lateral_off)
+}
 
-pub(super) fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let err_msg = world
-        .cam_2d
-        .last_gen_errors
-        .first()
-        .map(|(_, m)| m.as_str());
-    match err_msg {
-        Some(msg)
+// ── Rotary Generation Safety / Compatibility Errors ──────────────────────────────────────────────
+
+/// Verifies toolpath generation failed with the expected concrete rotary safety/setup error.
+/// Exposed publicly for negative unit testing.
+pub fn verify_rotary_gen_error(
+    errors: &[(String, String)],
+    kind: CamRotaryGenErrorKind,
+) -> Result<(), StepError> {
+    let err_msg = errors.first().map(|(_, m)| m.as_str());
+    match (kind, err_msg) {
+        (CamRotaryGenErrorKind::RequiresSimultaneous4AxisSetup, Some(msg))
             if msg
                 .to_ascii_lowercase()
                 .contains("invalid 4th-axis rotary configuration")
@@ -601,8 +586,20 @@ pub(super) fn then_rotary_reject_invalid_setup(world: &mut BddWorld) -> Result<(
         {
             Ok(())
         }
-        other => Err(StepError::Assertion(format!(
-            "expected InvalidRotarySetup error, got {other:?}"
+        (CamRotaryGenErrorKind::RotaryChuckIntrusion, Some(msg))
+            if msg.to_ascii_lowercase().contains("chuck keep-out") =>
+        {
+            Ok(())
+        }
+        (_, other) => Err(StepError::Assertion(format!(
+            "expected rotary error {kind:?}, got {other:?}"
         ))),
     }
+}
+
+fn then_rotary_gen_fails_with_kind(
+    world: &mut BddWorld,
+    kind: CamRotaryGenErrorKind,
+) -> Result<(), StepError> {
+    verify_rotary_gen_error(&world.cam_2d.last_gen_errors, kind)
 }

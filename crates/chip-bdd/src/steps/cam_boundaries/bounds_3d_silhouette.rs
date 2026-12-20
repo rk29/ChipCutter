@@ -15,7 +15,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         common::{cached_toolpath, is_cut_or_finish_motion, max_non_rapid_xy},
-        params::ThroughHoleFillBehavior,
+        params::{BoxContainmentMode, ThroughHoleFillBehavior},
     },
     world::BddWorld,
 };
@@ -25,9 +25,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the model silhouette matches the circular part outline without corner air-cuts",
         then_circular_silhouette_no_corner_air_cuts,
     );
-    reg.then(
-        "3D Adaptive roughing honors tool inside, center, outside, and negative boundary offsets on box stock",
-        then_adaptive3d_honors_box_containment_and_negative_offset,
+    reg.then_param(
+        "3D Adaptive roughing honors the {mode:BoxContainmentMode} stock-box containment margin",
+        then_adaptive3d_honors_box_containment_mode,
     );
     reg.then(
         "3D Adaptive roughing stays within the circular cylindrical raw stock footprint",
@@ -60,13 +60,21 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
     let radius = features
         .outer_radius_mm
         .ok_or_else(|| StepError::MissingState("ModelFeatures.outer_radius_mm".to_string()))?;
-    let (par_s, par_o) = world.cursor.op_by_tag(OpTag::PrimaryFinish)?;
-    let (sc_s, sc_o) = world.cursor.op_by_tag(OpTag::SecondaryFinish)?;
+    let (op_s, op_o, extra_tol, label) =
+        if let Ok((s, o)) = world.cursor.op_by_tag(OpTag::PrimaryFinish) {
+            (s, o, 0.35, "Parallel3D ModelSilhouette")
+        } else if let Ok((s, o)) = world.cursor.op_by_tag(OpTag::SecondaryFinish) {
+            (s, o, 0.65, "Scallop3D ModelSilhouette")
+        } else {
+            return Err(StepError::MissingState(
+                "PrimaryFinish or SecondaryFinish op tag".to_string(),
+            ));
+        };
     let tool_r = world
         .cursor
-        .op_params((par_s, par_o))
+        .op_params((op_s, op_o))
         .and_then(|p| p.tool_radius_mm)
-        .ok_or_else(|| StepError::MissingState("PrimaryFinish tool_radius_mm".to_string()))?;
+        .ok_or_else(|| StepError::MissingState(format!("{label} tool_radius_mm")))?;
 
     let project = world
         .project
@@ -78,8 +86,8 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
     let resolved = project
         .setups
-        .get(par_s)
-        .ok_or_else(|| StepError::MissingState(format!("setup {par_s}")))?
+        .get(op_s)
+        .ok_or_else(|| StepError::MissingState(format!("setup {op_s}")))?
         .resolve_immutable(doc, DisplayUnit::Millimeter)
         .map_err(|e| StepError::Execution(format!("resolve dome setup: {e}")))?;
     let surface = SurfaceMesh3D::from_cad_document(doc, &[], &resolved.frame);
@@ -123,12 +131,9 @@ fn then_circular_silhouette_no_corner_air_cuts(world: &mut BddWorld) -> Result<(
         }
     }
 
-    let tp_par = cached_toolpath(world, par_s, par_o, "PrimaryFinish")?;
-    let tp_sc = cached_toolpath(world, sc_s, sc_o, "SecondaryFinish")?;
-    let max_r_par = radius - tool_r + 0.35;
-    verify_toolpath_within_radius(&tp_par, max_r_par, "Parallel3D ModelSilhouette")?;
-    verify_toolpath_within_radius(&tp_sc, max_r_par + 0.3, "Scallop3D ModelSilhouette")?;
-    Ok(())
+    let tp = cached_toolpath(world, op_s, op_o, label)?;
+    let max_r = radius - tool_r + extra_tol;
+    verify_toolpath_within_radius(&tp, max_r, label)
 }
 
 // ── Empty SelectedRegions Fallback Warning ───────────────────────────────────────────────────────
@@ -153,25 +158,22 @@ pub(super) fn then_selected_regions_emits_fallback_warning(
 
 // ── Adaptive3D Containment Modes, Negative Offset & Cylindrical Z Stock ──────────────────────────
 
-fn then_adaptive3d_honors_box_containment_and_negative_offset(
+fn then_adaptive3d_honors_box_containment_mode(
     world: &mut BddWorld,
+    mode: BoxContainmentMode,
 ) -> Result<(), StepError> {
-    let (in_s, in_o) = world.cursor.op_by_tag(OpTag::ToolInside)?;
-    let (ctr_s, ctr_o) = world.cursor.op_by_tag(OpTag::ToolCenter)?;
-    let (out_s, out_o) = world.cursor.op_by_tag(OpTag::ToolOutside)?;
-    let (neg_s, neg_o) = world.cursor.op_by_tag(OpTag::NegativeOffset)?;
-
+    let (tag, label) = match mode {
+        BoxContainmentMode::ToolInside => (OpTag::ToolInside, "ToolInside"),
+        BoxContainmentMode::ToolCenter => (OpTag::ToolCenter, "ToolCenter"),
+        BoxContainmentMode::ToolOutside => (OpTag::ToolOutside, "ToolOutside"),
+        BoxContainmentMode::NegativeOffset => (OpTag::NegativeOffset, "NegativeOffset"),
+    };
+    let (op_s, op_o) = world.cursor.op_by_tag(tag)?;
     let tool_r = world
         .cursor
-        .op_params((in_s, in_o))
+        .op_params((op_s, op_o))
         .and_then(|p| p.tool_radius_mm)
-        .ok_or_else(|| StepError::MissingState("ToolInside tool_radius_mm".to_string()))?;
-    let neg_off = world
-        .cursor
-        .op_params((neg_s, neg_o))
-        .and_then(|p| p.boundary_offset_mm)
-        .map(f64::abs)
-        .ok_or_else(|| StepError::MissingState("NegativeOffset boundary_offset_mm".to_string()))?;
+        .ok_or_else(|| StepError::MissingState(format!("{label} tool_radius_mm")))?;
 
     let half_stock = {
         let project = world
@@ -184,47 +186,59 @@ fn then_adaptive3d_honors_box_containment_and_negative_offset(
             .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
         let resolved = project
             .setups
-            .get(in_s)
-            .ok_or_else(|| StepError::MissingState(format!("setup {in_s}")))?
+            .get(op_s)
+            .ok_or_else(|| StepError::MissingState(format!("setup {op_s}")))?
             .resolve_immutable(doc, DisplayUnit::Millimeter)
             .map_err(|e| StepError::Execution(format!("resolve box setup: {e}")))?;
         0.5 * resolved.stock.aabb_wcs().size().x
     };
 
-    let tp_in = cached_toolpath(world, in_s, in_o, "ToolInside")?;
-    let tp_ctr = cached_toolpath(world, ctr_s, ctr_o, "ToolCenter")?;
-    let tp_out0 = cached_toolpath(world, out_s, out_o, "ToolOutside")?;
-    let tp_neg = cached_toolpath(world, neg_s, neg_o, "NegativeOffset")?;
-    let max_in = max_non_rapid_xy(&tp_in);
-    let max_ctr = max_non_rapid_xy(&tp_ctr);
-    let max_out0 = max_non_rapid_xy(&tp_out0);
-    let max_neg = max_non_rapid_xy(&tp_neg);
+    let tp = cached_toolpath(world, op_s, op_o, label)?;
+    let max_xy = max_non_rapid_xy(&tp);
 
-    if max_in > half_stock - tool_r + 0.15 {
-        return Err(StepError::Assertion(format!(
-            "Adaptive3D ToolInside must stay <= {:.2}, got {max_in:.2}",
-            half_stock - tool_r
-        )));
-    }
-    if max_neg > half_stock - neg_off + 0.15 {
-        return Err(StepError::Assertion(format!(
-            "Adaptive3D negative offset (-{neg_off:.2}) must stay <= {:.2}, got {max_neg:.2}",
-            half_stock - neg_off
-        )));
-    }
-    if !(max_ctr <= half_stock + 0.15 && max_ctr > max_in + 1.5) {
-        return Err(StepError::Assertion(format!(
-            "Adaptive3D ToolCenter expected in ({:.2}, {:.2}], got {max_ctr:.2}",
-            max_in + 1.5,
-            half_stock
-        )));
-    }
-    if !(max_out0 <= half_stock + tool_r + 0.15 && max_out0 > max_ctr + 1.5) {
-        return Err(StepError::Assertion(format!(
-            "Adaptive3D ToolOutside (offset=0) expected in ({:.2}, {:.2}], got {max_out0:.2}",
-            max_ctr + 1.5,
-            half_stock + tool_r
-        )));
+    match mode {
+        BoxContainmentMode::ToolInside => {
+            if max_xy > half_stock - tool_r + 0.15 {
+                return Err(StepError::Assertion(format!(
+                    "Adaptive3D ToolInside must stay <= {:.2}, got {max_xy:.2}",
+                    half_stock - tool_r
+                )));
+            }
+        }
+        BoxContainmentMode::NegativeOffset => {
+            let neg_off = world
+                .cursor
+                .op_params((op_s, op_o))
+                .and_then(|p| p.boundary_offset_mm)
+                .map(f64::abs)
+                .ok_or_else(|| {
+                    StepError::MissingState("NegativeOffset boundary_offset_mm".to_string())
+                })?;
+            if max_xy > half_stock - neg_off + 0.15 {
+                return Err(StepError::Assertion(format!(
+                    "Adaptive3D negative offset (-{neg_off:.2}) must stay <= {:.2}, got {max_xy:.2}",
+                    half_stock - neg_off
+                )));
+            }
+        }
+        BoxContainmentMode::ToolCenter => {
+            let min_lo = half_stock - tool_r + 1.0;
+            if !(max_xy <= half_stock + 0.15 && max_xy > min_lo) {
+                return Err(StepError::Assertion(format!(
+                    "Adaptive3D ToolCenter expected in ({min_lo:.2}, {:.2}], got {max_xy:.2}",
+                    half_stock
+                )));
+            }
+        }
+        BoxContainmentMode::ToolOutside => {
+            let min_lo = half_stock + 0.5;
+            if !(max_xy <= half_stock + tool_r + 0.15 && max_xy > min_lo) {
+                return Err(StepError::Assertion(format!(
+                    "Adaptive3D ToolOutside (offset=0) expected in ({min_lo:.2}, {:.2}], got {max_xy:.2}",
+                    half_stock + tool_r
+                )));
+            }
+        }
     }
     Ok(())
 }

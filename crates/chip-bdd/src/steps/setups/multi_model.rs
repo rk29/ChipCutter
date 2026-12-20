@@ -83,6 +83,10 @@ pub fn register(reg: &mut StepRegistry) {
         "a multi-model project with multiple part models, independent per-part setup placements, and mixed inclusion states",
         given_multimodel_project_for_persistence,
     );
+    reg.then_template(
+        "the reloaded multi-model project preserves all {count:usize} part models, placement coordinates, and inclusion flags",
+        then_reloaded_multimodel_project_preserves_parts,
+    );
     reg.then(
         "the unpacked portable .chipz bundle preserves all part models, per-part setup placements, and inclusion states identically",
         then_unpacked_chipz_preserves_multimodel_state,
@@ -110,6 +114,10 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when(
         "I alter the relative placement between the two part models in Setup 2",
         when_alter_relative_placement_in_setup2,
+    );
+    reg.then(
+        "project validation reports a carryover-placement-mismatch warning",
+        then_carryover_warning_explains_relative_placement_mismatch,
     );
     reg.then(
         "the carryover validation warning explains that relative part placements differ between the source and destination setups",
@@ -756,6 +764,36 @@ fn given_multimodel_project_for_persistence(world: &mut BddWorld) -> Result<(), 
     world.set_primary_model_bytes("part_a.step", bytes_a);
     world.register_model_bytes("part_b.step", bytes_b);
     Ok(())
+}
+
+fn then_reloaded_multimodel_project_preserves_parts(
+    world: &mut BddWorld,
+    args: &crate::template::StepArgs,
+) -> Result<(), StepError> {
+    let expected_count = args.usize("count")?;
+    let original = world
+        .setups_state
+        .multi_model
+        .original_persistence_project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("original_persistence_project".to_string()))?;
+    let reloaded = world
+        .project_state
+        .reloaded_project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("reloaded_project".to_string()))?;
+    if reloaded.models.len() != expected_count {
+        return Err(StepError::Assertion(format!(
+            "expected {expected_count} reloaded part models, got {}",
+            reloaded.models.len()
+        )));
+    }
+    verify_project_roundtrip_deterministic(
+        original,
+        reloaded,
+        &world.project_state.saved_toml,
+        &world.project_state.resaved_toml,
+    )
 }
 
 fn then_multimodel_saved_project_preserves_state(world: &mut BddWorld) -> Result<(), StepError> {

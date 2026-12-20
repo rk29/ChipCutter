@@ -13,10 +13,14 @@ Feature: Helical Thread Milling
     Then the thread milling toolpath enters and exits tangentially with helical arcs at the configured thread pitch
     And the cutting pass feedrate is scaled by the centerline-to-major-diameter compensation ratio
 
-  Scenario: Configuring a thread mill with a pitch mismatch or insufficient pilot-hole clearance fails with a clear error
+  Scenario Outline: Configuring a thread mill with <cutter> fails with a <error_kind> error
     Given a threaded-bore-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    And a helical-thread-mill operation with a pitch-mismatched-thread-mill cutter
-    And a helical-thread-mill operation with a oversized-thread-mill cutter
+    And a helical-thread-mill operation with a <cutter> cutter
     When I attempt to generate toolpaths for the setup
-    Then toolpath generation fails with an actionable error
+    Then toolpath generation fails with a <error_kind> CAM error
+
+    Examples:
+      | cutter                       | error_kind                   |
+      | pitch-mismatched-thread-mill | thread-pitch-mismatch        |
+      | oversized-thread-mill        | insufficient-pilot-clearance |

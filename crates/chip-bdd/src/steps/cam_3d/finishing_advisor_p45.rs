@@ -48,6 +48,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the Machinability Advisor flags deep-bore full-depth finish, deep-hole chip evacuation, and helical inner-arc overload hazards",
         then_advisor_flags_deep_bore_and_inner_arc_hazards,
     );
+    reg.then(
+        "applying the recommended fixes clears deep-bore full-depth finish, deep-hole chip evacuation, and helical inner-arc overload hazards",
+        then_advisor_fixes_resolve_deep_bore_hazards,
+    );
 }
 
 // ── Scenario 3: Bull-Nose 3D Parallel Cusp-Height Finishing ──────────────────────────────────────

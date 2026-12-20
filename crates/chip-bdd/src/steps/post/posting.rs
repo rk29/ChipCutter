@@ -20,10 +20,6 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when("I post G-code for the setup", when_post_gcode_for_setup);
     reg.when(
-        "I post G-code for each configured post-processor",
-        when_post_gcode_for_each_configured_post,
-    );
-    reg.when(
         "I attempt to post G-code for the setup",
         when_attempt_post_gcode_for_setup,
     );
@@ -115,15 +111,6 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
         )));
     }
     Ok(())
-}
-
-fn when_post_gcode_for_each_configured_post(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::fixture_plate::try_post_grbl_and_linuxcnc(world) {
-        return res;
-    }
-    Err(StepError::MissingState(
-        "configured post-processor pair".to_string(),
-    ))
 }
 
 fn when_attempt_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {

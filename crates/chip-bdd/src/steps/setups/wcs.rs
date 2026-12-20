@@ -254,7 +254,7 @@ fn when_configure_3d_cad_feature_wcs_on_pure_2d(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn then_validation_fails_with_wcs_error(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_validation_fails_with_wcs_error(world: &mut BddWorld) -> Result<(), StepError> {
     let project = world
         .project
         .as_ref()

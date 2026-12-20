@@ -51,8 +51,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_slot_undercut_standard_preset,
     );
     reg.then(
-        "both standard metric T-slot and keyway undercut toolpaths cut their standardized groove dimensions cleanly",
-        then_standard_metric_undercut_presets_cut_cleanly,
+        "the standard metric undercut toolpath cuts its standardized groove width and depth",
+        then_standard_metric_undercut_preset_cuts_groove,
     );
 
     // Scenario 4: External-boss thread milling + V-Carve adaptive flat-area clearing
@@ -91,8 +91,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_reach_flags_narrow_slot_blockage,
     );
     reg.then(
-        "the rest machining finishing passes reduce feedrate smoothly through tight corners while staying clear of the staggered fixture plate",
-        then_rest_finishing_slows_corners_and_clears_staggered_plate,
+        "the rest machining finishing passes reduce feedrate through tight corners",
+        then_rest_finishing_slows_corners,
+    );
+    reg.then(
+        "the finishing passes stay above the staggered modular fixture plate and staggered grid hole kinds alternate by row",
+        then_finishing_clears_staggered_plate_and_grid_alternates,
     );
 }
 
@@ -344,43 +348,35 @@ pub fn verify_standard_slot_undercut_preset_toolpath(
     Ok(())
 }
 
-fn then_standard_metric_undercut_presets_cut_cleanly(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let (tslot_idx, tslot_preset) = world
-        .cam_2d
-        .p45_tslot_preset
-        .ok_or_else(|| StepError::MissingState("p45_tslot_preset".to_string()))?;
-    let (keyway_idx, keyway_preset) = world
-        .cam_2d
-        .p45_keyway_preset
-        .ok_or_else(|| StepError::MissingState("p45_keyway_preset".to_string()))?;
+fn then_standard_metric_undercut_preset_cuts_groove(world: &mut BddWorld) -> Result<(), StepError> {
+    let (label, op_idx, preset) = if let Some((idx, preset)) = world.cam_2d.p45_tslot_preset {
+        ("T-Slot", idx, preset)
+    } else if let Some((idx, preset)) = world.cam_2d.p45_keyway_preset {
+        ("Keyway", idx, preset)
+    } else {
+        return Err(StepError::MissingState(
+            "p45_tslot_preset or p45_keyway_preset".to_string(),
+        ));
+    };
 
-    let (tslot_d, keyway_d) = {
+    let cutter_d = {
         let project = world
             .project
             .as_ref()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         let setup = &project.setups[world.active_setup_idx];
-        let d_for = |idx: usize| -> Result<f64, StepError> {
-            let tid = setup.operations[idx]
-                .tool_id
-                .as_ref()
-                .ok_or_else(|| StepError::MissingState(format!("op {idx} tool_id")))?;
-            let tool = project
-                .tool(tid)
-                .ok_or_else(|| StepError::MissingState(format!("tool {}", tid.0)))?;
-            Ok(tool.geometry.cutting_diameter_mm())
-        };
-        (d_for(tslot_idx)?, d_for(keyway_idx)?)
+        let tid = setup.operations[op_idx]
+            .tool_id
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState(format!("op {op_idx} tool_id")))?;
+        let tool = project
+            .tool(tid)
+            .ok_or_else(|| StepError::MissingState(format!("tool {}", tid.0)))?;
+        tool.geometry.cutting_diameter_mm()
     };
 
-    let tp_tslot = active_op_toolpath(world, tslot_idx)?;
-    let tp_keyway = active_op_toolpath(world, keyway_idx)?;
-
-    verify_standard_slot_undercut_preset_toolpath("T-Slot", &tp_tslot, tslot_preset, tslot_d)?;
-    verify_standard_slot_undercut_preset_toolpath("Keyway", &tp_keyway, keyway_preset, keyway_d)?;
-    Ok(())
+    let tp = active_op_toolpath(world, op_idx)?;
+    verify_standard_slot_undercut_preset_toolpath(label, &tp, preset, cutter_d)
 }
 
 // ── Scenario 4: External-Boss Thread Milling & Adaptive V-Carve Flat Clearing ────────────────────
@@ -936,16 +932,11 @@ fn then_reach_flags_narrow_slot_blockage(world: &mut BddWorld) -> Result<(), Ste
     verify_narrow_slot_reach_blocked(reach)
 }
 
-/// Verifies a rest finishing toolpath slows feedrates smoothly through corners (`min < 0.95 * max`)
-/// and stays strictly above `plate_top_z_wcs`.
-pub fn verify_rest_corner_slowdown_and_plate_clearance(
-    tp: &GeneratedToolpath,
-    plate_top_z_wcs: f64,
-) -> Result<(), StepError> {
+/// Verifies a rest finishing toolpath slows feedrates through corners (`min < 0.95 * max`).
+pub fn verify_rest_corner_slowdown(tp: &GeneratedToolpath) -> Result<(), StepError> {
     let mut min_feed = f64::INFINITY;
     let mut max_feed = 0.0_f64;
     let mut cut_segs = 0usize;
-    let mut min_z = f64::INFINITY;
 
     for seg in &tp.segments_wcs {
         match seg.motion {
@@ -961,7 +952,6 @@ pub fn verify_rest_corner_slowdown_and_plate_clearance(
                 cut_segs += 1;
                 min_feed = min_feed.min(feed_mm_min);
                 max_feed = max_feed.max(feed_mm_min);
-                min_z = min_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
             }
             _ => {}
         }
@@ -976,6 +966,38 @@ pub fn verify_rest_corner_slowdown_and_plate_clearance(
             "expected corner feedrate slowdown (min < 0.95 * max), got min={min_feed:.1} vs max={max_feed:.1} mm/min"
         )));
     }
+    Ok(())
+}
+
+/// Verifies a finishing toolpath stays strictly above `plate_top_z_wcs`.
+pub fn verify_finishing_plate_clearance(
+    tp: &GeneratedToolpath,
+    plate_top_z_wcs: f64,
+) -> Result<(), StepError> {
+    let mut cut_segs = 0usize;
+    let mut min_z = f64::INFINITY;
+
+    for seg in &tp.segments_wcs {
+        match seg.motion {
+            SegmentMotion3D::Linear {
+                role: MotionRole::Cut | MotionRole::FinishCut,
+                ..
+            }
+            | SegmentMotion3D::Arc {
+                role: MotionRole::Cut | MotionRole::FinishCut,
+                ..
+            } => {
+                cut_segs += 1;
+                min_z = min_z.min(seg.start_wcs.z).min(seg.end_wcs.z);
+            }
+            _ => {}
+        }
+    }
+    if cut_segs == 0 {
+        return Err(StepError::Assertion(
+            "finishing pocket generated 0 cutting segments".to_string(),
+        ));
+    }
     if min_z <= plate_top_z_wcs + 0.5 {
         return Err(StepError::Assertion(format!(
             "rest finishing cut Z ({min_z:.2} mm) encroached on staggered fixture plate top Z ({plate_top_z_wcs:.2} mm)"
@@ -984,7 +1006,31 @@ pub fn verify_rest_corner_slowdown_and_plate_clearance(
     Ok(())
 }
 
-fn then_rest_finishing_slows_corners_and_clears_staggered_plate(
+/// Verifies a rest finishing toolpath slows feedrates through corners (`min < 0.95 * max`)
+/// and stays strictly above `plate_top_z_wcs`.
+#[cfg(test)]
+pub fn verify_rest_corner_slowdown_and_plate_clearance(
+    tp: &GeneratedToolpath,
+    plate_top_z_wcs: f64,
+) -> Result<(), StepError> {
+    verify_rest_corner_slowdown(tp)?;
+    verify_finishing_plate_clearance(tp, plate_top_z_wcs)
+}
+
+fn then_rest_finishing_slows_corners(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_2d
+        .p45_narrow_slot_reach
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p45_narrow_slot_reach".to_string()))?;
+    let finish_idx = st
+        .finish_op_idx
+        .ok_or_else(|| StepError::MissingState("finish_op_idx".to_string()))?;
+    let tp = active_op_toolpath(world, finish_idx)?;
+    verify_rest_corner_slowdown(&tp)
+}
+
+fn then_finishing_clears_staggered_plate_and_grid_alternates(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let st = world
@@ -997,7 +1043,7 @@ fn then_rest_finishing_slows_corners_and_clears_staggered_plate(
         .ok_or_else(|| StepError::MissingState("finish_op_idx".to_string()))?;
     let plate_top_z = st.plate_top_z_wcs;
     let tp = active_op_toolpath(world, finish_idx)?;
-    verify_rest_corner_slowdown_and_plate_clearance(&tp, plate_top_z)?;
+    verify_finishing_plate_clearance(&tp, plate_top_z)?;
 
     // Verify staggered fixture plate grid semantics (`StaggeredCombined` & `StaggeredRowsAlternating`).
     let combined_even = hole_kind_at(FixtureGridPattern::StaggeredCombined, GridCoord::new(0, 0));

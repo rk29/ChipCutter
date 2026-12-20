@@ -4,28 +4,52 @@ Feature: Multi-Model Arrangement, Alignment, and Consistent Part Orientation
   I want to arrange multiple part models in linear rows or two-dimensional grids, align selected parts to shared reference planes, orient parts consistently across setups, and receive clear errors for invalid spacing or unknown parts
   So that multi-part layouts stay grounded, predictable, and consistent whether configured interactively or through automation
 
-  Scenario: Arrange multiple imported part models in a linear row and in a wrapped two-dimensional grid with explicit spacing and stock-bottom grounding
-    Given a multi-model project with multiple part models placed independently in one 3-axis setup
-    When I arrange the setup parts in a linear row with generated spacing and stock-bottom grounding
-    And I arrange the setup parts in a wrapped two-dimensional grid with generated spacing and stock-bottom grounding
-    Then every arranged part model is non-overlapping with the configured spacing and grounded to the stock bottom
+  Scenario: Arrange multiple imported part models in a linear X row with explicit spacing and stock-bottom grounding
+    Given a variable "gap" with an arbitrary value between 4 and 12
+    And a multi-model project with multiple part models placed independently in one 3-axis setup
+    When I arrange the setup parts in a linear row with gap $gap mm and stock-bottom grounding
+    Then every linearly arranged part model is spaced by $gap mm along X and grounded to the stock bottom
+
+  Scenario: Arrange multiple imported part models in a wrapped two-dimensional grid with explicit spacing and stock-bottom grounding
+    Given a variable "gap" with an arbitrary value between 4 and 12
+    And a multi-model project with multiple part models placed independently in one 3-axis setup
+    When I arrange the setup parts in a wrapped 2D grid with gap $gap mm and stock-bottom grounding
+    Then every grid-arranged part model is non-overlapping with $gap mm row and column spacing grounded to stock bottom
 
   Scenario: Arrange multiple imported part models in a linear Y column with explicit spacing and stock-bottom grounding
-    Given a multi-model project with multiple part models placed independently in one 3-axis setup
-    When I arrange the setup parts in a linear Y column with generated spacing and stock-bottom grounding
-    Then every arranged part model is stacked along Y with the configured spacing, centered in X, and grounded to the stock bottom
+    Given a variable "gap" with an arbitrary value between 4 and 12
+    And a multi-model project with multiple part models placed independently in one 3-axis setup
+    When I arrange the setup parts in a linear Y column with gap $gap mm and stock-bottom grounding
+    Then every arranged part model is stacked along Y with gap $gap mm, centered in X, and grounded to the stock bottom
 
-  Scenario: Align multiple setup parts to shared bottom, top, and center planes while leaving non-selected parts undisturbed
+  Scenario Outline: Align a subset of setup parts to a shared reference plane while leaving non-selected parts undisturbed
     Given a multi-model project with multiple part models at distinct positions in one 3-axis setup
-    When I align a subset of setup parts to shared bottom, top, and center reference planes
-    Then the aligned parts share the target bottom, top, and center planes while non-selected parts remain undisturbed
+    When I align a subset of setup parts to the shared <align_plane> reference plane
+    Then the aligned parts share the target <align_plane> reference plane while non-selected parts remain undisturbed
 
-  Scenario: Apply axis-angle rotation, flat-face orientation, and Z-leveling to a setup part consistently across project poses
+    Examples:
+      | align_plane |
+      | bottom      |
+      | top         |
+      | center      |
+
+  Scenario Outline: Apply a single pose operation to a setup part consistently across project poses without altering unrelated setups
     Given a multi-model project with an imported 3D model placed in a 3-axis setup
-    When I apply axis-angle rotation, flat-face orientation, and Z-leveling to the setup part
-    Then the setup part pose updates consistently across the project without altering unrelated setups
+    When I apply <pose_op> to the setup part
+    Then the setup part reflects <pose_op> without altering unrelated setups
 
-  Scenario: Reject invalid arrangement spacing or unknown part identifiers with clear error messages
+    Examples:
+      | pose_op    |
+      | axis-angle |
+      | flat-face  |
+      | z-level    |
+
+  Scenario Outline: Reject an invalid arrangement request without modifying existing placements
     Given a multi-model project with multiple part models placed independently in one 3-axis setup
-    When I attempt to arrange setup parts with invalid spacing or an unknown part identifier
-    Then the invalid arrangement or unknown part request is rejected with a clear error without modifying existing placements
+    When I attempt to arrange setup parts with <arrange_fault>
+    Then the arrangement request fails with a <arrange_fault> error without modifying existing placements
+
+    Examples:
+      | arrange_fault    |
+      | negative-spacing |
+      | unknown-part-id  |

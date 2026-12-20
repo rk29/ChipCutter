@@ -1,26 +1,71 @@
-//! 4th-axis rotary hardening BDD steps across all 3 drivers
-//! (`InProcessDriver`, `CliDriver`, `GuiDriver`):
-//! - Box-stock rotary roughing from circumscribed corner radius + stock-aware skipping + crest skimming,
-//! - Off-axis / eccentric simultaneous 4-axis finishing reaching undersides cleanly in Tri-Dexel,
+//! Single-project 4th-axis rotary hardening BDD steps across all 4 drivers:
+//! - Box-stock rotary roughing from circumscribed corner radius + stock-aware skipping,
+//! - Off-axis / eccentric simultaneous 4-axis finishing reaching undersides in Tri-Dexel,
 //! - Rotary Machinability Advisor radial depth + preceding-op allowance + cycle-time parity,
 //! - Off-axis polar centerline-void warning + part-window vs. holding-stub metrology.
 
-use chip_cam::{GeneratedToolpath, MachinabilitySeverity, MotionRole, toolpath::SegmentMotion3D};
-use chip_math::DVec3;
-use chip_project::ToolpathCache;
+use chip_cad::{MeshImportOptions, encode_binary_stl, load_mesh_cad_document};
+use chip_cam::{
+    AxisAnchor, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, GeneratedToolpath, HeightReference,
+    HeightSpec, MachinabilitySeverity, MotionRole, Operation, OperationKind, Rotary4AxisPattern,
+    RotaryAxialBoundaryMode, RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode,
+    Setup, StockAxis, StockConfig, StrategyParams, ToolpathBuilder, WcsOriginMode,
+    toolpath::SegmentMotion3D,
+};
+use chip_machines::builtin_carvera_air_machine;
+use chip_math::{DVec3, ParamLength};
+use chip_project::{ModelEntry, ToolpathCache, compute_sha256_hex};
 use chip_sim::{SimEngineKind, SimIssueKind, SimResolution, SimSeverity, SimVerificationConfig};
+use chip_stock::StockErrorReport;
+use chip_tools::{ALUMINUM_6061_T6_ID, ProjectMaterialSelection, Tool};
 
 use crate::{
+    builders::{
+        geometry::push_x_cylinder_tris,
+        tools::{ball_endmill, find_starter_ball_endmill, find_starter_flat_endmill, flat_endmill},
+        world_context::{active_op_mut, active_setup_mut},
+    },
     driver::{DriverRayProbeResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
-    steps::common::{
-        cached_toolpath, generate_for_project, make_single_setup_project, simulate_project_setup,
-        simulate_setup_for_world_with,
+    steps::{
+        cam_3d::MachinabilityAdvisorState,
+        common::{cached_toolpath, simulate_setup_for_world_with},
     },
     world::BddWorld,
 };
 
+use super::state::{
+    EccentricPolarVoidState, SingleBoxStockRotaryState, StubbedShaftMetrologyState,
+};
+
 pub(super) fn register(reg: &mut StepRegistry) {
+    // Single-project `Given` steps
+    reg.given(
+        "the box-stock rotary operation uses circumscribed multi-depth spiral roughing",
+        given_box_stock_circumscribed_spiral,
+    );
+    reg.given(
+        "the rotary setup has a roughing operation followed by a finishing operation",
+        given_rotary_advisor_preceded_rough_and_finish,
+    );
+    reg.given(
+        "the rotary setup has an unroughed single-depth finishing operation",
+        given_rotary_advisor_unroughed_finish,
+    );
+    reg.given(
+        "the rotary-2-linear operation uses coarse multi-depth spiral passes for cycle-time parity",
+        given_rotary_cycle_time_parity_op,
+    );
+    reg.given(
+        "the eccentric shaft setup is configured for polar versus volumetric void inspection",
+        given_eccentric_polar_void_setup,
+    );
+    reg.given(
+        "the stubbed shaft setup is configured for chuck-stub metrology separation",
+        given_stubbed_shaft_metrology_setup,
+    );
+
+    // `Then` steps
     reg.then(
         "the first roughing cut starts within one stepdown of the circumscribed corner radius with stock-aware turn skipping and bounded plunges",
         then_box_stock_rotary_passes_safe,
@@ -49,6 +94,51 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "stubbed-shaft rotary metrology separates holding-stub volume from part surface accuracy",
         then_stubbed_shaft_metrology_separates_stub,
     );
+}
+
+fn make_flat_3175_tool(id: &str, tool_number: u32) -> Tool {
+    flat_endmill(id, tool_number, 3.175)
+        .name("3.175mm Flat Endmill")
+        .flutes(3)
+        .flute_length(24.0)
+        .stickout(30.0)
+        .overall_length(50.0)
+        .build()
+}
+
+fn make_ball_3175_tool(id: &str, tool_number: u32) -> Tool {
+    ball_endmill(id, tool_number, 3.175)
+        .name("3.175mm Ball Endmill")
+        .flutes(2)
+        .flute_length(24.0)
+        .stickout(30.0)
+        .overall_length(50.0)
+        .build()
+}
+
+fn configure_box_stub_setup(setup: &mut Setup, y_pad_pos: f64, y_pad_neg: f64, z_pad: f64) {
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27 {
+            x: AxisAnchor::Min,
+            y: AxisAnchor::Center,
+            z: AxisAnchor::Center,
+        },
+    };
+    setup.stock = StockConfig::RelativeBox {
+        side_neg_x: ParamLength::from_mm(8.0),
+        side_pos_x: ParamLength::from_mm(0.0),
+        side_pos_y: ParamLength::from_mm(y_pad_pos),
+        side_neg_y: ParamLength::from_mm(y_pad_neg),
+        symmetric_xy: false,
+        top_offset_z: ParamLength::from_mm(z_pad),
+        bottom_offset_z: ParamLength::from_mm(z_pad),
+        sheet_thickness_z: ParamLength::from_mm(12.0),
+        round_increment_mm: None,
+    };
+    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+    setup.rotary.axis = RotaryAxisKind::XAxis;
+    setup.rotary.chuck_length = ParamLength::from_mm(20.0);
+    setup.rotary.chuck_diameter = ParamLength::from_mm(65.0);
 }
 
 // ── Toolpath metric helpers ──────────────────────────────────────────────────────────────────────
@@ -101,152 +191,141 @@ fn underside_excess_from_z_ray(probe: &DriverRayProbeResult, cz: f64, r: f64) ->
     }
 }
 
-// ── Box-stock rotary roughing ────────────────────────────────────────────────────────────────────
+// ── Box-stock rotary roughing (single op per outline row) ────────────────────────────────────────
 
-pub(super) fn when_gen_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_box_stock
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_box_stock".to_string()))?;
+fn given_box_stock_circumscribed_spiral(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let op_kind = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .and_then(|s| s.operations.get(op_idx))
+        .map(|o| o.kind)
+        .ok_or_else(|| StepError::MissingState("active box rotary op".to_string()))?;
 
-    let model_ref = Some(("box_crankshaft.stl", st.stl_bytes.as_slice()));
+    let tool = make_flat_3175_tool("t_flat_box_rot", 1);
+    let tool_id = tool.id.clone();
+    let max_stepdown = world.rng.f64_step("box_stepdown_mm", 1.8, 2.2, 0.2);
+    let stepover = world.rng.f64_step("box_stepover_mm", 2.0, 2.4, 0.2);
+    let r_stock = 20.0_f64.hypot(20.0);
 
-    let mut proj_2l = make_single_setup_project(
-        "Box Rotary 2L",
-        model_ref,
-        st.setup_2l.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![st.op_2l.clone()],
-    );
-    let mut cache_2l = ToolpathCache::new(8);
-    let out_2l = generate_for_project(world, &mut proj_2l, &st.doc, 1, &mut cache_2l, model_ref)?;
-    if !out_2l.is_ok() {
-        return Err(StepError::Execution(format!(
-            "box rotary 2L gen failed: {:?}",
-            out_2l.errors
-        )));
+    {
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(60.0),
+            depth_y: ParamLength::from_mm(40.0),
+            height_z: ParamLength::from_mm(40.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.rotary.mode = match op_kind {
+            OperationKind::Rotary2Linear => RotaryDriveMode::TwoLinearPlusRotary,
+            _ => RotaryDriveMode::Simultaneous4Axis,
+        };
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+        setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
     }
-    let (_, tp_2l) = cache_2l
-        .get_for_operation(&proj_2l, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_2l".to_string()))?;
-    (st.first_cut_z_2l, st.turns_2l, st.plunges_2l) = measure_rotary_tp_metrics(&tp_2l);
-
-    let mut proj_4a = make_single_setup_project(
-        "Box Rotary 4A",
-        model_ref,
-        st.setup_4a.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![st.op_4a.clone()],
-    );
-    let mut cache_4a = ToolpathCache::new(8);
-    let out_4a = generate_for_project(world, &mut proj_4a, &st.doc, 1, &mut cache_4a, model_ref)?;
-    if !out_4a.is_ok() {
-        return Err(StepError::Execution(format!(
-            "box rotary 4A gen failed: {:?}",
-            out_4a.errors
-        )));
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&tool);
     }
-    let (_, tp_4a) = cache_4a
-        .get_for_operation(&proj_4a, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_4a".to_string()))?;
-    (st.first_cut_z_4a, st.turns_4a, st.plunges_4a) = measure_rotary_tp_metrics(&tp_4a);
 
-    st.proj_2l = Some(proj_2l);
-    st.cache_2l = cache_2l;
-    world.cam_rotary.rotary_box_stock = Some(st);
+    let label = {
+        let op = active_op_mut(world)?;
+        op.tool_id = Some(tool_id);
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(max_stepdown);
+        op.passes.even_stepdowns = false;
+        match op.strategy_mut() {
+            StrategyParams::Rotary2Linear(p) => {
+                p.pattern = RotaryPatternMode::ContinuousSpiral;
+                p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
+                p.use_cusp_height = false;
+                p.stepover = ParamLength::from_mm(stepover);
+                p.smoothing_tolerance = ParamLength::from_mm(0.008);
+                "Rotary2Linear".to_string()
+            }
+            StrategyParams::Rotary4AxisSim(p) => {
+                p.pattern = Rotary4AxisPattern::SimultaneousSpiral;
+                p.tilt_mode = RotaryTiltMode::SurfaceNormalAutoTilt;
+                p.max_tilt_deg = 12.0;
+                p.axial_boundary.axial_boundary_mode = RotaryAxialBoundaryMode::ModelBounds;
+                p.use_cusp_height = false;
+                p.stepover = ParamLength::from_mm(stepover);
+                p.smoothing_tolerance = ParamLength::from_mm(0.008);
+                "Rotary4AxisSim".to_string()
+            }
+            other => {
+                return Err(StepError::InvalidParameter(format!(
+                    "box-stock rotary roughing requires rotary-2-linear or rotary-4-axis-sim, got {other:?}"
+                )));
+            }
+        }
+    };
+
+    world.cam_rotary.box_stock_single = Some(SingleBoxStockRotaryState {
+        label,
+        r_stock_mm: r_stock,
+        max_stepdown_mm: max_stepdown,
+        stepover_mm: stepover,
+    });
     Ok(())
 }
 
-pub(super) fn when_sim_box_stock_rotary(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_box_stock
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_box_stock".to_string()))?;
-
-    let model_ref = Some(("box_crankshaft.stl", st.stl_bytes.as_slice()));
-    let proj_2l = st
-        .proj_2l
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("proj_2l".to_string()))?;
-
-    let sim_2l = simulate_project_setup(
-        world,
-        proj_2l,
-        &st.doc,
-        &st.cache_2l,
-        model_ref,
-        SimEngineKind::TriDexel,
-    )?;
-    st.sim_removed_mm3 = sim_2l.removed_volume_mm3;
-    world.driver_sim_results = vec![sim_2l];
-    world.cam_rotary.rotary_box_stock = Some(st);
+/// Verifies box-stock rotary roughing starts within 1 stepdown of `r_stock_mm`, applies
+/// stock-aware turn skipping, and avoids excessive per-revolution plunges.
+/// Exposed publicly for negative unit testing.
+pub fn verify_box_stock_rotary_metrics(
+    label: &str,
+    tp: &GeneratedToolpath,
+    r_stock_mm: f64,
+    max_stepdown_mm: f64,
+    stepover_mm: f64,
+) -> Result<(), StepError> {
+    let (first_z, turns, plunges) = measure_rotary_tp_metrics(tp);
+    let min_first_z = r_stock_mm - max_stepdown_mm - 0.05;
+    if first_z < min_first_z || first_z > r_stock_mm + 0.05 {
+        return Err(StepError::Assertion(format!(
+            "{label}: first_cut_z={first_z:.3} mm must start within 1 stepdown ({max_stepdown_mm:.2} mm) of R_stock={r_stock_mm:.3} mm"
+        )));
+    }
+    let naive_turns = (r_stock_mm / max_stepdown_mm).ceil() * ((52.0 / stepover_mm).ceil() + 2.0);
+    if turns > naive_turns * 0.65 {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected stock-aware skipping to cut turns below {:.1}, got {turns:.1}",
+            naive_turns * 0.65
+        )));
+    }
+    if plunges >= 100 {
+        return Err(StepError::Assertion(format!(
+            "{label}: expected bounded plunges (< 100, no per-revolution thrashing), got {plunges}"
+        )));
+    }
     Ok(())
 }
 
 fn then_box_stock_rotary_passes_safe(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
-        .rotary_box_stock
+        .box_stock_single
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_box_stock".to_string()))?;
-
-    let min_first_z = st.r_stock_mm - st.max_stepdown_mm - 0.05;
-    for (label, first_z, turns, plunges) in [
-        (
-            "Rotary2Linear",
-            st.first_cut_z_2l,
-            st.turns_2l,
-            st.plunges_2l,
-        ),
-        (
-            "Rotary4AxisSim",
-            st.first_cut_z_4a,
-            st.turns_4a,
-            st.plunges_4a,
-        ),
-    ] {
-        if first_z < min_first_z || first_z > st.r_stock_mm + 0.05 {
-            return Err(StepError::Assertion(format!(
-                "{label}: first_cut_z={first_z:.3} mm must start within 1 stepdown ({:.2} mm) of R_stock={:.3} mm",
-                st.max_stepdown_mm, st.r_stock_mm
-            )));
-        }
-        let naive_turns =
-            (st.r_stock_mm / st.max_stepdown_mm).ceil() * ((52.0 / st.stepover_mm).ceil() + 2.0);
-        if turns > naive_turns * 0.65 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected stock-aware skipping to cut turns below {:.1}, got {turns:.1}",
-                naive_turns * 0.65
-            )));
-        }
-        if plunges >= 100 {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected bounded plunges (< 100, no per-revolution thrashing), got {plunges}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn then_box_stock_rotary_removes_material(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_box_stock
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_box_stock".to_string()))?;
-    if st.sim_removed_mm3 <= 40_000.0 {
-        return Err(StepError::Assertion(format!(
-            "Box-stock Tri-Dexel expected > 40,000 mm³ removed, got {:.1} mm³",
-            st.sim_removed_mm3
-        )));
-    }
-    Ok(())
+        .ok_or_else(|| StepError::MissingState("box_stock_single".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, 0, &st.label)?;
+    verify_box_stock_rotary_metrics(
+        &st.label,
+        &tp,
+        st.r_stock_mm,
+        st.max_stepdown_mm,
+        st.stepover_mm,
+    )
 }
 
 // ── Off-axis eccentric simultaneous 4-axis finishing ─────────────────────────────────────────────
@@ -350,95 +429,153 @@ fn then_offaxis_eccentric_sim_clean(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-// ── Rotary Machinability Advisor & Cycle-Time Parity ─────────────────────────────────────────────
+// ── Rotary Machinability Advisor (single project on `world.cam_3d.advisor`) & Cycle Parity ───────
 
-pub(super) fn when_eval_rotary_advisor_preceded(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_advisor_parity
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_advisor_parity".to_string()))?;
-
-    let model_ref = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let prec_out = world.driver.apply_machinability_fixes(
-        &mut st.proj_preceded,
-        &st.machine,
-        world.cad_doc.as_ref(),
-        model_ref,
-        false,
-    )?;
-    world.mark_driver_exercised();
-    st.rep_preceded = Some(prec_out.before);
-    world.cam_rotary.rotary_advisor_parity = Some(st);
-    Ok(())
-}
-
-pub(super) fn when_fix_rotary_advisor_unroughed(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .rotary_advisor_parity
-        .take()
-        .ok_or_else(|| StepError::MissingState("rotary_advisor_parity".to_string()))?;
-
-    let model_ref = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let fix_out = world.driver.apply_machinability_fixes(
-        &mut st.proj_unroughed,
-        &st.machine,
-        world.cad_doc.as_ref(),
-        model_ref,
-        true,
-    )?;
-    world.mark_driver_exercised();
-    st.rep_unroughed_before = Some(fix_out.before);
-    st.rep_unroughed_after = Some(fix_out.after);
-    st.unroughed_multi_depths_after = st.proj_unroughed.setups[0].operations[0]
-        .passes
-        .multiple_depths;
-    world.cam_rotary.rotary_advisor_parity = Some(st);
-    Ok(())
-}
-
-pub(super) fn then_rotary_advisor_preceded_zero_critical(
+fn configure_rotary_advisor_setup(
     world: &mut BddWorld,
+    include_roughing: bool,
 ) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_advisor_parity
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_advisor_parity".to_string()))?;
-    let rep_prec = st
-        .rep_preceded
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_preceded".to_string()))?;
-    if rep_prec.critical_count != 0 {
-        return Err(StepError::Assertion(format!(
-            "preceded rotary rough+finish expected 0 Critical findings, got {}: {:#?}",
-            rep_prec.critical_count, rep_prec.setups
-        )));
+    let machine = builtin_carvera_air_machine();
+    let flat_tool = make_flat_3175_tool("t_flat_adv_rot", 1);
+    let ball_tool = make_ball_3175_tool("t_ball_adv_rot", 2);
+    let stock_diam = world.rng.f64_step("adv_rot_diam_mm", 36.0, 40.0, 2.0);
+
+    let mut op_rough = Operation::new("op_adv_rough", "Rotary Rough", OperationKind::Rotary2Linear);
+    op_rough.tool_id = Some(flat_tool.id.clone());
+    op_rough.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_rough.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+    op_rough.passes.multiple_depths = true;
+    op_rough.passes.max_stepdown = ParamLength::from_mm(0.45);
+    op_rough.passes.stock_to_leave_radial = ParamLength::from_mm(0.35);
+    op_rough.passes.stock_to_leave_axial = ParamLength::from_mm(0.35);
+    op_rough.feed_overrides.spindle_rpm = Some(12_000.0);
+    op_rough.feed_overrides.cutting_feed_mm_min = Some(500.0);
+    if let StrategyParams::Rotary2Linear(p) = op_rough.strategy_mut() {
+        p.stepover = ParamLength::from_mm(1.0);
+        p.use_cusp_height = false;
     }
+
+    let mut op_finish = Operation::new(
+        "op_adv_finish",
+        "Rotary Finish",
+        OperationKind::Rotary4AxisSim,
+    );
+    op_finish.tool_id = Some(ball_tool.id.clone());
+    op_finish.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op_finish.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 0.0);
+    op_finish.passes.multiple_depths = false;
+    op_finish.feed_overrides.spindle_rpm = Some(12_000.0);
+    op_finish.feed_overrides.cutting_feed_mm_min = Some(600.0);
+    if let StrategyParams::Rotary4AxisSim(p) = op_finish.strategy_mut() {
+        p.stepover = ParamLength::from_mm(0.6);
+        p.use_cusp_height = false;
+    }
+
+    {
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+        };
+        setup.stock = StockConfig::FixedCylinder {
+            axis: StockAxis::X,
+            diameter: ParamLength::from_mm(stock_diam),
+            length: ParamLength::from_mm(80.0),
+            axial_top_offset: ParamLength::from_mm(0.0),
+        };
+        setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+        setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
+        setup.operations = if include_roughing {
+            vec![op_rough, op_finish]
+        } else {
+            vec![op_finish]
+        };
+    }
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.machine_id = Some(machine.id.clone());
+        project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
+        project.tools = if include_roughing {
+            vec![flat_tool, ball_tool]
+        } else {
+            vec![ball_tool]
+        };
+    }
+
+    world.keepout_reach.advisor_use_model = true;
+    world.keepout_reach.advisor_require_ok_severity = false;
+    world.keepout_reach.advisor_require_zero_warnings = false;
+    world.cam_3d.advisor = Some(MachinabilityAdvisorState {
+        machine,
+        initial_report: None,
+        applied_fix_kind: None,
+        applied_fix: None,
+        after_fix_report: None,
+        apply_all_fixes: !include_roughing,
+        initial_setup_report: None,
+        after_setup_report: None,
+    });
+    Ok(())
+}
+
+fn given_rotary_advisor_preceded_rough_and_finish(world: &mut BddWorld) -> Result<(), StepError> {
+    configure_rotary_advisor_setup(world, true)
+}
+
+fn given_rotary_advisor_unroughed_finish(world: &mut BddWorld) -> Result<(), StepError> {
+    configure_rotary_advisor_setup(world, false)
+}
+
+fn given_rotary_cycle_time_parity_op(world: &mut BddWorld) -> Result<(), StepError> {
+    let ball_6 = find_starter_ball_endmill(6.0)?;
+    let ball_6_id = ball_6.id.clone();
+    let parity_stepover = world.rng.f64_step("parity_stepover_mm", 4.0, 5.0, 0.5);
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&ball_6);
+    }
+    {
+        let op = active_op_mut(world)?;
+        op.tool_id = Some(ball_6_id);
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+        op.passes.multiple_depths = true;
+        op.passes.max_stepdown = ParamLength::from_mm(4.0);
+        if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
+            p.stepover = ParamLength::from_mm(parity_stepover);
+            p.use_cusp_height = false;
+        }
+    }
+    world.cam_rotary.sim_both_engines = false;
     Ok(())
 }
 
 fn then_rotary_advisor_unroughed_fixed(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
-        .cam_rotary
-        .rotary_advisor_parity
+        .cam_3d
+        .advisor
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_advisor_parity".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
     let rep_before = st
-        .rep_unroughed_before
+        .initial_setup_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_unroughed_before".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("initial_setup_report".to_string()))?;
     let rep_after = st
-        .rep_unroughed_after
+        .after_setup_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_unroughed_after".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("after_setup_report".to_string()))?;
+    let multi_depths_after = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(world.active_setup_idx))
+        .and_then(|s| s.operations.first())
+        .is_some_and(|op| op.passes.multiple_depths);
 
     if rep_before.severity != MachinabilitySeverity::Critical {
         return Err(StepError::Assertion(format!(
@@ -446,7 +583,7 @@ fn then_rotary_advisor_unroughed_fixed(world: &mut BddWorld) -> Result<(), StepE
             rep_before.severity
         )));
     }
-    if !st.unroughed_multi_depths_after {
+    if !multi_depths_after {
         return Err(StepError::Assertion(
             "applying MachinabilityFix::SetMaxStepdown on single-depth rotary op must enable multiple_depths = true"
                 .to_string(),
@@ -485,33 +622,95 @@ fn then_rotary_cycle_time_parity_ok(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-// ── Polar centerline-void warning + part-window vs. holding-stub metrology ───────────────────────
+// ── Eccentric Polar Centerline-Void Warning (single project) ─────────────────────────────────────
 
-pub(super) fn when_run_polar_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_eccentric_polar_void_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let pin_y = world
+        .cursor
+        .model_features
+        .as_ref()
+        .and_then(|f| f.eccentric_pin_y_mm)
+        .unwrap_or(10.0);
+    let flat_6 = find_starter_flat_endmill(5.5, 6.5)?;
+    let tool_id = flat_6.id.clone();
+
+    let y_max = (0.5 * pin_y + 11.0).max(pin_y + 5.0);
+    let y_min = (-8.0_f64).min(0.5 * pin_y - 11.0);
+    {
+        let setup = active_setup_mut(world)?;
+        configure_box_stub_setup(setup, (20.0 - y_max).max(1.0), (20.0 + y_min).max(1.0), 9.0);
+    }
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&flat_6);
+    }
+    let op_id = {
+        let op = active_op_mut(world)?;
+        op.id = "op_air".to_string();
+        op.name = "Rotary Air Check".to_string();
+        op.tool_id = Some(tool_id);
+        op.feed_overrides.spindle_rpm = Some(12_000.0);
+        op.id.clone()
+    };
+
+    let mut b_air = ToolpathBuilder::new(&op_id);
+    b_air.rotary_rapid_to(DVec3::new(30.0, 0.0, 35.0), 0.0);
+    b_air.rotary_linear_to(
+        DVec3::new(40.0, 0.0, 35.0),
+        90.0,
+        800.0,
+        35.0,
+        MotionRole::Cut,
+    );
+    let air_tp = b_air.finish();
+
+    world.cam_rotary.eccentric_polar_void = Some(EccentricPolarVoidState {
+        air_tp,
+        polar_has_void_warn: false,
+        polar_warn_mentions_tridexel: false,
+        td_eccentric_has_void_warn: false,
+    });
+    Ok(())
+}
+
+pub(super) fn when_run_polar_void_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
-        .rotary_offaxis_metrology
+        .eccentric_polar_void
         .take()
-        .ok_or_else(|| StepError::MissingState("rotary_offaxis_metrology".to_string()))?;
-
+        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_ref = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
     let empty_cache = ToolpathCache::new(4);
-    let ecc_model = Some(("ecc_void.stl", st.eccentric_stl.as_slice()));
-    let ecc_cl = vec![("op_air".to_string(), st.eccentric_air_tp.clone())];
+    let cl = vec![("op_air".to_string(), st.air_tp.clone())];
 
-    let mut req_polar = DriverSimSetupRequest::new(
-        &st.eccentric_proj,
-        0,
-        &st.eccentric_doc,
-        1,
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        doc,
+        world.cad_revision,
         &empty_cache,
-        ecc_model,
+        model_ref,
         SimResolution::Standard,
         SimEngineKind::Heightmap,
         SimVerificationConfig::default(),
     );
-    req_polar.cl_override = Some(&ecc_cl);
-    let sim_polar = world.driver.simulate_setup(req_polar)?;
-    if let Some(d) = sim_polar
+    req.cl_override = Some(&cl);
+    let sim = world.driver.simulate_setup(req)?;
+    if let Some(d) = sim
         .diagnostics
         .iter()
         .find(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid)
@@ -519,100 +718,70 @@ pub(super) fn when_run_polar_rotary_sims(world: &mut BddWorld) -> Result<(), Ste
         st.polar_has_void_warn = d.severity == SimSeverity::Warning;
         st.polar_warn_mentions_tridexel = d.message.contains("Tri-Dexel");
     }
-
-    let stub_model = Some(("stub_shaft.stl", st.stub_stl.as_slice()));
-    let stub_cl = vec![("op_turn".to_string(), st.stub_turn_tp.clone())];
-
-    let mut req_stub_cyl = DriverSimSetupRequest::new(
-        &st.stub_proj,
-        0,
-        &st.stub_doc,
-        1,
-        &empty_cache,
-        stub_model,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    );
-    req_stub_cyl.cl_override = Some(&stub_cl);
-    req_stub_cyl.tolerance_mm = Some(0.05);
-    let sim_stub_cyl = world.driver.simulate_setup(req_stub_cyl)?;
-    st.stub_cyl_report = sim_stub_cyl.error_report.clone();
-
     world.mark_driver_exercised();
-    world.driver_sim_results = vec![sim_polar, sim_stub_cyl];
-    world.cam_rotary.rotary_offaxis_metrology = Some(st);
+    world.driver_sim_results = vec![sim];
+    world.cam_rotary.eccentric_polar_void = Some(st);
     Ok(())
 }
 
-pub(super) fn when_run_volumetric_rotary_sims(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_run_volumetric_void_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
         .cam_rotary
-        .rotary_offaxis_metrology
+        .eccentric_polar_void
         .take()
-        .ok_or_else(|| StepError::MissingState("rotary_offaxis_metrology".to_string()))?;
-
+        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_ref = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
     let empty_cache = ToolpathCache::new(4);
-    let ecc_model = Some(("ecc_void.stl", st.eccentric_stl.as_slice()));
-    let ecc_cl = vec![("op_air".to_string(), st.eccentric_air_tp.clone())];
+    let cl = vec![("op_air".to_string(), st.air_tp.clone())];
 
-    let mut req_td_ecc = DriverSimSetupRequest::new(
-        &st.eccentric_proj,
-        0,
-        &st.eccentric_doc,
-        1,
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        doc,
+        world.cad_revision,
         &empty_cache,
-        ecc_model,
+        model_ref,
         SimResolution::Standard,
         SimEngineKind::TriDexel,
         SimVerificationConfig::default(),
     );
-    req_td_ecc.cl_override = Some(&ecc_cl);
-    let sim_td_ecc = world.driver.simulate_setup(req_td_ecc)?;
-    st.td_eccentric_has_void_warn = sim_td_ecc
+    req.cl_override = Some(&cl);
+    let sim = world.driver.simulate_setup(req)?;
+    st.td_eccentric_has_void_warn = sim
         .diagnostics
         .iter()
         .any(|d| d.kind == SimIssueKind::PolarRotaryCenterlineVoid);
-
-    let stub_model = Some(("stub_shaft.stl", st.stub_stl.as_slice()));
-    let stub_cl = vec![("op_turn".to_string(), st.stub_turn_tp.clone())];
-
-    let mut req_stub_td = DriverSimSetupRequest::new(
-        &st.stub_proj,
-        0,
-        &st.stub_doc,
-        1,
-        &empty_cache,
-        stub_model,
-        SimResolution::Standard,
-        SimEngineKind::TriDexel,
-        SimVerificationConfig::default(),
-    );
-    req_stub_td.cl_override = Some(&stub_cl);
-    req_stub_td.tolerance_mm = Some(0.05);
-    let sim_stub_td = world.driver.simulate_setup(req_stub_td)?;
-    st.stub_td_report = sim_stub_td.error_report.clone();
-
     world.mark_driver_exercised();
-    world.driver_sim_results.extend([sim_td_ecc, sim_stub_td]);
-    world.cam_rotary.rotary_offaxis_metrology = Some(st);
+    world.driver_sim_results.push(sim);
+    world.cam_rotary.eccentric_polar_void = Some(st);
     Ok(())
 }
 
-fn then_polar_warns_volumetric_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .rotary_offaxis_metrology
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_offaxis_metrology".to_string()))?;
-
-    if !st.polar_has_void_warn || !st.polar_warn_mentions_tridexel {
+/// Verifies polar rotary sim emits a non-critical `PolarRotaryCenterlineVoid` warning recommending
+/// Tri-Dexel while volumetric Tri-Dexel sim emits none. Exposed publicly for negative unit tests.
+pub fn verify_polar_void_vs_volumetric_warning(
+    polar_has_void_warn: bool,
+    polar_warn_mentions_tridexel: bool,
+    td_eccentric_has_void_warn: bool,
+) -> Result<(), StepError> {
+    if !polar_has_void_warn || !polar_warn_mentions_tridexel {
         return Err(StepError::Assertion(
             "polar simulation on eccentric part must emit PolarRotaryCenterlineVoid warning recommending Tri-Dexel"
                 .to_string(),
         ));
     }
-    if st.td_eccentric_has_void_warn {
+    if td_eccentric_has_void_warn {
         return Err(StepError::Assertion(
             "Tri-Dexel on eccentric part expected no polar centerline-void warning".to_string(),
         ));
@@ -620,17 +789,170 @@ fn then_polar_warns_volumetric_clean(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn then_stubbed_shaft_metrology_separates_stub(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_polar_warns_volumetric_clean(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
-        .rotary_offaxis_metrology
+        .eccentric_polar_void
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rotary_offaxis_metrology".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
+    verify_polar_void_vs_volumetric_warning(
+        st.polar_has_void_warn,
+        st.polar_warn_mentions_tridexel,
+        st.td_eccentric_has_void_warn,
+    )
+}
 
-    for (label, rep_opt) in [
-        ("Cylindrical", st.stub_cyl_report.as_ref()),
-        ("Tri-Dexel", st.stub_td_report.as_ref()),
-    ] {
+// ── Stubbed-Shaft Holding-Stub vs Part-Window Metrology (single project) ─────────────────────────
+
+fn given_stubbed_shaft_metrology_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    let flat_6 = find_starter_flat_endmill(5.5, 6.5)?;
+    let tool_id = flat_6.id.clone();
+    let stub_r = world.rng.f64_step("stub_shaft_r_mm", 11.5, 12.5, 0.5);
+
+    let mut stub_tris = Vec::new();
+    push_x_cylinder_tris(&mut stub_tris, 8.0, 60.0, 0.0, 0.0, stub_r, 64);
+    let stub_stl = encode_binary_stl("bdd_stub_shaft", &stub_tris);
+    let stub_doc =
+        load_mesh_cad_document("stub_shaft.stl", &stub_stl, &MeshImportOptions::default())
+            .map_err(|e| StepError::Execution(format!("load stub_shaft: {e}")))?;
+    let sha = compute_sha256_hex(&stub_stl);
+    world.set_primary_model_bytes("stub_shaft.stl", stub_stl);
+    world.cad_doc = Some(stub_doc);
+
+    let pad = 20.0 - stub_r;
+    {
+        let setup = active_setup_mut(world)?;
+        configure_box_stub_setup(setup, pad, pad, pad);
+    }
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.models = vec![ModelEntry::new("model_stub_shaft", "stub_shaft.stl", &sha)];
+        project.ensure_tool_embedded(&flat_6);
+    }
+    let op_id = {
+        let op = active_op_mut(world)?;
+        op.id = "op_turn".to_string();
+        op.name = "Rotary Turn Part".to_string();
+        op.tool_id = Some(tool_id);
+        op.feed_overrides.spindle_rpm = Some(12_000.0);
+        op.id.clone()
+    };
+
+    let mut b_turn = ToolpathBuilder::new(&op_id);
+    b_turn.rotary_rapid_to(DVec3::new(11.0, 0.0, 32.0), 0.0);
+    let mut cur_deg = 0.0_f64;
+    for &z in &[24.0, 18.0, stub_r] {
+        b_turn.rotary_linear_to(DVec3::new(11.0, 0.0, z), cur_deg, 600.0, z, MotionRole::Cut);
+        cur_deg += 360.0;
+        b_turn.rotary_linear_to(
+            DVec3::new(11.0, 0.0, z),
+            cur_deg,
+            1200.0,
+            z,
+            MotionRole::Cut,
+        );
+        let n_revs = 18usize;
+        for rev in 0..n_revs {
+            let x_next = 11.0 + 52.0 * ((rev + 1) as f64 / n_revs as f64);
+            cur_deg += 360.0;
+            b_turn.rotary_linear_to(
+                DVec3::new(x_next, 0.0, z),
+                cur_deg,
+                1200.0,
+                z,
+                MotionRole::Cut,
+            );
+        }
+        cur_deg += 360.0;
+        b_turn.rotary_linear_to(
+            DVec3::new(63.0, 0.0, z),
+            cur_deg,
+            1200.0,
+            z,
+            MotionRole::Cut,
+        );
+        b_turn.rotary_rapid_to(DVec3::new(63.0, 0.0, 32.0), cur_deg);
+        b_turn.rotary_rapid_to(DVec3::new(11.0, 0.0, 32.0), cur_deg);
+    }
+    let turn_tp = b_turn.finish();
+
+    world.cam_rotary.stubbed_shaft_metrology = Some(StubbedShaftMetrologyState {
+        turn_tp,
+        stub_cyl_report: None,
+        stub_td_report: None,
+    });
+    Ok(())
+}
+
+fn run_stubbed_metrology_sim(world: &mut BddWorld, engine: SimEngineKind) -> Result<(), StepError> {
+    let mut st = world
+        .cam_rotary
+        .stubbed_shaft_metrology
+        .take()
+        .ok_or_else(|| StepError::MissingState("stubbed_shaft_metrology".to_string()))?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_ref = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let empty_cache = ToolpathCache::new(4);
+    let cl = vec![("op_turn".to_string(), st.turn_tp.clone())];
+
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        doc,
+        world.cad_revision,
+        &empty_cache,
+        model_ref,
+        SimResolution::Standard,
+        engine,
+        SimVerificationConfig::default(),
+    );
+    req.cl_override = Some(&cl);
+    req.tolerance_mm = Some(0.05);
+    let sim = world.driver.simulate_setup(req)?;
+    match engine {
+        SimEngineKind::Heightmap => {
+            st.stub_cyl_report = sim.error_report.clone();
+            world.driver_sim_results = vec![sim];
+        }
+        _ => {
+            st.stub_td_report = sim.error_report.clone();
+            world.driver_sim_results.push(sim);
+        }
+    }
+    world.mark_driver_exercised();
+    world.cam_rotary.stubbed_shaft_metrology = Some(st);
+    Ok(())
+}
+
+pub(super) fn when_run_stubbed_polar_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    run_stubbed_metrology_sim(world, SimEngineKind::Heightmap)
+}
+
+pub(super) fn when_run_stubbed_volumetric_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    run_stubbed_metrology_sim(world, SimEngineKind::TriDexel)
+}
+
+/// Verifies stubbed-shaft rotary metrology separates the ~12,800 mm³ chuck holding stub from
+/// machined part surface accuracy (`part_excess_volume_mm3 <= 1,500`, `in_tolerance >= 85%`).
+/// Exposed publicly for negative unit testing.
+pub fn verify_stubbed_shaft_metrology(
+    cyl_report: Option<&StockErrorReport>,
+    td_report: Option<&StockErrorReport>,
+) -> Result<(), StepError> {
+    for (label, rep_opt) in [("Cylindrical", cyl_report), ("Tri-Dexel", td_report)] {
         let rep = rep_opt
             .ok_or_else(|| StepError::Assertion(format!("{label}: missing StockErrorReport")))?;
         let stub_vol = rep.holding_stub_volume_mm3.ok_or_else(|| {
@@ -663,4 +985,13 @@ fn then_stubbed_shaft_metrology_separates_stub(world: &mut BddWorld) -> Result<(
         }
     }
     Ok(())
+}
+
+fn then_stubbed_shaft_metrology_separates_stub(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_rotary
+        .stubbed_shaft_metrology
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("stubbed_shaft_metrology".to_string()))?;
+    verify_stubbed_shaft_metrology(st.stub_cyl_report.as_ref(), st.stub_td_report.as_ref())
 }

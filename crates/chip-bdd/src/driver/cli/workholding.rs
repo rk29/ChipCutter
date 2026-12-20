@@ -439,113 +439,10 @@ impl CliDriver {
         )?;
         let plate_id = added.fixture_id;
 
-        let invalid_pin_rejected = if let Some(bad_grid) = req.invalid_pin_grid {
-            let grid_arg = format!("{},{}", bad_grid.col, bad_grid.row);
-            !run_cli(&[
-                "workholding",
-                "add-pin",
-                &proj_arg,
-                "--fixture",
-                &plate_id,
-                "--grid",
-                &grid_arg,
-                "--setup",
-                &setup_id,
-                "--json",
-            ])
-            .success()
-        } else {
-            false
-        };
+        let (invalid_pin_rejected, invalid_clamp_rejected) =
+            probe_invalid_plate_hardware_cli(&proj_arg, &setup_id, &plate_id, req);
 
-        let invalid_clamp_rejected = if let Some(bad_grid) = req.invalid_clamp_grid {
-            let grid_arg = format!("{},{}", bad_grid.col, bad_grid.row);
-            !run_cli(&[
-                "workholding",
-                "add-plate-clamp",
-                &proj_arg,
-                "--fixture",
-                &plate_id,
-                "--grid",
-                &grid_arg,
-                "--setup",
-                &setup_id,
-                "--json",
-            ])
-            .success()
-        } else {
-            false
-        };
-
-        for pin in &req.pins {
-            let grid_arg = format!("{},{}", pin.grid.col, pin.grid.row);
-            let dia_arg = pin.diameter.value_mm.to_string();
-            let prot_arg = pin.protrusion.value_mm.to_string();
-            let mut args = vec![
-                "workholding",
-                "add-pin",
-                &proj_arg,
-                "--fixture",
-                &plate_id,
-                "--grid",
-                &grid_arg,
-                "--diameter",
-                &dia_arg,
-                "--protrusion",
-                &prot_arg,
-                "--name",
-                &pin.name,
-                "--setup",
-                &setup_id,
-                "--json",
-            ];
-            if pin.is_reference_datum {
-                args.push("--reference-datum");
-            }
-            if req.snap_to_nearest_valid {
-                args.push("--snap");
-            }
-            run_cli_ok(&args, &format!("workholding add-pin '{}'", pin.name))?;
-        }
-
-        for clamp in &req.clamps {
-            let grid_arg = format!("{},{}", clamp.bolt_grid.col, clamp.bolt_grid.row);
-            let yaw_arg = clamp.yaw_deg.to_string();
-            let strap_arg = format!(
-                "{}x{}x{}",
-                clamp.strap_length.value_mm,
-                clamp.strap_width.value_mm,
-                clamp.strap_height.value_mm
-            );
-            let nose_arg = clamp.nose_overhang.value_mm.to_string();
-            let mut args = vec![
-                "workholding",
-                "add-plate-clamp",
-                &proj_arg,
-                "--fixture",
-                &plate_id,
-                "--grid",
-                &grid_arg,
-                "--yaw",
-                &yaw_arg,
-                "--strap",
-                &strap_arg,
-                "--nose",
-                &nose_arg,
-                "--name",
-                &clamp.name,
-                "--setup",
-                &setup_id,
-                "--json",
-            ];
-            if req.snap_to_nearest_valid {
-                args.push("--snap");
-            }
-            run_cli_ok(
-                &args,
-                &format!("workholding add-plate-clamp '{}'", clamp.name),
-            )?;
-        }
+        attach_plate_pins_and_clamps_cli(&proj_arg, &setup_id, &plate_id, req)?;
 
         let val_out = run_cli(&["validate", &proj_arg, "--json"]);
         let val_json: ValidateReportCliJson =
@@ -999,6 +896,128 @@ impl CliDriver {
                 StepError::Assertion("add-block-123 did not persist a fixture".to_string())
             })
     }
+}
+
+fn probe_invalid_plate_hardware_cli(
+    proj_arg: &str,
+    setup_id: &str,
+    plate_id: &str,
+    req: &DriverFixturePlateRequest,
+) -> (bool, bool) {
+    let invalid_pin_rejected = if let Some(bad_grid) = req.invalid_pin_grid {
+        let grid_arg = format!("{},{}", bad_grid.col, bad_grid.row);
+        !run_cli(&[
+            "workholding",
+            "add-pin",
+            proj_arg,
+            "--fixture",
+            plate_id,
+            "--grid",
+            &grid_arg,
+            "--setup",
+            setup_id,
+            "--json",
+        ])
+        .success()
+    } else {
+        false
+    };
+
+    let invalid_clamp_rejected = if let Some(bad_grid) = req.invalid_clamp_grid {
+        let grid_arg = format!("{},{}", bad_grid.col, bad_grid.row);
+        !run_cli(&[
+            "workholding",
+            "add-plate-clamp",
+            proj_arg,
+            "--fixture",
+            plate_id,
+            "--grid",
+            &grid_arg,
+            "--setup",
+            setup_id,
+            "--json",
+        ])
+        .success()
+    } else {
+        false
+    };
+    (invalid_pin_rejected, invalid_clamp_rejected)
+}
+
+fn attach_plate_pins_and_clamps_cli(
+    proj_arg: &str,
+    setup_id: &str,
+    plate_id: &str,
+    req: &DriverFixturePlateRequest,
+) -> Result<(), StepError> {
+    for pin in &req.pins {
+        let grid_arg = format!("{},{}", pin.grid.col, pin.grid.row);
+        let dia_arg = pin.diameter.value_mm.to_string();
+        let prot_arg = pin.protrusion.value_mm.to_string();
+        let mut args = vec![
+            "workholding",
+            "add-pin",
+            proj_arg,
+            "--fixture",
+            plate_id,
+            "--grid",
+            &grid_arg,
+            "--diameter",
+            &dia_arg,
+            "--protrusion",
+            &prot_arg,
+            "--name",
+            &pin.name,
+            "--setup",
+            setup_id,
+            "--json",
+        ];
+        if pin.is_reference_datum {
+            args.push("--reference-datum");
+        }
+        if req.snap_to_nearest_valid {
+            args.push("--snap");
+        }
+        run_cli_ok(&args, &format!("workholding add-pin '{}'", pin.name))?;
+    }
+
+    for clamp in &req.clamps {
+        let grid_arg = format!("{},{}", clamp.bolt_grid.col, clamp.bolt_grid.row);
+        let yaw_arg = clamp.yaw_deg.to_string();
+        let strap_arg = format!(
+            "{}x{}x{}",
+            clamp.strap_length.value_mm, clamp.strap_width.value_mm, clamp.strap_height.value_mm
+        );
+        let nose_arg = clamp.nose_overhang.value_mm.to_string();
+        let mut args = vec![
+            "workholding",
+            "add-plate-clamp",
+            proj_arg,
+            "--fixture",
+            plate_id,
+            "--grid",
+            &grid_arg,
+            "--yaw",
+            &yaw_arg,
+            "--strap",
+            &strap_arg,
+            "--nose",
+            &nose_arg,
+            "--name",
+            &clamp.name,
+            "--setup",
+            setup_id,
+            "--json",
+        ];
+        if req.snap_to_nearest_valid {
+            args.push("--snap");
+        }
+        run_cli_ok(
+            &args,
+            &format!("workholding add-plate-clamp '{}'", clamp.name),
+        )?;
+    }
+    Ok(())
 }
 
 fn fixture_z_ref_cli_arg(z_ref: FixtureZRef) -> &'static str {

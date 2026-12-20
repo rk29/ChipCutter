@@ -2,53 +2,81 @@
 //! Wider-shank reach limits, limited-stickout holder clearance limits,
 //! overhanging bridge 2.5D warning vs avoidance, and standard prismatic bracket zero false warnings.
 
+use chip_cam::{GeneratedToolpath, OperationKind};
 use chip_sim::SimIssueKind;
 
 use super::verify::{
     verify_diagnostics_have_none_of_kinds, verify_toolpath_has_warning_containing,
 };
 use crate::{
+    builders::world_context::active_op_mut,
     registry::{StepError, StepRegistry},
-    steps::common::cached_toolpath,
+    steps::{
+        common::cached_toolpath,
+        params::{EnableDisable, ReachLimitWarnKind},
+    },
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.then(
-        "both 3-axis operations emit reach-limit warnings",
-        then_both_3axis_ops_emit_reach_limit_warnings,
+    reg.given_param(
+        "model overhang avoidance is {toggle:EnableDisable} for the operation",
+        given_model_overhang_avoidance_toggle,
+    );
+    reg.then_param(
+        "the 3-axis operation emits a {kind:ReachLimitWarnKind} reach-limit warning",
+        then_3axis_op_emits_reach_limit_warning,
     );
     reg.then(
-        "the overhang-avoiding 2.5D operations generate safe passes and skip occluded holes",
-        then_overhang_bridge_avoiding_25d_skips_occluded,
+        "the overhang-avoiding milling operation generates non-empty cutting passes",
+        then_overhang_avoiding_milling_generates_passes,
     );
     reg.then(
-        "none of the standard prismatic 2.5D operations emit false overhang warnings",
-        then_prismatic_bracket_emits_zero_overhang_warnings,
+        "the overhang-avoiding drilling operation skips occluded holes and drills one clear hole",
+        then_overhang_avoiding_drilling_skips_occluded,
+    );
+    reg.then(
+        "the standard prismatic 2.5D operation emits zero overhang warnings",
+        then_prismatic_bracket_op_emits_zero_overhang_warnings,
     );
 }
 
-fn then_both_3axis_ops_emit_reach_limit_warnings(world: &mut BddWorld) -> Result<(), StepError> {
-    match world.cam_boundaries.overhang_reach_warn {
-        Some(super::OverhangReachWarnKind::Shank) => then_overhang_wider_shank_warns(world),
-        Some(super::OverhangReachWarnKind::Holder) => then_overhang_limited_stickout_warns(world),
-        None => Err(StepError::MissingState("overhang_reach_warn".to_string())),
+fn given_model_overhang_avoidance_toggle(
+    world: &mut BddWorld,
+    toggle: EnableDisable,
+) -> Result<(), StepError> {
+    let op = active_op_mut(world)?;
+    op.passes.avoid_model_overhangs = matches!(toggle, EnableDisable::Enable);
+    Ok(())
+}
+
+/// Verifies a 3-axis toolpath emitted a reach-limit warning matching `kind` (`Shank` or `Holder`).
+/// Exposed publicly for negative unit testing.
+pub fn verify_3axis_reach_limit_warning(
+    tp: &GeneratedToolpath,
+    kind: ReachLimitWarnKind,
+) -> Result<(), StepError> {
+    match kind {
+        ReachLimitWarnKind::Shank => verify_toolpath_has_warning_containing(
+            tp,
+            &["Reach-limit", "shank"],
+            "3-axis shank reach",
+        ),
+        ReachLimitWarnKind::Holder => verify_toolpath_has_warning_containing(
+            tp,
+            &["Reach-limit", "holder"],
+            "3-axis holder reach",
+        ),
     }
 }
 
-fn then_overhang_wider_shank_warns(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp_adap = cached_toolpath(world, 0, 0, "op_adap3d")?;
-    let tp_wl = cached_toolpath(world, 0, 1, "op_wl3d")?;
-    verify_toolpath_has_warning_containing(
-        &tp_adap,
-        &["Reach-limit", "shank"],
-        "Adaptive3D shank reach",
-    )?;
-    verify_toolpath_has_warning_containing(
-        &tp_wl,
-        &["Reach-limit", "shank"],
-        "Waterline3D shank reach",
-    )
+fn then_3axis_op_emits_reach_limit_warning(
+    world: &mut BddWorld,
+    kind: ReachLimitWarnKind,
+) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "3-axis overhang op")?;
+    verify_3axis_reach_limit_warning(&tp, kind)
 }
 
 pub(super) fn then_volumetric_sim_reports_zero_shank_rubs(
@@ -61,72 +89,72 @@ pub(super) fn then_volumetric_sim_reports_zero_shank_rubs(
     verify_diagnostics_have_none_of_kinds(
         &sim.diagnostics,
         &[SimIssueKind::FluteLengthExceeded],
-        "Wider-shank Adaptive3D + Waterline3D",
+        "Wider-shank 3-axis operation",
     )
 }
 
-fn then_overhang_limited_stickout_warns(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp_adap = cached_toolpath(world, 0, 0, "op_adap_h")?;
-    let tp_wl = cached_toolpath(world, 0, 1, "op_wl_h")?;
-    verify_toolpath_has_warning_containing(
-        &tp_adap,
-        &["Reach-limit", "holder"],
-        "Adaptive3D holder reach",
-    )?;
-    verify_toolpath_has_warning_containing(
-        &tp_wl,
-        &["Reach-limit", "holder"],
-        "Waterline3D holder reach",
-    )
+/// Verifies a 2.5D operation beneath an overhanging bridge emits an overhang warning when avoidance
+/// is disabled. Exposed publicly for negative unit testing.
+pub fn verify_overhang_bridge_default_warning(
+    tp: &GeneratedToolpath,
+    op_kind: OperationKind,
+) -> Result<(), StepError> {
+    let needles: &[&str] = match op_kind {
+        OperationKind::Pocket2D => &["overhanging", "Avoid Model Overhangs"],
+        _ => &["overhanging"],
+    };
+    verify_toolpath_has_warning_containing(tp, needles, &format!("{op_kind:?} overhang default"))
 }
 
 pub(super) fn then_overhang_bridge_default_25d_warns(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    // Setup 1 (avoid=false): all 4 ops must emit overhang warnings
-    for (idx, label, needles) in [
-        (0, "Facing default", &["overhanging"][..]),
-        (
-            1,
-            "Pocket2D default",
-            &["overhanging", "Avoid Model Overhangs"][..],
-        ),
-        (2, "Contour2D default", &["overhanging"][..]),
-        (3, "DrillBore default", &["overhanging"][..]),
-    ] {
-        let tp = cached_toolpath(world, 1, idx, label)?;
-        verify_toolpath_has_warning_containing(&tp, needles, label)?;
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let op_kind = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .and_then(|s| s.operations.get(op_idx))
+        .map(|o| o.kind)
+        .ok_or_else(|| StepError::MissingState("active overhang op".to_string()))?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "2.5D overhang default")?;
+    verify_overhang_bridge_default_warning(&tp, op_kind)
+}
+
+fn then_overhang_avoiding_milling_generates_passes(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "overhang-avoiding milling op")?;
+    if tp.segments_wcs.is_empty() {
+        return Err(StepError::Assertion(
+            "expected non-empty overhang-avoiding milling toolpath".to_string(),
+        ));
     }
     Ok(())
 }
 
-fn then_overhang_bridge_avoiding_25d_skips_occluded(world: &mut BddWorld) -> Result<(), StepError> {
-    // Setup 0 (avoid=true): non-empty safe toolpaths + DrillBore skips occluded hole
-    for (idx, label) in [
-        (0, "Facing safe"),
-        (1, "Pocket2D safe"),
-        (2, "Contour2D safe"),
-    ] {
-        let tp = cached_toolpath(world, 0, idx, label)?;
-        if tp.segments_wcs.is_empty() {
-            return Err(StepError::Assertion(format!(
-                "{label}: expected non-empty overhang-avoiding toolpath"
-            )));
-        }
-    }
-    let tp_drill_safe = cached_toolpath(world, 0, 3, "DrillBore safe")?;
+/// Verifies overhang-avoiding drilling skips occluded hole(s) with a warning and drills exactly 1
+/// clear hole. Exposed publicly for negative unit testing.
+pub fn verify_overhang_avoiding_drilling_skips_occluded(
+    tp: &GeneratedToolpath,
+) -> Result<(), StepError> {
     verify_toolpath_has_warning_containing(
-        &tp_drill_safe,
+        tp,
         &["Skipped hole", "occluded"],
         "DrillBore overhang avoidance",
     )?;
-    if tp_drill_safe.stats.pass_count != 1 {
+    if tp.stats.pass_count != 1 {
         return Err(StepError::Assertion(format!(
             "DrillBore with avoid_model_overhangs=true should drill only 1 clear hole, got {}",
-            tp_drill_safe.stats.pass_count
+            tp.stats.pass_count
         )));
     }
     Ok(())
+}
+
+fn then_overhang_avoiding_drilling_skips_occluded(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "overhang-avoiding drill op")?;
+    verify_overhang_avoiding_drilling_skips_occluded(&tp)
 }
 
 pub(super) fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
@@ -142,27 +170,26 @@ pub(super) fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
             SimIssueKind::TargetModelGouge,
             SimIssueKind::HolderCollision,
         ],
-        "2.5D overhang-avoiding ops beneath bridge",
+        "2.5D overhang-avoiding op beneath bridge",
     )
 }
 
-fn then_prismatic_bracket_emits_zero_overhang_warnings(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    for (idx, label) in [
-        (0, "Facing"),
-        (1, "Pocket2D"),
-        (2, "Contour2D"),
-        (3, "DrillBore"),
-        (4, "ChamferTrace"),
-    ] {
-        let tp = cached_toolpath(world, 0, idx, label)?;
-        if tp.warnings.iter().any(|w| w.contains("overhanging")) {
-            return Err(StepError::Assertion(format!(
-                "Normal prismatic {label} emitted false overhang warning: {:?}",
-                tp.warnings
-            )));
-        }
+/// Verifies a standard non-overhanging prismatic 2.5D operation emits zero overhang warnings.
+/// Exposed publicly for negative unit testing.
+pub fn verify_prismatic_op_zero_overhang_warnings(tp: &GeneratedToolpath) -> Result<(), StepError> {
+    if tp.warnings.iter().any(|w| w.contains("overhanging")) {
+        return Err(StepError::Assertion(format!(
+            "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",
+            tp.warnings
+        )));
     }
     Ok(())
+}
+
+fn then_prismatic_bracket_op_emits_zero_overhang_warnings(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "prismatic 2.5D op")?;
+    verify_prismatic_op_zero_overhang_warnings(&tp)
 }

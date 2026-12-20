@@ -39,8 +39,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air",
         then_lollipop_undercut_preserves_neck_clearance_and_open_air,
     );
-    reg.when_param(
-        "I configure a helical thread milling {fault:ThreadMillFault}",
+    reg.given_param(
+        "a helical thread milling {fault:ThreadMillFault} fault target is configured",
         when_configure_thread_mill_fault,
     );
 }
@@ -522,19 +522,34 @@ pub(super) fn then_undercut_missing_preslot_flags_neck_collisions(
                 .to_string(),
         ));
     }
-    verify_diagnostics_report_issue(
-        &sim.diagnostics,
-        SimIssueKind::FluteLengthExceeded,
-        Some(SimSeverity::CriticalError),
-        Some("op_tslot_no_preslot"),
-        "T-Slot missing pre-slot",
-    )?;
-    verify_diagnostics_report_issue(
-        &sim.diagnostics,
-        SimIssueKind::FluteLengthExceeded,
-        Some(SimSeverity::CriticalError),
-        Some("op_dovetail_no_preslot"),
-        "Dovetail missing pre-slot",
-    )?;
+    let op_ids: Vec<(String, &'static str)> = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(world.active_setup_idx))
+        .map(|s| {
+            s.operations
+                .iter()
+                .filter_map(|op| match op.kind {
+                    OperationKind::SlotUndercut => Some((op.id.clone(), "T-Slot missing pre-slot")),
+                    OperationKind::Dovetail => Some((op.id.clone(), "Dovetail missing pre-slot")),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if op_ids.is_empty() {
+        return Err(StepError::MissingState(
+            "missing-preslot undercut op in active setup".to_string(),
+        ));
+    }
+    for (op_id, label) in &op_ids {
+        verify_diagnostics_report_issue(
+            &sim.diagnostics,
+            SimIssueKind::FluteLengthExceeded,
+            Some(SimSeverity::CriticalError),
+            Some(op_id.as_str()),
+            label,
+        )?;
+    }
     Ok(())
 }

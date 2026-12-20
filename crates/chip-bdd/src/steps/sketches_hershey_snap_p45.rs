@@ -18,7 +18,9 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::params::{
         HersheyFontChoice, SketchPickEntityKind, SketchSnapTarget, VectorErrorFixture,
+        VectorParseErrorKind,
     },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -87,27 +89,27 @@ pub struct SketchesHersheySnapP45State {
 
 /// Registers all `p45-m2` Hershey font, 2D snap/pick, and invalid vector rejection steps.
 pub fn register(reg: &mut StepRegistry) {
-    // Scenario 1: Built-in Hershey single-line fonts
-    reg.when_param(
-        "I place lowercase, digit, and punctuation text using the {font:HersheyFontChoice} single-line font",
+    // Scenario Outline 1: Built-in Hershey single-line fonts
+    reg.when_template(
+        "I place lowercase, digit, and punctuation text at height {height:VarNum} mm using the {font:HersheyFontChoice} single-line font",
         when_place_hershey_lowercase_digits_punct,
     );
-    reg.then(
-        "every built-in single-line engraving font produces open single-pass strokes covering lowercase letters, digits, and punctuation at the generated height",
-        then_all_hershey_fonts_produce_open_strokes,
+    reg.then_template(
+        "the {font:HersheyFontChoice} single-line engraving font produces open single-pass strokes covering lowercase letters, digits, and punctuation at height {height:VarNum} mm",
+        then_single_hershey_font_produces_open_strokes,
     );
 
     // Scenario 2: Mirrored multi-line Hershey signage
-    reg.when(
-        "I place mirrored multi-line single-line engraving text at a generated height",
+    reg.when_template(
+        "I place mirrored multi-line single-line engraving text at height {height:VarNum} mm",
         when_place_mirrored_multiline_hershey,
     );
-    reg.then(
-        "the engraved strokes are arranged across multiple lines and horizontally mirrored within the expected bounding width",
+    reg.then_template(
+        "the engraved strokes span two stacked lines for height {height:VarNum} mm with horizontally mirrored X extents",
         then_mirrored_multiline_strokes_verified,
     );
 
-    // Scenario 3: 2D sketch snapping
+    // Scenario Outline 3: 2D sketch snapping
     reg.given(
         "a pure-2D sketch containing lines and a circle at generated coordinates",
         given_sketch_with_lines_and_circle_for_snapping,
@@ -116,12 +118,12 @@ pub fn register(reg: &mut StepRegistry) {
         "I snap a sketch point near the {target:SketchSnapTarget} target",
         when_snap_sketch_point_near_target,
     );
-    reg.then(
-        "each sketch snap resolves to the exact geometric target coordinates within tolerance",
-        then_each_sketch_snap_resolves_accurately,
+    reg.then_param(
+        "the {target:SketchSnapTarget} sketch snap resolves to the exact geometric target coordinates within tolerance",
+        then_single_sketch_snap_resolves,
     );
 
-    // Scenario 4: 2D sketch entity picking
+    // Scenario Outline 4: 2D sketch entity picking
     reg.given(
         "a pure-2D sketch containing a line, an arc, a circle, a rectangle, and text at generated coordinates",
         given_sketch_with_five_entities_for_picking,
@@ -130,23 +132,23 @@ pub fn register(reg: &mut StepRegistry) {
         "I pick the {entity:SketchPickEntityKind} entity in the 2D sketch",
         when_pick_sketch_entity,
     );
-    reg.then(
-        "each 2D sketch pick identifies the exact targeted sketch entity",
-        then_each_sketch_pick_identifies_exact_entity,
+    reg.then_param(
+        "the 2D sketch pick identifies the exact targeted {entity:SketchPickEntityKind} entity",
+        then_single_sketch_pick_identifies_exact_entity,
     );
 
-    // Scenario 5: Empty DXF & malformed SVG rejection
+    // Scenario Outlines 5 & DXF/SVG error: Empty/malformed DXF & SVG rejection
     reg.given_param(
         "{fixture:VectorErrorFixture} on disk",
         given_vector_error_fixture_on_disk,
     );
     reg.when(
-        "I attempt to import each invalid vector file",
-        when_attempt_import_each_invalid_vector_file,
+        "I attempt to import the invalid vector file",
+        when_attempt_import_invalid_vector_file,
     );
     reg.then_param(
-        "attempting to import rejects the {fault:VectorErrorFixture} with a clear error",
-        then_attempt_import_rejects_vector_fault,
+        "attempting to import the invalid vector file fails with a {error_kind:VectorParseErrorKind} error",
+        then_attempt_import_fails_with_vector_parse_error,
     );
 }
 
@@ -195,16 +197,11 @@ const HERSHEY_FULL_SAMPLE: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqr
 
 fn when_place_hershey_lowercase_digits_punct(
     world: &mut BddWorld,
-    font: HersheyFontChoice,
+    args: &StepArgs,
 ) -> Result<(), StepError> {
-    let cap_h = match world.sketches.p45_m2.hershey_cap_height_mm {
-        Some(h) => h,
-        None => {
-            let h = world.rng.f64_step("hershey_cap_h_mm", 6.0, 12.0, 1.0);
-            world.sketches.p45_m2.hershey_cap_height_mm = Some(h);
-            h
-        }
-    };
+    let font = args.param::<HersheyFontChoice>("font")?;
+    let cap_h = args.var_num("height")?;
+    world.sketches.p45_m2.hershey_cap_height_mm = Some(cap_h);
     let font_kind = font.to_font_kind();
     let _label = font_kind.label();
 
@@ -236,6 +233,8 @@ fn when_place_hershey_lowercase_digits_punct(
         .find(|s| s.id == sketch_id)
         .map_or(0, |s| s.regions.len());
     world.project = Some(project);
+    world.record_observation("hershey_stroke_count", strokes.len().to_string());
+    world.record_observation("hershey_region_count", region_count.to_string());
 
     world.sketches.p45_m2.hershey_observations.insert(
         font,
@@ -249,8 +248,55 @@ fn when_place_hershey_lowercase_digits_punct(
     Ok(())
 }
 
+/// Verifies a single Hershey font produced open single-pass strokes covering lowercase, digits,
+/// and punctuation at the expected cap height with zero filled outline regions.
+pub fn verify_single_hershey_font_open_strokes(
+    obs: &HersheyFontObservation,
+    expected_cap_height_mm: f64,
+) -> Result<(), StepError> {
+    let font = obs.font;
+    if obs.region_count != 0 {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} single-line font unexpectedly produced {} filled outline region(s)",
+            obs.region_count
+        )));
+    }
+    if obs.strokes.len() < 80 {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} produced too few stroke chains ({}) for full lowercase/digit/punctuation text",
+            obs.strokes.len()
+        )));
+    }
+    let open_count = obs.strokes.iter().filter(|p| !p.closed).count();
+    if open_count < 50 {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} single-line font produced only {open_count} open strokes (expected >= 50)"
+        )));
+    }
+    let bb = polylines_aabb(&obs.strokes);
+    if !bb.is_valid() {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} produced invalid stroke bounding box"
+        )));
+    }
+    if (bb.max.y - expected_cap_height_mm).abs() > 0.25 * expected_cap_height_mm {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} cap height max.y={:.3} mm differs from expected {:.3} mm",
+            bb.max.y, expected_cap_height_mm
+        )));
+    }
+    if bb.min.y >= -0.05 * expected_cap_height_mm {
+        return Err(StepError::Assertion(format!(
+            "Hershey {font:?} missing lowercase descenders (min.y={:.3} mm)",
+            bb.min.y
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies all 4 built-in Hershey fonts produced open single-pass strokes covering lowercase,
 /// digits, and punctuation at the generated cap height with zero filled outline regions.
+#[cfg(test)]
 pub fn verify_all_hershey_fonts_open_strokes(
     observations: &BTreeMap<HersheyFontChoice, HersheyFontObservation>,
 ) -> Result<(), StepError> {
@@ -264,61 +310,34 @@ pub fn verify_all_hershey_fonts_open_strokes(
         let obs = observations.get(&font).ok_or_else(|| {
             StepError::Assertion(format!("missing Hershey font observation for {font:?}"))
         })?;
-        if obs.region_count != 0 {
-            return Err(StepError::Assertion(format!(
-                "Hershey {font:?} single-line font unexpectedly produced {} filled outline region(s)",
-                obs.region_count
-            )));
-        }
-        // 80+ glyphs across lowercase/uppercase/digits/punctuation produce well over 100 stroke chains.
-        if obs.strokes.len() < 80 {
-            return Err(StepError::Assertion(format!(
-                "Hershey {font:?} produced too few stroke chains ({}) for full lowercase/digit/punctuation text",
-                obs.strokes.len()
-            )));
-        }
-        let open_count = obs.strokes.iter().filter(|p| !p.closed).count();
-        if open_count < 50 {
-            return Err(StepError::Assertion(format!(
-                "Hershey {font:?} single-line font produced only {open_count} open strokes (expected >= 50)"
-            )));
-        }
-        let bb = polylines_aabb(&obs.strokes);
-        if !bb.is_valid() {
-            return Err(StepError::Assertion(format!(
-                "Hershey {font:?} produced invalid stroke bounding box"
-            )));
-        }
-        // Uppercase caps reach ~cap_height and lowercase descenders reach ~-0.29*cap_height.
-        let expected_max_y = obs.cap_height_mm;
-        if (bb.max.y - expected_max_y).abs() > 0.25 * obs.cap_height_mm {
-            return Err(StepError::Assertion(format!(
-                "Hershey {font:?} cap height max.y={:.3} mm differs from generated {:.3} mm",
-                bb.max.y, expected_max_y
-            )));
-        }
-        if bb.min.y >= -0.05 * obs.cap_height_mm {
-            return Err(StepError::Assertion(format!(
-                "Hershey {font:?} missing lowercase descenders (min.y={:.3} mm)",
-                bb.min.y
-            )));
-        }
+        verify_single_hershey_font_open_strokes(obs, obs.cap_height_mm)?;
     }
     Ok(())
 }
 
-fn then_all_hershey_fonts_produce_open_strokes(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_all_hershey_fonts_open_strokes(&world.sketches.p45_m2.hershey_observations)
+fn then_single_hershey_font_produces_open_strokes(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let font = args.param::<HersheyFontChoice>("font")?;
+    let expected_h = args.var_num("height")?;
+    let obs = world
+        .sketches
+        .p45_m2
+        .hershey_observations
+        .get(&font)
+        .ok_or_else(|| StepError::MissingState(format!("Hershey observation for {font:?}")))?;
+    verify_single_hershey_font_open_strokes(obs, expected_h)
 }
 
 // ── Scenario 2: Mirrored multi-line single-line engraving signage ────────────────────────────────
 
-fn when_place_mirrored_multiline_hershey(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap_h = world
-        .rng
-        .f64_step("hershey_mirror_cap_h_mm", 8.0, 14.0, 1.0);
+fn when_place_mirrored_multiline_hershey(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let cap_h = args.var_num("height")?;
     let line_spacing_factor = 1.35;
-    // Asymmetric lettering ("FL7\n29") so horizontal mirroring produces a provably reflected layout.
     let content = "FL7\n29".to_string();
 
     let (mut project, sketch_id) = take_or_init_lettering_project(world);
@@ -351,6 +370,12 @@ fn when_place_mirrored_multiline_hershey(world: &mut BddWorld) -> Result<(), Ste
     world.project = Some(project);
 
     let unmirrored_reference_strokes = unmirrored_spec.evaluate_polylines(None);
+    let m_bb = polylines_aabb(&mirrored_strokes);
+    world.record_observation(
+        "mirrored_x_range_mm",
+        format!("[{:.3}, {:.3}]", m_bb.min.x, m_bb.max.x),
+    );
+    world.record_observation("mirrored_y_span_mm", format!("{:.3}", m_bb.size().y));
     world.sketches.p45_m2.mirrored_multiline = Some(MirroredMultilineObservation {
         cap_height_mm: cap_h,
         line_spacing_factor,
@@ -410,13 +435,23 @@ pub fn verify_mirrored_multiline_hershey(
     Ok(())
 }
 
-fn then_mirrored_multiline_strokes_verified(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_mirrored_multiline_strokes_verified(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected_h = args.var_num("height")?;
     let obs = world
         .sketches
         .p45_m2
         .mirrored_multiline
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mirrored_multiline observation".to_string()))?;
+    if (obs.cap_height_mm - expected_h).abs() > 1e-3 {
+        return Err(StepError::Assertion(format!(
+            "mirrored Hershey height {:.3} mm != expected {expected_h:.3} mm",
+            obs.cap_height_mm
+        )));
+    }
     verify_mirrored_multiline_hershey(obs)
 }
 
@@ -622,8 +657,19 @@ pub fn verify_sketch_snap_observations(
     Ok(())
 }
 
-fn then_each_sketch_snap_resolves_accurately(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_snap_observations(&world.sketches.p45_m2.snap_observations, 6, 1e-4)
+fn then_single_sketch_snap_resolves(
+    world: &mut BddWorld,
+    target: SketchSnapTarget,
+) -> Result<(), StepError> {
+    let matching: Vec<SketchSnapObservation> = world
+        .sketches
+        .p45_m2
+        .snap_observations
+        .iter()
+        .filter(|o| o.target == target)
+        .cloned()
+        .collect();
+    verify_sketch_snap_observations(&matching, 1, 1e-4)
 }
 
 // ── Scenario 4: Interactive 2D sketch entity picking (`IP` + `GUI`; `CLI`/`MCP` -> N/A) ──────────
@@ -873,32 +919,48 @@ pub fn verify_sketch_pick_observations(
     Ok(())
 }
 
-fn then_each_sketch_pick_identifies_exact_entity(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_pick_observations(&world.sketches.p45_m2.pick_observations, 5)
+fn then_single_sketch_pick_identifies_exact_entity(
+    world: &mut BddWorld,
+    entity: SketchPickEntityKind,
+) -> Result<(), StepError> {
+    let matching: Vec<SketchPickObservation> = world
+        .sketches
+        .p45_m2
+        .pick_observations
+        .iter()
+        .filter(|o| o.entity_kind == entity)
+        .cloned()
+        .collect();
+    verify_sketch_pick_observations(&matching, 1)
 }
 
-// ── Scenario 5: Empty DXF & malformed SVG rejection (all 4 drivers) ──────────────────────────────
+// ── Scenario 5 & DXF/SVG invalid vector rejection (all 4 drivers) ────────────────────────────────
 
 fn given_vector_error_fixture_on_disk(
     world: &mut BddWorld,
     fixture: VectorErrorFixture,
 ) -> Result<(), StepError> {
     let payload = match fixture {
+        VectorErrorFixture::MalformedDxfFile => {
+            b"NOT_A_VALID_GROUP_CODE\nCORRUPT_DXF_CONTENT\n".to_vec()
+        }
+        VectorErrorFixture::MalformedSvgFile => b"THIS IS DEFINITELY NOT AN SVG DOCUMENT".to_vec(),
         VectorErrorFixture::EmptyDxfFile => Vec::new(),
         VectorErrorFixture::MalformedSvgXml => {
             b"<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M 0 0 L 10 10\" unclosed".to_vec()
         }
     };
+    world.sketches.p45_m2.pending_vector_errors.clear();
+    world.sketches.p45_m2.vector_error_results.clear();
     world
         .sketches
         .p45_m2
         .pending_vector_errors
         .insert(fixture, payload);
-    world.sketches.p45_m2.vector_error_results.remove(&fixture);
     Ok(())
 }
 
-fn when_attempt_import_each_invalid_vector_file(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_import_invalid_vector_file(world: &mut BddWorld) -> Result<(), StepError> {
     let fixtures: Vec<(VectorErrorFixture, Vec<u8>)> = world
         .sketches
         .p45_m2
@@ -908,16 +970,18 @@ fn when_attempt_import_each_invalid_vector_file(world: &mut BddWorld) -> Result<
         .collect();
     if fixtures.is_empty() {
         return Err(StepError::MissingState(
-            "pending invalid vector fixtures".to_string(),
+            "pending invalid vector fixture".to_string(),
         ));
     }
     for (fixture, payload) in fixtures {
         let err = match fixture {
-            VectorErrorFixture::EmptyDxfFile => world
+            VectorErrorFixture::MalformedDxfFile | VectorErrorFixture::EmptyDxfFile => world
                 .driver
                 .import_dxf(&payload, VectorImportUnits::Millimeters, 0.05)?
                 .err(),
-            VectorErrorFixture::MalformedSvgXml => world.driver.import_svg(&payload, 96.0)?.err(),
+            VectorErrorFixture::MalformedSvgFile | VectorErrorFixture::MalformedSvgXml => {
+                world.driver.import_svg(&payload, 96.0)?.err()
+            }
         };
         world.mark_driver_exercised();
         world
@@ -929,7 +993,33 @@ fn when_attempt_import_each_invalid_vector_file(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-/// Verifies `err` is `Some(non_empty)` rejecting an empty DXF or malformed SVG vector file.
+/// Verifies `err` is `Some(non_empty)` matching the expected `VectorParseErrorKind`.
+pub fn verify_vector_parse_error(
+    error_kind: VectorParseErrorKind,
+    fixture: VectorErrorFixture,
+    err: Option<&str>,
+) -> Result<(), StepError> {
+    let expected_dxf = matches!(
+        fixture,
+        VectorErrorFixture::MalformedDxfFile | VectorErrorFixture::EmptyDxfFile
+    );
+    match error_kind {
+        VectorParseErrorKind::DxfParseError if !expected_dxf => {
+            return Err(StepError::Assertion(format!(
+                "expected DXF parse error, but fixture {fixture:?} is not a DXF file"
+            )));
+        }
+        VectorParseErrorKind::SvgParseError if expected_dxf => {
+            return Err(StepError::Assertion(format!(
+                "expected SVG parse error, but fixture {fixture:?} is not an SVG file"
+            )));
+        }
+        _ => {}
+    }
+    verify_vector_error_fixture_rejected(fixture, err)
+}
+
+/// Verifies `err` is `Some(non_empty)` rejecting an empty/malformed DXF or SVG vector file.
 pub fn verify_vector_error_fixture_rejected(
     fault: VectorErrorFixture,
     err: Option<&str>,
@@ -947,15 +1037,16 @@ pub fn verify_vector_error_fixture_rejected(
     Ok(())
 }
 
-fn then_attempt_import_rejects_vector_fault(
+fn then_attempt_import_fails_with_vector_parse_error(
     world: &mut BddWorld,
-    fault: VectorErrorFixture,
+    error_kind: VectorParseErrorKind,
 ) -> Result<(), StepError> {
-    let err = world
+    let (&fixture, err_opt) = world
         .sketches
         .p45_m2
         .vector_error_results
-        .get(&fault)
-        .and_then(Option::as_deref);
-    verify_vector_error_fixture_rejected(fault, err)
+        .iter()
+        .next()
+        .ok_or_else(|| StepError::MissingState("vector_error_results".to_string()))?;
+    verify_vector_parse_error(error_kind, fixture, err_opt.as_deref())
 }

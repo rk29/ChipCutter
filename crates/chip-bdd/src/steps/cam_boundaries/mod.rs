@@ -14,16 +14,22 @@ mod verify;
 
 use crate::{
     registry::{StepError, StepRegistry},
+    steps::params::CamBoundaryGenWarningKind,
     world::BddWorld,
 };
 
+#[cfg(test)]
+pub use overhang_clearance::{
+    verify_3axis_reach_limit_warning, verify_overhang_avoiding_drilling_skips_occluded,
+    verify_overhang_bridge_default_warning, verify_prismatic_op_zero_overhang_warnings,
+};
 pub use state::{BoundaryGenWarnKind, CamBoundariesState, OverhangReachWarnKind, ThreadFaultKind};
 
 /// Registers all boundary, overhang, and undercut/thread-verification BDD steps.
 pub fn register(reg: &mut StepRegistry) {
-    reg.then(
-        "toolpath generation emits a diagnostic warning",
-        then_toolpath_gen_emits_diagnostic_warning,
+    reg.then_param(
+        "toolpath generation emits a {kind:CamBoundaryGenWarningKind} CAM warning",
+        then_cam_boundary_warning,
     );
     bounds_3d_silhouette::register(reg);
     bounds_3d_regions::register(reg);
@@ -32,26 +38,26 @@ pub fn register(reg: &mut StepRegistry) {
     undercut_thread_sim::register(reg);
 }
 
-fn then_toolpath_gen_emits_diagnostic_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::cam_rotary::try_verify_rotary_gen_warning(world) {
-        return res;
-    }
-    match world.cam_boundaries.boundary_gen_warn {
-        Some(BoundaryGenWarnKind::EmptySelectedRegions) => {
+fn then_cam_boundary_warning(
+    world: &mut BddWorld,
+    kind: CamBoundaryGenWarningKind,
+) -> Result<(), StepError> {
+    match kind {
+        CamBoundaryGenWarningKind::EmptySelectedRegionsFallback => {
             bounds_3d_silhouette::then_selected_regions_emits_fallback_warning(world)
         }
-        Some(BoundaryGenWarnKind::CollapsedModelBoundingBox) => {
+        CamBoundaryGenWarningKind::CollapsedModelBoundingBox => {
             bounds_3d_regions::then_collapsed_model_bounding_box_warns(world)
         }
-        Some(BoundaryGenWarnKind::OverhangBridge25d) => {
-            overhang_clearance::then_overhang_bridge_default_25d_warns(world)
-        }
-        Some(BoundaryGenWarnKind::NarrowSlotHelicalFallback) => {
+        CamBoundaryGenWarningKind::NarrowSlotHelicalFallback => {
             crate::steps::cam_2d::then_narrow_slot_helical_fallback_warns(world)
         }
-        None => Err(StepError::MissingState(
-            "expected toolpath generation diagnostic warning state".to_string(),
-        )),
+        CamBoundaryGenWarningKind::OverhangingGeometry => {
+            overhang_clearance::then_overhang_bridge_default_25d_warns(world)
+        }
+        CamBoundaryGenWarningKind::WrappedContourExceeds360 => {
+            crate::steps::cam_rotary::then_wrap_over_360_warns(world)
+        }
     }
 }
 

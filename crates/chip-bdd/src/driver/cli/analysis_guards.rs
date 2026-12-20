@@ -3,8 +3,10 @@
 
 use std::path::Path;
 
-use chip_cad::{CadDocument, FaceId, MeasurementResult};
-use chip_cam::{OperationKind, OperationStatus, ReachAnalysisResult, ReachHighlightFace};
+use chip_cad::{CadDocument, EdgeId, FaceId, MeasurementResult};
+use chip_cam::{
+    OperationKind, OperationStatus, ReachAnalysisResult, ReachHighlightEdge, ReachHighlightFace,
+};
 use chip_cli::CliRunOutput;
 use chip_machines::MachineDefinition;
 use chip_post::{PostError, PostProfile};
@@ -159,7 +161,19 @@ impl CliDriver {
                     detail: f.detail,
                 })
                 .collect(),
-            highlight_edges: Vec::new(),
+            highlight_edges: parsed
+                .edge_issues
+                .into_iter()
+                .map(|e| ReachHighlightEdge {
+                    edge_id: e.edge_id.map(EdgeId),
+                    kind: parse_reach_issue_kind(&e.kind),
+                    severity: parse_reach_severity(&e.severity),
+                    segments_world: Vec::new(),
+                    measured_value_mm: e.measured_value_mm,
+                    limit_value_mm: e.limit_value_mm,
+                    detail: e.detail,
+                })
+                .collect(),
         })
     }
 

@@ -47,23 +47,31 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     Then volumetric stock simulation reports zero critical-crashes-or-gouges
     And volumetric stock simulation reports zero thread-mill-flute-reach-diagnostics
 
-  Scenario: Simulating a thread mill plunging into solid stock or exceeding neck reach reports critical diagnostics
+  Scenario: Simulating a thread mill plunging into solid stock without a pilot hole reports a critical unsafe-plunge diagnostic
     Given a pure-2d setup with deep-rectangular-box stock
     And a helical-thread-mill operation with a thread-mill cutter
     And the operation uses thread-mill-fault-target
-    When I configure a helical thread milling un-drilled-plunge-into-solid-stock
-    And I run volumetric-3d stock simulation
-    And I configure a helical thread milling over-depth-exceeding-neck-reach
-    And I run volumetric-3d stock simulation
+    And a helical thread milling un-drilled-plunge-into-solid-stock fault target is configured
+    When I run volumetric-3d stock simulation
     Then volumetric stock simulation reports critical unsafe-plunge diagnostic
-    And setup stock simulation reports any flute-reach diagnostic
 
-  Scenario: Simulating an undercut slot or dovetail without a pre-slotted entry throat flags a critical neck collision
+  Scenario: Simulating a thread mill exceeding cutter neck reach reports a flute-reach diagnostic
     Given a pure-2d setup with deep-rectangular-box stock
-    And a slot-undercut operation with a slot-mill cutter
-    And the operation uses missing-preslot-undercut
-    And a dovetail operation with a dovetail-cutter cutter
+    And a helical-thread-mill operation with a thread-mill cutter
+    And the operation uses thread-mill-fault-target
+    And a helical thread milling over-depth-exceeding-neck-reach fault target is configured
+    When I run volumetric-3d stock simulation
+    Then setup stock simulation reports any flute-reach diagnostic
+
+  Scenario Outline: Simulating a <operation> without a pre-slotted entry throat flags a critical neck collision
+    Given a pure-2d setup with deep-rectangular-box stock
+    And a <operation> operation with a <cutter> cutter
     And the operation uses missing-preslot-undercut
     When I generate toolpaths for the setup
     And I run volumetric-3d stock simulation
     Then volumetric stock simulation reports critical neck-reach-collision diagnostics
+
+    Examples:
+      | operation     | cutter          |
+      | slot-undercut | slot-mill       |
+      | dovetail      | dovetail-cutter |

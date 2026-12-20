@@ -31,6 +31,7 @@ pub struct DerivedPresetMismatchRequest {
 }
 
 /// Captured metrics for mismatch detection, derived preset upgrade, override preservation, and Undo.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct DerivedPresetMismatchOutcome {
     pub initial_preset_id: String,

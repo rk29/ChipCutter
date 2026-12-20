@@ -5,18 +5,24 @@ Feature: 2D Sheet Nesting, Grain-Direction Rotation, and Shared Holding Tabs
   So that sheet goods are used efficiently while keeping every cutout securely held during final breakthrough
 
   Scenario: Nest multiple parts and instances onto a fixed sheet respecting tool-diameter clearance, border margin, and optional stock sizing
-    Given a multi-model project with multiple part models and requested instance quantities in one 3-axis setup
-    When I nest the setup parts onto a fixed sheet with generated tool-diameter clearance, border margin, and sheet stock sizing
-    Then every placed part fits inside the sheet border margin with at least the required tool-diameter clearance between neighbors
+    Given a variable "clearance" with an arbitrary value between 4 and 6
+    And a variable "margin" with an arbitrary value between 6 and 10
+    And a multi-model project with multiple part models and requested instance quantities in one 3-axis setup
+    When I nest the setup parts onto a fixed sheet with clearance $clearance mm and border margin $margin mm
+    Then every placed part fits inside the $margin mm sheet border margin with at least $clearance mm clearance between neighbors
     And the setup stock dimensions match the configured nesting sheet
 
-  Scenario: Enforce grain-direction rotation rules during sheet nesting across locked, grain-parallel, orthogonal, and angle-step modes
+  Scenario Outline: Enforce grain-direction rotation rules during sheet nesting
     Given a multi-model project with elongated part models in one 3-axis setup
-    When I nest the setup parts under locked grain-direction rotation mode
-    And I nest the setup parts under grain-parallel grain-direction rotation mode
-    And I nest the setup parts under orthogonal grain-direction rotation mode
-    And I nest the setup parts under angle-step grain-direction rotation mode
-    Then every grain-direction rotation mode restricts each placed part orientation strictly to its allowed rotation angles
+    When I nest the setup parts under <mode> grain-direction rotation mode
+    Then the <mode> grain-direction rotation mode restricts each placed part orientation strictly to its allowed rotation angles
+
+    Examples:
+      | mode           |
+      | locked         |
+      | grain-parallel |
+      | orthogonal     |
+      | angle-step     |
 
   Scenario: Report unplaced overflow parts clearly without silently discarding parts when requested quantities exceed sheet capacity
     Given a multi-model project with requested part quantities exceeding the available fixed sheet capacity
@@ -34,7 +40,14 @@ Feature: 2D Sheet Nesting, Grain-Direction Rotation, and Shared Holding Tabs
     Then the contour toolpath lifts over every shared holding tab bridge between adjacent nested parts
     And uncut bridge material remains intact at every shared holding tab location in stock simulation
 
-  Scenario: Reject non-positive sheet dimensions or invalid tool spacing cleanly
+  Scenario Outline: Reject an invalid sheet nesting parameter without altering existing placements
     Given a multi-model project with multiple part models placed independently in one 3-axis setup
-    When I attempt to nest the setup parts with non-positive sheet dimensions or invalid tool spacing
-    Then the invalid sheet nesting request is rejected with a clear error without modifying existing placements
+    When I attempt to nest the setup parts with <nest_fault>
+    Then the sheet nesting request fails with a <nest_fault> error without modifying existing placements
+
+    Examples:
+      | nest_fault                |
+      | non-positive-sheet-width  |
+      | non-positive-sheet-height |
+      | negative-tool-clearance   |
+      | negative-border-margin    |

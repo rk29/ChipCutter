@@ -4,11 +4,10 @@
 
 use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
-    AdaptiveClearingParams, AvoidRegionConfig, BoxAnchor27, FacingParams, FixedBoxXyAlign,
-    FixedBoxZAlign, FixtureBody, FixtureKind, GeometrySelectionItem, HeightReference, HeightSpec,
-    MachiningBoundaryMode, OperationRotaryMode, PocketStrategyKind, Rotary4AxisPattern,
+    AdaptiveClearingParams, BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind,
+    GeometrySelectionItem, HeightReference, HeightSpec, PocketStrategyKind, Rotary4AxisPattern,
     RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, SegmentMotion3D, SharedAvoidRegion,
-    StockAxis, StockConfig, StrategyParams, ToolContainmentMode, WcsOriginMode,
+    StockAxis, StockConfig, StrategyParams, WcsOriginMode,
 };
 use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
 use chip_math::{Aabb2, DVec2, DVec3, ParamLength};
@@ -550,14 +549,7 @@ fn attach_bridge_toe_clamp_across_rapids(world: &mut BddWorld) -> Result<(), Ste
     world.cursor.active_fixture_idx = Some(setup.fixtures.len().saturating_sub(1));
     world.cursor.sim_plan.preferred_resolution = Some(SimResolution::Standard);
     world.cursor.sim_plan.preferred_engine = Some(SimEngineKind::Heightmap);
-    world.keepout_reach.rapid_avoid = Some(RapidAvoidState {
-        clamp_id,
-        rapid_avoid_enabled: false,
-        lifts_off: 0,
-        lifts_on: 0,
-        collision_off: false,
-        collision_on: false,
-    });
+    world.keepout_reach.rapid_avoid = Some(RapidAvoidState { clamp_id });
     Ok(())
 }
 
@@ -831,12 +823,6 @@ pub(super) fn apply_setups_post_pass_modifier(
     modifier: OpPassModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::AvoidAllSetupFixtures => {
-            crate::steps::keepout_reach::setup_fixture_trimmed_25d_and_3d(world)
-        }
-        OpPassModifier::IndexedOppositeAngleFixtureAvoidance => {
-            apply_indexed_opposite_angle_fixture_avoidance(world)
-        }
         OpPassModifier::SharedFacePocketRegion => apply_shared_face_pocket_region(world),
         OpPassModifier::TwoZoneAcrossStockPockets => apply_two_zone_across_stock_pockets(world),
         OpPassModifier::CentralThroughCutPocket => apply_central_through_cut_pocket(world),
@@ -844,44 +830,6 @@ pub(super) fn apply_setups_post_pass_modifier(
             "unexpected setups/post pass modifier: {other:?}"
         ))),
     }
-}
-
-fn apply_indexed_opposite_angle_fixture_avoidance(world: &mut BddWorld) -> Result<(), StepError> {
-    let radial_clr = world.rng.f64_step("radial_clearance_mm", 0.4, 0.8, 0.2);
-    let cut_depth = world.rng.f64_step("face_cut_depth_mm", 1.5, 2.5, 0.5);
-
-    let mut face_p = FacingParams::default();
-    face_p.boundary.boundary_mode = MachiningBoundaryMode::ModelBoundingBox;
-    face_p.boundary.tool_containment = ToolContainmentMode::ToolInsideBoundary;
-    face_p.boundary.model_bounds_offset_x_neg = ParamLength::from_mm(-2.0);
-
-    let op_180 = {
-        let op_0 = active_op_mut(world)?;
-        op_0.id = "op_a0".to_string();
-        op_0.name = "Face A0".to_string();
-        op_0.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 0.0 };
-        op_0.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op_0.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
-        op_0.strategy = Some(StrategyParams::Facing(face_p));
-        op_0.avoid = AvoidRegionConfig {
-            avoid_all_fixtures: true,
-            radial_clearance: ParamLength::from_mm(radial_clr),
-            axial_clearance: ParamLength::from_mm(0.5),
-            ..AvoidRegionConfig::default()
-        };
-        let mut op_180 = op_0.clone();
-        op_180.id = "op_a180".to_string();
-        op_180.name = "Face A180".to_string();
-        op_180.rotary = OperationRotaryMode::Indexed3Plus1 { angle_deg: 180.0 };
-        op_180
-    };
-
-    let setup = active_setup_mut(world)?;
-    setup.operations.push(op_180);
-    if let Some(st) = world.keepout_reach.indexed_fixture_avoid.as_mut() {
-        st.min_clearance_mm = 3.0 + radial_clr - 0.15;
-    }
-    Ok(())
 }
 
 fn apply_shared_face_pocket_region(world: &mut BddWorld) -> Result<(), StepError> {

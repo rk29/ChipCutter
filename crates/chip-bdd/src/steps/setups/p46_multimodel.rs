@@ -12,71 +12,76 @@ use crate::{
         P46CoreOutcome, P46CoreRequest, P46PartBounds, P46PoseReport, P46PoseReq, P46ZGroundMode,
     },
     registry::{StepError, StepRegistry},
+    steps::params::{MultiModelAlignPlane, MultiModelArrangeFault, MultiModelPoseOp},
+    template::StepArgs,
     world::BddWorld,
 };
 
 const TOL_MM: f64 = 0.08;
 
 pub fn register(reg: &mut StepRegistry) {
-    // Scenario 1 (note: `a multi-model project with multiple part models placed independently in one 3-axis setup`
-    // is already registered in `multi_model.rs`)
-    reg.when(
-        "I arrange the setup parts in a linear row with generated spacing and stock-bottom grounding",
+    // Scenarios 1a, 1b, 1c: Linear X, Wrapped 2D Grid, Linear Y arrangement
+    reg.when_template(
+        "I arrange the setup parts in a linear row with gap {gap:VarNum} mm and stock-bottom grounding",
         when_arrange_linear_row,
     );
-    reg.when(
-        "I arrange the setup parts in a wrapped two-dimensional grid with generated spacing and stock-bottom grounding",
+    reg.then_template(
+        "every linearly arranged part model is spaced by {gap:VarNum} mm along X and grounded to the stock bottom",
+        then_verify_linear_x_arranged_parts,
+    );
+    reg.when_template(
+        "I arrange the setup parts in a wrapped 2D grid with gap {gap:VarNum} mm and stock-bottom grounding",
         when_arrange_wrapped_grid,
     );
-    reg.then(
-        "every arranged part model is non-overlapping with the configured spacing and grounded to the stock bottom",
-        then_verify_arranged_parts,
+    reg.then_template(
+        "every grid-arranged part model is non-overlapping with {gap:VarNum} mm row and column spacing grounded to stock bottom",
+        then_verify_wrapped_grid_arranged_parts,
     );
-    reg.when(
-        "I arrange the setup parts in a linear Y column with generated spacing and stock-bottom grounding",
+    reg.when_template(
+        "I arrange the setup parts in a linear Y column with gap {gap:VarNum} mm and stock-bottom grounding",
         when_arrange_linear_y_column,
     );
-    reg.then(
-        "every arranged part model is stacked along Y with the configured spacing, centered in X, and grounded to the stock bottom",
+    reg.then_template(
+        "every arranged part model is stacked along Y with gap {gap:VarNum} mm, centered in X, and grounded to the stock bottom",
         then_verify_linear_y_arranged_parts,
     );
 
-    // Scenario 2
+    // Scenario Outline 2: Align subset to single shared reference plane
     reg.given(
         "a multi-model project with multiple part models at distinct positions in one 3-axis setup",
         given_three_parts_at_distinct_positions,
     );
-    reg.when(
-        "I align a subset of setup parts to shared bottom, top, and center reference planes",
-        when_align_subset_bottom_top_center,
+    reg.when_param(
+        "I align a subset of setup parts to the shared {plane:MultiModelAlignPlane} reference plane",
+        when_align_subset_to_plane,
     );
-    reg.then(
-        "the aligned parts share the target bottom, top, and center planes while non-selected parts remain undisturbed",
-        then_verify_aligned_parts,
+    reg.then_param(
+        "the aligned parts share the target {plane:MultiModelAlignPlane} reference plane while non-selected parts remain undisturbed",
+        then_verify_aligned_single_plane,
     );
 
-    // Scenario 3
+    // Scenario Outline 3: Single pose operation
     reg.given(
         "a multi-model project with an imported 3D model placed in a 3-axis setup",
         given_one_model_across_two_setups,
     );
-    reg.when(
-        "I apply axis-angle rotation, flat-face orientation, and Z-leveling to the setup part",
-        when_apply_pose_rot_flat_z0,
+    reg.when_param(
+        "I apply {op:MultiModelPoseOp} to the setup part",
+        when_apply_single_pose_op,
     );
-    reg.then(
-        "the setup part pose updates consistently across the project without altering unrelated setups",
-        then_verify_pose_update,
+    reg.then_param(
+        "the setup part reflects {op:MultiModelPoseOp} without altering unrelated setups",
+        then_verify_single_pose_op,
     );
 
-    // Scenario 4
-    reg.when(
-        "I attempt to arrange setup parts with invalid spacing or an unknown part identifier",
-        when_attempt_invalid_arrange,
+    // Scenario Outline 4: Single-fault invalid arrangement rejection
+    reg.when_param(
+        "I attempt to arrange setup parts with {fault:MultiModelArrangeFault}",
+        when_attempt_single_arrange_fault,
     );
-    reg.then(
-        "the invalid arrangement or unknown part request is rejected with a clear error without modifying existing placements",
-        then_verify_invalid_arrange_rejected,
+    reg.then_param(
+        "the arrangement request fails with a {fault:MultiModelArrangeFault} error without modifying existing placements",
+        then_verify_single_arrange_fault_rejected,
     );
 }
 
@@ -84,8 +89,8 @@ fn build_box_step_bytes(name: &str, dims: [f64; 3]) -> Result<Vec<u8>, StepError
     build_parametric_plate_step(name, dims, 0.0, &[], &[], false).map(String::into_bytes)
 }
 
-fn when_arrange_linear_row(world: &mut BddWorld) -> Result<(), StepError> {
-    let gap_mm = world.rng.f64_step("p46_arrange_gap", 4.0, 12.0, 1.0);
+fn when_arrange_linear_row(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let gap_mm = args.var_num("gap")?;
     world.p46.arrange_gap_mm = gap_mm;
     let project = world
         .project
@@ -106,23 +111,32 @@ fn when_arrange_linear_row(world: &mut BddWorld) -> Result<(), StepError> {
     let P46CoreOutcome::Arrange(rep) = out else {
         return Err(StepError::Execution("expected Arrange outcome".into()));
     };
+    world.record_observation("linear_x_arranged_parts", format!("{}", rep.parts.len()));
     world.p46.linear_report = Some(rep);
     Ok(())
 }
 
-fn when_arrange_wrapped_grid(world: &mut BddWorld) -> Result<(), StepError> {
-    let gap_mm = world.p46.arrange_gap_mm.max(4.0);
+fn when_arrange_wrapped_grid(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let gap_mm = args.var_num("gap")?;
+    world.p46.arrange_gap_mm = gap_mm;
     let project = world
         .project
         .as_mut()
         .ok_or_else(|| StepError::MissingState("project".into()))?;
-    // Choose row width slightly larger than first part's width so the second part wraps to row 2.
-    let first_width = world
-        .p46
-        .linear_report
-        .as_ref()
-        .and_then(|r| r.parts.first())
-        .map_or(30.0, |p| p.max_mm[0] - p.min_mm[0]);
+    // Inspect first part width so max_row_width_mm guarantees wrapping into >= 2 rows.
+    let pre = world.driver.p46_execute(
+        project,
+        &world.model_files,
+        P46CoreRequest::InspectSetupParts {
+            setup_id: "setup_1".into(),
+        },
+    )?;
+    let first_width = match pre {
+        P46CoreOutcome::SetupParts(ref parts) => {
+            parts.first().map_or(30.0, |p| p.max_mm[0] - p.min_mm[0])
+        }
+        _ => 30.0,
+    };
     let max_row_width_mm = first_width + 2.0;
 
     let out = world.driver.p46_execute(
@@ -140,21 +154,21 @@ fn when_arrange_wrapped_grid(world: &mut BddWorld) -> Result<(), StepError> {
     let P46CoreOutcome::Arrange(rep) = out else {
         return Err(StepError::Execution("expected Arrange outcome".into()));
     };
+    world.record_observation("grid_row_count", format!("{}", rep.row_count));
     world.p46.grid_report = Some(rep);
     Ok(())
 }
 
-pub(crate) fn verify_arranged_parts(
+/// Pure read-only verifier for linear-X arrangement spacing and stock-bottom grounding.
+pub fn verify_linear_x_arranged_parts(
     linear: &P46ArrangeReport,
-    grid: &P46ArrangeReport,
     gap_mm: f64,
 ) -> Result<(), StepError> {
-    if linear.parts.len() < 2 || grid.parts.len() < 2 {
+    if linear.parts.len() < 2 {
         return Err(StepError::Assertion(
             "expected at least 2 arranged parts".into(),
         ));
     }
-    // Check linear spacing and stock-bottom grounding.
     for i in 1..linear.parts.len() {
         let prev = &linear.parts[i - 1];
         let curr = &linear.parts[i];
@@ -173,8 +187,19 @@ pub(crate) fn verify_arranged_parts(
             )));
         }
     }
-    // Check wrapped 2D grid row count, non-overlap, exact inter-column/inter-row gap_mm,
-    // and stock-bottom grounding.
+    Ok(())
+}
+
+/// Pure read-only verifier for wrapped 2D grid arrangement row/column spacing, non-overlap, and Z grounding.
+pub fn verify_wrapped_grid_arranged_parts(
+    grid: &P46ArrangeReport,
+    gap_mm: f64,
+) -> Result<(), StepError> {
+    if grid.parts.len() < 2 {
+        return Err(StepError::Assertion(
+            "expected at least 2 arranged parts".into(),
+        ));
+    }
     if grid.row_count < 2 {
         return Err(StepError::Assertion(format!(
             "expected wrapped 2D grid row_count >= 2, got {}",
@@ -202,8 +227,6 @@ pub(crate) fn verify_arranged_parts(
             }
         }
     }
-    // Group grid parts into Y rows by shared `min_mm[1]` and verify exact inter-row & inter-column
-    // spacing equals `gap_mm`.
     let mut rows: Vec<Vec<&P46PartBounds>> = Vec::new();
     for p in &grid.parts {
         if let Some(row) = rows
@@ -253,22 +276,44 @@ pub(crate) fn verify_arranged_parts(
     Ok(())
 }
 
-fn then_verify_arranged_parts(world: &mut BddWorld) -> Result<(), StepError> {
+#[cfg(test)]
+pub(crate) fn verify_arranged_parts(
+    linear: &P46ArrangeReport,
+    grid: &P46ArrangeReport,
+    gap_mm: f64,
+) -> Result<(), StepError> {
+    verify_linear_x_arranged_parts(linear, gap_mm)?;
+    verify_wrapped_grid_arranged_parts(grid, gap_mm)
+}
+
+fn then_verify_linear_x_arranged_parts(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let gap_mm = args.var_num("gap")?;
     let linear = world
         .p46
         .linear_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("linear arrange report".into()))?;
+    verify_linear_x_arranged_parts(linear, gap_mm)
+}
+
+fn then_verify_wrapped_grid_arranged_parts(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let gap_mm = args.var_num("gap")?;
     let grid = world
         .p46
         .grid_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("grid arrange report".into()))?;
-    verify_arranged_parts(linear, grid, world.p46.arrange_gap_mm)
+    verify_wrapped_grid_arranged_parts(grid, gap_mm)
 }
 
-fn when_arrange_linear_y_column(world: &mut BddWorld) -> Result<(), StepError> {
-    let gap_mm = world.rng.f64_step("p46_arrange_y_gap", 4.0, 12.0, 1.0);
+fn when_arrange_linear_y_column(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let gap_mm = args.var_num("gap")?;
     world.p46.arrange_gap_mm = gap_mm;
     let project = world
         .project
@@ -289,6 +334,7 @@ fn when_arrange_linear_y_column(world: &mut BddWorld) -> Result<(), StepError> {
     let P46CoreOutcome::Arrange(rep) = out else {
         return Err(StepError::Execution("expected Arrange outcome".into()));
     };
+    world.record_observation("linear_y_arranged_parts", format!("{}", rep.parts.len()));
     world.p46.linear_y_report = Some(rep);
     Ok(())
 }
@@ -330,13 +376,17 @@ pub(crate) fn verify_linear_y_arranged_parts(
     Ok(())
 }
 
-fn then_verify_linear_y_arranged_parts(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_linear_y_arranged_parts(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let gap_mm = args.var_num("gap")?;
     let linear_y = world
         .p46
         .linear_y_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("linear_y arrange report".into()))?;
-    verify_linear_y_arranged_parts(linear_y, world.p46.arrange_gap_mm)
+    verify_linear_y_arranged_parts(linear_y, gap_mm)
 }
 
 fn given_three_parts_at_distinct_positions(world: &mut BddWorld) -> Result<(), StepError> {
@@ -405,7 +455,10 @@ fn given_three_parts_at_distinct_positions(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_align_subset_bottom_top_center(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_align_subset_to_plane(
+    world: &mut BddWorld,
+    plane: MultiModelAlignPlane,
+) -> Result<(), StepError> {
     let project = world
         .project
         .as_mut()
@@ -424,51 +477,31 @@ fn when_align_subset_bottom_top_center(world: &mut BddWorld) -> Result<(), StepE
     // Align using `"part_b"` (the SECOND part in `subset`, not element 0) so every driver must
     // genuinely honor `reference_part` rather than silently falling back to `subset[0]`.
     let subset = vec!["part_a".to_string(), "part_b".to_string()];
-    let out_bot = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::AlignParts(P46AlignReq {
-            setup_id: "setup_1".into(),
-            mode: P46AlignMode::Bottoms,
-            reference: Some("part_b".into()),
-            part_selectors: subset.clone(),
-        }),
-    )?;
-    let P46CoreOutcome::Align(rep_bot) = out_bot else {
-        return Err(StepError::Execution("expected Align outcome".into()));
+    let mode = match plane {
+        MultiModelAlignPlane::Bottom => P46AlignMode::Bottoms,
+        MultiModelAlignPlane::Top => P46AlignMode::Tops,
+        MultiModelAlignPlane::Center => P46AlignMode::CenterX,
     };
-    world.p46.align_bottom_report = Some(rep_bot);
-
-    let out_top = world.driver.p46_execute(
+    let out = world.driver.p46_execute(
         project,
         &world.model_files,
         P46CoreRequest::AlignParts(P46AlignReq {
             setup_id: "setup_1".into(),
-            mode: P46AlignMode::Tops,
-            reference: Some("part_b".into()),
-            part_selectors: subset.clone(),
-        }),
-    )?;
-    let P46CoreOutcome::Align(rep_top) = out_top else {
-        return Err(StepError::Execution("expected Align outcome".into()));
-    };
-    world.p46.align_top_report = Some(rep_top);
-
-    let out_cx = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::AlignParts(P46AlignReq {
-            setup_id: "setup_1".into(),
-            mode: P46AlignMode::CenterX,
+            mode,
             reference: Some("part_b".into()),
             part_selectors: subset,
         }),
     )?;
     world.mark_driver_exercised();
-    let P46CoreOutcome::Align(rep_cx) = out_cx else {
+    let P46CoreOutcome::Align(rep) = out else {
         return Err(StepError::Execution("expected Align outcome".into()));
     };
-    world.p46.align_center_report = Some(rep_cx);
+    match plane {
+        MultiModelAlignPlane::Bottom => world.p46.align_bottom_report = Some(rep),
+        MultiModelAlignPlane::Top => world.p46.align_top_report = Some(rep),
+        MultiModelAlignPlane::Center => world.p46.align_center_report = Some(rep),
+    }
+    world.record_observation("aligned_plane", format!("{plane:?}"));
     Ok(())
 }
 
@@ -479,46 +512,49 @@ fn find_part<'a>(parts: &'a [P46PartBounds], id: &str) -> Result<&'a P46PartBoun
         .ok_or_else(|| StepError::MissingState(format!("part '{id}'")))
 }
 
-pub(crate) fn verify_aligned_parts(
+/// Pure read-only verifier checking single-plane subset alignment and non-selected stability.
+pub fn verify_aligned_single_plane(
     pre: &[P46PartBounds],
-    bot: &P46AlignReport,
-    top: &P46AlignReport,
-    center: &P46AlignReport,
+    rep: &P46AlignReport,
+    plane: MultiModelAlignPlane,
 ) -> Result<(), StepError> {
     let pre_b = find_part(pre, "part_b")?;
-    let pre_b_cx = (pre_b.min_mm[0] + pre_b.max_mm[0]) * 0.5;
-
-    let ba = find_part(&bot.parts, "part_a")?;
-    let bb = find_part(&bot.parts, "part_b")?;
-    if (ba.min_mm[2] - pre_b.min_mm[2]).abs() > TOL_MM
-        || (bb.min_mm[2] - pre_b.min_mm[2]).abs() > TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "bottoms not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
-            pre_b.min_mm[2], ba.min_mm[2], bb.min_mm[2]
-        )));
-    }
-    let ta = find_part(&top.parts, "part_a")?;
-    let tb = find_part(&top.parts, "part_b")?;
-    if (ta.max_mm[2] - pre_b.max_mm[2]).abs() > TOL_MM
-        || (tb.max_mm[2] - pre_b.max_mm[2]).abs() > TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "tops not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
-            pre_b.max_mm[2], ta.max_mm[2], tb.max_mm[2]
-        )));
-    }
-    let ca = find_part(&center.parts, "part_a")?;
-    let cb = find_part(&center.parts, "part_b")?;
-    let cxa = (ca.min_mm[0] + ca.max_mm[0]) * 0.5;
-    let cxb = (cb.min_mm[0] + cb.max_mm[0]) * 0.5;
-    if (cxa - pre_b_cx).abs() > TOL_MM || (cxb - pre_b_cx).abs() > TOL_MM {
-        return Err(StepError::Assertion(format!(
-            "center_x not aligned to reference part_b ({pre_b_cx:.3}): a={cxa:.3}, b={cxb:.3}"
-        )));
+    let a = find_part(&rep.parts, "part_a")?;
+    let b = find_part(&rep.parts, "part_b")?;
+    match plane {
+        MultiModelAlignPlane::Bottom => {
+            if (a.min_mm[2] - pre_b.min_mm[2]).abs() > TOL_MM
+                || (b.min_mm[2] - pre_b.min_mm[2]).abs() > TOL_MM
+            {
+                return Err(StepError::Assertion(format!(
+                    "bottoms not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
+                    pre_b.min_mm[2], a.min_mm[2], b.min_mm[2]
+                )));
+            }
+        }
+        MultiModelAlignPlane::Top => {
+            if (a.max_mm[2] - pre_b.max_mm[2]).abs() > TOL_MM
+                || (b.max_mm[2] - pre_b.max_mm[2]).abs() > TOL_MM
+            {
+                return Err(StepError::Assertion(format!(
+                    "tops not aligned to reference part_b ({:.3}): a={:.3}, b={:.3}",
+                    pre_b.max_mm[2], a.max_mm[2], b.max_mm[2]
+                )));
+            }
+        }
+        MultiModelAlignPlane::Center => {
+            let pre_b_cx = (pre_b.min_mm[0] + pre_b.max_mm[0]) * 0.5;
+            let cxa = (a.min_mm[0] + a.max_mm[0]) * 0.5;
+            let cxb = (b.min_mm[0] + b.max_mm[0]) * 0.5;
+            if (cxa - pre_b_cx).abs() > TOL_MM || (cxb - pre_b_cx).abs() > TOL_MM {
+                return Err(StepError::Assertion(format!(
+                    "center_x not aligned to reference part_b ({pre_b_cx:.3}): a={cxa:.3}, b={cxb:.3}"
+                )));
+            }
+        }
     }
     let pre_c = find_part(pre, "part_c")?;
-    let post_c = find_part(&center.parts, "part_c")?;
+    let post_c = find_part(&rep.parts, "part_c")?;
     for k in 0..3 {
         if (pre_c.translate_mm[k] - post_c.translate_mm[k]).abs() > 1e-6 {
             return Err(StepError::Assertion(format!(
@@ -530,29 +566,36 @@ pub(crate) fn verify_aligned_parts(
     Ok(())
 }
 
-fn then_verify_aligned_parts(world: &mut BddWorld) -> Result<(), StepError> {
-    let bot = world
-        .p46
-        .align_bottom_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("bottom align report".into()))?;
-    let top = world
-        .p46
-        .align_top_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("top align report".into()))?;
-    let center = world
-        .p46
-        .align_center_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("center align report".into()))?;
-    verify_aligned_parts(&world.p46.align_pre_parts, bot, top, center)
+#[cfg(test)]
+pub(crate) fn verify_aligned_parts(
+    pre: &[P46PartBounds],
+    bot: &P46AlignReport,
+    top: &P46AlignReport,
+    center: &P46AlignReport,
+) -> Result<(), StepError> {
+    verify_aligned_single_plane(pre, bot, MultiModelAlignPlane::Bottom)?;
+    verify_aligned_single_plane(pre, top, MultiModelAlignPlane::Top)?;
+    verify_aligned_single_plane(pre, center, MultiModelAlignPlane::Center)
+}
+
+fn then_verify_aligned_single_plane(
+    world: &mut BddWorld,
+    plane: MultiModelAlignPlane,
+) -> Result<(), StepError> {
+    let rep = match plane {
+        MultiModelAlignPlane::Bottom => world.p46.align_bottom_report.as_ref(),
+        MultiModelAlignPlane::Top => world.p46.align_top_report.as_ref(),
+        MultiModelAlignPlane::Center => world.p46.align_center_report.as_ref(),
+    }
+    .ok_or_else(|| StepError::MissingState(format!("{plane:?} align report")))?;
+    verify_aligned_single_plane(&world.p46.align_pre_parts, rep, plane)
 }
 
 fn given_one_model_across_two_setups(world: &mut BddWorld) -> Result<(), StepError> {
     let bytes_a = build_box_step_bytes("PartA", [30.0, 20.0, 12.0])?;
-    let _ = world.driver.import_step("part_a.step", &bytes_a)?;
+    let doc_a = world.driver.import_step("part_a.step", &bytes_a)?;
     world.mark_driver_exercised();
+    world.cad_doc = Some(doc_a);
 
     let mut project = ProjectDocument::new("Pose Parity Project");
     project.setups.clear();
@@ -586,7 +629,22 @@ fn given_one_model_across_two_setups(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn when_apply_pose_rot_flat_z0(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_apply_single_pose_op(world: &mut BddWorld, op: MultiModelPoseOp) -> Result<(), StepError> {
+    let side_face_idx = world
+        .cad_doc
+        .as_ref()
+        .and_then(|doc| {
+            doc.faces
+                .iter()
+                .find(|f| {
+                    matches!(f.surface, chip_cad::SurfaceKind::Plane { normal, .. } if normal.z.abs() < 0.1)
+                })
+                .map(|f| f.id.0)
+        })
+        .unwrap_or(0);
+    let angle = world.rng.f64_step("p46_pose_angle", 15.0, 75.0, 15.0);
+    world.p46.pose_rot_angle_deg = angle;
+
     let project = world
         .project
         .as_mut()
@@ -602,28 +660,127 @@ fn when_apply_pose_rot_flat_z0(world: &mut BddWorld) -> Result<(), StepError> {
         world.p46.pose_pre_bounds = parts.into_iter().find(|p| p.model_id == "part_a");
     }
 
-    let angle = world.rng.f64_step("p46_pose_angle", 15.0, 75.0, 15.0);
-    world.p46.pose_rot_angle_deg = angle;
-    let out = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::SetPartPose(P46PoseReq {
+    let req = match op {
+        MultiModelPoseOp::AxisAngle => P46PoseReq {
             setup_id: "setup_1".into(),
             part_selector: "part_a".into(),
             rot_axis: Some([0.0, 0.0, 1.0]),
             rot_angle_deg: Some(angle),
-            lay_flat_face: Some(0),
+            lay_flat_face: None,
+            drop_z0: false,
+        },
+        MultiModelPoseOp::FlatFace => P46PoseReq {
+            setup_id: "setup_1".into(),
+            part_selector: "part_a".into(),
+            rot_axis: None,
+            rot_angle_deg: None,
+            lay_flat_face: Some(side_face_idx),
+            drop_z0: false,
+        },
+        MultiModelPoseOp::ZLevel => P46PoseReq {
+            setup_id: "setup_1".into(),
+            part_selector: "part_a".into(),
+            rot_axis: None,
+            rot_angle_deg: None,
+            lay_flat_face: None,
             drop_z0: true,
-        }),
+        },
+    };
+    let out = world.driver.p46_execute(
+        project,
+        &world.model_files,
+        P46CoreRequest::SetPartPose(req),
     )?;
     world.mark_driver_exercised();
     let P46CoreOutcome::Pose(rep) = out else {
         return Err(StepError::Execution("expected Pose outcome".into()));
     };
+    world.record_observation("pose_op_rotate_deg", format!("{:?}", rep.part.rotate_deg));
     world.p46.pose_report = Some(rep);
     Ok(())
 }
 
+/// Pure read-only verifier checking a single pose operation and unrelated setup isolation.
+pub fn verify_single_pose_op(
+    rep: &P46PoseReport,
+    initial_other_setups: &[([f64; 3], [f64; 3])],
+    op: MultiModelPoseOp,
+    expected_rot_angle_deg: f64,
+    pre_bounds: Option<&P46PartBounds>,
+) -> Result<(), StepError> {
+    if rep.other_setup_poses != initial_other_setups {
+        return Err(StepError::Assertion(
+            "unrelated setup pose was altered".into(),
+        ));
+    }
+    let ext_x = rep.part.max_mm[0] - rep.part.min_mm[0];
+    let ext_y = rep.part.max_mm[1] - rep.part.min_mm[1];
+    let ext_z = rep.part.max_mm[2] - rep.part.min_mm[2];
+    match op {
+        MultiModelPoseOp::AxisAngle => {
+            let rot_mag = (rep.part.rotate_deg[0].powi(2)
+                + rep.part.rotate_deg[1].powi(2)
+                + rep.part.rotate_deg[2].powi(2))
+            .sqrt();
+            if rot_mag < expected_rot_angle_deg - 1.0 {
+                return Err(StepError::Assertion(format!(
+                    "pose rotate_deg {:?} does not reflect requested rotation ({expected_rot_angle_deg:.1} deg)",
+                    rep.part.rotate_deg
+                )));
+            }
+            if let Some(pre) = pre_bounds {
+                let l1 = pre.max_mm[0] - pre.min_mm[0];
+                let l2 = pre.max_mm[1] - pre.min_mm[1];
+                let (s, c) = expected_rot_angle_deg.to_radians().sin_cos();
+                let exp_x = l1 * c.abs() + l2 * s.abs();
+                let exp_y = l1 * s.abs() + l2 * c.abs();
+                if (ext_x - exp_x).abs() > TOL_MM * 3.0 || (ext_y - exp_y).abs() > TOL_MM * 3.0 {
+                    return Err(StepError::Assertion(format!(
+                        "rotated XY extents ({ext_x:.2}x{ext_y:.2}) != expected ({exp_x:.2}x{exp_y:.2}) for {expected_rot_angle_deg:.1} deg"
+                    )));
+                }
+            }
+        }
+        MultiModelPoseOp::FlatFace => {
+            let rot_mag = (rep.part.rotate_deg[0].powi(2)
+                + rep.part.rotate_deg[1].powi(2)
+                + rep.part.rotate_deg[2].powi(2))
+            .sqrt();
+            if rot_mag < 45.0 {
+                return Err(StepError::Assertion(format!(
+                    "lay-flat on vertical side face did not reorient part (rotate_deg={:?})",
+                    rep.part.rotate_deg
+                )));
+            }
+            if let Some(pre) = pre_bounds {
+                let pre_dims = [
+                    pre.max_mm[0] - pre.min_mm[0],
+                    pre.max_mm[1] - pre.min_mm[1],
+                    pre.max_mm[2] - pre.min_mm[2],
+                ];
+                let matches_side = (ext_z - pre_dims[0]).abs() <= TOL_MM * 2.0
+                    || (ext_z - pre_dims[1]).abs() <= TOL_MM * 2.0;
+                if !matches_side {
+                    return Err(StepError::Assertion(format!(
+                        "laid-flat Z extent {ext_z:.3} did not become one of side dimensions ({:.1} or {:.1})",
+                        pre_dims[0], pre_dims[1]
+                    )));
+                }
+            }
+        }
+        MultiModelPoseOp::ZLevel => {
+            if rep.part.min_mm[2].abs() > TOL_MM {
+                return Err(StepError::Assertion(format!(
+                    "expected drop_z0 to ground min_z to 0.0, got {:.3}",
+                    rep.part.min_mm[2]
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) fn verify_pose_update(
     rep: &P46PoseReport,
     initial_other_setups: &[([f64; 3], [f64; 3])],
@@ -655,7 +812,6 @@ pub(crate) fn verify_pose_update(
             pre.max_mm[1] - pre.min_mm[1],
             pre.max_mm[2] - pre.min_mm[2],
         ];
-        // Identify which box dimension became the vertical Z thickness after lay_flat_face.
         let z_match_idx = dims
             .iter()
             .enumerate()
@@ -689,21 +845,25 @@ pub(crate) fn verify_pose_update(
     Ok(())
 }
 
-fn then_verify_pose_update(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_single_pose_op(world: &mut BddWorld, op: MultiModelPoseOp) -> Result<(), StepError> {
     let rep = world
         .p46
         .pose_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("pose report".into()))?;
-    verify_pose_update(
+    verify_single_pose_op(
         rep,
         &world.p46.setup2_initial_poses,
+        op,
         world.p46.pose_rot_angle_deg,
         world.p46.pose_pre_bounds.as_ref(),
     )
 }
 
-fn when_attempt_invalid_arrange(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_attempt_single_arrange_fault(
+    world: &mut BddWorld,
+    fault: MultiModelArrangeFault,
+) -> Result<(), StepError> {
     let project = world
         .project
         .as_mut()
@@ -719,42 +879,65 @@ fn when_attempt_invalid_arrange(world: &mut BddWorld) -> Result<(), StepError> {
         world.p46.pre_error_parts = parts;
     }
 
-    let neg_res = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::ArrangeParts(P46ArrangeReq {
+    let req = match fault {
+        MultiModelArrangeFault::NegativeSpacing => P46ArrangeReq {
             setup_id: "setup_1".into(),
             mode: P46ArrangeMode::LinearX,
             gap_mm: -5.0,
             ground_z: P46ZGroundMode::Zero,
             part_selectors: Vec::new(),
-        }),
-    );
-    let unk_res = world.driver.p46_execute(
-        project,
-        &world.model_files,
-        P46CoreRequest::ArrangeParts(P46ArrangeReq {
+        },
+        MultiModelArrangeFault::UnknownPartId => P46ArrangeReq {
             setup_id: "setup_1".into(),
             mode: P46ArrangeMode::LinearX,
             gap_mm: 5.0,
             ground_z: P46ZGroundMode::Zero,
             part_selectors: vec!["nonexistent_part_xyz".into()],
-        }),
+        },
+    };
+    let res = world.driver.p46_execute(
+        project,
+        &world.model_files,
+        P46CoreRequest::ArrangeParts(req),
     );
     world.mark_driver_exercised();
-    world.p46.error_msg = match (neg_res, unk_res) {
-        (Err(e1), Err(e2)) => Some(format!("{e1}; {e2}")),
-        (Ok(_), _) => {
-            return Err(StepError::Assertion(
-                "negative gap was unexpectedly accepted".into(),
-            ));
+    world.p46.error_msg = match res {
+        Err(e) => Some(e.to_string()),
+        Ok(_) => None,
+    };
+    Ok(())
+}
+
+/// Pure read-only verifier checking a specific arrangement fault error and unchanged placements.
+pub fn verify_single_arrange_fault_rejected(
+    err: Option<&str>,
+    fault: MultiModelArrangeFault,
+    pre_parts: &[P46PartBounds],
+    post_parts: &[P46PartBounds],
+) -> Result<(), StepError> {
+    verify_invalid_arrange_rejected(err, pre_parts, post_parts)?;
+    let lower = err.unwrap_or_default().to_ascii_lowercase();
+    let matches_fault = match fault {
+        MultiModelArrangeFault::NegativeSpacing => {
+            lower.contains("gap")
+                || lower.contains("spacing")
+                || lower.contains("negative")
+                || lower.contains(">= 0")
+                || lower.contains("non-negative")
         }
-        (_, Ok(_)) => {
-            return Err(StepError::Assertion(
-                "unknown part selector was unexpectedly accepted".into(),
-            ));
+        MultiModelArrangeFault::UnknownPartId => {
+            lower.contains("unknown")
+                || lower.contains("not found")
+                || lower.contains("nonexistent_part_xyz")
+                || lower.contains("no part")
+                || lower.contains("selector")
         }
     };
+    if !matches_fault {
+        return Err(StepError::Assertion(format!(
+            "arrangement rejection message did not identify {fault:?}: '{lower}'"
+        )));
+    }
     Ok(())
 }
 
@@ -765,7 +948,7 @@ pub(crate) fn verify_invalid_arrange_rejected(
 ) -> Result<(), StepError> {
     let Some(msg) = err else {
         return Err(StepError::Assertion(
-            "expected clear error for invalid arrangement / unknown part".into(),
+            "expected specific error for invalid arrangement / unknown part".into(),
         ));
     };
     if msg.trim().is_empty() {
@@ -779,7 +962,10 @@ pub(crate) fn verify_invalid_arrange_rejected(
     Ok(())
 }
 
-fn then_verify_invalid_arrange_rejected(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_single_arrange_fault_rejected(
+    world: &mut BddWorld,
+    fault: MultiModelArrangeFault,
+) -> Result<(), StepError> {
     let project = world
         .project
         .as_mut()
@@ -794,8 +980,9 @@ fn then_verify_invalid_arrange_rejected(world: &mut BddWorld) -> Result<(), Step
     let P46CoreOutcome::SetupParts(post_parts) = post else {
         return Err(StepError::Execution("expected SetupParts outcome".into()));
     };
-    verify_invalid_arrange_rejected(
+    verify_single_arrange_fault_rejected(
         world.p46.error_msg.as_deref(),
+        fault,
         &world.p46.pre_error_parts,
         &post_parts,
     )

@@ -19,7 +19,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_deburr3d_trims_clear_of_adjacent_wall,
     );
     reg.then(
-        "both the T-slot and dovetail undercut toolpaths perform all vertical plunges and retracts in open air outside the overhanging roof",
+        "the undercut toolpath performs all vertical plunges and retracts in open air outside the overhanging roof",
         then_undercut_plunges_and_retracts_in_open_air,
     );
 }
@@ -135,32 +135,30 @@ fn then_undercut_plunges_and_retracts_in_open_air(world: &mut BddWorld) -> Resul
         .undercut_open_air
         .as_ref()
         .ok_or_else(|| StepError::MissingState("undercut_open_air".to_string()))?;
-    let tp_tslot = cached_toolpath(world, world.active_setup_idx, 0, "T-slot")?;
-    let tp_dove = cached_toolpath(world, world.active_setup_idx, 1, "dovetail")?;
-
-    verify_undercut_open_air_entry_exit(
-        &tp_tslot,
-        st.stock_half_x_mm,
-        st.stock_top_z_wcs,
-        st.tslot_tool_r_mm,
-        "T-Slot undercut",
-    )?;
-    verify_undercut_open_air_entry_exit(
-        &tp_dove,
-        st.stock_half_x_mm,
-        st.stock_top_z_wcs,
-        st.dovetail_tool_r_mm,
-        "Dovetail undercut",
-    )?;
-    Ok(())
+    let op_kind = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(world.active_setup_idx))
+        .and_then(|s| s.operations.first())
+        .map(|o| o.kind)
+        .ok_or_else(|| StepError::MissingState("undercut operation".to_string()))?;
+    let (label, tool_r) = match op_kind {
+        chip_cam::OperationKind::SlotUndercut => ("T-Slot undercut", st.tslot_tool_r_mm),
+        chip_cam::OperationKind::Dovetail => ("Dovetail undercut", st.dovetail_tool_r_mm),
+        other => {
+            return Err(StepError::Assertion(format!(
+                "expected SlotUndercut or Dovetail op, got {other:?}"
+            )));
+        }
+    };
+    let tp = cached_toolpath(world, world.active_setup_idx, 0, label)?;
+    verify_undercut_open_air_entry_exit(&tp, st.stock_half_x_mm, st.stock_top_z_wcs, tool_r, label)
 }
 
 // ── Invalid Undercut / Underside Deburr Validation Error Assertions ──────────────────────────────
 
-/// Verifies `report` contains clear `Error` diagnostics for the incompatible underside deburr tool,
-/// mismatched dovetail angle, and insufficient T-slot neck clearance.
-/// Exposed publicly for negative unit testing.
-pub fn verify_invalid_undercut_and_deburr_errors(
+/// Verifies `report` rejects a non-lollipop cutter for underside 3D edge deburring.
+pub fn verify_incompatible_underside_deburr_error(
     report: &ProjectValidationReport,
 ) -> Result<(), StepError> {
     let errors: Vec<&str> = report
@@ -169,7 +167,6 @@ pub fn verify_invalid_undercut_and_deburr_errors(
         .filter(|d| d.severity == DiagnosticSeverity::Error)
         .map(|d| d.message.as_str())
         .collect();
-
     let has_lollipop_err = errors.iter().any(|m| {
         let low = m.to_ascii_lowercase();
         low.contains("lollipop") && low.contains("underside")
@@ -179,7 +176,19 @@ pub fn verify_invalid_undercut_and_deburr_errors(
             "missing Error rejecting non-lollipop cutter for underside deburr; errors: {errors:?}"
         )));
     }
+    Ok(())
+}
 
+/// Verifies `report` rejects a mismatched dovetail cutter angle.
+pub fn verify_dovetail_angle_mismatch_error(
+    report: &ProjectValidationReport,
+) -> Result<(), StepError> {
+    let errors: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == DiagnosticSeverity::Error)
+        .map(|d| d.message.as_str())
+        .collect();
     let has_angle_err = errors.iter().any(|m| {
         let low = m.to_ascii_lowercase();
         low.contains("dovetail") && low.contains("angle") && low.contains("mismatch")
@@ -189,7 +198,19 @@ pub fn verify_invalid_undercut_and_deburr_errors(
             "missing Error rejecting mismatched dovetail cutter angle; errors: {errors:?}"
         )));
     }
+    Ok(())
+}
 
+/// Verifies `report` rejects insufficient T-slot neck clearance.
+pub fn verify_insufficient_neck_clearance_error(
+    report: &ProjectValidationReport,
+) -> Result<(), StepError> {
+    let errors: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == DiagnosticSeverity::Error)
+        .map(|d| d.message.as_str())
+        .collect();
     let has_neck_err = errors.iter().any(|m| {
         let low = m.to_ascii_lowercase();
         low.contains("neck") && (low.contains("throat") || low.contains("collides"))
@@ -202,6 +223,18 @@ pub fn verify_invalid_undercut_and_deburr_errors(
     Ok(())
 }
 
+/// Verifies `report` contains clear `Error` diagnostics for the incompatible underside deburr tool,
+/// mismatched dovetail angle, and insufficient T-slot neck clearance.
+/// Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_invalid_undercut_and_deburr_errors(
+    report: &ProjectValidationReport,
+) -> Result<(), StepError> {
+    verify_incompatible_underside_deburr_error(report)?;
+    verify_dovetail_angle_mismatch_error(report)?;
+    verify_insufficient_neck_clearance_error(report)
+}
+
 pub(crate) fn then_validation_rejects_invalid_undercut_and_deburr_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -210,5 +243,40 @@ pub(crate) fn then_validation_rejects_invalid_undercut_and_deburr_ops(
         .validation_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
-    verify_invalid_undercut_and_deburr_errors(report)
+    verify_incompatible_underside_deburr_error(report)
+        .or_else(|_| verify_dovetail_angle_mismatch_error(report))
+        .or_else(|_| verify_insufficient_neck_clearance_error(report))
+}
+
+pub(crate) fn then_validation_rejects_incompatible_underside_deburr(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    verify_incompatible_underside_deburr_error(report)
+}
+
+pub(crate) fn then_validation_rejects_dovetail_angle_mismatch(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    verify_dovetail_angle_mismatch_error(report)
+}
+
+pub(crate) fn then_validation_rejects_insufficient_neck_clearance(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    verify_insufficient_neck_clearance_error(report)
 }

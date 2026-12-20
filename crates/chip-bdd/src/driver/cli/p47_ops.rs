@@ -223,196 +223,254 @@ impl CliDriver {
     ) -> Result<P47CoreOutcome, StepError> {
         match req {
             P47CoreRequest::ApplyPartPattern { setup_id, spec } => {
-                let (_dir, proj_path) = materialize_p47_workspace(
-                    &mut self.workspaces,
-                    "bdd_cli_p47_pat",
-                    project,
-                    model_files,
-                )?;
-                let proj_arg = proj_path.to_string_lossy().to_string();
-                let owned = build_pattern_cli_args(&proj_arg, &setup_id, &spec);
-                let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-                let out = run_cli_ok(&refs, "setup pattern-parts")?;
-                let parsed: CliPatternResp = parse_cli_json(&out, "setup pattern-parts --json")?;
-                *project = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let part_cads = load_part_cads_from_files(project, model_files)?;
-                let (composed_parts, all_outward_normals_valid) =
-                    summarize_composed_setup_parts(project, setup_idx, &part_cads)?;
-                let placements = if parsed.placements.is_empty() {
-                    project.setups[setup_idx].part_placements.clone()
-                } else {
-                    parsed.placements
-                };
-                Ok(P47CoreOutcome::PatternApplied(P47PatternOutcome {
-                    pattern_id: parsed.pattern_id,
-                    placements,
-                    composed_parts,
-                    all_outward_normals_valid,
-                }))
+                self.cli_apply_part_pattern(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::ClearPartPattern {
                 setup_id,
                 pattern_id,
-            } => {
-                let (_dir, proj_path) = materialize_p47_workspace(
-                    &mut self.workspaces,
-                    "bdd_cli_p47_clr",
-                    project,
-                    model_files,
-                )?;
-                let proj_arg = proj_path.to_string_lossy().to_string();
-                let mut owned = vec![
-                    "setup".to_string(),
-                    "pattern-parts".to_string(),
-                    proj_arg,
-                    "--setup".to_string(),
-                    setup_id.clone(),
-                    "--clear".to_string(),
-                    "--json".to_string(),
-                ];
-                if let Some(pid) = pattern_id {
-                    owned.push("--pattern-id".into());
-                    owned.push(pid);
-                }
-                let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-                let out = run_cli_ok(&refs, "setup pattern-parts --clear")?;
-                let parsed: CliClearPatternResp =
-                    parse_cli_json(&out, "setup pattern-parts --clear --json")?;
-                *project = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                Ok(P47CoreOutcome::PatternCleared(P47ClearPatternOutcome {
-                    removed_instance_count: parsed.removed_instance_count,
-                    remaining_placements: project.setups[setup_idx].part_placements.clone(),
-                }))
-            }
+            } => self.cli_clear_part_pattern(project, model_files, &setup_id, pattern_id),
             P47CoreRequest::AttemptInvalidPartPattern { setup_id, spec } => {
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let before = project.setups[setup_idx].part_placements.clone();
-                let (_dir, proj_path) = materialize_p47_workspace(
-                    &mut self.workspaces,
-                    "bdd_cli_p47_badp",
-                    project,
-                    model_files,
-                )?;
-                let proj_arg = proj_path.to_string_lossy().to_string();
-                let owned = build_pattern_cli_args(&proj_arg, &setup_id, &spec);
-                let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-                let out = run_cli(&refs);
-                let reloaded = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-                let after = reloaded.setups[setup_idx].part_placements.clone();
-                Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
-                    rejected: !out.success(),
-                    error_message: format!("{}{}", out.stderr, out.stdout),
-                    placements_unchanged: before == after,
-                }))
+                self.cli_attempt_invalid_part_pattern(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::NestSheet { setup_id, spec } => {
-                let (_dir, proj_path) = materialize_p47_workspace(
-                    &mut self.workspaces,
-                    "bdd_cli_p47_nest",
-                    project,
-                    model_files,
-                )?;
-                let proj_arg = proj_path.to_string_lossy().to_string();
-                let owned = build_nest_cli_args(&proj_arg, &setup_id, &spec);
-                let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-                let out = run_cli_ok(&refs, "setup nest-sheet")?;
-                let report: SheetNestReport = parse_cli_json(&out, "setup nest-sheet --json")?;
-                *project = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let part_cads = load_part_cads_from_files(project, model_files)?;
-                Ok(P47CoreOutcome::SheetNested(build_sheet_nest_outcome(
-                    project, setup_idx, &part_cads, report,
-                )))
+                self.cli_nest_sheet(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::AttemptInvalidSheetNest { setup_id, spec } => {
-                let setup_idx = find_setup_idx_p47(project, &setup_id)?;
-                let before = project.setups[setup_idx].part_placements.clone();
-                let (_dir, proj_path) = materialize_p47_workspace(
-                    &mut self.workspaces,
-                    "bdd_cli_p47_badn",
-                    project,
-                    model_files,
-                )?;
-                let proj_arg = proj_path.to_string_lossy().to_string();
-                let owned = build_nest_cli_args(&proj_arg, &setup_id, &spec);
-                let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-                let out = run_cli(&refs);
-                let reloaded = ProjectDocument::load_from_path(&proj_path)
-                    .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
-                let after = reloaded.setups[setup_idx].part_placements.clone();
-                Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
-                    rejected: !out.success(),
-                    error_message: format!("{}{}", out.stderr, out.stdout),
-                    placements_unchanged: before == after,
-                }))
+                self.cli_attempt_invalid_sheet_nest(project, model_files, &setup_id, &spec)
             }
             P47CoreRequest::AuditSample { slug, project_dir } => {
-                let (dir, proj_path) = materialize_p47_workspace(
-                    &mut self.workspaces,
-                    "bdd_cli_p47_smp",
-                    project,
-                    model_files,
-                )?;
-                if let Some(src_dir) = project_dir.as_deref()
-                    && let Ok(entries) = std::fs::read_dir(src_dir)
-                {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        if p.is_file()
-                            && let Some(fname) = p.file_name()
-                            && fname != "project.chip.toml"
-                        {
-                            let dest = dir.join(fname);
-                            if !dest.exists() {
-                                let _ = std::fs::copy(&p, &dest);
-                            }
-                        }
-                    }
-                }
-                let machine = resolve_machine_definition(project.effective_machine_id(), None)
-                    .unwrap_or_else(|_| builtin_generic_machine());
-                let machine_arg = machine_cli_arg(&dir, &machine, "p47_sample_audit")?;
-                let proj_arg = proj_path.to_string_lossy().to_string();
-                let out = run_cli(&[
-                    "validate",
-                    &proj_arg,
-                    "--machine",
-                    &machine_arg,
-                    "--physics",
-                    "--json",
-                ]);
-                let parsed: ValidateReportCliJson =
-                    parse_cli_json(&out, "validate --physics --json (sample audit)")?;
-                let val_report = chip_project::ProjectValidationReport {
-                    diagnostics: parsed.diagnostics,
-                };
-                let mach_report = parsed.physics.ok_or_else(|| {
-                    StepError::Assertion(format!(
-                        "CLI validate --physics --json omitted physics report for sample '{slug}'"
-                    ))
-                })?;
-                let part_cads = if model_files.is_empty() {
-                    BTreeMap::new()
-                } else {
-                    load_part_cads_from_files(project, model_files).unwrap_or_default()
-                };
-                let primary_cad = project
-                    .primary_part_model()
-                    .and_then(|m| part_cads.get(&m.id));
-                Ok(P47CoreOutcome::SampleAudited(assemble_sample_audit_record(
-                    &slug,
-                    project,
-                    &val_report,
-                    &mach_report,
-                    primary_cad,
-                )))
+                self.cli_audit_sample(project, model_files, &slug, project_dir)
             }
         }
+    }
+
+    fn cli_apply_part_pattern(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &PartPatternSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let (_dir, proj_path) = materialize_p47_workspace(
+            &mut self.workspaces,
+            "bdd_cli_p47_pat",
+            project,
+            model_files,
+        )?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let owned = build_pattern_cli_args(&proj_arg, setup_id, spec);
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let out = run_cli_ok(&refs, "setup pattern-parts")?;
+        let parsed: CliPatternResp = parse_cli_json(&out, "setup pattern-parts --json")?;
+        *project = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let part_cads = load_part_cads_from_files(project, model_files)?;
+        let (composed_parts, all_outward_normals_valid) =
+            summarize_composed_setup_parts(project, setup_idx, &part_cads)?;
+        let placements = if parsed.placements.is_empty() {
+            project.setups[setup_idx].part_placements.clone()
+        } else {
+            parsed.placements
+        };
+        Ok(P47CoreOutcome::PatternApplied(P47PatternOutcome {
+            pattern_id: parsed.pattern_id,
+            placements,
+            composed_parts,
+            all_outward_normals_valid,
+        }))
+    }
+
+    fn cli_clear_part_pattern(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        pattern_id: Option<String>,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let (_dir, proj_path) = materialize_p47_workspace(
+            &mut self.workspaces,
+            "bdd_cli_p47_clr",
+            project,
+            model_files,
+        )?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let mut owned = vec![
+            "setup".to_string(),
+            "pattern-parts".to_string(),
+            proj_arg,
+            "--setup".to_string(),
+            setup_id.to_string(),
+            "--clear".to_string(),
+            "--json".to_string(),
+        ];
+        if let Some(pid) = pattern_id {
+            owned.push("--pattern-id".into());
+            owned.push(pid);
+        }
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let out = run_cli_ok(&refs, "setup pattern-parts --clear")?;
+        let parsed: CliClearPatternResp =
+            parse_cli_json(&out, "setup pattern-parts --clear --json")?;
+        *project = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        Ok(P47CoreOutcome::PatternCleared(P47ClearPatternOutcome {
+            removed_instance_count: parsed.removed_instance_count,
+            remaining_placements: project.setups[setup_idx].part_placements.clone(),
+        }))
+    }
+
+    fn cli_attempt_invalid_part_pattern(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &PartPatternSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let before = project.setups[setup_idx].part_placements.clone();
+        let (_dir, proj_path) = materialize_p47_workspace(
+            &mut self.workspaces,
+            "bdd_cli_p47_badp",
+            project,
+            model_files,
+        )?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let owned = build_pattern_cli_args(&proj_arg, setup_id, spec);
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let out = run_cli(&refs);
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
+        let after = reloaded.setups[setup_idx].part_placements.clone();
+        Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
+            rejected: !out.success(),
+            error_message: format!("{}{}", out.stderr, out.stdout),
+            placements_unchanged: before == after,
+        }))
+    }
+
+    fn cli_nest_sheet(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &chip_cam::SheetNestSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let (_dir, proj_path) = materialize_p47_workspace(
+            &mut self.workspaces,
+            "bdd_cli_p47_nest",
+            project,
+            model_files,
+        )?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let owned = build_nest_cli_args(&proj_arg, setup_id, spec);
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let out = run_cli_ok(&refs, "setup nest-sheet")?;
+        let report: SheetNestReport = parse_cli_json(&out, "setup nest-sheet --json")?;
+        *project = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let part_cads = load_part_cads_from_files(project, model_files)?;
+        Ok(P47CoreOutcome::SheetNested(build_sheet_nest_outcome(
+            project, setup_idx, &part_cads, report,
+        )))
+    }
+
+    fn cli_attempt_invalid_sheet_nest(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        setup_id: &str,
+        spec: &chip_cam::SheetNestSpec,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let setup_idx = find_setup_idx_p47(project, setup_id)?;
+        let before = project.setups[setup_idx].part_placements.clone();
+        let (_dir, proj_path) = materialize_p47_workspace(
+            &mut self.workspaces,
+            "bdd_cli_p47_badn",
+            project,
+            model_files,
+        )?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let owned = build_nest_cli_args(&proj_arg, setup_id, spec);
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let out = run_cli(&refs);
+        let reloaded = ProjectDocument::load_from_path(&proj_path)
+            .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
+        let after = reloaded.setups[setup_idx].part_placements.clone();
+        Ok(P47CoreOutcome::Rejected(P47RejectedRequestOutcome {
+            rejected: !out.success(),
+            error_message: format!("{}{}", out.stderr, out.stdout),
+            placements_unchanged: before == after,
+        }))
+    }
+
+    fn cli_audit_sample(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        slug: &str,
+        project_dir: Option<std::path::PathBuf>,
+    ) -> Result<P47CoreOutcome, StepError> {
+        let (dir, proj_path) = materialize_p47_workspace(
+            &mut self.workspaces,
+            "bdd_cli_p47_smp",
+            project,
+            model_files,
+        )?;
+        if let Some(src_dir) = project_dir.as_deref()
+            && let Ok(entries) = std::fs::read_dir(src_dir)
+        {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file()
+                    && let Some(fname) = p.file_name()
+                    && fname != "project.chip.toml"
+                {
+                    let dest = dir.join(fname);
+                    if !dest.exists() {
+                        let _ = std::fs::copy(&p, &dest);
+                    }
+                }
+            }
+        }
+        let machine = resolve_machine_definition(project.effective_machine_id(), None)
+            .unwrap_or_else(|_| builtin_generic_machine());
+        let machine_arg = machine_cli_arg(&dir, &machine, "p47_sample_audit")?;
+        let proj_arg = proj_path.to_string_lossy().to_string();
+        let out = run_cli(&[
+            "validate",
+            &proj_arg,
+            "--machine",
+            &machine_arg,
+            "--physics",
+            "--json",
+        ]);
+        let parsed: ValidateReportCliJson =
+            parse_cli_json(&out, "validate --physics --json (sample audit)")?;
+        let val_report = chip_project::ProjectValidationReport {
+            diagnostics: parsed.diagnostics,
+        };
+        let mach_report = parsed.physics.ok_or_else(|| {
+            StepError::Assertion(format!(
+                "CLI validate --physics --json omitted physics report for sample '{slug}'"
+            ))
+        })?;
+        let part_cads = if model_files.is_empty() {
+            BTreeMap::new()
+        } else {
+            load_part_cads_from_files(project, model_files).unwrap_or_default()
+        };
+        let primary_cad = project
+            .primary_part_model()
+            .and_then(|m| part_cads.get(&m.id));
+        Ok(P47CoreOutcome::SampleAudited(assemble_sample_audit_record(
+            slug,
+            project,
+            &val_report,
+            &mach_report,
+            primary_cad,
+        )))
     }
 }

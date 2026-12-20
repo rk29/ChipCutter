@@ -27,7 +27,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_pocket2d_closed_stays_inside_boundary,
     );
     reg.then(
-        "the open-boundary 2D pockets approach from outside the boundary",
+        "the open-boundary 2D pocket approaches from outside the boundary",
         then_pocket2d_open_approaches_outside_boundary,
     );
     reg.then(
@@ -43,7 +43,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_contour2d_extends_tangentially,
     );
     reg.then(
-        "the clipped 2D contour cutting pass trims cleanly to the raw stock footprint without overtravel",
+        "the clipped 2D contour cutting pass trims to the raw stock footprint without overtravel",
         then_contour2d_clips_to_stock_bounds,
     );
 }
@@ -208,11 +208,15 @@ fn then_pocket2d_closed_stays_inside_boundary(world: &mut BddWorld) -> Result<()
 }
 
 fn then_pocket2d_open_approaches_outside_boundary(world: &mut BddWorld) -> Result<(), StepError> {
+    let mut found = false;
     for (tag, label) in [
         (OpTag::OpenPocket, "ContourParallel open"),
         (OpTag::OpenPocketAdaptive, "Adaptive2D open"),
     ] {
-        let (s_idx, o_idx) = world.cursor.op_by_tag(tag)?;
+        let Ok((s_idx, o_idx)) = world.cursor.op_by_tag(tag) else {
+            continue;
+        };
+        found = true;
         let params = world.cursor.op_params_by_tag(tag)?;
         let center = params
             .region_center_xy_mm
@@ -238,6 +242,11 @@ fn then_pocket2d_open_approaches_outside_boundary(world: &mut BddWorld) -> Resul
                 "{label} must approach from outside the pocket boundary"
             )));
         }
+    }
+    if !found {
+        return Err(StepError::MissingState(
+            "open-boundary 2D pocket op tag".to_string(),
+        ));
     }
     Ok(())
 }

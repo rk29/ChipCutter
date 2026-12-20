@@ -7,7 +7,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<ViewportPickRole>();
     reg.register_param::<BrowserDupTarget>();
     reg.register_param::<AutomationServerMode>();
-    reg.register_param::<UndoRestoreScope>();
     reg.register_param::<FormulaInputKind>();
     reg.register_param::<GalleryFilterAction>();
     reg.register_param::<BrowserProjectFixture>();
@@ -91,28 +90,6 @@ impl StepParam for AutomationServerMode {
             "local-read-only" => Some(Self::LocalReadOnly),
             "authenticated-network" => Some(Self::AuthenticatedNetwork),
             "unauthenticated-network" => Some(Self::UnauthenticatedNetwork),
-            _ => None,
-        }
-    }
-}
-
-// ── UndoRestoreScope ─────────────────────────────────────────────────────────────────────────────
-
-/// Target state verified after invoking Undo (`cutting preset` vs `project state`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UndoRestoreScope {
-    CuttingPreset,
-    ProjectState,
-}
-
-impl StepParam for UndoRestoreScope {
-    const TYPE_NAME: &'static str = "UndoRestoreScope";
-    const VARIANTS: &'static [&'static str] = &["cutting-preset", "project-state"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "cutting-preset" => Some(Self::CuttingPreset),
-            "project-state" => Some(Self::ProjectState),
             _ => None,
         }
     }

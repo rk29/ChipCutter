@@ -20,14 +20,17 @@ Feature: Multi-Model Shared Stock, Part Inclusion, and Unified Verification
     Then Setup 1 shared stock bounds and toolpaths enclose and machine only the first part model
     And Setup 2 remains able to enclose and machine the second part model independently
 
-  Scenario: Saving and reloading a multi-model project and portable bundle preserves all part models, per-part placements, and inclusion states
+  Scenario: Saving and reloading a multi-model project preserves part counts, placements, and inclusion flags
     Given a multi-model project with multiple part models, independent per-part setup placements, and mixed inclusion states
     When I save the project file to disk and reload it
-    And I pack the project into a portable .chipz bundle and unpack it into a new directory
     And I validate the project
-    Then reloading the saved project preserves the configured state identically
-    And the unpacked portable .chipz bundle preserves all part models, per-part setup placements, and inclusion states identically
+    Then the reloaded multi-model project preserves all 2 part models, placement coordinates, and inclusion flags
     And project validation reports zero-errors
+
+  Scenario: Packing and unpacking a multi-model portable bundle preserves all part models, placements, and inclusion states
+    Given a multi-model project with multiple part models, independent per-part setup placements, and mixed inclusion states
+    When I pack the project into a portable .chipz bundle and unpack it into a new directory
+    Then the unpacked portable .chipz bundle preserves all part models, per-part setup placements, and inclusion states identically
 
   Scenario: Unified multi-body simulation detects a toolpath gouging an adjacent sibling part and identifies the gouged part
     Given a multi-model project with two adjacent part models included in one 3-axis setup
@@ -41,5 +44,5 @@ Feature: Multi-Model Shared Stock, Part Inclusion, and Unified Verification
     Given a multi-model project with two part models and stock carryover from Setup 1 to Setup 2
     When I alter the relative placement between the two part models in Setup 2
     And I validate the project
-    Then project validation reports validation-warning
+    Then project validation reports a carryover-placement-mismatch warning
     And the carryover validation warning explains that relative part placements differ between the source and destination setups

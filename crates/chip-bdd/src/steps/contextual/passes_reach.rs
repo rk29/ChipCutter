@@ -1,124 +1,48 @@
-//! Contextual `Given` pass modifiers for overhang avoidance, undercut/thread-milling verification,
-//! and tool reach / Machinability Advisor comparison scenarios (`cam_boundaries`, `keepout_reach`).
+//! Contextual `Given` pass modifiers for 3D edge deburring, lollipop neck clearance,
+//! and undercut / thread-milling verification (`cam_boundaries`).
 
-use chip_cad::{CadDocument, MeshImportOptions, SurfaceKind, load_mesh_cad_document};
+use chip_cad::{MeshImportOptions, SurfaceKind, load_mesh_cad_document};
 use chip_cam::{
     BoxAnchor27, Deburr3DParams, DovetailMode, DovetailParams, GeometrySelectionItem,
-    HeightReference, HeightSpec, HoleMachiningMode, Operation, OperationKind, Setup,
-    SlotUndercutMode, SlotUndercutParams, SlotUndercutPreset, StrategyParams, ThreadCutDirection,
-    ThreadFormKind, ThreadHandedness, ThreadMillParams, Undercut3DParams, UndercutEntryMode,
-    WcsOriginMode, WorkOffsetSlot,
-};
-use chip_machines::{
-    builtin_carvera_air_machine, builtin_carvera_z1_machine, builtin_milo_1_5_machine,
+    HeightReference, HeightSpec, OperationKind, SlotUndercutMode, SlotUndercutParams,
+    SlotUndercutPreset, StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness,
+    ThreadMillParams, Undercut3DParams, UndercutEntryMode, WcsOriginMode,
 };
 use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
-use chip_project::{ModelEntry, ProjectDocument, compute_sha256_hex};
-use chip_sketch::{
-    RectAnchorMode, SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef,
-};
+use chip_project::{ModelEntry, compute_sha256_hex};
+use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
 use chip_tools::{
-    ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, CutterGeometry, ProjectMaterialSelection,
-    starter_dovetail_60deg_12mm, starter_lollipop_6mm, starter_tslot_12mm,
+    CutterGeometry, starter_dovetail_60deg_12mm, starter_lollipop_6mm, starter_tslot_12mm,
 };
 
 use crate::{
     builders::{
         geometry::{box_stl_bytes, open_polyline},
         project::fixed_box_stock,
-        tools::{flat_endmill, lollipop_endmill, twist_drill},
+        tools::twist_drill,
         world_context::{active_op_mut, active_setup_mut},
     },
     registry::StepError,
-    steps::{
-        cam_boundaries::BoundaryGenWarnKind,
-        keepout_reach::{
-            AdvisorHelicalBoreState, AdvisorMachineSlot, AdvisorPowerDepthState,
-            ReachCornerHoleState, ReachDepthNeckState,
-        },
-        params::OpPassModifier,
-    },
+    steps::params::OpPassModifier,
     world::BddWorld,
 };
 
-/// Dispatches overhang/undercut/thread-verify/reach-advisor [`OpPassModifier`] variants.
+/// Dispatches deburr/undercut/thread-verify [`OpPassModifier`] variants.
 pub(super) fn apply_reach_pass_modifier(
     world: &mut BddWorld,
     modifier: OpPassModifier,
 ) -> Result<(), StepError> {
     match modifier {
-        OpPassModifier::OverhangAvoidanceComparison => apply_overhang_avoidance_comparison(world),
         OpPassModifier::AutoDetectSharpUpperEdges => apply_auto_detect_sharp_upper_edges(world),
         OpPassModifier::PositiveNeckClearance => apply_positive_neck_clearance(world),
         OpPassModifier::PilotHoleThroughPlate => apply_pilot_hole_through_plate(world),
         OpPassModifier::PreDrilledInternalThread => apply_pre_drilled_internal_thread(world),
         OpPassModifier::ThreadMillFaultTarget => apply_thread_mill_fault_target(world),
         OpPassModifier::MissingPreslotUndercut => apply_missing_preslot_undercut(world),
-        OpPassModifier::ReachCornerAndHoleComparison => {
-            apply_reach_corner_and_hole_comparison(world)
-        }
-        OpPassModifier::ReachDeepPocketComparison => apply_reach_deep_pocket_comparison(world),
-        OpPassModifier::ExcessiveDepthRouterFacing => apply_excessive_depth_router_facing(world),
-        OpPassModifier::HeavySlottingPowerComparison => {
-            apply_heavy_slotting_power_comparison(world)
-        }
-        OpPassModifier::UncompensatedDeepHelicalBore => {
-            apply_uncompensated_deep_helical_bore(world)
-        }
         other => Err(StepError::InvalidParameter(format!(
             "unsupported reach/verify pass modifier `{other:?}`"
         ))),
     }
-}
-
-fn apply_overhang_avoidance_comparison(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.cursor.require_setup_idx()?;
-    let project = world
-        .project
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-
-    // Clone Setup 0 (`avoid_model_overhangs = true`) into Setup 1 (`avoid_model_overhangs = false`)
-    // along with its shelf sketch so both warning and avoidance setups run side-by-side.
-    let safe_setup_id = project.setups[setup_idx].id.clone();
-    let warn_setup_id = format!("{safe_setup_id}_warn");
-    let mut warn_setup = project.setups[setup_idx].clone();
-    warn_setup.id = warn_setup_id.clone();
-    warn_setup.name = "Bridge Overhang Warnings".to_string();
-
-    let safe_sk_id = format!("sk_bridge_{}", setup_idx + 1);
-    let warn_sk_id = format!("{safe_sk_id}_warn");
-    if let Some(safe_sk) = project
-        .sketches
-        .iter()
-        .find(|s| s.id == safe_sk_id)
-        .cloned()
-    {
-        let mut warn_sk = safe_sk;
-        warn_sk.id = warn_sk_id.clone();
-        warn_sk.anchor = SketchAnchor::SetupXy {
-            setup_id: warn_setup_id.clone(),
-            plane_ref: SketchPlaneRef::WcsOrigin,
-            z_offset: ParamLength::from_mm(4.0),
-        };
-        project.sketches.push(warn_sk);
-    }
-
-    for (idx, op) in warn_setup.operations.iter_mut().enumerate() {
-        op.id = format!("op_bridge_warn_{}", idx + 1);
-        op.passes.avoid_model_overhangs = false;
-        for sel in &mut op.selections {
-            if let GeometrySelectionItem::SketchEntity { sketch_id, .. } = sel
-                && *sketch_id == safe_sk_id
-            {
-                *sketch_id = warn_sk_id.clone();
-            }
-        }
-    }
-
-    project.setups.push(warn_setup);
-    world.cam_boundaries.boundary_gen_warn = Some(BoundaryGenWarnKind::OverhangBridge25d);
-    Ok(())
 }
 
 fn apply_auto_detect_sharp_upper_edges(world: &mut BddWorld) -> Result<(), StepError> {
@@ -292,7 +216,7 @@ fn apply_missing_preslot_undercut(world: &mut BddWorld) -> Result<(), StepError>
         .map(|o| o.kind)
         .ok_or_else(|| StepError::MissingState("active undercut op".to_string()))?;
 
-    // On the first missing-preslot undercut op, materialize the solid STL block + centered stock.
+    // Materialize the solid STL block + centered stock.
     let (half_x, setup_id) = if world.primary_model_bytes.is_none() {
         let lx = world.rng.f64_step("nopre_lx_mm", 68.0, 84.0, 4.0);
         let ly = world.rng.f64_step("nopre_ly_mm", 60.0, 72.0, 4.0);
@@ -446,302 +370,4 @@ fn apply_missing_preslot_undercut(world: &mut BddWorld) -> Result<(), StepError>
             "missing-preslot-undercut requires slot-undercut or dovetail, got `{other:?}`"
         ))),
     }
-}
-
-fn apply_reach_corner_and_hole_comparison(world: &mut BddWorld) -> Result<(), StepError> {
-    let features = world.cursor.require_model_features()?.clone();
-    let fillet_r = features.fillet_radius_mm.unwrap_or(2.0);
-    let fillet_face_id = features
-        .fillet_face_id
-        .ok_or_else(|| StepError::MissingState("ModelFeatures.fillet_face_id".to_string()))?;
-    let big_d = 2.0 * fillet_r + world.rng.f64_step("big_extra_d_mm", 1.5, 2.5, 0.5);
-    let small_d = (2.0 * fillet_r - 0.8).max(1.5);
-    let hole_d = 2.0 * fillet_r;
-
-    let doc_3d = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let step_bytes = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(_, b)| b.clone())
-        .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
-    let setup_idx = world.cursor.require_setup_idx()?;
-    let setup_3d = world
-        .project
-        .as_ref()
-        .and_then(|p| p.setups.get(setup_idx))
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let rs_3d = setup_3d
-        .resolve_immutable(&doc_3d, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve 3d reach setup: {e}")))?;
-
-    let mut sk = SketchLayer::new("sk_1", "Panel", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "r1".to_string(),
-        name: "Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::Rectangle {
-            anchor: RectAnchorMode::FrontLeft,
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(50.0),
-            height: ParamLength::from_mm(30.0),
-            corner_radius: ParamLength::from_mm(fillet_r),
-            rotation_deg: 0.0,
-        },
-    });
-    sk.entities.push(SketchEntityEntry {
-        id: "c1".to_string(),
-        name: "Small Hole".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_circle(
-            ParamLength::from_mm(25.0),
-            ParamLength::from_mm(15.0),
-            ParamLength::from_mm(hole_d),
-        ),
-    });
-
-    let setup_2d = Setup::new("setup_1", "Pure 2D", WorkOffsetSlot::G54);
-    let rs_2d = setup_2d
-        .resolve_with_sketches(
-            &CadDocument::empty(),
-            &[sk.clone()],
-            DisplayUnit::Millimeter,
-        )
-        .map_err(|e| StepError::Execution(format!("resolve 2d reach setup: {e}")))?;
-
-    let big_tool = flat_endmill("big_flat", 1, big_d)
-        .flute_length(18.0)
-        .stickout(25.0)
-        .build();
-    let small_tool = flat_endmill("small_flat", 2, small_d)
-        .flute_length(18.0)
-        .stickout(25.0)
-        .build();
-
-    world.keepout_reach.reach_corner_hole = Some(ReachCornerHoleState {
-        doc_3d,
-        step_bytes,
-        fillet_face_id,
-        setup_3d,
-        rs_3d,
-        sketch_2d: sk,
-        setup_2d,
-        rs_2d,
-        fillet_r_mm: fillet_r,
-        big_tool,
-        small_tool,
-        res_3d_big: None,
-        res_3d_small: None,
-        res_2d_big: None,
-        res_2d_small: None,
-    });
-    Ok(())
-}
-
-fn apply_reach_deep_pocket_comparison(world: &mut BddWorld) -> Result<(), StepError> {
-    let features = world.cursor.require_model_features()?.clone();
-    let depth = features.pocket_depth_mm.unwrap_or(18.0);
-    let doc = world
-        .cad_doc
-        .clone()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let step_bytes = world
-        .primary_model_bytes
-        .as_ref()
-        .map(|(_, b)| b.clone())
-        .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
-    let setup_idx = world.cursor.require_setup_idx()?;
-    let setup = world
-        .project
-        .as_ref()
-        .and_then(|p| p.setups.get(setup_idx))
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let rs = setup
-        .resolve_immutable(&doc, DisplayUnit::Millimeter)
-        .map_err(|e| StepError::Execution(format!("resolve deep pocket reach setup: {e}")))?;
-
-    let short_flute = flat_endmill("short_flute", 1, 6.0)
-        .flute_length(depth - 5.0)
-        .stickout(depth + 6.0)
-        .build();
-    let short_stickout = flat_endmill("short_stick", 2, 6.0)
-        .flute_length(depth - 5.0)
-        .stickout(depth - 3.0)
-        .build();
-    let relieved = lollipop_endmill("relieved_neck", 2, 6.0, 4.0, 5.0, depth + 2.5, depth + 7.0);
-
-    world.keepout_reach.reach_depth_neck = Some(ReachDepthNeckState {
-        doc,
-        step_bytes,
-        setup,
-        rs,
-        pocket_depth_mm: depth,
-        short_flute_tool: short_flute,
-        short_stickout_tool: short_stickout,
-        relieved_tool: relieved,
-        res_flute: None,
-        res_stickout: None,
-        res_relieved: None,
-    });
-    Ok(())
-}
-
-fn apply_excessive_depth_router_facing(world: &mut BddWorld) -> Result<(), StepError> {
-    let air = builtin_carvera_air_machine();
-    let z1 = builtin_carvera_z1_machine();
-    let milo = builtin_milo_1_5_machine();
-
-    let agg_stepdown = world.rng.f64_step("agg_facing_stepdown_mm", 4.1, 4.8, 0.1);
-    let agg_stepover = world
-        .rng
-        .f64_step("agg_facing_stepover_mm", 0.50, 0.60, 0.02);
-    let red_stepdown = world
-        .rng
-        .f64_step("red_facing_stepdown_mm", 1.8, 2.05, 0.05);
-    let red_stepover = world
-        .rng
-        .f64_step("red_facing_stepover_mm", 0.26, 0.30, 0.02);
-
-    let t2 = air
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 2)
-        .ok_or_else(|| StepError::Execution("Carvera Air missing T2".to_string()))?
-        .clone();
-    let mut facing_proj = ProjectDocument::new("Facing Deflection");
-    facing_proj.machine_id = Some(air.id.clone());
-    facing_proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-    facing_proj.tools = vec![t2.clone()];
-    facing_proj.setups[0].wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    facing_proj.setups[0].stock = fixed_box_stock(80.0, 25.0, 20.2, 0.0);
-    let mut op_face = Operation::new("op_face", "Face Stock", OperationKind::Facing);
-    op_face.tool_id = Some(t2.id.clone());
-    op_face.preset_id = Some("carvera_al6061_deep".to_string());
-    op_face.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_face.heights.bottom = HeightSpec::new(HeightReference::StockTop, -8.08);
-    op_face.passes.max_stepdown = ParamLength::from_mm(agg_stepdown);
-    if let StrategyParams::Facing(p) = op_face.strategy_mut() {
-        p.stepover = ParamLength::from_mm(agg_stepover);
-    }
-    facing_proj.setups[0].operations.push(op_face);
-
-    world.keepout_reach.advisor_power_depth = Some(AdvisorPowerDepthState {
-        air,
-        z1,
-        milo,
-        active_slot: AdvisorMachineSlot::FacingInitial,
-        facing_proj,
-        reduced_stepdown_mm: red_stepdown,
-        reduced_stepover_mm: red_stepover,
-        slotting_proj: ProjectDocument::new("Heavy Slotting"),
-        rep_face_bad: None,
-        rep_face_ok: None,
-        rep_z1: None,
-        rep_milo: None,
-    });
-    Ok(())
-}
-
-fn apply_heavy_slotting_power_comparison(world: &mut BddWorld) -> Result<(), StepError> {
-    let slot_stepdown = world.rng.f64_step("slot_stepdown_mm", 2.8, 3.6, 0.2);
-    let slot_feed = world.rng.f64_step("slot_feed_mm_min", 780.0, 880.0, 20.0);
-
-    let st = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-    let em6 = st
-        .milo
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 1)
-        .ok_or_else(|| StepError::Execution("Milo missing T1".to_string()))?
-        .clone();
-    let mut slotting_proj = ProjectDocument::new("Heavy Slotting");
-    slotting_proj.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
-    slotting_proj.tools = vec![em6.clone()];
-    let mut op_slot = Operation::new("op_slot", "Full Slot", OperationKind::Contour2D);
-    op_slot.tool_id = Some(em6.id.clone());
-    op_slot.feed_overrides.spindle_rpm = Some(12_000.0);
-    op_slot.feed_overrides.cutting_feed_mm_min = Some(slot_feed);
-    op_slot.passes.max_stepdown = ParamLength::from_mm(slot_stepdown);
-    slotting_proj.setups[0].operations.push(op_slot);
-    st.slotting_proj = slotting_proj;
-    Ok(())
-}
-
-fn apply_uncompensated_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let machine = builtin_carvera_air_machine();
-    let t2 = machine
-        .tools
-        .iter()
-        .find(|t| t.tool_number == 2)
-        .ok_or_else(|| StepError::Execution("Carvera Air missing T2".to_string()))?
-        .clone();
-
-    let bore_d = world.rng.f64_step("bore_diam_mm", 4.8, 5.2, 0.1);
-    let bore_depth = world.rng.f64_step("bore_depth_mm", 19.6, 21.6, 0.4);
-
-    let mut sk = SketchLayer::new("sk_holes", "Holes", "setup_1");
-    sk.entities.push(SketchEntityEntry {
-        id: "c1".to_string(),
-        name: "Deep Hole".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_circle(
-            ParamLength::from_mm(0.0),
-            ParamLength::from_mm(0.0),
-            ParamLength::from_mm(bore_d),
-        ),
-    });
-
-    let mut setup = Setup::new("setup_1", "Deep Bore Setup", WorkOffsetSlot::G54);
-    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-        anchor: BoxAnchor27::TOP_CENTER,
-    };
-    setup.stock = fixed_box_stock(40.0, 40.0, bore_depth, 0.0);
-
-    let mut op = Operation::new("op_bore_bad", "Deep Helical Bore", OperationKind::DrillBore);
-    op.tool_id = Some(t2.id.clone());
-    op.preset_id = Some("carvera_al6061_deep".to_string());
-    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -bore_depth);
-    op.selections.push(GeometrySelectionItem::SketchEntity {
-        sketch_id: "sk_holes".to_string(),
-        entity_id: "c1".to_string(),
-        reverse: false,
-        side_flip: false,
-    });
-    if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-        p.mode = HoleMachiningMode::HelicalBore;
-        p.bore_finish_pass = true;
-        p.bore_inner_arc_feed_comp = false;
-        p.bore_chip_clear_depth = None;
-    }
-    setup.operations = vec![op];
-
-    let mut project = ProjectDocument::new("Deep Helical Bore Advisor");
-    project.machine_id = Some(machine.id.clone());
-    project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
-    project.tools = machine.tools.clone();
-    project.setups = vec![setup];
-    project.sketches = vec![sk];
-
-    world.keepout_reach.advisor_helical_bore = Some(AdvisorHelicalBoreState {
-        machine,
-        project,
-        rep_initial: None,
-        rep_fixed: None,
-    });
-    Ok(())
 }

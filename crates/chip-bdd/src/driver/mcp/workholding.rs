@@ -54,48 +54,11 @@ impl McpDriver {
 
         let fix_step_path =
             TempWorkspacePool::write_file(&dir, "tombstone_fixture.step", model_bytes)?;
-        let _ = session.call_tool_ok(
-            "project_models",
-            json!({
-                "action": "add",
-                "model_id": fixture_model_id,
-                "path": fix_step_path.display().to_string(),
-                "role": "fixture",
-            }),
-        )?;
-        let _ = session.call_tool_ok(
-            "workholding_add",
-            json!({
-                "kind": "model",
-                "model_id": fixture_model_id,
-                "name": "Imported Tombstone",
-            }),
-        )?;
-        let _ = session.call_tool_ok(
-            "workholding_add",
-            json!({
-                "kind": "vise",
-                "name": "Shop Vise",
-                "clamp_axis": "y",
-            }),
-        )?;
-        let _ = session.call_tool_ok(
-            "workholding_add",
-            json!({
-                "kind": "clamp",
-                "name": "Outer Toe Clamp",
-                "x_mm": clamp_xy.x,
-                "y_mm": clamp_xy.y,
-            }),
-        )?;
-        let _ = session.call_tool_ok(
-            "workholding_add",
-            json!({
-                "kind": "spoilboard",
-                "name": "Sacrificial Spoilboard",
-                "thickness_mm": 18.0,
-                "allowed_overcut_mm": 0.5,
-            }),
+        add_standard_workholding_fixtures_mcp(
+            &mut session,
+            fixture_model_id,
+            &fix_step_path,
+            clamp_xy,
         )?;
 
         let listed = session.call_tool_ok("workholding_list", json!({}))?;
@@ -696,6 +659,58 @@ impl McpDriver {
                 )
             })
     }
+}
+
+fn add_standard_workholding_fixtures_mcp(
+    session: &mut crate::driver::mcp::McpSession,
+    fixture_model_id: &str,
+    fix_step_path: &std::path::Path,
+    clamp_xy: DVec2,
+) -> Result<(), StepError> {
+    let _ = session.call_tool_ok(
+        "project_models",
+        json!({
+            "action": "add",
+            "model_id": fixture_model_id,
+            "path": fix_step_path.display().to_string(),
+            "role": "fixture",
+        }),
+    )?;
+    let _ = session.call_tool_ok(
+        "workholding_add",
+        json!({
+            "kind": "model",
+            "model_id": fixture_model_id,
+            "name": "Imported Tombstone",
+        }),
+    )?;
+    let _ = session.call_tool_ok(
+        "workholding_add",
+        json!({
+            "kind": "vise",
+            "name": "Shop Vise",
+            "clamp_axis": "y",
+        }),
+    )?;
+    let _ = session.call_tool_ok(
+        "workholding_add",
+        json!({
+            "kind": "clamp",
+            "name": "Outer Toe Clamp",
+            "x_mm": clamp_xy.x,
+            "y_mm": clamp_xy.y,
+        }),
+    )?;
+    let _ = session.call_tool_ok(
+        "workholding_add",
+        json!({
+            "kind": "spoilboard",
+            "name": "Sacrificial Spoilboard",
+            "thickness_mm": 18.0,
+            "allowed_overcut_mm": 0.5,
+        }),
+    )?;
+    Ok(())
 }
 
 fn fixture_z_ref_mcp_arg(z_ref: FixtureZRef) -> &'static str {

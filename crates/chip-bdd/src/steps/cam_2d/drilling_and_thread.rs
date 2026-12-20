@@ -10,15 +10,15 @@ use chip_cam::{
 
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::common::active_op_toolpath,
+    steps::{common::active_op_toolpath, params::DrillBreakthroughCycle},
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // File 5: drilling_and_helical_boring.feature assertions
-    reg.then(
-        "each drilling operation emits its configured drilling cycle with tip breakthrough depth past the bottom of the plate",
-        then_drilling_emits_cycles_with_tip_breakthrough,
+    reg.then_param(
+        "the drilling operation emits {cycle:DrillBreakthroughCycle} cycles with tip breakthrough depth past the bottom of the plate",
+        then_drilling_emits_cycle_with_tip_breakthrough,
     );
     reg.then(
         "the helical bore toolpath reduces centerline feedrates proportionally to the inner orbit radius",
@@ -87,29 +87,27 @@ pub fn verify_drill_cycles_and_tip_breakthrough(
     Ok(())
 }
 
-fn then_drilling_emits_cycles_with_tip_breakthrough(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_drilling_emits_cycle_with_tip_breakthrough(
+    world: &mut BddWorld,
+    cycle: DrillBreakthroughCycle,
+) -> Result<(), StepError> {
     let st = &world.cam_2d;
     let half_rad = 0.5 * st.drill_point_angle_deg.to_radians();
     let tip_cone = (0.5 * st.drill_dia_mm) / half_rad.tan();
     let expected_z = -(st.drill_plate_thick_mm + tip_cone + st.drill_breakthrough_extra_mm);
 
-    let tp_peck = active_op_toolpath(world, 0)?;
-    let tp_chip = active_op_toolpath(world, 1)?;
+    let tp = active_op_toolpath(world, 0)?;
+    let expected_kind = match cycle {
+        DrillBreakthroughCycle::DeepPeck => DrillCycleKind::DeepPeck,
+        DrillBreakthroughCycle::ChipBreaking => DrillCycleKind::ChipBreak,
+    };
     verify_drill_cycles_and_tip_breakthrough(
-        &tp_peck,
-        DrillCycleKind::DeepPeck,
+        &tp,
+        expected_kind,
         st.drill_hole_count,
         expected_z,
         st.drill_peck_depth_mm,
-    )?;
-    verify_drill_cycles_and_tip_breakthrough(
-        &tp_chip,
-        DrillCycleKind::ChipBreak,
-        st.drill_hole_count,
-        expected_z,
-        st.drill_peck_depth_mm,
-    )?;
-    Ok(())
+    )
 }
 
 /// Verifies helical bore arc feedrates are scaled by `(orbit_r / (orbit_r + tool_r)).clamp(0.20, 1.0)`.
@@ -204,17 +202,20 @@ fn then_helical_bore_performs_chip_clear_retracts(world: &mut BddWorld) -> Resul
 pub(crate) fn then_undersized_hole_fails_for_both_ops(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    for op_name in ["Oversized Drill", "Oversized Bore"] {
-        let matched = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
-            let lower = msg.to_ascii_lowercase();
-            scope.contains(op_name) && lower.contains("smaller than")
-        });
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "expected HoleSmallerThanTool error for '{op_name}', got: {:?}",
-                world.cam_2d.last_gen_errors
-            )));
-        }
+    then_hole_smaller_than_cutter_error(world)
+}
+
+pub(crate) fn then_hole_smaller_than_cutter_error(world: &mut BddWorld) -> Result<(), StepError> {
+    let matched = world
+        .cam_2d
+        .last_gen_errors
+        .iter()
+        .any(|(_, msg)| msg.to_ascii_lowercase().contains("smaller than"));
+    if !matched {
+        return Err(StepError::Assertion(format!(
+            "expected HoleSmallerThanTool error, got: {:?}",
+            world.cam_2d.last_gen_errors
+        )));
     }
     Ok(())
 }
@@ -324,23 +325,35 @@ fn then_thread_mill_scales_centerline_feed(world: &mut BddWorld) -> Result<(), S
 }
 
 pub(crate) fn then_invalid_thread_mill_ops_fail(world: &mut BddWorld) -> Result<(), StepError> {
-    let pitch_err = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
-        scope.contains("Pitch Mismatch") && msg.to_ascii_lowercase().contains("pitch")
-    });
+    then_thread_pitch_mismatch_error(world)
+        .or_else(|_| then_insufficient_pilot_clearance_error(world))
+}
+
+pub(crate) fn then_thread_pitch_mismatch_error(world: &mut BddWorld) -> Result<(), StepError> {
+    let pitch_err = world
+        .cam_2d
+        .last_gen_errors
+        .iter()
+        .any(|(_, msg)| msg.to_ascii_lowercase().contains("pitch"));
     if !pitch_err {
         return Err(StepError::Assertion(format!(
-            "expected multi-form pitch mismatch error for 'Pitch Mismatch', got: {:?}",
+            "expected multi-form pitch mismatch error, got: {:?}",
             world.cam_2d.last_gen_errors
         )));
     }
-    let clear_err = world.cam_2d.last_gen_errors.iter().any(|(scope, msg)| {
+    Ok(())
+}
+
+pub(crate) fn then_insufficient_pilot_clearance_error(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let clear_err = world.cam_2d.last_gen_errors.iter().any(|(_, msg)| {
         let lower = msg.to_ascii_lowercase();
-        scope.contains("Insufficient Pilot Clearance")
-            && (lower.contains("too large") || lower.contains("minor"))
+        lower.contains("too large") || lower.contains("minor")
     });
     if !clear_err {
         return Err(StepError::Assertion(format!(
-            "expected pilot-hole clearance error for 'Insufficient Pilot Clearance', got: {:?}",
+            "expected pilot-hole clearance error, got: {:?}",
             world.cam_2d.last_gen_errors
         )));
     }

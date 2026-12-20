@@ -1,49 +1,17 @@
 //! Scenario state structs stored on [`crate::world::BddWorld`] for fixture/keep-out avoidance,
 //! tool reach inspection, and Machinability Advisor scenarios.
 
-use chip_cad::{CadDocument, FaceId};
-use chip_cam::{ReachAnalysisResult, ResolvedSetup, Setup, SetupMachinabilityReport};
-use chip_machines::MachineDefinition;
-use chip_project::{ProjectDocument, ProjectMachinabilityReport, ToolpathCache};
-use chip_sketch::SketchLayer;
+use chip_cad::FaceId;
+use chip_cam::ReachAnalysisResult;
 use chip_tools::Tool;
 
 #[derive(Debug, Clone)]
 pub struct RapidAvoidState {
     pub clamp_id: String,
-    pub rapid_avoid_enabled: bool,
-    pub lifts_off: usize,
-    pub lifts_on: usize,
-    pub collision_off: bool,
-    pub collision_on: bool,
-}
-
-#[derive(Debug)]
-pub struct FixtureTrim25d3dState {
-    pub project_25d: ProjectDocument,
-    pub cad_25d: CadDocument,
-    pub bytes_25d: Vec<u8>,
-    pub cache_25d: ToolpathCache,
-    pub project_3d: ProjectDocument,
-    pub cad_3d: CadDocument,
-    pub bytes_3d: Vec<u8>,
-    pub cache_3d: ToolpathCache,
-    pub checks: Vec<FixtureTrimSimCheck>,
-}
-
-#[derive(Debug, Clone)]
-pub struct FixtureTrimSimCheck {
-    pub label: String,
-    pub fixture_collisions: usize,
-    pub rapid_hits: usize,
-    pub target_gouges: usize,
-    pub check_target_gouges: bool,
-    pub removed_volume_mm3: f64,
-    pub min_expected_removed_mm3: f64,
 }
 
 /// Per-operation sketched keep-out verification metadata recorded directly on the active
-/// scenario project (`H13`, replacing the retired multi-project scratch sweep).
+/// scenario project.
 #[derive(Debug, Clone)]
 pub struct SketchedKeepoutCheck {
     pub setup_idx: usize,
@@ -67,70 +35,21 @@ pub struct IndexedFixtureAvoidState {
     pub min_clearance_mm: f64,
 }
 
+/// Single-project tool reach inspection metadata & result for `reach_and_machinability_advisor.feature`.
 #[derive(Debug, Clone)]
-pub struct ReachCornerHoleState {
-    pub doc_3d: CadDocument,
-    pub step_bytes: Vec<u8>,
-    pub fillet_face_id: FaceId,
-    pub setup_3d: Setup,
-    pub rs_3d: ResolvedSetup,
-    pub sketch_2d: SketchLayer,
-    pub setup_2d: Setup,
-    pub rs_2d: ResolvedSetup,
-    pub fillet_r_mm: f64,
-    pub big_tool: Tool,
-    pub small_tool: Tool,
-    pub res_3d_big: Option<ReachAnalysisResult>,
-    pub res_3d_small: Option<ReachAnalysisResult>,
-    pub res_2d_big: Option<ReachAnalysisResult>,
-    pub res_2d_small: Option<ReachAnalysisResult>,
+pub struct SingleToolReachState {
+    pub tool: Tool,
+    pub fillet_face_id: Option<FaceId>,
+    pub fillet_r_mm: Option<f64>,
+    pub pocket_depth_mm: Option<f64>,
+    pub result: Option<ReachAnalysisResult>,
 }
 
-#[derive(Debug, Clone)]
-pub struct ReachDepthNeckState {
-    pub doc: CadDocument,
-    pub step_bytes: Vec<u8>,
-    pub setup: Setup,
-    pub rs: ResolvedSetup,
-    pub pocket_depth_mm: f64,
-    pub short_flute_tool: Tool,
-    pub short_stickout_tool: Tool,
-    pub relieved_tool: Tool,
-    pub res_flute: Option<ReachAnalysisResult>,
-    pub res_stickout: Option<ReachAnalysisResult>,
-    pub res_relieved: Option<ReachAnalysisResult>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdvisorMachineSlot {
-    FacingInitial,
-    FacingReduced,
-    LowerPower,
-    HigherPower,
-}
-
-#[derive(Debug, Clone)]
-pub struct AdvisorPowerDepthState {
-    pub air: MachineDefinition,
-    pub z1: MachineDefinition,
-    pub milo: MachineDefinition,
-    pub active_slot: AdvisorMachineSlot,
-    pub facing_proj: ProjectDocument,
+/// Randomized reduced facing cut-depth parameters stored for `When I reduce the facing cut depth`.
+#[derive(Debug, Clone, Copy)]
+pub struct FacingDepthReductionState {
     pub reduced_stepdown_mm: f64,
     pub reduced_stepover_mm: f64,
-    pub slotting_proj: ProjectDocument,
-    pub rep_face_bad: Option<ProjectMachinabilityReport>,
-    pub rep_face_ok: Option<ProjectMachinabilityReport>,
-    pub rep_z1: Option<ProjectMachinabilityReport>,
-    pub rep_milo: Option<ProjectMachinabilityReport>,
-}
-
-#[derive(Debug, Clone)]
-pub struct AdvisorHelicalBoreState {
-    pub machine: MachineDefinition,
-    pub project: ProjectDocument,
-    pub rep_initial: Option<SetupMachinabilityReport>,
-    pub rep_fixed: Option<SetupMachinabilityReport>,
 }
 
 /// Consolidated state stored on [`crate::world::BddWorld`] for fixture/keep-out avoidance,
@@ -138,12 +57,12 @@ pub struct AdvisorHelicalBoreState {
 #[derive(Debug, Default)]
 pub struct KeepoutReachState {
     pub rapid_avoid: Option<RapidAvoidState>,
-    pub fixture_trim_25d_3d: Option<FixtureTrim25d3dState>,
     pub sketched_keepouts: Vec<SketchedKeepoutCheck>,
     pub rotary_axial_keepout: Option<RotaryAxialKeepoutState>,
     pub indexed_fixture_avoid: Option<IndexedFixtureAvoidState>,
-    pub reach_corner_hole: Option<ReachCornerHoleState>,
-    pub reach_depth_neck: Option<ReachDepthNeckState>,
-    pub advisor_power_depth: Option<AdvisorPowerDepthState>,
-    pub advisor_helical_bore: Option<AdvisorHelicalBoreState>,
+    pub single_tool_reach: Option<SingleToolReachState>,
+    pub facing_depth_reduction: Option<FacingDepthReductionState>,
+    pub advisor_use_model: bool,
+    pub advisor_require_ok_severity: bool,
+    pub advisor_require_zero_warnings: bool,
 }

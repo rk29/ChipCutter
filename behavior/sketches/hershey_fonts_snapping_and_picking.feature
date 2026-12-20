@@ -4,41 +4,58 @@ Feature: Single-Line Engraving Fonts, 2D Sketch Snapping and Picking, and Invali
   I want built-in single-line engraving fonts to render lowercase, digit, punctuation, and mirrored multi-line text cleanly, 2D sketch snapping and entity picking to lock onto exact targets, and empty DXF or malformed SVG files to be rejected with clear errors
   So that lettering layouts and 2D artwork can be drafted, edited, and engraved accurately
 
-  Scenario: Placing lowercase, digit, and punctuation text in each built-in single-line engraving font produces open single-pass strokes
-    Given a pure-2D sketch prepared for lettering
-    When I place lowercase, digit, and punctuation text using the simplex-sans single-line font
-    And I place lowercase, digit, and punctuation text using the duplex-roman single-line font
-    And I place lowercase, digit, and punctuation text using the monospace single-line font
-    And I place lowercase, digit, and punctuation text using the script single-line font
-    Then every built-in single-line engraving font produces open single-pass strokes covering lowercase letters, digits, and punctuation at the generated height
+  Scenario Outline: Placing lowercase, digit, and punctuation text in a built-in single-line engraving font produces open single-pass strokes
+    Given a variable "height" with an arbitrary value between 6 and 12
+    And a pure-2D sketch prepared for lettering
+    When I place lowercase, digit, and punctuation text at height $height mm using the <font> single-line font
+    Then the <font> single-line engraving font produces open single-pass strokes covering lowercase letters, digits, and punctuation at height $height mm
+
+    Examples:
+      | font         |
+      | simplex-sans |
+      | duplex-roman |
+      | monospace    |
+      | script       |
 
   Scenario: Placing mirrored multi-line single-line engraving text lays out stacked lines horizontally reversed for reverse signage
-    Given a pure-2D sketch prepared for lettering
-    When I place mirrored multi-line single-line engraving text at a generated height
-    Then the engraved strokes are arranged across multiple lines and horizontally mirrored within the expected bounding width
+    Given a variable "height" with an arbitrary value between 8 and 14
+    And a pure-2D sketch prepared for lettering
+    When I place mirrored multi-line single-line engraving text at height $height mm
+    Then the engraved strokes span two stacked lines for height $height mm with horizontally mirrored X extents
 
-  Scenario: Snapping a 2D sketch point locks accurately onto grid, origin, endpoint, midpoint, center, and circle quadrant targets
+  Scenario Outline: Snapping a 2D sketch point locks onto the targeted geometric snap anchor
     Given a pure-2D sketch containing lines and a circle at generated coordinates
-    When I snap a sketch point near the grid target
-    And I snap a sketch point near the origin target
-    And I snap a sketch point near the endpoint target
-    And I snap a sketch point near the midpoint target
-    And I snap a sketch point near the center target
-    And I snap a sketch point near the quadrant target
-    Then each sketch snap resolves to the exact geometric target coordinates within tolerance
+    When I snap a sketch point near the <target> target
+    Then the <target> sketch snap resolves to the exact geometric target coordinates within tolerance
 
-  Scenario: Picking 2D sketch entities selects the targeted line, arc, circle, rectangle, and text entity accurately
+    Examples:
+      | target   |
+      | grid     |
+      | origin   |
+      | endpoint |
+      | midpoint |
+      | center   |
+      | quadrant |
+
+  Scenario Outline: Picking a 2D sketch entity selects the targeted geometric entity
     Given a pure-2D sketch containing a line, an arc, a circle, a rectangle, and text at generated coordinates
-    When I pick the line entity in the 2D sketch
-    And I pick the arc entity in the 2D sketch
-    And I pick the circle entity in the 2D sketch
-    And I pick the rectangle entity in the 2D sketch
-    And I pick the text entity in the 2D sketch
-    Then each 2D sketch pick identifies the exact targeted sketch entity
+    When I pick the <entity> entity in the 2D sketch
+    Then the 2D sketch pick identifies the exact targeted <entity> entity
 
-  Scenario: Rejecting an empty DXF drawing and a malformed SVG vector file reports clear parse errors
-    Given empty-dxf-file on disk
-    And malformed-svg-xml on disk
-    When I attempt to import each invalid vector file
-    Then attempting to import rejects the empty-dxf-file with a clear error
-    And attempting to import rejects the malformed-svg-xml with a clear error
+    Examples:
+      | entity    |
+      | line      |
+      | arc       |
+      | circle    |
+      | rectangle |
+      | text      |
+
+  Scenario Outline: Rejecting an empty DXF drawing or malformed SVG vector file reports a format-specific parse error
+    Given <fixture> on disk
+    When I attempt to import the invalid vector file
+    Then attempting to import the invalid vector file fails with a <error_kind> error
+
+    Examples:
+      | fixture           | error_kind      |
+      | empty-dxf-file    | dxf-parse-error |
+      | malformed-svg-xml | svg-parse-error |

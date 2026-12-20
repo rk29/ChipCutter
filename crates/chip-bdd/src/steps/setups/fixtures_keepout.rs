@@ -362,7 +362,7 @@ fn when_set_negative_keepout_clearance(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn then_validation_fails_with_keepout_clearance_error(
+pub(super) fn then_validation_fails_with_keepout_clearance_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let report = world

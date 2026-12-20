@@ -23,21 +23,29 @@ use crate::{
         orientation_workholding::{
             when_add_default_metric_fixture_plate, when_add_rotary_module_fixture_to_setup,
         },
-        params::WorkholdingFixturePreset,
+        params::{Block123OrientationChoice, WorkholdingFixturePreset},
     },
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Consolidated workholding fixture preset additions
+    // Consolidated workholding fixture preset additions (Given mounted or When added)
+    reg.given_param(
+        "{fixture:WorkholdingFixturePreset} mounted on the setup",
+        when_add_workholding_fixture_preset,
+    );
     reg.when_param(
         "I add {fixture:WorkholdingFixturePreset} to the setup",
         when_add_workholding_fixture_preset,
     );
+    reg.given_param(
+        "1-2-3 setup blocks mounted in {orientation:Block123OrientationChoice} orientation",
+        given_block123_in_explicit_orientation,
+    );
 
     // V-Block workholding
     reg.then(
-        "the cylindrical stock seats accurately inside the V-cradle",
+        "the cylindrical stock seats tangent to the V-cradle walls at the expected seating height",
         then_cylindrical_stock_seats_in_v_cradle,
     );
     reg.then(
@@ -58,9 +66,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // 1-2-3 setup blocks
+    reg.then_param(
+        "the 1-2-3 setup blocks match the {orientation:Block123OrientationChoice} orientation height",
+        then_block123_matches_explicit_orientation_height,
+    );
     reg.then(
-        "the 1-2-3 setup blocks match the selected face-up orientation height",
-        then_block123_matches_orientation_height,
+        "the reloaded project preserves the 1-2-3 setup blocks standard, orientation, and spacing",
+        then_reloaded_project_preserves_block123,
     );
 }
 
@@ -519,13 +531,10 @@ fn when_add_matched_parallels(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Saves the prior safe-pass simulation result and replaces Setup 0's operation with an
-/// encroaching pocket pass into the parallels so the subsequent standard `When I run setup stock
-/// simulation` step exercises the normal simulation path with zero side-channel hooks.
+/// Replaces Setup 0's operation with an encroaching pocket pass into the parallels so the
+/// subsequent standard `When I run setup stock simulation` step exercises the normal simulation path.
 pub(crate) fn configure_encroaching_parallels_pass(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(safe_sim) = world.driver_sim_results.drain(..).next() {
-        world.setups_state.expanded_workholding.safe_parallels_sim = Some(safe_sim);
-    }
+    world.driver_sim_results.clear();
     let [_, sy, _] = world.setups_state.expanded_workholding.stock_dims_xyz_mm;
     let mut project = world
         .project
@@ -663,38 +672,6 @@ fn then_parallels_elevate_stock_with_open_channel(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-pub(super) fn try_verify_safe_parallels_zero_collisions(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world
-        .setups_state
-        .expanded_workholding
-        .expected_parallels
-        .is_some()
-    {
-        return Some(then_safe_through_cut_zero_fixture_collisions(world));
-    }
-    None
-}
-
-fn then_safe_through_cut_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .setups_state
-        .expanded_workholding
-        .safe_parallels_sim
-        .as_ref()
-        .or_else(|| world.driver_sim_results.first())
-        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    let counts = sim.diagnostic_counts();
-    if counts.fixture_collision != 0 {
-        return Err(StepError::Assertion(format!(
-            "safe central through-cut reported {} fixture collision(s): {:?}",
-            counts.fixture_collision, sim.diagnostics
-        )));
-    }
-    Ok(())
-}
-
 pub(crate) fn verify_encroaching_parallels_collision(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -714,7 +691,10 @@ pub(crate) fn verify_encroaching_parallels_collision(
 
 // ── 1-2-3 Setup Blocks ───────────────────────────────────────────────────────────────────────────
 
-fn when_add_block123_in_selected_orientation(world: &mut BddWorld) -> Result<(), StepError> {
+fn add_block123_with_orientation(
+    world: &mut BddWorld,
+    orientation: Block123Orientation,
+) -> Result<(), StepError> {
     let standard = *world
         .rng
         .pick(
@@ -725,17 +705,6 @@ fn when_add_block123_in_selected_orientation(world: &mut BddWorld) -> Result<(),
             ],
         )
         .ok_or_else(|| StepError::Execution("empty block123 standard choices".to_string()))?;
-    let orientation = *world
-        .rng
-        .pick(
-            "b123_orientation",
-            &[
-                Block123Orientation::Flat1Up,
-                Block123Orientation::OnEdge2Up,
-                Block123Orientation::Standing3Up,
-            ],
-        )
-        .ok_or_else(|| StepError::Execution("empty block123 orientation choices".to_string()))?;
 
     let mut project = world
         .project
@@ -763,11 +732,54 @@ fn when_add_block123_in_selected_orientation(world: &mut BddWorld) -> Result<(),
         .driver
         .add_block123_fixture(&mut project, 0, doc, model_ref, &spec)?;
     world.mark_driver_exercised();
+    world.record_observation("block123_height_mm", format!("{:.2}", spec.height_mm()));
 
     world.project = Some(project);
     world.setups_state.expanded_workholding.added_fixture_idx = Some(f_idx);
     world.setups_state.expanded_workholding.expected_block123 = Some(spec);
     Ok(())
+}
+
+fn given_block123_in_explicit_orientation(
+    world: &mut BddWorld,
+    choice: Block123OrientationChoice,
+) -> Result<(), StepError> {
+    add_block123_with_orientation(world, choice.to_cam_orientation())
+}
+
+fn when_add_block123_in_selected_orientation(world: &mut BddWorld) -> Result<(), StepError> {
+    let orientation = *world
+        .rng
+        .pick(
+            "b123_orientation",
+            &[
+                Block123Orientation::Flat1Up,
+                Block123Orientation::OnEdge2Up,
+                Block123Orientation::Standing3Up,
+            ],
+        )
+        .ok_or_else(|| StepError::Execution("empty block123 orientation choices".to_string()))?;
+    add_block123_with_orientation(world, orientation)
+}
+
+fn then_block123_matches_explicit_orientation_height(
+    world: &mut BddWorld,
+    choice: Block123OrientationChoice,
+) -> Result<(), StepError> {
+    let expected = world
+        .setups_state
+        .expanded_workholding
+        .expected_block123
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("expected_block123".to_string()))?;
+    if expected.orientation != choice.to_cam_orientation() {
+        return Err(StepError::Assertion(format!(
+            "expected 1-2-3 orientation {:?}, got {:?}",
+            choice.to_cam_orientation(),
+            expected.orientation
+        )));
+    }
+    then_block123_matches_orientation_height(world)
 }
 
 fn then_block123_matches_orientation_height(world: &mut BddWorld) -> Result<(), StepError> {

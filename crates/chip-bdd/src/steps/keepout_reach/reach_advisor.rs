@@ -1,28 +1,53 @@
-//! Tool reach inspection and Machinability Advisor BDD steps:
-//! scenarios A1–A4 (tight concave corner & blocked hole reach, deep pocket LOC/stickout &
-//! relieved-neck reach, spindle-power stall & cut-depth deflection advisor, and deep helical
-//! bore hazards & recommended auto-fixes).
+//! Single-project tool reach inspection and Machinability Advisor BDD steps
+//! (`behavior/cam/reach_and_machinability_advisor.feature`).
+//!
+//! Every scenario populates `world.project` directly (one project, one cutter/machine per row)
+//! and routes through `world.cam_3d.advisor` with zero hidden interceptor hooks.
 
-use chip_cad::CadDocument;
+use chip_cad::{CadDocument, FaceId};
 use chip_cam::{
-    MachinabilityCheckKind, MachinabilitySeverity, ReachIssueKind, ReachSeverity, StrategyParams,
+    BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
+    MachinabilityCheckKind, MachinabilitySeverity, OperationMachinabilityReport,
+    ReachAnalysisResult, ReachIssueKind, ReachSeverity, StrategyParams, WcsOriginMode,
+};
+use chip_machines::{
+    builtin_carvera_air_machine, builtin_carvera_z1_machine, builtin_milo_1_5_machine,
 };
 use chip_math::ParamLength;
+use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
+use chip_tools::{ALUMINUM_6061_T6_ID, ALUMINUM_6063_T5_ID, ProjectMaterialSelection};
 
 use crate::{
+    builders::{
+        project::fixed_box_stock,
+        tools::{flat_endmill, lollipop_endmill},
+        world_context::{active_op_mut, active_setup_mut},
+    },
     registry::{StepError, StepRegistry},
     steps::{
-        common::make_single_setup_project,
-        params::{MachinePowerTier, SpindleStallOutcome, ToolReachFinding},
+        cam_3d::MachinabilityAdvisorState,
+        params::{DeepPocketReachCutter, MachinePowerTier, SpindleStallOutcome, ToolReachFinding},
     },
     template::StepArgs,
     world::BddWorld,
 };
 
-use super::state::AdvisorMachineSlot;
+use super::state::{FacingDepthReductionState, SingleToolReachState};
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Shared canonical reach inspection steps
+    // Reach inspection `Given` + `When` + `Then`
+    reg.given(
+        "tool reach inspection targets the 3D filleted pocket cutter",
+        given_reach_targets_3d_filleted_pocket,
+    );
+    reg.given(
+        "tool reach inspection targets a 2D rounded pocket and small hole sketch",
+        given_reach_targets_2d_rounded_pocket_and_hole,
+    );
+    reg.given_param(
+        "the deep pocket reach check uses a {cutter:DeepPocketReachCutter} cutter",
+        given_deep_pocket_reach_cutter,
+    );
     reg.when(
         "I inspect tool reach for the setup",
         when_inspect_tool_reach_for_setup,
@@ -32,91 +57,232 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_reach_inspection_reports_finding,
     );
 
-    // A3
+    // Machinability Advisor facing deflection, spindle power tier, & deep helical bore
+    reg.given(
+        "the facing operation uses excessive router cut depth",
+        given_facing_excessive_router_cut_depth,
+    );
+    reg.given_param(
+        "the contour operation uses heavy slotting on a {tier:MachinePowerTier}",
+        given_contour_heavy_slotting_on_tier,
+    );
+    reg.given(
+        "the helical bore uses uncompensated deep-bore parameters",
+        given_helical_bore_uncompensated_deep_params,
+    );
     reg.when(
         "I reduce the facing cut depth",
         when_reduce_facing_cut_depth,
-    );
-    reg.when_param(
-        "I select the {tier:MachinePowerTier} profile for the setup",
-        when_select_machine_power_tier,
     );
     reg.then_template(
         "the {tier:MachinePowerTier} {outcome:SpindleStallOutcome}",
         then_machine_power_tier_stall_outcome,
     );
+    reg.then(
+        "the Machinability Advisor flags helical inner-arc overload, full-depth finish, and deep-hole chip evacuation hazards",
+        then_advisor_flags_deep_helical_bore_three_hazards,
+    );
 }
 
-fn then_reach_inspection_reports_finding(
-    world: &mut BddWorld,
-    finding: ToolReachFinding,
-) -> Result<(), StepError> {
-    match finding {
-        ToolReachFinding::ZeroIssues => then_reach_reports_zero_issues(world),
-        ToolReachFinding::CriticalStickoutError => then_reach_short_stickout_error(world),
-        ToolReachFinding::FluteLengthWarning => then_reach_short_flute_warning(world),
-        ToolReachFinding::TightCornersAndBlockedHole => {
-            then_reach_oversized_flags_corners_and_hole(world)
-        }
-    }
+// ── Reach Inspection `Given` Steps ───────────────────────────────────────────────────────────────
+
+fn active_op_uses_oversized_cutter(world: &BddWorld) -> Result<bool, StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let tid = project.setups[setup_idx].operations[op_idx]
+        .tool_id
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("active op tool_id".to_string()))?;
+    let diameter = project
+        .tool(tid)
+        .map_or(6.0, |t| t.geometry.cutting_diameter_mm());
+    // Contextual `larger-flat-endmill` builds >= 8mm; `smaller-flat-endmill` builds <= 3.175mm.
+    Ok(diameter >= 5.0)
 }
 
-fn then_machine_power_tier_stall_outcome(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let tier: MachinePowerTier = args.param("tier")?;
-    let outcome: SpindleStallOutcome = args.param("outcome")?;
-    match (tier, outcome) {
-        (MachinePowerTier::LowerPowerMachine, SpindleStallOutcome::FlagsCriticalStall) => {
-            then_advisor_lower_power_flags_stall(world)
-        }
-        (MachinePowerTier::HigherPowerMill, SpindleStallOutcome::ReportsNoStall) => {
-            then_advisor_higher_power_no_stall(world)
-        }
-        (MachinePowerTier::LowerPowerMachine, SpindleStallOutcome::ReportsNoStall) => {
-            if then_advisor_lower_power_flags_stall(world).is_ok() {
-                Err(StepError::Assertion(
-                    "lower-power machine flagged a critical spindle-power stall, expected none"
-                        .to_string(),
-                ))
-            } else {
-                Ok(())
-            }
-        }
-        (MachinePowerTier::HigherPowerMill, SpindleStallOutcome::FlagsCriticalStall) => {
-            if then_advisor_higher_power_no_stall(world).is_ok() {
-                Err(StepError::Assertion(
-                    "higher-power mill reported no spindle-power stall, expected critical stall"
-                        .to_string(),
-                ))
-            } else {
-                Ok(())
-            }
-        }
+fn given_reach_targets_3d_filleted_pocket(world: &mut BddWorld) -> Result<(), StepError> {
+    let features = world.cursor.require_model_features()?.clone();
+    let fillet_r = features.fillet_radius_mm.unwrap_or(2.0);
+    let fillet_face_id = features
+        .fillet_face_id
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.fillet_face_id".to_string()))?;
+    let is_oversized = active_op_uses_oversized_cutter(world)?;
+    let tool_d = if is_oversized {
+        2.0 * fillet_r + world.rng.f64_step("big_extra_d_mm", 1.5, 2.5, 0.5)
+    } else {
+        (2.0 * fillet_r - 0.8).max(1.5)
+    };
+    let tool = flat_endmill("ctx_reach_3d_flat", 1, tool_d)
+        .flute_length(18.0)
+        .stickout(25.0)
+        .build();
+    let tool_id = tool.id.clone();
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&tool);
     }
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(tool_id);
+
+    world.keepout_reach.single_tool_reach = Some(SingleToolReachState {
+        tool,
+        fillet_face_id: Some(fillet_face_id),
+        fillet_r_mm: Some(fillet_r),
+        pocket_depth_mm: None,
+        result: None,
+    });
+    Ok(())
 }
 
-fn when_select_machine_power_tier(
-    world: &mut BddWorld,
-    tier: MachinePowerTier,
-) -> Result<(), StepError> {
-    match tier {
-        MachinePowerTier::HigherPowerMill => when_select_higher_power_mill(world),
-        MachinePowerTier::LowerPowerMachine => when_select_lower_power_machine(world),
+fn given_reach_targets_2d_rounded_pocket_and_hole(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let is_oversized = active_op_uses_oversized_cutter(world)?;
+    let fillet_r = world.rng.f64_step("reach_2d_fillet_r_mm", 1.8, 2.4, 0.2);
+    let hole_d = 2.0 * fillet_r;
+    let tool_d = if is_oversized {
+        2.0 * fillet_r + world.rng.f64_step("big_extra_d_mm", 1.5, 2.5, 0.5)
+    } else {
+        (2.0 * fillet_r - 0.8).max(1.5)
+    };
+    let tool = flat_endmill("ctx_reach_2d_flat", 1, tool_d)
+        .flute_length(18.0)
+        .stickout(25.0)
+        .build();
+    let tool_id = tool.id.clone();
+
+    let setup_id = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .map(|s| s.id.clone())
+        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+
+    let mut sk = SketchLayer::new("sk_reach_2d", "Panel", &setup_id);
+    sk.entities.push(SketchEntityEntry {
+        id: "r1".to_string(),
+        name: "Pocket".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::Rectangle {
+            anchor: RectAnchorMode::FrontLeft,
+            x: ParamLength::from_mm(0.0),
+            y: ParamLength::from_mm(0.0),
+            width: ParamLength::from_mm(50.0),
+            height: ParamLength::from_mm(30.0),
+            corner_radius: ParamLength::from_mm(fillet_r),
+            rotation_deg: 0.0,
+        },
+    });
+    sk.entities.push(SketchEntityEntry {
+        id: "c1".to_string(),
+        name: "Small Hole".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(25.0),
+            ParamLength::from_mm(15.0),
+            ParamLength::from_mm(hole_d),
+        ),
+    });
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&tool);
+        project.sketches = vec![sk];
     }
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(tool_id);
+    world.cad_doc = Some(CadDocument::empty());
+
+    world.keepout_reach.single_tool_reach = Some(SingleToolReachState {
+        tool,
+        fillet_face_id: None,
+        fillet_r_mm: Some(fillet_r),
+        pocket_depth_mm: None,
+        result: None,
+    });
+    Ok(())
 }
+
+fn given_deep_pocket_reach_cutter(
+    world: &mut BddWorld,
+    cutter: DeepPocketReachCutter,
+) -> Result<(), StepError> {
+    let features = world.cursor.require_model_features()?.clone();
+    let depth = features.pocket_depth_mm.unwrap_or(18.0);
+    let tool = match cutter {
+        DeepPocketReachCutter::ShortFlute => flat_endmill("short_flute", 1, 6.0)
+            .flute_length(depth - 5.0)
+            .stickout(depth + 6.0)
+            .build(),
+        DeepPocketReachCutter::ShortStickout => flat_endmill("short_stick", 2, 6.0)
+            .flute_length(depth - 5.0)
+            .stickout(depth - 3.0)
+            .build(),
+        DeepPocketReachCutter::RelievedNeck => {
+            lollipop_endmill("relieved_neck", 3, 6.0, 4.0, 5.0, depth + 2.5, depth + 7.0)
+        }
+    };
+    let tool_id = tool.id.clone();
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&tool);
+    }
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(tool_id);
+
+    world.keepout_reach.single_tool_reach = Some(SingleToolReachState {
+        tool,
+        fillet_face_id: None,
+        fillet_r_mm: None,
+        pocket_depth_mm: Some(depth),
+        result: None,
+    });
+    Ok(())
+}
+
+// ── Reach Inspection `When` & `Then` ─────────────────────────────────────────────────────────────
 
 fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.keepout_reach.reach_corner_hole.is_some() {
-        when_inspect_reach_oversized(world)?;
-        when_inspect_reach_smaller(world)?;
-        return Ok(());
-    }
-    if world.keepout_reach.reach_depth_neck.is_some() {
-        when_inspect_reach_short_flute(world)?;
-        when_inspect_reach_short_stickout(world)?;
-        when_inspect_reach_relieved_neck(world)?;
+    if let Some(tool) = world
+        .keepout_reach
+        .single_tool_reach
+        .as_ref()
+        .map(|s| s.tool.clone())
+    {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let empty = CadDocument::empty();
+        let cad_doc = world.cad_doc.as_ref().unwrap_or(&empty);
+        let model_ref = world
+            .primary_model_bytes
+            .as_ref()
+            .map(|(n, b)| (n.as_str(), b.as_slice()));
+        let reach = world.driver.analyze_tool_reach(
+            project,
+            world.active_setup_idx,
+            cad_doc,
+            model_ref,
+            &tool,
+        )?;
+        world.mark_driver_exercised();
+        if let Some(st) = world.keepout_reach.single_tool_reach.as_mut() {
+            st.result = Some(reach);
+        }
         return Ok(());
     }
     if let Some(rough_tool_id) = world
@@ -155,574 +321,415 @@ fn when_inspect_tool_reach_for_setup(world: &mut BddWorld) -> Result<(), StepErr
         return Ok(());
     }
     Err(StepError::MissingState(
-        "reach_corner_hole, reach_depth_neck, or p45_narrow_slot_reach".to_string(),
+        "single_tool_reach or p45_narrow_slot_reach".to_string(),
     ))
 }
 
-pub(crate) fn try_run_advisor(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if let Some(slot) = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_ref()
-        .map(|s| s.active_slot)
-    {
-        return Some(match slot {
-            AdvisorMachineSlot::FacingInitial => when_run_advisor_facing_initial(world),
-            AdvisorMachineSlot::FacingReduced => when_rerun_advisor_facing_reduced(world),
-            AdvisorMachineSlot::LowerPower => when_run_advisor_slotting_lower_power(world),
-            AdvisorMachineSlot::HigherPower => when_run_advisor_slotting_higher_power(world),
-        });
-    }
-    if world.keepout_reach.advisor_helical_bore.is_some() {
-        return Some(when_run_advisor_deep_helical_bore(world));
-    }
-    None
-}
-
-pub(crate) fn try_apply_advisor_fixes(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.keepout_reach.advisor_helical_bore.is_some() {
-        return Some(when_apply_advisor_fixes_deep_helical_bore(world));
-    }
-    None
-}
-
-fn when_select_lower_power_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-    st.active_slot = AdvisorMachineSlot::LowerPower;
-    Ok(())
-}
-
-fn when_select_higher_power_mill(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-    st.active_slot = AdvisorMachineSlot::HigherPower;
-    Ok(())
-}
-
-// ── Scenario A1: Tool reach inspection for tight concave corners & blocked holes ─────────────────
-
-fn inspect_reach_corner_and_hole_for_tool(
-    world: &mut BddWorld,
-    use_oversized: bool,
+/// Verifies a single-cutter tool reach analysis result matches `finding`.
+/// Exposed publicly for negative unit testing.
+pub fn verify_single_tool_reach_finding(
+    reach: &ReachAnalysisResult,
+    finding: ToolReachFinding,
+    fillet_face_id: Option<FaceId>,
+    fillet_r_mm: Option<f64>,
+    pocket_depth_mm: Option<f64>,
 ) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .reach_corner_hole
-        .take()
-        .ok_or_else(|| StepError::MissingState("reach_corner_hole".to_string()))?;
-
-    let tool = if use_oversized {
-        st.big_tool.clone()
-    } else {
-        st.small_tool.clone()
-    };
-    let model_ref = Some(("reach_corner.step", st.step_bytes.as_slice()));
-    let proj_3d = make_single_setup_project(
-        "Reach 3D",
-        model_ref,
-        st.setup_3d.clone(),
-        Vec::new(),
-        vec![st.big_tool.clone(), st.small_tool.clone()],
-        Vec::new(),
-    );
-    let res_3d = world
-        .driver
-        .analyze_tool_reach(&proj_3d, 0, &st.doc_3d, model_ref, &tool)?;
-
-    let empty = CadDocument::empty();
-    let proj_2d = make_single_setup_project(
-        "Reach 2D",
-        None,
-        st.setup_2d.clone(),
-        vec![st.sketch_2d.clone()],
-        vec![st.big_tool.clone(), st.small_tool.clone()],
-        Vec::new(),
-    );
-    let res_2d = world
-        .driver
-        .analyze_tool_reach(&proj_2d, 0, &empty, None, &tool)?;
-
-    if use_oversized {
-        st.res_3d_big = Some(res_3d);
-        st.res_2d_big = Some(res_2d);
-    } else {
-        st.res_3d_small = Some(res_3d);
-        st.res_2d_small = Some(res_2d);
+    match finding {
+        ToolReachFinding::TightCornerWarning => {
+            if let Some(expected_r) = fillet_r_mm
+                && reach
+                    .min_internal_radius_mm
+                    .is_none_or(|r| (r - expected_r).abs() > 1e-3)
+            {
+                return Err(StepError::Assertion(format!(
+                    "3D min internal radius mismatch: expected {expected_r:.3}, got {:?}",
+                    reach.min_internal_radius_mm
+                )));
+            }
+            let face_matched = fillet_face_id.is_none_or(|fid| {
+                reach.highlight_faces.iter().any(|f| {
+                    f.face_id == Some(fid)
+                        && f.kind == ReachIssueKind::TightCorner
+                        && f.severity == ReachSeverity::Warning
+                })
+            });
+            if reach.tight_corner_count != 1
+                || reach.narrow_slot_count != 0
+                || reach.crimson_count != 0
+                || reach.amber_count < 1
+                || !face_matched
+            {
+                return Err(StepError::Assertion(format!(
+                    "3D oversized cutter failed expected tight-corner warning: {reach:?}"
+                )));
+            }
+            Ok(())
+        }
+        ToolReachFinding::TightCornersAndBlockedHole => {
+            if reach.tight_corner_count != 4
+                || reach.narrow_slot_count != 1
+                || reach.amber_count != 4
+                || reach.crimson_count != 1
+            {
+                return Err(StepError::Assertion(format!(
+                    "2D oversized cutter expected 4 tight corners & 1 blocked hole, got {reach:?}"
+                )));
+            }
+            Ok(())
+        }
+        ToolReachFinding::FluteLengthWarning => {
+            if let Some(depth) = pocket_depth_mm
+                && (reach.max_feature_depth_mm - depth).abs() > 1e-6
+            {
+                return Err(StepError::Assertion(format!(
+                    "short-flute max feature depth {:.3} != expected {depth:.3}",
+                    reach.max_feature_depth_mm
+                )));
+            }
+            if reach.flute_exceeded_count < 1
+                || reach.stickout_exceeded_count != 0
+                || reach.crimson_count != 0
+                || reach.amber_count < 1
+            {
+                return Err(StepError::Assertion(format!(
+                    "short-flute cutter expected flute-length warning only, got {reach:?}"
+                )));
+            }
+            Ok(())
+        }
+        ToolReachFinding::CriticalStickoutError => {
+            if reach.stickout_exceeded_count < 1 || reach.crimson_count < 1 {
+                return Err(StepError::Assertion(format!(
+                    "short-stickout cutter expected critical stickout error, got {reach:?}"
+                )));
+            }
+            Ok(())
+        }
+        ToolReachFinding::ZeroIssues => {
+            if reach.tight_corner_count != 0
+                || reach.narrow_slot_count != 0
+                || reach.flute_exceeded_count != 0
+                || reach.stickout_exceeded_count != 0
+                || reach.amber_count != 0
+                || reach.crimson_count != 0
+            {
+                return Err(StepError::Assertion(format!(
+                    "expected zero reach issues, got {reach:?}"
+                )));
+            }
+            Ok(())
+        }
     }
-    world.mark_driver_exercised();
-    world.keepout_reach.reach_corner_hole = Some(st);
-    Ok(())
 }
 
-fn when_inspect_reach_oversized(world: &mut BddWorld) -> Result<(), StepError> {
-    inspect_reach_corner_and_hole_for_tool(world, true)
-}
-
-fn when_inspect_reach_smaller(world: &mut BddWorld) -> Result<(), StepError> {
-    inspect_reach_corner_and_hole_for_tool(world, false)
-}
-
-fn then_reach_oversized_flags_corners_and_hole(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .reach_corner_hole
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reach_corner_hole".to_string()))?;
-    let r3_big = st
-        .res_3d_big
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("res_3d_big".to_string()))?;
-    let r2_big = st
-        .res_2d_big
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("res_2d_big".to_string()))?;
-
-    // 3D pocket concave fillet
-    if r3_big
-        .min_internal_radius_mm
-        .is_none_or(|r| (r - st.fillet_r_mm).abs() > 1e-3)
-    {
-        return Err(StepError::Assertion(format!(
-            "3D min internal radius mismatch: expected {:.3}, got {:?}",
-            st.fillet_r_mm, r3_big.min_internal_radius_mm
-        )));
-    }
-    if r3_big.tight_corner_count != 1
-        || r3_big.narrow_slot_count != 0
-        || r3_big.crimson_count != 0
-        || r3_big.amber_count < 1
-        || !r3_big.highlight_faces.iter().any(|f| {
-            f.face_id == Some(st.fillet_face_id)
-                && f.kind == ReachIssueKind::TightCorner
-                && f.severity == ReachSeverity::Warning
-        })
-    {
-        return Err(StepError::Assertion(format!(
-            "3D oversized cutter failed expected tight-corner warning: {r3_big:?}"
-        )));
-    }
-
-    // 2D rounded rectangle (4 corners) + small circle (1 blocked hole)
-    if r2_big.tight_corner_count != 4
-        || r2_big.narrow_slot_count != 1
-        || r2_big.amber_count != 4
-        || r2_big.crimson_count != 1
-    {
-        return Err(StepError::Assertion(format!(
-            "2D oversized cutter expected 4 tight corners & 1 blocked hole, got {r2_big:?}"
-        )));
-    }
-    Ok(())
-}
-
-fn then_reach_smaller_clears_all_issues(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .reach_corner_hole
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reach_corner_hole".to_string()))?;
-    let r3_small = st
-        .res_3d_small
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("res_3d_small".to_string()))?;
-    let r2_small = st
-        .res_2d_small
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("res_2d_small".to_string()))?;
-
-    if r3_small.tight_corner_count != 0 || r3_small.amber_count != 0 || r3_small.crimson_count != 0
-    {
-        return Err(StepError::Assertion(format!(
-            "3D smaller cutter should have 0 reach issues, got {r3_small:?}"
-        )));
-    }
-    if r2_small.tight_corner_count != 0
-        || r2_small.narrow_slot_count != 0
-        || r2_small.amber_count != 0
-        || r2_small.crimson_count != 0
-    {
-        return Err(StepError::Assertion(format!(
-            "2D smaller cutter should clear all tight corners and hole, got {r2_small:?}"
-        )));
-    }
-    Ok(())
-}
-
-// ── Scenario A2: Tool reach inspection for deep pocket LOC, stickout & relieved neck ─────────────
-
-enum DeepPocketToolChoice {
-    ShortFlute,
-    ShortStickout,
-    RelievedNeck,
-}
-
-fn inspect_deep_pocket_reach_for_tool(
+fn then_reach_inspection_reports_finding(
     world: &mut BddWorld,
-    choice: DeepPocketToolChoice,
+    finding: ToolReachFinding,
 ) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .reach_depth_neck
-        .take()
-        .ok_or_else(|| StepError::MissingState("reach_depth_neck".to_string()))?;
-
-    let model_ref = Some(("reach_deep.step", st.step_bytes.as_slice()));
-    let proj = make_single_setup_project(
-        "Reach Deep Pocket",
-        model_ref,
-        st.setup.clone(),
-        Vec::new(),
-        vec![
-            st.short_flute_tool.clone(),
-            st.short_stickout_tool.clone(),
-            st.relieved_tool.clone(),
-        ],
-        Vec::new(),
-    );
-
-    match choice {
-        DeepPocketToolChoice::ShortFlute => {
-            st.res_flute = Some(world.driver.analyze_tool_reach(
-                &proj,
-                0,
-                &st.doc,
-                model_ref,
-                &st.short_flute_tool,
-            )?);
-        }
-        DeepPocketToolChoice::ShortStickout => {
-            st.res_stickout = Some(world.driver.analyze_tool_reach(
-                &proj,
-                0,
-                &st.doc,
-                model_ref,
-                &st.short_stickout_tool,
-            )?);
-        }
-        DeepPocketToolChoice::RelievedNeck => {
-            st.res_relieved = Some(world.driver.analyze_tool_reach(
-                &proj,
-                0,
-                &st.doc,
-                model_ref,
-                &st.relieved_tool,
-            )?);
-        }
-    }
-    world.mark_driver_exercised();
-    world.keepout_reach.reach_depth_neck = Some(st);
-    Ok(())
-}
-
-fn when_inspect_reach_short_flute(world: &mut BddWorld) -> Result<(), StepError> {
-    inspect_deep_pocket_reach_for_tool(world, DeepPocketToolChoice::ShortFlute)
-}
-
-fn when_inspect_reach_short_stickout(world: &mut BddWorld) -> Result<(), StepError> {
-    inspect_deep_pocket_reach_for_tool(world, DeepPocketToolChoice::ShortStickout)
-}
-
-fn when_inspect_reach_relieved_neck(world: &mut BddWorld) -> Result<(), StepError> {
-    inspect_deep_pocket_reach_for_tool(world, DeepPocketToolChoice::RelievedNeck)
-}
-
-fn then_reach_short_flute_warning(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .keepout_reach
-        .reach_depth_neck
+        .single_tool_reach
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("reach_depth_neck".to_string()))?;
-    let r_loc = st
-        .res_flute
+        .ok_or_else(|| StepError::MissingState("single_tool_reach".to_string()))?;
+    let reach = st
+        .result
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("res_flute".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("single_tool_reach.result".to_string()))?;
+    verify_single_tool_reach_finding(
+        reach,
+        finding,
+        st.fillet_face_id,
+        st.fillet_r_mm,
+        st.pocket_depth_mm,
+    )
+}
 
-    if (r_loc.max_feature_depth_mm - st.pocket_depth_mm).abs() > 1e-6
-        || r_loc.flute_exceeded_count < 1
-        || r_loc.stickout_exceeded_count != 0
-        || r_loc.crimson_count != 0
-        || r_loc.amber_count < 1
+// ── Machinability Advisor: Facing Deflection, Spindle Power Tier & Deep Helical Bore ─────────────
+
+fn given_facing_excessive_router_cut_depth(world: &mut BddWorld) -> Result<(), StepError> {
+    let air = builtin_carvera_air_machine();
+    let t2 = air
+        .tools
+        .iter()
+        .find(|t| t.tool_number == 2)
+        .ok_or_else(|| StepError::Execution("Carvera Air missing T2".to_string()))?
+        .clone();
+
+    let agg_stepdown = world.rng.f64_step("agg_facing_stepdown_mm", 4.1, 4.8, 0.1);
+    let agg_stepover = world
+        .rng
+        .f64_step("agg_facing_stepover_mm", 0.50, 0.60, 0.02);
+    let red_stepdown = world
+        .rng
+        .f64_step("red_facing_stepdown_mm", 1.8, 2.05, 0.05);
+    let red_stepover = world
+        .rng
+        .f64_step("red_facing_stepover_mm", 0.26, 0.30, 0.02);
+
     {
-        return Err(StepError::Assertion(format!(
-            "short-flute cutter expected flute-length warning only, got {r_loc:?}"
-        )));
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = fixed_box_stock(80.0, 25.0, 20.2, 0.0);
     }
-    Ok(())
-}
-
-fn then_reach_short_stickout_error(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .reach_depth_neck
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reach_depth_neck".to_string()))?;
-    let r_stick = st
-        .res_stickout
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("res_stickout".to_string()))?;
-
-    if r_stick.stickout_exceeded_count < 1 || r_stick.crimson_count < 1 {
-        return Err(StepError::Assertion(format!(
-            "short-stickout cutter expected critical stickout error, got {r_stick:?}"
-        )));
-    }
-    Ok(())
-}
-
-fn then_reach_relieved_neck_clears_all(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .reach_depth_neck
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reach_depth_neck".to_string()))?;
-    let r_rel = st
-        .res_relieved
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("res_relieved".to_string()))?;
-
-    if r_rel.flute_exceeded_count != 0
-        || r_rel.stickout_exceeded_count != 0
-        || r_rel.amber_count != 0
-        || r_rel.crimson_count != 0
+    let t2_id = t2.id.clone();
     {
-        return Err(StepError::Assertion(format!(
-            "relieved-neck cutter expected zero reach issues, got {r_rel:?}"
-        )));
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.machine_id = Some(air.id.clone());
+        project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
+        project.ensure_tool_embedded(&t2);
     }
-    Ok(())
-}
+    {
+        let op = active_op_mut(world)?;
+        op.name = "Face Stock".to_string();
+        op.tool_id = Some(t2_id);
+        op.preset_id = Some("carvera_al6061_deep".to_string());
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -8.08);
+        op.passes.max_stepdown = ParamLength::from_mm(agg_stepdown);
+        if let StrategyParams::Facing(p) = op.strategy_mut() {
+            p.stepover = ParamLength::from_mm(agg_stepover);
+        }
+    }
 
-// ── Scenario A3: Machinability Advisor spindle-power stall & cut-depth deflection ────────────────
-
-fn when_run_advisor_facing_initial(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .advisor_power_depth
-        .take()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-
-    st.rep_face_bad = Some(
-        world
-            .driver
-            .analyze_machinability(&st.facing_proj, &st.air, None)?,
-    );
-    world.mark_driver_exercised();
-    world.keepout_reach.advisor_power_depth = Some(st);
+    world.keepout_reach.facing_depth_reduction = Some(FacingDepthReductionState {
+        reduced_stepdown_mm: red_stepdown,
+        reduced_stepover_mm: red_stepover,
+    });
+    world.keepout_reach.advisor_require_ok_severity = true;
+    world.keepout_reach.advisor_require_zero_warnings = false;
+    world.cam_3d.advisor = Some(MachinabilityAdvisorState {
+        machine: air,
+        initial_report: None,
+        applied_fix_kind: None,
+        applied_fix: None,
+        after_fix_report: None,
+        apply_all_fixes: false,
+        initial_setup_report: None,
+        after_setup_report: None,
+    });
     Ok(())
 }
 
 fn when_reduce_facing_cut_depth(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
+    let red = world
         .keepout_reach
-        .advisor_power_depth
-        .as_mut()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-
-    st.facing_proj.setups[0].operations[0].passes.max_stepdown =
-        ParamLength::from_mm(st.reduced_stepdown_mm);
-    if let StrategyParams::Facing(p) = st.facing_proj.setups[0].operations[0].strategy_mut() {
-        p.stepover = ParamLength::from_mm(st.reduced_stepover_mm);
-    }
-    st.active_slot = AdvisorMachineSlot::FacingReduced;
-    Ok(())
-}
-
-fn when_rerun_advisor_facing_reduced(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .advisor_power_depth
-        .take()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-
-    st.rep_face_ok = Some(
-        world
-            .driver
-            .analyze_machinability(&st.facing_proj, &st.air, None)?,
-    );
-    world.mark_driver_exercised();
-    world.keepout_reach.advisor_power_depth = Some(st);
-    Ok(())
-}
-
-fn when_run_advisor_slotting_lower_power(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .advisor_power_depth
-        .take()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-
-    st.rep_z1 = Some(
-        world
-            .driver
-            .analyze_machinability(&st.slotting_proj, &st.z1, None)?,
-    );
-    world.mark_driver_exercised();
-    world.keepout_reach.advisor_power_depth = Some(st);
-    Ok(())
-}
-
-fn when_run_advisor_slotting_higher_power(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .advisor_power_depth
-        .take()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-
-    st.rep_milo = Some(
-        world
-            .driver
-            .analyze_machinability(&st.slotting_proj, &st.milo, None)?,
-    );
-    world.mark_driver_exercised();
-    world.keepout_reach.advisor_power_depth = Some(st);
-    Ok(())
-}
-
-fn then_advisor_facing_initial_critical(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-    let rep_bad = st
-        .rep_face_bad
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_face_bad".to_string()))?;
-
-    if rep_bad.severity != MachinabilitySeverity::Critical {
-        return Err(StepError::Assertion(format!(
-            "aggressive facing expected Critical severity, got {:?}",
-            rep_bad.severity
-        )));
+        .facing_depth_reduction
+        .ok_or_else(|| StepError::MissingState("facing_depth_reduction".to_string()))?;
+    let op = active_op_mut(world)?;
+    op.passes.max_stepdown = ParamLength::from_mm(red.reduced_stepdown_mm);
+    if let StrategyParams::Facing(p) = op.strategy_mut() {
+        p.stepover = ParamLength::from_mm(red.reduced_stepover_mm);
     }
     Ok(())
 }
 
-fn then_advisor_facing_reduced_ok(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-    let rep_ok = st
-        .rep_face_ok
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_face_ok".to_string()))?;
+fn given_contour_heavy_slotting_on_tier(
+    world: &mut BddWorld,
+    tier: MachinePowerTier,
+) -> Result<(), StepError> {
+    let milo = builtin_milo_1_5_machine();
+    let machine = match tier {
+        MachinePowerTier::LowerPowerMachine => builtin_carvera_z1_machine(),
+        MachinePowerTier::HigherPowerMill => milo.clone(),
+    };
+    let em6 = milo
+        .tools
+        .iter()
+        .find(|t| t.tool_number == 1)
+        .ok_or_else(|| StepError::Execution("Milo missing T1".to_string()))?
+        .clone();
 
-    if rep_ok.severity != MachinabilitySeverity::Ok {
-        return Err(StepError::Assertion(format!(
-            "reduced cut-depth facing expected Ok severity, got {:?}",
-            rep_ok.severity
-        )));
+    let slot_stepdown = world.rng.f64_step("slot_stepdown_mm", 2.8, 3.6, 0.2);
+    let slot_feed = world.rng.f64_step("slot_feed_mm_min", 780.0, 880.0, 20.0);
+
+    let em6_id = em6.id.clone();
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.machine_id = Some(machine.id.clone());
+        project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
+        project.ensure_tool_embedded(&em6);
     }
+    {
+        let op = active_op_mut(world)?;
+        op.name = "Full Slot".to_string();
+        op.tool_id = Some(em6_id);
+        op.preset_id = None;
+        op.feed_overrides.spindle_rpm = Some(12_000.0);
+        op.feed_overrides.cutting_feed_mm_min = Some(slot_feed);
+        op.passes.max_stepdown = ParamLength::from_mm(slot_stepdown);
+    }
+
+    world.cam_3d.advisor = Some(MachinabilityAdvisorState {
+        machine,
+        initial_report: None,
+        applied_fix_kind: None,
+        applied_fix: None,
+        after_fix_report: None,
+        apply_all_fixes: false,
+        initial_setup_report: None,
+        after_setup_report: None,
+    });
     Ok(())
 }
 
-fn then_advisor_lower_power_flags_stall(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-    let rep_z1 = st
-        .rep_z1
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_z1".to_string()))?;
-
-    let z1_stall = rep_z1.setups[0].operations[0].findings.iter().any(|f| {
+/// Verifies whether an operation machinability report flags a `Critical` `SpindlePowerStall`.
+/// Exposed publicly for negative unit testing.
+pub fn verify_spindle_power_tier_outcome(
+    op_report: &OperationMachinabilityReport,
+    tier: MachinePowerTier,
+    outcome: SpindleStallOutcome,
+) -> Result<(), StepError> {
+    let has_critical_stall = op_report.findings.iter().any(|f| {
         f.kind == MachinabilityCheckKind::SpindlePowerStall
             && f.severity == MachinabilitySeverity::Critical
     });
-    if rep_z1.severity != MachinabilitySeverity::Critical || !z1_stall {
-        return Err(StepError::Assertion(format!(
-            "lower-power machine expected Critical SpindlePowerStall, got {:?}",
-            rep_z1.setups[0].operations[0].findings
-        )));
-    }
-    Ok(())
-}
-
-fn then_advisor_higher_power_no_stall(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .keepout_reach
-        .advisor_power_depth
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor_power_depth".to_string()))?;
-    let rep_milo = st
-        .rep_milo
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_milo".to_string()))?;
-
-    let milo_stall = rep_milo.setups[0].operations[0]
+    let has_any_stall = op_report
         .findings
         .iter()
         .any(|f| f.kind == MachinabilityCheckKind::SpindlePowerStall);
-    if milo_stall {
-        return Err(StepError::Assertion(
-            "higher-power mill should NOT flag SpindlePowerStall".to_string(),
-        ));
+
+    match outcome {
+        SpindleStallOutcome::FlagsCriticalStall => {
+            if op_report.severity != MachinabilitySeverity::Critical || !has_critical_stall {
+                return Err(StepError::Assertion(format!(
+                    "{tier:?} expected Critical SpindlePowerStall, got {:?}",
+                    op_report.findings
+                )));
+            }
+            Ok(())
+        }
+        SpindleStallOutcome::ReportsNoStall => {
+            if has_any_stall {
+                return Err(StepError::Assertion(format!(
+                    "{tier:?} should NOT flag SpindlePowerStall, got {:?}",
+                    op_report.findings
+                )));
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
-// ── Scenario A4: Deep helical bore hazards & applying all recommended fixes ──────────────────────
-
-fn when_run_advisor_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .advisor_helical_bore
-        .take()
-        .ok_or_else(|| StepError::MissingState("advisor_helical_bore".to_string()))?;
-
-    let rep = world
-        .driver
-        .analyze_machinability(&st.project, &st.machine, None)?;
-    world.mark_driver_exercised();
-    st.rep_initial = rep.setups.into_iter().next();
-    world.keepout_reach.advisor_helical_bore = Some(st);
-    Ok(())
-}
-
-fn when_apply_advisor_fixes_deep_helical_bore(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .keepout_reach
-        .advisor_helical_bore
-        .take()
-        .ok_or_else(|| StepError::MissingState("advisor_helical_bore".to_string()))?;
-
-    let outcome =
-        world
-            .driver
-            .apply_machinability_fixes(&mut st.project, &st.machine, None, None, true)?;
-    world.mark_driver_exercised();
-    st.rep_fixed = outcome.after.setups.into_iter().next();
-    world.keepout_reach.advisor_helical_bore = Some(st);
-    Ok(())
-}
-
-fn then_advisor_deep_helical_bore_initial_hazards(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_machine_power_tier_stall_outcome(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let tier: MachinePowerTier = args.param("tier")?;
+    let outcome: SpindleStallOutcome = args.param("outcome")?;
     let st = world
-        .keepout_reach
-        .advisor_helical_bore
+        .cam_3d
+        .advisor
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor_helical_bore".to_string()))?;
-    let rep_bad = st
-        .rep_initial
+        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
+    let op_report = st
+        .initial_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_initial".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("advisor.initial_report".to_string()))?;
+    verify_spindle_power_tier_outcome(op_report, tier, outcome)
+}
 
-    let findings = &rep_bad.operations[0].findings;
-    if rep_bad.operations[0].severity != MachinabilitySeverity::Critical {
+fn given_helical_bore_uncompensated_deep_params(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let machine = builtin_carvera_air_machine();
+    let t2 = machine
+        .tools
+        .iter()
+        .find(|t| t.tool_number == 2)
+        .ok_or_else(|| StepError::Execution("Carvera Air missing T2".to_string()))?
+        .clone();
+
+    let bore_d = world.rng.f64_step("bore_diam_mm", 4.8, 5.2, 0.1);
+    let bore_depth = world.rng.f64_step("bore_depth_mm", 19.6, 21.6, 0.4);
+
+    let setup_id = {
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = fixed_box_stock(40.0, 40.0, bore_depth, 0.0);
+        setup.id.clone()
+    };
+
+    let mut sk = SketchLayer::new("sk_holes", "Holes", &setup_id);
+    sk.entities.push(SketchEntityEntry {
+        id: "c1".to_string(),
+        name: "Deep Hole".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_circle(
+            ParamLength::from_mm(0.0),
+            ParamLength::from_mm(0.0),
+            ParamLength::from_mm(bore_d),
+        ),
+    });
+
+    let t2_id = t2.id.clone();
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.machine_id = Some(machine.id.clone());
+        project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID));
+        project.tools = machine.tools.clone();
+        project.sketches = vec![sk];
+    }
+    {
+        let op = active_op_mut(world)?;
+        op.name = "Deep Helical Bore".to_string();
+        op.tool_id = Some(t2_id);
+        op.preset_id = Some("carvera_al6061_deep".to_string());
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -bore_depth);
+        op.selections = vec![GeometrySelectionItem::SketchEntity {
+            sketch_id: "sk_holes".to_string(),
+            entity_id: "c1".to_string(),
+            reverse: false,
+            side_flip: false,
+        }];
+        if let StrategyParams::DrillBore(p) = op.strategy_mut() {
+            p.mode = HoleMachiningMode::HelicalBore;
+            p.bore_finish_pass = true;
+            p.bore_inner_arc_feed_comp = false;
+            p.bore_chip_clear_depth = None;
+        }
+    }
+
+    let _ = setup_idx;
+    world.keepout_reach.advisor_require_ok_severity = true;
+    world.keepout_reach.advisor_require_zero_warnings = true;
+    world.cam_3d.advisor = Some(MachinabilityAdvisorState {
+        machine,
+        initial_report: None,
+        applied_fix_kind: None,
+        applied_fix: None,
+        after_fix_report: None,
+        apply_all_fixes: true,
+        initial_setup_report: None,
+        after_setup_report: None,
+    });
+    Ok(())
+}
+
+/// Verifies a deep helical bore machinability report flags `HelicalInnerArcOverload`,
+/// `DeepBoreFullDepthFinish` (both Critical) and `DeepHoleChipEvacuation` (Warning).
+/// Exposed publicly for negative unit testing.
+pub fn verify_deep_helical_bore_three_hazards(
+    op_report: &OperationMachinabilityReport,
+) -> Result<(), StepError> {
+    let findings = &op_report.findings;
+    if op_report.severity != MachinabilitySeverity::Critical {
         return Err(StepError::Assertion(format!(
             "expected Critical initial bore severity, got {:?}",
-            rep_bad.operations[0].severity
+            op_report.severity
         )));
     }
     let has_inner_arc = findings.iter().any(|f| {
@@ -745,56 +752,17 @@ fn then_advisor_deep_helical_bore_initial_hazards(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn then_reach_reports_zero_issues(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.keepout_reach.reach_corner_hole.is_some() {
-        return then_reach_smaller_clears_all_issues(world);
-    }
-    then_reach_relieved_neck_clears_all(world)
-}
-
-pub(crate) fn try_verify_advisor_flags_critical(
+fn then_advisor_flags_deep_helical_bore_three_hazards(
     world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.keepout_reach.advisor_power_depth.is_some() {
-        return Some(then_advisor_facing_initial_critical(world));
-    }
-    if world.keepout_reach.advisor_helical_bore.is_some() {
-        return Some(then_advisor_deep_helical_bore_initial_hazards(world));
-    }
-    None
-}
-
-pub(crate) fn try_verify_advisor_zero_critical(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.keepout_reach.advisor_power_depth.is_some() {
-        return Some(then_advisor_facing_reduced_ok(world));
-    }
-    if world.keepout_reach.advisor_helical_bore.is_some() {
-        return Some(then_advisor_deep_helical_bore_fixed_ok(world));
-    }
-    None
-}
-
-fn then_advisor_deep_helical_bore_fixed_ok(world: &mut BddWorld) -> Result<(), StepError> {
+) -> Result<(), StepError> {
     let st = world
-        .keepout_reach
-        .advisor_helical_bore
+        .cam_3d
+        .advisor
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("advisor_helical_bore".to_string()))?;
-    let rep_tuned = st
-        .rep_fixed
+        .ok_or_else(|| StepError::MissingState("advisor".to_string()))?;
+    let initial = st
+        .initial_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("rep_fixed".to_string()))?;
-
-    if rep_tuned.critical_count != 0
-        || rep_tuned.warning_count != 0
-        || rep_tuned.operations[0].severity != MachinabilitySeverity::Ok
-    {
-        return Err(StepError::Assertion(format!(
-            "applying recommended fixes should clear all bore hazards, got {:?}",
-            rep_tuned.operations[0].findings
-        )));
-    }
-    Ok(())
+        .ok_or_else(|| StepError::MissingState("advisor.initial_report".to_string()))?;
+    verify_deep_helical_bore_three_hazards(initial)
 }

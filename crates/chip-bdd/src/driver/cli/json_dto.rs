@@ -292,6 +292,16 @@ pub(super) struct ReachFaceIssueCliJson {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct ReachEdgeIssueCliJson {
+    pub(super) edge_id: Option<u32>,
+    pub(super) kind: String,
+    pub(super) severity: String,
+    pub(super) measured_value_mm: f64,
+    pub(super) limit_value_mm: f64,
+    pub(super) detail: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct ReachReportCliJson {
     pub(super) tool_name: String,
     pub(super) tool_diameter_mm: f64,
@@ -310,6 +320,8 @@ pub(super) struct ReachReportCliJson {
     pub(super) stickout_exceeded_count: usize,
     #[serde(default)]
     pub(super) face_issues: Vec<ReachFaceIssueCliJson>,
+    #[serde(default)]
+    pub(super) edge_issues: Vec<ReachEdgeIssueCliJson>,
 }
 
 #[derive(Debug, Deserialize)]

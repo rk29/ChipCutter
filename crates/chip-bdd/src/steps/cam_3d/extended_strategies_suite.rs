@@ -1,6 +1,6 @@
-//! Extended CAM Strategy Suite (Facing, Drilling Cycles, Modeled-Face Chamfer, Spiral Wear
-//! Contour), Machinability Advisor 4-Hazard Verification, and Extended Deburr/Undercut BDD steps
-//! (`behavior/cam/untested_strategies_and_advisor.feature`, Scenarios 6-8, `p44-m3`).
+//! Extended CAM Strategy Suite (Facing, Drilling Cycles, Modeled-Face Chamfer, Compensated Trace,
+//! Spiral Wear Contour), single-hazard Machinability Advisor verification, and Extended
+//! Deburr/Undercut BDD steps (`behavior/cam/untested_strategies_and_advisor.feature`).
 
 use std::collections::BTreeSet;
 
@@ -10,19 +10,22 @@ use chip_cam::{
     Deburr3DParams, DrillCycleKind, EntryStrategy, FacingCutMode, FixedBoxXyAlign, FixedBoxZAlign,
     GeneratedToolpath, GeometrySelectionItem, HeightReference, HeightSpec, HoleMachiningMode,
     MachinabilityCheckKind, MachinabilitySeverity, MachiningBoundaryMode, MotionRole, Operation,
-    OperationKind, PocketBoundaryMode, PocketStrategyKind, SegmentMotion3D, StockConfig,
-    StrategyParams, ToolContainmentMode, Undercut3DParams, WcsOriginMode,
+    OperationKind, PocketBoundaryMode, PocketStrategyKind, SegmentMotion3D,
+    SetupMachinabilityReport, StockConfig, StrategyParams, ToolContainmentMode, Undercut3DParams,
+    WcsOriginMode,
 };
 use chip_machines::builtin_machine_definitions;
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
-use chip_project::{ModelEntry, ProjectMachinabilityReport, compute_sha256_hex};
+#[cfg(test)]
+use chip_project::ProjectMachinabilityReport;
+use chip_project::{ModelEntry, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
     ALUMINUM_6061_T6_ID, CoolantMode, CuttingPreset, ProjectMaterialSelection,
     SurfaceSpeedPresetSpec,
 };
 
-use super::extended_strategies::{AdvisorAllHazardsState, motion_is_cutting};
+use super::{extended_strategies::motion_is_cutting, state::MachinabilityAdvisorState};
 use crate::{
     builders::{
         geometry::{open_polyline, rect_ccw_centered},
@@ -32,11 +35,14 @@ use crate::{
         world_context::{active_op_mut, active_setup_mut},
     },
     registry::StepError,
-    steps::common::cached_toolpath,
+    steps::{
+        common::cached_toolpath,
+        params::{AdvisorSingleHazardKind, MarginDrillCycleKind},
+    },
     world::BddWorld,
 };
 
-// ── Scenario 6: Facing + Spot/Simple/Auto Drill + Modeled-Face Chamfer + Spiral Wear Contour ────
+// ── Scenario 6: Facing, Drilling Cycles, Modeled-Face Chamfer, Curve Trace & Spiral Contour ──────
 
 pub(super) fn given_beveled_edge_plate_model(world: &mut BddWorld) -> Result<(), StepError> {
     world.reset_contextual_project();
@@ -122,31 +128,22 @@ pub(super) fn apply_angled_one_way_climb_facing(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-pub(super) fn apply_spot_dwell_simple_and_auto_drill(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let setup_id = world
-        .project
-        .as_ref()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+/// Ensures generous 16 mm XY stock margin with zero top allowance so margin holes, margin trace
+/// lines, and exterior contours cut real stock outside the target plate `[-32..+32]` with zero
+/// un-faced top collision.
+fn ensure_bevel_plate_margin_stock(world: &mut BddWorld) -> Result<String, StepError> {
+    let lz = world.cursor.require_model_features()?.size_mm.z;
+    let setup = active_setup_mut(world)?;
+    setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+        anchor: BoxAnchor27::TOP_CENTER,
+    };
+    setup.stock = relative_box_stock_with_sheet(16.0, 0.0, 0.0, lz);
+    Ok(setup.id.clone())
+}
 
-    // Place hole circles outside the part footprint (in the +6mm stock margin? No: keep hole centers
-    // on a dedicated pure-2D-safe margin OR drill cleanly to shallow spot depth on the top face
-    // above model floor? Wait: in setup stock simulation, drilling into the solid target part WOULD
-    // flag a TargetPartGouge! So place the two holes in the generous side stock margin (`x = -34.5`
-    // is outside part `[-32..+32]`!) wait: expand side stock margin to 14 mm so holes at `x = -39`
-    // and `x = -39, y = +12` sit completely inside stock and completely OUTSIDE the target B-Rep!).
-    {
-        let setup = active_setup_mut(world)?;
-        setup.stock = relative_box_stock_with_sheet(16.0, 2.0, 0.0, 14.0);
-    }
-
-    let sk_id = format!("sk_s6_holes_{}_{}", setup_idx + 1, op_idx + 1);
-    let mut sk = SketchLayer::new(&sk_id, "Setup Margin Holes", &setup_id);
-    // Part X spans [-32, +32], Stock X spans [-48, +48]. Put holes at X = -40 (completely clear of part!).
+fn build_margin_holes_sketch(sk_id: &str, setup_id: &str) -> SketchLayer {
+    let mut sk = SketchLayer::new(sk_id, "Setup Margin Holes", setup_id);
+    // Part X spans [-32, +32], Stock X spans [-48, +48]. Place holes at X = -40 (clear of part).
     sk.entities.push(SketchEntityEntry {
         id: "e_hole_small".to_string(),
         name: "5mm Simple Hole".to_string(),
@@ -170,6 +167,17 @@ pub(super) fn apply_spot_dwell_simple_and_auto_drill(
         ),
     });
     sk.rebuild_regions(None);
+    sk
+}
+
+pub(super) fn given_margin_hole_drill_cycle(
+    world: &mut BddWorld,
+    cycle: MarginDrillCycleKind,
+) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let setup_id = ensure_bevel_plate_margin_stock(world)?;
+    let sk_id = format!("sk_s6_holes_{}_{}", setup_idx + 1, op_idx + 1);
+    let sk = build_margin_holes_sketch(&sk_id, &setup_id);
 
     let drill_5 = twist_drill("ctx_s6_drill5", 3, 5.0)
         .flute_length(24.0)
@@ -177,6 +185,99 @@ pub(super) fn apply_spot_dwell_simple_and_auto_drill(
         .build();
     let drill_5_id = drill_5.id.clone();
     let drill_5_preset = drill_5.presets.first().map(|p| p.id.clone());
+
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        if !matches!(cycle, MarginDrillCycleKind::SpotDrillWithDwell) {
+            project.ensure_tool_embedded(&drill_5);
+        }
+        project.sketches.push(sk);
+    }
+
+    let op = active_op_mut(world)?;
+    match cycle {
+        MarginDrillCycleKind::SpotDrillWithDwell => {
+            op.name = "Spot Drill with Dwell".to_string();
+            op.selections = vec![
+                GeometrySelectionItem::SketchEntity {
+                    sketch_id: sk_id.clone(),
+                    entity_id: "e_hole_small".to_string(),
+                    reverse: false,
+                    side_flip: false,
+                },
+                GeometrySelectionItem::SketchEntity {
+                    sketch_id: sk_id,
+                    entity_id: "e_hole_bore".to_string(),
+                    reverse: false,
+                    side_flip: false,
+                },
+            ];
+            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -1.5);
+            if let StrategyParams::DrillBore(p) = op.strategy_mut() {
+                p.mode = HoleMachiningMode::Drill;
+                p.cycle_kind = DrillCycleKind::Spot;
+                p.dwell_seconds = 0.4;
+                p.tip_breakthrough = false;
+            }
+            let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
+            st.spot_drill_op_idx = Some(op_idx);
+        }
+        MarginDrillCycleKind::SimpleDrill => {
+            op.name = "Simple Drill".to_string();
+            op.tool_id = Some(drill_5_id);
+            op.preset_id = drill_5_preset;
+            op.selections = vec![GeometrySelectionItem::SketchEntity {
+                sketch_id: sk_id,
+                entity_id: "e_hole_small".to_string(),
+                reverse: false,
+                side_flip: false,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -6.0);
+            if let StrategyParams::DrillBore(p) = op.strategy_mut() {
+                p.mode = HoleMachiningMode::Drill;
+                p.cycle_kind = DrillCycleKind::Simple;
+                p.tip_breakthrough = false;
+            }
+            let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
+            st.simple_drill_op_idx = Some(op_idx);
+        }
+        MarginDrillCycleKind::DecreasingPeck => {
+            op.name = "Decreasing Peck Drill".to_string();
+            op.tool_id = Some(drill_5_id);
+            op.preset_id = drill_5_preset;
+            op.selections = vec![GeometrySelectionItem::SketchEntity {
+                sketch_id: sk_id,
+                entity_id: "e_hole_small".to_string(),
+                reverse: false,
+                side_flip: false,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -10.0);
+            if let StrategyParams::DrillBore(p) = op.strategy_mut() {
+                p.mode = HoleMachiningMode::Drill;
+                p.cycle_kind = DrillCycleKind::DeepPeck;
+                p.peck_depth = ParamLength::from_mm(3.0);
+                p.decreasing_peck_factor = Some(0.8);
+                p.min_peck_depth = ParamLength::from_mm(1.0);
+                p.tip_breakthrough = false;
+            }
+            let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
+            st.dec_peck_op_idx = Some(op_idx);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn given_auto_by_tool_margin_bore(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let setup_id = ensure_bevel_plate_margin_stock(world)?;
+    let sk_id = format!("sk_s6_holes_{}_{}", setup_idx + 1, op_idx + 1);
+    let sk = build_margin_holes_sketch(&sk_id, &setup_id);
 
     let flat_6 = flat_endmill("ctx_s6_flat6", 4, 6.0)
         .flute_length(20.0)
@@ -190,123 +291,36 @@ pub(super) fn apply_spot_dwell_simple_and_auto_drill(
             .project
             .as_mut()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.ensure_tool_embedded(&drill_5);
         project.ensure_tool_embedded(&flat_6);
         project.sketches.push(sk);
     }
 
-    // Active op (Spot Drill with dwell)
     let op = active_op_mut(world)?;
-    op.name = "Spot Drill with Dwell".to_string();
-    op.selections = vec![
-        GeometrySelectionItem::SketchEntity {
-            sketch_id: sk_id.clone(),
-            entity_id: "e_hole_small".to_string(),
-            reverse: false,
-            side_flip: false,
-        },
-        GeometrySelectionItem::SketchEntity {
-            sketch_id: sk_id.clone(),
-            entity_id: "e_hole_bore".to_string(),
-            reverse: false,
-            side_flip: false,
-        },
-    ];
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -1.5);
-    if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-        p.mode = HoleMachiningMode::Drill;
-        p.cycle_kind = DrillCycleKind::Spot;
-        p.dwell_seconds = 0.4;
-        p.tip_breakthrough = false;
-    }
-
-    // Sibling 1: Simple drilling cycle (`DrillCycleKind::Simple`) on Ø5mm hole
-    let mut op_simple = Operation::new("op_s6_simple", "Simple Drill", OperationKind::DrillBore);
-    op_simple.tool_id = Some(drill_5_id.clone());
-    op_simple.preset_id = drill_5_preset.clone();
-    op_simple.selections = vec![GeometrySelectionItem::SketchEntity {
-        sketch_id: sk_id.clone(),
-        entity_id: "e_hole_small".to_string(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op_simple.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_simple.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -6.0);
-    if let StrategyParams::DrillBore(p) = op_simple.strategy_mut() {
-        p.mode = HoleMachiningMode::Drill;
-        p.cycle_kind = DrillCycleKind::Simple;
-        p.tip_breakthrough = false;
-    }
-
-    // Sibling 2: Decreasing peck drilling on Ø5mm hole
-    let mut op_dec_peck = Operation::new(
-        "op_s6_dec_peck",
-        "Decreasing Peck Drill",
-        OperationKind::DrillBore,
-    );
-    op_dec_peck.tool_id = Some(drill_5_id);
-    op_dec_peck.preset_id = drill_5_preset;
-    op_dec_peck.selections = vec![GeometrySelectionItem::SketchEntity {
-        sketch_id: sk_id.clone(),
-        entity_id: "e_hole_small".to_string(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op_dec_peck.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_dec_peck.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -10.0);
-    if let StrategyParams::DrillBore(p) = op_dec_peck.strategy_mut() {
-        p.mode = HoleMachiningMode::Drill;
-        p.cycle_kind = DrillCycleKind::DeepPeck;
-        p.peck_depth = ParamLength::from_mm(3.0);
-        p.decreasing_peck_factor = Some(0.8);
-        p.min_peck_depth = ParamLength::from_mm(1.0);
-        p.tip_breakthrough = false;
-    }
-
-    // Sibling 3: AutoByTool with Ø6mm flat endmill on Ø10mm hole -> dispatches to HelicalBore!
-    let mut op_auto = Operation::new(
-        "op_s6_auto_bore",
-        "Auto-By-Tool Helical Bore",
-        OperationKind::DrillBore,
-    );
-    op_auto.tool_id = Some(flat_6_id);
-    op_auto.preset_id = flat_6_preset;
-    op_auto.selections = vec![GeometrySelectionItem::SketchEntity {
+    op.name = "Auto-By-Tool Helical Bore".to_string();
+    op.tool_id = Some(flat_6_id);
+    op.preset_id = flat_6_preset;
+    op.selections = vec![GeometrySelectionItem::SketchEntity {
         sketch_id: sk_id,
         entity_id: "e_hole_bore".to_string(),
         reverse: false,
         side_flip: false,
     }];
-    op_auto.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_auto.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -8.0);
-    if let StrategyParams::DrillBore(p) = op_auto.strategy_mut() {
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -8.0);
+    if let StrategyParams::DrillBore(p) = op.strategy_mut() {
         p.mode = HoleMachiningMode::AutoByTool;
         p.bore_finish_pass = true;
         p.bore_spring_pass = true;
     }
 
-    let setup = active_setup_mut(world)?;
-    let simple_idx = setup.operations.len();
-    setup.operations.push(op_simple);
-    let dec_peck_idx = setup.operations.len();
-    setup.operations.push(op_dec_peck);
-    let auto_idx = setup.operations.len();
-    setup.operations.push(op_auto);
-
     let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
-    st.spot_drill_op_idx = Some(op_idx);
-    st.simple_drill_op_idx = Some(simple_idx);
-    st.dec_peck_op_idx = Some(dec_peck_idx);
-    st.auto_bore_op_idx = Some(auto_idx);
+    st.auto_bore_op_idx = Some(op_idx);
     Ok(())
 }
 
-pub(super) fn apply_modeled_chamfer_and_spiral_contour(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let (bevel_binding, bottom_loop_binding) = {
+pub(super) fn given_modeled_face_chamfer(world: &mut BddWorld) -> Result<(), StepError> {
+    let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let bevel_binding = {
         let doc = world
             .cad_doc
             .as_ref()
@@ -324,40 +338,57 @@ pub(super) fn apply_modeled_chamfer_and_spiral_contour(
             .ok_or_else(|| {
                 StepError::Execution("missing 45-degree beveled planar face on plate".to_string())
             })?;
-        let bevel_binding = doc
-            .bind_face(bevel_face.id)
-            .ok_or_else(|| StepError::Execution("bind modeled chamfer face".to_string()))?;
-        let bottom_face = doc
-            .faces
-            .iter()
-            .find(|f| {
-                matches!(
-                    f.surface,
-                    SurfaceKind::Plane { origin_mm, normal }
-                    if normal.z < -0.99 && origin_mm.z.abs() < 0.05
-                )
-            })
-            .ok_or_else(|| {
-                StepError::Execution("missing bottom face on beveled plate".to_string())
-            })?;
-        let outer_loop = bottom_face
-            .outer_loop
-            .ok_or_else(|| StepError::Execution("bottom face missing outer loop".to_string()))?;
-        let loop_binding = doc
-            .bind_loop(outer_loop)
-            .ok_or_else(|| StepError::Execution("bind bottom outer loop".to_string()))?;
-        (bevel_binding, loop_binding)
+        doc.bind_face(bevel_face.id)
+            .ok_or_else(|| StepError::Execution("bind modeled chamfer face".to_string()))?
     };
 
-    let setup_id = world
-        .project
-        .as_ref()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    {
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+    }
 
-    // Add an open trace line in the +X stock margin (`x = +40`, outside part `[-32..+32]`) to exercise
-    // `ChamferTraceMode::CurveTrace` with `LeftClimb` trace compensation!
+    let chamf_tool = chamfer_mill("ctx_s6_chamf", 5, 10.0, 90.0)
+        .tip_diameter(0.4)
+        .flute_length(16.0)
+        .stickout(28.0)
+        .build();
+    let chamf_id = chamf_tool.id.clone();
+    let chamf_preset = chamf_tool.presets.first().map(|p| p.id.clone());
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&chamf_tool);
+    }
+
+    let op = active_op_mut(world)?;
+    op.name = "Modeled-Face Chamfer".to_string();
+    op.tool_id = Some(chamf_id);
+    op.preset_id = chamf_preset;
+    op.selections = vec![GeometrySelectionItem::PlanarFace {
+        binding: bevel_binding,
+    }];
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
+        p.mode = ChamferTraceMode::EdgeChamfer;
+        p.chamfer_source = ChamferSourceMode::ModeledFace;
+        p.tip_offset = ParamLength::from_mm(0.8);
+        p.check_adjacent_walls = true;
+    }
+
+    let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
+    st.modeled_chamfer_op_idx = Some(op_idx);
+    Ok(())
+}
+
+pub(super) fn given_compensated_margin_curve_trace(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let setup_id = ensure_bevel_plate_margin_stock(world)?;
+
     let sk_trace_id = format!("sk_s6_trace_{}_{}", setup_idx + 1, op_idx + 1);
     let mut sk_trace = SketchLayer::new(&sk_trace_id, "Trace Line", &setup_id);
     sk_trace.entities.push(SketchEntityEntry {
@@ -379,6 +410,66 @@ pub(super) fn apply_modeled_chamfer_and_spiral_contour(
         .build();
     let chamf_id = chamf_tool.id.clone();
     let chamf_preset = chamf_tool.presets.first().map(|p| p.id.clone());
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&chamf_tool);
+        project.sketches.push(sk_trace);
+    }
+
+    let op = active_op_mut(world)?;
+    op.name = "Compensated Curve Trace".to_string();
+    op.tool_id = Some(chamf_id);
+    op.preset_id = chamf_preset;
+    op.selections = vec![GeometrySelectionItem::SketchEntity {
+        sketch_id: sk_trace_id,
+        entity_id: "e_trace_line".to_string(),
+        reverse: false,
+        side_flip: false,
+    }];
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -1.0);
+    if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
+        p.mode = ChamferTraceMode::CurveTrace;
+        p.trace_compensation = ContourCompensation::LeftClimb;
+        p.trace_axial_offset = ParamLength::from_mm(-0.4);
+    }
+
+    let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
+    st.trace_op_idx = Some(op_idx);
+    Ok(())
+}
+
+pub(super) fn given_spiral_wear_contour(world: &mut BddWorld) -> Result<(), StepError> {
+    let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let _setup_id = ensure_bevel_plate_margin_stock(world)?;
+
+    let bottom_loop_binding = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let bottom_face = doc
+            .faces
+            .iter()
+            .find(|f| {
+                matches!(
+                    f.surface,
+                    SurfaceKind::Plane { origin_mm, normal }
+                    if normal.z < -0.99 && origin_mm.z.abs() < 0.05
+                )
+            })
+            .ok_or_else(|| {
+                StepError::Execution("missing bottom face on beveled plate".to_string())
+            })?;
+        let outer_loop = bottom_face
+            .outer_loop
+            .ok_or_else(|| StepError::Execution("bottom face missing outer loop".to_string()))?;
+        doc.bind_loop(outer_loop)
+            .ok_or_else(|| StepError::Execution("bind bottom outer loop".to_string()))?
+    };
 
     let flat_6 = flat_endmill("ctx_s6_flat6", 4, 6.0)
         .flute_length(20.0)
@@ -386,78 +477,32 @@ pub(super) fn apply_modeled_chamfer_and_spiral_contour(
         .build();
     let flat_6_id = flat_6.id.clone();
     let flat_6_preset = flat_6.presets.first().map(|p| p.id.clone());
-
     {
         let project = world
             .project
             .as_mut()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.ensure_tool_embedded(&chamf_tool);
         project.ensure_tool_embedded(&flat_6);
-        project.sketches.push(sk_trace);
     }
 
-    // Active op: ModeledFace chamfer on the 45° beveled STEP face!
     let op = active_op_mut(world)?;
-    op.name = "Modeled-Face Chamfer".to_string();
-    op.tool_id = Some(chamf_id.clone());
-    op.preset_id = chamf_preset.clone();
-    op.selections = vec![GeometrySelectionItem::PlanarFace {
-        binding: bevel_binding,
-    }];
-    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    if let StrategyParams::ChamferTrace(p) = op.strategy_mut() {
-        p.mode = ChamferTraceMode::EdgeChamfer;
-        p.chamfer_source = ChamferSourceMode::ModeledFace;
-        p.tip_offset = ParamLength::from_mm(0.8);
-        p.check_adjacent_walls = true;
-    }
-
-    // Sibling 1: CurveTrace with LeftClimb compensation in stock margin
-    let mut op_trace = Operation::new(
-        "op_s6_trace_comp",
-        "Compensated Curve Trace",
-        OperationKind::ChamferTrace,
-    );
-    op_trace.tool_id = Some(chamf_id);
-    op_trace.preset_id = chamf_preset;
-    op_trace.selections = vec![GeometrySelectionItem::SketchEntity {
-        sketch_id: sk_trace_id,
-        entity_id: "e_trace_line".to_string(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op_trace.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_trace.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -1.0);
-    if let StrategyParams::ChamferTrace(p) = op_trace.strategy_mut() {
-        p.mode = ChamferTraceMode::CurveTrace;
-        p.trace_compensation = ContourCompensation::LeftClimb;
-        p.trace_axial_offset = ParamLength::from_mm(-0.4);
-    }
-
-    // Sibling 2: Contour2D with continuous spiral ramp + wear comp + roughing & finish + repeat finish!
-    let mut op_contour = Operation::new(
-        "op_s6_spiral_contour",
-        "Spiral Wear Contour",
-        OperationKind::Contour2D,
-    );
-    op_contour.tool_id = Some(flat_6_id);
-    op_contour.preset_id = flat_6_preset;
-    op_contour.selections = vec![GeometrySelectionItem::ClosedLoop {
+    op.name = "Spiral Wear Contour".to_string();
+    op.tool_id = Some(flat_6_id);
+    op.preset_id = flat_6_preset;
+    op.selections = vec![GeometrySelectionItem::ClosedLoop {
         binding: bottom_loop_binding,
         reverse: false,
         side_flip: false,
     }];
-    op_contour.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_contour.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
-    op_contour.passes.multiple_depths = true;
-    op_contour.passes.max_stepdown = ParamLength::from_mm(4.0);
-    op_contour.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
-    op_contour.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
-    op_contour.linking.lead_in.enabled = true;
-    op_contour.linking.lead_out.enabled = true;
-    if let StrategyParams::Contour2D(p) = op_contour.strategy_mut() {
+    op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+    op.passes.multiple_depths = true;
+    op.passes.max_stepdown = ParamLength::from_mm(4.0);
+    op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
+    op.passes.stock_to_leave_axial = ParamLength::from_mm(0.0);
+    op.linking.lead_in.enabled = true;
+    op.linking.lead_out.enabled = true;
+    if let StrategyParams::Contour2D(p) = op.strategy_mut() {
         p.compensation = ContourCompensation::LeftClimb;
         p.wear_comp_metadata = true;
         p.continuous_spiral_ramp = true;
@@ -468,34 +513,13 @@ pub(super) fn apply_modeled_chamfer_and_spiral_contour(
         p.repeat_finish_pass = true;
     }
 
-    let setup = active_setup_mut(world)?;
-    let trace_idx = setup.operations.len();
-    setup.operations.push(op_trace);
-    let contour_idx = setup.operations.len();
-    setup.operations.push(op_contour);
-
     let st = world.cam_3d.extended.multi_suite.get_or_insert_default();
-    st.modeled_chamfer_op_idx = Some(op_idx);
-    st.trace_op_idx = Some(trace_idx);
-    st.contour_op_idx = Some(contour_idx);
+    st.contour_op_idx = Some(op_idx);
     Ok(())
 }
 
-/// Verifies all operations in the multi-strategy suite emit their configured cutting passes:
-/// angled one-way climb facing, spot drill with dwell, simple drill, decreasing peck drill,
-/// auto-by-tool helical bore, modeled-face chamfer, compensated trace, and spiral-ramp
-/// wear-compensated contour.
-#[allow(clippy::too_many_arguments)]
-pub fn verify_multi_strategy_suite_toolpaths(
-    facing_tp: &GeneratedToolpath,
-    spot_tp: &GeneratedToolpath,
-    simple_tp: &GeneratedToolpath,
-    dec_peck_tp: &GeneratedToolpath,
-    auto_bore_tp: &GeneratedToolpath,
-    chamfer_tp: &GeneratedToolpath,
-    trace_tp: &GeneratedToolpath,
-    contour_tp: &GeneratedToolpath,
-) -> Result<(), StepError> {
+/// Verifies angled face-mill facing emits cutting passes across the top face.
+pub fn verify_angled_face_mill_toolpath(facing_tp: &GeneratedToolpath) -> Result<(), StepError> {
     let facing_cuts = facing_tp
         .segments_wcs
         .iter()
@@ -506,50 +530,75 @@ pub fn verify_multi_strategy_suite_toolpaths(
             "angled face-mill facing expected >= 3 cutting segments, got {facing_cuts}"
         )));
     }
-    let has_spot_dwell = spot_tp.events.iter().any(|ev| {
-        matches!(
-            ev,
-            ClEvent::DrillCycle {
-                kind: DrillCycleKind::Spot,
-                dwell_sec,
-                ..
-            } if *dwell_sec > 0.1
-        )
-    });
-    if !has_spot_dwell {
-        return Err(StepError::Assertion(
-            "spot drill op did not emit DrillCycleKind::Spot with positive dwell".to_string(),
-        ));
-    }
-    let has_simple = simple_tp.events.iter().any(|ev| {
-        matches!(
-            ev,
-            ClEvent::DrillCycle {
-                kind: DrillCycleKind::Simple,
-                ..
+    Ok(())
+}
+
+/// Verifies a margin hole drilling toolpath emits the expected canned cycle event.
+pub fn verify_margin_drill_cycle_toolpath(
+    tp: &GeneratedToolpath,
+    cycle: MarginDrillCycleKind,
+) -> Result<(), StepError> {
+    match cycle {
+        MarginDrillCycleKind::SpotDrillWithDwell => {
+            let ok = tp.events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    ClEvent::DrillCycle {
+                        kind: DrillCycleKind::Spot,
+                        dwell_sec,
+                        ..
+                    } if *dwell_sec > 0.1
+                )
+            });
+            if !ok {
+                return Err(StepError::Assertion(
+                    "spot drill op did not emit DrillCycleKind::Spot with positive dwell"
+                        .to_string(),
+                ));
             }
-        )
-    });
-    if !has_simple {
-        return Err(StepError::Assertion(
-            "simple drill op did not emit DrillCycleKind::Simple".to_string(),
-        ));
+        }
+        MarginDrillCycleKind::SimpleDrill => {
+            let ok = tp.events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    ClEvent::DrillCycle {
+                        kind: DrillCycleKind::Simple,
+                        ..
+                    }
+                )
+            });
+            if !ok {
+                return Err(StepError::Assertion(
+                    "simple drill op did not emit DrillCycleKind::Simple".to_string(),
+                ));
+            }
+        }
+        MarginDrillCycleKind::DecreasingPeck => {
+            let ok = tp.events.iter().any(|ev| {
+                matches!(
+                    ev,
+                    ClEvent::DrillCycle {
+                        kind: DrillCycleKind::DeepPeck,
+                        decreasing_factor: Some(f),
+                        ..
+                    } if *f > 0.0 && *f < 1.0
+                )
+            });
+            if !ok {
+                return Err(StepError::Assertion(
+                    "decreasing peck drill op did not emit DeepPeck with decreasing_factor"
+                        .to_string(),
+                ));
+            }
+        }
     }
-    let has_dec_peck = dec_peck_tp.events.iter().any(|ev| {
-        matches!(
-            ev,
-            ClEvent::DrillCycle {
-                kind: DrillCycleKind::DeepPeck,
-                decreasing_factor: Some(f),
-                ..
-            } if *f > 0.0 && *f < 1.0
-        )
-    });
-    if !has_dec_peck {
-        return Err(StepError::Assertion(
-            "decreasing peck drill op did not emit DeepPeck with decreasing_factor".to_string(),
-        ));
-    }
+    Ok(())
+}
+
+/// Verifies auto-by-tool hole dispatch emits helical bore arc moves.
+pub fn verify_auto_by_tool_bore_toolpath(
+    auto_bore_tp: &GeneratedToolpath,
+) -> Result<(), StepError> {
     let bore_arcs = auto_bore_tp
         .segments_wcs
         .iter()
@@ -560,6 +609,13 @@ pub fn verify_multi_strategy_suite_toolpaths(
             "AutoByTool helical bore expected >= 2 helical arc moves, got {bore_arcs}"
         )));
     }
+    Ok(())
+}
+
+/// Verifies modeled-face edge chamfer emits cutting segments along the beveled face.
+pub fn verify_modeled_face_chamfer_toolpath(
+    chamfer_tp: &GeneratedToolpath,
+) -> Result<(), StepError> {
     let chamf_cuts = chamfer_tp
         .segments_wcs
         .iter()
@@ -570,6 +626,11 @@ pub fn verify_multi_strategy_suite_toolpaths(
             "modeled-face chamfer op emitted zero cutting segments".to_string(),
         ));
     }
+    Ok(())
+}
+
+/// Verifies compensated curve trace emits cutting segments along the open line.
+pub fn verify_compensated_trace_toolpath(trace_tp: &GeneratedToolpath) -> Result<(), StepError> {
     let trace_cuts = trace_tp
         .segments_wcs
         .iter()
@@ -580,6 +641,13 @@ pub fn verify_multi_strategy_suite_toolpaths(
             "compensated curve trace op emitted zero cutting segments".to_string(),
         ));
     }
+    Ok(())
+}
+
+/// Verifies spiral-ramp wear-compensated contour emits wear comp metadata and spiral descent.
+pub fn verify_spiral_wear_contour_toolpath(
+    contour_tp: &GeneratedToolpath,
+) -> Result<(), StepError> {
     let has_wear_comp = contour_tp.events.iter().any(|ev| {
         matches!(
             ev,
@@ -601,8 +669,44 @@ pub fn verify_multi_strategy_suite_toolpaths(
     Ok(())
 }
 
-pub(super) fn then_multi_strategy_suite_emits_configured_passes(
+/// Combined helper retained for existing negative unit tests.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_multi_strategy_suite_toolpaths(
+    facing_tp: &GeneratedToolpath,
+    spot_tp: &GeneratedToolpath,
+    simple_tp: &GeneratedToolpath,
+    dec_peck_tp: &GeneratedToolpath,
+    auto_bore_tp: &GeneratedToolpath,
+    chamfer_tp: &GeneratedToolpath,
+    trace_tp: &GeneratedToolpath,
+    contour_tp: &GeneratedToolpath,
+) -> Result<(), StepError> {
+    verify_angled_face_mill_toolpath(facing_tp)?;
+    verify_margin_drill_cycle_toolpath(spot_tp, MarginDrillCycleKind::SpotDrillWithDwell)?;
+    verify_margin_drill_cycle_toolpath(simple_tp, MarginDrillCycleKind::SimpleDrill)?;
+    verify_margin_drill_cycle_toolpath(dec_peck_tp, MarginDrillCycleKind::DecreasingPeck)?;
+    verify_auto_by_tool_bore_toolpath(auto_bore_tp)?;
+    verify_modeled_face_chamfer_toolpath(chamfer_tp)?;
+    verify_compensated_trace_toolpath(trace_tp)?;
+    verify_spiral_wear_contour_toolpath(contour_tp)
+}
+
+pub(super) fn then_angled_face_mill_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
+    let idx = world
+        .cam_3d
+        .extended
+        .multi_suite
+        .as_ref()
+        .and_then(|s| s.facing_op_idx)
+        .ok_or_else(|| StepError::MissingState("facing_op_idx".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Facing")?;
+    verify_angled_face_mill_toolpath(&tp)
+}
+
+pub(super) fn then_margin_hole_drill_emits_cycle(
     world: &mut BddWorld,
+    cycle: MarginDrillCycleKind,
 ) -> Result<(), StepError> {
     let st = world
         .cam_3d
@@ -610,74 +714,87 @@ pub(super) fn then_multi_strategy_suite_emits_configured_passes(
         .multi_suite
         .as_ref()
         .ok_or_else(|| StepError::MissingState("extended.multi_suite".to_string()))?;
-    let s = world.active_setup_idx;
-    let facing = cached_toolpath(
-        world,
-        s,
-        st.facing_op_idx
-            .ok_or_else(|| StepError::MissingState("facing_op_idx".to_string()))?,
-        "Facing",
-    )?;
-    let spot = cached_toolpath(
-        world,
-        s,
-        st.spot_drill_op_idx
-            .ok_or_else(|| StepError::MissingState("spot_drill_op_idx".to_string()))?,
-        "Spot Drill",
-    )?;
-    let simple = cached_toolpath(
-        world,
-        s,
-        st.simple_drill_op_idx
-            .ok_or_else(|| StepError::MissingState("simple_drill_op_idx".to_string()))?,
-        "Simple Drill",
-    )?;
-    let dec_peck = cached_toolpath(
-        world,
-        s,
-        st.dec_peck_op_idx
-            .ok_or_else(|| StepError::MissingState("dec_peck_op_idx".to_string()))?,
-        "Decreasing Peck Drill",
-    )?;
-    let auto_bore = cached_toolpath(
-        world,
-        s,
-        st.auto_bore_op_idx
-            .ok_or_else(|| StepError::MissingState("auto_bore_op_idx".to_string()))?,
-        "Auto Bore",
-    )?;
-    let chamfer = cached_toolpath(
-        world,
-        s,
-        st.modeled_chamfer_op_idx
-            .ok_or_else(|| StepError::MissingState("modeled_chamfer_op_idx".to_string()))?,
-        "Modeled Chamfer",
-    )?;
-    let trace = cached_toolpath(
-        world,
-        s,
-        st.trace_op_idx
-            .ok_or_else(|| StepError::MissingState("trace_op_idx".to_string()))?,
-        "Curve Trace",
-    )?;
-    let contour = cached_toolpath(
-        world,
-        s,
-        st.contour_op_idx
-            .ok_or_else(|| StepError::MissingState("contour_op_idx".to_string()))?,
-        "Spiral Wear Contour",
-    )?;
-    verify_multi_strategy_suite_toolpaths(
-        &facing, &spot, &simple, &dec_peck, &auto_bore, &chamfer, &trace, &contour,
-    )
+    let (idx, label) = match cycle {
+        MarginDrillCycleKind::SpotDrillWithDwell => (st.spot_drill_op_idx, "Spot Drill"),
+        MarginDrillCycleKind::SimpleDrill => (st.simple_drill_op_idx, "Simple Drill"),
+        MarginDrillCycleKind::DecreasingPeck => (st.dec_peck_op_idx, "Decreasing Peck Drill"),
+    };
+    let idx = idx.ok_or_else(|| StepError::MissingState(format!("{label} op_idx")))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, idx, label)?;
+    verify_margin_drill_cycle_toolpath(&tp, cycle)
 }
 
-// ── Scenario 7: Machinability Advisor 4 Untested Hazards + Recommended Fixes ─────────────────────
+pub(super) fn then_auto_by_tool_bore_emits_arcs(world: &mut BddWorld) -> Result<(), StepError> {
+    let idx = world
+        .cam_3d
+        .extended
+        .multi_suite
+        .as_ref()
+        .and_then(|s| s.auto_bore_op_idx)
+        .ok_or_else(|| StepError::MissingState("auto_bore_op_idx".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Auto Bore")?;
+    verify_auto_by_tool_bore_toolpath(&tp)
+}
 
-pub(super) fn apply_advisor_all_four_hazards(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn then_modeled_face_chamfer_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
+    let idx = world
+        .cam_3d
+        .extended
+        .multi_suite
+        .as_ref()
+        .and_then(|s| s.modeled_chamfer_op_idx)
+        .ok_or_else(|| StepError::MissingState("modeled_chamfer_op_idx".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Modeled Chamfer")?;
+    verify_modeled_face_chamfer_toolpath(&tp)
+}
+
+pub(super) fn then_compensated_trace_emits_cuts(world: &mut BddWorld) -> Result<(), StepError> {
+    let idx = world
+        .cam_3d
+        .extended
+        .multi_suite
+        .as_ref()
+        .and_then(|s| s.trace_op_idx)
+        .ok_or_else(|| StepError::MissingState("trace_op_idx".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Curve Trace")?;
+    verify_compensated_trace_toolpath(&tp)
+}
+
+pub(super) fn then_spiral_wear_contour_emits_comp_and_ramp(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let idx = world
+        .cam_3d
+        .extended
+        .multi_suite
+        .as_ref()
+        .and_then(|s| s.contour_op_idx)
+        .ok_or_else(|| StepError::MissingState("contour_op_idx".to_string()))?;
+    let tp = cached_toolpath(world, world.active_setup_idx, idx, "Spiral Wear Contour")?;
+    verify_spiral_wear_contour_toolpath(&tp)
+}
+
+// ── Scenario 7: Machinability Advisor Single-Hazard Detection & Fix Resolution ───────────────────
+
+fn expected_check_kind(hazard: AdvisorSingleHazardKind) -> MachinabilityCheckKind {
+    match hazard {
+        AdvisorSingleHazardKind::ToolDeflectionSnap => MachinabilityCheckKind::ToolDeflectionSnap,
+        AdvisorSingleHazardKind::ThinChipRubbing => MachinabilityCheckKind::ThinChipRubbingWeld,
+        AdvisorSingleHazardKind::ChiploadOverload => MachinabilityCheckKind::ChiploadOverload,
+        AdvisorSingleHazardKind::SlowOpenAirPlunge => MachinabilityCheckKind::SlowOpenAirPlunge,
+        AdvisorSingleHazardKind::PresetMaterialMismatch => {
+            MachinabilityCheckKind::PresetMaterialMismatch
+        }
+    }
+}
+
+pub(super) fn given_advisor_single_hazard(
+    world: &mut BddWorld,
+    hazard: AdvisorSingleHazardKind,
+) -> Result<(), StepError> {
     let (setup_idx, _op_idx) = world.cursor.require_op_coords()?;
 
-    // Pick a sturdy high-power machine so SpindlePowerStall does NOT mask the 4 target checks.
+    // Pick a sturdy high-power machine so SpindlePowerStall does NOT mask the target check.
     let machine = builtin_machine_definitions()
         .into_iter()
         .max_by(|a, b| {
@@ -688,14 +805,43 @@ pub(super) fn apply_advisor_all_four_hazards(world: &mut BddWorld) -> Result<(),
         })
         .ok_or_else(|| StepError::Execution("no built-in machine definitions found".to_string()))?;
 
-    // Tool 1: slender long-stickout Ø3.0mm 2-flute flat endmill (high L/D = 12x!) -> ToolDeflectionSnap
+    let setup_id = {
+        let setup = active_setup_mut(world)?;
+        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(80.0),
+            depth_y: ParamLength::from_mm(80.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::CenterZ,
+        };
+        setup.id.clone()
+    };
+
+    let sk_id = format!("sk_adv_haz_{}", setup_idx + 1);
+    let mut sk = SketchLayer::new(&sk_id, "Advisor Hazard Pocket", &setup_id);
+    sk.entities.push(SketchEntityEntry {
+        id: "e_pkt".to_string(),
+        name: "Hazard Pocket".to_string(),
+        sub_layer: None,
+        is_construction: false,
+        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, 40.0, 30.0)),
+    });
+    sk.rebuild_regions(None);
+    let reg_id = sk
+        .regions
+        .first()
+        .map(|r| r.id.clone())
+        .ok_or_else(|| StepError::Execution("missing advisor pocket region".to_string()))?;
+
     let tool_defl = flat_endmill("ctx_adv_slender", 1, 3.0)
         .flutes(2)
         .flute_length(12.0)
         .stickout(36.0)
         .overall_length(60.0)
         .build();
-    // Tool 2: stout Ø6.0mm 3-flute flat endmill for rubbing, chipload overload, and open-air plunge
     let tool_std = flat_endmill("ctx_adv_std6", 2, 6.0)
         .flutes(3)
         .flute_length(16.0)
@@ -703,7 +849,6 @@ pub(super) fn apply_advisor_all_four_hazards(world: &mut BddWorld) -> Result<(),
         .overall_length(55.0)
         .coolant(CoolantMode::Disabled)
         .build();
-    // Tool 3: Ø6.0mm with a mismatched material preset (Steel preset on Aluminum 6061 workpiece)
     let mut tool_mismatch = flat_endmill("ctx_adv_mismatch", 3, 6.0)
         .flutes(3)
         .flute_length(16.0)
@@ -739,37 +884,6 @@ pub(super) fn apply_advisor_all_four_hazards(world: &mut BddWorld) -> Result<(),
             coolant_override: Some(CoolantMode::Mist),
         }));
 
-    let setup_id = {
-        let setup = active_setup_mut(world)?;
-        setup.wcs.origin = WcsOriginMode::StockBoxPoint {
-            anchor: BoxAnchor27::TOP_CENTER,
-        };
-        setup.stock = StockConfig::FixedBox {
-            width_x: ParamLength::from_mm(80.0),
-            depth_y: ParamLength::from_mm(80.0),
-            height_z: ParamLength::from_mm(20.0),
-            xy_align: FixedBoxXyAlign::CenterXy,
-            z_align: FixedBoxZAlign::CenterZ,
-        };
-        setup.id.clone()
-    };
-
-    let sk_id = format!("sk_adv_haz_{}", setup_idx + 1);
-    let mut sk = SketchLayer::new(&sk_id, "Advisor Hazard Pocket", &setup_id);
-    sk.entities.push(SketchEntityEntry {
-        id: "e_pkt".to_string(),
-        name: "Hazard Pocket".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: SketchEntity::new_polyline(rect_ccw_centered(0.0, 0.0, 40.0, 30.0)),
-    });
-    sk.rebuild_regions(None);
-    let reg_id = sk
-        .regions
-        .first()
-        .map(|r| r.id.clone())
-        .ok_or_else(|| StepError::Execution("missing advisor pocket region".to_string()))?;
-
     {
         let project = world
             .project
@@ -777,200 +891,204 @@ pub(super) fn apply_advisor_all_four_hazards(world: &mut BddWorld) -> Result<(),
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         project.machine_id = Some(machine.id.clone());
         project.workpiece_material = Some(ProjectMaterialSelection::builtin(ALUMINUM_6061_T6_ID));
-        project.ensure_tool_embedded(&tool_defl);
-        project.ensure_tool_embedded(&tool_std);
-        project.ensure_tool_embedded(&tool_mismatch);
+        match hazard {
+            AdvisorSingleHazardKind::ToolDeflectionSnap => {
+                project.ensure_tool_embedded(&tool_defl);
+            }
+            AdvisorSingleHazardKind::ThinChipRubbing
+            | AdvisorSingleHazardKind::ChiploadOverload
+            | AdvisorSingleHazardKind::SlowOpenAirPlunge => {
+                project.ensure_tool_embedded(&tool_std);
+            }
+            AdvisorSingleHazardKind::PresetMaterialMismatch => {
+                project.ensure_tool_embedded(&tool_mismatch);
+            }
+        }
         project.sketches.push(sk);
     }
 
-    // Op 0 (existing 2d-pocket): ToolDeflectionSnap (slender Ø3mm @ 36mm stickout, deep stepdown)
-    {
-        let op = active_op_mut(world)?;
-        op.name = "Hazard 1 - Deflection".to_string();
-        op.tool_id = Some(tool_defl.id.clone());
-        op.preset_id = tool_defl.presets.first().map(|p| p.id.clone());
-        op.selections = vec![GeometrySelectionItem::SketchRegion {
-            sketch_id: sk_id.clone(),
-            region_id: reg_id.clone(),
-        }];
-        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-        op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
-        op.passes.multiple_depths = true;
-        op.passes.max_stepdown = ParamLength::from_mm(5.0);
-        op.feed_overrides.spindle_rpm = Some(14_000.0);
-        op.feed_overrides.cutting_feed_mm_min = Some(900.0);
-        op.feed_overrides.plunge_feed_mm_min = Some(300.0);
-        if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
-            p.stepover = ParamLength::from_mm(1.5);
+    let op = active_op_mut(world)?;
+    match hazard {
+        AdvisorSingleHazardKind::ToolDeflectionSnap => {
+            op.name = "Hazard - Deflection".to_string();
+            op.tool_id = Some(tool_defl.id);
+            op.preset_id = tool_defl.presets.first().map(|p| p.id.clone());
+            op.selections = vec![GeometrySelectionItem::SketchRegion {
+                sketch_id: sk_id,
+                region_id: reg_id,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -10.0);
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(5.0);
+            op.feed_overrides.spindle_rpm = Some(14_000.0);
+            op.feed_overrides.cutting_feed_mm_min = Some(900.0);
+            op.feed_overrides.plunge_feed_mm_min = Some(300.0);
+            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                p.stepover = ParamLength::from_mm(1.5);
+            }
+        }
+        AdvisorSingleHazardKind::ThinChipRubbing => {
+            op.name = "Hazard - Thin-Chip Rubbing".to_string();
+            op.tool_id = Some(tool_std.id);
+            op.preset_id = tool_std.presets.first().map(|p| p.id.clone());
+            op.selections = vec![GeometrySelectionItem::SketchRegion {
+                sketch_id: sk_id,
+                region_id: reg_id,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(1.5);
+            op.feed_overrides.spindle_rpm = Some(16_000.0);
+            op.feed_overrides.cutting_feed_mm_min = Some(120.0);
+            op.feed_overrides.plunge_feed_mm_min = Some(100.0);
+            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                p.stepover = ParamLength::from_mm(0.6);
+            }
+        }
+        AdvisorSingleHazardKind::ChiploadOverload => {
+            op.name = "Hazard - Chipload Overload".to_string();
+            op.tool_id = Some(tool_std.id);
+            op.preset_id = tool_std.presets.first().map(|p| p.id.clone());
+            op.selections = vec![GeometrySelectionItem::SketchRegion {
+                sketch_id: sk_id,
+                region_id: reg_id,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(0.8);
+            op.feed_overrides.spindle_rpm = Some(6_000.0);
+            op.feed_overrides.cutting_feed_mm_min = Some(2_800.0);
+            op.feed_overrides.plunge_feed_mm_min = Some(300.0);
+            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                p.stepover = ParamLength::from_mm(2.0);
+            }
+        }
+        AdvisorSingleHazardKind::SlowOpenAirPlunge => {
+            op.name = "Hazard - Slow Open-Air Plunge".to_string();
+            op.tool_id = Some(tool_std.id);
+            op.preset_id = tool_std.presets.first().map(|p| p.id.clone());
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
+            op.passes.multiple_depths = false;
+            op.linking.entry_mode = EntryStrategy::Plunge;
+            op.feed_overrides.spindle_rpm = Some(12_000.0);
+            op.feed_overrides.cutting_feed_mm_min = Some(1_200.0);
+            op.feed_overrides.plunge_feed_mm_min = Some(80.0);
+            if let StrategyParams::Facing(p) = op.strategy_mut() {
+                p.pass_extension = ParamLength::from_mm(10.0);
+            }
+        }
+        AdvisorSingleHazardKind::PresetMaterialMismatch => {
+            op.name = "Hazard - Preset Mismatch".to_string();
+            op.tool_id = Some(tool_mismatch.id);
+            op.preset_id = Some("steel_mismatch".to_string());
+            op.selections = vec![GeometrySelectionItem::SketchRegion {
+                sketch_id: sk_id,
+                region_id: reg_id,
+            }];
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(1.2);
+            if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
+                p.boundary_mode = PocketBoundaryMode::SelectedPockets;
+                p.strategy = PocketStrategyKind::ContourParallel;
+                p.stepover = ParamLength::from_mm(2.0);
+            }
         }
     }
 
-    // Op 1: ThinChipRubbingWeld (very low feedrate @ high RPM + light radial engagement on gummy Al 6061)
-    let mut op_rub = Operation::new(
-        "op_adv_rub",
-        "Hazard 2 - Thin-Chip Rubbing",
-        OperationKind::Pocket2D,
-    );
-    op_rub.tool_id = Some(tool_std.id.clone());
-    op_rub.preset_id = tool_std.presets.first().map(|p| p.id.clone());
-    op_rub.selections = vec![GeometrySelectionItem::SketchRegion {
-        sketch_id: sk_id.clone(),
-        region_id: reg_id.clone(),
-    }];
-    op_rub.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_rub.heights.bottom = HeightSpec::new(HeightReference::StockTop, -3.0);
-    op_rub.passes.multiple_depths = true;
-    op_rub.passes.max_stepdown = ParamLength::from_mm(1.5);
-    op_rub.feed_overrides.spindle_rpm = Some(16_000.0);
-    op_rub.feed_overrides.cutting_feed_mm_min = Some(120.0);
-    op_rub.feed_overrides.plunge_feed_mm_min = Some(100.0);
-    if let StrategyParams::Pocket2D(p) = op_rub.strategy_mut() {
-        p.stepover = ParamLength::from_mm(0.6);
-    }
-
-    // Op 2: ChiploadOverload (very high cutting feedrate @ moderate RPM -> huge mm/tooth)
-    let mut op_chipload = Operation::new(
-        "op_adv_chipload",
-        "Hazard 3 - Chipload Overload",
-        OperationKind::Pocket2D,
-    );
-    op_chipload.tool_id = Some(tool_std.id.clone());
-    op_chipload.preset_id = tool_std.presets.first().map(|p| p.id.clone());
-    op_chipload.selections = vec![GeometrySelectionItem::SketchRegion {
-        sketch_id: sk_id.clone(),
-        region_id: reg_id.clone(),
-    }];
-    op_chipload.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_chipload.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
-    op_chipload.passes.multiple_depths = true;
-    op_chipload.passes.max_stepdown = ParamLength::from_mm(0.8);
-    op_chipload.feed_overrides.spindle_rpm = Some(6_000.0);
-    op_chipload.feed_overrides.cutting_feed_mm_min = Some(2_800.0);
-    op_chipload.feed_overrides.plunge_feed_mm_min = Some(300.0);
-    if let StrategyParams::Pocket2D(p) = op_chipload.strategy_mut() {
-        p.stepover = ParamLength::from_mm(2.0);
-    }
-
-    // Op 3: SlowOpenAirPlunge (Facing op enters outside stock bounds, with very slow plunge feed!)
-    let mut op_plunge = Operation::new(
-        "op_adv_plunge",
-        "Hazard 4 - Slow Open-Air Plunge",
-        OperationKind::Facing,
-    );
-    op_plunge.tool_id = Some(tool_std.id.clone());
-    op_plunge.preset_id = tool_std.presets.first().map(|p| p.id.clone());
-    op_plunge.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_plunge.heights.bottom = HeightSpec::new(HeightReference::StockTop, -1.0);
-    op_plunge.passes.multiple_depths = false;
-    op_plunge.linking.entry_mode = EntryStrategy::Plunge;
-    op_plunge.feed_overrides.spindle_rpm = Some(12_000.0);
-    op_plunge.feed_overrides.cutting_feed_mm_min = Some(1_200.0);
-    op_plunge.feed_overrides.plunge_feed_mm_min = Some(80.0);
-    if let StrategyParams::Facing(p) = op_plunge.strategy_mut() {
-        p.pass_extension = ParamLength::from_mm(10.0);
-    }
-
-    // Op 4: PresetMaterialMismatch (exercises `MachinabilityFix::SetPresetId`)
-    let mut op_mismatch = Operation::new(
-        "op_adv_preset",
-        "Hazard 5 - Preset Mismatch",
-        OperationKind::Pocket2D,
-    );
-    op_mismatch.tool_id = Some(tool_mismatch.id.clone());
-    op_mismatch.preset_id = Some("steel_mismatch".to_string());
-    op_mismatch.selections = vec![GeometrySelectionItem::SketchRegion {
-        sketch_id: sk_id,
-        region_id: reg_id,
-    }];
-    op_mismatch.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
-    op_mismatch.heights.bottom = HeightSpec::new(HeightReference::StockTop, -2.0);
-    op_mismatch.passes.multiple_depths = true;
-    op_mismatch.passes.max_stepdown = ParamLength::from_mm(1.2);
-    if let StrategyParams::Pocket2D(p) = op_mismatch.strategy_mut() {
-        p.boundary_mode = PocketBoundaryMode::SelectedPockets;
-        p.strategy = PocketStrategyKind::ContourParallel;
-        p.stepover = ParamLength::from_mm(2.0);
-    }
-
-    let setup = active_setup_mut(world)?;
-    setup.operations.push(op_rub);
-    setup.operations.push(op_chipload);
-    setup.operations.push(op_plunge);
-    setup.operations.push(op_mismatch);
-
-    world.cam_3d.extended.advisor_all_hazards = Some(AdvisorAllHazardsState {
+    world.keepout_reach.advisor_use_model = false;
+    world.cam_3d.advisor = Some(MachinabilityAdvisorState {
         machine,
         initial_report: None,
+        initial_setup_report: None,
+        applied_fix_kind: None,
+        applied_fix: None,
         after_fix_report: None,
-        applied_fix_count: 0,
+        after_setup_report: None,
+        apply_all_fixes: true,
     });
     Ok(())
 }
 
-/// Hook invoked by `lifecycle_advisor::when_run_advisor_on_setup` when Scenario 7 is active.
-pub(crate) fn try_run_extended_advisor(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    let machine = world
-        .cam_3d
-        .extended
-        .advisor_all_hazards
-        .as_ref()?
-        .machine
-        .clone();
-    Some((|| {
-        let project = world
-            .project
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let report = world
-            .driver
-            .check_machinability_advisor(project, &machine)?;
-        world.mark_driver_exercised();
-        if let Some(st) = world.cam_3d.extended.advisor_all_hazards.as_mut() {
-            st.initial_report = Some(report);
-        }
-        Ok(())
-    })())
+/// Verifies `setup_report` flags the expected hazard kind with a recommended fix.
+pub fn verify_advisor_single_hazard_flagged(
+    setup_report: &SetupMachinabilityReport,
+    hazard: AdvisorSingleHazardKind,
+) -> Result<(), StepError> {
+    let want = expected_check_kind(hazard);
+    let found = setup_report
+        .operations
+        .iter()
+        .flat_map(|op| op.findings.iter())
+        .any(|f| f.kind == want && f.suggested_fix.is_some());
+    if !found {
+        let all: Vec<_> = setup_report
+            .operations
+            .iter()
+            .flat_map(|op| op.findings.iter())
+            .map(|f| (f.kind, f.suggested_fix.is_some()))
+            .collect();
+        return Err(StepError::Assertion(format!(
+            "Machinability Advisor did not flag {want:?} with a suggested fix (got: {all:?})"
+        )));
+    }
+    Ok(())
 }
 
-/// Hook invoked by `lifecycle_advisor::when_apply_recommended_advisor_fix` when Scenario 7 is active.
-pub(crate) fn try_apply_extended_advisor_fixes(
+/// Verifies applying recommended fixes cleared the target hazard and left zero Critical findings.
+pub fn verify_advisor_single_hazard_resolved(
+    after_setup_report: &SetupMachinabilityReport,
+    hazard: AdvisorSingleHazardKind,
+) -> Result<(), StepError> {
+    let want = expected_check_kind(hazard);
+    let remaining: Vec<_> = after_setup_report
+        .operations
+        .iter()
+        .flat_map(|op| op.findings.iter())
+        .filter(|f| f.kind == want || f.severity == MachinabilitySeverity::Critical)
+        .map(|f| (f.kind, f.severity))
+        .collect();
+    if !remaining.is_empty() {
+        return Err(StepError::Assertion(format!(
+            "expected {want:?} and all Critical hazards cleared after applying advisor fixes, still found: {remaining:?}"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn then_advisor_flags_single_hazard(
     world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    let machine = world
+    hazard: AdvisorSingleHazardKind,
+) -> Result<(), StepError> {
+    let initial = world
         .cam_3d
-        .extended
-        .advisor_all_hazards
-        .as_ref()?
-        .machine
-        .clone();
-    Some((|| {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        let cad_doc = world.cad_doc.as_ref();
-        let model_ref = world
-            .primary_model_bytes
-            .as_ref()
-            .map(|(n, b)| (n.as_str(), b.as_slice()));
-        let outcome = world
-            .driver
-            .apply_machinability_fixes(project, &machine, cad_doc, model_ref, true)?;
-        world.mark_driver_exercised();
-        if let Some(st) = world.cam_3d.extended.advisor_all_hazards.as_mut() {
-            if st.initial_report.is_none() {
-                st.initial_report = Some(outcome.before);
-            }
-            st.after_fix_report = Some(outcome.after);
-            st.applied_fix_count = outcome.applied_count;
-        }
-        Ok(())
-    })())
+        .advisor
+        .as_ref()
+        .and_then(|s| s.initial_setup_report.as_ref())
+        .ok_or_else(|| StepError::MissingState("advisor.initial_setup_report".to_string()))?;
+    verify_advisor_single_hazard_flagged(initial, hazard)
 }
 
-/// Verifies the initial Machinability Advisor report detects all 4 target hazard kinds
-/// (`ToolDeflectionSnap`, `ThinChipRubbingWeld`, `ChiploadOverload`, `SlowOpenAirPlunge`) with
-/// actionable recommended fixes.
+pub(super) fn then_advisor_fixes_resolve_single_hazard(
+    world: &mut BddWorld,
+    hazard: AdvisorSingleHazardKind,
+) -> Result<(), StepError> {
+    let after = world
+        .cam_3d
+        .advisor
+        .as_ref()
+        .and_then(|s| s.after_setup_report.as_ref())
+        .ok_or_else(|| StepError::MissingState("advisor.after_setup_report".to_string()))?;
+    verify_advisor_single_hazard_resolved(after, hazard)
+}
+
+/// Legacy multi-hazard verifier retained for existing negative unit tests.
+#[cfg(test)]
 pub fn verify_advisor_detects_four_hazards(
     report: &ProjectMachinabilityReport,
 ) -> Result<(), StepError> {
@@ -1000,8 +1118,8 @@ pub fn verify_advisor_detects_four_hazards(
     Ok(())
 }
 
-/// Verifies applying the recommended Machinability Advisor fixes resolves all 4 detected hazard
-/// kinds cleanly (zero remaining Critical findings and zero of the 4 target kinds remaining).
+/// Legacy multi-hazard fix verifier retained for existing negative unit tests.
+#[cfg(test)]
 pub fn verify_advisor_fixes_resolved_four_hazards(
     after: &ProjectMachinabilityReport,
     applied_fix_count: usize,
@@ -1035,55 +1153,23 @@ pub fn verify_advisor_fixes_resolved_four_hazards(
     Ok(())
 }
 
-pub(super) fn then_advisor_detects_all_four_hazards(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_3d
-        .extended
-        .advisor_all_hazards
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.advisor_all_hazards".to_string()))?;
-    let initial = st
-        .initial_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("initial_report".to_string()))?;
-    verify_advisor_detects_four_hazards(initial)
-}
+// ── Scenario 8: Multi-Pass Spring 3D Deburr & Cusp-Driven 3D Undercut with Lead-Out ──────────────
 
-pub(super) fn then_advisor_fixes_resolve_all_four_hazards(
+/// Loads the stepped-shelf overhang STEP solid and prepends the pre-roughing op if not yet present
+/// so both 3D Edge Deburring and 3D Undercut scenarios run cleanly standalone.
+fn ensure_stepped_shelf_overhang_and_prerough(
     world: &mut BddWorld,
-) -> Result<(), StepError> {
-    if world.cam_3d.extended.advisor_all_hazards.is_none()
-        && world
-            .cam_3d
-            .advisor
-            .as_ref()
-            .and_then(|a| a.after_setup_report.as_ref())
-            .is_some()
-    {
-        return super::finishing_advisor_p45::then_advisor_fixes_resolve_deep_bore_hazards(world);
+    op_idx: usize,
+) -> Result<usize, StepError> {
+    let has_prerough = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(world.active_setup_idx))
+        .is_some_and(|s| s.operations.iter().any(|o| o.id == "op_s8_prerough"));
+    if has_prerough {
+        return Ok(op_idx);
     }
-    let st = world
-        .cam_3d
-        .extended
-        .advisor_all_hazards
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("extended.advisor_all_hazards".to_string()))?;
-    let after = st
-        .after_fix_report
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("after_fix_report".to_string()))?;
-    verify_advisor_fixes_resolved_four_hazards(after, st.applied_fix_count)
-}
 
-// ── Scenario 8: Multi-Pass Spring 3D Deburr + Cusp-Driven 3D Undercut with Lead-Out ──────────────
-
-pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(), StepError> {
-    let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let passes = world.rng.u32_range("ext_deburr_passes", 2, 3);
-
-    // Replace `stepped-shelf-wall` with a stepped shelf wall that ALSO has an angled overhanging
-    // face on its right flank so BOTH `Deburr3D` (sharp top/shelf edges) AND `Undercut3D`
-    // (angled overhang flank) operate cleanly on the exact same solid with zero target gouges!
     let lx = 56.0;
     let ly = 36.0;
     let wall_w = 16.0;
@@ -1104,18 +1190,6 @@ pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(),
         .load_step_bytes(file_name, step_text.as_bytes(), DEFAULT_TESS_CHORD_TOL_MM)
         .map_err(|e| StepError::Execution(format!("load stepped overhang STEP: {e}")))?;
     let sha = compute_sha256_hex(step_text.as_bytes());
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        project.models = vec![ModelEntry::new("model_shelf_overhang", file_name, &sha)];
-    }
-    world.set_primary_model_bytes(file_name, step_text.into_bytes());
-    world.cad_doc = Some(doc);
-
-    // Pre-rough the upper shelf step so volumetric-3D simulation clears stock above the shelf
-    // before 3D Edge Deburring runs!
     let rough_tool = flat_endmill("ctx_s8_rough", 1, 6.0)
         .flute_length(22.0)
         .stickout(30.0)
@@ -1123,22 +1197,16 @@ pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(),
     let rough_id = rough_tool.id.clone();
     let rough_preset = rough_tool.presets.first().map(|p| p.id.clone());
 
-    let chamf = chamfer_mill("ctx_s8_chamf", 2, 8.0, 90.0)
-        .tip_diameter(0.4)
-        .flute_length(16.0)
-        .stickout(28.0)
-        .build();
-    let chamf_id = chamf.id.clone();
-    let chamf_preset = chamf.presets.first().map(|p| p.id.clone());
-
     {
         let project = world
             .project
             .as_mut()
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.models = vec![ModelEntry::new("model_shelf_overhang", file_name, &sha)];
         project.ensure_tool_embedded(&rough_tool);
-        project.ensure_tool_embedded(&chamf);
     }
+    world.set_primary_model_bytes(file_name, step_text.into_bytes());
+    world.cad_doc = Some(doc);
 
     let mut rough_op = Operation::new(
         "op_s8_prerough",
@@ -1159,6 +1227,33 @@ pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(),
         p.detect_flats = true;
     }
 
+    let setup = active_setup_mut(world)?;
+    setup.operations.insert(op_idx, rough_op);
+    let shifted = op_idx + 1;
+    world.cursor.active_op_idx = Some(shifted);
+    Ok(shifted)
+}
+
+pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(), StepError> {
+    let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let passes = world.rng.u32_range("ext_deburr_passes", 2, 3);
+    let deburr_idx = ensure_stepped_shelf_overhang_and_prerough(world, op_idx)?;
+
+    let chamf = chamfer_mill("ctx_s8_chamf", 2, 8.0, 90.0)
+        .tip_diameter(0.4)
+        .flute_length(16.0)
+        .stickout(28.0)
+        .build();
+    let chamf_id = chamf.id.clone();
+    let chamf_preset = chamf.presets.first().map(|p| p.id.clone());
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&chamf);
+    }
+
     let op = active_op_mut(world)?;
     op.tool_id = Some(chamf_id);
     op.preset_id = chamf_preset;
@@ -1175,11 +1270,6 @@ pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(),
         ..Deburr3DParams::default()
     }));
 
-    let setup = active_setup_mut(world)?;
-    setup.operations.insert(op_idx, rough_op);
-    let deburr_idx = op_idx + 1;
-    world.cursor.active_op_idx = Some(deburr_idx);
-
     let st = world
         .cam_3d
         .extended
@@ -1193,6 +1283,7 @@ pub(super) fn apply_multi_pass_spring_deburr(world: &mut BddWorld) -> Result<(),
 pub(super) fn apply_cusp_driven_undercut_leadout(world: &mut BddWorld) -> Result<(), StepError> {
     let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
     let lead_out_mm = world.rng.f64_step("ext_u3d_leadout_mm", 2.0, 3.5, 0.5);
+    let undercut_idx = ensure_stepped_shelf_overhang_and_prerough(world, op_idx)?;
 
     let mut lolli = lollipop_endmill("ctx_s8_lollipop", 3, 6.0, 3.0, 5.0, 18.0, 30.0);
     lolli
@@ -1238,18 +1329,15 @@ pub(super) fn apply_cusp_driven_undercut_leadout(world: &mut BddWorld) -> Result
         .extended
         .deburr_undercut
         .get_or_insert_default();
-    st.undercut_op_idx = Some(op_idx);
+    st.undercut_op_idx = Some(undercut_idx);
     st.undercut_lead_out_mm = lead_out_mm;
     Ok(())
 }
 
-/// Verifies 3D Edge Deburring emitted multiple progressive passes + spring pass, and 3D Undercut
-/// emitted multiple cusp-driven Z levels with horizontal lead-out retracts before lifting `+Z`.
-pub fn verify_deburr_spring_and_undercut_cusp(
+/// Verifies 3D Edge Deburring emitted multiple progressive passes plus spring pass.
+pub fn verify_deburr_multi_pass_spring_toolpath(
     deburr_tp: &GeneratedToolpath,
-    undercut_tp: &GeneratedToolpath,
     expected_deburr_passes: u32,
-    expected_lead_out_mm: f64,
 ) -> Result<(), StepError> {
     let deburr_cuts = deburr_tp
         .segments_wcs
@@ -1262,7 +1350,14 @@ pub fn verify_deburr_spring_and_undercut_cusp(
             "multi-pass spring 3D deburr expected >= {min_expected_passes} cutting segments, got {deburr_cuts}"
         )));
     }
+    Ok(())
+}
 
+/// Verifies 3D Undercut emitted multiple cusp-driven Z levels with horizontal lead-out retracts.
+pub fn verify_undercut_cusp_and_leadout_toolpath(
+    undercut_tp: &GeneratedToolpath,
+    expected_lead_out_mm: f64,
+) -> Result<(), StepError> {
     let mut z_levels: BTreeSet<i64> = BTreeSet::new();
     let mut horizontal_lead_outs = 0usize;
     for seg in &undercut_tp.segments_wcs {
@@ -1298,7 +1393,19 @@ pub fn verify_deburr_spring_and_undercut_cusp(
     Ok(())
 }
 
-pub(super) fn then_deburr_spring_and_undercut_cusp_clean(
+/// Combined helper retained for existing negative unit tests.
+#[cfg(test)]
+pub fn verify_deburr_spring_and_undercut_cusp(
+    deburr_tp: &GeneratedToolpath,
+    undercut_tp: &GeneratedToolpath,
+    expected_deburr_passes: u32,
+    expected_lead_out_mm: f64,
+) -> Result<(), StepError> {
+    verify_deburr_multi_pass_spring_toolpath(deburr_tp, expected_deburr_passes)?;
+    verify_undercut_cusp_and_leadout_toolpath(undercut_tp, expected_lead_out_mm)
+}
+
+pub(super) fn then_deburr_multi_pass_spring_emits_passes(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let st = world
@@ -1310,16 +1417,20 @@ pub(super) fn then_deburr_spring_and_undercut_cusp_clean(
     let deb_idx = st
         .deburr_op_idx
         .ok_or_else(|| StepError::MissingState("deburr_op_idx".to_string()))?;
+    let deb_tp = cached_toolpath(world, world.active_setup_idx, deb_idx, "3D Deburr")?;
+    verify_deburr_multi_pass_spring_toolpath(&deb_tp, st.deburr_passes)
+}
+
+pub(super) fn then_undercut_cusp_and_leadout_valid(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_3d
+        .extended
+        .deburr_undercut
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("extended.deburr_undercut".to_string()))?;
     let u3d_idx = st
         .undercut_op_idx
         .ok_or_else(|| StepError::MissingState("undercut_op_idx".to_string()))?;
-    let deb_tp = cached_toolpath(world, world.active_setup_idx, deb_idx, "3D Deburr")?;
     let u3d_tp = cached_toolpath(world, world.active_setup_idx, u3d_idx, "3D Undercut")?;
-
-    verify_deburr_spring_and_undercut_cusp(
-        &deb_tp,
-        &u3d_tp,
-        st.deburr_passes,
-        st.undercut_lead_out_mm,
-    )
+    verify_undercut_cusp_and_leadout_toolpath(&u3d_tp, st.undercut_lead_out_mm)
 }

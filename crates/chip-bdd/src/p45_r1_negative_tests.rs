@@ -578,11 +578,30 @@ fn negative_step_rotary_window_and_b_axis_y_cylinder_reject_defects() {
         })
         .collect();
     assert!(
-        verify_rotary2linear_step_window(&empty_tp(good_step_rot.clone()), (30.0, 150.0)).is_ok()
+        verify_rotary2linear_step_window(
+            &empty_tp(good_step_rot.clone()),
+            (30.0, 150.0),
+            (0.0, 12.0),
+        )
+        .is_ok()
     );
-    let mut bad_step_rot = good_step_rot;
+    let mut bad_step_rot = good_step_rot.clone();
     bad_step_rot.push(cut_seg(DVec3::ZERO, DVec3::X, 150.0, 210.0));
-    assert!(verify_rotary2linear_step_window(&empty_tp(bad_step_rot), (30.0, 150.0)).is_err());
+    assert!(
+        verify_rotary2linear_step_window(&empty_tp(bad_step_rot), (30.0, 150.0), (0.0, 12.0))
+            .is_err()
+    );
+    let mut bad_step_u = good_step_rot;
+    bad_step_u.push(cut_seg(
+        DVec3::new(25.0, 0.0, 20.0),
+        DVec3::new(26.0, 0.0, 20.0),
+        85.0,
+        95.0,
+    ));
+    assert!(
+        verify_rotary2linear_step_window(&empty_tp(bad_step_u), (30.0, 150.0), (0.0, 12.0))
+            .is_err()
+    );
 
     let good_b: Vec<ToolpathSegment3D> = (0..12)
         .map(|i| {

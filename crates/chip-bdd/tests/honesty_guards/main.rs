@@ -110,8 +110,8 @@ fn frozen_macro_enum_variant_ceilings() {
     let checks: &[(&str, usize, &str)] = &[
         (
             "OpPassModifier",
-            108, // Ratcheted 112 -> 108 in p48-m2; target <= 95 by p48-m6 (never extend)
-            "frozen macro-enum ceiling; ratchet down in p48-m3",
+            92, // Ratcheted 112 -> 108 (p48-m2) -> 106 -> 93 -> 92 (p48-m3); target <= 95 achieved!
+            "frozen macro-enum ceiling; ratcheted below 95 in p48-m3",
         ),
         ("CliWorkflowKind", 0, "retired workflow-macro enum"),
         ("McpToolGroup", 0, "retired workflow-macro enum"),
@@ -121,8 +121,8 @@ fn frozen_macro_enum_variant_ceilings() {
         ("SampleCategoryKind", 5, "shrunk ceiling; never extend"),
         (
             "InvalidAssetFixture",
-            3,
-            "ratcheted 10 -> 3 in p48-m2; never extend",
+            0,
+            "retired in p48-m3 (10 -> 3 -> 0); never re-introduce",
         ),
     ];
 
@@ -149,12 +149,10 @@ fn no_single_variant_step_param_enums_and_enum_hygiene() {
     // - Legacy >8-variant enums with >50% single-use variants are explicitly allowlisted below
     //   so no new catch-all enum can be introduced.
     const LEGACY_SINGLE_USE_HEAVY_ENUMS: &[&str] = &[
-        "BoundaryModifier",    // frozen legacy ceiling; never extend
-        "ImportAssetKind",     // legacy single-use-heavy enum
-        "InvalidAssetFault",   // legacy single-use-heavy enum
-        "InvalidAssetFixture", // legacy single-use-heavy enum
-        "OpPassModifier",      // frozen macro-enum ceiling (ratchet target <= 95 by p48-m6)
-        "SimDiagnosticKind",   // domain sim diagnostics
+        "BoundaryModifier",  // frozen legacy ceiling; never extend
+        "ImportAssetKind",   // legacy single-use-heavy enum
+        "OpPassModifier",    // frozen macro-enum ceiling (ratchet target <= 95 by p48-m6)
+        "SimDiagnosticKind", // domain sim diagnostics
     ];
 
     let registry = chip_bdd::build_default_registry();
@@ -302,53 +300,32 @@ fn try_interceptor_count_never_regresses() {
     // Track every `fn try_` function in `steps/` on a strictly shrinking allowlist.
     // Phase 48 ratchet target: `MAX_TOTAL_TRY_FNS`: 49 -> <= 35 by `p48-m6` as legacy
     // dual-project and pass-hook interceptors are retired across `p48-m2`–`p48-m5`.
-    const MAX_TOTAL_TRY_FNS: usize = 39;
+    const MAX_TOTAL_TRY_FNS: usize = 14;
     const LEGACY_TRY_FN_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cam_2d/mod.rs", 1, "legacy hook (never extend)"),
-        (
-            "cam_2d/tools_and_fusion.rs",
-            1,
-            "legacy hook (never extend)",
-        ),
-        (
-            "cam_3d/extended_strategies_suite.rs",
-            2,
-            "legacy hook (never extend)",
-        ),
         ("cam_boundaries/mod.rs", 4, "legacy hook (never extend)"),
         (
             "cam_boundaries/undercut_thread_sim.rs",
             1,
             "legacy hook (never extend)",
         ),
-        ("cam_rotary/mod.rs", 9, "legacy hook (never extend)"),
+        ("cam_rotary/mod.rs", 3, "legacy hook (never extend)"),
         (
             "contextual/passes_setups_post.rs",
             2,
             "contextual enum sub-dispatch",
         ),
-        ("fixture_plate.rs", 2, "legacy hook (never extend)"),
-        ("keepout_reach/mod.rs", 3, "p48-m3"),
-        ("keepout_reach/reach_advisor.rs", 4, "p48-m3"),
+        ("fixture_plate.rs", 1, "legacy hook (never extend)"),
         (
             "orientation_workholding.rs",
-            4,
-            "legacy hook (never extend)",
-        ),
-        (
-            "setups/expanded_workholding.rs",
             1,
             "legacy hook (never extend)",
         ),
-        ("setups/mod.rs", 1, "legacy hook (never extend)"),
         ("simulation/mod.rs", 1, "rotary cl_override sub-dispatch"),
         (
             "simulation/volumetric_and_collision.rs",
             1,
             "rotary cl_override sub-dispatch",
         ),
-        ("sketches.rs", 1, "p48-m3"),
-        ("sketches_p44.rs", 1, "p48-m3"),
     ];
 
     let root = steps_root();

@@ -5,7 +5,7 @@ use chip_cad::{CadDocument, FaceId, MeasureSnapTarget, MeasurementResult, Topolo
 use chip_cam::{
     GridCoord, MachinabilityCheckKind, MachinabilityFinding, MachinabilitySeverity, Operation,
     OperationKind, OperationMachinabilityReport, OperationStatus, PinWcsZDatum,
-    ProbedPinDatumSummary, ReachAnalysisResult, Setup, SetupMachinabilityReport, WorkOffsetSlot,
+    ProbedPinDatumSummary, ReachAnalysisResult, Setup, WorkOffsetSlot,
 };
 use chip_gui::app::status_bar::{STATUS_BAR_HEIGHT, StatusBarMcpPillState, StatusBarSnapshot};
 use chip_machines::{
@@ -14,8 +14,8 @@ use chip_machines::{
 use chip_math::{DVec2, DVec3};
 use chip_post::{PostOutputFile, resolve_post_profile};
 use chip_project::{
-    CadReloadReport, DiagnosticSeverity, ProjectDocument, ProjectMachinabilityReport,
-    ProjectValidationReport, ValidationDiagnostic,
+    CadReloadReport, DiagnosticSeverity, ProjectDocument, ProjectValidationReport,
+    ValidationDiagnostic,
 };
 use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
 use chip_sketch::SketchLayer;
@@ -32,9 +32,7 @@ use crate::{
         cad::CadMeasureScenarioState,
         cam_3d::MachinabilityAdvisorState,
         gui::{InlineRenameCapture, KeepOutSetupHoverCapture, OpHoverCapture, TrackedAgentSession},
-        keepout_reach::{
-            AdvisorMachineSlot, AdvisorPowerDepthState, ReachCornerHoleState, ReachDepthNeckState,
-        },
+        keepout_reach::SingleToolReachState,
     },
     world::{BddWorld, BrowserHoverState, ReloadRebindState},
 };
@@ -178,37 +176,6 @@ fn make_op_machinability_report(
         total_cut_depth_mm: 1.0,
         metrics: None,
         findings,
-    }
-}
-
-fn make_project_machinability_report(
-    op_report: OperationMachinabilityReport,
-) -> ProjectMachinabilityReport {
-    let critical_count = op_report
-        .findings
-        .iter()
-        .filter(|f| f.severity == MachinabilitySeverity::Critical)
-        .count();
-    let severity = op_report.severity;
-    ProjectMachinabilityReport {
-        project_name: "Neg Test".to_string(),
-        machine_id: "carvera-air".to_string(),
-        machine_name: "Carvera Air".to_string(),
-        material_id: "aluminum_6061_t6".to_string(),
-        material_name: "6061-T6 Aluminum".to_string(),
-        severity,
-        critical_count,
-        warning_count: 0,
-        info_count: 0,
-        setups: vec![SetupMachinabilityReport {
-            setup_id: "setup_1".to_string(),
-            setup_name: "Setup 1".to_string(),
-            severity,
-            critical_count,
-            warning_count: 0,
-            info_count: 0,
-            operations: vec![op_report],
-        }],
     }
 }
 
@@ -373,13 +340,7 @@ fn negative_m4_invalid_asset_fault_template_rejects_unreported_errors() {
     let reg = build_default_registry();
     let mut w = fresh_world("neg_m4/invalid_assets");
 
-    // 1. Generic invalid file -> check returns assertion failure when load erroneously succeeded.
-    w.cam_2d.expected_import_error = Some(|_| {
-        Err(StepError::Assertion(
-            "expected invalid file import to fail".to_string(),
-        ))
-    });
-    // 2. Fusion malformed & traversal -> erroneously succeeded with Ok(empty report).
+    // 1. Fusion malformed & traversal -> erroneously succeeded with Ok(empty report).
     let empty_fusion = FusionImportReport {
         library: ToolLibrary::default(),
         imported_tool_count: 0,
@@ -388,22 +349,21 @@ fn negative_m4_invalid_asset_fault_template_rejects_unreported_errors() {
     };
     w.cam_2d.fusion_malformed_result = Some(Ok(empty_fusion.clone()));
     w.cam_2d.fusion_traversal_result = Some(Ok(empty_fusion));
-    // 3. Corrupted & future project files -> erroneously loaded cleanly.
+    // 2. Corrupted & future project files -> erroneously loaded cleanly.
     w.project_state.corrupt_open_outcome = Some(DriverProjectOpenOutcome::Loaded(Box::new(
         ProjectDocument::new("Unexpectedly Loaded"),
     )));
     w.project_state.future_open_outcome = Some(DriverProjectOpenOutcome::Loaded(Box::new(
         ProjectDocument::new("Unexpectedly Loaded Future"),
     )));
-    // 4. Corrupted & traversal .chipz bundles -> None unpack errors.
+    // 3. Corrupted & traversal .chipz bundles -> None unpack errors.
     w.project_state.traversal_extract_dir = Some(std::env::temp_dir());
     w.project_state.corrupt_unpack_err = None;
     w.project_state.traversal_unpack_err = None;
 
     for step in [
-        "attempting to import rejects the invalid-file with a clear error",
-        "attempting to import rejects the malformed-fusion-360-archive with a clear error",
-        "attempting to import rejects the path-traversal-fusion-360-archive with a clear error",
+        "Fusion 360 tool import fails with a archive-parse-error error",
+        "Fusion 360 tool import fails with a unsafe-archive-path-error error",
         "opening the project file fails with toml-parse-error",
         "opening the project file fails with unsupported-schema-version",
         "unpacking the portable bundle fails with archive-corrupt",
@@ -422,72 +382,36 @@ fn negative_m4_tool_reach_finding_template_rejects_inverted_results() {
     let empty_reach = make_reach_result(0, 0);
     let dirty_reach = make_reach_result(1, 1);
 
-    let doc = CadDocument::empty();
-    let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
-    let rs = match setup.resolve(&doc, chip_math::DisplayUnit::Millimeter) {
-        Ok(r) => r,
-        Err(e) => panic!("resolve empty setup: {e}"),
-    };
-
-    // Corner & hole state: oversized has 0 issues (defective!), smaller has errors (defective!).
-    let mut w_corner = fresh_world("neg_m4/reach_corner");
-    w_corner.keepout_reach.reach_corner_hole = Some(ReachCornerHoleState {
-        doc_3d: doc.clone(),
-        step_bytes: Vec::new(),
-        fillet_face_id: FaceId(0),
-        setup_3d: setup.clone(),
-        rs_3d: rs.clone(),
-        sketch_2d: SketchLayer::new("sk1", "Sk", "s1"),
-        setup_2d: setup.clone(),
-        rs_2d: rs.clone(),
-        fillet_r_mm: 2.0,
-        big_tool: dummy_tool("big"),
-        small_tool: dummy_tool("small"),
-        res_3d_big: Some(empty_reach.clone()),
-        res_3d_small: Some(dirty_reach.clone()),
-        res_2d_big: Some(empty_reach.clone()),
-        res_2d_small: Some(dirty_reach.clone()),
+    // Inverted single-tool reach states: empty reach for fault assertions, dirty reach for zero-issues.
+    let mut w_empty = fresh_world("neg_m4/reach_empty");
+    w_empty.keepout_reach.single_tool_reach = Some(SingleToolReachState {
+        tool: dummy_tool("big"),
+        fillet_face_id: Some(FaceId(0)),
+        fillet_r_mm: Some(2.0),
+        pocket_depth_mm: Some(25.0),
+        result: Some(empty_reach),
     });
-    assert_fails_assertion(
-        &reg,
+    for step in [
+        "tool reach inspection reports tight-corner-warning",
         "tool reach inspection reports tight-corners-and-blocked-hole",
-        &mut w_corner,
-    );
-    assert_fails_assertion(
-        &reg,
-        "tool reach inspection reports zero-reach-issues",
-        &mut w_corner,
-    );
+        "tool reach inspection reports flute-length-warning",
+        "tool reach inspection reports critical-stickout-error",
+    ] {
+        assert_fails_assertion(&reg, step, &mut w_empty);
+    }
 
-    // Depth & neck state: short-flute and short-stickout have 0 issues (defective!), relieved has error.
-    let mut w_depth = fresh_world("neg_m4/reach_depth");
-    w_depth.keepout_reach.reach_depth_neck = Some(ReachDepthNeckState {
-        doc,
-        step_bytes: Vec::new(),
-        setup,
-        rs,
-        pocket_depth_mm: 25.0,
-        short_flute_tool: dummy_tool("sf"),
-        short_stickout_tool: dummy_tool("ss"),
-        relieved_tool: dummy_tool("rel"),
-        res_flute: Some(empty_reach.clone()),
-        res_stickout: Some(empty_reach),
-        res_relieved: Some(dirty_reach),
+    let mut w_dirty = fresh_world("neg_m4/reach_dirty");
+    w_dirty.keepout_reach.single_tool_reach = Some(SingleToolReachState {
+        tool: dummy_tool("small"),
+        fillet_face_id: None,
+        fillet_r_mm: None,
+        pocket_depth_mm: None,
+        result: Some(dirty_reach),
     });
     assert_fails_assertion(
         &reg,
-        "tool reach inspection reports flute-length-warning",
-        &mut w_depth,
-    );
-    assert_fails_assertion(
-        &reg,
-        "tool reach inspection reports critical-stickout-error",
-        &mut w_depth,
-    );
-    assert_fails_assertion(
-        &reg,
         "tool reach inspection reports zero-reach-issues",
-        &mut w_depth,
+        &mut w_dirty,
     );
 }
 
@@ -720,34 +644,39 @@ fn negative_m4_spindle_stall_and_advisor_hazard_templates_reject_inverted_report
     let critical_op_rep =
         make_op_machinability_report(MachinabilitySeverity::Critical, vec![stall_finding]);
 
-    let clean_proj_rep = make_project_machinability_report(clean_op_rep.clone());
-    let critical_proj_rep = make_project_machinability_report(critical_op_rep.clone());
-
     // Inverted power tiers: lower-power has NO stall, higher-power HAS stall!
-    let mut w_stall = fresh_world("neg_m4/spindle_stall");
-    w_stall.keepout_reach.advisor_power_depth = Some(AdvisorPowerDepthState {
-        air: builtin_carvera_air_machine(),
-        z1: builtin_carvera_z1_machine(),
-        milo: builtin_milo_1_5_machine(),
-        active_slot: AdvisorMachineSlot::HigherPower,
-        facing_proj: ProjectDocument::new("Face"),
-        reduced_stepdown_mm: 0.5,
-        reduced_stepover_mm: 2.0,
-        slotting_proj: ProjectDocument::new("Slot"),
-        rep_face_bad: Some(clean_proj_rep.clone()),
-        rep_face_ok: Some(critical_proj_rep.clone()),
-        rep_z1: Some(clean_proj_rep),
-        rep_milo: Some(critical_proj_rep),
+    let mut w_low = fresh_world("neg_m4/spindle_stall_low");
+    w_low.cam_3d.advisor = Some(MachinabilityAdvisorState {
+        machine: builtin_carvera_z1_machine(),
+        initial_report: Some(clean_op_rep.clone()),
+        applied_fix_kind: None,
+        applied_fix: None,
+        after_fix_report: None,
+        apply_all_fixes: false,
+        initial_setup_report: None,
+        after_setup_report: None,
     });
     assert_fails_assertion(
         &reg,
         "the lower-power-machine flags-critical-spindle-stall",
-        &mut w_stall,
+        &mut w_low,
     );
+
+    let mut w_high = fresh_world("neg_m4/spindle_stall_high");
+    w_high.cam_3d.advisor = Some(MachinabilityAdvisorState {
+        machine: builtin_milo_1_5_machine(),
+        initial_report: Some(critical_op_rep.clone()),
+        applied_fix_kind: None,
+        applied_fix: None,
+        after_fix_report: None,
+        apply_all_fixes: false,
+        initial_setup_report: None,
+        after_setup_report: None,
+    });
     assert_fails_assertion(
         &reg,
         "the higher-power-mill reports-no-spindle-stall",
-        &mut w_stall,
+        &mut w_high,
     );
 
     // Inverted Machinability Advisor hazard outcomes: initial is clean, post-fix still has critical!

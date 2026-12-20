@@ -61,11 +61,8 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── Shared canonical toolpath generation (reusable step library) ────────────────────────────────────────────────
 
-fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+pub(crate) fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
     if let Some(res) = crate::steps::cam_rotary::try_generate_rotary_toolpaths(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::keepout_reach::try_generate_keepout_toolpaths(world) {
         return res;
     }
 

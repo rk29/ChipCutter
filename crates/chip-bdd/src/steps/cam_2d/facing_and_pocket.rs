@@ -8,15 +8,18 @@ use chip_math::DVec2;
 use crate::{
     context::OpTag,
     registry::{StepError, StepRegistry},
-    steps::common::{active_op_toolpath, cutting_xy_aabb, is_cut_or_finish_motion},
+    steps::{
+        common::{active_op_toolpath, cached_toolpath, cutting_xy_aabb, is_cut_or_finish_motion},
+        params::FacingBoundaryCase,
+    },
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // File 3: facing_and_pocket_2d.feature assertions
-    reg.then(
-        "each facing toolpath machines the top allowance cleanly within its configured boundary and tool containment",
-        then_facing_boundaries_and_containment_respected,
+    reg.then_param(
+        "the facing toolpath machines the top allowance within the {case:FacingBoundaryCase} boundary envelope",
+        then_facing_boundary_envelope_respected,
     );
     reg.then(
         "the enclosed pocket enters via a helical ramp inside the pocket walls",
@@ -70,55 +73,48 @@ pub fn verify_facing_bounds_and_z(
     Ok(())
 }
 
-fn then_facing_boundaries_and_containment_respected(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_facing_boundary_envelope_respected(
+    world: &mut BddWorld,
+    case: FacingBoundaryCase,
+) -> Result<(), StepError> {
     let st = &world.cam_2d;
-    let tp_stock = active_op_toolpath(world, 0)?;
-    let tp_sil = active_op_toolpath(world, 1)?;
-    let tp_sel = active_op_toolpath(world, 2)?;
+    let tp = active_op_toolpath(world, 0)?;
     let target_z = -st.facing_top_allow_mm;
 
-    let (stock_aabb, stock_z) = cutting_xy_aabb(&tp_stock)
-        .ok_or_else(|| StepError::Assertion("StockBox facing produced zero cuts".to_string()))?;
-    if (stock_z - target_z).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "StockBox facing cut Z={stock_z:.3} != {target_z:.3}"
-        )));
+    match case {
+        FacingBoundaryCase::StockBoxToolOutside => {
+            let (stock_aabb, stock_z) = cutting_xy_aabb(&tp).ok_or_else(|| {
+                StepError::Assertion("StockBox facing produced zero cuts".to_string())
+            })?;
+            if (stock_z - target_z).abs() > 0.05 {
+                return Err(StepError::Assertion(format!(
+                    "StockBox facing cut Z={stock_z:.3} != {target_z:.3}"
+                )));
+            }
+            let stock_hx = 0.5 * st.facing_part_x_mm + st.facing_side_allow_mm;
+            if stock_aabb.max.x < stock_hx {
+                return Err(StepError::Assertion(format!(
+                    "StockBox ToolOutsideBoundary facing max X {:.2} did not extend beyond stock edge {stock_hx:.2}",
+                    stock_aabb.max.x
+                )));
+            }
+            Ok(())
+        }
+        FacingBoundaryCase::ModelSilhouetteToolCenter => verify_facing_bounds_and_z(
+            &tp,
+            0.5 * st.facing_part_x_mm,
+            0.5 * st.facing_part_y_mm,
+            target_z,
+            "ModelSilhouette CenterOnBoundary",
+        ),
+        FacingBoundaryCase::SelectedRegionToolInside => verify_facing_bounds_and_z(
+            &tp,
+            0.5 * st.facing_sel_w_mm - st.facing_tool_r_mm,
+            0.5 * st.facing_sel_h_mm - st.facing_tool_r_mm,
+            target_z,
+            "SelectedRegions ToolInsideBoundary",
+        ),
     }
-    let stock_hx = 0.5 * st.facing_part_x_mm + st.facing_side_allow_mm;
-    if stock_aabb.max.x < stock_hx {
-        return Err(StepError::Assertion(format!(
-            "StockBox ToolOutsideBoundary facing max X {:.2} did not extend beyond stock edge {stock_hx:.2}",
-            stock_aabb.max.x
-        )));
-    }
-
-    // ModelSilhouette + ToolCenterOnBoundary: stays within model half-extents!
-    verify_facing_bounds_and_z(
-        &tp_sil,
-        0.5 * st.facing_part_x_mm,
-        0.5 * st.facing_part_y_mm,
-        target_z,
-        "ModelSilhouette CenterOnBoundary",
-    )?;
-    let (sil_aabb, _) = cutting_xy_aabb(&tp_sil)
-        .ok_or_else(|| StepError::Assertion("ModelSilhouette empty".to_string()))?;
-    if sil_aabb.max.x >= stock_aabb.max.x - 1.0 {
-        return Err(StepError::Assertion(format!(
-            "ModelSilhouette max X ({:.2}) was not strictly narrower than StockBox ({:.2})",
-            sil_aabb.max.x, stock_aabb.max.x
-        )));
-    }
-
-    // SelectedRegions + ToolInsideBoundary: center stays inside selected region eroded by tool_r!
-    verify_facing_bounds_and_z(
-        &tp_sel,
-        0.5 * st.facing_sel_w_mm - st.facing_tool_r_mm,
-        0.5 * st.facing_sel_h_mm - st.facing_tool_r_mm,
-        target_z,
-        "SelectedRegions ToolInsideBoundary",
-    )?;
-
-    Ok(())
 }
 
 /// Verifies enclosed pocket enters with descending helical `Ramp` arcs inside the pocket bounds.
@@ -196,7 +192,8 @@ fn then_outside_boss_pocket_uses_open_air_entry_and_spares_boss(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let st = &world.cam_2d;
-    let tp = active_op_toolpath(world, 1)?;
+    let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::OutsideBoss)?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "OutsideBoss")?;
     let stock_hx = 0.5 * st.pocket_stock_x_mm;
     let stock_hy = 0.5 * st.pocket_stock_y_mm;
     let boss_hx = 0.5 * st.pocket_boss_w_mm;

@@ -30,7 +30,11 @@ pub(crate) use expanded_workholding::{
     then_reloaded_project_preserves_block123, then_validation_reports_jaw_opening_error,
     verify_encroaching_parallels_collision,
 };
+#[cfg(test)]
+pub use heights::verify_inverted_heights_validation_error;
 pub use state::SetupsState;
+#[cfg(test)]
+pub use stock::verify_stock_validation_error;
 
 pub fn register(reg: &mut StepRegistry) {
     carryover::register(reg);
@@ -51,10 +55,4 @@ pub(crate) fn when_run_stock_simulation_across_all_setups(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     carryover::when_run_stock_simulation_across_all_setups(world)
-}
-
-pub(crate) fn try_verify_safe_parallels_zero_collisions(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    expanded_workholding::try_verify_safe_parallels_zero_collisions(world)
 }

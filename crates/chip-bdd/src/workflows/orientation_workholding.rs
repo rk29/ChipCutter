@@ -2,12 +2,14 @@
 //! inspectors, and typed request/outcome contracts shared by composable BDD steps and drivers.
 
 use chip_cad::CadDocument;
+#[cfg(test)]
+use chip_cam::FixtureGridPattern;
 use chip_cam::{
-    AxisAnchor, BoxAnchor27, FacingParams, FixtureGridPattern, FixtureKind, FixturePlatePreset,
-    HeightReference, HeightSpec, MachiningBoundaryMode, Operation, OperationKind,
-    OperationRotaryMode, RotaryAxisKind, RotaryChuckKind, RotaryDriveMode, RotaryFixturePreset,
-    RotaryJawOrientation, Setup, SetupModelTransform, StockAxis, StockTransform, StrategyParams,
-    WcsOriginMode, WorkOffsetSlot, resolve_setup_fixtures_parametric,
+    AxisAnchor, BoxAnchor27, FacingParams, FixtureKind, FixturePlatePreset, HeightReference,
+    HeightSpec, MachiningBoundaryMode, Operation, OperationKind, OperationRotaryMode,
+    RotaryAxisKind, RotaryChuckKind, RotaryDriveMode, RotaryFixturePreset, RotaryJawOrientation,
+    Setup, SetupModelTransform, StockAxis, StockTransform, StrategyParams, WcsOriginMode,
+    WorkOffsetSlot, resolve_setup_fixtures_parametric,
 };
 use chip_fixtures::sample_rotary_shaft_stl_bytes;
 use chip_math::{DVec2, DVec3, DisplayUnit, ParamLength};
@@ -45,7 +47,9 @@ pub struct RotaryFixtureOutcome {
     pub has_tailstock: bool,
     pub resolved_triangle_count: usize,
     pub resolved_span_u_mm: f64,
+    #[cfg(test)]
     pub encroaching_fixture_collisions: usize,
+    #[cfg(test)]
     pub safe_fixture_collisions: usize,
 }
 
@@ -58,6 +62,8 @@ pub struct SmwAliasClampsRequest {
 }
 
 /// Captured metrics for SMW 20mm staggered default grid, alias resolution, and opposing clamps.
+#[cfg(test)]
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct SmwAliasClampsOutcome {
     pub smw_default_pattern: FixtureGridPattern,
@@ -82,6 +88,7 @@ pub struct PerSetupModelPoseRequest {
 }
 
 /// Captured metrics for independent per-setup model orientation, carryover simulation, and Undo.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct PerSetupModelPoseOutcome {
     pub setup1_model_aabb_size: [f64; 3],
@@ -113,6 +120,7 @@ pub struct OrientedStockRequest {
 }
 
 /// Captured metrics for arbitrary oriented/tilted stock volumetric promotion and round-trip.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct OrientedStockOutcome {
     pub requires_volumetric_sim: bool,

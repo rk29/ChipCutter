@@ -32,7 +32,6 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given_param("a {mode:BoundaryMode} boundary", given_bare_boundary);
     reg.given_template(
         "a {mode:BoundaryMode} boundary with {modifier:BoundaryModifier}",
         given_boundary_with_modifier,
@@ -41,10 +40,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the operation uses {modifier:OpPassModifier}",
         given_op_pass_modifier,
     );
-}
-
-fn given_bare_boundary(world: &mut BddWorld, mode: BoundaryMode) -> Result<(), StepError> {
-    apply_boundary_modifier(world, mode, None)
 }
 
 fn given_boundary_with_modifier(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -61,12 +56,7 @@ pub(super) fn apply_boundary_modifier(
     modifier: Option<BoundaryModifier>,
 ) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-
     match (mode, modifier) {
-        (BoundaryMode::FullPart, None) => {
-            world.cursor.tag_op(OpTag::FullPart, setup_idx, op_idx);
-            Ok(())
-        }
         (BoundaryMode::ModelSilhouette, Some(BoundaryModifier::ToolCenter)) => {
             apply_boundary_to_active_op(
                 world,
@@ -574,18 +564,12 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::WaterlineRampedWithStockAllowance => {
             super::passes_3d::apply_3d_pass_modifier(world, modifier)
         }
-        OpPassModifier::OverhangAvoidanceComparison
-        | OpPassModifier::AutoDetectSharpUpperEdges
+        OpPassModifier::AutoDetectSharpUpperEdges
         | OpPassModifier::PositiveNeckClearance
         | OpPassModifier::PilotHoleThroughPlate
         | OpPassModifier::PreDrilledInternalThread
         | OpPassModifier::ThreadMillFaultTarget
-        | OpPassModifier::MissingPreslotUndercut
-        | OpPassModifier::ReachCornerAndHoleComparison
-        | OpPassModifier::ReachDeepPocketComparison
-        | OpPassModifier::ExcessiveDepthRouterFacing
-        | OpPassModifier::HeavySlottingPowerComparison
-        | OpPassModifier::UncompensatedDeepHelicalBore => {
+        | OpPassModifier::MissingPreslotUndercut => {
             super::passes_reach::apply_reach_pass_modifier(world, modifier)
         }
         OpPassModifier::ExplicitAxialSectorTowardChuck
@@ -593,20 +577,13 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::IndexedRestCarryoverAngle
         | OpPassModifier::InvertedAngularSpan
         | OpPassModifier::WrappedChuckIntrusion
-        | OpPassModifier::DualAxisSpiralAndAxial
         | OpPassModifier::WrappedCylindricalPocket
         | OpPassModifier::IndexedFourShaftFlats
-        | OpPassModifier::DualAxisAutoTiltAndFlowline
-        | OpPassModifier::SteppedRadialTopCeiling
-        | OpPassModifier::ChuckIntrudingWrapAndIndex
         | OpPassModifier::Over360WrappedContour
         | OpPassModifier::CuspHeightRotaryFinishing
         | OpPassModifier::RotaryTurningMetrology
-        | OpPassModifier::BoxStockSpiralRoughing
         | OpPassModifier::EccentricMultiDepthRoughing
         | OpPassModifier::EccentricAutoTiltFinishing
-        | OpPassModifier::RotaryAdvisorAndCycleParity
-        | OpPassModifier::PolarVoidAndStubMetrology
         | OpPassModifier::OverhangingRoofTslotUndercut
         | OpPassModifier::IndexedOpenFlatPreservingStubs => {
             super::passes_rotary::apply_rotary_pass_modifier(world, modifier)
@@ -628,9 +605,7 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::OversizedStepoverPocket => {
             super::passes_pocket2d::apply_pocket_strategy_modifier(world, modifier)
         }
-        OpPassModifier::AvoidAllSetupFixtures
-        | OpPassModifier::IndexedOppositeAngleFixtureAvoidance
-        | OpPassModifier::SharedFacePocketRegion
+        OpPassModifier::SharedFacePocketRegion
         | OpPassModifier::TwoZoneAcrossStockPockets
         | OpPassModifier::CentralThroughCutPocket => {
             super::passes_setups_post::apply_setups_post_pass_modifier(world, modifier)
@@ -643,7 +618,6 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::SideGrooveUndercut
         | OpPassModifier::ExternalDovetailRail
         | OpPassModifier::LeftHandMultiPassSpringMetricThread
-        | OpPassModifier::DeflectionRubbingChiploadAndPlungeHazards
         | OpPassModifier::MultiPassSpringDeburrExtensions
         | OpPassModifier::CuspDrivenUndercutLeadoutClearance => {
             crate::steps::cam_3d::apply_extended_cam_modifier(world, modifier)

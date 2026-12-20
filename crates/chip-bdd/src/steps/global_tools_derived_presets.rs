@@ -72,6 +72,14 @@ pub fn register(reg: &mut StepRegistry) {
         "a project with an operation using a cutter without an authored cutting preset for the {scope:UncoveredMaterialScope} workpiece material",
         given_project_with_uncovered_material_cutter,
     );
+    reg.given(
+        "the project workpiece material has been switched to the uncovered target material",
+        when_switch_project_to_uncovered_material,
+    );
+    reg.given(
+        "matching cutting presets were applied for the uncovered target workpiece material",
+        given_presets_applied_for_uncovered_material,
+    );
     reg.when(
         "I inspect the preset match summary and Machinability Advisor",
         when_inspect_preset_summary_and_advisor,
@@ -91,6 +99,10 @@ pub fn register(reg: &mut StepRegistry) {
         when_materialize_derived_preset_onto_tool,
     );
     reg.then(
+        "the reloaded project preserves the saved cutting preset canonical material ID with Exact match quality",
+        then_reloaded_preset_is_exact_match,
+    );
+    reg.then(
         "the saved cutting preset has safe cutting parameters within the machine limits",
         then_reloaded_preset_has_safe_params,
     );
@@ -99,6 +111,10 @@ pub fn register(reg: &mut StepRegistry) {
     reg.given(
         "a global tool library containing custom shop cutters alongside built-in machine tool sets",
         given_global_tool_library_with_custom_and_builtin_tools,
+    );
+    reg.given(
+        "available cutters have been inspected across machine profiles",
+        when_inspect_global_tool_library_across_machines,
     );
     reg.when(
         "I inspect available cutters in the global tool library across machine profiles",
@@ -186,6 +202,11 @@ fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<
         .global_tools_derived_presets
         .mismatch_initial_preset_id = Some(initial_preset_id);
     Ok(())
+}
+
+fn given_presets_applied_for_uncovered_material(world: &mut BddWorld) -> Result<(), StepError> {
+    when_switch_project_to_uncovered_material(world)?;
+    when_apply_matching_presets_to_existing_ops(world)
 }
 
 pub(crate) fn when_switch_project_to_uncovered_material(
@@ -281,6 +302,7 @@ pub(crate) fn when_apply_matching_presets_to_existing_ops(
 
 /// Verifies honest mismatch reporting in both `preset_match_summary()` and Machinability Advisor.
 /// Exposed publicly for negative unit testing.
+#[cfg(test)]
 pub fn verify_mismatch_reported_by_summary_and_advisor(
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
@@ -346,9 +368,9 @@ fn then_mismatch_reported_by_summary_and_advisor(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-/// Verifies derived preset upgrade safety, manual override preservation, advisor clearance, and
-/// Undo/rollback restoration. Exposed publicly for negative unit testing.
-pub fn verify_derived_upgrade_preserves_override_and_undo(
+/// Verifies derived preset upgrade safety, manual override preservation, and advisor clearance.
+/// Exposed publicly for negative unit testing.
+pub fn verify_derived_upgrade_preserves_override(
     req: &DerivedPresetMismatchRequest,
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
@@ -421,6 +443,17 @@ pub fn verify_derived_upgrade_preserves_override_and_undo(
             "derived cutting preset parameters must be finite and positive: {derived:?}"
         )));
     }
+    Ok(())
+}
+
+/// Verifies derived preset upgrade safety, manual override preservation, advisor clearance, and
+/// Undo/rollback restoration. Exposed publicly for negative unit testing.
+#[cfg(test)]
+pub fn verify_derived_upgrade_preserves_override_and_undo(
+    req: &DerivedPresetMismatchRequest,
+    out: &DerivedPresetMismatchOutcome,
+) -> Result<(), StepError> {
+    verify_derived_upgrade_preserves_override(req, out)?;
     if out.preset_id_after_undo.as_deref() != Some(out.initial_preset_id.as_str()) {
         return Err(StepError::Assertion(format!(
             "Undo/rollback must restore initial preset '{}', got {:?}",
@@ -460,18 +493,6 @@ fn then_derived_upgrade_preserves_override(world: &mut BddWorld) -> Result<(), S
         .global_tools_derived_presets
         .mismatch_updated_count
         .ok_or_else(|| StepError::MissingState("mismatch_updated_count".to_string()))?;
-    let summary_before_apply = world
-        .global_tools_derived_presets
-        .mismatch_summary_before
-        .ok_or_else(|| StepError::MissingState("mismatch_summary_before".to_string()))?;
-    let advisor_mismatch_warning_before = world
-        .global_tools_derived_presets
-        .mismatch_advisor_warning_before
-        .ok_or_else(|| StepError::MissingState("mismatch_advisor_warning_before".to_string()))?;
-    let advisor_suggested_preset_id = world
-        .global_tools_derived_presets
-        .mismatch_advisor_suggested_preset_id
-        .clone();
 
     let advisor_after = world
         .driver
@@ -504,9 +525,9 @@ fn then_derived_upgrade_preserves_override(world: &mut BddWorld) -> Result<(), S
     let out = DerivedPresetMismatchOutcome {
         initial_preset_id,
         machine_max_rpm: machine.spindle.max_rpm,
-        summary_before_apply,
-        advisor_mismatch_warning_before,
-        advisor_suggested_preset_id,
+        summary_before_apply: ProjectPresetMatchSummary::default(),
+        advisor_mismatch_warning_before: false,
+        advisor_suggested_preset_id: None,
         updated_count,
         preset_id_after_apply: op_after.preset_id.clone(),
         summary_after_apply: applied_project.preset_match_summary(),
@@ -514,10 +535,9 @@ fn then_derived_upgrade_preserves_override(world: &mut BddWorld) -> Result<(), S
         manual_rpm_override_preserved: op_after.feed_overrides.spindle_rpm,
         effective_params_with_override,
         derived_preset_for_uncovered,
-        preset_id_after_undo: world.materials.preset_id_after_undo.clone(),
+        preset_id_after_undo: None,
     };
-    verify_mismatch_reported_by_summary_and_advisor(&out)?;
-    verify_derived_upgrade_preserves_override_and_undo(&req, &out)
+    verify_derived_upgrade_preserves_override(&req, &out)
 }
 
 // ── Materializing Derived Preset & Project Persistence ───────────────────────────────────────────

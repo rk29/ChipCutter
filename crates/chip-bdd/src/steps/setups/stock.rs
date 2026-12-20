@@ -11,7 +11,10 @@ use super::{
 use crate::{
     builders::project::build_plate_project_and_doc_named,
     registry::{StepError, StepRegistry},
-    steps::params::{FixedStockFault, InvalidCarryoverRef, PartStockConfig},
+    steps::params::{
+        FixedStockFault, InvalidCarryoverRef, PartStockConfig, SetupStockModeChoice,
+        StockValidationErrorKind,
+    },
     world::BddWorld,
 };
 
@@ -21,13 +24,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a 3D part model in {stock:PartStockConfig} with generated dimensions",
         given_3d_part_model_in_stock,
     );
-    reg.when(
-        "I resolve the setup across relative box, fixed box, and cylindrical stock modes",
-        when_resolve_setup_across_stock_modes,
+    reg.when_param(
+        "I resolve the setup with {mode:SetupStockModeChoice} stock mode",
+        when_resolve_setup_with_stock_mode,
     );
-    reg.then(
-        "each stock mode computes exact setup stock bounds matching the generated parameters",
-        then_stock_modes_compute_exact_bounds,
+    reg.then_param(
+        "the resolved {mode:SetupStockModeChoice} stock bounds match the generated parameters",
+        then_resolved_stock_mode_matches_bounds,
     );
     reg.when_param(
         "I configure fixed stock {fault:FixedStockFault}",
@@ -37,6 +40,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.when_param(
         "I configure stock carryover to reference {rel:InvalidCarryoverRef} setup",
         when_configure_invalid_carryover_ref,
+    );
+    reg.then_param(
+        "project validation reports a {reason:StockValidationErrorKind} stock error",
+        then_validation_reports_stock_error,
     );
 }
 
@@ -91,138 +98,154 @@ pub(super) fn given_3d_part_model(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-fn when_resolve_setup_across_stock_modes(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_resolve_setup_with_stock_mode(
+    world: &mut BddWorld,
+    mode: SetupStockModeChoice,
+) -> Result<(), StepError> {
     let [lx, ly, lz] = world.setups_state.part_size_xyz_mm;
-    let rel_px = world.rng.f64_step("rel_px_mm", 1.0, 5.0, 0.5);
-    let rel_nx = world.rng.f64_step("rel_nx_mm", 1.0, 5.0, 0.5);
-    let rel_py = world.rng.f64_step("rel_py_mm", 1.0, 5.0, 0.5);
-    let rel_ny = world.rng.f64_step("rel_ny_mm", 1.0, 5.0, 0.5);
-    let rel_tz = world.rng.f64_step("rel_tz_mm", 0.5, 3.0, 0.5);
-    let rel_bz = world.rng.f64_step("rel_bz_mm", 0.5, 3.0, 0.5);
-
-    let fix_wx = lx + world.rng.f64_step("fix_extra_x_mm", 4.0, 14.0, 1.0);
-    let fix_dy = ly + world.rng.f64_step("fix_extra_y_mm", 4.0, 14.0, 1.0);
-    let fix_hz = lz + world.rng.f64_step("fix_extra_z_mm", 2.0, 8.0, 1.0);
-    let fix_top_allow = world.rng.f64_step("fix_top_allow_mm", 0.5, 2.0, 0.5);
-
-    let cyl_axis = world
-        .rng
-        .pick("cyl_stock_axis", &StockAxis::ALL)
-        .copied()
-        .ok_or_else(|| StepError::Execution("empty StockAxis::ALL".to_string()))?;
-    let rel_cyl_rad = world.rng.f64_step("rel_cyl_rad_off_mm", 1.5, 6.0, 0.5);
-    let rel_cyl_top = world.rng.f64_step("rel_cyl_top_off_mm", 1.0, 4.0, 0.5);
-    let rel_cyl_bot = world.rng.f64_step("rel_cyl_bot_off_mm", 1.0, 4.0, 0.5);
-
-    let (model_rad_on_axis, model_len_on_axis) = match cyl_axis {
-        StockAxis::Z => (0.5 * lx.hypot(ly), lz),
-        StockAxis::X => (0.5 * ly.hypot(lz), lx),
-        StockAxis::Y => (0.5 * lx.hypot(lz), ly),
+    let (label, cfg, exp) = match mode {
+        SetupStockModeChoice::RelativeBox => {
+            let rel_px = world.rng.f64_step("rel_px_mm", 1.0, 5.0, 0.5);
+            let rel_nx = world.rng.f64_step("rel_nx_mm", 1.0, 5.0, 0.5);
+            let rel_py = world.rng.f64_step("rel_py_mm", 1.0, 5.0, 0.5);
+            let rel_ny = world.rng.f64_step("rel_ny_mm", 1.0, 5.0, 0.5);
+            let rel_tz = world.rng.f64_step("rel_tz_mm", 0.5, 3.0, 0.5);
+            let rel_bz = world.rng.f64_step("rel_bz_mm", 0.5, 3.0, 0.5);
+            (
+                "RelativeBox".to_string(),
+                StockConfig::RelativeBox {
+                    side_pos_x: ParamLength::from_mm(rel_px),
+                    side_neg_x: ParamLength::from_mm(rel_nx),
+                    side_pos_y: ParamLength::from_mm(rel_py),
+                    side_neg_y: ParamLength::from_mm(rel_ny),
+                    symmetric_xy: false,
+                    top_offset_z: ParamLength::from_mm(rel_tz),
+                    bottom_offset_z: ParamLength::from_mm(rel_bz),
+                    sheet_thickness_z: ParamLength::from_mm(lz + rel_tz + rel_bz),
+                    round_increment_mm: None,
+                },
+                StockExpectation {
+                    expected_size_xyz: Some(DVec3::new(
+                        lx + rel_px + rel_nx,
+                        ly + rel_py + rel_ny,
+                        lz + rel_tz + rel_bz,
+                    )),
+                    expected_cylinder_axis: None,
+                    expected_radius_mm: None,
+                    expected_length_mm: None,
+                },
+            )
+        }
+        SetupStockModeChoice::FixedBox => {
+            let fix_wx = lx + world.rng.f64_step("fix_extra_x_mm", 4.0, 14.0, 1.0);
+            let fix_dy = ly + world.rng.f64_step("fix_extra_y_mm", 4.0, 14.0, 1.0);
+            let fix_hz = lz + world.rng.f64_step("fix_extra_z_mm", 2.0, 8.0, 1.0);
+            let fix_top_allow = world.rng.f64_step("fix_top_allow_mm", 0.5, 2.0, 0.5);
+            (
+                "FixedBox".to_string(),
+                StockConfig::FixedBox {
+                    width_x: ParamLength::from_mm(fix_wx),
+                    depth_y: ParamLength::from_mm(fix_dy),
+                    height_z: ParamLength::from_mm(fix_hz),
+                    xy_align: FixedBoxXyAlign::CenterXy,
+                    z_align: FixedBoxZAlign::OffsetFromTop {
+                        top_allowance: ParamLength::from_mm(fix_top_allow),
+                    },
+                },
+                StockExpectation {
+                    expected_size_xyz: Some(DVec3::new(fix_wx, fix_dy, fix_hz)),
+                    expected_cylinder_axis: None,
+                    expected_radius_mm: None,
+                    expected_length_mm: None,
+                },
+            )
+        }
+        SetupStockModeChoice::RelativeCylinder => {
+            let cyl_axis = world
+                .rng
+                .pick("cyl_stock_axis", &StockAxis::ALL)
+                .copied()
+                .ok_or_else(|| StepError::Execution("empty StockAxis::ALL".to_string()))?;
+            let rel_cyl_rad = world.rng.f64_step("rel_cyl_rad_off_mm", 1.5, 6.0, 0.5);
+            let rel_cyl_top = world.rng.f64_step("rel_cyl_top_off_mm", 1.0, 4.0, 0.5);
+            let rel_cyl_bot = world.rng.f64_step("rel_cyl_bot_off_mm", 1.0, 4.0, 0.5);
+            let (model_rad_on_axis, model_len_on_axis) = match cyl_axis {
+                StockAxis::Z => (0.5 * lx.hypot(ly), lz),
+                StockAxis::X => (0.5 * ly.hypot(lz), lx),
+                StockAxis::Y => (0.5 * lx.hypot(lz), ly),
+            };
+            (
+                "RelativeCylinder".to_string(),
+                StockConfig::RelativeCylinder {
+                    axis: cyl_axis,
+                    radial_offset: ParamLength::from_mm(rel_cyl_rad),
+                    top_offset: ParamLength::from_mm(rel_cyl_top),
+                    bottom_offset: ParamLength::from_mm(rel_cyl_bot),
+                },
+                StockExpectation {
+                    expected_size_xyz: None,
+                    expected_cylinder_axis: Some(cyl_axis),
+                    expected_radius_mm: Some(model_rad_on_axis + rel_cyl_rad),
+                    expected_length_mm: Some(model_len_on_axis + rel_cyl_top + rel_cyl_bot),
+                },
+            )
+        }
+        SetupStockModeChoice::FixedCylinder => {
+            let cyl_axis = world
+                .rng
+                .pick("cyl_stock_axis", &StockAxis::ALL)
+                .copied()
+                .ok_or_else(|| StepError::Execution("empty StockAxis::ALL".to_string()))?;
+            let (model_rad_on_axis, model_len_on_axis) = match cyl_axis {
+                StockAxis::Z => (0.5 * lx.hypot(ly), lz),
+                StockAxis::X => (0.5 * ly.hypot(lz), lx),
+                StockAxis::Y => (0.5 * lx.hypot(lz), ly),
+            };
+            let fix_cyl_dia = (2.0 * model_rad_on_axis).ceil()
+                + world.rng.f64_step("fix_cyl_extra_dia_mm", 4.0, 16.0, 2.0);
+            let fix_cyl_len =
+                model_len_on_axis + world.rng.f64_step("fix_cyl_extra_len_mm", 4.0, 16.0, 2.0);
+            (
+                "FixedCylinder".to_string(),
+                StockConfig::FixedCylinder {
+                    axis: cyl_axis,
+                    diameter: ParamLength::from_mm(fix_cyl_dia),
+                    length: ParamLength::from_mm(fix_cyl_len),
+                    axial_top_offset: ParamLength::from_mm(1.5),
+                },
+                StockExpectation {
+                    expected_size_xyz: None,
+                    expected_cylinder_axis: Some(cyl_axis),
+                    expected_radius_mm: Some(0.5 * fix_cyl_dia),
+                    expected_length_mm: Some(fix_cyl_len),
+                },
+            )
+        }
     };
-    let fix_cyl_dia = (2.0 * model_rad_on_axis).ceil()
-        + world.rng.f64_step("fix_cyl_extra_dia_mm", 4.0, 16.0, 2.0);
-    let fix_cyl_len =
-        model_len_on_axis + world.rng.f64_step("fix_cyl_extra_len_mm", 4.0, 16.0, 2.0);
 
-    let project = world
+    let mut proj_copy = world
         .project
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?
+        .clone();
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-
-    let modes: Vec<(String, StockConfig, StockExpectation)> = vec![
-        (
-            "RelativeBox".to_string(),
-            StockConfig::RelativeBox {
-                side_pos_x: ParamLength::from_mm(rel_px),
-                side_neg_x: ParamLength::from_mm(rel_nx),
-                side_pos_y: ParamLength::from_mm(rel_py),
-                side_neg_y: ParamLength::from_mm(rel_ny),
-                symmetric_xy: false,
-                top_offset_z: ParamLength::from_mm(rel_tz),
-                bottom_offset_z: ParamLength::from_mm(rel_bz),
-                sheet_thickness_z: ParamLength::from_mm(lz + rel_tz + rel_bz),
-                round_increment_mm: None,
-            },
-            StockExpectation {
-                expected_size_xyz: Some(DVec3::new(
-                    lx + rel_px + rel_nx,
-                    ly + rel_py + rel_ny,
-                    lz + rel_tz + rel_bz,
-                )),
-                expected_cylinder_axis: None,
-                expected_radius_mm: None,
-                expected_length_mm: None,
-            },
-        ),
-        (
-            "FixedBox".to_string(),
-            StockConfig::FixedBox {
-                width_x: ParamLength::from_mm(fix_wx),
-                depth_y: ParamLength::from_mm(fix_dy),
-                height_z: ParamLength::from_mm(fix_hz),
-                xy_align: FixedBoxXyAlign::CenterXy,
-                z_align: FixedBoxZAlign::OffsetFromTop {
-                    top_allowance: ParamLength::from_mm(fix_top_allow),
-                },
-            },
-            StockExpectation {
-                expected_size_xyz: Some(DVec3::new(fix_wx, fix_dy, fix_hz)),
-                expected_cylinder_axis: None,
-                expected_radius_mm: None,
-                expected_length_mm: None,
-            },
-        ),
-        (
-            "RelativeCylinder".to_string(),
-            StockConfig::RelativeCylinder {
-                axis: cyl_axis,
-                radial_offset: ParamLength::from_mm(rel_cyl_rad),
-                top_offset: ParamLength::from_mm(rel_cyl_top),
-                bottom_offset: ParamLength::from_mm(rel_cyl_bot),
-            },
-            StockExpectation {
-                expected_size_xyz: None,
-                expected_cylinder_axis: Some(cyl_axis),
-                expected_radius_mm: Some(model_rad_on_axis + rel_cyl_rad),
-                expected_length_mm: Some(model_len_on_axis + rel_cyl_top + rel_cyl_bot),
-            },
-        ),
-        (
-            "FixedCylinder".to_string(),
-            StockConfig::FixedCylinder {
-                axis: cyl_axis,
-                diameter: ParamLength::from_mm(fix_cyl_dia),
-                length: ParamLength::from_mm(fix_cyl_len),
-                axial_top_offset: ParamLength::from_mm(1.5),
-            },
-            StockExpectation {
-                expected_size_xyz: None,
-                expected_cylinder_axis: Some(cyl_axis),
-                expected_radius_mm: Some(0.5 * fix_cyl_dia),
-                expected_length_mm: Some(fix_cyl_len),
-            },
-        ),
-    ];
-
     let model_bytes = world.primary_model_bytes.clone();
     let model_ref = model_bytes
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
+    proj_copy.setups[0].stock = cfg;
+    let resolved = world.driver.resolve_setup(&proj_copy, 0, doc, model_ref)?;
+    let obs_bounds = format!("{:?}", resolved.stock.aabb_wcs().size());
     world.setups_state.stock_mode_checks.clear();
-    for (label, cfg, exp) in modes {
-        let mut proj_copy = project.clone();
-        proj_copy.setups[0].stock = cfg;
-        let resolved = world.driver.resolve_setup(&proj_copy, 0, doc, model_ref)?;
-        world
-            .setups_state
-            .stock_mode_checks
-            .push((label, resolved.stock, exp));
-    }
+    world
+        .setups_state
+        .stock_mode_checks
+        .push((label.clone(), resolved.stock, exp));
+    world.record_observation(format!("stock_{label}_size_mm"), obs_bounds);
     world.mark_driver_exercised();
     Ok(())
 }
@@ -283,17 +306,76 @@ pub fn verify_resolved_stock_matches_expectation(
     Ok(())
 }
 
-fn then_stock_modes_compute_exact_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.setups_state.stock_mode_checks.len() < 4 {
+fn then_resolved_stock_mode_matches_bounds(
+    world: &mut BddWorld,
+    mode: SetupStockModeChoice,
+) -> Result<(), StepError> {
+    let expected_label = match mode {
+        SetupStockModeChoice::RelativeBox => "RelativeBox",
+        SetupStockModeChoice::FixedBox => "FixedBox",
+        SetupStockModeChoice::RelativeCylinder => "RelativeCylinder",
+        SetupStockModeChoice::FixedCylinder => "FixedCylinder",
+    };
+    let (label, stock, exp) = world
+        .setups_state
+        .stock_mode_checks
+        .first()
+        .ok_or_else(|| StepError::MissingState(format!("resolved {expected_label} stock")))?;
+    if label != expected_label {
         return Err(StepError::Assertion(format!(
-            "expected all 4 stock modes to be checked, got {}",
-            world.setups_state.stock_mode_checks.len()
+            "expected resolved stock mode '{expected_label}', got '{label}'"
         )));
     }
-    for (label, stock, exp) in &world.setups_state.stock_mode_checks {
-        verify_resolved_stock_matches_expectation(label, stock, exp)?;
+    verify_resolved_stock_matches_expectation(label, stock, exp)
+}
+
+/// Verifies a specific [`StockValidationErrorKind`] against `report`.
+pub fn verify_stock_validation_error(
+    report: &chip_project::ProjectValidationReport,
+    reason: StockValidationErrorKind,
+) -> Result<(), StepError> {
+    match reason {
+        StockValidationErrorKind::StockSmallerThanPart => {
+            verify_validation_report_has_error_matching(
+                report,
+                &["smaller than model", "stock"],
+                "undersized fixed stock",
+            )
+        }
+        StockValidationErrorKind::NonPositiveStockBounds => {
+            verify_validation_report_has_error_matching(
+                report,
+                &["must be finite and > 0", "stock dimension"],
+                "non-positive fixed stock",
+            )
+        }
+        StockValidationErrorKind::SameSetupCarryover => {
+            verify_validation_report_has_error_matching(
+                report,
+                &["same setup", "self-reference", "carryover"],
+                "carryover self-reference",
+            )
+        }
+        StockValidationErrorKind::LaterSetupCarryover => {
+            verify_validation_report_has_error_matching(
+                report,
+                &["must precede", "carryover"],
+                "carryover later-setup reference",
+            )
+        }
     }
-    Ok(())
+}
+
+fn then_validation_reports_stock_error(
+    world: &mut BddWorld,
+    reason: StockValidationErrorKind,
+) -> Result<(), StepError> {
+    let report = world
+        .cam_2d
+        .validation_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
+    verify_stock_validation_error(report, reason)
 }
 
 fn when_configure_fixed_stock_smaller_than_part(world: &mut BddWorld) -> Result<(), StepError> {

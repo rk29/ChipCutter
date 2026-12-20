@@ -12,9 +12,8 @@ use chip_cam::{
     StockConfig, StrategyParams, ThreadCutDirection, ThreadFormKind, ThreadHandedness,
     ToolContainmentMode, UndercutEntryMode, WcsOriginMode,
 };
-use chip_machines::MachineDefinition;
 use chip_math::{DEFAULT_TESS_CHORD_TOL_MM, DVec2, ParamLength};
-use chip_project::{ModelEntry, ProjectMachinabilityReport, compute_sha256_hex};
+use chip_project::{ModelEntry, compute_sha256_hex};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{
     ThreadStandardKind, find_thread_spec, suggest_thread_for_hole_diameter,
@@ -22,12 +21,15 @@ use chip_tools::{
 };
 
 use super::extended_strategies_suite::{
-    apply_advisor_all_four_hazards, apply_angled_one_way_climb_facing,
-    apply_cusp_driven_undercut_leadout, apply_modeled_chamfer_and_spiral_contour,
-    apply_multi_pass_spring_deburr, apply_spot_dwell_simple_and_auto_drill,
-    given_beveled_edge_plate_model, then_advisor_detects_all_four_hazards,
-    then_advisor_fixes_resolve_all_four_hazards, then_deburr_spring_and_undercut_cusp_clean,
-    then_multi_strategy_suite_emits_configured_passes,
+    apply_angled_one_way_climb_facing, apply_cusp_driven_undercut_leadout,
+    apply_multi_pass_spring_deburr, given_advisor_single_hazard, given_auto_by_tool_margin_bore,
+    given_beveled_edge_plate_model, given_compensated_margin_curve_trace,
+    given_margin_hole_drill_cycle, given_modeled_face_chamfer, given_spiral_wear_contour,
+    then_advisor_fixes_resolve_single_hazard, then_advisor_flags_single_hazard,
+    then_angled_face_mill_emits_cuts, then_auto_by_tool_bore_emits_arcs,
+    then_compensated_trace_emits_cuts, then_deburr_multi_pass_spring_emits_passes,
+    then_margin_hole_drill_emits_cycle, then_modeled_face_chamfer_emits_cuts,
+    then_spiral_wear_contour_emits_comp_and_ramp, then_undercut_cusp_and_leadout_valid,
 };
 use crate::{
     builders::{
@@ -127,15 +129,6 @@ pub struct MultiStrategySuiteState {
     pub contour_op_idx: Option<usize>,
 }
 
-/// State for Scenario 7 (Machinability Advisor 4 untested hazard classes + recommended fixes).
-#[derive(Debug, Clone)]
-pub struct AdvisorAllHazardsState {
-    pub machine: MachineDefinition,
-    pub initial_report: Option<ProjectMachinabilityReport>,
-    pub after_fix_report: Option<ProjectMachinabilityReport>,
-    pub applied_fix_count: usize,
-}
-
 /// State for Scenario 8 (multi-pass spring 3D deburr + cusp-driven 3D undercut).
 #[derive(Debug, Clone, Default)]
 pub struct ExtendedDeburrUndercutState {
@@ -154,7 +147,6 @@ pub struct ExtendedCamState {
     pub undercuts: Option<ExtendedUndercutsState>,
     pub thread_lh: Option<LeftHandThreadState>,
     pub multi_suite: Option<MultiStrategySuiteState>,
-    pub advisor_all_hazards: Option<AdvisorAllHazardsState>,
     pub deburr_undercut: Option<ExtendedDeburrUndercutState>,
 }
 
@@ -168,49 +160,101 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the facing operation uses angled one-way climb passes",
         apply_angled_one_way_climb_facing,
     );
-    reg.given(
-        "the spot drill targets margin holes paired with simple drill, decreasing peck, and auto-by-tool helical bore operations",
-        apply_spot_dwell_simple_and_auto_drill,
+    reg.given_param(
+        "the margin hole drilling operation uses {cycle:MarginDrillCycleKind}",
+        given_margin_hole_drill_cycle,
     );
     reg.given(
-        "the modeled-face chamfer is paired with compensated curve trace and spiral-ramp wear-compensated contour operations",
-        apply_modeled_chamfer_and_spiral_contour,
+        "the margin hole uses auto-by-tool helical bore dispatch",
+        given_auto_by_tool_margin_bore,
+    );
+    reg.given(
+        "the edge chamfer targets the modeled 45-degree beveled face",
+        given_modeled_face_chamfer,
+    );
+    reg.given(
+        "the curve trace follows an open margin line with left-climb compensation",
+        given_compensated_margin_curve_trace,
+    );
+    reg.given(
+        "the 2D contour uses continuous spiral ramp with wear compensation",
+        given_spiral_wear_contour,
+    );
+    reg.given_param(
+        "the operation is configured to trigger the {hazard:AdvisorSingleHazardKind} advisor hazard",
+        given_advisor_single_hazard,
     );
     reg.then(
-        "the 3D pencil valley cleanup toolpath traces concave fillet valleys cleanly",
+        "the 3D pencil valley cleanup toolpath traces concave fillet valleys below the top surface",
         then_pencil_valley_traces_cleanly,
     );
     reg.then(
-        "the 3D parallel cross-pass and 3D scallop constant-cusp operations honor their cut direction, slope bounds, and inside-out ordering",
-        then_parallel_cross_and_scallop_cusp_honor_options,
+        "the 3D parallel cross-pass operation emits orthogonal one-way climb passes with rapid resets",
+        then_parallel_cross_pass_honors_options,
     );
     reg.then(
-        "the wrapped 4-axis rotary toolpath maps the 2D sketch accurately around the cylindrical surface",
+        "the 3D scallop constant-cusp operation emits concentric passes expanding radially outward",
+        then_scallop_constant_cusp_inside_out,
+    );
+    reg.then(
+        "the wrapped 4-axis rotary toolpath maps the 2D sketch onto the cylindrical radius and angular span",
         then_wrapped_rotary_maps_sketch_accurately,
     );
     reg.then(
-        "the keyway, side-groove, and external dovetail rail toolpaths enter safely and machine their target profiles",
-        then_keyway_side_groove_and_rail_enter_safely,
+        "the keyway undercut enters and retracts exclusively at the entry bore center",
+        then_keyway_enters_at_bore_center,
+    );
+    reg.then(
+        "the side-groove undercut enters past the stock boundary in open air",
+        then_side_groove_enters_in_open_air,
+    );
+    reg.then(
+        "the external dovetail rail enters past the stock boundary in open air",
+        then_external_rail_enters_in_open_air,
     );
     reg.then(
         "the left-hand thread milling toolpath emits multi-pass conventional helical cuts and spring passes matching the standard metric thread lookup",
         then_left_hand_thread_matches_metric_lookup,
     );
     reg.then(
-        "the facing, drilling, modeled-face chamfer, and spiral-ramp wear-compensated contour operations emit their configured cutting passes",
-        then_multi_strategy_suite_emits_configured_passes,
+        "the angled face-mill facing toolpath emits cutting passes across the top face",
+        then_angled_face_mill_emits_cuts,
+    );
+    reg.then_param(
+        "the margin hole drilling toolpath emits the {cycle:MarginDrillCycleKind} canned cycle",
+        then_margin_hole_drill_emits_cycle,
     );
     reg.then(
-        "the Machinability Advisor detects tool deflection, thin-chip rubbing, chipload overload, and slow open-air plunge hazards",
-        then_advisor_detects_all_four_hazards,
+        "the auto-by-tool hole operation emits helical bore arc moves",
+        then_auto_by_tool_bore_emits_arcs,
     );
     reg.then(
-        "applying the recommended Machinability Advisor fixes resolves the detected cutting hazards",
-        then_advisor_fixes_resolve_all_four_hazards,
+        "the modeled-face chamfer emits cutting passes along the beveled face",
+        then_modeled_face_chamfer_emits_cuts,
     );
     reg.then(
-        "the 3D edge deburring operation emits extended multi-pass spring passes and the 3D undercut operation maintains cusp height with clear lead-out retracts",
-        then_deburr_spring_and_undercut_cusp_clean,
+        "the compensated curve trace emits cutting passes along the open line",
+        then_compensated_trace_emits_cuts,
+    );
+    reg.then(
+        "the 2D contour emits cutter wear compensation and continuous spiral descent",
+        then_spiral_wear_contour_emits_comp_and_ramp,
+    );
+    reg.then_param(
+        "the Machinability Advisor flags {hazard:AdvisorSingleHazardKind} with a recommended fix",
+        then_advisor_flags_single_hazard,
+    );
+    reg.then_param(
+        "applying the recommended Machinability Advisor fixes resolves {hazard:AdvisorSingleHazardKind}",
+        then_advisor_fixes_resolve_single_hazard,
+    );
+    reg.then(
+        "the 3D edge deburring operation emits extended multi-pass spring passes",
+        then_deburr_multi_pass_spring_emits_passes,
+    );
+    reg.then(
+        "the 3D undercut operation maintains cusp height across multiple Z levels with horizontal lead-out retracts",
+        then_undercut_cusp_and_leadout_valid,
     );
 }
 
@@ -228,9 +272,6 @@ pub(crate) fn apply_extended_cam_modifier(
         OpPassModifier::SideGrooveUndercut => apply_side_groove_undercut(world),
         OpPassModifier::ExternalDovetailRail => apply_external_dovetail_rail(world),
         OpPassModifier::LeftHandMultiPassSpringMetricThread => apply_left_hand_metric_thread(world),
-        OpPassModifier::DeflectionRubbingChiploadAndPlungeHazards => {
-            apply_advisor_all_four_hazards(world)
-        }
         OpPassModifier::MultiPassSpringDeburrExtensions => apply_multi_pass_spring_deburr(world),
         OpPassModifier::CuspDrivenUndercutLeadoutClearance => {
             apply_cusp_driven_undercut_leadout(world)
@@ -490,18 +531,42 @@ fn apply_parallel_cross_pass_slope(world: &mut BddWorld) -> Result<(), StepError
 
 fn apply_scallop_constant_cusp(world: &mut BddWorld) -> Result<(), StepError> {
     let (_setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let ball_id = chip_tools::ToolId("ctx_par_scallop_ball".to_string());
-    let ball_preset = world
+
+    // Ensure standalone 3D Scallop has both the ball endmill and a pre-roughing op so volumetric
+    // simulation evaluates finishing against roughed stock cleanly.
+    let has_prerough = world
         .project
         .as_ref()
-        .and_then(|p| p.tool(&ball_id))
-        .and_then(|t| t.presets.first().map(|pr| pr.id.clone()));
+        .and_then(|p| p.setups.get(world.active_setup_idx))
+        .is_some_and(|s| s.operations.iter().any(|o| o.id == "op_dome_prerough"));
+
+    let ball = ball_endmill("ctx_par_scallop_ball", 2, 5.0)
+        .flute_length(18.0)
+        .stickout(28.0)
+        .build();
+    let ball_id = ball.id.clone();
+    let ball_preset = ball.presets.first().map(|p| p.id.clone());
+
+    let rough_tool = flat_endmill("ctx_dome_rough", 1, 6.0)
+        .flute_length(20.0)
+        .stickout(30.0)
+        .build();
+    let rough_id = rough_tool.id.clone();
+    let rough_preset = rough_tool.presets.first().map(|p| p.id.clone());
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&ball);
+        if !has_prerough {
+            project.ensure_tool_embedded(&rough_tool);
+        }
+    }
 
     let op = active_op_mut(world)?;
-    if ball_preset.is_some() {
-        op.tool_id = Some(ball_id);
-        op.preset_id = ball_preset;
-    }
+    op.tool_id = Some(ball_id);
+    op.preset_id = ball_preset;
     op.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
     op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
     op.passes.stock_to_leave_radial = ParamLength::from_mm(0.0);
@@ -518,12 +583,40 @@ fn apply_scallop_constant_cusp(world: &mut BddWorld) -> Result<(), StepError> {
         p.inside_out = true;
     }
 
+    let scallop_idx = if !has_prerough {
+        let mut rough_op = Operation::new(
+            "op_dome_prerough",
+            "Pre-Rough Stepped Dome",
+            OperationKind::Adaptive3D,
+        );
+        rough_op.tool_id = Some(rough_id);
+        rough_op.preset_id = rough_preset;
+        rough_op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        rough_op.heights.bottom = HeightSpec::new(HeightReference::ModelBottom, 0.0);
+        rough_op.passes.stock_to_leave_radial = ParamLength::from_mm(0.25);
+        rough_op.passes.stock_to_leave_axial = ParamLength::from_mm(0.20);
+        if let StrategyParams::Adaptive3D(p) = rough_op.strategy_mut() {
+            p.boundary.boundary_mode = MachiningBoundaryMode::StockBox;
+            p.boundary.tool_containment = ToolContainmentMode::ToolCenterOnBoundary;
+            p.max_roughing_stepdown = ParamLength::from_mm(4.5);
+            p.fine_stepdown = ParamLength::from_mm(0.0);
+            p.detect_flats = true;
+        }
+        let setup = active_setup_mut(world)?;
+        setup.operations.insert(op_idx, rough_op);
+        let idx = op_idx + 1;
+        world.cursor.active_op_idx = Some(idx);
+        idx
+    } else {
+        op_idx
+    };
+
     if let Some(st) = world.cam_3d.extended.parallel_scallop.as_mut() {
-        st.scallop_op_idx = Some(op_idx);
+        st.scallop_op_idx = Some(scallop_idx);
     } else {
         world.cam_3d.extended.parallel_scallop = Some(ParallelScallopExtendedState {
             parallel_op_idx: None,
-            scallop_op_idx: Some(op_idx),
+            scallop_op_idx: Some(scallop_idx),
             pass_angle_deg: 0.0,
             min_slope_deg: 0.0,
             max_slope_deg: 78.0,
@@ -532,11 +625,9 @@ fn apply_scallop_constant_cusp(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Verifies 3D Parallel cross-pass emits orthogonal scanline directions with one-way retracts,
-/// and 3D Scallop inside-out emits concentric passes expanding radially outward.
-pub fn verify_parallel_cross_and_scallop_inside_out(
+/// Verifies 3D Parallel cross-pass emits orthogonal scanline directions with one-way retracts.
+pub fn verify_parallel_cross_pass_toolpath(
     parallel_tp: &GeneratedToolpath,
-    scallop_tp: &GeneratedToolpath,
     pass_angle_deg: f64,
 ) -> Result<(), StepError> {
     let rad = pass_angle_deg.to_radians();
@@ -579,9 +670,11 @@ pub fn verify_parallel_cross_and_scallop_inside_out(
             "3D Parallel one-way climb expected >= 4 rapid reset links, got {retract_links}"
         )));
     }
+    Ok(())
+}
 
-    // Scallop inside-out: average radial distance of the first quarter of cutting segments must be
-    // smaller than the last quarter of cutting segments.
+/// Verifies 3D Scallop inside-out emits concentric passes expanding radially outward.
+pub fn verify_scallop_inside_out_toolpath(scallop_tp: &GeneratedToolpath) -> Result<(), StepError> {
     let mut scallop_radii: Vec<f64> = Vec::new();
     for seg in &scallop_tp.segments_wcs {
         if motion_is_cutting(&seg.motion) {
@@ -606,9 +699,18 @@ pub fn verify_parallel_cross_and_scallop_inside_out(
     Ok(())
 }
 
-fn then_parallel_cross_and_scallop_cusp_honor_options(
-    world: &mut BddWorld,
+/// Combined helper retained for existing negative unit tests.
+#[cfg(test)]
+pub fn verify_parallel_cross_and_scallop_inside_out(
+    parallel_tp: &GeneratedToolpath,
+    scallop_tp: &GeneratedToolpath,
+    pass_angle_deg: f64,
 ) -> Result<(), StepError> {
+    verify_parallel_cross_pass_toolpath(parallel_tp, pass_angle_deg)?;
+    verify_scallop_inside_out_toolpath(scallop_tp)
+}
+
+fn then_parallel_cross_pass_honors_options(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .extended
@@ -618,12 +720,22 @@ fn then_parallel_cross_and_scallop_cusp_honor_options(
     let par_idx = st
         .parallel_op_idx
         .ok_or_else(|| StepError::MissingState("parallel_op_idx".to_string()))?;
+    let par_tp = cached_toolpath(world, world.active_setup_idx, par_idx, "3D Parallel")?;
+    verify_parallel_cross_pass_toolpath(&par_tp, st.pass_angle_deg)
+}
+
+fn then_scallop_constant_cusp_inside_out(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_3d
+        .extended
+        .parallel_scallop
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("extended.parallel_scallop".to_string()))?;
     let sca_idx = st
         .scallop_op_idx
         .ok_or_else(|| StepError::MissingState("scallop_op_idx".to_string()))?;
-    let par_tp = cached_toolpath(world, world.active_setup_idx, par_idx, "3D Parallel")?;
     let sca_tp = cached_toolpath(world, world.active_setup_idx, sca_idx, "3D Scallop")?;
-    verify_parallel_cross_and_scallop_inside_out(&par_tp, &sca_tp, st.pass_angle_deg)
+    verify_scallop_inside_out_toolpath(&sca_tp)
 }
 
 // ── Scenario 3: Wrapped 4-Axis Rotary Sketch Pocket ──────────────────────────────────────────────
@@ -1078,15 +1190,10 @@ fn apply_external_dovetail_rail(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Verifies keyway (`EntryBoreCenter`), side-groove, and external dovetail rail toolpaths
-/// all enter safely (keyway vertical moves strictly at bore center; side-groove & rail enter
-/// past stock Y-ends in open air) and emit cutting passes.
-pub fn verify_keyway_side_groove_and_rail(
+/// Verifies keyway (`EntryBoreCenter`) enters/retracts strictly at `bore_xy` and cuts.
+pub fn verify_keyway_entry_bore_center_toolpath(
     keyway_tp: &GeneratedToolpath,
-    side_groove_tp: &GeneratedToolpath,
-    rail_tp: &GeneratedToolpath,
     bore_xy: DVec2,
-    stock_half_y_mm: f64,
 ) -> Result<(), StepError> {
     let mut kw_cuts = 0usize;
     for seg in &keyway_tp.segments_wcs {
@@ -1109,39 +1216,57 @@ pub fn verify_keyway_side_groove_and_rail(
             "keyway toolpath expected >= 2 cutting segments, got {kw_cuts}"
         )));
     }
+    Ok(())
+}
 
-    for (label, tp) in [
-        ("side-groove", side_groove_tp),
-        ("external dovetail rail", rail_tp),
-    ] {
-        let mut cuts = 0usize;
-        let mut entered_open_air = false;
-        for seg in &tp.segments_wcs {
-            if motion_is_cutting(&seg.motion) {
-                cuts += 1;
-            }
-            if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-3 && seg.end_wcs.z < -0.5 {
-                if seg.start_wcs.y.abs() > stock_half_y_mm + 0.5 {
-                    entered_open_air = true;
-                } else {
-                    return Err(StepError::Assertion(format!(
-                        "{label} plunged inside stock Y bounds (|y|={:.2} <= {:.2})",
-                        seg.start_wcs.y.abs(),
-                        stock_half_y_mm
-                    )));
-                }
+/// Verifies an exterior undercut (side-groove or external dovetail rail) enters past stock Y-ends
+/// in open air and emits cutting passes.
+pub fn verify_open_air_undercut_toolpath(
+    label: &str,
+    tp: &GeneratedToolpath,
+    stock_half_y_mm: f64,
+) -> Result<(), StepError> {
+    let mut cuts = 0usize;
+    let mut entered_open_air = false;
+    for seg in &tp.segments_wcs {
+        if motion_is_cutting(&seg.motion) {
+            cuts += 1;
+        }
+        if (seg.end_wcs.z - seg.start_wcs.z).abs() > 1e-3 && seg.end_wcs.z < -0.5 {
+            if seg.start_wcs.y.abs() > stock_half_y_mm + 0.5 {
+                entered_open_air = true;
+            } else {
+                return Err(StepError::Assertion(format!(
+                    "{label} plunged inside stock Y bounds (|y|={:.2} <= {:.2})",
+                    seg.start_wcs.y.abs(),
+                    stock_half_y_mm
+                )));
             }
         }
-        if cuts < 2 || !entered_open_air {
-            return Err(StepError::Assertion(format!(
-                "{label} expected >= 2 cutting segments and open-air entry (cuts={cuts}, open_air={entered_open_air})"
-            )));
-        }
+    }
+    if cuts < 2 || !entered_open_air {
+        return Err(StepError::Assertion(format!(
+            "{label} expected >= 2 cutting segments and open-air entry (cuts={cuts}, open_air={entered_open_air})"
+        )));
     }
     Ok(())
 }
 
-fn then_keyway_side_groove_and_rail_enter_safely(world: &mut BddWorld) -> Result<(), StepError> {
+/// Combined helper retained for existing negative unit tests.
+#[cfg(test)]
+pub fn verify_keyway_side_groove_and_rail(
+    keyway_tp: &GeneratedToolpath,
+    side_groove_tp: &GeneratedToolpath,
+    rail_tp: &GeneratedToolpath,
+    bore_xy: DVec2,
+    stock_half_y_mm: f64,
+) -> Result<(), StepError> {
+    verify_keyway_entry_bore_center_toolpath(keyway_tp, bore_xy)?;
+    verify_open_air_undercut_toolpath("side-groove", side_groove_tp, stock_half_y_mm)?;
+    verify_open_air_undercut_toolpath("external dovetail rail", rail_tp, stock_half_y_mm)
+}
+
+fn then_keyway_enters_at_bore_center(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_3d
         .extended
@@ -1151,22 +1276,36 @@ fn then_keyway_side_groove_and_rail_enter_safely(world: &mut BddWorld) -> Result
     let kw_idx = st
         .keyway_op_idx
         .ok_or_else(|| StepError::MissingState("keyway_op_idx".to_string()))?;
+    let kw_tp = cached_toolpath(world, world.active_setup_idx, kw_idx, "Keyway")?;
+    verify_keyway_entry_bore_center_toolpath(&kw_tp, st.keyway_bore_xy)
+}
+
+fn then_side_groove_enters_in_open_air(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_3d
+        .extended
+        .undercuts
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
     let sg_idx = st
         .side_groove_op_idx
         .ok_or_else(|| StepError::MissingState("side_groove_op_idx".to_string()))?;
+    let sg_tp = cached_toolpath(world, world.active_setup_idx, sg_idx, "Side Groove")?;
+    verify_open_air_undercut_toolpath("side-groove", &sg_tp, st.stock_half_y_mm)
+}
+
+fn then_external_rail_enters_in_open_air(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_3d
+        .extended
+        .undercuts
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("extended.undercuts".to_string()))?;
     let rl_idx = st
         .external_rail_op_idx
         .ok_or_else(|| StepError::MissingState("external_rail_op_idx".to_string()))?;
-    let kw_tp = cached_toolpath(world, world.active_setup_idx, kw_idx, "Keyway")?;
-    let sg_tp = cached_toolpath(world, world.active_setup_idx, sg_idx, "Side Groove")?;
     let rl_tp = cached_toolpath(world, world.active_setup_idx, rl_idx, "External Rail")?;
-    verify_keyway_side_groove_and_rail(
-        &kw_tp,
-        &sg_tp,
-        &rl_tp,
-        st.keyway_bore_xy,
-        st.stock_half_y_mm,
-    )
+    verify_open_air_undercut_toolpath("external dovetail rail", &rl_tp, st.stock_half_y_mm)
 }
 
 // ── Scenario 5: Left-Hand Conventional Multi-Pass Spring Metric Thread Mill ────────────────────────

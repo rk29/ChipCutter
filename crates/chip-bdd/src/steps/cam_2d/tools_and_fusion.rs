@@ -13,19 +13,27 @@ use chip_tools::{
 use crate::{
     driver::DriverFeedsCalcRequest,
     registry::{StepError, StepRegistry},
-    steps::common::{build_stored_zip_bytes, flat_endmill, twist_drill},
+    steps::{
+        common::{build_stored_zip_bytes, flat_endmill, twist_drill},
+        params::{FusionArchiveErrorKind, FusionArchiveFault, InvalidCutterDimensionFault},
+    },
+    template::StepArgs,
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // File 1: tool_library_and_fusion_import.feature
-    reg.given(
-        "a cutting tool preset with a generated cutter diameter, flute count, surface speed, and target chipload",
+    reg.given_template(
+        "a cutting tool preset with diameter {diam:VarNum} mm, {flutes:VarInt} flutes, surface speed {vc:VarNum} m/min, and chipload {fz:VarNum} mm/tooth",
         given_cutting_tool_preset_params,
     );
     reg.when(
-        "I update the preset surface speed, spindle speed, chipload, feedrate, and radial stepover below half the cutter diameter",
+        "I recalculate coupled feeds and speeds across speed and feed edits",
         when_update_feeds_and_speeds,
+    );
+    reg.when_template(
+        "I evaluate radial chip thinning for a stepover below half of diameter {diam:VarNum} mm",
+        when_evaluate_radial_chip_thinning,
     );
     reg.then(
         "the coupled spindle speed, surface speed, feedrate, and chipload obey exact cutting kinematics",
@@ -39,33 +47,46 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a Fusion 360 tool library archive containing supported metric and inch cutters with presets alongside an unsupported tool type",
         given_fusion_archive_supported_and_unsupported,
     );
-    reg.then(
-        "every supported cutter and cutting preset is converted accurately to canonical millimeter dimensions",
+    reg.then_template(
+        "all {tools:usize} supported Fusion 360 cutters and {presets:usize} presets convert to exact canonical millimeter dimensions and cutting parameters",
         then_fusion_cutters_and_presets_converted,
     );
     reg.then(
         "the import report includes a warning for the unsupported tool type without failing the import",
         then_fusion_warns_on_unsupported_type,
     );
+    reg.given_param(
+        "a {archive_fault:FusionArchiveFault} Fusion 360 tool archive on disk",
+        given_single_invalid_fusion_archive,
+    );
+    reg.when(
+        "I attempt to import the invalid Fusion 360 tool archive",
+        when_attempt_import_invalid_fusion_archive,
+    );
+    reg.then_param(
+        "Fusion 360 tool import fails with a {error_kind:FusionArchiveErrorKind} error",
+        then_fusion_import_fails_with_error_kind,
+    );
 
     // File 2: tool_and_cutter_validation.feature
-    reg.given(
-        "a project whose tool library contains cutters with invalid physical dimensions",
-        given_project_with_invalid_dimension_cutters,
+    reg.given_param(
+        "a project whose tool library contains a cutter with {fault:InvalidCutterDimensionFault}",
+        given_project_with_single_invalid_dimension_cutter,
     );
 }
 
 // ── File 1: Tool Library Feeds/Speeds & Fusion 360 Import ────────────────────────────────────────
 
-fn given_cutting_tool_preset_params(world: &mut BddWorld) -> Result<(), StepError> {
-    let d = world.rng.f64_step("fs_diameter_mm", 3.0, 12.0, 1.0);
-    let flutes = world.rng.u32_range("fs_flutes", 2, 6);
-    let vc0 = world
-        .rng
-        .f64_step("fs_vc_initial_m_min", 100.0, 260.0, 10.0);
-    let fz0 = world
-        .rng
-        .f64_step("fs_fz_initial_mm_tooth", 0.015, 0.055, 0.005);
+fn given_cutting_tool_preset_params(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let d = args.var_num("diam")?;
+    let flutes = u32::try_from(args.var_int("flutes")?).map_err(|_| {
+        StepError::InvalidParameter("flutes variable must be a positive integer".to_string())
+    })?;
+    let vc0 = args.var_num("vc")?;
+    let fz0 = args.var_num("fz")?;
     let vc1 = world
         .rng
         .f64_step("fs_vc_updated_m_min", 120.0, 320.0, 15.0);
@@ -89,6 +110,23 @@ fn given_cutting_tool_preset_params(world: &mut BddWorld) -> Result<(), StepErro
     world.cam_2d.fs_fz_updated = fz1;
     world.cam_2d.fs_vf_updated = vf1;
     world.cam_2d.fs_stepover_mm = d * ae_frac;
+    Ok(())
+}
+
+fn when_evaluate_radial_chip_thinning(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let d = args.var_num("diam")?;
+    world.cam_2d.fs_diameter_mm = d;
+    when_update_feeds_and_speeds(world)?;
+    if let Some(h) = world.cam_2d.fs_thinning_hint {
+        world.record_observation("thinning_ratio", format!("{:.4}", h.thickness_ratio));
+        world.record_observation(
+            "compensated_feed_mm_min",
+            format!("{:.2}", h.compensated_feed_mm_min),
+        );
+    }
     Ok(())
 }
 
@@ -399,22 +437,27 @@ pub(super) fn when_import_fusion_library(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn then_fusion_cutters_and_presets_converted(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_fusion_cutters_and_presets_converted(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected_tools = args.usize("tools")?;
+    let expected_presets = args.usize("presets")?;
     let st = &world.cam_2d;
     let rep = st
         .fusion_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("fusion_report".to_string()))?;
 
-    if rep.imported_tool_count != 5 {
+    if rep.imported_tool_count != expected_tools {
         return Err(StepError::Assertion(format!(
-            "expected 5 supported Fusion tools, got {}",
+            "expected {expected_tools} supported Fusion tools, got {}",
             rep.imported_tool_count
         )));
     }
-    if rep.imported_preset_count != 2 {
+    if rep.imported_preset_count != expected_presets {
         return Err(StepError::Assertion(format!(
-            "expected 2 imported presets, got {}",
+            "expected {expected_presets} imported presets, got {}",
             rep.imported_preset_count
         )));
     }
@@ -537,63 +580,63 @@ fn then_fusion_warns_on_unsupported_type(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-pub(super) fn given_invalid_and_traversal_fusion_archives(
+fn given_single_invalid_fusion_archive(
     world: &mut BddWorld,
+    fault: FusionArchiveFault,
 ) -> Result<(), StepError> {
     let suffix = world.rng.u32_range("fusion_bad_suffix", 100, 999);
-    let malformed = format!("{{ \"data\": [ {{ \"type\": \"flat end mill\", \"broken_{suffix}");
-    let valid_json = format!(
-        r#"{{"data":[{{"type":"flat end mill","unit":"millimeters","description":"T{suffix}","geometry":{{"DC":6.0,"NOF":2}}}}]}}"#
-    );
-    let traversal_entry = format!("../escape_{suffix}/tools.json");
-    let traversal_zip = build_stored_zip_bytes(&[(&traversal_entry, valid_json.as_bytes())]);
+    world.cam_2d.fusion_malformed_bytes.clear();
+    world.cam_2d.fusion_traversal_bytes.clear();
+    world.cam_2d.fusion_malformed_result = None;
+    world.cam_2d.fusion_traversal_result = None;
 
-    world.cam_2d.fusion_malformed_bytes = malformed.into_bytes();
-    world.cam_2d.fusion_traversal_bytes = traversal_zip;
-    Ok(())
-}
-
-pub(super) fn try_attempt_import_invalid_fusion(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if !world.cam_2d.fusion_malformed_bytes.is_empty()
-        || !world.cam_2d.fusion_traversal_bytes.is_empty()
-    {
-        return Some((|| {
-            when_attempt_import_malformed_fusion_library(world)?;
-            when_attempt_import_traversal_fusion_archive(world)
-        })());
+    match fault {
+        FusionArchiveFault::MalformedArchive => {
+            let malformed =
+                format!("{{ \"data\": [ {{ \"type\": \"flat end mill\", \"broken_{suffix}");
+            world.cam_2d.fusion_malformed_bytes = malformed.into_bytes();
+        }
+        FusionArchiveFault::PathTraversalArchive => {
+            let valid_json = format!(
+                r#"{{"data":[{{"type":"flat end mill","unit":"millimeters","description":"T{suffix}","geometry":{{"DC":6.0,"NOF":2}}}}]}}"#
+            );
+            let traversal_entry = format!("../escape_{suffix}/tools.json");
+            let traversal_zip =
+                build_stored_zip_bytes(&[(&traversal_entry, valid_json.as_bytes())]);
+            world.cam_2d.fusion_traversal_bytes = traversal_zip;
+        }
     }
-    None
-}
-
-fn when_attempt_import_malformed_fusion_library(world: &mut BddWorld) -> Result<(), StepError> {
-    let malformed = world.cam_2d.fusion_malformed_bytes.clone();
-    let res_malformed = world
-        .driver
-        .import_fusion_tools("json", &malformed, "Malformed Fusion")?;
-    world.mark_driver_exercised();
-    world.cam_2d.fusion_malformed_result = Some(res_malformed);
     Ok(())
 }
 
-fn when_attempt_import_traversal_fusion_archive(world: &mut BddWorld) -> Result<(), StepError> {
-    let traversal = world.cam_2d.fusion_traversal_bytes.clone();
-    let res_traversal =
-        world
+fn when_attempt_import_invalid_fusion_archive(world: &mut BddWorld) -> Result<(), StepError> {
+    if !world.cam_2d.fusion_malformed_bytes.is_empty() {
+        let malformed = world.cam_2d.fusion_malformed_bytes.clone();
+        let res = world
+            .driver
+            .import_fusion_tools("json", &malformed, "Malformed Fusion")?;
+        world.mark_driver_exercised();
+        world.cam_2d.fusion_malformed_result = Some(res);
+        return Ok(());
+    }
+    if !world.cam_2d.fusion_traversal_bytes.is_empty() {
+        let traversal = world.cam_2d.fusion_traversal_bytes.clone();
+        let res = world
             .driver
             .import_fusion_tools("tools", &traversal, "Traversal Fusion")?;
-    world.mark_driver_exercised();
-    world.cam_2d.fusion_traversal_result = Some(res_traversal);
-    Ok(())
+        world.mark_driver_exercised();
+        world.cam_2d.fusion_traversal_result = Some(res);
+        return Ok(());
+    }
+    Err(StepError::MissingState(
+        "invalid Fusion 360 archive bytes".to_string(),
+    ))
 }
 
-pub(super) fn then_fusion_malformed_fails(world: &mut BddWorld) -> Result<(), StepError> {
-    let res = world
-        .cam_2d
-        .fusion_malformed_result
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fusion_malformed_result".to_string()))?;
+/// Verifies that importing a malformed Fusion 360 file returns `Json` or `Zip` parse error.
+pub fn verify_fusion_malformed_rejected(
+    res: &Result<FusionImportReport, FusionImportError>,
+) -> Result<(), StepError> {
     match res {
         Err(FusionImportError::Json(_) | FusionImportError::Zip(_)) => Ok(()),
         Err(other) => Err(StepError::Assertion(format!(
@@ -622,82 +665,102 @@ pub fn verify_fusion_traversal_rejected(
     }
 }
 
-pub(super) fn then_fusion_traversal_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    let res = world
-        .cam_2d
-        .fusion_traversal_result
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("fusion_traversal_result".to_string()))?;
-    verify_fusion_traversal_rejected(res)
+fn then_fusion_import_fails_with_error_kind(
+    world: &mut BddWorld,
+    error_kind: FusionArchiveErrorKind,
+) -> Result<(), StepError> {
+    match error_kind {
+        FusionArchiveErrorKind::ArchiveParseError => {
+            let res = world
+                .cam_2d
+                .fusion_malformed_result
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("fusion_malformed_result".to_string()))?;
+            verify_fusion_malformed_rejected(res)
+        }
+        FusionArchiveErrorKind::UnsafeArchivePathError => {
+            let res = world
+                .cam_2d
+                .fusion_traversal_result
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("fusion_traversal_result".to_string()))?;
+            verify_fusion_traversal_rejected(res)
+        }
+    }
 }
 
 // ── File 2: Tool Geometry & Operation Cutter Compatibility Validation ────────────────────────────
 
-fn given_project_with_invalid_dimension_cutters(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_project_with_single_invalid_dimension_cutter(
+    world: &mut BddWorld,
+    fault: InvalidCutterDimensionFault,
+) -> Result<(), StepError> {
     let d_valid = world.rng.f64_step("val_tool_dia_mm", 4.0, 10.0, 1.0);
-    let bad_dia = -world.rng.f64_step("val_neg_dia_mm", 0.5, 4.0, 0.5);
-    let flute_len = world.rng.f64_step("val_flute_mm", 18.0, 26.0, 2.0);
-    let short_stickout = flute_len - world.rng.f64_step("val_stickout_short_mm", 3.0, 8.0, 1.0);
-    let bad_corner_r = 0.5 * d_valid + world.rng.f64_step("val_bad_cr_mm", 0.5, 2.0, 0.5);
-    let bad_angle = world.rng.f64_step("val_bad_angle_deg", 185.0, 220.0, 5.0);
-
-    let mut t1 = flat_endmill("bad_dia", 1, d_valid)
-        .overall_length(60.0)
-        .name("Negative Diameter Cutter")
-        .build();
-    t1.geometry = CutterGeometry::FlatEndmill {
-        diameter_mm: bad_dia,
-        flute_length_mm: 15.0,
-        overall_length_mm: 50.0,
-        shank_diameter_mm: d_valid,
-        flutes: 2,
+    let bad_tool = match fault {
+        InvalidCutterDimensionFault::NegativeDiameter => {
+            let bad_dia = -world.rng.f64_step("val_neg_dia_mm", 0.5, 4.0, 0.5);
+            let mut t = flat_endmill("bad_dia", 1, d_valid)
+                .overall_length(60.0)
+                .name("Negative Diameter Cutter")
+                .build();
+            t.geometry = CutterGeometry::FlatEndmill {
+                diameter_mm: bad_dia,
+                flute_length_mm: 15.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: d_valid,
+                flutes: 2,
+            };
+            t
+        }
+        InvalidCutterDimensionFault::StickoutShorterThanFlutes => {
+            let flute_len = world.rng.f64_step("val_flute_mm", 18.0, 26.0, 2.0);
+            let short_stickout =
+                flute_len - world.rng.f64_step("val_stickout_short_mm", 3.0, 8.0, 1.0);
+            let mut t = flat_endmill("bad_stickout", 2, d_valid)
+                .overall_length(60.0)
+                .name("Short Stickout Cutter")
+                .stickout(short_stickout)
+                .build();
+            t.geometry = CutterGeometry::FlatEndmill {
+                diameter_mm: d_valid,
+                flute_length_mm: flute_len,
+                overall_length_mm: 60.0,
+                shank_diameter_mm: d_valid,
+                flutes: 3,
+            };
+            t
+        }
+        InvalidCutterDimensionFault::OversizedCornerRadius => {
+            let bad_corner_r = 0.5 * d_valid + world.rng.f64_step("val_bad_cr_mm", 0.5, 2.0, 0.5);
+            let mut t = flat_endmill("bad_bullnose", 3, d_valid)
+                .overall_length(60.0)
+                .name("Oversized Corner Radius Bullnose")
+                .build();
+            t.geometry = CutterGeometry::BullNoseEndmill {
+                diameter_mm: d_valid,
+                corner_radius_mm: bad_corner_r,
+                flute_length_mm: 16.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: d_valid,
+                flutes: 3,
+            };
+            t
+        }
+        InvalidCutterDimensionFault::InvalidDrillPointAngle => {
+            let bad_angle = world.rng.f64_step("val_bad_angle_deg", 185.0, 220.0, 5.0);
+            twist_drill("bad_drill_angle", 4, d_valid)
+                .point_angle(bad_angle)
+                .coolant(CoolantMode::Flood)
+                .flute_length(32.0)
+                .overall_length(75.0)
+                .name("Invalid Point Angle Drill")
+                .build()
+        }
     };
-
-    let mut t2 = flat_endmill("bad_stickout", 2, d_valid)
-        .overall_length(60.0)
-        .name("Short Stickout Cutter")
-        .stickout(short_stickout)
-        .build();
-    t2.geometry = CutterGeometry::FlatEndmill {
-        diameter_mm: d_valid,
-        flute_length_mm: flute_len,
-        overall_length_mm: 60.0,
-        shank_diameter_mm: d_valid,
-        flutes: 3,
-    };
-
-    let mut t3 = flat_endmill("bad_bullnose", 3, d_valid)
-        .overall_length(60.0)
-        .name("Oversized Corner Radius Bullnose")
-        .build();
-    t3.geometry = CutterGeometry::BullNoseEndmill {
-        diameter_mm: d_valid,
-        corner_radius_mm: bad_corner_r,
-        flute_length_mm: 16.0,
-        overall_length_mm: 55.0,
-        shank_diameter_mm: d_valid,
-        flutes: 3,
-    };
-
-    let t4 = twist_drill("bad_drill_angle", 4, d_valid)
-        .point_angle(bad_angle)
-        .coolant(CoolantMode::Flood)
-        .flute_length(32.0)
-        .overall_length(75.0)
-        .name("Invalid Point Angle Drill")
-        .build();
 
     let mut project = ProjectDocument::new("Invalid Cutter Validation Project");
-    let invalid_names = vec![
-        t1.name.clone(),
-        t2.name.clone(),
-        t3.name.clone(),
-        t4.name.clone(),
-    ];
-    project.ensure_tool_embedded(&t1);
-    project.ensure_tool_embedded(&t2);
-    project.ensure_tool_embedded(&t3);
-    project.ensure_tool_embedded(&t4);
+    let invalid_names = vec![bad_tool.name.clone()];
+    project.ensure_tool_embedded(&bad_tool);
 
     world.project = Some(project);
     world.cad_doc = None;
@@ -733,7 +796,7 @@ pub fn verify_invalid_cutter_diagnostics(
     Ok(())
 }
 
-fn then_validation_reports_invalid_cutter_dimensions(
+pub(crate) fn then_validation_reports_invalid_cutter_dimensions(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let report = world

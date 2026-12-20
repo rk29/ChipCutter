@@ -24,14 +24,20 @@ Feature: 4th-Axis Rotary Machining Bounds, Indexed Carryover, and Validation
     When I generate toolpaths for the setup
     Then the subsequent indexed rotary roughing pass carries remaining stock from the preceding angle and cuts less material than without stock carryover
 
-  Scenario: Configuring an inverted rotary angular span fails validation and wrapped geometry intruding into the rotary chuck produces a warning
+  Scenario: Configuring an inverted rotary angular span fails project validation
     Given a lobed-rotary-shaft 3D model
     And a 4-axis-rotary setup with cylindrical stock
     And a rotary-chuck-keepout fixture
     And a rotary-2-linear operation with a ball-nose cutter
     And the operation uses inverted-angular-span
+    When I validate the project
+    Then project validation reports inverted-rotary-angular-span CAM error
+
+  Scenario: Wrapping geometry intruding into the rotary chuck produces a project validation warning
+    Given a lobed-rotary-shaft 3D model
+    And a 4-axis-rotary setup with cylindrical stock
+    And a rotary-chuck-keepout fixture
     And a 2d-contour operation with a ball-nose cutter
     And the operation uses wrapped-chuck-intrusion
     When I validate the project
-    Then project validation reports validation-error
-    And project validation reports validation-warning
+    Then project validation reports a wrapped-chuck-intrusion CAM warning

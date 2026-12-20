@@ -1,40 +1,66 @@
 //! 4th-axis rotary quality, safety, and metrology BDD steps:
-//! scenarios R6–R10 (stepped shaft radial top ceiling, chuck keep-out guard,
-//! over-360° wrap overlap warning, cusp-height finishing quality oracle, and
-//! per-operation metrology tolerance sweep).
+//! stepped shaft radial top ceiling, chuck keep-out guard, over-360° wrap overlap warning,
+//! cusp-height finishing quality oracle, and per-operation metrology tolerance sweep.
 
-use chip_cam::{Operation, OperationKind};
+use chip_cam::{
+    BoxAnchor27, GeneratedToolpath, HeightReference, HeightSpec, Operation, OperationKind,
+    OperationRotaryMode, Rotary4AxisPattern, Rotary4AxisSimParams, RotaryAxialBoundaryConfig,
+    RotaryAxialBoundaryMode, RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, RotaryTiltMode,
+    Setup, StockAxis, StockConfig, StrategyParams, WcsOriginMode, WorkOffsetSlot,
+};
+use chip_math::{DisplayUnit, ParamLength};
 use chip_project::ToolpathCache;
 use chip_sim::{SetupSimulationResult, SimEngineKind, SimResolution, SimVerificationConfig};
 
 use crate::{
+    builders::{
+        geometry::make_centered_rect_sketch,
+        tools::{find_starter_ball_endmill, find_starter_flat_endmill},
+        world_context::{active_op_mut, active_setup_mut},
+    },
     driver::{DriverSimResult, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
-    steps::common::{
-        cached_toolpath, generate_for_project, make_single_setup_project, simulate_project_setup,
+    steps::{
+        common::{
+            cached_toolpath, generate_for_project, make_single_setup_project,
+            simulate_project_setup, sketch_layer_all,
+        },
+        params::{RotaryChuckEnd, RotaryChuckIntrusionMode},
     },
     world::BddWorld,
 };
 
 use super::{
-    state::{CeilingSimMetric, RotaryZoneQualityMetrics},
+    state::{CeilingSimMetric, RotaryZoneQualityMetrics, SingleSteppedCeilingState},
     verify::{verify_monotonic_tolerance_coverage, verify_rotary_zone_quality_metrics},
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // Shared rotary gouge tolerance assertion
+    // Stepped radial top ceiling (single rotary mode per outline row)
+    reg.given(
+        "the rotary operation compares full versus lowered outer radial top height",
+        given_stepped_radial_top_ceiling_single_mode,
+    );
+    reg.then(
+        "lowering the outer radial top height reduces roughing passes",
+        then_stepped_ceiling_reduces_passes,
+    );
     reg.then(
         "4th-axis rotary stock simulation stays within configured gouge tolerance",
         then_rotary_sim_within_gouge_tolerance,
     );
 
-    // R6
-    reg.then(
-        "lowering the outer radial top height reduces roughing passes for both rotary modes",
-        then_stepped_ceiling_reduces_passes,
+    // Chuck keep-out guard (single mode + chuck end per outline row)
+    reg.given_param(
+        "the rotary chuck is mounted on the {end:RotaryChuckEnd} end",
+        given_rotary_chuck_end,
+    );
+    reg.given_param(
+        "the rotary pocket uses {mode:RotaryChuckIntrusionMode} intruding into the rotary chuck",
+        given_rotary_pocket_intruding_chuck,
     );
 
-    // R10
+    // Per-op metrology & monotonic tolerance sweep
     reg.when(
         "I evaluate rotary surface metrology across tighter and looser tolerances",
         when_eval_rotary_metrology_tolerances,
@@ -56,7 +82,113 @@ fn then_rotary_sim_within_gouge_tolerance(world: &mut BddWorld) -> Result<(), St
     then_rotary_cusp_finishing_ok(world)
 }
 
-// ── Scenario R6: Lowering outer radial top height on stepped rotary shaft ────────────────────────
+// ── Lowering outer radial top height on stepped rotary shaft (single mode per row) ───────────────
+
+fn given_stepped_radial_top_ceiling_single_mode(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let op_kind = world
+        .project
+        .as_ref()
+        .and_then(|p| p.setups.get(setup_idx))
+        .and_then(|s| s.operations.get(op_idx))
+        .map(|o| o.kind)
+        .ok_or_else(|| StepError::MissingState("active rotary ceiling op".to_string()))?;
+
+    let doc = world
+        .cad_doc
+        .clone()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let stl = world
+        .primary_model_bytes
+        .as_ref()
+        .map(|(_, b)| b.clone())
+        .ok_or_else(|| StepError::MissingState("primary_model_bytes".to_string()))?;
+    let ball_6mm = find_starter_ball_endmill(6.0)?;
+
+    let stock_diam = world.rng.f64_step("stock_diam_mm", 42.0, 44.0, 0.5);
+    let lowered_r = world.rng.f64_step("lowered_top_radius_mm", 16.0, 17.5, 0.5);
+    let stepdown = world.rng.f64_step("stepdown_mm", 1.8, 2.2, 0.2);
+
+    let mut setup = Setup::new("setup_ceil", "Stepped Shaft Ceiling", WorkOffsetSlot::G54);
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+    };
+    setup.stock = StockConfig::FixedCylinder {
+        axis: StockAxis::X,
+        diameter: ParamLength::from_mm(stock_diam),
+        length: ParamLength::from_mm(80.0),
+        axial_top_offset: ParamLength::from_mm(0.0),
+    };
+    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+    setup.rotary.axis = RotaryAxisKind::XAxis;
+    setup.rotary.clearance_radial_offset = ParamLength::from_mm(12.0);
+    let _resolved = setup
+        .resolve(&doc, DisplayUnit::Millimeter)
+        .map_err(|e| StepError::Execution(format!("resolve stepped ceiling setup: {e}")))?;
+
+    let groove_boundary = RotaryAxialBoundaryConfig {
+        axial_boundary_mode: RotaryAxialBoundaryMode::ExplicitRange,
+        explicit_u_start: ParamLength::from_mm(-2.0),
+        explicit_u_end: ParamLength::from_mm(7.0),
+        ..Default::default()
+    };
+
+    let (label, mut op_full) = match op_kind {
+        OperationKind::Rotary2Linear => {
+            let mut op = Operation::new("op_full", "2Lin Full Top", OperationKind::Rotary2Linear);
+            op.tool_id = Some(ball_6mm.id.clone());
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(stepdown);
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
+                p.pattern = RotaryPatternMode::ContinuousSpiral;
+                p.stepover = ParamLength::from_mm(2.0);
+                p.axial_boundary = groove_boundary;
+            }
+            ("2-linear lowered ceiling".to_string(), op)
+        }
+        OperationKind::Rotary4AxisSim => {
+            let mut op = Operation::new("op_full", "4Ax Full Top", OperationKind::Rotary4AxisSim);
+            op.tool_id = Some(ball_6mm.id.clone());
+            op.passes.multiple_depths = true;
+            op.passes.max_stepdown = ParamLength::from_mm(stepdown);
+            op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+            op.strategy = Some(StrategyParams::Rotary4AxisSim(Rotary4AxisSimParams {
+                pattern: Rotary4AxisPattern::SimultaneousSpiral,
+                tilt_mode: RotaryTiltMode::SurfaceNormalAutoTilt,
+                stepover: ParamLength::from_mm(2.0),
+                axial_boundary: groove_boundary,
+                ..Default::default()
+            }));
+            ("4-axis lowered ceiling".to_string(), op)
+        }
+        other => {
+            return Err(StepError::InvalidParameter(format!(
+                "stepped radial top ceiling requires rotary-2-linear or rotary-4-axis-sim, got {other:?}"
+            )));
+        }
+    };
+    let mut op_low = op_full.clone();
+    op_low.id = "op_low".to_string();
+    op_low.heights.top = HeightSpec::new(HeightReference::WcsOrigin, lowered_r);
+    let _ = &mut op_full;
+
+    world.cam_rotary.stepped_ceiling = Some(SingleSteppedCeilingState {
+        label,
+        doc,
+        stl_bytes: stl,
+        tool: ball_6mm,
+        setup_cfg: setup,
+        op_full,
+        op_low,
+        pass_full: 0,
+        pass_low: 0,
+        proj_low: None,
+        cache_low: ToolpathCache::new(8),
+        sim_checks: Vec::new(),
+    });
+    Ok(())
+}
 
 pub(super) fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world
@@ -66,77 +198,54 @@ pub(super) fn when_gen_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
         .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
 
     let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
-    let mut proj_all = make_single_setup_project(
+    let mut proj_both = make_single_setup_project(
         "Stepped Ceiling Gen",
         model_ref,
         st.setup_cfg.clone(),
         Vec::new(),
         vec![st.tool.clone()],
-        vec![
-            st.op_2l_full.clone(),
-            st.op_2l_low.clone(),
-            st.op_4a_full.clone(),
-            st.op_4a_low.clone(),
-        ],
+        vec![st.op_full.clone(), st.op_low.clone()],
     );
-    let mut cache_all = ToolpathCache::new(16);
-    let out_all =
-        generate_for_project(world, &mut proj_all, &st.doc, 1, &mut cache_all, model_ref)?;
-    if !out_all.is_ok() {
+    let mut cache_both = ToolpathCache::new(8);
+    let out = generate_for_project(
+        world,
+        &mut proj_both,
+        &st.doc,
+        1,
+        &mut cache_both,
+        model_ref,
+    )?;
+    if !out.is_ok() {
         return Err(StepError::Execution(format!(
             "gen stepped ceiling failed: {:?}",
-            out_all.errors
+            out.errors
         )));
     }
-    let (_, tp_2l_full) = cache_all
-        .get_for_operation(&proj_all, 0, 0, 1)
-        .ok_or_else(|| StepError::MissingState("tp_2l_full".to_string()))?;
-    let (_, tp_2l_low) = cache_all
-        .get_for_operation(&proj_all, 0, 1, 1)
-        .ok_or_else(|| StepError::MissingState("tp_2l_low".to_string()))?;
-    let (_, tp_4a_full) = cache_all
-        .get_for_operation(&proj_all, 0, 2, 1)
-        .ok_or_else(|| StepError::MissingState("tp_4a_full".to_string()))?;
-    let (_, tp_4a_low) = cache_all
-        .get_for_operation(&proj_all, 0, 3, 1)
-        .ok_or_else(|| StepError::MissingState("tp_4a_low".to_string()))?;
+    let (_, tp_full) = cache_both
+        .get_for_operation(&proj_both, 0, 0, 1)
+        .ok_or_else(|| StepError::MissingState("tp_full".to_string()))?;
+    let (_, tp_low) = cache_both
+        .get_for_operation(&proj_both, 0, 1, 1)
+        .ok_or_else(|| StepError::MissingState("tp_low".to_string()))?;
 
-    st.pass_2l_full = tp_2l_full.stats.pass_count;
-    st.pass_2l_low = tp_2l_low.stats.pass_count;
-    st.pass_4a_full = tp_4a_full.stats.pass_count;
-    st.pass_4a_low = tp_4a_low.stats.pass_count;
+    st.pass_full = tp_full.stats.pass_count;
+    st.pass_low = tp_low.stats.pass_count;
 
-    // Seed single-op projects + caches for the lowered ceiling simulations using the already-generated toolpaths.
-    let proj_2l_low = make_single_setup_project(
-        "2-linear lowered ceiling",
+    let proj_low = make_single_setup_project(
+        &st.label,
         model_ref,
         st.setup_cfg.clone(),
         Vec::new(),
         vec![st.tool.clone()],
-        vec![st.op_2l_low.clone()],
+        vec![st.op_low.clone()],
     );
-    let mut cache_2l_low = ToolpathCache::new(8);
-    if let Some(hash) = cache_2l_low.snapshot_hashes(&proj_2l_low, 1).op_hash(0, 0) {
-        cache_2l_low.insert(st.op_2l_low.id.clone(), hash, tp_2l_low);
+    let mut cache_low = ToolpathCache::new(8);
+    if let Some(hash) = cache_low.snapshot_hashes(&proj_low, 1).op_hash(0, 0) {
+        cache_low.insert(st.op_low.id.clone(), hash, tp_low);
     }
 
-    let proj_4a_low = make_single_setup_project(
-        "4-axis lowered ceiling",
-        model_ref,
-        st.setup_cfg.clone(),
-        Vec::new(),
-        vec![st.tool.clone()],
-        vec![st.op_4a_low.clone()],
-    );
-    let mut cache_4a_low = ToolpathCache::new(8);
-    if let Some(hash) = cache_4a_low.snapshot_hashes(&proj_4a_low, 1).op_hash(0, 0) {
-        cache_4a_low.insert(st.op_4a_low.id.clone(), hash, tp_4a_low);
-    }
-
-    st.proj_2l_low = Some(proj_2l_low);
-    st.cache_2l_low = cache_2l_low;
-    st.proj_4a_low = Some(proj_4a_low);
-    st.cache_4a_low = cache_4a_low;
+    st.proj_low = Some(proj_low);
+    st.cache_low = cache_low;
     world.cam_rotary.stepped_ceiling = Some(st);
     Ok(())
 }
@@ -149,38 +258,32 @@ pub(super) fn when_sim_stepped_ceiling(world: &mut BddWorld) -> Result<(), StepE
         .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
 
     let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
-    let proj_2l = st
-        .proj_2l_low
+    let proj_low = st
+        .proj_low
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("proj_2l_low".to_string()))?;
-    let proj_4a = st
-        .proj_4a_low
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("proj_4a_low".to_string()))?;
+        .ok_or_else(|| StepError::MissingState("proj_low".to_string()))?;
 
     st.sim_checks.clear();
-    let mut sim_results = Vec::with_capacity(4);
-    for (label, proj_sim, cache_sim) in [
-        ("2-linear lowered ceiling", proj_2l, &st.cache_2l_low),
-        ("4-axis lowered ceiling", proj_4a, &st.cache_4a_low),
-    ] {
-        for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
-            let sim =
-                simulate_project_setup(world, proj_sim, &st.doc, cache_sim, model_ref, engine)?;
-            let err_rep = sim.error_report.as_ref().ok_or_else(|| {
-                StepError::Assertion(format!("{label} ({engine:?}): missing StockErrorReport"))
-            })?;
-            let max_allowed = match engine {
-                SimEngineKind::Heightmap => 0.015,
-                _ => 0.12,
-            };
-            st.sim_checks.push(CeilingSimMetric {
-                label: format!("{label} ({engine:?})"),
-                max_gouge_mm: err_rep.max_gouge_mm,
-                max_allowed_mm: max_allowed,
-            });
-            sim_results.push(sim);
-        }
+    let mut sim_results = Vec::with_capacity(2);
+    for engine in [SimEngineKind::Heightmap, SimEngineKind::TriDexel] {
+        let sim =
+            simulate_project_setup(world, proj_low, &st.doc, &st.cache_low, model_ref, engine)?;
+        let err_rep = sim.error_report.as_ref().ok_or_else(|| {
+            StepError::Assertion(format!(
+                "{} ({engine:?}): missing StockErrorReport",
+                st.label
+            ))
+        })?;
+        let max_allowed = match engine {
+            SimEngineKind::Heightmap => 0.015,
+            _ => 0.12,
+        };
+        st.sim_checks.push(CeilingSimMetric {
+            label: format!("{} ({engine:?})", st.label),
+            max_gouge_mm: err_rep.max_gouge_mm,
+            max_allowed_mm: max_allowed,
+        });
+        sim_results.push(sim);
     }
     world.driver_sim_results = sim_results;
     world.cam_rotary.stepped_ceiling = Some(st);
@@ -193,17 +296,10 @@ fn then_stepped_ceiling_reduces_passes(world: &mut BddWorld) -> Result<(), StepE
         .stepped_ceiling
         .as_ref()
         .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
-
-    if st.pass_2l_low >= st.pass_2l_full {
+    if st.pass_low >= st.pass_full {
         return Err(StepError::Assertion(format!(
-            "lowered radial top did not reduce 2-linear passes ({} vs {})",
-            st.pass_2l_low, st.pass_2l_full
-        )));
-    }
-    if st.pass_4a_low >= st.pass_4a_full {
-        return Err(StepError::Assertion(format!(
-            "lowered radial top did not reduce 4-axis passes ({} vs {})",
-            st.pass_4a_low, st.pass_4a_full
+            "{}: lowered radial top did not reduce passes ({} vs {})",
+            st.label, st.pass_low, st.pass_full
         )));
     }
     Ok(())
@@ -215,10 +311,9 @@ fn then_stepped_ceiling_within_gouge_tol(world: &mut BddWorld) -> Result<(), Ste
         .stepped_ceiling
         .as_ref()
         .ok_or_else(|| StepError::MissingState("stepped_ceiling".to_string()))?;
-
-    if st.sim_checks.len() < 4 {
+    if st.sim_checks.len() < 2 {
         return Err(StepError::Assertion(
-            "expected all 4 ceiling simulation checks to run".to_string(),
+            "expected both Heightmap and TriDexel ceiling simulation checks to run".to_string(),
         ));
     }
     for chk in &st.sim_checks {
@@ -232,63 +327,89 @@ fn then_stepped_ceiling_within_gouge_tol(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-// ── Scenario R7: Chuck keep-out guard on wrapped and indexed operations ──────────────────────────
+// ── Chuck keep-out guard (single mode + chuck end per outline row) ───────────────────────────────
 
-pub(super) fn when_attempt_gen_chuck_intruding(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut st = world
-        .cam_rotary
-        .chuck_guard_cases
-        .take()
-        .ok_or_else(|| StepError::MissingState("chuck_guard_cases".to_string()))?;
-    let model_ref = Some(("rotary_shaft.stl", st.stl_bytes.as_slice()));
-    st.results.clear();
-    for (setup, sketches, op, label) in &st.cases {
-        let mut proj = make_single_setup_project(
-            label,
-            model_ref,
-            setup.clone(),
-            sketches.clone(),
-            vec![st.tool.clone()],
-            vec![op.clone()],
-        );
-        let mut cache = ToolpathCache::new(8);
-        let out = generate_for_project(world, &mut proj, &st.doc, 1, &mut cache, model_ref)?;
-        st.results
-            .push((label.clone(), out.errors.into_iter().next().map(|(_, m)| m)));
-    }
-    world.cam_rotary.chuck_guard_cases = Some(st);
+fn given_rotary_chuck_end(world: &mut BddWorld, end: RotaryChuckEnd) -> Result<(), StepError> {
+    let chuck_len = world.rng.f64_step("chuck_length_mm", 18.0, 24.0, 2.0);
+    let setup = active_setup_mut(world)?;
+    setup.wcs.origin = WcsOriginMode::StockBoxPoint {
+        anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+    };
+    setup.stock = StockConfig::FixedCylinder {
+        axis: StockAxis::X,
+        diameter: ParamLength::from_mm(40.0),
+        length: ParamLength::from_mm(80.0),
+        axial_top_offset: ParamLength::from_mm(0.0),
+    };
+    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+    setup.rotary.axis = RotaryAxisKind::XAxis;
+    setup.rotary.chuck_end_positive = matches!(end, RotaryChuckEnd::PositiveU);
+    setup.rotary.chuck_length = ParamLength::from_mm(chuck_len);
+    setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
     Ok(())
 }
 
-pub(super) fn then_chuck_intruding_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = world
-        .cam_rotary
-        .chuck_guard_cases
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("chuck_guard_cases".to_string()))?;
-    if st.results.len() != 4 {
-        return Err(StepError::Assertion(format!(
-            "expected 4 chuck guard cases, got {}",
-            st.results.len()
-        )));
+fn given_rotary_pocket_intruding_chuck(
+    world: &mut BddWorld,
+    mode: RotaryChuckIntrusionMode,
+) -> Result<(), StepError> {
+    let setup_idx = world.cursor.require_setup_idx()?;
+    let flat_6mm = find_starter_flat_endmill(5.5, 6.5)?;
+    let tool_id = flat_6mm.id.clone();
+    let idx_angle = world.rng.f64_step("indexed_angle_deg", 30.0, 270.0, 30.0);
+    let cut_depth = world.rng.f64_step("cut_depth_mm", 1.5, 2.5, 0.5);
+
+    let (setup_id, chuck_pos) = {
+        let project = world
+            .project
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        let s = &project.setups[setup_idx];
+        (s.id.clone(), s.rotary.chuck_end_positive)
+    };
+    let x_center = if chuck_pos { 36.0 } else { -36.0 };
+    let sk = make_centered_rect_sketch(
+        "sk_chuck_hit",
+        "Chuck Hit",
+        &setup_id,
+        x_center,
+        0.0,
+        14.0,
+        14.0,
+    );
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&flat_6mm);
+        project.sketches.push(sk);
     }
-    for (label, err_msg) in &st.results {
-        match err_msg.as_deref() {
-            Some(reason) if reason.contains("chuck keep-out") => {}
-            other => {
-                return Err(StepError::Assertion(format!(
-                    "{label}: expected InvalidRotarySetup mentioning chuck keep-out, got {other:?}"
-                )));
-            }
-        }
-    }
+
+    let op = active_op_mut(world)?;
+    op.tool_id = Some(tool_id);
+    op.selections = vec![sketch_layer_all("sk_chuck_hit")];
+    op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+    op.heights.bottom = HeightSpec::new(HeightReference::StockTop, -cut_depth);
+    op.rotary = match mode {
+        RotaryChuckIntrusionMode::WrapCylinder => OperationRotaryMode::WrapCylinder {
+            wrap_radius: ParamLength::from_mm(20.0),
+            axial_offset: ParamLength::from_mm(0.0),
+            angle_offset_deg: 0.0,
+        },
+        RotaryChuckIntrusionMode::Indexed3Plus1 => OperationRotaryMode::Indexed3Plus1 {
+            angle_deg: idx_angle,
+        },
+    };
+    world.cam_2d.last_gen_errors.clear();
     Ok(())
 }
 
-// ── Scenario R8: WrapCylinder > 360° overlap warning ─────────────────────────────────────────────
+// ── WrapCylinder > 360° overlap warning ──────────────────────────────────────────────────────────
 
-pub(super) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
-    let tp = cached_toolpath(world, 0, 0, "wrap 360 toolpath")?;
+/// Verifies a wrapped-contour toolpath emitted a full-circumference (`360°`) overlap warning.
+/// Exposed publicly for negative unit testing.
+pub fn verify_wrap_over_360_warning(tp: &GeneratedToolpath) -> Result<(), StepError> {
     if !tp.warnings.iter().any(|w| w.contains("360°")) {
         return Err(StepError::Assertion(format!(
             "expected full-circumference (360°) overlap warning, got: {:?}",
@@ -298,7 +419,12 @@ pub(super) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-// ── Scenario R9: Rotary finishing with cusp-height control quality oracle ────────────────────────
+pub(crate) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {
+    let tp = cached_toolpath(world, 0, 0, "wrap 360 toolpath")?;
+    verify_wrap_over_360_warning(&tp)
+}
+
+// ── Rotary finishing with cusp-height control quality oracle ─────────────────────────────────────
 
 fn driver_sim_to_rotary_zone_metrics(
     sim: &DriverSimResult,
@@ -540,7 +666,7 @@ fn then_rotary_cusp_finishing_ok(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-// ── Scenario R10: Rotary stock simulation per-op metrology & monotonic tolerance sweep ───────────
+// ── Rotary stock simulation per-op metrology & monotonic tolerance sweep ─────────────────────────
 
 pub(super) fn when_run_rotary_metrology_sim(world: &mut BddWorld) -> Result<(), StepError> {
     let mut st = world

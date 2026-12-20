@@ -1,31 +1,44 @@
-@cam @materials @tools
-Feature: Global Tool Library and Physics-Derived Material Presets
+@cam @tools @materials
+Feature: Global Tool Library Availability and Physics-Derived Material Presets
   As a CNC Machinist
-  I want material mismatches to be flagged honestly with automatic physics-derived cutting presets, concrete preset saving, and global tool availability across machines
-  So that I can machine any workpiece material with any cutter in my shop safely without losing manual overrides or duplicating tools per machine
+  I want ChipCutter to flag workpiece material mismatches honestly, generate safe physics-derived cutting presets when a cutter lacks an authored preset for the active material, persist saved derived presets with canonical material IDs, and keep all built-in and custom cutters accessible across machine profiles
+  So that switching workpiece materials or machines never hides cutters or silently reuses unsafe cutting parameters
 
-  Scenario: Switching to a workpiece material without an authored preset flags the mismatch and upgrades to a physics-derived preset while preserving manual overrides
+  Scenario: Switching to a workpiece material without an authored preset reports the mismatch in summary and Advisor
     Given a project with an operation using a cutter without an authored cutting preset for the target workpiece material
-    When I apply a manual spindle override to the operation
-    And I switch the project workpiece material
+    And a manual spindle override is applied to the operation
+    When I switch the project workpiece material
     And I inspect the preset match summary and Machinability Advisor
-    And I apply matching cutting presets to existing operations
-    And I invoke undo
     Then the preset match summary and Machinability Advisor report the material mismatch
-    And applying matching presets upgrades the operation to a safe physics-derived cutting preset while preserving the manual spindle override
-    And undo-restores the prior cutting-preset
 
-  Scenario: Saving a physics-derived cutting preset onto a project tool persists cleanly across project save and reload
+  Scenario: Applying matching presets upgrades an uncovered material operation to a physics-derived preset while preserving manual overrides
+    Given a project with an operation using a cutter without an authored cutting preset for the target workpiece material
+    And a manual spindle override is applied to the operation
+    And the project workpiece material has been switched to the uncovered target material
+    When I apply matching cutting presets to existing operations
+    Then applying matching presets upgrades the operation to a safe physics-derived cutting preset while preserving the manual spindle override
+
+  Scenario: Undoing a physics-derived preset upgrade restores the operation's prior cutting preset
+    Given a project with an operation using a cutter without an authored cutting preset for the target workpiece material
+    And matching cutting presets were applied for the uncovered target workpiece material
+    When I invoke undo
+    Then the operation cutting preset reverts to its prior preset ID
+
+  Scenario: Saving a physics-derived cutting preset onto a project tool persists across project save and reload
     Given a project with an operation using a cutter without an authored cutting preset for the active workpiece material
     When I save the physics-derived cutting preset onto the project tool
     And I save the project file to disk and reload it
-    Then reloading the saved project preserves the configured state identically
+    Then the reloaded project preserves the saved cutting preset canonical material ID with Exact match quality
     And the saved cutting preset has safe cutting parameters within the machine limits
 
-  Scenario: Cutters from the global tool library remain available across machine switches while prioritizing the active machine's preferred tools
+  Scenario: Preferred tools for each active machine are prioritized in the global tool library
     Given a global tool library containing custom shop cutters alongside built-in machine tool sets
     When I inspect available cutters in the global tool library across machine profiles
-    And I assign non-preferred built-in and custom global cutters to operations on the active machine
-    And I switch the project to another machine profile and assign the custom global cutter to a new operation
     Then preferred tools for each active machine are prioritized in the global tool library
-    And non-preferred built-in and custom global cutters remain available and assignable across machine switches
+
+  Scenario: Non-preferred built-in and custom global cutters remain assignable across machine switches
+    Given a global tool library containing custom shop cutters alongside built-in machine tool sets
+    And available cutters have been inspected across machine profiles
+    When I assign non-preferred built-in and custom global cutters to operations on the active machine
+    And I switch the project to another machine profile and assign the custom global cutter to a new operation
+    Then non-preferred built-in and custom global cutters remain available and assignable across machine switches

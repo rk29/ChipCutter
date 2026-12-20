@@ -24,16 +24,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_waterline_adaptive_cusp_and_flats_verified,
     );
     reg.then(
-        "the even-stepdown 3D Waterline operation spaces all Z levels equally while the uneven-stepdown operation steps by maximum stepdown with a shorter final remainder level",
-        then_waterline_even_vs_uneven_verified,
+        "the even-stepdown 3D Waterline operation spaces all Z levels equally",
+        then_waterline_even_stepdown_verified,
+    );
+    reg.then(
+        "the uneven-stepdown 3D Waterline operation steps by maximum stepdown with a shorter final remainder level",
+        then_waterline_uneven_stepdown_verified,
     );
     reg.then(
         "the steep-walls-only 3D Waterline operation restricts cutting passes to steep wall zones",
         then_waterline_steep_walls_only_verified,
     );
     reg.then(
-        "the by-level climb 3D Waterline operation finishes each Z level across bosses in climb direction while the by-depth-region conventional operation finishes each boss stack in conventional direction",
-        then_waterline_ordering_and_cut_direction_verified,
+        "the by-level climb 3D Waterline operation finishes each Z level across bosses in climb direction",
+        then_waterline_by_level_climb_verified,
+    );
+    reg.then(
+        "the by-depth-region conventional 3D Waterline operation finishes each boss stack in conventional direction",
+        then_waterline_by_depth_region_conventional_verified,
     );
     reg.then(
         "the ramped 3D Waterline operation stays inside the model silhouette, preserves radial and axial stock-to-leave, and descends smoothly along contour-following ramps",
@@ -142,34 +150,21 @@ fn then_waterline_adaptive_cusp_and_flats_verified(world: &mut BddWorld) -> Resu
 // ── Scenario 2: Uniform Even vs. Uneven Stepdowns ────────────────────────────────────────────────
 
 /// Verifies `even_stepdowns = true` divides `[z_top_wcs, z_bottom_wcs]` into equal Z gaps
-/// (`<= max_stepdown_mm`), while `even_stepdowns = false` steps by `max_stepdown_mm` on every
-/// upper level with a strictly shorter final remainder step `expected_remainder_mm`.
-#[allow(clippy::too_many_arguments)]
-pub fn verify_waterline_even_vs_uneven_stepdowns(
+/// (`<= max_stepdown_mm`).
+pub fn verify_waterline_even_stepdowns(
     tp_even: &GeneratedToolpath,
-    tp_uneven: &GeneratedToolpath,
     z_top_wcs: f64,
     z_bottom_wcs: f64,
     max_stepdown_mm: f64,
-    expected_remainder_mm: f64,
     expected_level_count: usize,
 ) -> Result<(), StepError> {
     let even_levels = collect_finish_z_levels_desc(tp_even);
-    let uneven_levels = collect_finish_z_levels_desc(tp_uneven);
-
     if even_levels.len() != expected_level_count || even_levels.len() < 3 {
         return Err(StepError::Assertion(format!(
             "even-stepdown 3D Waterline expected {expected_level_count} Z levels, got {} ({even_levels:?})",
             even_levels.len()
         )));
     }
-    if uneven_levels.len() != expected_level_count || uneven_levels.len() < 3 {
-        return Err(StepError::Assertion(format!(
-            "uneven-stepdown 3D Waterline expected {expected_level_count} Z levels, got {} ({uneven_levels:?})",
-            uneven_levels.len()
-        )));
-    }
-
     let span = z_top_wcs - z_bottom_wcs;
     let expected_even_gap = span / expected_level_count as f64;
     let even_gaps = consecutive_z_gaps(z_top_wcs, &even_levels);
@@ -180,7 +175,25 @@ pub fn verify_waterline_even_vs_uneven_stepdowns(
             )));
         }
     }
+    Ok(())
+}
 
+/// Verifies `even_stepdowns = false` steps by `max_stepdown_mm` on every upper level with a
+/// strictly shorter final remainder step `expected_remainder_mm`.
+pub fn verify_waterline_uneven_stepdowns(
+    tp_uneven: &GeneratedToolpath,
+    z_top_wcs: f64,
+    max_stepdown_mm: f64,
+    expected_remainder_mm: f64,
+    expected_level_count: usize,
+) -> Result<(), StepError> {
+    let uneven_levels = collect_finish_z_levels_desc(tp_uneven);
+    if uneven_levels.len() != expected_level_count || uneven_levels.len() < 3 {
+        return Err(StepError::Assertion(format!(
+            "uneven-stepdown 3D Waterline expected {expected_level_count} Z levels, got {} ({uneven_levels:?})",
+            uneven_levels.len()
+        )));
+    }
     let uneven_gaps = consecutive_z_gaps(z_top_wcs, &uneven_levels);
     let upper_count = uneven_gaps.len().saturating_sub(1);
     for (idx, &g) in uneven_gaps[..upper_count].iter().enumerate() {
@@ -198,13 +211,41 @@ pub fn verify_waterline_even_vs_uneven_stepdowns(
             "uneven-stepdown 3D Waterline final remainder gap = {final_gap:.4} mm != expected {expected_remainder_mm:.4} mm (must be strictly < max_step {max_stepdown_mm:.3} mm)"
         )));
     }
-
     Ok(())
 }
 
-fn then_waterline_even_vs_uneven_verified(world: &mut BddWorld) -> Result<(), StepError> {
+/// Verifies `even_stepdowns = true` divides `[z_top_wcs, z_bottom_wcs]` into equal Z gaps
+/// (`<= max_stepdown_mm`), while `even_stepdowns = false` steps by `max_stepdown_mm` on every
+/// upper level with a strictly shorter final remainder step `expected_remainder_mm`.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_waterline_even_vs_uneven_stepdowns(
+    tp_even: &GeneratedToolpath,
+    tp_uneven: &GeneratedToolpath,
+    z_top_wcs: f64,
+    z_bottom_wcs: f64,
+    max_stepdown_mm: f64,
+    expected_remainder_mm: f64,
+    expected_level_count: usize,
+) -> Result<(), StepError> {
+    verify_waterline_even_stepdowns(
+        tp_even,
+        z_top_wcs,
+        z_bottom_wcs,
+        max_stepdown_mm,
+        expected_level_count,
+    )?;
+    verify_waterline_uneven_stepdowns(
+        tp_uneven,
+        z_top_wcs,
+        max_stepdown_mm,
+        expected_remainder_mm,
+        expected_level_count,
+    )
+}
+
+fn then_waterline_even_stepdown_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let (s_e, o_e) = world.cursor.op_by_tag(OpTag::WaterlineUniformEven)?;
-    let (s_u, o_u) = world.cursor.op_by_tag(OpTag::WaterlineUniformUneven)?;
     let p_e = world.cursor.op_params_by_tag(OpTag::WaterlineUniformEven)?;
     let z_top = p_e.cut_z_top_wcs.unwrap_or(0.0);
     let z_bottom = p_e
@@ -213,25 +254,30 @@ fn then_waterline_even_vs_uneven_verified(world: &mut BddWorld) -> Result<(), St
     let max_step = p_e
         .max_stepdown_mm
         .ok_or_else(|| StepError::MissingState("max_stepdown_mm".to_string()))?;
-    let rem_step = p_e
-        .remainder_stepdown_mm
-        .ok_or_else(|| StepError::MissingState("remainder_stepdown_mm".to_string()))?;
     let level_count = p_e
         .expected_level_count
         .ok_or_else(|| StepError::MissingState("expected_level_count".to_string()))?;
-
     let tp_even = cached_toolpath(world, s_e, o_e, "uniform-even-stepdown-waterline")?;
-    let tp_uneven = cached_toolpath(world, s_u, o_u, "uniform-uneven-stepdown-waterline")?;
+    verify_waterline_even_stepdowns(&tp_even, z_top, z_bottom, max_step, level_count)
+}
 
-    verify_waterline_even_vs_uneven_stepdowns(
-        &tp_even,
-        &tp_uneven,
-        z_top,
-        z_bottom,
-        max_step,
-        rem_step,
-        level_count,
-    )
+fn then_waterline_uneven_stepdown_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let (s_u, o_u) = world.cursor.op_by_tag(OpTag::WaterlineUniformUneven)?;
+    let p_u = world
+        .cursor
+        .op_params_by_tag(OpTag::WaterlineUniformUneven)?;
+    let z_top = p_u.cut_z_top_wcs.unwrap_or(0.0);
+    let max_step = p_u
+        .max_stepdown_mm
+        .ok_or_else(|| StepError::MissingState("max_stepdown_mm".to_string()))?;
+    let rem_step = p_u
+        .remainder_stepdown_mm
+        .ok_or_else(|| StepError::MissingState("remainder_stepdown_mm".to_string()))?;
+    let level_count = p_u
+        .expected_level_count
+        .ok_or_else(|| StepError::MissingState("expected_level_count".to_string()))?;
+    let tp_uneven = cached_toolpath(world, s_u, o_u, "uniform-uneven-stepdown-waterline")?;
+    verify_waterline_uneven_stepdowns(&tp_uneven, z_top, max_step, rem_step, level_count)
 }
 
 // ── Scenario 3: Slope-Angle Filtering & Empty-Band Error ─────────────────────────────────────────
@@ -335,19 +381,13 @@ struct BossContourPass {
 }
 
 /// Verifies `ByLevel` + `Climb` finishes each descending Z level across both bosses with CW
-/// external winding (`signed_swept_angle < 0`), while `ByDepthRegion` + `Conventional` completes
-/// one boss's full Z stack before retracting up to the second boss with CCW external winding
-/// (`signed_swept_angle > 0`).
-pub fn verify_waterline_ordering_and_cut_direction(
+/// external winding (`signed_swept_angle < 0`).
+pub fn verify_waterline_by_level_climb(
     tp_by_level_climb: &GeneratedToolpath,
-    tp_by_depth_conv: &GeneratedToolpath,
     boss_sep_half_mm: f64,
 ) -> Result<(), StepError> {
     let level_passes = extract_dual_boss_passes(tp_by_level_climb, boss_sep_half_mm)?;
-    let depth_passes = extract_dual_boss_passes(tp_by_depth_conv, boss_sep_half_mm)?;
-
     let level_zs = distinct_pass_zs(&level_passes);
-    let depth_zs = distinct_pass_zs(&depth_passes);
     if level_zs.len() < 3 || level_passes.len() < 6 {
         return Err(StepError::Assertion(format!(
             "ByLevel Climb 3D Waterline expected >= 3 Z levels and >= 6 boss passes, got {} levels / {} passes",
@@ -355,16 +395,6 @@ pub fn verify_waterline_ordering_and_cut_direction(
             level_passes.len()
         )));
     }
-    if depth_zs.len() < 3 || depth_passes.len() < 6 {
-        return Err(StepError::Assertion(format!(
-            "ByDepthRegion Conventional 3D Waterline expected >= 3 Z levels and >= 6 boss passes, got {} levels / {} passes",
-            depth_zs.len(),
-            depth_passes.len()
-        )));
-    }
-
-    // 1. ByLevel: Z sequence is globally monotonically non-increasing, switches between bosses
-    //    at every Z band, and every pass winds CW (Climb external boss: swept angle <= -0.95 * TAU).
     for (idx, w) in level_passes.windows(2).enumerate() {
         if w[1].z_wcs > w[0].z_wcs + 1e-3 {
             return Err(StepError::Assertion(format!(
@@ -393,9 +423,24 @@ pub fn verify_waterline_ordering_and_cut_direction(
             )));
         }
     }
+    Ok(())
+}
 
-    // 2. ByDepthRegion: completes Boss 1's full descending Z stack before a single switch + upward
-    //    Z jump to Boss 2's top Z level, and every pass winds CCW (Conventional external boss).
+/// Verifies `ByDepthRegion` + `Conventional` completes one boss's full Z stack before retracting
+/// up to the second boss with CCW external winding (`signed_swept_angle > 0`).
+pub fn verify_waterline_by_depth_region_conventional(
+    tp_by_depth_conv: &GeneratedToolpath,
+    boss_sep_half_mm: f64,
+) -> Result<(), StepError> {
+    let depth_passes = extract_dual_boss_passes(tp_by_depth_conv, boss_sep_half_mm)?;
+    let depth_zs = distinct_pass_zs(&depth_passes);
+    if depth_zs.len() < 3 || depth_passes.len() < 6 {
+        return Err(StepError::Assertion(format!(
+            "ByDepthRegion Conventional 3D Waterline expected >= 3 Z levels and >= 6 boss passes, got {} levels / {} passes",
+            depth_zs.len(),
+            depth_passes.len()
+        )));
+    }
     let depth_switches = count_boss_switches(&depth_passes);
     if depth_switches != 1 {
         return Err(StepError::Assertion(format!(
@@ -445,14 +490,33 @@ pub fn verify_waterline_ordering_and_cut_direction(
             )));
         }
     }
-
     Ok(())
 }
 
-fn then_waterline_ordering_and_cut_direction_verified(
+/// Verifies `ByLevel` + `Climb` and `ByDepthRegion` + `Conventional`.
+#[cfg(test)]
+pub fn verify_waterline_ordering_and_cut_direction(
+    tp_by_level_climb: &GeneratedToolpath,
+    tp_by_depth_conv: &GeneratedToolpath,
+    boss_sep_half_mm: f64,
+) -> Result<(), StepError> {
+    verify_waterline_by_level_climb(tp_by_level_climb, boss_sep_half_mm)?;
+    verify_waterline_by_depth_region_conventional(tp_by_depth_conv, boss_sep_half_mm)
+}
+
+fn then_waterline_by_level_climb_verified(world: &mut BddWorld) -> Result<(), StepError> {
+    let (s_lvl, o_lvl) = world.cursor.op_by_tag(OpTag::WaterlineByLevelClimb)?;
+    let features = world.cursor.require_model_features()?;
+    let [_px, _py, sep_half, _bhx, _bhy, _base_h, _boss_h] = features
+        .dual_boss_spec
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
+    let tp_level = cached_toolpath(world, s_lvl, o_lvl, "by-level-climb-waterline")?;
+    verify_waterline_by_level_climb(&tp_level, sep_half)
+}
+
+fn then_waterline_by_depth_region_conventional_verified(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    let (s_lvl, o_lvl) = world.cursor.op_by_tag(OpTag::WaterlineByLevelClimb)?;
     let (s_dep, o_dep) = world
         .cursor
         .op_by_tag(OpTag::WaterlineByDepthRegionConventional)?;
@@ -460,15 +524,13 @@ fn then_waterline_ordering_and_cut_direction_verified(
     let [_px, _py, sep_half, _bhx, _bhy, _base_h, _boss_h] = features
         .dual_boss_spec
         .ok_or_else(|| StepError::MissingState("ModelFeatures.dual_boss_spec".to_string()))?;
-
-    let tp_level = cached_toolpath(world, s_lvl, o_lvl, "by-level-climb-waterline")?;
     let tp_depth = cached_toolpath(
         world,
         s_dep,
         o_dep,
         "by-depth-region-conventional-waterline",
     )?;
-    verify_waterline_ordering_and_cut_direction(&tp_level, &tp_depth, sep_half)
+    verify_waterline_by_depth_region_conventional(&tp_depth, sep_half)
 }
 
 // ── Scenario 5: Boundary, Radial & Axial Stock-to-Leave, & Contour-Following Ramping ─────────────

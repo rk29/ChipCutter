@@ -16,7 +16,7 @@ use crate::{
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── 4th-axis rotary setup configuration ────────────────────────────────────────────────────
     reg.when(
-        "I enable a 4th-axis rotary setup with generated axis, centerline offset, clearance offset, and chuck dimensions",
+        "I enable a 4th-axis rotary setup with generated axis and chuck parameters",
         when_enable_rotary_setup,
     );
     reg.then(
@@ -242,7 +242,7 @@ fn when_assign_rotary_op_to_3axis_setup(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-fn then_validation_fails_with_rotary_requirement_error(
+pub(super) fn then_validation_fails_with_rotary_requirement_error(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let report = world

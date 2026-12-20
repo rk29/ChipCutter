@@ -6,6 +6,7 @@
 //! extract and validate every token deterministically.
 
 mod cad_cam_post;
+mod cam_p48;
 mod cli_mcp_p45;
 mod contextual;
 mod gui_bridge_viewport_p45;
@@ -21,6 +22,7 @@ mod setups_sim;
 use crate::registry::StepRegistry;
 
 pub use cad_cam_post::*;
+pub use cam_p48::*;
 pub use cli_mcp_p45::*;
 pub use contextual::*;
 pub use gui_bridge_viewport_p45::*;
@@ -45,6 +47,7 @@ pub fn register_all(reg: &mut StepRegistry) {
     remediation_r2_p45::register(reg);
     setups_sim::register(reg);
     cad_cam_post::register(reg);
+    cam_p48::register(reg);
     contextual::register(reg);
     p47_params::register(reg);
 }

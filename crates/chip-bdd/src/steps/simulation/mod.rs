@@ -18,6 +18,7 @@ use crate::{
 pub use setup_sim::{
     verify_max_gouge_within_tolerance, verify_uncut_tab_bridges_in_stock,
     verify_zero_critical_diagnostics_in_results, verify_zero_fixture_collisions_in_results,
+    verify_zero_rapid_into_stock_in_results,
 };
 pub use state::{RotarySimCase, SimulationState};
 pub use volumetric_and_collision::{verify_diagnostics_contain, verify_diagnostics_lack_kinds};
