@@ -33,7 +33,6 @@ fn pump_sample_until_ready(
     app.trigger_welcome_action_headless(WelcomeGalleryAction::LoadSample(sample), ctx);
 
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut frames = 0usize;
     loop {
         *t += 0.05;
         let mut out = ctx.run_ui(
@@ -47,13 +46,14 @@ fn pump_sample_until_ready(
             },
         );
         out.textures_delta.clear();
-        frames += 1;
 
-        let (has_model, gen_busy, sim_busy, remesh_busy, sim_ready) =
+        let (has_model, loading, auto_sim_pending, gen_busy, sim_busy, remesh_busy, sim_ready) =
             app.active_tab()
-                .map_or((false, false, false, false, false), |tab| {
+                .map_or((false, false, false, false, false, false, false), |tab| {
                     (
                         tab.assets.model.is_some(),
+                        tab.workers.loading_in_flight,
+                        tab.overlay_prefs.auto_sim_after_gen,
                         tab.workers.dispatcher.is_busy(),
                         tab.sim_panel.is_busy(),
                         tab.sim_panel.is_remeshing(),
@@ -61,12 +61,19 @@ fn pump_sample_until_ready(
                             && tab.highlight.sim_stock_source.is_some(),
                     )
                 });
-        if has_model && !gen_busy && !sim_busy && !remesh_busy && (sim_ready || frames > 160) {
+        if has_model
+            && !loading
+            && !auto_sim_pending
+            && !gen_busy
+            && !sim_busy
+            && !remesh_busy
+            && sim_ready
+        {
             break;
         }
         assert!(
             Instant::now() <= deadline,
-            "timed out loading sample {sample:?}: has_model={has_model} gen_busy={gen_busy} sim_busy={sim_busy} remesh_busy={remesh_busy} sim_ready={sim_ready}"
+            "timed out loading sample {sample:?}: has_model={has_model} loading={loading} auto_sim_pending={auto_sim_pending} gen_busy={gen_busy} sim_busy={sim_busy} remesh_busy={remesh_busy} sim_ready={sim_ready}"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -87,8 +94,12 @@ fn assert_steady_state_zero_rebuilds(
 
     let mut vp = ViewportRenderer::new(device);
 
-    // Warm up 8 frames so initial egui fade/layout settle and initial GPU uploads complete.
-    for _ in 0..8 {
+    // Warm up until initial egui widget animations (e.g. `ScrollArea` scrollbar fade over
+    // `style.animation_time`) and initial GPU uploads have fully settled (bounded at 32 frames =
+    // ~0.51s simulated time so an infinite repaint loop still fails fast here).
+    let mut consecutive_idle = 0usize;
+    let mut last_warmup_delay = Duration::ZERO;
+    for w_idx in 0..32 {
         t += 0.016;
         let mut out = ctx.run_ui(
             egui::RawInput {
@@ -101,6 +112,11 @@ fn assert_steady_state_zero_rebuilds(
             },
         );
         out.textures_delta.clear();
+        last_warmup_delay = out
+            .viewport_output
+            .values()
+            .next()
+            .map_or(Duration::MAX, |v| v.repaint_delay);
         let tab = app.active_tab().expect("active tab");
         let doc_pair = tab
             .assets
@@ -115,7 +131,20 @@ fn assert_steady_state_zero_rebuilds(
             &tab.highlight,
             tab.project.display_units,
         );
+        if last_warmup_delay >= Duration::from_secs(1) && ctx.repaint_causes().is_empty() {
+            consecutive_idle += 1;
+            if w_idx >= 3 && consecutive_idle >= 2 {
+                break;
+            }
+        } else {
+            consecutive_idle = 0;
+        }
     }
+    assert!(
+        consecutive_idle >= 2,
+        "{label}: UI did not settle to idle within 32 warmup frames (last_delay={last_warmup_delay:?}, causes={:?})",
+        ctx.repaint_causes()
+    );
 
     let initial_rev = app
         .active_tab()
@@ -134,8 +163,9 @@ fn assert_steady_state_zero_rebuilds(
 
     let mut ui_ms_samples = Vec::with_capacity(20);
     let mut continuous_repaints = 0usize;
+    let mut unexpected_repaint_diagnostics: Vec<String> = Vec::new();
 
-    for _ in 0..20 {
+    for frame_idx in 0..20 {
         t += 0.016;
         let t0 = Instant::now();
         let mut out = ctx.run_ui(
@@ -151,13 +181,18 @@ fn assert_steady_state_zero_rebuilds(
         out.textures_delta.clear();
         ui_ms_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
 
-        if out
+        if let Some(delay) = out
             .viewport_output
             .values()
             .next()
-            .is_some_and(|v| v.repaint_delay < Duration::from_secs(1))
+            .map(|v| v.repaint_delay)
+            .filter(|&d| d < Duration::from_secs(1))
         {
             continuous_repaints += 1;
+            unexpected_repaint_diagnostics.push(format!(
+                "frame {frame_idx}: delay={delay:?}, causes={:?}",
+                ctx.repaint_causes()
+            ));
         }
 
         let tab = app.active_tab().expect("active tab");
@@ -207,7 +242,7 @@ fn assert_steady_state_zero_rebuilds(
     );
     assert_eq!(
         continuous_repaints, 0,
-        "{label}: steady-state idle frames must not continuously request repaints"
+        "{label}: steady-state idle frames must not continuously request repaints: {unexpected_repaint_diagnostics:?}"
     );
 
     // Budget stays tight in both debug and release builds (was 131-952 ms/f in release and
