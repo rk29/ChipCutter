@@ -110,8 +110,8 @@ fn frozen_macro_enum_variant_ceilings() {
     let checks: &[(&str, usize, &str)] = &[
         (
             "OpPassModifier",
-            112, // Ratchet target: 112 -> <= 95 by p48-m6 (never extend)
-            "frozen macro-enum ceiling; ratchet down in p48-m2/p48-m3",
+            108, // Ratcheted 112 -> 108 in p48-m2; target <= 95 by p48-m6 (never extend)
+            "frozen macro-enum ceiling; ratchet down in p48-m3",
         ),
         ("CliWorkflowKind", 0, "retired workflow-macro enum"),
         ("McpToolGroup", 0, "retired workflow-macro enum"),
@@ -119,7 +119,11 @@ fn frozen_macro_enum_variant_ceilings() {
         ("WorkspaceShortcutKind", 0, "retired workflow-macro enum"),
         ("GuiModalKind", 0, "retired workflow-macro enum"),
         ("SampleCategoryKind", 5, "shrunk ceiling; never extend"),
-        ("InvalidAssetFixture", 10, "shrunk ceiling; never extend"),
+        (
+            "InvalidAssetFixture",
+            3,
+            "ratcheted 10 -> 3 in p48-m2; never extend",
+        ),
     ];
 
     let mut violations = Vec::new();
@@ -298,9 +302,8 @@ fn try_interceptor_count_never_regresses() {
     // Track every `fn try_` function in `steps/` on a strictly shrinking allowlist.
     // Phase 48 ratchet target: `MAX_TOTAL_TRY_FNS`: 49 -> <= 35 by `p48-m6` as legacy
     // dual-project and pass-hook interceptors are retired across `p48-m2`–`p48-m5`.
-    const MAX_TOTAL_TRY_FNS: usize = 49;
+    const MAX_TOTAL_TRY_FNS: usize = 39;
     const LEGACY_TRY_FN_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cad/mesh_formats_p44.rs", 2, "p48-m2"),
         ("cam_2d/mod.rs", 1, "legacy hook (never extend)"),
         (
             "cam_2d/tools_and_fusion.rs",
@@ -332,20 +335,18 @@ fn try_interceptor_count_never_regresses() {
             4,
             "legacy hook (never extend)",
         ),
-        ("post/dialects_and_split.rs", 1, "p48-m2"),
-        ("post/mod.rs", 1, "p48-m2"),
-        ("post/profile_guards.rs", 1, "p48-m2"),
-        ("post/thread_mill.rs", 1, "p48-m2"),
-        ("project.rs", 1, "p48-m2"),
-        ("project_p44.rs", 1, "p48-m2"),
         (
             "setups/expanded_workholding.rs",
             1,
             "legacy hook (never extend)",
         ),
         ("setups/mod.rs", 1, "legacy hook (never extend)"),
-        ("simulation/mod.rs", 1, "p48-m2"),
-        ("simulation/volumetric_and_collision.rs", 3, "p48-m2"),
+        ("simulation/mod.rs", 1, "rotary cl_override sub-dispatch"),
+        (
+            "simulation/volumetric_and_collision.rs",
+            1,
+            "rotary cl_override sub-dispatch",
+        ),
         ("sketches.rs", 1, "p48-m3"),
         ("sketches_p44.rs", 1, "p48-m3"),
     ];

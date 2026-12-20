@@ -20,6 +20,14 @@ use crate::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── behavior/post/thread_mill_posting.feature ────────────────────────────────────────────
+    reg.given(
+        "a pure-2d helical thread-milling project with internal hole and external boss operations",
+        setup_internal_and_external_thread_mill_ops,
+    );
+    reg.when_param(
+        "I post G-code using a {mode:ThreadMillArcMode} thread-milling post-processor",
+        when_post_thread_mill_for_mode,
+    );
     reg.then_param(
         "the {mode:ThreadMillArcMode} thread milling G-code emits valid helical passes within line-length limits",
         then_verify_thread_mill_posting_for_mode,
@@ -412,14 +420,14 @@ pub(crate) fn setup_internal_and_external_thread_mill_ops(
     Ok(())
 }
 
-pub(super) fn try_post_thread_mill(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.post_state.thread_tool.is_some() {
-        return Some((|| {
-            when_post_thread_mill_arc_splitting(world)?;
-            when_post_thread_mill_native_helical(world)
-        })());
+fn when_post_thread_mill_for_mode(
+    world: &mut BddWorld,
+    mode: ThreadMillArcMode,
+) -> Result<(), StepError> {
+    match mode {
+        ThreadMillArcMode::NativeHelical => when_post_thread_mill_native_helical(world),
+        ThreadMillArcMode::ArcSplitting => when_post_thread_mill_arc_splitting(world),
     }
-    None
 }
 
 fn when_post_thread_mill_arc_splitting(world: &mut BddWorld) -> Result<(), StepError> {
@@ -514,21 +522,19 @@ fn then_verify_thread_mill_arc_splitting_posting(world: &mut BddWorld) -> Result
         .thread_tool
         .as_ref()
         .ok_or_else(|| StepError::Execution("missing thread mill tool".to_string()))?;
-    let native = world
+    // Each unsplit 360-degree revolution emits 2 x 180-degree arcs across internal + external
+    // threads (4 * revs baseline); 90-degree splitting must emit strictly more helical arc blocks.
+    let unsplit_baseline = world
         .post_state
         .thread_posted_native
         .as_ref()
-        .ok_or_else(|| StepError::Execution("missing native helical post output".to_string()))?;
-    let native_nc = native
-        .2
-        .first()
-        .ok_or_else(|| StepError::Execution("missing native helical output file".to_string()))?
-        .content
-        .as_str();
-    let native_helical_count = count_helical_arc_lines(native_nc);
+        .and_then(|(_, _, files)| files.first())
+        .map_or(4 * world.post_state.thread_revs, |f| {
+            count_helical_arc_lines(&f.content)
+        });
     verify_thread_mill_arc_splitting_post(
         &world.post_state.thread_posted_split,
-        native_helical_count,
+        unsplit_baseline,
         tm.tool_number,
     )
 }

@@ -34,7 +34,13 @@ use crate::{
     builders::geometry::build_stored_zip_bytes,
     driver::{DriverBundleRoundtripOutcome, DriverProjectOpenOutcome, DriverUnsafeBundleError},
     registry::{StepError, StepRegistry},
-    steps::cad::build_parametric_plate_step,
+    steps::{
+        cad::build_parametric_plate_step,
+        params::{
+            InvalidProjectFileFault, PortableBundleErrorKind, PortableBundleFault,
+            ProjectOpenErrorKind,
+        },
+    },
     world::BddWorld,
 };
 
@@ -62,10 +68,6 @@ pub struct ProjectState {
     pub future_open_outcome: Option<DriverProjectOpenOutcome>,
 
     // CAD changed vs missing validation
-    pub modified_cad_dir: Option<PathBuf>,
-    pub modified_cad_project: Option<ProjectDocument>,
-    pub missing_cad_dir: Option<PathBuf>,
-    pub missing_cad_project: Option<ProjectDocument>,
     pub modified_cad_report: Option<ProjectValidationReport>,
     pub missing_cad_report: Option<ProjectValidationReport>,
 
@@ -123,9 +125,34 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_legacy_project_migrated,
     );
 
+    reg.given_param(
+        "an invalid {fault:InvalidProjectFileFault} project file on disk",
+        given_invalid_project_file,
+    );
+    reg.when_param(
+        "I attempt to open the invalid {fault:InvalidProjectFileFault} project file",
+        when_attempt_open_single_invalid_project_file,
+    );
+    reg.then_param(
+        "opening the project file fails with {err:ProjectOpenErrorKind}",
+        then_opening_project_file_fails_with,
+    );
+
     reg.given(
-        "a saved project whose referenced CAD file was modified on disk and a saved project whose referenced CAD file is missing",
-        given_modified_and_missing_cad_projects,
+        "a saved project whose referenced CAD file was modified on disk",
+        given_modified_cad_project,
+    );
+    reg.given(
+        "a saved project whose referenced CAD file is missing on disk",
+        given_missing_cad_project,
+    );
+    reg.then(
+        "project validation reports a cad-checksum-mismatch warning",
+        then_validation_warns_about_modified_cad_file,
+    );
+    reg.then(
+        "project validation reports a missing-model-file error",
+        then_validation_reports_error_for_missing_cad_file,
     );
 
     // File 5: portable_chipz_bundles.feature
@@ -141,11 +168,27 @@ pub fn register(reg: &mut StepRegistry) {
         "the unpacked bundle preserves the CAD model, sketch, custom post-processor profile, and custom machine profile",
         then_verify_unpacked_chipz_bundle,
     );
+    reg.given_param(
+        "an invalid {fault:PortableBundleFault} archive on disk",
+        given_invalid_chipz_bundle_fault,
+    );
+    reg.when_param(
+        "I attempt to unpack the invalid {fault:PortableBundleFault} archive",
+        when_attempt_unpack_single_chipz_bundle_fault,
+    );
+    reg.then_param(
+        "unpacking the portable bundle fails with {err:PortableBundleErrorKind}",
+        then_unpacking_portable_bundle_fails_with,
+    );
 
     // Built-in sample persistence (`builtin_sample_persistence.feature`)
     reg.given(
         "a built-in sample project with synthetic part and fixture geometry",
         given_builtin_sample_project_with_part_and_fixture,
+    );
+    reg.given(
+        "a reloaded built-in sample project with synthetic part and fixture geometry",
+        given_reloaded_builtin_sample_project_with_part_and_fixture,
     );
     reg.then(
         "the reloaded project restores both the part and fixture geometry without missing file errors",
@@ -427,9 +470,6 @@ fn given_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn when_open_legacy_project_file(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = super::project_p44::try_open_authentic_legacy_projects(world) {
-        return res;
-    }
     let path = world
         .project_state
         .legacy_path
@@ -484,44 +524,69 @@ fn then_verify_legacy_project_migrated(world: &mut BddWorld) -> Result<(), StepE
 
 // ── Corrupted & unsupported future project versions ──────────────────────────────────────────────
 
-pub(crate) fn given_corrupted_and_future_project_files(
+fn given_invalid_project_file(
     world: &mut BddWorld,
+    fault: InvalidProjectFileFault,
 ) -> Result<(), StepError> {
-    let future_delta = world.rng.u32_range("future_schema_delta", 1, 50);
-    let future_ver = ProjectDocument::CURRENT_SCHEMA_VERSION + future_delta;
     let dir = alloc_temp_dir(world, "bdd_proj_invalid")?;
-
-    let corrupt_path = dir.join("corrupted.chip.toml");
-    std::fs::write(
-        &corrupt_path,
-        "schema_version = 3\nproject_name = \"Truncated\n[[setups]\n",
-    )
-    .map_err(|e| StepError::Execution(format!("write corrupt project: {e}")))?;
-
-    let base = ProjectDocument::new("Future Schema Project");
-    let toml = base
-        .to_toml_string()
-        .map_err(|e| StepError::Execution(format!("serialize future template: {e}")))?;
-    let needle = format!(
-        "schema_version = {}",
-        ProjectDocument::CURRENT_SCHEMA_VERSION
-    );
-    let future_toml = toml.replacen(&needle, &format!("schema_version = {future_ver}"), 1);
-    let future_path = dir.join("future.chip.toml");
-    std::fs::write(&future_path, future_toml)
-        .map_err(|e| StepError::Execution(format!("write future project: {e}")))?;
-
-    world.project_state.corrupt_path = Some(corrupt_path);
-    world.project_state.future_path = Some(future_path);
-    world.project_state.future_version_written = future_ver;
+    match fault {
+        InvalidProjectFileFault::CorruptedProjectToml => {
+            let corrupt_path = dir.join("corrupted.chip.toml");
+            std::fs::write(
+                &corrupt_path,
+                "schema_version = 3\nproject_name = \"Truncated\n[[setups]\n",
+            )
+            .map_err(|e| StepError::Execution(format!("write corrupt project: {e}")))?;
+            world.project_state.corrupt_path = Some(corrupt_path);
+        }
+        InvalidProjectFileFault::UnsupportedFutureSchema => {
+            let future_delta = world.rng.u32_range("future_schema_delta", 1, 50);
+            let future_ver = ProjectDocument::CURRENT_SCHEMA_VERSION + future_delta;
+            let base = ProjectDocument::new("Future Schema Project");
+            let toml = base
+                .to_toml_string()
+                .map_err(|e| StepError::Execution(format!("serialize future template: {e}")))?;
+            let needle = format!(
+                "schema_version = {}",
+                ProjectDocument::CURRENT_SCHEMA_VERSION
+            );
+            let future_toml = toml.replacen(&needle, &format!("schema_version = {future_ver}"), 1);
+            let future_path = dir.join("future.chip.toml");
+            std::fs::write(&future_path, future_toml)
+                .map_err(|e| StepError::Execution(format!("write future project: {e}")))?;
+            world.project_state.future_path = Some(future_path);
+            world.project_state.future_version_written = future_ver;
+        }
+    }
     Ok(())
 }
 
-pub(crate) fn when_attempt_open_invalid_project_files(
+fn when_attempt_open_single_invalid_project_file(
     world: &mut BddWorld,
+    fault: InvalidProjectFileFault,
 ) -> Result<(), StepError> {
-    when_attempt_open_corrupted_project_file(world)?;
-    when_attempt_open_future_project_file(world)
+    match fault {
+        InvalidProjectFileFault::CorruptedProjectToml => {
+            when_attempt_open_corrupted_project_file(world)
+        }
+        InvalidProjectFileFault::UnsupportedFutureSchema => {
+            when_attempt_open_future_project_file(world)
+        }
+    }
+}
+
+fn then_opening_project_file_fails_with(
+    world: &mut BddWorld,
+    err: ProjectOpenErrorKind,
+) -> Result<(), StepError> {
+    match err {
+        ProjectOpenErrorKind::TomlParseError => {
+            then_corrupted_project_fails_with_parse_error(world)
+        }
+        ProjectOpenErrorKind::UnsupportedSchemaVersion => {
+            then_future_project_fails_with_unsupported_version_error(world)
+        }
+    }
 }
 
 fn when_attempt_open_corrupted_project_file(world: &mut BddWorld) -> Result<(), StepError> {
@@ -606,13 +671,12 @@ pub(crate) fn then_future_project_fails_with_unsupported_version_error(
 
 // ── CAD modified on disk (warning) vs missing on disk (error) ────────────────────────────────────
 
-fn given_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_modified_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
     let lx = world.rng.f64_step("cad_check_x_mm", 44.0, 68.0, 4.0);
     let ly = world.rng.f64_step("cad_check_y_mm", 32.0, 52.0, 4.0);
     let lz = world.rng.f64_step("cad_check_z_mm", 10.0, 16.0, 2.0);
     let delta_x = world.rng.f64_step("cad_check_delta_x_mm", 4.0, 12.0, 2.0);
 
-    // Project A: CAD file modified on disk after saving project
     let dir_mod = alloc_temp_dir(world, "bdd_cad_modified")?;
     let step_v1 = build_parametric_plate_step("part_a.step", [lx, ly, lz], 0.0, &[], &[], false)?;
     let sha_v1 = compute_sha256_hex(step_v1.as_bytes());
@@ -629,8 +693,22 @@ fn given_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), S
         .save_to_path(&dir_mod.join("job_a.chip.toml"))
         .map_err(|e| StepError::Execution(format!("save modified CAD project: {e}")))?;
 
-    // Project B: CAD file missing on disk
+    world.project = Some(proj_mod);
+    world.cad_doc = None;
+    world.primary_model_bytes = None;
+    world.project_state.active_validation_dir = Some(dir_mod);
+    Ok(())
+}
+
+fn given_missing_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
+    let lx = world.rng.f64_step("cad_check_x_mm", 44.0, 68.0, 4.0);
+    let ly = world.rng.f64_step("cad_check_y_mm", 32.0, 52.0, 4.0);
+    let lz = world.rng.f64_step("cad_check_z_mm", 10.0, 16.0, 2.0);
+
     let dir_miss = alloc_temp_dir(world, "bdd_cad_missing")?;
+    let step_v1 = build_parametric_plate_step("part_a.step", [lx, ly, lz], 0.0, &[], &[], false)?;
+    let sha_v1 = compute_sha256_hex(step_v1.as_bytes());
+
     let mut proj_miss = ProjectDocument::new("Missing CAD Project");
     proj_miss
         .models
@@ -639,67 +717,10 @@ fn given_modified_and_missing_cad_projects(world: &mut BddWorld) -> Result<(), S
         .save_to_path(&dir_miss.join("job_b.chip.toml"))
         .map_err(|e| StepError::Execution(format!("save missing CAD project: {e}")))?;
 
-    world.project_state.modified_cad_dir = Some(dir_mod);
-    world.project_state.modified_cad_project = Some(proj_mod);
-    world.project_state.missing_cad_dir = Some(dir_miss);
-    world.project_state.missing_cad_project = Some(proj_miss);
-    world.cam_2d.expected_validation_warning = Some(then_validation_warns_about_modified_cad_file);
-    world.cam_2d.expected_validation_error =
-        Some(then_validation_reports_error_for_missing_cad_file);
-    Ok(())
-}
-
-pub(crate) fn try_validate_modified_and_missing_cad(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.project_state.modified_cad_project.is_some()
-        && world.project_state.missing_cad_project.is_some()
-    {
-        return Some((|| {
-            when_validate_modified_cad_project(world)?;
-            when_validate_missing_cad_project(world)
-        })());
-    }
-    None
-}
-
-fn when_validate_modified_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj_mod = world
-        .project_state
-        .modified_cad_project
-        .clone()
-        .ok_or_else(|| StepError::MissingState("modified_cad_project".to_string()))?;
-    let dir_mod = world
-        .project_state
-        .modified_cad_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("modified_cad_dir".to_string()))?;
-
-    let rep_mod = world
-        .driver
-        .validate_project(&proj_mod, Some(&dir_mod), None, None, None)?;
-    world.mark_driver_exercised();
-    world.project_state.modified_cad_report = Some(rep_mod);
-    Ok(())
-}
-
-fn when_validate_missing_cad_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj_miss = world
-        .project_state
-        .missing_cad_project
-        .clone()
-        .ok_or_else(|| StepError::MissingState("missing_cad_project".to_string()))?;
-    let dir_miss = world
-        .project_state
-        .missing_cad_dir
-        .clone()
-        .ok_or_else(|| StepError::MissingState("missing_cad_dir".to_string()))?;
-
-    let rep_miss = world
-        .driver
-        .validate_project(&proj_miss, Some(&dir_miss), None, None, None)?;
-    world.mark_driver_exercised();
-    world.project_state.missing_cad_report = Some(rep_miss);
+    world.project = Some(proj_miss);
+    world.cad_doc = None;
+    world.primary_model_bytes = None;
+    world.project_state.active_validation_dir = Some(dir_miss);
     Ok(())
 }
 
@@ -750,10 +771,11 @@ pub fn verify_modified_and_missing_cad_diagnostics(
 
 fn then_validation_warns_about_modified_cad_file(world: &mut BddWorld) -> Result<(), StepError> {
     let mod_rep = world
-        .project_state
-        .modified_cad_report
+        .cam_2d
+        .validation_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("modified_cad_report".to_string()))?;
+        .or(world.project_state.modified_cad_report.as_ref())
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_modified_cad_warning(mod_rep)
 }
 
@@ -761,10 +783,11 @@ fn then_validation_reports_error_for_missing_cad_file(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
     let miss_rep = world
-        .project_state
-        .missing_cad_report
+        .cam_2d
+        .validation_report
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing_cad_report".to_string()))?;
+        .or(world.project_state.missing_cad_report.as_ref())
+        .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
     verify_missing_cad_error(miss_rep)
 }
 
@@ -988,40 +1011,65 @@ fn then_verify_unpacked_chipz_bundle(world: &mut BddWorld) -> Result<(), StepErr
 
 // ── Corrupted & path-traversal `.chipz` rejection ────────────────────────────────────────────────
 
-pub(crate) fn given_corrupted_and_path_traversal_chipz_bundles(
+fn given_invalid_chipz_bundle_fault(
     world: &mut BddWorld,
+    fault: PortableBundleFault,
 ) -> Result<(), StepError> {
-    let suffix = world.rng.u32_range("zipslip_suffix", 100, 999);
     let dir = alloc_temp_dir(world, "bdd_chipz_unsafe")?;
-
-    let corrupt_path = dir.join("corrupted.chipz");
-    std::fs::write(&corrupt_path, b"NOT_A_VALID_CHIPZ_ARCHIVE_PAYLOAD")
-        .map_err(|e| StepError::Execution(format!("write corrupt chipz: {e}")))?;
-
-    let escape_fname = format!("escaped_payload_{suffix}.txt");
-    let traversal_entry = format!("../{escape_fname}");
-    let dummy_proj = ProjectDocument::new("Traversal Test")
-        .to_toml_string()
-        .map_err(|e| StepError::Execution(format!("serialize dummy project: {e}")))?;
-    let zip_bytes = build_stored_zip_bytes(&[
-        ("project.chip.toml", dummy_proj.as_bytes()),
-        (&traversal_entry, b"malicious payload"),
-    ]);
-    let traversal_path = dir.join("traversal.chipz");
-    std::fs::write(&traversal_path, zip_bytes)
-        .map_err(|e| StepError::Execution(format!("write traversal chipz: {e}")))?;
-
-    world.project_state.corrupt_chipz_path = Some(corrupt_path);
-    world.project_state.traversal_chipz_path = Some(traversal_path);
-    world.project_state.traversal_escape_filename = escape_fname;
+    match fault {
+        PortableBundleFault::CorruptedChipzBundle => {
+            let corrupt_path = dir.join("corrupted.chipz");
+            std::fs::write(&corrupt_path, b"NOT_A_VALID_CHIPZ_ARCHIVE_PAYLOAD")
+                .map_err(|e| StepError::Execution(format!("write corrupt chipz: {e}")))?;
+            world.project_state.corrupt_chipz_path = Some(corrupt_path);
+        }
+        PortableBundleFault::PathTraversalChipzBundle => {
+            let suffix = world.rng.u32_range("zipslip_suffix", 100, 999);
+            let escape_fname = format!("escaped_payload_{suffix}.txt");
+            let traversal_entry = format!("../{escape_fname}");
+            let dummy_proj = ProjectDocument::new("Traversal Test")
+                .to_toml_string()
+                .map_err(|e| StepError::Execution(format!("serialize dummy project: {e}")))?;
+            let zip_bytes = build_stored_zip_bytes(&[
+                ("project.chip.toml", dummy_proj.as_bytes()),
+                (&traversal_entry, b"malicious payload"),
+            ]);
+            let traversal_path = dir.join("traversal.chipz");
+            std::fs::write(&traversal_path, zip_bytes)
+                .map_err(|e| StepError::Execution(format!("write traversal chipz: {e}")))?;
+            world.project_state.traversal_chipz_path = Some(traversal_path);
+            world.project_state.traversal_escape_filename = escape_fname;
+        }
+    }
     Ok(())
 }
 
-pub(crate) fn when_attempt_unpack_invalid_chipz_bundles(
+fn when_attempt_unpack_single_chipz_bundle_fault(
     world: &mut BddWorld,
+    fault: PortableBundleFault,
 ) -> Result<(), StepError> {
-    when_attempt_unpack_corrupted_chipz_bundle(world)?;
-    when_attempt_unpack_traversal_chipz_bundle(world)
+    match fault {
+        PortableBundleFault::CorruptedChipzBundle => {
+            when_attempt_unpack_corrupted_chipz_bundle(world)
+        }
+        PortableBundleFault::PathTraversalChipzBundle => {
+            when_attempt_unpack_traversal_chipz_bundle(world)
+        }
+    }
+}
+
+fn then_unpacking_portable_bundle_fails_with(
+    world: &mut BddWorld,
+    err: PortableBundleErrorKind,
+) -> Result<(), StepError> {
+    match err {
+        PortableBundleErrorKind::ArchiveCorrupt => {
+            then_corrupted_bundle_fails_with_archive_error(world)
+        }
+        PortableBundleErrorKind::UnsafeArchivePath => {
+            then_traversal_bundle_rejected_without_escape(world)
+        }
+    }
 }
 
 fn when_attempt_unpack_corrupted_chipz_bundle(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1187,6 +1235,13 @@ fn given_builtin_sample_project_with_part_and_fixture(
     world.project_state.bundle_src_project = Some(project);
     world.project_state.active_validation_dir = None;
     Ok(())
+}
+
+fn given_reloaded_builtin_sample_project_with_part_and_fixture(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    given_builtin_sample_project_with_part_and_fixture(world)?;
+    when_save_and_reload_project(world)
 }
 
 fn then_reloaded_project_restores_part_and_fixture_geometry(

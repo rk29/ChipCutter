@@ -111,12 +111,6 @@ pub fn register(reg: &mut StepRegistry) {
 // ── Shared `cam_2d`-local canonical When steps ───────────────────────────────────────────────────
 
 pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = crate::steps::post::try_validate_against_target_machine(world) {
-        return res;
-    }
-    if let Some(res) = crate::steps::project::try_validate_modified_and_missing_cad(world) {
-        return res;
-    }
     let project = world
         .project
         .as_ref()
@@ -126,14 +120,18 @@ pub(super) fn when_validate_project(world: &mut BddWorld) -> Result<(), StepErro
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
     let project_dir = world.project_state.active_validation_dir.as_deref();
+    let has_target_machine = world.post_state.travel_target_machine.is_some();
     let report = world.driver.validate_project(
         project,
         project_dir,
         world.cad_doc.as_ref(),
         model_ref,
-        None,
+        world.post_state.travel_target_machine.as_ref(),
     )?;
     world.mark_driver_exercised();
+    if has_target_machine {
+        world.post_state.travel_validation_report = Some(report.clone());
+    }
     world.cam_2d.validation_report = Some(report);
     Ok(())
 }

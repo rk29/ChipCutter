@@ -16,22 +16,18 @@ pub use crate::driver::{BackplotRunObservation, BackplotSimDiagObs};
 use crate::{
     driver::DriverBackplotRequest,
     registry::{StepError, StepRegistry},
+    steps::params::{BackplotDialectProgram, BackplotHazardKind, BackplotParseRejectKind},
     world::BddWorld,
 };
 
-/// Captured GUI synchronization observation for Scenario 7.
+/// Single-action GUI synchronization observation for crash-diagnostic jump or line-pick scenarios.
 #[derive(Debug, Clone)]
-pub struct BackplotGuiSyncObservation {
-    pub expected_diag_line: usize,
-    pub expected_picked_line: usize,
-    pub diag_active_line: Option<usize>,
-    pub picked_active_line: Option<usize>,
-    pub diag_cutter_tip_wcs: Option<DVec3>,
-    pub picked_cutter_tip_wcs: Option<DVec3>,
-    pub expected_diag_tip_wcs: DVec3,
-    pub expected_picked_tip_wcs: DVec3,
-    pub preview_highlighted_diag_line: bool,
-    pub preview_highlighted_picked_line: bool,
+pub struct BackplotSingleGuiSyncObservation {
+    pub expected_line: usize,
+    pub active_line: Option<usize>,
+    pub cutter_tip_wcs: Option<DVec3>,
+    pub expected_tip_wcs: DVec3,
+    pub preview_highlighted_line: bool,
     pub project_unmutated: bool,
 }
 
@@ -79,7 +75,7 @@ pub struct StandaloneBackplotBddState {
     pub gui_other_line: Option<usize>,
     pub gui_initial_project_name: Option<String>,
     pub gui_initial_project_dirty: Option<bool>,
-    pub gui_sync_obs: Option<BackplotGuiSyncObservation>,
+    pub gui_single_sync_obs: Option<BackplotSingleGuiSyncObservation>,
 }
 
 /// Registers all standalone external G-code backplot steps on `reg`.
@@ -101,21 +97,21 @@ pub fn register(reg: &mut StepRegistry) {
         "the reference 3D part model is attached for standalone verification",
         given_attach_reference_target_model,
     );
-    reg.given(
-        "an external G-code file containing a deep cut, a holder intrusion, and an unsafe vertical plunge",
-        given_reach_holder_plunge_gcode,
+    reg.given_param(
+        "an external G-code file containing a {hazard:BackplotHazardKind} hazard",
+        given_single_hazard_gcode,
     );
     reg.given(
         "configured cutter geometry with finite flute length, stickout, and tool holder dimensions",
         given_finite_flute_stickout_cutter,
     );
-    reg.given(
-        "valid external G-code programs covering imperial inch units, circular arcs, canned drilling cycles, and 4th-axis rotary machining",
-        given_valid_diverse_gcode_programs,
+    reg.given_param(
+        "a valid {dialect:BackplotDialectProgram} external G-code program",
+        given_single_dialect_gcode_program,
     );
-    reg.given(
-        "an external G-code file containing unsupported controller codes and malformed arc geometry",
-        given_unsupported_and_malformed_arc_gcode,
+    reg.given_param(
+        "an external G-code file containing a {fault:BackplotParseRejectKind} fault",
+        given_single_parse_reject_gcode,
     );
     reg.given(
         "standalone backplot mode has loaded an external G-code file with verification diagnostics",
@@ -132,12 +128,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_run_standalone_volumetric_sim,
     );
     reg.when(
-        "I run standalone volumetric stock simulation across each external G-code program",
-        when_run_standalone_sim_across_all_programs,
+        "I select a crash diagnostic in standalone backplot mode",
+        when_select_crash_diagnostic_in_gui_backplot,
     );
     reg.when(
-        "I select a crash diagnostic and pick another G-code line in standalone backplot mode",
-        when_select_diag_and_pick_line_in_gui_backplot,
+        "I pick another G-code line in standalone backplot mode",
+        when_pick_gcode_line_in_gui_backplot,
     );
 
     // Then
@@ -165,37 +161,33 @@ pub fn register(reg: &mut StepRegistry) {
         "the target-part-gouge diagnostic reports the exact offending G-code line number",
         then_target_gouge_has_exact_line,
     );
-    reg.then(
-        "standalone G-code verification reports flute-reach, tool-holder-collision, and unsafe-plunge diagnostics",
-        then_reports_flute_holder_plunge_diagnostics,
+    reg.then_param(
+        "standalone G-code verification reports a {hazard:BackplotHazardKind} diagnostic on its exact offending G-code line",
+        then_single_hazard_reported_on_exact_line,
+    );
+    reg.then_param(
+        "the {dialect:BackplotDialectProgram} program resolves its expected unit and axis system with positive material removal",
+        then_single_dialect_program_verified,
+    );
+    reg.then_param(
+        "the G-code loader reports an error diagnostic for every {fault:BackplotParseRejectKind} line",
+        then_single_parse_reject_fault_reported,
     );
     reg.then(
-        "every reported hazard diagnostic identifies its exact offending G-code line number",
-        then_every_hazard_has_exact_line,
+        "the 3D viewport simulation cutter position synchronizes to the selected diagnostic move",
+        then_gui_cutter_synchronizes_to_single_move,
     );
     reg.then(
-        "each program backplots its programmed geometry accurately in the active unit and axis system",
-        then_each_program_backplots_accurately,
+        "the active G-code line is highlighted to match the selected crash diagnostic",
+        then_gui_active_line_highlighted_single,
     );
     reg.then(
-        "standalone G-code verification reports zero critical crashes or collisions for every valid program",
-        then_zero_critical_crashes_for_every_program,
+        "the 3D viewport simulation cutter position synchronizes to the picked G-code line move",
+        then_gui_cutter_synchronizes_to_single_move,
     );
     reg.then(
-        "the G-code loader surfaces explicit line-numbered diagnostics for every unsupported code and malformed arc",
-        then_loader_surfaces_unsupported_and_malformed_diags,
-    );
-    reg.then(
-        "no unsupported code or malformed arc is silently ignored",
-        then_no_unsupported_or_malformed_silently_ignored,
-    );
-    reg.then(
-        "the 3D viewport simulation cutter position synchronizes to the selected move",
-        then_gui_cutter_synchronizes_to_selected_move,
-    );
-    reg.then(
-        "the active G-code line is highlighted to match the selected diagnostic and move",
-        then_gui_active_line_highlighted,
+        "the active G-code line is highlighted to match the picked G-code line",
+        then_gui_active_line_highlighted_single,
     );
 }
 
@@ -382,13 +374,19 @@ fn given_attach_reference_target_model(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn given_reach_holder_plunge_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_single_hazard_gcode(
+    world: &mut BddWorld,
+    hazard: BackplotHazardKind,
+) -> Result<(), StepError> {
     world.simulation.backplot = StandaloneBackplotBddState::default();
-    // Single program with 3 distinct offending zones (configured T1: dia=4, flute=6, stickout=10):
-    // - Line 7: vertical plunge straight into uncut stock to Z=-7.5 (exceeds max_safe_plunge_depth=6.0 -> UnsafeVerticalPlunge)
-    // - Line 10-11: ramped deep cut to Z=-8.0 (exceeds flute 6mm -> FluteLengthExceeded, < stickout 10mm)
-    // - Line 12-13: ramped deep cut to Z=-14.0 (exceeds stickout 10mm -> HolderCollision)
-    let gcode = "\
+    // Configured T1 in follow-up step: dia=4, flute=6, stickout=10.
+    let (label, gcode) = match hazard {
+        BackplotHazardKind::UnsafePlunge => {
+            // Line 7: vertical plunge straight into uncut stock to Z=-7.5 (> max_safe_plunge_depth 6.0).
+            world.simulation.backplot.expected_unsafe_plunge_lines = vec![7];
+            (
+                "hazard_unsafe_plunge",
+                "\
 ( Stock:        X=80.000  Y=60.000  Z=25.000 mm )
 ( WCS Zero:     Stock Top Front-Left )
 G90 G21 G17 G54
@@ -396,28 +394,61 @@ T1 M6
 S12000 M3
 G0 X15 Y45 Z10
 G1 Z-7.5 F200
-G0 Z10
-G0 X15 Y20 Z10
-G1 X30 Y20 Z-8.0 F400
-G1 X42 Y20 Z-8.0 F600
-G1 X54 Y20 Z-14.0 F400
-G1 X66 Y20 Z-14.0 F600
 G0 Z15
 M5
 M30
-"
-    .to_string();
+",
+            )
+        }
+        BackplotHazardKind::FluteReach => {
+            // Lines 7-8: ramped cut to Z=-8.0 (> flute 6mm, < stickout 10mm).
+            world.simulation.backplot.expected_flute_reach_lines = vec![7, 8];
+            (
+                "hazard_flute_reach",
+                "\
+( Stock:        X=80.000  Y=60.000  Z=25.000 mm )
+( WCS Zero:     Stock Top Front-Left )
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X15 Y20 Z10
+G1 X30 Y20 Z-8.0 F400
+G1 X42 Y20 Z-8.0 F600
+G0 Z15
+M5
+M30
+",
+            )
+        }
+        BackplotHazardKind::ToolHolderCollision => {
+            // Lines 7-8: ramped cut to Z=-14.0 (> stickout 10mm).
+            world.simulation.backplot.expected_holder_collision_lines = vec![7, 8];
+            (
+                "hazard_holder_collision",
+                "\
+( Stock:        X=80.000  Y=60.000  Z=25.000 mm )
+( WCS Zero:     Stock Top Front-Left )
+G90 G21 G17 G54
+T1 M6
+S12000 M3
+G0 X15 Y20 Z10
+G1 X35 Y20 Z-14.0 F400
+G1 X55 Y20 Z-14.0 F600
+G0 Z15
+M5
+M30
+",
+            )
+        }
+    };
 
-    world.simulation.backplot.expected_unsafe_plunge_lines = vec![7];
-    world.simulation.backplot.expected_flute_reach_lines = vec![7, 10, 11, 12, 13];
-    world.simulation.backplot.expected_holder_collision_lines = vec![12, 13];
     world
         .simulation
         .backplot
         .pending_programs
         .push(PendingBackplotProgram {
-            label: "reach_holder_plunge".to_string(),
-            gcode_text: gcode,
+            label: label.to_string(),
+            gcode_text: gcode.to_string(),
             expected_units: Some(UnitsFallback::Millimeters),
             expected_rotary_axis: None,
         });
@@ -447,11 +478,15 @@ fn given_finite_flute_stickout_cutter(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn given_valid_diverse_gcode_programs(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_single_dialect_gcode_program(
+    world: &mut BddWorld,
+    dialect: BackplotDialectProgram,
+) -> Result<(), StepError> {
     world.simulation.backplot = StandaloneBackplotBddState::default();
-
-    // 1. Imperial inch G20 program
-    let inch_gcode = "\
+    let prog = match dialect {
+        BackplotDialectProgram::ImperialInch => PendingBackplotProgram {
+            label: "imperial_inch".to_string(),
+            gcode_text: "\
 (T1 D=0.25 CR=0. - flat end mill)
 G90 G20 G17 G54
 T1 M6
@@ -467,10 +502,13 @@ G0 Z0.5
 M5
 M30
 "
-    .to_string();
-
-    // 2. Circular arc G2/G3 program
-    let arc_gcode = "\
+            .to_string(),
+            expected_units: Some(UnitsFallback::Inches),
+            expected_rotary_axis: None,
+        },
+        BackplotDialectProgram::CircularArcs => PendingBackplotProgram {
+            label: "circular_arcs".to_string(),
+            gcode_text: "\
 (T1 D=6.0 CR=0. - flat end mill)
 G90 G21 G17 G91.1 G54
 T1 M6
@@ -485,10 +523,13 @@ G0 Z15
 M5
 M30
 "
-    .to_string();
-
-    // 3. Canned drilling cycle G83 program
-    let drill_gcode = "\
+            .to_string(),
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        },
+        BackplotDialectProgram::CannedDrilling => PendingBackplotProgram {
+            label: "canned_drilling".to_string(),
+            gcode_text: "\
 (T1 D=5.0 - twist drill)
 G90 G21 G17 G54
 T1 M6
@@ -502,10 +543,13 @@ G0 Z15
 M5
 M30
 "
-    .to_string();
-
-    // 4. 4th-axis rotary A-axis program
-    let rotary_gcode = "\
+            .to_string(),
+            expected_units: Some(UnitsFallback::Millimeters),
+            expected_rotary_axis: None,
+        },
+        BackplotDialectProgram::Rotary4thAxis => PendingBackplotProgram {
+            label: "rotary_4axis".to_string(),
+            gcode_text: "\
 ( Stock:        Cyl(X) D=40.000  L=80.000 mm )
 ( Rotary 4th:   A-Axis (X) | Continuous | Clearance R=25mm )
 ( Tools Used: )
@@ -523,50 +567,44 @@ G0 Z25
 M5
 M30
 "
-    .to_string();
-
-    world.simulation.backplot.pending_programs = vec![
-        PendingBackplotProgram {
-            label: "imperial_inch".to_string(),
-            gcode_text: inch_gcode,
-            expected_units: Some(UnitsFallback::Inches),
-            expected_rotary_axis: None,
-        },
-        PendingBackplotProgram {
-            label: "circular_arcs".to_string(),
-            gcode_text: arc_gcode,
-            expected_units: Some(UnitsFallback::Millimeters),
-            expected_rotary_axis: None,
-        },
-        PendingBackplotProgram {
-            label: "canned_drilling".to_string(),
-            gcode_text: drill_gcode,
-            expected_units: Some(UnitsFallback::Millimeters),
-            expected_rotary_axis: None,
-        },
-        PendingBackplotProgram {
-            label: "rotary_4axis".to_string(),
-            gcode_text: rotary_gcode,
+            .to_string(),
             expected_units: Some(UnitsFallback::Millimeters),
             expected_rotary_axis: Some('A'),
         },
-    ];
+    };
+    world.simulation.backplot.pending_programs.push(prog);
     Ok(())
 }
 
-fn given_unsupported_and_malformed_arc_gcode(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_single_parse_reject_gcode(
+    world: &mut BddWorld,
+    fault: BackplotParseRejectKind,
+) -> Result<(), StepError> {
     world.simulation.backplot = StandaloneBackplotBddState::default();
-    // Exact 1-based lines:
-    // 2: G41 D1 (UnsupportedCode)
-    // 3: G92 X0 Y0 (UnsupportedCode)
-    // 4: M98 P1000 (UnsupportedCode)
-    // 8: G2 X100 Y0 R10 (MalformedArc: radius too small for chord)
-    // 9: G2 X20 Y0 I5 J0 R5 (MalformedArc: conflicting IJK and R)
-    let gcode = "\
+    world.simulation.backplot.loader_only = true;
+    let (label, gcode) = match fault {
+        BackplotParseRejectKind::UnsupportedControllerCode => {
+            world.simulation.backplot.expected_unsupported_lines = vec![2, 3, 4];
+            (
+                "unsupported_controller_codes",
+                "\
 G90 G21 G17 G54
 G41 D1
 G92 X0 Y0
 M98 P1000
+S12000 M3
+G0 X10 Y0 Z10
+M5
+M30
+",
+            )
+        }
+        BackplotParseRejectKind::MalformedArcGeometry => {
+            world.simulation.backplot.expected_malformed_arc_lines = vec![5, 6];
+            (
+                "malformed_arc_geometry",
+                "\
+G90 G21 G17 G54
 S12000 M3
 G0 X10 Y0 Z10
 G1 Z-1 F300
@@ -574,17 +612,17 @@ G2 X100 Y0 R10
 G2 X20 Y0 I5 J0 R5
 M5
 M30
-"
-    .to_string();
-    world.simulation.backplot.expected_unsupported_lines = vec![2, 3, 4];
-    world.simulation.backplot.expected_malformed_arc_lines = vec![8, 9];
+",
+            )
+        }
+    };
     world
         .simulation
         .backplot
         .pending_programs
         .push(PendingBackplotProgram {
-            label: "unsupported_and_malformed".to_string(),
-            gcode_text: gcode,
+            label: label.to_string(),
+            gcode_text: gcode.to_string(),
             expected_units: Some(UnitsFallback::Millimeters),
             expected_rotary_axis: None,
         });
@@ -725,36 +763,13 @@ fn when_run_standalone_volumetric_sim(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn when_run_standalone_sim_across_all_programs(world: &mut BddWorld) -> Result<(), StepError> {
-    let programs = world.simulation.backplot.pending_programs.clone();
-    if programs.is_empty() {
-        return Err(StepError::MissingState(
-            "no pending external G-code programs".to_string(),
-        ));
-    }
-    let overrides = world.simulation.backplot.tool_overrides.clone();
-    let cli_tools = world.simulation.backplot.cli_tool_specs.clone();
-    let mut results = Vec::with_capacity(programs.len());
-    for prog in programs {
-        let obs = execute_backplot_through_driver(world, &prog, &overrides, &cli_tools, None)?;
-        results.push((prog, obs));
-    }
-    world.simulation.backplot.batch_observations = results;
-    Ok(())
-}
-
-fn when_select_diag_and_pick_line_in_gui_backplot(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("select_backplot_diag_and_pick_line")?;
-    let expected_diag_line = world
+fn when_select_crash_diagnostic_in_gui_backplot(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("select_backplot_crash_diag")?;
+    let expected_line = world
         .simulation
         .backplot
         .gui_crash_line
         .ok_or_else(|| StepError::MissingState("missing gui_crash_line".to_string()))?;
-    let expected_picked_line = world
-        .simulation
-        .backplot
-        .gui_other_line
-        .ok_or_else(|| StepError::MissingState("missing gui_other_line".to_string()))?;
     let init_name = world
         .simulation
         .backplot
@@ -793,56 +808,96 @@ fn when_select_diag_and_pick_line_in_gui_backplot(world: &mut BddWorld) -> Resul
         .find(|d| d.kind == SimIssueKind::RapidIntoStock)
         .cloned()
         .ok_or_else(|| StepError::Assertion("expected RapidIntoStock diagnostic".to_string()))?;
-
-    let expected_diag_tip_wcs = sim
+    let expected_tip_wcs = sim
         .timeline
         .sample_at_time(crash_diag.timeline_time_sec)
         .map(|s| s.tip_pos_wcs)
         .ok_or_else(|| {
             StepError::Execution("failed to sample crash diagnostic time".to_string())
         })?;
+
+    app.jump_to_backplot_diagnostic(&crash_diag);
+    let active_line = app.backplot().active_line;
+    let cutter_tip_wcs = app.backplot().active_cutter_tip_wcs();
+    let preview_highlighted_line = render_preview_contains_active_line(&ctx, app, expected_line);
+    let project_unmutated =
+        app.project().project_name == init_name && app.is_project_dirty() == init_dirty;
+
+    world.simulation.backplot.gui_single_sync_obs = Some(BackplotSingleGuiSyncObservation {
+        expected_line,
+        active_line,
+        cutter_tip_wcs,
+        expected_tip_wcs,
+        preview_highlighted_line,
+        project_unmutated,
+    });
+    Ok(())
+}
+
+fn when_pick_gcode_line_in_gui_backplot(world: &mut BddWorld) -> Result<(), StepError> {
+    world.require_gui("pick_backplot_gcode_line")?;
+    let expected_line = world
+        .simulation
+        .backplot
+        .gui_other_line
+        .ok_or_else(|| StepError::MissingState("missing gui_other_line".to_string()))?;
+    let init_name = world
+        .simulation
+        .backplot
+        .gui_initial_project_name
+        .clone()
+        .unwrap_or_default();
+    let init_dirty = world
+        .simulation
+        .backplot
+        .gui_initial_project_dirty
+        .unwrap_or(false);
+
+    let ctx = world
+        .gui_state
+        .app_ctx
+        .clone()
+        .ok_or_else(|| StepError::MissingState("open desktop workspace ctx".to_string()))?;
+    let app = world
+        .gui_state
+        .app
+        .as_mut()
+        .ok_or_else(|| StepError::MissingState("open desktop workspace app".to_string()))?;
+
+    let rep = app
+        .backplot()
+        .last_report
+        .clone()
+        .ok_or_else(|| StepError::MissingState("missing backplot report in GUI".to_string()))?;
+    let sim = rep
+        .sim_result
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("missing sim_result in GUI backplot".to_string()))?;
     let picked_time = sim
         .timeline
-        .first_time_for_source_line(expected_picked_line)
+        .first_time_for_source_line(expected_line)
         .ok_or_else(|| {
-            StepError::Execution(format!(
-                "no timeline span for picked line {expected_picked_line}"
-            ))
+            StepError::Execution(format!("no timeline span for picked line {expected_line}"))
         })?;
-    let expected_picked_tip_wcs = sim
+    let expected_tip_wcs = sim
         .timeline
         .sample_at_time(picked_time)
         .map(|s| s.tip_pos_wcs)
         .ok_or_else(|| StepError::Execution("failed to sample picked line time".to_string()))?;
 
-    // 1. Select crash diagnostic & render G-Code Preview frame
-    app.jump_to_backplot_diagnostic(&crash_diag);
-    let diag_active_line = app.backplot().active_line;
-    let diag_cutter_tip_wcs = app.backplot().active_cutter_tip_wcs();
-    let preview_highlighted_diag_line =
-        render_preview_contains_active_line(&ctx, app, expected_diag_line);
-
-    // 2. Pick another G-code line & render G-Code Preview frame
-    app.jump_to_backplot_line(expected_picked_line);
-    let picked_active_line = app.backplot().active_line;
-    let picked_cutter_tip_wcs = app.backplot().active_cutter_tip_wcs();
-    let preview_highlighted_picked_line =
-        render_preview_contains_active_line(&ctx, app, expected_picked_line);
-
+    app.jump_to_backplot_line(expected_line);
+    let active_line = app.backplot().active_line;
+    let cutter_tip_wcs = app.backplot().active_cutter_tip_wcs();
+    let preview_highlighted_line = render_preview_contains_active_line(&ctx, app, expected_line);
     let project_unmutated =
         app.project().project_name == init_name && app.is_project_dirty() == init_dirty;
 
-    world.simulation.backplot.gui_sync_obs = Some(BackplotGuiSyncObservation {
-        expected_diag_line,
-        expected_picked_line,
-        diag_active_line,
-        picked_active_line,
-        diag_cutter_tip_wcs,
-        picked_cutter_tip_wcs,
-        expected_diag_tip_wcs,
-        expected_picked_tip_wcs,
-        preview_highlighted_diag_line,
-        preview_highlighted_picked_line,
+    world.simulation.backplot.gui_single_sync_obs = Some(BackplotSingleGuiSyncObservation {
+        expected_line,
+        active_line,
+        cutter_tip_wcs,
+        expected_tip_wcs,
+        preview_highlighted_line,
         project_unmutated,
     });
     Ok(())
@@ -973,6 +1028,7 @@ pub fn verify_backplot_diagnostic_exact_line(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_backplot_flute_holder_plunge_present(
     obs: &BackplotRunObservation,
 ) -> Result<(), StepError> {
@@ -991,6 +1047,7 @@ pub fn verify_backplot_flute_holder_plunge_present(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_backplot_diverse_program_accuracy(
     batch: &[(PendingBackplotProgram, BackplotRunObservation)],
 ) -> Result<(), StepError> {
@@ -1020,6 +1077,7 @@ pub fn verify_backplot_diverse_program_accuracy(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_backplot_unsupported_and_malformed_diagnostics(
     obs: &BackplotRunObservation,
     expected_unsupported_lines: &[usize],
@@ -1059,6 +1117,24 @@ pub fn verify_backplot_unsupported_and_malformed_diagnostics(
     Ok(())
 }
 
+/// Captured GUI synchronization observation for legacy negative unit tests.
+#[cfg(test)]
+#[derive(Debug, Clone)]
+pub struct BackplotGuiSyncObservation {
+    pub expected_diag_line: usize,
+    pub expected_picked_line: usize,
+    pub diag_active_line: Option<usize>,
+    pub picked_active_line: Option<usize>,
+    pub diag_cutter_tip_wcs: Option<DVec3>,
+    pub picked_cutter_tip_wcs: Option<DVec3>,
+    pub expected_diag_tip_wcs: DVec3,
+    pub expected_picked_tip_wcs: DVec3,
+    pub preview_highlighted_diag_line: bool,
+    pub preview_highlighted_picked_line: bool,
+    pub project_unmutated: bool,
+}
+
+#[cfg(test)]
 pub fn verify_backplot_gui_cutter_sync(obs: &BackplotGuiSyncObservation) -> Result<(), StepError> {
     if !obs.project_unmutated {
         return Err(StepError::Assertion(
@@ -1092,6 +1168,7 @@ pub fn verify_backplot_gui_cutter_sync(obs: &BackplotGuiSyncObservation) -> Resu
     Ok(())
 }
 
+#[cfg(test)]
 pub fn verify_backplot_gui_line_highlight(
     obs: &BackplotGuiSyncObservation,
 ) -> Result<(), StepError> {
@@ -1178,97 +1255,175 @@ fn then_target_gouge_has_exact_line(world: &mut BddWorld) -> Result<(), StepErro
     )
 }
 
-fn then_reports_flute_holder_plunge_diagnostics(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_backplot_flute_holder_plunge_present(require_single_obs(world)?)
+/// Verifies a single standalone backplot dialect program resolved its expected units, rotary axis,
+/// and removed positive material.
+pub fn verify_backplot_single_dialect_program(
+    prog: &PendingBackplotProgram,
+    obs: &BackplotRunObservation,
+) -> Result<(), StepError> {
+    if let Some(exp_u) = prog.expected_units
+        && obs.initial_units != exp_u
+    {
+        return Err(StepError::Assertion(format!(
+            "program '{}' expected initial units {:?}, got {:?}",
+            prog.label, exp_u, obs.initial_units
+        )));
+    }
+    if prog.expected_rotary_axis != obs.detected_rotary_axis {
+        return Err(StepError::Assertion(format!(
+            "program '{}' expected rotary axis {:?}, got {:?}",
+            prog.label, prog.expected_rotary_axis, obs.detected_rotary_axis
+        )));
+    }
+    verify_backplot_material_removed(obs)
 }
 
-fn then_every_hazard_has_exact_line(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_single_obs(world)?;
-    verify_backplot_diagnostic_exact_line(
-        obs,
-        SimIssueKind::FluteLengthExceeded,
-        &world.simulation.backplot.expected_flute_reach_lines,
-    )?;
-    verify_backplot_diagnostic_exact_line(
-        obs,
-        SimIssueKind::HolderCollision,
-        &world.simulation.backplot.expected_holder_collision_lines,
-    )?;
-    verify_backplot_diagnostic_exact_line(
-        obs,
-        SimIssueKind::UnsafeVerticalPlunge,
-        &world.simulation.backplot.expected_unsafe_plunge_lines,
-    )
-}
-
-fn then_each_program_backplots_accurately(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_backplot_diverse_program_accuracy(&world.simulation.backplot.batch_observations)
-}
-
-fn then_zero_critical_crashes_for_every_program(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.simulation.backplot.batch_observations.is_empty() {
-        return Err(StepError::MissingState(
-            "missing batch backplot observations".to_string(),
+/// Verifies a single error-severity parse diagnostic class (`UnsupportedCode` or `MalformedArc`)
+/// was surfaced on every expected line without silently passing.
+pub fn verify_backplot_single_parse_reject_kind(
+    obs: &BackplotRunObservation,
+    kind: ParseDiagnosticKind,
+    expected_lines: &[usize],
+) -> Result<(), StepError> {
+    if expected_lines.is_empty() {
+        return Err(StepError::Assertion(
+            "expected parse reject line list must not be empty".to_string(),
         ));
     }
-    for (_, obs) in &world.simulation.backplot.batch_observations {
-        verify_backplot_zero_critical_crashes(obs)?;
+    if obs.passed {
+        return Err(StepError::Assertion(format!(
+            "program with {kind:?} errors must not report passed=true"
+        )));
+    }
+    for &ln in expected_lines {
+        let found = obs
+            .parse_diagnostics
+            .iter()
+            .any(|d| d.line == ln && d.severity == ParseSeverity::Error && d.kind == kind);
+        if !found {
+            return Err(StepError::Assertion(format!(
+                "missing {kind:?} error diagnostic on line {ln} (got {:?})",
+                obs.parse_diagnostics
+            )));
+        }
     }
     Ok(())
 }
 
-fn then_loader_surfaces_unsupported_and_malformed_diags(
-    world: &mut BddWorld,
+/// Verifies a single GUI backplot action synchronized the 3D cutter tip without dirtying the project.
+pub fn verify_backplot_single_gui_cutter_sync(
+    obs: &BackplotSingleGuiSyncObservation,
 ) -> Result<(), StepError> {
-    let obs = require_single_obs(world)?;
-    verify_backplot_unsupported_and_malformed_diagnostics(
-        obs,
-        &world.simulation.backplot.expected_unsupported_lines,
-        &world.simulation.backplot.expected_malformed_arc_lines,
-    )
-}
-
-fn then_no_unsupported_or_malformed_silently_ignored(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let obs = require_single_obs(world)?;
-    let expected_total = world.simulation.backplot.expected_unsupported_lines.len()
-        + world.simulation.backplot.expected_malformed_arc_lines.len();
-    let actual_total = obs
-        .parse_diagnostics
-        .iter()
-        .filter(|d| {
-            d.severity == ParseSeverity::Error
-                && matches!(
-                    d.kind,
-                    ParseDiagnosticKind::UnsupportedCode | ParseDiagnosticKind::MalformedArc
-                )
-        })
-        .count();
-    if actual_total < expected_total {
+    if !obs.project_unmutated {
+        return Err(StepError::Assertion(
+            "standalone backplot mode must not mutate or dirty the open CAM project".to_string(),
+        ));
+    }
+    let tip = obs.cutter_tip_wcs.ok_or_else(|| {
+        StepError::Assertion("missing 3D cutter tip after standalone backplot jump".to_string())
+    })?;
+    if (tip - obs.expected_tip_wcs).length() > 0.25 {
         return Err(StepError::Assertion(format!(
-            "expected at least {expected_total} unsupported/malformed error diagnostics, got {actual_total}"
+            "3D cutter tip ({tip:?}) did not match expected ({:?})",
+            obs.expected_tip_wcs
         )));
     }
     Ok(())
 }
 
-fn then_gui_cutter_synchronizes_to_selected_move(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .simulation
-        .backplot
-        .gui_sync_obs
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing gui_sync_obs".to_string()))?;
-    verify_backplot_gui_cutter_sync(obs)
+/// Verifies a single GUI backplot action highlighted the expected G-code preview line.
+pub fn verify_backplot_single_gui_line_highlight(
+    obs: &BackplotSingleGuiSyncObservation,
+) -> Result<(), StepError> {
+    if obs.active_line != Some(obs.expected_line) {
+        return Err(StepError::Assertion(format!(
+            "active line expected {:?}, got {:?}",
+            Some(obs.expected_line),
+            obs.active_line
+        )));
+    }
+    if !obs.preview_highlighted_line {
+        return Err(StepError::Assertion(format!(
+            "G-Code Preview did not highlight active line {}",
+            obs.expected_line
+        )));
+    }
+    Ok(())
 }
 
-fn then_gui_active_line_highlighted(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_single_hazard_reported_on_exact_line(
+    world: &mut BddWorld,
+    hazard: BackplotHazardKind,
+) -> Result<(), StepError> {
+    let obs = require_single_obs(world)?;
+    let (kind, lines) = match hazard {
+        BackplotHazardKind::FluteReach => (
+            SimIssueKind::FluteLengthExceeded,
+            &world.simulation.backplot.expected_flute_reach_lines,
+        ),
+        BackplotHazardKind::ToolHolderCollision => (
+            SimIssueKind::HolderCollision,
+            &world.simulation.backplot.expected_holder_collision_lines,
+        ),
+        BackplotHazardKind::UnsafePlunge => (
+            SimIssueKind::UnsafeVerticalPlunge,
+            &world.simulation.backplot.expected_unsafe_plunge_lines,
+        ),
+    };
+    verify_backplot_diagnostic_exact_line(obs, kind, lines)
+}
+
+fn then_single_dialect_program_verified(
+    world: &mut BddWorld,
+    _dialect: BackplotDialectProgram,
+) -> Result<(), StepError> {
+    let prog = world
+        .simulation
+        .backplot
+        .pending_programs
+        .first()
+        .ok_or_else(|| StepError::MissingState("pending dialect program".to_string()))?;
+    let obs = require_single_obs(world)?;
+    verify_backplot_single_dialect_program(prog, obs)
+}
+
+fn then_single_parse_reject_fault_reported(
+    world: &mut BddWorld,
+    fault: BackplotParseRejectKind,
+) -> Result<(), StepError> {
+    let obs = require_single_obs(world)?;
+    match fault {
+        BackplotParseRejectKind::UnsupportedControllerCode => {
+            verify_backplot_single_parse_reject_kind(
+                obs,
+                ParseDiagnosticKind::UnsupportedCode,
+                &world.simulation.backplot.expected_unsupported_lines,
+            )
+        }
+        BackplotParseRejectKind::MalformedArcGeometry => verify_backplot_single_parse_reject_kind(
+            obs,
+            ParseDiagnosticKind::MalformedArc,
+            &world.simulation.backplot.expected_malformed_arc_lines,
+        ),
+    }
+}
+
+fn then_gui_cutter_synchronizes_to_single_move(world: &mut BddWorld) -> Result<(), StepError> {
     let obs = world
         .simulation
         .backplot
-        .gui_sync_obs
+        .gui_single_sync_obs
         .as_ref()
-        .ok_or_else(|| StepError::MissingState("missing gui_sync_obs".to_string()))?;
-    verify_backplot_gui_line_highlight(obs)
+        .ok_or_else(|| StepError::MissingState("missing gui_single_sync_obs".to_string()))?;
+    verify_backplot_single_gui_cutter_sync(obs)
+}
+
+fn then_gui_active_line_highlighted_single(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .simulation
+        .backplot
+        .gui_single_sync_obs
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("missing gui_single_sync_obs".to_string()))?;
+    verify_backplot_single_gui_line_highlight(obs)
 }

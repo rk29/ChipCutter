@@ -6,7 +6,7 @@
 use std::process::ExitCode;
 
 use chip_machines::builtin_machine_definitions;
-use chip_post::{PostError, builtin_post_profiles, resolve_post_profile};
+use chip_post::{PostError, builtin_post_profiles, clone_post_profile, resolve_post_profile};
 use chip_project::{
     DiagnosticSeverity, ProjectValidationReport, TempExtractGuard, create_private_temp_extract_dir,
 };
@@ -42,6 +42,14 @@ pub fn register(reg: &mut StepRegistry) {
         "a built-in read-only {profile:ProfileKind} profile",
         given_builtin_readonly_profile,
     );
+    reg.given(
+        "a cloned custom post-processor profile",
+        given_cloned_custom_post_profile,
+    );
+    reg.given(
+        "a custom post-processor profile with injected control characters in the header",
+        given_custom_post_profile_with_injected_control_chars,
+    );
     reg.when(
         "I delete the custom post-processor profile",
         when_delete_custom_post_profile,
@@ -53,7 +61,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     // Empty setup & unsafe control characters
     reg.then_param(
-        "G-code posting rejects the {reason:PostRejectReason} with a clear error",
+        "G-code posting rejects with {reason:PostRejectReason} error",
         then_post_rejects_reason,
     );
 
@@ -122,6 +130,29 @@ fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
+fn given_cloned_custom_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
+    given_builtin_readonly_post_profile(world)?;
+    when_clone_and_update_custom_post_profile(world)
+}
+
+fn given_custom_post_profile_with_injected_control_chars(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let ctrl_char = *world
+        .rng
+        .pick("unsafe_ctrl_char", &['\n', '\r'])
+        .ok_or_else(|| StepError::Execution("failed to pick control char".to_string()))?;
+    let base = resolve_post_profile("grbl", None)
+        .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
+    let mut bad_profile = clone_post_profile(&base, "bdd_ctrl_inject", "BDD Injected Ctrl")
+        .map_err(|e| StepError::Execution(format!("clone ctrl profile: {e}")))?;
+    bad_profile
+        .program_header
+        .push(format!("G90 G17{ctrl_char}M30"));
+    world.post_state.unsafe_ctrl_profile = Some(bad_profile);
+    Ok(())
+}
+
 fn when_attempt_modify_delete_or_overwrite_builtin_profile(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -138,18 +169,12 @@ fn when_clone_and_update_custom_profile(world: &mut BddWorld) -> Result<(), Step
     when_clone_and_update_custom_post_profile(world)
 }
 
-pub(super) fn when_attempt_post_empty_and_unsafe(world: &mut BddWorld) -> Result<(), StepError> {
-    when_attempt_post_empty_setup(world)?;
-    when_attempt_post_with_unsafe_control_chars(world)
-}
-
-pub(super) fn try_validate_against_target_machine(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.post_state.travel_target_machine.is_some() {
-        return Some(when_validate_project_against_target_machine(world));
+pub(super) fn when_attempt_post_active_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.post_state.unsafe_ctrl_profile.is_some() {
+        when_attempt_post_with_unsafe_control_chars(world)
+    } else {
+        when_attempt_post_empty_setup(world)
     }
-    None
 }
 
 fn when_attempt_modify_delete_or_overwrite_builtin_post_profile(
@@ -336,7 +361,7 @@ fn when_attempt_post_empty_setup(world: &mut BddWorld) -> Result<(), StepError> 
         .driver
         .post_project_setup(DriverPostRequest {
             project,
-            setup_idx: 0,
+            setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
@@ -373,7 +398,7 @@ fn when_attempt_post_with_unsafe_control_chars(world: &mut BddWorld) -> Result<(
         .driver
         .post_project_setup(DriverPostRequest {
             project,
-            setup_idx: 1,
+            setup_idx: world.active_setup_idx,
             cad_doc,
             cad_revision: world.cad_revision,
             cache: &world.toolpath_cache,
@@ -693,26 +718,6 @@ fn then_cloned_custom_machine_persists_limits_and_tools(
 }
 
 // ── Travel-envelope warning ──────────────────────────────────────────────────────────────────────
-
-fn when_validate_project_against_target_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let cad_doc = world.cad_doc.as_ref();
-    let machine = world
-        .post_state
-        .travel_target_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("travel_target_machine".to_string()))?;
-
-    let report = world
-        .driver
-        .validate_project(project, None, cad_doc, None, Some(machine))?;
-    world.mark_driver_exercised();
-    world.post_state.travel_validation_report = Some(report);
-    Ok(())
-}
 
 /// Verifies project validation emitted a warning referencing the target machine's travel envelope.
 /// Exposed publicly for negative unit testing.

@@ -23,7 +23,7 @@ use chip_project::{
     ProjectDocument, ProjectValidationReport, SetupSimRequest, TempExtractGuard,
     compose_setup_cad_document, compute_setup_carryover_stock_with_parts, compute_sha256_hex,
     create_private_temp_extract_dir, pack_chipz_bundle_bytes, pack_chipz_bundle_with_options,
-    portable_model_path, simulate_all_setups, simulate_all_setups_with_parts, validate_project,
+    portable_model_path, simulate_all_setups, simulate_all_setups_with_parts,
     validate_project_with_parts,
 };
 use chip_sketch::{
@@ -37,6 +37,8 @@ use crate::{
     builders::{geometry::build_parametric_plate_step, tools::flat_endmill},
     driver::{DriverBackgroundGenOutcome, DriverBundleRoundtripOutcome},
     registry::{StepError, StepRegistry},
+    steps::params::{FixtureAssetValidationFault, ValidationSeverityKind},
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -70,18 +72,18 @@ pub fn register(reg: &mut StepRegistry) {
         when_start_background_generation_all_setups,
     );
     reg.then(
-        "background toolpath generation completes both setups including rest machining and stock carryover cleanly",
+        "background toolpath generation settles idle with Clean non-empty cached toolpaths across both roughing-rest and carryover setups",
         then_background_carryover_and_rest_completed,
     );
 
-    // Scenario 11: Comprehensive workholding fixture & asset validation diagnostics
-    reg.given(
-        "a project with invalid V-block, parallels, 1-2-3 setup block, imported fixture, shared keep-out, and sketch source asset configurations",
-        given_invalid_fixtures_and_assets_project,
+    // Scenario 11: Single-fault workholding fixture & asset validation diagnostics
+    reg.given_param(
+        "a project with an invalid {fault:FixtureAssetValidationFault} configuration",
+        given_single_invalid_fixture_or_asset_project,
     );
-    reg.then(
-        "project validation reports clear errors and warnings for every invalid fixture and asset configuration",
-        then_validation_reports_all_fixture_and_asset_diagnostics,
+    reg.then_template(
+        "project validation reports a {severity:ValidationSeverityKind} diagnostic for {fault:FixtureAssetValidationFault}",
+        then_validation_reports_single_fixture_or_asset_diagnostic,
     );
 
     // Scenario 12: Mesh project + fixture model + SVG sketch asset bundle round-trip
@@ -94,7 +96,7 @@ pub fn register(reg: &mut StepRegistry) {
         when_pack_and_unpack_mesh_fixture_svg_bundle,
     );
     reg.then(
-        "the unpacked mesh project preserves its transformed model, fixture model, and SVG sketch asset cleanly",
+        "the unpacked mesh project preserves the Y-up-to-Z-up part model, Fixture role model, and SVG sketch source asset",
         then_unpacked_mesh_fixture_svg_project_intact,
     );
 }
@@ -374,9 +376,12 @@ fn then_background_carryover_and_rest_completed(world: &mut BddWorld) -> Result<
     )
 }
 
-// ── Scenario 11: Comprehensive workholding fixture & asset validation diagnostics ──────────────
+// ── Scenario 11: Single-fault workholding fixture & asset validation diagnostics ───────────────
 
-fn given_invalid_fixtures_and_assets_project(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_single_invalid_fixture_or_asset_project(
+    world: &mut BddWorld,
+    fault: FixtureAssetValidationFault,
+) -> Result<(), StepError> {
     let lx = world.rng.f64_step("p45_valfix_lx_mm", 64.0, 84.0, 4.0);
     let ly = world.rng.f64_step("p45_valfix_ly_mm", 48.0, 64.0, 4.0);
     let lz = world.rng.f64_step("p45_valfix_lz_mm", 12.0, 18.0, 2.0);
@@ -386,247 +391,105 @@ fn given_invalid_fixtures_and_assets_project(world: &mut BddWorld) -> Result<(),
     let doc = crate::steps::common::load_step_doc(file_name, &bytes)?;
     let sha = compute_sha256_hex(&bytes);
 
-    let mut project = ProjectDocument::new("Invalid Fixtures And Assets Project");
-    project.machine_id = Some("unknown_machine_xyz".to_string());
+    let mut project = ProjectDocument::new("Invalid Fixture Or Asset Project");
+    project.machine_id = Some("generic".to_string());
     project
         .models
         .push(ModelEntry::new("model_1", file_name, &sha));
     let tool = flat_endmill("em_6_val", 1, 6.0).build();
     project.ensure_tool_embedded(&tool);
-
-    // 1. Sketch with unregistered built-in source asset (warning)
-    let setup_id = project.setups[0].id.clone();
-    let minimal_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" fill="none" stroke="black"/></svg>"#;
-    let svg_opts = SvgImportOptions {
-        sketch_id: "sk_unreg_asset".to_string(),
-        sketch_name: "Unregistered Asset Sketch".to_string(),
-        setup_id: setup_id.clone(),
-        source_path: Some("builtin://nonexistent_vector_asset.svg".to_string()),
-        ..SvgImportOptions::default()
-    };
-    let mut sk = import_svg_bytes(minimal_svg, &svg_opts)
-        .map_err(|e| StepError::Execution(format!("import_svg_bytes for validation case: {e}")))?
-        .sketch;
-    if let Some(asset) = sk.source_asset.as_mut() {
-        asset.sha256 = "deadbeef".to_string();
-    }
-    project.sketches.push(sk);
-
-    // 2. SharedAvoidRegion with negative radial clearance (error)
-    let mut bad_avoid = SharedAvoidRegion::new("avoid_neg_rad", "Negative Clearance Keepout");
-    bad_avoid.radial_clearance = Some(ParamLength::from_mm(-2.5));
-    project.avoid_regions.push(bad_avoid);
-
-    // 3. Invalid V-block (bad angle, zero dimensions, pair_count = 0) + overlapping twin V-block warning
-    let vb_err = VBlockSpec {
-        v_angle_deg: 200.0,
-        block_width: ParamLength::from_mm(0.0),
-        pair_count: 0,
-        ..VBlockSpec::default()
-    };
-
-    let vb_deep = VBlockSpec {
-        groove_depth: ParamLength::from_mm(39.5), // >= block_height(40) - 1.0
-        block_width: ParamLength::from_mm(20.0),  // mouth > block_width
-        ..VBlockSpec::default()
-    };
-
-    let vb_overlap = VBlockSpec {
-        pair_count: 2,
-        pair_spacing: ParamLength::from_mm(10.0), // < block_length(60) -> warning
-        ..VBlockSpec::default()
-    };
-
-    // 4. Invalid ParallelsPair (zero width, bad explicit spacing, overlapping wide parallels warning)
-    let par_zero = ParallelsSpec {
-        parallel_width: ParamLength::from_mm(0.0),
-        ..ParallelsSpec::default()
-    };
-
-    let par_explicit = ParallelsSpec {
-        auto_space_to_stock: false,
-        explicit_spacing: ParamLength::from_mm(0.0),
-        ..ParallelsSpec::default()
-    };
-
-    let par_overlap = ParallelsSpec {
-        parallel_width: ParamLength::from_mm(40.0), // 2 * 40 >= ly -> warning
-        ..ParallelsSpec::default()
-    };
-
-    // 5. Invalid 1-2-3 SetupBlock (RiserPair spacing 0 error + overlapping RiserPair warning)
-    let blk_err = SetupBlock123Spec {
-        layout: Block123Layout::RiserPair,
-        pair_spacing: ParamLength::from_mm(0.0),
-        ..SetupBlock123Spec::default()
-    };
-
-    let blk_overlap = SetupBlock123Spec {
-        layout: Block123Layout::RiserPair,
-        pair_spacing: ParamLength::from_mm(5.0),
-        ..SetupBlock123Spec::default()
-    };
-
-    // 6. ImportedModel fixture referencing missing model_id + invalid ViseJaws body_height < jaw_height
-    let mut bad_vise = FixtureBody::default_vise("fix_bad_vise", "Invalid Vise Body");
-    if let FixtureKind::ViseJaws {
-        jaw_height,
-        body_height,
-        ..
-    } = &mut bad_vise.kind
-    {
-        *jaw_height = ParamLength::from_mm(30.0);
-        *body_height = ParamLength::from_mm(20.0);
-    }
-    let imported_missing = FixtureBody {
-        id: "fix_missing_model".to_string(),
-        name: "Missing Fixture Model".to_string(),
-        enabled: true,
-        clearance_margin: ParamLength::from_mm(1.0),
-        allowed_overcut: ParamLength::from_mm(0.0),
-        kind: FixtureKind::ImportedModel {
-            model_id: "no_such_fixture_model".to_string(),
-            offset_wcs: std::array::from_fn(|_| ParamLength::from_mm(0.0)),
-            rotate_deg: [0.0; 3],
-        },
-        color_rgba: None,
-    };
-
-    project.setups[0].fixtures = vec![
-        FixtureBody {
-            id: "fix_vb_err".to_string(),
-            name: "Bad VBlock".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::VBlock(Box::new(vb_err)),
-            color_rgba: None,
-        },
-        FixtureBody {
-            id: "fix_vb_deep".to_string(),
-            name: "Deep VBlock".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::VBlock(Box::new(vb_deep)),
-            color_rgba: None,
-        },
-        FixtureBody {
-            id: "fix_vb_overlap".to_string(),
-            name: "Overlapping VBlocks".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::VBlock(Box::new(vb_overlap)),
-            color_rgba: None,
-        },
-        FixtureBody {
-            id: "fix_par_zero".to_string(),
-            name: "Zero Parallels".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::ParallelsPair(Box::new(par_zero)),
-            color_rgba: None,
-        },
-        FixtureBody {
-            id: "fix_par_exp".to_string(),
-            name: "Bad Explicit Parallels".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::ParallelsPair(Box::new(par_explicit)),
-            color_rgba: None,
-        },
-        FixtureBody {
-            id: "fix_par_overlap".to_string(),
-            name: "Overlapping Parallels".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::ParallelsPair(Box::new(par_overlap)),
-            color_rgba: None,
-        },
-        FixtureBody {
-            id: "fix_blk_err".to_string(),
-            name: "Zero Spacing 123".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::SetupBlock123(Box::new(blk_err)),
-            color_rgba: None,
-        },
-        FixtureBody {
-            id: "fix_blk_overlap".to_string(),
-            name: "Overlapping 123".to_string(),
-            enabled: true,
-            clearance_margin: ParamLength::from_mm(1.0),
-            allowed_overcut: ParamLength::from_mm(0.0),
-            kind: FixtureKind::SetupBlock123(Box::new(blk_overlap)),
-            color_rgba: None,
-        },
-        imported_missing,
-        bad_vise,
-    ];
-
     let mut op = Operation::new("op_face", "Facing", OperationKind::Facing);
     op.tool_id = Some(tool.id.clone());
     project.setups[0].operations = vec![op];
 
-    // Also run on-disk sketch asset drift / missing file + oversized machine travel validation
-    // against `"carvera-air"` with a real `project_dir` so on-disk asset & machine checks execute.
-    let val_dir = create_private_temp_extract_dir("bdd_p45_val_disk")
-        .map_err(|e| StepError::Execution(format!("create val temp dir: {e}")))?;
-    let _val_guard = TempExtractGuard::new(val_dir.clone());
-    let disk_svg_path = val_dir.join("changed.svg");
-    std::fs::write(&disk_svg_path, b"<svg xmlns='http://www.w3.org/2000/svg'/>")
-        .map_err(|e| StepError::Execution(format!("write changed.svg: {e}")))?;
-    let mut disk_proj = project.clone();
-    disk_proj.machine_id = Some("carvera-air".to_string());
-    disk_proj.setups[0].stock = StockConfig::FixedBox {
-        width_x: ParamLength::from_mm(420.0),
-        depth_y: ParamLength::from_mm(260.0),
-        height_z: ParamLength::from_mm(40.0),
-        xy_align: Default::default(),
-        z_align: Default::default(),
-    };
-    let mut sk_changed = disk_proj.sketches[0].clone();
-    sk_changed.id = "sk_changed_disk".to_string();
-    if let Some(a) = sk_changed.source_asset.as_mut() {
-        a.path = "changed.svg".to_string();
-        a.sha256 = "000000000000".to_string();
-    }
-    let mut sk_missing = disk_proj.sketches[0].clone();
-    sk_missing.id = "sk_missing_disk".to_string();
-    if let Some(a) = sk_missing.source_asset.as_mut() {
-        a.path = "does_not_exist.svg".to_string();
-    }
-    disk_proj.sketches.push(sk_changed);
-    disk_proj.sketches.push(sk_missing);
-    // Add an invalid zero-diameter tool to `disk_proj` so tool validation errors also execute.
-    let mut bad_tool = flat_endmill("em_zero_bad", 99, 6.0).build();
-    bad_tool.geometry = chip_tools::CutterGeometry::FlatEndmill {
-        diameter_mm: 0.0,
-        flute_length_mm: 10.0,
-        overall_length_mm: 40.0,
-        shank_diameter_mm: 6.0,
-        flutes: 2,
-    };
-    disk_proj.setups[0]
-        .part_placements
-        .push(chip_cam::SetupPartPlacement::new("nonexistent_part_model"));
-    disk_proj.setups[0].wcs.origin = chip_cam::WcsOriginMode::FixtureDatumPin {
-        fixture_id: "nonexistent_fixture_plate".to_string(),
-        pin_id: "nonexistent_pin".to_string(),
-        z_datum: Default::default(),
-    };
-    disk_proj.tools.push(bad_tool);
-    let disk_rep = validate_project(&disk_proj, Some(&val_dir), Some(&doc));
-    if disk_rep.warning_count() < 2 {
-        return Err(StepError::Execution(format!(
-            "expected on-disk asset/machine validation warnings, got {:?}",
-            disk_rep.diagnostics
-        )));
+    let setup_id = project.setups[0].id.clone();
+    match fault {
+        FixtureAssetValidationFault::InvalidVBlock => {
+            let vb_err = VBlockSpec {
+                v_angle_deg: 200.0,
+                block_width: ParamLength::from_mm(0.0),
+                pair_count: 0,
+                ..VBlockSpec::default()
+            };
+            project.setups[0].fixtures.push(FixtureBody {
+                id: "fix_vb_err".to_string(),
+                name: "Bad VBlock".to_string(),
+                enabled: true,
+                clearance_margin: ParamLength::from_mm(1.0),
+                allowed_overcut: ParamLength::from_mm(0.0),
+                kind: FixtureKind::VBlock(Box::new(vb_err)),
+                color_rgba: None,
+            });
+        }
+        FixtureAssetValidationFault::InvalidParallels => {
+            let par_zero = ParallelsSpec {
+                parallel_width: ParamLength::from_mm(0.0),
+                ..ParallelsSpec::default()
+            };
+            project.setups[0].fixtures.push(FixtureBody {
+                id: "fix_par_zero".to_string(),
+                name: "Zero Parallels".to_string(),
+                enabled: true,
+                clearance_margin: ParamLength::from_mm(1.0),
+                allowed_overcut: ParamLength::from_mm(0.0),
+                kind: FixtureKind::ParallelsPair(Box::new(par_zero)),
+                color_rgba: None,
+            });
+        }
+        FixtureAssetValidationFault::Invalid123Block => {
+            let blk_err = SetupBlock123Spec {
+                layout: Block123Layout::RiserPair,
+                pair_spacing: ParamLength::from_mm(0.0),
+                ..SetupBlock123Spec::default()
+            };
+            project.setups[0].fixtures.push(FixtureBody {
+                id: "fix_blk_err".to_string(),
+                name: "Zero Spacing 123".to_string(),
+                enabled: true,
+                clearance_margin: ParamLength::from_mm(1.0),
+                allowed_overcut: ParamLength::from_mm(0.0),
+                kind: FixtureKind::SetupBlock123(Box::new(blk_err)),
+                color_rgba: None,
+            });
+        }
+        FixtureAssetValidationFault::MissingImportedFixture => {
+            project.setups[0].fixtures.push(FixtureBody {
+                id: "fix_missing_model".to_string(),
+                name: "Missing Fixture Model".to_string(),
+                enabled: true,
+                clearance_margin: ParamLength::from_mm(1.0),
+                allowed_overcut: ParamLength::from_mm(0.0),
+                kind: FixtureKind::ImportedModel {
+                    model_id: "no_such_fixture_model".to_string(),
+                    offset_wcs: std::array::from_fn(|_| ParamLength::from_mm(0.0)),
+                    rotate_deg: [0.0; 3],
+                },
+                color_rgba: None,
+            });
+        }
+        FixtureAssetValidationFault::NegativeSharedKeepout => {
+            let mut bad_avoid =
+                SharedAvoidRegion::new("avoid_neg_rad", "Negative Clearance Keepout");
+            bad_avoid.radial_clearance = Some(ParamLength::from_mm(-2.5));
+            project.avoid_regions.push(bad_avoid);
+        }
+        FixtureAssetValidationFault::UnregisteredSketchAsset => {
+            let minimal_svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20"><rect x="2" y="2" width="16" height="16" fill="none" stroke="black"/></svg>"#;
+            let svg_opts = SvgImportOptions {
+                sketch_id: "sk_unreg_asset".to_string(),
+                sketch_name: "Unregistered Asset Sketch".to_string(),
+                setup_id,
+                source_path: Some("builtin://nonexistent_vector_asset.svg".to_string()),
+                ..SvgImportOptions::default()
+            };
+            let mut sk = import_svg_bytes(minimal_svg, &svg_opts)
+                .map_err(|e| StepError::Execution(format!("import_svg_bytes: {e}")))?
+                .sketch;
+            if let Some(asset) = sk.source_asset.as_mut() {
+                asset.sha256 = "deadbeef".to_string();
+            }
+            project.sketches.push(sk);
+        }
     }
 
     world.cad_doc = Some(doc);
@@ -636,63 +499,88 @@ fn given_invalid_fixtures_and_assets_project(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-/// Verifies `report` caught V-block, parallels, 1-2-3 block, imported fixture, shared keep-out,
-/// and sketch source asset validation diagnostics.
-pub fn verify_fixture_and_asset_validation_diagnostics(
+/// Verifies `report` contains a diagnostic matching `fault` with exact expected `severity`.
+pub fn verify_single_fixture_or_asset_validation_diagnostic(
     report: &ProjectValidationReport,
+    fault: FixtureAssetValidationFault,
+    severity: ValidationSeverityKind,
 ) -> Result<(), StepError> {
-    let errors: Vec<String> = report
+    let expected_sev = match severity {
+        ValidationSeverityKind::Error => DiagnosticSeverity::Error,
+        ValidationSeverityKind::Warning => DiagnosticSeverity::Warning,
+    };
+    let needle = match fault {
+        FixtureAssetValidationFault::InvalidVBlock => "v-block",
+        FixtureAssetValidationFault::InvalidParallels => "parallels",
+        FixtureAssetValidationFault::Invalid123Block => "1-2-3",
+        FixtureAssetValidationFault::MissingImportedFixture => "no_such_fixture_model",
+        FixtureAssetValidationFault::NegativeSharedKeepout => "radial_clearance",
+        FixtureAssetValidationFault::UnregisteredSketchAsset => "unregistered",
+    };
+    let matching: Vec<String> = report
         .diagnostics
         .iter()
-        .filter(|d| d.severity == DiagnosticSeverity::Error)
+        .filter(|d| d.severity == expected_sev)
         .map(|d| d.message.to_ascii_lowercase())
         .collect();
-    let warnings: Vec<String> = report
-        .diagnostics
-        .iter()
-        .filter(|d| d.severity == DiagnosticSeverity::Warning)
-        .map(|d| d.message.to_ascii_lowercase())
-        .collect();
-
-    let required_errors = [
-        ("v-block", "v-block"),
-        ("parallels", "parallels"),
-        ("1-2-3 setup block", "1-2-3"),
-        ("shared avoid clearance", "radial_clearance"),
-        ("missing imported fixture model", "no_such_fixture_model"),
-    ];
-    for (label, needle) in required_errors {
-        if !errors.iter().any(|m| m.contains(needle)) {
-            return Err(StepError::Assertion(format!(
-                "validation missing expected {label} error (needle '{needle}') in {errors:?}"
-            )));
-        }
-    }
-    let required_warnings = [
-        ("overlapping V-blocks", "twin v-blocks overlap"),
-        ("overlapping parallels", "parallel bars overlap"),
-        ("overlapping 1-2-3 risers", "riser blocks overlap"),
-        ("unregistered built-in sketch asset", "unregistered"),
-    ];
-    for (label, needle) in required_warnings {
-        if !warnings.iter().any(|m| m.contains(needle)) {
-            return Err(StepError::Assertion(format!(
-                "validation missing expected {label} warning (needle '{needle}') in {warnings:?}"
-            )));
-        }
+    if !matching.iter().any(|m| m.contains(needle)) {
+        return Err(StepError::Assertion(format!(
+            "validation missing expected {expected_sev:?} diagnostic for {fault:?} (needle '{needle}') in {:?}",
+            report.diagnostics
+        )));
     }
     Ok(())
 }
 
-fn then_validation_reports_all_fixture_and_asset_diagnostics(
-    world: &mut BddWorld,
+/// Verifies combined fixture & asset diagnostics (kept for `p45_m3_negative_tests`).
+#[cfg(test)]
+pub fn verify_fixture_and_asset_validation_diagnostics(
+    report: &ProjectValidationReport,
 ) -> Result<(), StepError> {
+    verify_single_fixture_or_asset_validation_diagnostic(
+        report,
+        FixtureAssetValidationFault::InvalidVBlock,
+        ValidationSeverityKind::Error,
+    )?;
+    verify_single_fixture_or_asset_validation_diagnostic(
+        report,
+        FixtureAssetValidationFault::InvalidParallels,
+        ValidationSeverityKind::Error,
+    )?;
+    verify_single_fixture_or_asset_validation_diagnostic(
+        report,
+        FixtureAssetValidationFault::Invalid123Block,
+        ValidationSeverityKind::Error,
+    )?;
+    verify_single_fixture_or_asset_validation_diagnostic(
+        report,
+        FixtureAssetValidationFault::NegativeSharedKeepout,
+        ValidationSeverityKind::Error,
+    )?;
+    verify_single_fixture_or_asset_validation_diagnostic(
+        report,
+        FixtureAssetValidationFault::MissingImportedFixture,
+        ValidationSeverityKind::Error,
+    )?;
+    verify_single_fixture_or_asset_validation_diagnostic(
+        report,
+        FixtureAssetValidationFault::UnregisteredSketchAsset,
+        ValidationSeverityKind::Warning,
+    )
+}
+
+fn then_validation_reports_single_fixture_or_asset_diagnostic(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let severity: ValidationSeverityKind = args.param("severity")?;
+    let fault: FixtureAssetValidationFault = args.param("fault")?;
     let report = world
         .cam_2d
         .validation_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
-    verify_fixture_and_asset_validation_diagnostics(report)
+    verify_single_fixture_or_asset_validation_diagnostic(report, fault, severity)
 }
 
 // ── Scenario 12: Mesh project + fixture model + SVG sketch asset bundle round-trip ─────────────

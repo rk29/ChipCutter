@@ -2,7 +2,7 @@
 Feature: Project Persistence, Legacy Migration, and CAD File Verification
   As a CNC Machinist
   I want saving, reloading, migrating, and validating project files to preserve my machining setup deterministically and alert me to broken or modified files
-  So that my projects remain reliable across sessions and software upgrades
+  So that my projects remain consistent across sessions and software upgrades
 
   Scenario: Saving and reloading a project preserves models, sketches, setups, fixtures, and tools deterministically
     Given a project containing models, sketches, setups, fixtures, and cutting tools
@@ -14,14 +14,22 @@ Feature: Project Persistence, Legacy Migration, and CAD File Verification
     When I open the legacy project file
     Then the project migrates automatically to the current format version with all setups, operations, and tools intact
 
-  Scenario: Opening a corrupted project file or an unsupported future project version fails with a clear error
-    Given invalid-project-files on disk
-    When I attempt to open the invalid project-files
-    Then attempting to open rejects the corrupted-project-file with a clear error
-    And attempting to open rejects the unsupported-future-project-version with a clear error
+  Scenario Outline: Opening an invalid <file_fault> project file fails with <error_kind>
+    Given an invalid <file_fault> project file on disk
+    When I attempt to open the invalid <file_fault> project file
+    Then opening the project file fails with <error_kind>
 
-  Scenario: Validating a project warns when a referenced CAD file changed on disk and reports an error when a referenced CAD file is missing
-    Given a saved project whose referenced CAD file was modified on disk and a saved project whose referenced CAD file is missing
+    Examples:
+      | file_fault                | error_kind                 |
+      | corrupted-project-toml    | toml-parse-error           |
+      | unsupported-future-schema | unsupported-schema-version |
+
+  Scenario: Validating a project warns when a referenced CAD file changed on disk
+    Given a saved project whose referenced CAD file was modified on disk
     When I validate the project
-    Then project validation reports validation-warning
-    And project validation reports validation-error
+    Then project validation reports a cad-checksum-mismatch warning
+
+  Scenario: Validating a project fails with an error when a referenced CAD file is missing
+    Given a saved project whose referenced CAD file is missing on disk
+    When I validate the project
+    Then project validation reports a missing-model-file error

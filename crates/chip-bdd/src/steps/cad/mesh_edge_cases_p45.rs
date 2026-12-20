@@ -14,7 +14,8 @@ use super::{mesh_formats_p44::verify_mesh_bounds_size, state::CAD_BOUND_TOL_MM};
 use crate::{
     builders::geometry::{box_triangles, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
-    steps::params::{MeshEdgeAssetKind, MeshErrorFixture},
+    steps::params::{MeshEdgeAssetKind, MeshErrorFixture, MeshImportErrorClass},
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -46,25 +47,38 @@ pub struct MeshEdgeCasesP45State {
     // Scenarios 4, 6, 7, 8: Malformed / unsafe mesh rejection matrix
     pub pending_error_fixtures: BTreeMap<MeshErrorFixture, (String, Vec<u8>)>,
     pub error_results: BTreeMap<MeshErrorFixture, Option<CadError>>,
+    pub last_error_fixture: Option<MeshErrorFixture>,
 }
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "an ASCII STL mesh file and a binary STL mesh file starting with a solid header on disk",
-        given_ascii_and_solid_binary_stl_on_disk,
+    reg.given_template(
+        "an ASCII STL box mesh file of size {w:VarNum} by {d:VarNum} by {h:VarNum} mm on disk",
+        given_ascii_stl_box_on_disk,
+    );
+    reg.given_template(
+        "a solid-prefixed binary STL box mesh file of size {w:VarNum} by {d:VarNum} by {h:VarNum} mm on disk",
+        given_solid_binary_stl_box_on_disk,
     );
     reg.when_param(
         "I import the {asset:MeshEdgeAssetKind}",
         when_import_mesh_edge_asset,
     );
-    reg.then(
-        "both imported STL meshes preserve their generated bounding dimensions within geometric tolerance",
-        then_both_stl_meshes_preserve_bounds,
+    reg.then_template(
+        "the imported ASCII STL mesh has bounding dimensions {w:VarNum} by {d:VarNum} by {h:VarNum} mm within geometric tolerance",
+        then_ascii_stl_matches_bounds,
+    );
+    reg.then_template(
+        "the imported binary STL mesh has bounding dimensions {w:VarNum} by {d:VarNum} by {h:VarNum} mm within geometric tolerance",
+        then_binary_stl_matches_bounds,
     );
 
-    reg.given(
-        "an OBJ mesh file on disk declaring inch unit header comments and negative relative face indices",
+    reg.given_template(
+        "an OBJ mesh file of size {w_in:VarNum} by {d_in:VarNum} by {h_in:VarNum} inches on disk declaring inch unit header comments and negative relative face indices",
         given_obj_unit_comment_and_relative_indices,
+    );
+    reg.then_template(
+        "the imported inch-declared OBJ mesh has bounding dimensions {w:VarNum} by {d:VarNum} by {h:VarNum} mm within geometric tolerance",
+        then_obj_rel_bounds_match,
     );
 
     reg.given(
@@ -76,22 +90,26 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_mirrored_3mf_preserves_outward_orientation,
     );
 
-    reg.given(
-        "a minimal 3MF archive on disk without relationships or build items declaring meter units",
+    reg.given_template(
+        "a minimal meter-unit 3MF archive of size {w:VarNum} by {d:VarNum} by {h:VarNum} mm without relationships or build items on disk",
         given_minimal_3mf_meter_fallback_on_disk,
+    );
+    reg.then_template(
+        "the imported meter-unit 3MF mesh has bounding dimensions {w:VarNum} by {d:VarNum} by {h:VarNum} mm within geometric tolerance",
+        then_minimal_3mf_bounds_match,
     );
 
     reg.given_param(
         "{fixture:MeshErrorFixture} on disk",
         given_mesh_error_fixture_on_disk,
     );
-    reg.when(
-        "I attempt to import each invalid mesh file",
-        when_attempt_import_each_invalid_mesh_file,
+    reg.when_param(
+        "I attempt to import the {fixture:MeshErrorFixture} invalid mesh file",
+        when_attempt_import_single_invalid_mesh_file,
     );
     reg.then_param(
-        "attempting to import rejects the {fault:MeshErrorFixture} with a clear error",
-        then_attempt_import_rejects_mesh_fault,
+        "importing the invalid mesh fails with {error_class:MeshImportErrorClass}",
+        then_invalid_mesh_fails_with_class,
     );
 }
 
@@ -247,25 +265,29 @@ fn encode_nested_mirrored_3mf_assembly(
 
 // ── Scenario 1: ASCII STL & "solid "-prefixed binary STL disambiguation ──────────────────────────
 
-fn given_ascii_and_solid_binary_stl_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let ax = world.rng.f64_step("ascii_stl_x_mm", 24.0, 56.0, 4.0);
-    let ay = world.rng.f64_step("ascii_stl_y_mm", 18.0, 42.0, 4.0);
-    let az = world.rng.f64_step("ascii_stl_z_mm", 8.0, 20.0, 2.0);
-
-    let bx = world.rng.f64_step("solid_bin_stl_x_mm", 30.0, 62.0, 4.0);
-    let by = world.rng.f64_step("solid_bin_stl_y_mm", 20.0, 44.0, 4.0);
-    let bz = world.rng.f64_step("solid_bin_stl_z_mm", 10.0, 24.0, 2.0);
-
+fn given_ascii_stl_box_on_disk(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let w = args.var_num("w")?;
+    let d = args.var_num("d")?;
+    let h = args.var_num("h")?;
     let st = &mut world.cad_state.p45_m2;
-    st.ascii_stl_bytes = encode_ascii_stl_with_bom("bdd_ascii_block", [ax, ay, az]);
-    st.ascii_stl_expected_mm = [ax, ay, az];
-    // Start the 80-byte binary STL header with `"solid "` to force format disambiguation!
-    st.binary_solid_stl_bytes = encode_binary_stl(
-        "solid misleading_binary_header",
-        &box_triangles([bx, by, bz]),
-    );
-    st.binary_solid_stl_expected_mm = [bx, by, bz];
+    st.ascii_stl_bytes = encode_ascii_stl_with_bom("bdd_ascii_block", [w, d, h]);
+    st.ascii_stl_expected_mm = [w, d, h];
     st.imported_ascii_stl = None;
+    Ok(())
+}
+
+fn given_solid_binary_stl_box_on_disk(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let w = args.var_num("w")?;
+    let d = args.var_num("d")?;
+    let h = args.var_num("h")?;
+    let st = &mut world.cad_state.p45_m2;
+    // Start the 80-byte binary STL header with `"solid "` to force format disambiguation!
+    st.binary_solid_stl_bytes =
+        encode_binary_stl("solid misleading_binary_header", &box_triangles([w, d, h]));
+    st.binary_solid_stl_expected_mm = [w, d, h];
     st.imported_binary_solid_stl = None;
     Ok(())
 }
@@ -354,8 +376,32 @@ fn when_import_mesh_edge_asset(
     }
 }
 
+/// Verifies a single imported STL document matches its expected [`MeshFormat`] and bounds.
+pub fn verify_single_stl_format_and_bounds(
+    doc: &CadDocument,
+    expected_format: MeshFormat,
+    expected_mm: [f64; 3],
+    tol_mm: f64,
+    label: &str,
+) -> Result<(), StepError> {
+    let mesh = doc
+        .meshes
+        .first()
+        .ok_or_else(|| StepError::Assertion(format!("{label} import produced zero mesh bodies")))?;
+    let expected_label = expected_format.label();
+    if mesh.format != expected_format || mesh.format.label() != expected_label {
+        return Err(StepError::Assertion(format!(
+            "expected {expected_format:?} ('{expected_label}') for {label}, got {:?} ('{}')",
+            mesh.format,
+            mesh.format.label()
+        )));
+    }
+    verify_mesh_bounds_size(doc, expected_mm, tol_mm, label)
+}
+
 /// Verifies both ASCII STL and `"solid "`-header binary STL preserved their format classification
 /// and generated bounding dimensions.
+#[cfg(test)]
 pub fn verify_stl_disambiguation_bounds(
     ascii_doc: &CadDocument,
     ascii_expected_mm: [f64; 3],
@@ -363,61 +409,81 @@ pub fn verify_stl_disambiguation_bounds(
     binary_expected_mm: [f64; 3],
     tol_mm: f64,
 ) -> Result<(), StepError> {
-    let ascii_mesh = ascii_doc.meshes.first().ok_or_else(|| {
-        StepError::Assertion("ASCII STL import produced zero mesh bodies".to_string())
-    })?;
-    if ascii_mesh.format != MeshFormat::StlAscii || ascii_mesh.format.label() != "ASCII STL" {
-        return Err(StepError::Assertion(format!(
-            "expected MeshFormat::StlAscii for ASCII STL, got {:?} ('{}')",
-            ascii_mesh.format,
-            ascii_mesh.format.label()
-        )));
-    }
-    verify_mesh_bounds_size(ascii_doc, ascii_expected_mm, tol_mm, "ASCII STL")?;
-
-    let bin_mesh = binary_doc.meshes.first().ok_or_else(|| {
-        StepError::Assertion("solid-header binary STL import produced zero mesh bodies".to_string())
-    })?;
-    if bin_mesh.format != MeshFormat::StlBinary || bin_mesh.format.label() != "Binary STL" {
-        return Err(StepError::Assertion(format!(
-            "expected MeshFormat::StlBinary for solid-prefixed binary STL, got {:?} ('{}')",
-            bin_mesh.format,
-            bin_mesh.format.label()
-        )));
-    }
-    verify_mesh_bounds_size(
+    verify_single_stl_format_and_bounds(
+        ascii_doc,
+        MeshFormat::StlAscii,
+        ascii_expected_mm,
+        tol_mm,
+        "ASCII STL",
+    )?;
+    verify_single_stl_format_and_bounds(
         binary_doc,
+        MeshFormat::StlBinary,
         binary_expected_mm,
         tol_mm,
         "solid-header binary STL",
     )
 }
 
-fn then_both_stl_meshes_preserve_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cad_state.p45_m2;
-    let ascii_doc = st
-        .imported_ascii_stl
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_ascii_stl".to_string()))?;
-    let bin_doc = st
-        .imported_binary_solid_stl
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_binary_solid_stl".to_string()))?;
-    verify_stl_disambiguation_bounds(
-        ascii_doc,
-        st.ascii_stl_expected_mm,
-        bin_doc,
-        st.binary_solid_stl_expected_mm,
-        CAD_BOUND_TOL_MM,
-    )
+fn then_ascii_stl_matches_bounds(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
+    let sz = {
+        let doc = world
+            .cad_state
+            .p45_m2
+            .imported_ascii_stl
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("imported_ascii_stl".to_string()))?;
+        verify_single_stl_format_and_bounds(
+            doc,
+            MeshFormat::StlAscii,
+            expected,
+            CAD_BOUND_TOL_MM,
+            "ASCII STL",
+        )?;
+        doc.aabb_mm.size()
+    };
+    world.record_observation(
+        "ascii_stl_bounds_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+    );
+    Ok(())
+}
+
+fn then_binary_stl_matches_bounds(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
+    let sz = {
+        let doc = world
+            .cad_state
+            .p45_m2
+            .imported_binary_solid_stl
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("imported_binary_solid_stl".to_string()))?;
+        verify_single_stl_format_and_bounds(
+            doc,
+            MeshFormat::StlBinary,
+            expected,
+            CAD_BOUND_TOL_MM,
+            "solid-header binary STL",
+        )?;
+        doc.aabb_mm.size()
+    };
+    world.record_observation(
+        "binary_stl_bounds_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+    );
+    Ok(())
 }
 
 // ── Scenario 2: OBJ unit comments & negative relative face indices ───────────────────────────────
 
-fn given_obj_unit_comment_and_relative_indices(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx_in = world.rng.f64_step("obj_rel_lx_in", 1.25, 3.0, 0.25);
-    let ly_in = world.rng.f64_step("obj_rel_ly_in", 1.0, 2.5, 0.25);
-    let lz_in = world.rng.f64_step("obj_rel_lz_in", 0.5, 1.5, 0.25);
+fn given_obj_unit_comment_and_relative_indices(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let lx_in = args.var_num("w_in")?;
+    let ly_in = args.var_num("d_in")?;
+    let lz_in = args.var_num("h_in")?;
 
     let st = &mut world.cad_state.p45_m2;
     st.obj_rel_bytes = encode_inch_relative_index_obj([lx_in, ly_in, lz_in]);
@@ -426,11 +492,10 @@ fn given_obj_unit_comment_and_relative_indices(world: &mut BddWorld) -> Result<(
         ly_in * MM_PER_INCH,
         lz_in * MM_PER_INCH,
     ];
-    world.cam_2d.expected_model_bounds_check = Some(then_obj_rel_bounds_match);
     Ok(())
 }
 
-/// Verifies OBJ imported via `# units: inches` and negative relative indices scaled cleanly to mm.
+/// Verifies OBJ imported via `# units: inches` and negative relative indices scaled to mm.
 pub fn verify_obj_unit_comment_relative_bounds(
     doc: &CadDocument,
     expected_mm: [f64; 3],
@@ -461,16 +526,21 @@ pub fn verify_obj_unit_comment_relative_bounds(
     verify_mesh_bounds_size(doc, expected_mm, tol_mm, "OBJ inch relative-index")
 }
 
-fn then_obj_rel_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    verify_obj_unit_comment_relative_bounds(
-        doc,
-        world.cad_state.p45_m2.obj_rel_expected_mm,
-        CAD_BOUND_TOL_MM,
-    )
+fn then_obj_rel_bounds_match(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
+    let sz = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        verify_obj_unit_comment_relative_bounds(doc, expected, CAD_BOUND_TOL_MM)?;
+        doc.aabb_mm.size()
+    };
+    world.record_observation(
+        "obj_inch_bounds_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+    );
+    Ok(())
 }
 
 // ── Scenario 3: Nested 3MF assembly with mirrored component (det < 0) ────────────────────────────
@@ -582,39 +652,50 @@ fn then_mirrored_3mf_preserves_outward_orientation(world: &mut BddWorld) -> Resu
 
 // ── Scenario 5: Minimal 3MF without `_rels/.rels` or `<build>` declaring meter units ─────────────
 
-fn given_minimal_3mf_meter_fallback_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx_mm = world.rng.f64_step("min_3mf_lx_mm", 30.0, 70.0, 5.0);
-    let ly_mm = world.rng.f64_step("min_3mf_ly_mm", 20.0, 50.0, 5.0);
-    let lz_mm = world.rng.f64_step("min_3mf_lz_mm", 10.0, 25.0, 5.0);
+fn given_minimal_3mf_meter_fallback_on_disk(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let lx_mm = args.var_num("w")?;
+    let ly_mm = args.var_num("d")?;
+    let lz_mm = args.var_num("h")?;
 
     let st = &mut world.cad_state.p45_m2;
     st.minimal_3mf_bytes =
         encode_minimal_meter_fallback_3mf([lx_mm / 1000.0, ly_mm / 1000.0, lz_mm / 1000.0]);
     st.minimal_3mf_expected_mm = [lx_mm, ly_mm, lz_mm];
-    world.cam_2d.expected_model_bounds_check = Some(then_minimal_3mf_bounds_match);
     Ok(())
 }
 
-fn then_minimal_3mf_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let mesh = doc.meshes.first().ok_or_else(|| {
-        StepError::Assertion("minimal meter 3MF import produced zero mesh bodies".to_string())
-    })?;
-    if mesh.applied_unit != MeshUnitKind::Meter {
-        return Err(StepError::Assertion(format!(
-            "expected minimal 3MF `unit=\"meter\"` to apply MeshUnitKind::Meter, got {:?}",
-            mesh.applied_unit
-        )));
-    }
-    verify_mesh_bounds_size(
-        doc,
-        world.cad_state.p45_m2.minimal_3mf_expected_mm,
-        CAD_BOUND_TOL_MM,
-        "minimal meter fallback 3MF",
-    )
+fn then_minimal_3mf_bounds_match(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
+    let sz = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let mesh = doc.meshes.first().ok_or_else(|| {
+            StepError::Assertion("minimal meter 3MF import produced zero mesh bodies".to_string())
+        })?;
+        if mesh.applied_unit != MeshUnitKind::Meter {
+            return Err(StepError::Assertion(format!(
+                "expected minimal 3MF `unit=\"meter\"` to apply MeshUnitKind::Meter, got {:?}",
+                mesh.applied_unit
+            )));
+        }
+        verify_mesh_bounds_size(
+            doc,
+            expected,
+            CAD_BOUND_TOL_MM,
+            "minimal meter fallback 3MF",
+        )?;
+        doc.aabb_mm.size()
+    };
+    world.record_observation(
+        "minimal_3mf_bounds_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+    );
+    Ok(())
 }
 
 // ── Scenarios 4, 6, 7, 8: Single-fault malformed/unsafe mesh file rejections ─────────────────────
@@ -780,103 +861,101 @@ fn given_mesh_error_fixture_on_disk(
         .pending_error_fixtures
         .insert(fixture, payload);
     world.cad_state.p45_m2.error_results.remove(&fixture);
+    world.cad_state.p45_m2.last_error_fixture = Some(fixture);
     Ok(())
 }
 
-fn when_attempt_import_each_invalid_mesh_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let fixtures: Vec<(MeshErrorFixture, String, Vec<u8>)> = world
+fn when_attempt_import_single_invalid_mesh_file(
+    world: &mut BddWorld,
+    fixture: MeshErrorFixture,
+) -> Result<(), StepError> {
+    let (file_name, bytes) = world
         .cad_state
         .p45_m2
         .pending_error_fixtures
-        .iter()
-        .map(|(&k, (name, bytes))| (k, name.clone(), bytes.clone()))
-        .collect();
-    if fixtures.is_empty() {
-        return Err(StepError::MissingState(
-            "pending invalid mesh fixtures".to_string(),
-        ));
-    }
-
-    for (kind, file_name, bytes) in fixtures {
-        let outcome = world.driver.import_mesh(&file_name, &bytes, None)?;
-        world.mark_driver_exercised();
-        world
-            .cad_state
-            .p45_m2
-            .error_results
-            .insert(kind, outcome.err());
-    }
+        .get(&fixture)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::MissingState(format!("pending invalid mesh fixture {fixture:?}"))
+        })?;
+    let outcome = world.driver.import_mesh(&file_name, &bytes, None)?;
+    world.mark_driver_exercised();
+    world
+        .cad_state
+        .p45_m2
+        .error_results
+        .insert(fixture, outcome.err());
+    world.cad_state.p45_m2.last_error_fixture = Some(fixture);
     Ok(())
 }
 
-/// Verifies `err` matches the expected [`CadError`] rejection class for `fault` with a non-empty message.
-pub fn verify_mesh_error_fixture_rejected(
-    fault: MeshErrorFixture,
+/// Verifies `err` matches the expected [`MeshImportErrorClass`] with a non-empty message.
+pub fn verify_mesh_import_error_class(
+    error_class: MeshImportErrorClass,
     err: Option<&CadError>,
 ) -> Result<(), StepError> {
     let err = err.ok_or_else(|| {
         StepError::Assertion(format!(
-            "expected invalid mesh fixture {fault:?} to be rejected, but import succeeded"
+            "expected invalid mesh import to fail with {error_class:?}, but it succeeded"
         ))
     })?;
     let msg = err.to_string();
     if msg.trim().is_empty() {
         return Err(StepError::Assertion(format!(
-            "invalid mesh fixture {fault:?} returned an empty error message"
+            "invalid mesh error ({error_class:?}) returned an empty message"
         )));
     }
-    let valid_variant = match fault {
-        MeshErrorFixture::UnsafePath3mf | MeshErrorFixture::BackslashUnsafe3mf => {
+    let valid = match error_class {
+        MeshImportErrorClass::UnsafeArchivePath => {
             matches!(err, CadError::UnsafeArchivePath { .. })
         }
-        MeshErrorFixture::EmptyMeshFile => matches!(err, CadError::EmptyInput),
-        MeshErrorFixture::UnsupportedMeshExtension => {
+        MeshImportErrorClass::EmptyInput => matches!(err, CadError::EmptyInput),
+        MeshImportErrorClass::UnsupportedMeshFormat => {
             matches!(err, CadError::UnsupportedMeshFormat { .. })
                 || (matches!(err, CadError::MeshParse { .. })
                     && msg.to_ascii_lowercase().contains("unsupported"))
         }
-        MeshErrorFixture::TruncatedBinaryStl
-        | MeshErrorFixture::CorruptObjFaceIndex
-        | MeshErrorFixture::NonFiniteBinaryStl
-        | MeshErrorFixture::MalformedAsciiStlVertex
-        | MeshErrorFixture::InvalidAsciiStlFloat
-        | MeshErrorFixture::NonFiniteAsciiStlVertex
-        | MeshErrorFixture::EmptyAsciiStlFacets
-        | MeshErrorFixture::MalformedObjVertex
-        | MeshErrorFixture::NonFiniteObjVertex
-        | MeshErrorFixture::Corrupt3mfZip
-        | MeshErrorFixture::MissingModel3mf
-        | MeshErrorFixture::Invalid3mfTransform
-        | MeshErrorFixture::CyclicComponent3mf
-        | MeshErrorFixture::Missing3mfObjectRef
-        | MeshErrorFixture::OutOfBounds3mfTriangle
-        | MeshErrorFixture::EmptyTriangles3mf
-        | MeshErrorFixture::Malformed3mfVertexXml
-        | MeshErrorFixture::Invalid3mfVertexFloat
-        | MeshErrorFixture::NonFinite3mfVertex
-        | MeshErrorFixture::Missing3mfTriangleAttr
-        | MeshErrorFixture::Invalid3mfTriangleIndex
-        | MeshErrorFixture::Missing3mfObjectId
-        | MeshErrorFixture::Invalid3mfObjectId
-        | MeshErrorFixture::NonUtf83mfModel => matches!(err, CadError::MeshParse { .. }),
+        MeshImportErrorClass::MeshParseError => matches!(err, CadError::MeshParse { .. }),
     };
-    if !valid_variant {
+    if !valid {
         return Err(StepError::Assertion(format!(
-            "invalid mesh fixture {fault:?} produced unexpected error variant: {err:?}"
+            "expected error class {error_class:?}, got {err:?}"
         )));
     }
     Ok(())
 }
 
-fn then_attempt_import_rejects_mesh_fault(
-    world: &mut BddWorld,
+/// Verifies `err` matches the expected [`CadError`] rejection class for `fault` with a non-empty message.
+#[cfg(test)]
+pub fn verify_mesh_error_fixture_rejected(
     fault: MeshErrorFixture,
+    err: Option<&CadError>,
 ) -> Result<(), StepError> {
+    let class = match fault {
+        MeshErrorFixture::UnsafePath3mf | MeshErrorFixture::BackslashUnsafe3mf => {
+            MeshImportErrorClass::UnsafeArchivePath
+        }
+        MeshErrorFixture::EmptyMeshFile => MeshImportErrorClass::EmptyInput,
+        MeshErrorFixture::UnsupportedMeshExtension => MeshImportErrorClass::UnsupportedMeshFormat,
+        _ => MeshImportErrorClass::MeshParseError,
+    };
+    verify_mesh_import_error_class(class, err)
+}
+
+fn then_invalid_mesh_fails_with_class(
+    world: &mut BddWorld,
+    error_class: MeshImportErrorClass,
+) -> Result<(), StepError> {
+    let fixture = world
+        .cad_state
+        .p45_m2
+        .last_error_fixture
+        .ok_or_else(|| StepError::MissingState("last_error_fixture".to_string()))?;
     let err = world
         .cad_state
         .p45_m2
         .error_results
-        .get(&fault)
+        .get(&fixture)
         .and_then(Option::as_ref);
-    verify_mesh_error_fixture_rejected(fault, err)
+    verify_mesh_import_error_class(error_class, err)
 }

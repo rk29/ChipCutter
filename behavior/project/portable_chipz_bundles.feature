@@ -11,8 +11,12 @@ Feature: Portable Project Bundles
     Then the unpacked bundle preserves the CAD model, sketch, custom post-processor profile, and custom machine profile
     And project validation reports zero-errors
 
-  Scenario: Unpacking a corrupted or path-traversal portable project bundle is rejected with a clear error
-    Given invalid-chipz-bundles on disk
-    When I attempt to unpack the invalid chipz-bundles
-    Then attempting to unpack rejects the corrupted-chipz-bundle with a clear error
-    And attempting to unpack rejects the path-traversal-chipz-bundle with a clear error
+  Scenario Outline: Unpacking a <bundle_fault> portable bundle fails with <error_kind>
+    Given an invalid <bundle_fault> archive on disk
+    When I attempt to unpack the invalid <bundle_fault> archive
+    Then unpacking the portable bundle fails with <error_kind>
+
+    Examples:
+      | bundle_fault                | error_kind          |
+      | corrupted-chipz-bundle      | archive-corrupt     |
+      | path-traversal-chipz-bundle | unsafe-archive-path |

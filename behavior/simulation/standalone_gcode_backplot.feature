@@ -26,29 +26,53 @@ Feature: Standalone External G-Code Backplot and Crash Verification
     Then standalone G-code verification reports a critical target-part-gouge diagnostic
     And the target-part-gouge diagnostic reports the exact offending G-code line number
 
-  Scenario: Standalone G-code verification detects flute-length reach violations, holder collisions, and unsafe vertical plunges with offending line numbers
-    Given an external G-code file containing a deep cut, a holder intrusion, and an unsafe vertical plunge
+  Scenario Outline: Standalone G-code verification detects <hazard> with its exact offending line number
+    Given an external G-code file containing a <hazard> hazard
     And configured cutter geometry with finite flute length, stickout, and tool holder dimensions
     When I open the external G-code file in standalone backplot mode
     And I run standalone volumetric stock simulation against auto-sized raw stock
-    Then standalone G-code verification reports flute-reach, tool-holder-collision, and unsafe-plunge diagnostics
-    And every reported hazard diagnostic identifies its exact offending G-code line number
+    Then standalone G-code verification reports a <hazard> diagnostic on its exact offending G-code line
 
-  Scenario: Standalone G-code verification accurately backplots imperial inch, circular arc, canned drilling, and 4th-axis rotary programs without false positives
-    Given valid external G-code programs covering imperial inch units, circular arcs, canned drilling cycles, and 4th-axis rotary machining
-    When I run standalone volumetric stock simulation across each external G-code program
-    Then each program backplots its programmed geometry accurately in the active unit and axis system
-    And standalone G-code verification reports zero critical crashes or collisions for every valid program
+    Examples:
+      | hazard                |
+      | flute-reach           |
+      | tool-holder-collision |
+      | unsafe-plunge         |
 
-  Scenario: Opening external G-code with unsupported controller codes or malformed arc geometry surfaces explicit line-numbered diagnostics
-    Given an external G-code file containing unsupported controller codes and malformed arc geometry
+  Scenario Outline: Standalone G-code verification backplots a <dialect> program with positive material removal and zero crashes
+    Given a valid <dialect> external G-code program
     When I open the external G-code file in standalone backplot mode
-    Then the G-code loader surfaces explicit line-numbered diagnostics for every unsupported code and malformed arc
-    And no unsupported code or malformed arc is silently ignored
+    And I run standalone volumetric stock simulation against auto-sized raw stock
+    Then the <dialect> program resolves its expected unit and axis system with positive material removal
+    And standalone G-code verification reports zero critical crashes or collisions
 
-  Scenario: Selecting a crash diagnostic or G-code line in standalone backplot mode synchronizes the 3D cutter position and highlights the active line
+    Examples:
+      | dialect         |
+      | imperial-inch   |
+      | circular-arcs   |
+      | canned-drilling |
+      | 4th-axis-rotary |
+
+  Scenario Outline: Opening external G-code with <fault> surfaces explicit line-numbered error diagnostics
+    Given an external G-code file containing a <fault> fault
+    When I open the external G-code file in standalone backplot mode
+    Then the G-code loader reports an error diagnostic for every <fault> line
+
+    Examples:
+      | fault                       |
+      | unsupported-controller-code |
+      | malformed-arc-geometry      |
+
+  Scenario: Selecting a crash diagnostic in standalone backplot mode synchronizes the 3D cutter and highlights the diagnostic line
     Given an open desktop workspace
     And standalone backplot mode has loaded an external G-code file with verification diagnostics
-    When I select a crash diagnostic and pick another G-code line in standalone backplot mode
-    Then the 3D viewport simulation cutter position synchronizes to the selected move
-    And the active G-code line is highlighted to match the selected diagnostic and move
+    When I select a crash diagnostic in standalone backplot mode
+    Then the 3D viewport simulation cutter position synchronizes to the selected diagnostic move
+    And the active G-code line is highlighted to match the selected crash diagnostic
+
+  Scenario: Picking a G-code line in standalone backplot mode synchronizes the 3D cutter and highlights the picked line
+    Given an open desktop workspace
+    And standalone backplot mode has loaded an external G-code file with verification diagnostics
+    When I pick another G-code line in standalone backplot mode
+    Then the 3D viewport simulation cutter position synchronizes to the picked G-code line move
+    And the active G-code line is highlighted to match the picked G-code line

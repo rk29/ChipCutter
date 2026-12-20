@@ -58,8 +58,16 @@ pub struct ProjectP44State {
 pub(crate) fn register(reg: &mut StepRegistry) {
     // ── persistence_security_and_migration.feature ───────────────────────────────────────────
     reg.given(
-        "authentic legacy project files across prior project format versions and a plain JSON tool library with holder geometry",
-        given_authentic_legacy_projects_and_fusion_json,
+        "authentic legacy project files across schema v1 and v2",
+        given_authentic_legacy_projects,
+    );
+    reg.when(
+        "I open the authentic legacy project files",
+        when_open_authentic_legacy_projects,
+    );
+    reg.given(
+        "a plain JSON Fusion 360 tool library with holder geometry on disk",
+        given_fusion_json_tool_library,
     );
     reg.then(
         "every authentic legacy project version upgrades losslessly with all setups, operations, and tools intact",
@@ -78,7 +86,7 @@ pub(crate) fn register(reg: &mut StepRegistry) {
         when_attempt_unpack_single_portable_bundle,
     );
     reg.then_param(
-        "unpacking rejects the {fault:ChipzUnpackFault} bundle with a clear error",
+        "unpacking reports a {fault:ChipzUnpackFault} bundle rejection",
         then_unpack_rejects_chipz_fault,
     );
     reg.given_param(
@@ -90,7 +98,7 @@ pub(crate) fn register(reg: &mut StepRegistry) {
         when_attempt_pack_single_portable_bundle,
     );
     reg.then_param(
-        "packing rejects the {fault:ChipzPackFault} project with a clear error",
+        "packing reports a {fault:ChipzPackFault} bundle rejection",
         then_pack_rejects_chipz_fault,
     );
     reg.when(
@@ -98,7 +106,7 @@ pub(crate) fn register(reg: &mut StepRegistry) {
         when_pack_and_unpack_external_asset_with_permission,
     );
     reg.then(
-        "packing and unpacking with explicit external-asset permission loads the referenced project cleanly",
+        "the unpacked external-asset project preserves its project name and model count",
         then_external_asset_optin_loads_cleanly,
     );
 
@@ -132,7 +140,7 @@ pub(crate) fn register(reg: &mut StepRegistry) {
         then_every_opened_sample_validates_zero_errors,
     );
     reg.then(
-        "every opened built-in sample project generates valid toolpaths cleanly",
+        "every opened built-in sample project produces non-empty toolpaths with zero generation errors",
         then_every_opened_sample_generates_valid_toolpaths,
     );
     reg.then(
@@ -315,8 +323,8 @@ fn build_fusion_360_plain_json_library(dia_mm: f64, stickout_mm: f64, rpm: f64) 
     serde_json::to_vec_pretty(&json).unwrap_or_default()
 }
 
-fn given_authentic_legacy_projects_and_fusion_json(world: &mut BddWorld) -> Result<(), StepError> {
-    let dir = alloc_p44_temp_dir(world, "p44_legacy_json")?;
+fn given_authentic_legacy_projects(world: &mut BddWorld) -> Result<(), StepError> {
+    let dir = alloc_p44_temp_dir(world, "p44_legacy")?;
     let cx = world.rng.f64_step("legacy_v1_cx_mm", 20.0, 55.0, 5.0);
     let cy = world.rng.f64_step("legacy_v1_cy_mm", 18.0, 42.0, 4.0);
 
@@ -327,6 +335,16 @@ fn given_authentic_legacy_projects_and_fusion_json(world: &mut BddWorld) -> Resu
     fs::write(&v2_path, build_authentic_v2_project_toml())
         .map_err(|e| StepError::Execution(format!("write legacy v2 TOML: {e}")))?;
 
+    let st = &mut world.project_state.p44_m4;
+    st.legacy_v1_path = Some(v1_path);
+    st.legacy_v2_path = Some(v2_path);
+    st.legacy_v1_circle_center = [cx, cy];
+    st.legacy_v1_loaded = None;
+    st.legacy_v2_loaded = None;
+    Ok(())
+}
+
+fn given_fusion_json_tool_library(world: &mut BddWorld) -> Result<(), StepError> {
     let dia = world.rng.f64_step("fusion_json_dia_mm", 6.0, 12.0, 2.0);
     let min_stickout = (dia * 2.0).max(12.0) + 4.0;
     let stickout = world.rng.f64_step(
@@ -340,11 +358,6 @@ fn given_authentic_legacy_projects_and_fusion_json(world: &mut BddWorld) -> Resu
         .f64_step("fusion_json_rpm", 10_000.0, 18_000.0, 2_000.0);
 
     let st = &mut world.project_state.p44_m4;
-    st.legacy_v1_path = Some(v1_path);
-    st.legacy_v2_path = Some(v2_path);
-    st.legacy_v1_circle_center = [cx, cy];
-    st.legacy_v1_loaded = None;
-    st.legacy_v2_loaded = None;
     st.fusion_json_bytes = build_fusion_360_plain_json_library(dia, stickout, rpm);
     st.fusion_json_expected_dia_mm = dia;
     st.fusion_json_expected_stickout_mm = stickout;
@@ -353,36 +366,42 @@ fn given_authentic_legacy_projects_and_fusion_json(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-pub(crate) fn try_open_authentic_legacy_projects(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    let v1_path = world.project_state.p44_m4.legacy_v1_path.clone()?;
-    let v2_path = world.project_state.p44_m4.legacy_v2_path.clone()?;
-    Some((|| {
-        let out_v1 = world.driver.open_project_file(&v1_path)?;
-        let out_v2 = world.driver.open_project_file(&v2_path)?;
-        world.mark_driver_exercised();
+fn when_open_authentic_legacy_projects(world: &mut BddWorld) -> Result<(), StepError> {
+    let v1_path = world
+        .project_state
+        .p44_m4
+        .legacy_v1_path
+        .clone()
+        .ok_or_else(|| StepError::MissingState("legacy_v1_path".to_string()))?;
+    let v2_path = world
+        .project_state
+        .p44_m4
+        .legacy_v2_path
+        .clone()
+        .ok_or_else(|| StepError::MissingState("legacy_v2_path".to_string()))?;
+    let out_v1 = world.driver.open_project_file(&v1_path)?;
+    let out_v2 = world.driver.open_project_file(&v2_path)?;
+    world.mark_driver_exercised();
 
-        let p1 = match out_v1 {
-            DriverProjectOpenOutcome::Loaded(p) => p,
-            other => {
-                return Err(StepError::Assertion(format!(
-                    "opening authentic legacy v1 project failed: {other:?}"
-                )));
-            }
-        };
-        let p2 = match out_v2 {
-            DriverProjectOpenOutcome::Loaded(p) => p,
-            other => {
-                return Err(StepError::Assertion(format!(
-                    "opening authentic legacy v2 project failed: {other:?}"
-                )));
-            }
-        };
-        world.project_state.p44_m4.legacy_v1_loaded = Some(*p1);
-        world.project_state.p44_m4.legacy_v2_loaded = Some(*p2);
-        Ok(())
-    })())
+    let p1 = match out_v1 {
+        DriverProjectOpenOutcome::Loaded(p) => p,
+        other => {
+            return Err(StepError::Assertion(format!(
+                "opening authentic legacy v1 project failed: {other:?}"
+            )));
+        }
+    };
+    let p2 = match out_v2 {
+        DriverProjectOpenOutcome::Loaded(p) => p,
+        other => {
+            return Err(StepError::Assertion(format!(
+                "opening authentic legacy v2 project failed: {other:?}"
+            )));
+        }
+    };
+    world.project_state.p44_m4.legacy_v1_loaded = Some(*p1);
+    world.project_state.p44_m4.legacy_v2_loaded = Some(*p2);
+    Ok(())
 }
 
 pub(crate) fn when_import_fusion_json_library(world: &mut BddWorld) -> Result<(), StepError> {

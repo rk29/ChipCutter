@@ -88,11 +88,8 @@ fn p44_m4_step_params_enforce_strict_kebab_case_and_reject_invalid_tokens() {
         "svg-nested-transforms",
         "fusion-360-json-library",
     ]);
-    assert_param_strict_kebab::<InvalidAssetFixture>(&[
-        "3mf-oversized-archive",
-        "corrupt-font-file",
-    ]);
-    assert_param_strict_kebab::<InvalidAssetFault>(&["3mf-oversized-archive", "corrupt-font-file"]);
+    assert_param_strict_kebab::<InvalidAssetFixture>(&["corrupt-font-file"]);
+    assert_param_strict_kebab::<InvalidAssetFault>(&["corrupt-font-file"]);
     assert_param_strict_kebab::<ChipzUnpackFault>(&[
         "chipz-oversized-archive",
         "chipz-missing-manifest",

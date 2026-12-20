@@ -22,6 +22,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<TimelineScrubPoint>();
     reg.register_param::<BackplotProgramKind>();
     reg.register_param::<SimResolutionTier>();
+    reg.register_param::<BackplotDialectFeature>();
+    reg.register_param::<BackplotSyntaxFault>();
+    reg.register_param::<BackplotModalSafetyFault>();
+    reg.register_param::<HazardousControllerCodeKind>();
+    reg.register_param::<ShapedCutterProfile>();
+    reg.register_param::<BackplotHazardKind>();
+    reg.register_param::<BackplotDialectProgram>();
+    reg.register_param::<BackplotParseRejectKind>();
+    reg.register_param::<ViewportHeatmapMode>();
 }
 
 // ── StockSimMode ─────────────────────────────────────────────────────────────────────────────────
@@ -488,10 +497,12 @@ impl StepParam for TimelineScrubPoint {
 pub enum BackplotProgramKind {
     RModeMinorAndMajorArcs,
     InvalidRArcFaults,
-    IncrementalAndInverseTimeRotary,
-    FusionInchAndCylindricalHeaders,
-    CannedCycleRetractPlanesAndFaults,
-    HazardousControllerCodes,
+    IncrementalG91Positioning,
+    InverseTimeG93Rotary,
+    FusionInchHeaders,
+    CylindricalRotaryHeaders,
+    CannedCycleRetractPlanes,
+    MalformedCannedCycles,
 }
 
 impl StepParam for BackplotProgramKind {
@@ -499,22 +510,24 @@ impl StepParam for BackplotProgramKind {
     const VARIANTS: &'static [&'static str] = &[
         "r-mode-minor-and-major-arcs",
         "invalid-r-arc-faults",
-        "incremental-and-inverse-time-rotary",
-        "fusion-inch-and-cylindrical-headers",
-        "canned-cycle-retract-planes-and-faults",
-        "hazardous-controller-codes",
+        "incremental-g91-positioning",
+        "inverse-time-g93-rotary",
+        "fusion-inch-headers",
+        "cylindrical-rotary-headers",
+        "canned-cycle-retract-planes",
+        "malformed-canned-cycles",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "r-mode-minor-and-major-arcs" => Some(Self::RModeMinorAndMajorArcs),
             "invalid-r-arc-faults" => Some(Self::InvalidRArcFaults),
-            "incremental-and-inverse-time-rotary" => Some(Self::IncrementalAndInverseTimeRotary),
-            "fusion-inch-and-cylindrical-headers" => Some(Self::FusionInchAndCylindricalHeaders),
-            "canned-cycle-retract-planes-and-faults" => {
-                Some(Self::CannedCycleRetractPlanesAndFaults)
-            }
-            "hazardous-controller-codes" => Some(Self::HazardousControllerCodes),
+            "incremental-g91-positioning" => Some(Self::IncrementalG91Positioning),
+            "inverse-time-g93-rotary" => Some(Self::InverseTimeG93Rotary),
+            "fusion-inch-headers" => Some(Self::FusionInchHeaders),
+            "cylindrical-rotary-headers" => Some(Self::CylindricalRotaryHeaders),
+            "canned-cycle-retract-planes" => Some(Self::CannedCycleRetractPlanes),
+            "malformed-canned-cycles" => Some(Self::MalformedCannedCycles),
             _ => None,
         }
     }
@@ -550,6 +563,288 @@ impl StepParam for SimResolutionTier {
             "fast" => Some(Self::Fast),
             "standard" => Some(Self::Standard),
             "fine" => Some(Self::Fine),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotDialectFeature ───────────────────────────────────────────────────────────────────────
+
+/// Extended standalone backplot dialect capability exercised in isolation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotDialectFeature {
+    VerticalPlaneArcs,
+    AbsoluteArcCenters,
+    CannedCyclesWithToolChanges,
+    HeaderStockToolHints,
+}
+
+impl StepParam for BackplotDialectFeature {
+    const TYPE_NAME: &'static str = "BackplotDialectFeature";
+    const VARIANTS: &'static [&'static str] = &[
+        "vertical-plane-arcs",
+        "absolute-arc-centers",
+        "canned-cycles-with-tool-changes",
+        "header-stock-tool-hints",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "vertical-plane-arcs" => Some(Self::VerticalPlaneArcs),
+            "absolute-arc-centers" => Some(Self::AbsoluteArcCenters),
+            "canned-cycles-with-tool-changes" => Some(Self::CannedCyclesWithToolChanges),
+            "header-stock-tool-hints" => Some(Self::HeaderStockToolHints),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotSyntaxFault ──────────────────────────────────────────────────────────────────────────
+
+/// Single syntax-level G-code parse fault surfaced with an exact line number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotSyntaxFault {
+    SyntaxError,
+    UnclosedComment,
+    NonFiniteNumber,
+    UnknownCode,
+}
+
+impl StepParam for BackplotSyntaxFault {
+    const TYPE_NAME: &'static str = "BackplotSyntaxFault";
+    const VARIANTS: &'static [&'static str] = &[
+        "syntax-error",
+        "unclosed-comment",
+        "non-finite-number",
+        "unknown-code",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "syntax-error" => Some(Self::SyntaxError),
+            "unclosed-comment" => Some(Self::UnclosedComment),
+            "non-finite-number" => Some(Self::NonFiniteNumber),
+            "unknown-code" => Some(Self::UnknownCode),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotModalSafetyFault ─────────────────────────────────────────────────────────────────────
+
+/// Single modal or safety G-code parse diagnostic surfaced with an exact line number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotModalSafetyFault {
+    ToolLengthOffset,
+    BlockDelete,
+    WcsSwitch,
+    SpindleNotRunning,
+    InvalidFeedrate,
+    AmbiguousDwell,
+    MachineRetract,
+}
+
+impl StepParam for BackplotModalSafetyFault {
+    const TYPE_NAME: &'static str = "BackplotModalSafetyFault";
+    const VARIANTS: &'static [&'static str] = &[
+        "tool-length-offset",
+        "block-delete",
+        "wcs-switch",
+        "spindle-not-running",
+        "invalid-feedrate",
+        "ambiguous-dwell",
+        "machine-retract",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "tool-length-offset" => Some(Self::ToolLengthOffset),
+            "block-delete" => Some(Self::BlockDelete),
+            "wcs-switch" => Some(Self::WcsSwitch),
+            "spindle-not-running" => Some(Self::SpindleNotRunning),
+            "invalid-feedrate" => Some(Self::InvalidFeedrate),
+            "ambiguous-dwell" => Some(Self::AmbiguousDwell),
+            "machine-retract" => Some(Self::MachineRetract),
+            _ => None,
+        }
+    }
+}
+
+// ── HazardousControllerCodeKind ──────────────────────────────────────────────────────────────────
+
+/// Individual hazardous controller G/M code that must emit an `UnsupportedCode` diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HazardousControllerCodeKind {
+    CoordinateRotationG68,
+    CoordinateScalingG51,
+    ProbingG38,
+    ThreadingG33,
+    RigidTappingG84,
+    SmoothingG51,
+    SubprogramReturnM99,
+}
+
+impl StepParam for HazardousControllerCodeKind {
+    const TYPE_NAME: &'static str = "HazardousControllerCodeKind";
+    const VARIANTS: &'static [&'static str] = &[
+        "coordinate-rotation-g68",
+        "coordinate-scaling-g51",
+        "probing-g38",
+        "threading-g33",
+        "rigid-tapping-g84",
+        "smoothing-g5-1",
+        "subprogram-return-m99",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "coordinate-rotation-g68" => Some(Self::CoordinateRotationG68),
+            "coordinate-scaling-g51" => Some(Self::CoordinateScalingG51),
+            "probing-g38" => Some(Self::ProbingG38),
+            "threading-g33" => Some(Self::ThreadingG33),
+            "rigid-tapping-g84" => Some(Self::RigidTappingG84),
+            "smoothing-g5-1" => Some(Self::SmoothingG51),
+            "subprogram-return-m99" => Some(Self::SubprogramReturnM99),
+            _ => None,
+        }
+    }
+}
+
+// ── ShapedCutterProfile ──────────────────────────────────────────────────────────────────────────
+
+/// Individual shaped cutter profile exercised for GPU-vs-CPU volumetric stock parity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapedCutterProfile {
+    BallNose,
+    VBit,
+    Lollipop,
+    ChamferMill,
+    DovetailCutter,
+    ThreadMill,
+}
+
+impl StepParam for ShapedCutterProfile {
+    const TYPE_NAME: &'static str = "ShapedCutterProfile";
+    const VARIANTS: &'static [&'static str] = &[
+        "ball-nose",
+        "v-bit",
+        "lollipop",
+        "chamfer-mill",
+        "dovetail-cutter",
+        "thread-mill",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "ball-nose" => Some(Self::BallNose),
+            "v-bit" => Some(Self::VBit),
+            "lollipop" => Some(Self::Lollipop),
+            "chamfer-mill" => Some(Self::ChamferMill),
+            "dovetail-cutter" => Some(Self::DovetailCutter),
+            "thread-mill" => Some(Self::ThreadMill),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotHazardKind ───────────────────────────────────────────────────────────────────────────
+
+/// Individual physical machining hazard detected during standalone external G-code simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotHazardKind {
+    FluteReach,
+    ToolHolderCollision,
+    UnsafePlunge,
+}
+
+impl StepParam for BackplotHazardKind {
+    const TYPE_NAME: &'static str = "BackplotHazardKind";
+    const VARIANTS: &'static [&'static str] =
+        &["flute-reach", "tool-holder-collision", "unsafe-plunge"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "flute-reach" => Some(Self::FluteReach),
+            "tool-holder-collision" => Some(Self::ToolHolderCollision),
+            "unsafe-plunge" => Some(Self::UnsafePlunge),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotDialectProgram ───────────────────────────────────────────────────────────────────────
+
+/// Valid standalone external G-code program dialect family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotDialectProgram {
+    ImperialInch,
+    CircularArcs,
+    CannedDrilling,
+    Rotary4thAxis,
+}
+
+impl StepParam for BackplotDialectProgram {
+    const TYPE_NAME: &'static str = "BackplotDialectProgram";
+    const VARIANTS: &'static [&'static str] = &[
+        "imperial-inch",
+        "circular-arcs",
+        "canned-drilling",
+        "4th-axis-rotary",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "imperial-inch" => Some(Self::ImperialInch),
+            "circular-arcs" => Some(Self::CircularArcs),
+            "canned-drilling" => Some(Self::CannedDrilling),
+            "4th-axis-rotary" => Some(Self::Rotary4thAxis),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotParseRejectKind ──────────────────────────────────────────────────────────────────────
+
+/// Error-severity parse rejection class verified in standalone G-code backplot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotParseRejectKind {
+    UnsupportedControllerCode,
+    MalformedArcGeometry,
+}
+
+impl StepParam for BackplotParseRejectKind {
+    const TYPE_NAME: &'static str = "BackplotParseRejectKind";
+    const VARIANTS: &'static [&'static str] =
+        &["unsupported-controller-code", "malformed-arc-geometry"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "unsupported-controller-code" => Some(Self::UnsupportedControllerCode),
+            "malformed-arc-geometry" => Some(Self::MalformedArcGeometry),
+            _ => None,
+        }
+    }
+}
+
+// ── ViewportHeatmapMode ──────────────────────────────────────────────────────────────────────────
+
+/// Stock simulation viewport heatmap display mode (`error`, `cutting-speed`, `surface-finish`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewportHeatmapMode {
+    Error,
+    CuttingSpeed,
+    SurfaceFinish,
+}
+
+impl StepParam for ViewportHeatmapMode {
+    const TYPE_NAME: &'static str = "ViewportHeatmapMode";
+    const VARIANTS: &'static [&'static str] = &["error", "cutting-speed", "surface-finish"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "error" => Some(Self::Error),
+            "cutting-speed" => Some(Self::CuttingSpeed),
+            "surface-finish" => Some(Self::SurfaceFinish),
             _ => None,
         }
     }

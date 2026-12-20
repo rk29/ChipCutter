@@ -10,7 +10,9 @@ use chip_cad::{
 #[cfg(test)]
 use chip_cam::OperationKind;
 use chip_cam::{Operation, OperationStatus};
-use chip_math::{Aabb3, DVec2, DVec3, MM_PER_INCH};
+#[cfg(test)]
+use chip_math::MM_PER_INCH;
+use chip_math::{Aabb3, DVec2, DVec3};
 use chip_project::{CadReloadReport, OperationReloadOutcome, compute_sha256_hex};
 #[cfg(test)]
 use chip_tools::ToolId;
@@ -23,8 +25,8 @@ use crate::{
     builders::geometry::{box_triangles, build_parametric_plate_step, build_stored_zip_bytes},
     registry::{StepError, StepRegistry},
     steps::params::{
-        CadMeasurementMetric, FileLoadAction, InvalidAssetFault, InvalidAssetFixture,
-        InvalidAssetTarget,
+        CadMeasurementMetric, InvalidAssetFault, InvalidAssetFixture, InvalidModelScaleKind,
+        InvalidStepFixture, MeshArchiveErrorKind, MeshArchiveFault, StepImportErrorClass,
     },
     template::StepArgs,
     world::BddWorld,
@@ -45,14 +47,6 @@ enum MeshFormatChoice {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum BadMeshChoice {
-    PathTraversal3mf,
-    CorruptZip3mf,
-    MalformedStl,
-    EmptyObj,
-}
-
-#[derive(Debug, Clone, Copy)]
 enum TransformSourceKind {
     Step,
     StlBinary,
@@ -66,24 +60,54 @@ pub fn register(reg: &mut StepRegistry) {
         then_hole_op_preserves_machining_parameters,
     );
 
-    // Unified invalid/malformed/path-traversal file & archive rejection
+    // Unified invalid/malformed/path-traversal file & archive rejection (vector/fusion/font)
     reg.given_param(
         "{fixture:InvalidAssetFixture} on disk",
         given_invalid_asset_fixture_on_disk,
     );
-    reg.when_template(
-        "I attempt to {action:FileLoadAction} the invalid {target:InvalidAssetTarget}",
-        when_attempt_load_invalid_asset,
+    reg.when(
+        "I attempt to import the invalid file",
+        when_attempt_import_invalid_file,
     );
-    reg.then_template(
-        "attempting to {action:FileLoadAction} rejects the {fault:InvalidAssetFault} with a clear error",
-        then_attempt_load_rejects_fault,
+    reg.then_param(
+        "attempting to import rejects the {fault:InvalidAssetFault} with a clear error",
+        then_attempt_import_rejects_fault,
     );
 
-    // Mesh import precondition
-    reg.given(
-        "a triangle mesh file with generated box dimensions in inches",
+    // Single-fault STEP import error reporting
+    reg.given_param(
+        "an invalid {fixture:InvalidStepFixture} on disk",
+        given_invalid_step_fixture_on_disk,
+    );
+    reg.when(
+        "I attempt to import the invalid STEP file",
+        when_attempt_import_step_file,
+    );
+    reg.then_param(
+        "importing the invalid STEP file fails with {class:StepImportErrorClass}",
+        then_step_import_fails_with_class,
+    );
+
+    // Mesh import precondition, mm bounds check, & archive rejection
+    reg.given_template(
+        "a triangle mesh file of size {w_in:VarNum} by {d_in:VarNum} by {h_in:VarNum} inches on disk",
         given_triangle_mesh_box_in_inches,
+    );
+    reg.then_template(
+        "the imported inch-override triangle mesh has bounding dimensions {w:VarNum} by {d:VarNum} by {h:VarNum} mm within geometric tolerance",
+        then_mesh_bounds_match_converted_mm,
+    );
+    reg.given_param(
+        "a {fault:MeshArchiveFault} triangle mesh file on disk",
+        given_mesh_archive_fault_on_disk,
+    );
+    reg.when(
+        "I attempt to import the invalid triangle mesh file",
+        when_attempt_import_mesh_archive,
+    );
+    reg.then_param(
+        "importing the invalid triangle mesh fails with {kind:MeshArchiveErrorKind}",
+        then_mesh_archive_fails_with_kind,
     );
 
     // Non-destructive model transform & scale validation
@@ -91,17 +115,29 @@ pub fn register(reg: &mut StepRegistry) {
         "a CAD model file saved on disk with generated dimensions",
         given_cad_model_file_on_disk,
     );
-    reg.when(
-        "I load the model with a non-destructive orientation, uniform scale, and placement transform",
+    reg.given_template(
+        "a CAD model file of size {w:VarNum} by {d:VarNum} by {h:VarNum} mm saved on disk",
+        given_cad_model_file_with_size_on_disk,
+    );
+    reg.when_template(
+        "I load the model with uniform scale {scale:VarNum} and translation {tx:VarNum}, {ty:VarNum} mm",
         when_load_model_with_transform,
+    );
+    reg.then_template(
+        "the imported model bounds reflect scale {scale:VarNum} and translation {tx:VarNum}, {ty:VarNum} mm within geometric tolerance",
+        then_model_bounds_reflect_transform,
     );
     reg.then(
         "the source CAD file on disk remains byte-for-byte unchanged",
         then_source_cad_file_unchanged_on_disk,
     );
-    reg.when(
-        "I attempt to apply a non-positive model scale factor",
+    reg.when_param(
+        "I attempt to apply a {scale_kind:InvalidModelScaleKind} model scale factor",
         when_attempt_non_positive_scale,
+    );
+    reg.then(
+        "model transform validation rejects with non-positive-model-scale",
+        then_model_transform_validation_fails,
     );
 
     // CAD bore, spacing, parallel gap, & dihedral measurement
@@ -124,30 +160,11 @@ fn given_invalid_asset_fixture_on_disk(
     fixture: InvalidAssetFixture,
 ) -> Result<(), StepError> {
     match fixture {
-        InvalidAssetFixture::EmptyStepFile => given_empty_step_file_on_disk(world),
-        InvalidAssetFixture::MalformedStepFile => {
-            given_malformed_or_geometry_less_step_file_on_disk(world)
-        }
-        InvalidAssetFixture::InvalidMeshArchive => {
-            given_malformed_or_path_traversal_mesh_archive(world)
-        }
         InvalidAssetFixture::MalformedVectorFile => {
             crate::steps::sketches::given_malformed_dxf_or_svg_file(world)
         }
         InvalidAssetFixture::InvalidFusionArchives => {
             crate::steps::cam_2d::given_invalid_and_traversal_fusion_archives(world)
-        }
-        InvalidAssetFixture::InvalidProjectFiles => {
-            crate::steps::project::given_corrupted_and_future_project_files(world)
-        }
-        InvalidAssetFixture::InvalidChipzBundles => {
-            crate::steps::project::given_corrupted_and_path_traversal_chipz_bundles(world)
-        }
-        InvalidAssetFixture::GCodeOversizedFile => {
-            crate::steps::simulation::backplot_extended::given_gcode_oversized_file_on_disk(world)
-        }
-        InvalidAssetFixture::ThreeMfOversizedArchive => {
-            super::mesh_formats_p44::given_3mf_oversized_archive_on_disk(world)
         }
         InvalidAssetFixture::CorruptFontFile => {
             crate::steps::sketches_p44::given_corrupt_font_file_on_disk(world)
@@ -155,65 +172,23 @@ fn given_invalid_asset_fixture_on_disk(
     }
 }
 
-fn when_attempt_load_invalid_asset(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: FileLoadAction = args.param("action")?;
-    let target: InvalidAssetTarget = args.param("target")?;
-    match (action, target) {
-        (FileLoadAction::Import, InvalidAssetTarget::File) => {
-            when_attempt_import_invalid_file(world)
-        }
-        (FileLoadAction::Open, InvalidAssetTarget::File) => {
-            crate::steps::simulation::backplot_extended::when_attempt_open_invalid_gcode_file(world)
-        }
-        (FileLoadAction::Open, InvalidAssetTarget::ProjectFiles) => {
-            crate::steps::project::when_attempt_open_invalid_project_files(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetTarget::ChipzBundles) => {
-            crate::steps::project::when_attempt_unpack_invalid_chipz_bundles(world)
-        }
-        other => Err(StepError::InvalidParameter(format!(
-            "unsupported invalid asset load pair: {other:?}"
-        ))),
-    }
-}
-
-fn then_attempt_load_rejects_fault(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: FileLoadAction = args.param("action")?;
-    let fault: InvalidAssetFault = args.param("fault")?;
-    match (action, fault) {
-        (FileLoadAction::Import, InvalidAssetFault::InvalidFile) => {
+fn then_attempt_import_rejects_fault(
+    world: &mut BddWorld,
+    fault: InvalidAssetFault,
+) -> Result<(), StepError> {
+    match fault {
+        InvalidAssetFault::InvalidFile => {
             crate::steps::cam_2d::then_importing_invalid_file_fails(world)
         }
-        (FileLoadAction::Import, InvalidAssetFault::MalformedFusionArchive) => {
+        InvalidAssetFault::MalformedFusionArchive => {
             crate::steps::cam_2d::then_fusion_malformed_fails(world)
         }
-        (FileLoadAction::Import, InvalidAssetFault::PathTraversalFusionArchive) => {
+        InvalidAssetFault::PathTraversalFusionArchive => {
             crate::steps::cam_2d::then_fusion_traversal_rejected(world)
         }
-        (FileLoadAction::Open, InvalidAssetFault::CorruptedProjectFile) => {
-            crate::steps::project::then_corrupted_project_fails_with_parse_error(world)
-        }
-        (FileLoadAction::Open, InvalidAssetFault::UnsupportedFutureProjectVersion) => {
-            crate::steps::project::then_future_project_fails_with_unsupported_version_error(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetFault::CorruptedChipzBundle) => {
-            crate::steps::project::then_corrupted_bundle_fails_with_archive_error(world)
-        }
-        (FileLoadAction::Unpack, InvalidAssetFault::PathTraversalChipzBundle) => {
-            crate::steps::project::then_traversal_bundle_rejected_without_escape(world)
-        }
-        (FileLoadAction::Open, InvalidAssetFault::GCodeOversizedFile) => {
-            crate::steps::simulation::backplot_extended::then_rejects_gcode_oversized_file(world)
-        }
-        (FileLoadAction::Import, InvalidAssetFault::ThreeMfOversizedArchive) => {
-            super::mesh_formats_p44::then_rejects_oversized_3mf_archive(world)
-        }
-        (FileLoadAction::Import, InvalidAssetFault::CorruptFontFile) => {
+        InvalidAssetFault::CorruptFontFile => {
             crate::steps::sketches_p44::then_rejects_corrupt_font_file(world)
         }
-        other => Err(StepError::InvalidParameter(format!(
-            "unsupported invalid asset fault pair: {other:?}"
-        ))),
     }
 }
 
@@ -416,60 +391,55 @@ fn then_hole_op_preserves_machining_parameters(world: &mut BddWorld) -> Result<(
 
 // ── 2. STEP import errors ────────────────────────────────────────────────────────────────────────
 
-fn given_empty_step_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let temp_file = TempDiskFile::create("empty_step", "step", b"")?;
-    world.rng.record_param("step_error_case", "empty_file");
-    world.cad_state.step_error = Some(StepErrorScenarioState {
-        temp_file,
-        import_error: None,
-    });
-    world.cam_2d.expected_import_error = Some(then_cad_import_fails_empty_file);
-    Ok(())
-}
-
-fn given_malformed_or_geometry_less_step_file_on_disk(
+fn given_invalid_step_fixture_on_disk(
     world: &mut BddWorld,
+    fixture: InvalidStepFixture,
 ) -> Result<(), StepError> {
-    let choice = world
-        .rng
-        .pick(
-            "step_error_variant",
-            &[
-                StepErrorKindChoice::MalformedSyntax,
-                StepErrorKindChoice::GeometryLessHeaderOnly,
-            ],
-        )
-        .copied()
-        .ok_or_else(|| StepError::Execution("failed to pick STEP error variant".to_string()))?;
-
-    let payload: &[u8] = match choice {
-        StepErrorKindChoice::MalformedSyntax => {
-            b"ISO-10303-21;\nHEADER;\nTHIS IS NOT VALID STEP SYNTAX ###@@@\n"
+    match fixture {
+        InvalidStepFixture::EmptyStepFile => {
+            let temp_file = TempDiskFile::create("empty_step", "step", b"")?;
+            world.rng.record_param("step_error_case", "empty_file");
+            world.cad_state.step_error = Some(StepErrorScenarioState {
+                temp_file,
+                import_error: None,
+            });
+            Ok(())
         }
-        StepErrorKindChoice::GeometryLessHeaderOnly => {
-            b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('empty'),'2;1');\nFILE_NAME('empty.step','2026-11-30T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
-        }
-    };
+        InvalidStepFixture::MalformedStepFile => {
+            let choice = world
+                .rng
+                .pick(
+                    "step_error_variant",
+                    &[
+                        StepErrorKindChoice::MalformedSyntax,
+                        StepErrorKindChoice::GeometryLessHeaderOnly,
+                    ],
+                )
+                .copied()
+                .ok_or_else(|| {
+                    StepError::Execution("failed to pick STEP error variant".to_string())
+                })?;
 
-    let temp_file = TempDiskFile::create("bad_step", "step", payload)?;
-    world.cad_state.step_error = Some(StepErrorScenarioState {
-        temp_file,
-        import_error: None,
-    });
-    world.cam_2d.expected_import_error = Some(then_cad_import_fails_malformed_or_no_geometry);
-    Ok(())
+            let payload: &[u8] = match choice {
+                StepErrorKindChoice::MalformedSyntax => {
+                    b"ISO-10303-21;\nHEADER;\nTHIS IS NOT VALID STEP SYNTAX ###@@@\n"
+                }
+                StepErrorKindChoice::GeometryLessHeaderOnly => {
+                    b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('empty'),'2;1');\nFILE_NAME('empty.step','2026-11-30T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+                }
+            };
+
+            let temp_file = TempDiskFile::create("bad_step", "step", payload)?;
+            world.cad_state.step_error = Some(StepErrorScenarioState {
+                temp_file,
+                import_error: None,
+            });
+            Ok(())
+        }
+    }
 }
 
 fn when_attempt_import_invalid_file(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.cad_state.step_error.is_some() {
-        return when_attempt_import_step_file(world);
-    }
-    if world.cad_state.mesh_import.is_some() {
-        return when_attempt_import_mesh_archive(world);
-    }
-    if let Some(res) = super::mesh_formats_p44::try_attempt_import_oversized_3mf(world) {
-        return res;
-    }
     if let Some(res) = crate::steps::sketches_p44::try_attempt_import_corrupt_font(world) {
         return res;
     }
@@ -498,9 +468,6 @@ fn when_measure_target_cad_geometry(world: &mut BddWorld) -> Result<(), StepErro
     }
     if world.cad_state.p45_m3.ext_pair_active {
         return super::step_topology_p45::when_measure_extended_pair_targets(world);
-    }
-    if let Some(res) = super::mesh_formats_p44::try_measure_extended_entity_targets(world) {
-        return res;
     }
     Err(StepError::MissingState(
         "CAD geometry measurement scenario state".to_string(),
@@ -533,54 +500,51 @@ fn when_attempt_import_step_file(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_cad_import_fails_empty_file(world: &mut BddWorld) -> Result<(), StepError> {
-    let err = world
-        .cad_state
-        .step_error
-        .as_ref()
-        .and_then(|s| s.import_error.as_ref())
-        .ok_or_else(|| {
-            StepError::Assertion("expected empty STEP import to fail, but it succeeded".to_string())
-        })?;
-
-    if !matches!(err, CadError::EmptyInput) {
-        return Err(StepError::Assertion(format!(
-            "expected CadError::EmptyInput for empty STEP file, got {err:?}"
-        )));
-    }
+/// Verifies STEP import failure matches the expected [`StepImportErrorClass`].
+pub fn verify_step_import_error_class(
+    class: StepImportErrorClass,
+    err: Option<&CadError>,
+) -> Result<(), StepError> {
+    let err = err.ok_or_else(|| {
+        StepError::Assertion(format!(
+            "expected STEP import to fail with {class:?}, but it succeeded"
+        ))
+    })?;
     let msg = err.to_string();
-    if msg.trim().is_empty() || !msg.to_ascii_lowercase().contains("empty") {
-        return Err(StepError::Assertion(format!(
-            "empty STEP error message is not clear: '{msg}'"
-        )));
-    }
-    Ok(())
-}
-
-fn then_cad_import_fails_malformed_or_no_geometry(world: &mut BddWorld) -> Result<(), StepError> {
-    let err = world
-        .cad_state
-        .step_error
-        .as_ref()
-        .and_then(|s| s.import_error.as_ref())
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "expected malformed/geometry-less STEP import to fail, but it succeeded"
-                    .to_string(),
-            )
-        })?;
-
-    if !matches!(err, CadError::StepParse(_) | CadError::NoGeometry) {
-        return Err(StepError::Assertion(format!(
-            "expected CadError::StepParse or CadError::NoGeometry, got {err:?}"
-        )));
-    }
-    if err.to_string().trim().is_empty() {
+    if msg.trim().is_empty() {
         return Err(StepError::Assertion(
             "STEP load error returned an empty diagnostic message".to_string(),
         ));
     }
+    match class {
+        StepImportErrorClass::EmptyInput => {
+            if !matches!(err, CadError::EmptyInput) {
+                return Err(StepError::Assertion(format!(
+                    "expected CadError::EmptyInput, got {err:?}"
+                )));
+            }
+        }
+        StepImportErrorClass::StepParseError => {
+            if !matches!(err, CadError::StepParse(_) | CadError::NoGeometry) {
+                return Err(StepError::Assertion(format!(
+                    "expected CadError::StepParse or CadError::NoGeometry, got {err:?}"
+                )));
+            }
+        }
+    }
     Ok(())
+}
+
+fn then_step_import_fails_with_class(
+    world: &mut BddWorld,
+    class: StepImportErrorClass,
+) -> Result<(), StepError> {
+    let err = world
+        .cad_state
+        .step_error
+        .as_ref()
+        .and_then(|s| s.import_error.as_ref());
+    verify_step_import_error_class(class, err)
 }
 
 // ── 3. Triangle mesh import, unit overrides, and archive safety ──────────────────────────────────
@@ -659,7 +623,10 @@ fn encode_box_3mf(size: [f64; 3], declared_unit: &str) -> Vec<u8> {
     build_stored_zip_bytes(&[("3D/3dmodel.model", model_xml.as_bytes())])
 }
 
-fn given_triangle_mesh_box_in_inches(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_triangle_mesh_box_in_inches(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
     let format = world
         .rng
         .pick(
@@ -674,9 +641,9 @@ fn given_triangle_mesh_box_in_inches(world: &mut BddWorld) -> Result<(), StepErr
         .copied()
         .ok_or_else(|| StepError::Execution("failed to pick mesh format".to_string()))?;
 
-    let wx = world.rng.f64_step("mesh_width_in", 1.0, 5.0, 0.25);
-    let dy = world.rng.f64_step("mesh_depth_in", 1.0, 4.0, 0.25);
-    let hz = world.rng.f64_step("mesh_height_in", 0.25, 2.0, 0.25);
+    let wx = args.var_num("w_in")?;
+    let dy = args.var_num("d_in")?;
+    let hz = args.var_num("h_in")?;
     let size = [wx, dy, hz];
 
     let (file_name, raw_bytes) = match format {
@@ -702,7 +669,6 @@ fn given_triangle_mesh_box_in_inches(world: &mut BddWorld) -> Result<(), StepErr
         size_inches: size,
         import_error: None,
     });
-    world.cam_2d.expected_model_bounds_check = Some(then_mesh_bounds_match_converted_mm);
     Ok(())
 }
 
@@ -758,60 +724,38 @@ pub fn verify_mesh_inch_conversion_bounds(
     Ok(())
 }
 
-fn then_mesh_bounds_match_converted_mm(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let st = world
-        .cad_state
-        .mesh_import
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("cad_state.mesh_import".to_string()))?;
-    let expected = DVec3::new(
-        st.size_inches[0] * MM_PER_INCH,
-        st.size_inches[1] * MM_PER_INCH,
-        st.size_inches[2] * MM_PER_INCH,
+fn then_mesh_bounds_match_converted_mm(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected = DVec3::new(args.var_num("w")?, args.var_num("d")?, args.var_num("h")?);
+    let sz = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        verify_mesh_inch_conversion_bounds(doc, expected, CAD_BOUND_TOL_MM)?;
+        doc.aabb_mm.size()
+    };
+    world.record_observation(
+        "inch_override_mesh_bounds_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
     );
-    verify_mesh_inch_conversion_bounds(doc, expected, CAD_BOUND_TOL_MM)
+    Ok(())
 }
 
-fn given_malformed_or_path_traversal_mesh_archive(world: &mut BddWorld) -> Result<(), StepError> {
-    let choice = world
-        .rng
-        .pick(
-            "bad_mesh_variant",
-            &[
-                BadMeshChoice::PathTraversal3mf,
-                BadMeshChoice::CorruptZip3mf,
-                BadMeshChoice::MalformedStl,
-                BadMeshChoice::EmptyObj,
-            ],
-        )
-        .copied()
-        .ok_or_else(|| StepError::Execution("failed to pick malformed mesh variant".to_string()))?;
-
-    let (file_name, raw_bytes) = match choice {
-        BadMeshChoice::PathTraversal3mf => (
+fn given_mesh_archive_fault_on_disk(
+    world: &mut BddWorld,
+    fault: MeshArchiveFault,
+) -> Result<(), StepError> {
+    let (file_name, raw_bytes) = match fault {
+        MeshArchiveFault::PathTraversalMeshArchive => (
             "unsafe_traversal.3mf".to_string(),
             build_stored_zip_bytes(&[("../escape.model", b"<model/>")]),
         ),
-        BadMeshChoice::CorruptZip3mf => (
+        MeshArchiveFault::CorruptMeshArchive => (
             "corrupt_archive.3mf".to_string(),
             b"NOT_A_VALID_ZIP_CONTAINER_BYTES".to_vec(),
-        ),
-        BadMeshChoice::MalformedStl => (
-            "truncated_binary.stl".to_string(),
-            // 80-byte header claiming 500 triangles with zero triangle records following!
-            {
-                let mut buf = vec![0_u8; 84];
-                buf[80..84].copy_from_slice(&500_u32.to_le_bytes());
-                buf
-            },
-        ),
-        BadMeshChoice::EmptyObj => (
-            "empty_faces.obj".to_string(),
-            b"# obj with no triangles or faces\nv 0 0 0\nv 1 0 0\n".to_vec(),
         ),
     };
 
@@ -821,7 +765,6 @@ fn given_malformed_or_path_traversal_mesh_archive(world: &mut BddWorld) -> Resul
         size_inches: [0.0; 3],
         import_error: None,
     });
-    world.cam_2d.expected_import_error = Some(then_mesh_import_fails_with_rejection_error);
     Ok(())
 }
 
@@ -850,42 +793,50 @@ fn when_attempt_import_mesh_archive(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn then_mesh_import_fails_with_rejection_error(world: &mut BddWorld) -> Result<(), StepError> {
-    let err = world
-        .cad_state
-        .mesh_import
-        .as_ref()
-        .and_then(|s| s.import_error.as_ref())
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "expected malformed/unsafe triangle mesh import to fail, but it succeeded"
-                    .to_string(),
-            )
-        })?;
-
-    if !matches!(
-        err,
-        CadError::UnsafeArchivePath { .. }
-            | CadError::MeshParse { .. }
-            | CadError::NoGeometry
-            | CadError::EmptyInput
-            | CadError::EmptyTessellation
-    ) {
-        return Err(StepError::Assertion(format!(
-            "unexpected CadError variant for malformed/unsafe mesh: {err:?}"
-        )));
-    }
+/// Verifies triangle mesh archive import failure matches the expected [`MeshArchiveErrorKind`].
+pub fn verify_mesh_archive_error_kind(
+    kind: MeshArchiveErrorKind,
+    err: Option<&CadError>,
+) -> Result<(), StepError> {
+    let err = err.ok_or_else(|| {
+        StepError::Assertion(format!(
+            "expected malformed/unsafe triangle mesh import to fail with {kind:?}, but it succeeded"
+        ))
+    })?;
     if err.to_string().trim().is_empty() {
         return Err(StepError::Assertion(
             "mesh rejection error returned an empty message".to_string(),
         ));
     }
+    let valid = match kind {
+        MeshArchiveErrorKind::UnsafeArchivePathError => {
+            matches!(err, CadError::UnsafeArchivePath { .. })
+        }
+        MeshArchiveErrorKind::ArchiveParseError => matches!(err, CadError::MeshParse { .. }),
+    };
+    if !valid {
+        return Err(StepError::Assertion(format!(
+            "expected {kind:?} for invalid triangle mesh archive, got {err:?}"
+        )));
+    }
     Ok(())
+}
+
+fn then_mesh_archive_fails_with_kind(
+    world: &mut BddWorld,
+    kind: MeshArchiveErrorKind,
+) -> Result<(), StepError> {
+    let err = world
+        .cad_state
+        .mesh_import
+        .as_ref()
+        .and_then(|s| s.import_error.as_ref());
+    verify_mesh_archive_error_kind(kind, err)
 }
 
 // ── 4. Non-destructive model transforms & scale validation ───────────────────────────────────────
 
-fn given_cad_model_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
+fn prepare_cad_model_file_on_disk(world: &mut BddWorld, size: [f64; 3]) -> Result<(), StepError> {
     let source_kind = world
         .rng
         .pick(
@@ -894,11 +845,6 @@ fn given_cad_model_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
         )
         .copied()
         .ok_or_else(|| StepError::Execution("failed to pick transform source kind".to_string()))?;
-
-    let lx = world.rng.f64_step("transform_part_x_mm", 40.0, 80.0, 2.0);
-    let ly = world.rng.f64_step("transform_part_y_mm", 28.0, 60.0, 2.0);
-    let lz = world.rng.f64_step("transform_part_z_mm", 10.0, 24.0, 1.0);
-    let size = [lx, ly, lz];
 
     let (ext, bytes) = match source_kind {
         TransformSourceKind::Step => {
@@ -929,11 +875,25 @@ fn given_cad_model_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
         applied_transform: None,
         validation_error: None,
     });
-    world.cam_2d.expected_model_bounds_check = Some(then_model_bounds_reflect_transform);
     Ok(())
 }
 
-fn when_load_model_with_transform(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_cad_model_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
+    let lx = world.rng.f64_step("transform_part_x_mm", 40.0, 80.0, 2.0);
+    let ly = world.rng.f64_step("transform_part_y_mm", 28.0, 60.0, 2.0);
+    let lz = world.rng.f64_step("transform_part_z_mm", 10.0, 24.0, 1.0);
+    prepare_cad_model_file_on_disk(world, [lx, ly, lz])
+}
+
+fn given_cad_model_file_with_size_on_disk(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let size = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
+    prepare_cad_model_file_on_disk(world, size)
+}
+
+fn when_load_model_with_transform(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let rot = world
         .rng
         .pick(
@@ -949,15 +909,11 @@ fn when_load_model_with_transform(world: &mut BddWorld) -> Result<(), StepError>
         .copied()
         .ok_or_else(|| StepError::Execution("failed to pick rotation".to_string()))?;
 
-    let scale = world
-        .rng
-        .pick("transform_uniform_scale", &[0.5_f64, 0.75, 1.25, 1.5, 2.0])
-        .copied()
-        .ok_or_else(|| StepError::Execution("failed to pick uniform scale".to_string()))?;
-
-    let tx = world.rng.f64_step("transform_tx_mm", -30.0, 30.0, 2.5);
-    let ty = world.rng.f64_step("transform_ty_mm", -30.0, 30.0, 2.5);
+    let scale = args.var_num("scale")?;
+    let tx = args.var_num("tx")?;
+    let ty = args.var_num("ty")?;
     let tz = world.rng.f64_step("transform_tz_mm", -15.0, 25.0, 2.5);
+    world.record_observation("transform_rot_deg_tz_mm", format!("rot={rot:?} tz={tz:.2}"));
 
     let xf = ModelTransform {
         translate_mm: [tx, ty, tz],
@@ -1030,7 +986,13 @@ pub fn verify_transformed_aabb_matches(
     Ok(())
 }
 
-fn then_model_bounds_reflect_transform(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_model_bounds_reflect_transform(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected_scale = args.var_num("scale")?;
+    let expected_tx = args.var_num("tx")?;
+    let expected_ty = args.var_num("ty")?;
     let doc = world
         .cad_doc
         .as_ref()
@@ -1044,7 +1006,15 @@ fn then_model_bounds_reflect_transform(world: &mut BddWorld) -> Result<(), StepE
         .applied_transform
         .as_ref()
         .ok_or_else(|| StepError::MissingState("applied_transform".to_string()))?;
-
+    if (xf.scale[0] - expected_scale).abs() > 1e-4
+        || (xf.translate_mm[0] - expected_tx).abs() > 1e-4
+        || (xf.translate_mm[1] - expected_ty).abs() > 1e-4
+    {
+        return Err(StepError::Assertion(format!(
+            "applied transform scale/translation {:?}/{:?} did not match requested ({expected_scale}, {expected_tx}, {expected_ty})",
+            xf.scale, xf.translate_mm
+        )));
+    }
     let expected = expected_transformed_box_aabb(st.size_mm, xf);
     verify_transformed_aabb_matches(doc.aabb_mm, expected, CAD_BOUND_TOL_MM)
 }
@@ -1080,12 +1050,18 @@ fn then_source_cad_file_unchanged_on_disk(world: &mut BddWorld) -> Result<(), St
     verify_source_file_unchanged(&st.temp_file.path, &st.original_sha256, &st.original_bytes)
 }
 
-fn when_attempt_non_positive_scale(world: &mut BddWorld) -> Result<(), StepError> {
-    let bad_scale = world
-        .rng
-        .pick("bad_scale_factor", &[0.0_f64, -0.01, -0.5, -1.0, -2.5])
-        .copied()
-        .ok_or_else(|| StepError::Execution("failed to pick bad scale".to_string()))?;
+fn when_attempt_non_positive_scale(
+    world: &mut BddWorld,
+    scale_kind: InvalidModelScaleKind,
+) -> Result<(), StepError> {
+    let bad_scale = match scale_kind {
+        InvalidModelScaleKind::ZeroScale => 0.0_f64,
+        InvalidModelScaleKind::NegativeScale => world
+            .rng
+            .pick("bad_negative_scale_factor", &[-0.01_f64, -0.5, -1.0, -2.5])
+            .copied()
+            .ok_or_else(|| StepError::Execution("failed to pick bad scale".to_string()))?,
+    };
     let bad_axis = world.rng.usize_range("bad_scale_axis", 0, 3);
 
     let mut scale = [1.0, 1.0, 1.0];
@@ -1125,8 +1101,23 @@ fn when_attempt_non_positive_scale(world: &mut BddWorld) -> Result<(), StepError
             }
         }
     }
-    world.cam_2d.expected_validation_error = Some(then_model_transform_validation_fails);
     Ok(())
+}
+
+/// Verifies non-positive model scale rejection returned `CadError::InvalidTransform`.
+pub fn verify_non_positive_scale_rejected(err: Option<&CadError>) -> Result<(), StepError> {
+    let err = err.ok_or_else(|| {
+        StepError::Assertion(
+            "expected non-positive scale transform to fail validation, but it succeeded"
+                .to_string(),
+        )
+    })?;
+    match err {
+        CadError::InvalidTransform(msg) if !msg.trim().is_empty() => Ok(()),
+        other => Err(StepError::Assertion(format!(
+            "expected CadError::InvalidTransform with clear message, got {other:?}"
+        ))),
+    }
 }
 
 fn then_model_transform_validation_fails(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1134,20 +1125,8 @@ fn then_model_transform_validation_fails(world: &mut BddWorld) -> Result<(), Ste
         .cad_state
         .model_transform
         .as_ref()
-        .and_then(|s| s.validation_error.as_ref())
-        .ok_or_else(|| {
-            StepError::Assertion(
-                "expected non-positive scale transform to fail validation, but it succeeded"
-                    .to_string(),
-            )
-        })?;
-
-    match err {
-        CadError::InvalidTransform(msg) if !msg.trim().is_empty() => Ok(()),
-        other => Err(StepError::Assertion(format!(
-            "expected CadError::InvalidTransform with clear message, got {other:?}"
-        ))),
-    }
+        .and_then(|s| s.validation_error.as_ref());
+    verify_non_positive_scale_rejected(err)
 }
 
 // ── 5. CAD bore & pair spacing measurement ───────────────────────────────────────────────────────

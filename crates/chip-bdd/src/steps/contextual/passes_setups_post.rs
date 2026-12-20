@@ -2,19 +2,17 @@
 //! machine class targeting, keep-out presets, specialized workholding/carryover stock presets,
 //! and setup/post operation pass modifiers.
 
-use chip_cad::{MeshImportOptions, SurfaceKind, load_mesh_cad_document};
+use chip_cad::{MeshImportOptions, load_mesh_cad_document};
 use chip_cam::{
-    AdaptiveClearingParams, AvoidRegionConfig, BoxAnchor27, DrillCycleKind, FacingParams,
-    FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind, GeometrySelectionItem,
-    HeightReference, HeightSpec, HoleMachiningMode, MachiningBoundaryMode, OperationRotaryMode,
-    PocketStrategyKind, Rotary4AxisPattern, RotaryAxisKind, RotaryDirection, RotaryDriveMode,
-    RotaryPatternMode, SegmentMotion3D, Setup, SharedAvoidRegion, StockAxis, StockConfig,
-    StrategyParams, ToolContainmentMode, WcsOriginMode, WorkOffsetSlot,
+    AdaptiveClearingParams, AvoidRegionConfig, BoxAnchor27, FacingParams, FixedBoxXyAlign,
+    FixedBoxZAlign, FixtureBody, FixtureKind, GeometrySelectionItem, HeightReference, HeightSpec,
+    MachiningBoundaryMode, OperationRotaryMode, PocketStrategyKind, Rotary4AxisPattern,
+    RotaryAxisKind, RotaryDriveMode, RotaryPatternMode, SegmentMotion3D, SharedAvoidRegion,
+    StockAxis, StockConfig, StrategyParams, ToolContainmentMode, WcsOriginMode,
 };
-use chip_cl::ClEvent;
 use chip_machines::{MachineToolChangeKind, builtin_machine_definitions};
 use chip_math::{Aabb2, DVec2, DVec3, ParamLength};
-use chip_post::{ToolChangeMode, builtin_post_profiles, clone_post_profile, resolve_post_profile};
+use chip_post::{ToolChangeMode, builtin_post_profiles, resolve_post_profile};
 use chip_project::ToolpathCache;
 use chip_sim::{SimEngineKind, SimResolution};
 use chip_sketch::{SketchAnchor, SketchEntity, SketchEntityEntry, SketchLayer, SketchPlaneRef};
@@ -29,7 +27,7 @@ use crate::{
             ContextStockPreset, active_op_mut, active_setup_mut, add_contextual_setup,
         },
     },
-    context::{ModelArchetype, SetupTag},
+    context::SetupTag,
     registry::StepError,
     steps::{
         common::{make_rect_sketch, sketch_layer_all},
@@ -842,14 +840,6 @@ pub(super) fn apply_setups_post_pass_modifier(
         OpPassModifier::SharedFacePocketRegion => apply_shared_face_pocket_region(world),
         OpPassModifier::TwoZoneAcrossStockPockets => apply_two_zone_across_stock_pockets(world),
         OpPassModifier::CentralThroughCutPocket => apply_central_through_cut_pocket(world),
-        OpPassModifier::GeneratedInchPeckDrilling => apply_generated_inch_peck_drilling(world),
-        OpPassModifier::GeneratedRotaryPostSpiral => apply_generated_rotary_post_spiral(world),
-        OpPassModifier::InternalAndExternalThreadPost => {
-            crate::steps::post::setup_internal_and_external_thread_mill_ops(world)
-        }
-        OpPassModifier::EmptySetupAndUnsafePostPair => {
-            apply_empty_setup_and_unsafe_post_pair(world)
-        }
         other => Err(StepError::InvalidParameter(format!(
             "unexpected setups/post pass modifier: {other:?}"
         ))),
@@ -1075,176 +1065,5 @@ fn apply_central_through_cut_pocket(world: &mut BddWorld) -> Result<(), StepErro
     if let StrategyParams::Pocket2D(p) = op.strategy_mut() {
         p.strategy = PocketStrategyKind::ContourParallel;
     }
-    Ok(())
-}
-
-fn apply_generated_inch_peck_drilling(world: &mut BddWorld) -> Result<(), StepError> {
-    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let peck_q = world.rng.f64_step("drill_peck_q_mm", 2.0, 4.0, 0.5);
-
-    // Deduplicate cylindrical holes by XY center so each hole generates exactly one drill cycle.
-    let unique_holes: Vec<GeometrySelectionItem> = {
-        let doc = world
-            .cad_doc
-            .as_ref()
-            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-        let mut seen: Vec<(i64, i64)> = Vec::new();
-        let mut items = Vec::new();
-        for face in &doc.faces {
-            if let SurfaceKind::Cylinder {
-                axis_origin_mm,
-                is_internal: true,
-                ..
-            } = face.surface
-            {
-                let key = (
-                    (axis_origin_mm.x * 10.0).round() as i64,
-                    (axis_origin_mm.y * 10.0).round() as i64,
-                );
-                if !seen.contains(&key)
-                    && let Some(binding) = doc.bind_face(face.id)
-                {
-                    seen.push(key);
-                    items.push(GeometrySelectionItem::CylindricalHole { binding });
-                }
-            }
-        }
-        items
-    };
-    let hole_count = unique_holes.len();
-
-    {
-        let setup = active_setup_mut(world)?;
-        setup.post_profile = "linuxcnc".to_string();
-        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-            anchor: BoxAnchor27::TOP_CENTER,
-        };
-    }
-    {
-        let op = active_op_mut(world)?;
-        op.selections = unique_holes;
-        if let StrategyParams::DrillBore(p) = op.strategy_mut() {
-            p.mode = HoleMachiningMode::Drill;
-            p.cycle_kind = DrillCycleKind::DeepPeck;
-            p.peck_depth = ParamLength::from_mm(peck_q);
-            p.decreasing_peck_factor = None;
-            p.tip_breakthrough = false;
-        }
-    }
-
-    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
-    if !batch.errors.is_empty() {
-        return Err(StepError::Execution(format!(
-            "peck drill generation errors: {:?}",
-            batch.errors
-        )));
-    }
-    let project = world
-        .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let (_, tp) = world
-        .toolpath_cache
-        .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
-        .ok_or_else(|| StepError::Execution("missing generated drill toolpath".to_string()))?;
-    let expected_holes: Vec<[f64; 3]> = tp
-        .events
-        .iter()
-        .filter_map(|ev| match ev {
-            ClEvent::DrillCycle { bottom_wcs, .. } => {
-                Some([bottom_wcs.x, bottom_wcs.y, bottom_wcs.z])
-            }
-            _ => None,
-        })
-        .collect();
-    if expected_holes.len() != hole_count {
-        return Err(StepError::Execution(format!(
-            "expected {hole_count} ClEvent::DrillCycle events, got {}",
-            expected_holes.len()
-        )));
-    }
-    world.post_state.expected_drill_holes_wcs_mm = expected_holes;
-    Ok(())
-}
-
-fn apply_generated_rotary_post_spiral(world: &mut BddWorld) -> Result<(), StepError> {
-    let stock_dia = world.rng.f64_step("rotary_stock_dia_mm", 36.0, 48.0, 4.0);
-    let stock_len = world.rng.f64_step("rotary_stock_len_mm", 64.0, 88.0, 8.0);
-    let _ = ModelArchetype::PrismaticBlock;
-    {
-        let setup = active_setup_mut(world)?;
-        setup.post_profile = "linuxcnc_4axis".to_string();
-        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
-            anchor: BoxAnchor27::VOLUMETRIC_CENTER,
-        };
-        setup.stock = StockConfig::FixedCylinder {
-            axis: StockAxis::X,
-            diameter: ParamLength::from_mm(stock_dia),
-            length: ParamLength::from_mm(stock_len),
-            axial_top_offset: ParamLength::from_mm(0.0),
-        };
-        setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-        setup.rotary.axis = RotaryAxisKind::XAxis;
-        setup.rotary.direction = RotaryDirection::RightHandCcw;
-        setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
-        setup.rotary.chuck_length = ParamLength::from_mm(18.0);
-        setup.rotary.chuck_diameter = ParamLength::from_mm(stock_dia + 16.0);
-    }
-    {
-        let op = active_op_mut(world)?;
-        op.passes.multiple_depths = false;
-        if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
-            p.pattern = RotaryPatternMode::ContinuousSpiral;
-            p.stepover = ParamLength::from_mm(6.0);
-            p.use_cusp_height = false;
-            p.angular_sample_deg = 20.0;
-            p.axial_sample_step = ParamLength::from_mm(2.0);
-            p.axial_boundary.axial_margin_start = ParamLength::from_mm(14.0);
-            p.axial_boundary.axial_margin_end = ParamLength::from_mm(14.0);
-        }
-    }
-
-    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
-    if !batch.errors.is_empty() {
-        return Err(StepError::Execution(format!(
-            "4-axis rotary generation errors: {:?}",
-            batch.errors
-        )));
-    }
-    Ok(())
-}
-
-fn apply_empty_setup_and_unsafe_post_pair(world: &mut BddWorld) -> Result<(), StepError> {
-    let ctrl_char = *world
-        .rng
-        .pick("unsafe_ctrl_char", &['\n', '\r'])
-        .ok_or_else(|| StepError::Execution("failed to pick control char".to_string()))?;
-
-    {
-        let project = world
-            .project
-            .as_mut()
-            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-        // Insert an empty Setup 0 before the valid facing Setup 1 so Setup 0 tests empty-setup
-        // rejection and Setup 1 tests control-character injection.
-        let setup_empty = Setup::new("setup_empty", "Empty Setup", WorkOffsetSlot::G54);
-        project.setups.insert(0, setup_empty);
-    }
-    let batch = crate::steps::common::generate_project_for_world(world, None, None)?;
-    if !batch.errors.is_empty() {
-        return Err(StepError::Execution(format!(
-            "valid setup generation errors: {:?}",
-            batch.errors
-        )));
-    }
-
-    let base = resolve_post_profile("grbl", None)
-        .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
-    let mut bad_profile = clone_post_profile(&base, "bdd_ctrl_inject", "BDD Injected Ctrl")
-        .map_err(|e| StepError::Execution(format!("clone ctrl profile: {e}")))?;
-    bad_profile
-        .program_header
-        .push(format!("G90 G17{ctrl_char}M30"));
-    world.post_state.unsafe_ctrl_profile = Some(bad_profile);
     Ok(())
 }

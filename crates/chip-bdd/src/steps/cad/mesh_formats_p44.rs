@@ -25,6 +25,8 @@ use crate::{
     },
     driver::{DriverExtendedMeasurements, DriverSimSetupRequest},
     registry::{StepError, StepRegistry},
+    steps::params::{EntityMeasureMetric, ExtendedMeshAssetKind},
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -54,6 +56,9 @@ pub struct MeshPeriodicP44State {
     pub reimported_stock_stl_doc: Option<CadDocument>,
 
     // Scenario 5.1: Periodic conical/toroidal STEP + associative loop/edge reload
+    pub periodic_housing_step_bytes: Vec<u8>,
+    pub periodic_housing_expected_r_mm: f64,
+    pub periodic_housing_expected_h_mm: f64,
     pub periodic_reload_report: Option<CadReloadReport>,
     pub periodic_v1_loop_idx: Option<u32>,
     pub periodic_v1_edge_idx: Option<u32>,
@@ -63,6 +68,12 @@ pub struct MeshPeriodicP44State {
     pub periodic_v2_r_base_mm: Option<f64>,
 
     // Scenario 5.2: Extended entity measurement + lay-flat/align-edge/non-uniform scale
+    pub ext_measure_step_bytes: Vec<u8>,
+    pub ext_measure_edge_id: Option<EdgeId>,
+    pub ext_measure_bore_face_id: Option<FaceId>,
+    pub ext_measure_x0_face_id: Option<FaceId>,
+    pub ext_measure_mesh_p1: DVec3,
+    pub ext_measure_mesh_p2: DVec3,
     pub ext_measure_expected_edge_mm: f64,
     pub ext_measure_expected_bore_to_face_mm: f64,
     pub ext_measure_expected_mesh_dist_mm: f64,
@@ -73,13 +84,25 @@ pub struct MeshPeriodicP44State {
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── mesh_formats_and_errors.feature ──────────────────────────────────────────────────────
+    reg.given_param(
+        "a {kind:ExtendedMeshAssetKind} mesh file on disk",
+        given_extended_mesh_asset_on_disk,
+    );
+    reg.then_param(
+        "the imported {kind:ExtendedMeshAssetKind} mesh preserves its expected dimensions and placement within geometric tolerance",
+        then_imported_extended_mesh_preserves_bounds,
+    );
     reg.given(
-        "mesh files on disk covering native-unit 3MF models, a multi-object 3MF transform assembly, and an OBJ polygon mesh",
-        given_extended_mesh_files_on_disk,
+        "an oversized 3MF archive exceeding the entry limit on disk",
+        given_3mf_oversized_archive_on_disk,
+    );
+    reg.when(
+        "I attempt to import the oversized 3MF archive",
+        when_attempt_import_oversized_3mf,
     );
     reg.then(
-        "each imported 3MF and OBJ mesh preserves its generated bounding dimensions and assembly placement within geometric tolerance",
-        then_imported_3mf_and_obj_meshes_preserve_bounds,
+        "importing the invalid 3MF archive fails with archive-size-limit",
+        then_rejects_oversized_3mf_archive,
     );
     reg.when(
         "I run setup stock simulation and export the remaining stock mesh as binary STL",
@@ -91,16 +114,32 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // ── periodic_surfaces_and_entity_measure.feature ─────────────────────────────────────────
+    reg.given(
+        "a torus-cone-fillet-housing STEP file on disk",
+        given_periodic_housing_step_on_disk,
+    );
+    reg.when(
+        "I import the torus-cone-fillet-housing STEP file",
+        when_import_periodic_housing_step,
+    );
     reg.then(
-        "periodic conical, toroidal, and filleted surfaces import cleanly with valid bounds",
-        then_periodic_surfaces_import_cleanly,
+        "the imported periodic housing contains conical, toroidal, cylindrical, and planar surfaces with matching bounds",
+        then_periodic_surfaces_import_verified,
     );
     reg.then(
         "associative CAD reload re-matches the loop and edge selections without losing operation bindings",
         then_associative_loop_and_edge_rematch_clean,
     );
-    reg.when(
-        "I apply lay-flat face, align-edge axis, and non-uniform scaling transforms to the model",
+    reg.given(
+        "an imported featured STEP block for extended entity measurement",
+        given_imported_step_for_extended_entity_measure,
+    );
+    reg.when_param(
+        "I measure the {metric:EntityMeasureMetric} entity target with the measurement tool",
+        when_measure_single_entity_target,
+    );
+    reg.when_template(
+        "I apply lay-flat with align-edge and non-uniform scale {sx:VarNum} by {sy:VarNum} by {sz:VarNum} to the model",
         when_apply_lay_flat_align_edge_non_uniform_scale,
     );
     reg.then(
@@ -248,42 +287,53 @@ pub fn build_oversized_3mf_archive_bytes() -> Vec<u8> {
 
 // ── Scenario 1.1: Native-unit 3MF, multi-object 3MF assembly, OBJ n-gon mesh ─────────────────────
 
-fn given_extended_mesh_files_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let in_x = world.rng.f64_step("tmf_in_x", 1.25, 3.0, 0.25);
-    let in_y = world.rng.f64_step("tmf_in_y", 1.0, 2.5, 0.25);
-    let in_z = world.rng.f64_step("tmf_in_z", 0.5, 1.5, 0.25);
-
-    let cm_x = world.rng.f64_step("tmf_cm_x", 4.0, 8.0, 0.5);
-    let cm_y = world.rng.f64_step("tmf_cm_y", 3.0, 6.0, 0.5);
-    let cm_z = world.rng.f64_step("tmf_cm_z", 1.5, 3.5, 0.5);
-
-    let base_size = [40.0, 30.0, 10.0];
-    let boss_size = [20.0, 18.0, 14.0];
-    let tx = world.rng.f64_step("tmf_asm_tx_mm", 25.0, 45.0, 5.0);
-    let ty = world.rng.f64_step("tmf_asm_ty_mm", 12.0, 24.0, 4.0);
-    let tz = world.rng.f64_step("tmf_asm_tz_mm", 10.0, 16.0, 2.0);
-
-    let obj_x = world.rng.f64_step("obj_ngon_x_mm", 36.0, 64.0, 4.0);
-    let obj_y = world.rng.f64_step("obj_ngon_y_mm", 24.0, 48.0, 4.0);
-    let obj_z = world.rng.f64_step("obj_ngon_z_mm", 10.0, 22.0, 2.0);
-
-    let st = &mut world.cad_state.p44_m4;
-    st.inch_3mf_bytes = encode_single_unit_3mf([in_x, in_y, in_z], "inch");
-    st.inch_3mf_expected_mm = [in_x * MM_PER_INCH, in_y * MM_PER_INCH, in_z * MM_PER_INCH];
-
-    st.cm_3mf_bytes = encode_single_unit_3mf([cm_x, cm_y, cm_z], "centimeter");
-    st.cm_3mf_expected_mm = [cm_x * 10.0, cm_y * 10.0, cm_z * 10.0];
-
-    st.multi_3mf_bytes = encode_multi_object_transform_3mf(base_size, boss_size, [tx, ty, tz]);
-    st.multi_3mf_expected_min = DVec3::ZERO;
-    st.multi_3mf_expected_max = DVec3::new(
-        base_size[0].max(tx + boss_size[0]),
-        base_size[1].max(ty + boss_size[1]),
-        base_size[2].max(tz + boss_size[2]),
-    );
-
-    st.ngon_obj_bytes = encode_pentagon_ngon_obj(obj_x, obj_y, obj_z);
-    st.ngon_obj_expected_size = [obj_x, obj_y, obj_z];
+fn given_extended_mesh_asset_on_disk(
+    world: &mut BddWorld,
+    kind: ExtendedMeshAssetKind,
+) -> Result<(), StepError> {
+    match kind {
+        ExtendedMeshAssetKind::ThreeMfNativeUnits => {
+            let in_x = world.rng.f64_step("tmf_in_x", 1.25, 3.0, 0.25);
+            let in_y = world.rng.f64_step("tmf_in_y", 1.0, 2.5, 0.25);
+            let in_z = world.rng.f64_step("tmf_in_z", 0.5, 1.5, 0.25);
+            let cm_x = world.rng.f64_step("tmf_cm_x", 4.0, 8.0, 0.5);
+            let cm_y = world.rng.f64_step("tmf_cm_y", 3.0, 6.0, 0.5);
+            let cm_z = world.rng.f64_step("tmf_cm_z", 1.5, 3.5, 0.5);
+            let st = &mut world.cad_state.p44_m4;
+            st.inch_3mf_bytes = encode_single_unit_3mf([in_x, in_y, in_z], "inch");
+            st.inch_3mf_expected_mm = [in_x * MM_PER_INCH, in_y * MM_PER_INCH, in_z * MM_PER_INCH];
+            st.cm_3mf_bytes = encode_single_unit_3mf([cm_x, cm_y, cm_z], "centimeter");
+            st.cm_3mf_expected_mm = [cm_x * 10.0, cm_y * 10.0, cm_z * 10.0];
+            st.imported_inch_3mf = None;
+            st.imported_cm_3mf = None;
+        }
+        ExtendedMeshAssetKind::ThreeMfMultiObject => {
+            let base_size = [40.0, 30.0, 10.0];
+            let boss_size = [20.0, 18.0, 14.0];
+            let tx = world.rng.f64_step("tmf_asm_tx_mm", 25.0, 45.0, 5.0);
+            let ty = world.rng.f64_step("tmf_asm_ty_mm", 12.0, 24.0, 4.0);
+            let tz = world.rng.f64_step("tmf_asm_tz_mm", 10.0, 16.0, 2.0);
+            let st = &mut world.cad_state.p44_m4;
+            st.multi_3mf_bytes =
+                encode_multi_object_transform_3mf(base_size, boss_size, [tx, ty, tz]);
+            st.multi_3mf_expected_min = DVec3::ZERO;
+            st.multi_3mf_expected_max = DVec3::new(
+                base_size[0].max(tx + boss_size[0]),
+                base_size[1].max(ty + boss_size[1]),
+                base_size[2].max(tz + boss_size[2]),
+            );
+            st.imported_multi_3mf = None;
+        }
+        ExtendedMeshAssetKind::ObjNgonMesh => {
+            let obj_x = world.rng.f64_step("obj_ngon_x_mm", 36.0, 64.0, 4.0);
+            let obj_y = world.rng.f64_step("obj_ngon_y_mm", 24.0, 48.0, 4.0);
+            let obj_z = world.rng.f64_step("obj_ngon_z_mm", 10.0, 22.0, 2.0);
+            let st = &mut world.cad_state.p44_m4;
+            st.ngon_obj_bytes = encode_pentagon_ngon_obj(obj_x, obj_y, obj_z);
+            st.ngon_obj_expected_size = [obj_x, obj_y, obj_z];
+            st.imported_ngon_obj = None;
+        }
+    }
     Ok(())
 }
 
@@ -367,100 +417,112 @@ pub fn verify_mesh_bounds_size(
     Ok(())
 }
 
-fn then_imported_3mf_and_obj_meshes_preserve_bounds(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_imported_extended_mesh_preserves_bounds(
+    world: &mut BddWorld,
+    kind: ExtendedMeshAssetKind,
+) -> Result<(), StepError> {
     let st = &world.cad_state.p44_m4;
-    let inch_doc = st
-        .imported_inch_3mf
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_inch_3mf".to_string()))?;
-    verify_mesh_bounds_size(
-        inch_doc,
-        st.inch_3mf_expected_mm,
-        CAD_BOUND_TOL_MM,
-        "3MF inch",
-    )?;
-
-    let cm_doc = st
-        .imported_cm_3mf
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_cm_3mf".to_string()))?;
-    verify_mesh_bounds_size(cm_doc, st.cm_3mf_expected_mm, CAD_BOUND_TOL_MM, "3MF cm")?;
-
-    let multi_doc = st
-        .imported_multi_3mf
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_multi_3mf".to_string()))?;
-    let expected_asm_size = st.multi_3mf_expected_max - st.multi_3mf_expected_min;
-    verify_mesh_bounds_size(
-        multi_doc,
-        [
-            expected_asm_size.x,
-            expected_asm_size.y,
-            expected_asm_size.z,
-        ],
-        CAD_BOUND_TOL_MM,
-        "3MF multi-object assembly",
-    )?;
-    let max_err = (multi_doc.aabb_mm.max - st.multi_3mf_expected_max).abs();
-    if max_err.x > CAD_BOUND_TOL_MM || max_err.y > CAD_BOUND_TOL_MM || max_err.z > CAD_BOUND_TOL_MM
-    {
-        return Err(StepError::Assertion(format!(
-            "3MF multi-object assembly max corner {:?} differs from translated target {:?}",
-            multi_doc.aabb_mm.max, st.multi_3mf_expected_max
-        )));
+    match kind {
+        ExtendedMeshAssetKind::ThreeMfNativeUnits => {
+            let inch_doc = st
+                .imported_inch_3mf
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("imported_inch_3mf".to_string()))?;
+            verify_mesh_bounds_size(
+                inch_doc,
+                st.inch_3mf_expected_mm,
+                CAD_BOUND_TOL_MM,
+                "3MF inch",
+            )?;
+            let cm_doc = st
+                .imported_cm_3mf
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("imported_cm_3mf".to_string()))?;
+            verify_mesh_bounds_size(cm_doc, st.cm_3mf_expected_mm, CAD_BOUND_TOL_MM, "3MF cm")
+        }
+        ExtendedMeshAssetKind::ThreeMfMultiObject => {
+            let multi_doc = st
+                .imported_multi_3mf
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("imported_multi_3mf".to_string()))?;
+            let expected_asm_size = st.multi_3mf_expected_max - st.multi_3mf_expected_min;
+            verify_mesh_bounds_size(
+                multi_doc,
+                [
+                    expected_asm_size.x,
+                    expected_asm_size.y,
+                    expected_asm_size.z,
+                ],
+                CAD_BOUND_TOL_MM,
+                "3MF multi-object assembly",
+            )?;
+            let max_err = (multi_doc.aabb_mm.max - st.multi_3mf_expected_max).abs();
+            if max_err.x > CAD_BOUND_TOL_MM
+                || max_err.y > CAD_BOUND_TOL_MM
+                || max_err.z > CAD_BOUND_TOL_MM
+            {
+                return Err(StepError::Assertion(format!(
+                    "3MF multi-object assembly max corner {:?} differs from translated target {:?}",
+                    multi_doc.aabb_mm.max, st.multi_3mf_expected_max
+                )));
+            }
+            Ok(())
+        }
+        ExtendedMeshAssetKind::ObjNgonMesh => {
+            let obj_doc = st
+                .imported_ngon_obj
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("imported_ngon_obj".to_string()))?;
+            verify_mesh_bounds_size(
+                obj_doc,
+                st.ngon_obj_expected_size,
+                CAD_BOUND_TOL_MM,
+                "OBJ n-gon mesh",
+            )?;
+            // 2 pentagons (3 tris each = 6) + 5 quads (2 tris each = 10) = 16 triangles expected from fan triangulation!
+            let tri_count = obj_doc
+                .meshes
+                .iter()
+                .map(|m| m.triangles.len())
+                .sum::<usize>();
+            if tri_count < 16 {
+                return Err(StepError::Assertion(format!(
+                    "OBJ n-gon fan triangulation expected >= 16 triangles for pentagonal prism, got {tri_count}"
+                )));
+            }
+            Ok(())
+        }
     }
-
-    let obj_doc = st
-        .imported_ngon_obj
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("imported_ngon_obj".to_string()))?;
-    verify_mesh_bounds_size(
-        obj_doc,
-        st.ngon_obj_expected_size,
-        CAD_BOUND_TOL_MM,
-        "OBJ n-gon mesh",
-    )?;
-    // 2 pentagons (3 tris each = 6) + 5 quads (2 tris each = 10) = 16 triangles expected from fan triangulation!
-    let tri_count = obj_doc
-        .meshes
-        .iter()
-        .map(|m| m.triangles.len())
-        .sum::<usize>();
-    if tri_count < 16 {
-        return Err(StepError::Assertion(format!(
-            "OBJ n-gon fan triangulation expected >= 16 triangles for pentagonal prism, got {tri_count}"
-        )));
-    }
-    Ok(())
 }
 
 // ── Scenario 1.2: Oversized 3MF rejection + binary STL simulated stock export round-trip ─────────
 
-pub(super) fn given_3mf_oversized_archive_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_3mf_oversized_archive_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
     world.cad_state.p44_m4.oversized_3mf_bytes = Some(build_oversized_3mf_archive_bytes());
     world.cad_state.p44_m4.oversized_3mf_error = None;
     Ok(())
 }
 
-pub(super) fn try_attempt_import_oversized_3mf(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    let bytes = world.cad_state.p44_m4.oversized_3mf_bytes.clone()?;
-    Some((|| {
-        let res = world
-            .driver
-            .import_mesh("oversized_archive.3mf", &bytes, None)?;
-        world.mark_driver_exercised();
-        match res {
-            Ok(_) => {
-                world.cad_state.p44_m4.oversized_3mf_error = None;
-            }
-            Err(err) => {
-                world.cad_state.p44_m4.oversized_3mf_error = Some(err);
-            }
+fn when_attempt_import_oversized_3mf(world: &mut BddWorld) -> Result<(), StepError> {
+    let bytes = world
+        .cad_state
+        .p44_m4
+        .oversized_3mf_bytes
+        .clone()
+        .ok_or_else(|| StepError::MissingState("oversized_3mf_bytes".to_string()))?;
+    let res = world
+        .driver
+        .import_mesh("oversized_archive.3mf", &bytes, None)?;
+    world.mark_driver_exercised();
+    match res {
+        Ok(_) => {
+            world.cad_state.p44_m4.oversized_3mf_error = None;
         }
-        Ok(())
-    })())
+        Err(err) => {
+            world.cad_state.p44_m4.oversized_3mf_error = Some(err);
+        }
+    }
+    Ok(())
 }
 
 /// Verifies `err` is `CadError::ArchiveTooLarge` with a non-empty diagnostic message.
@@ -726,30 +788,45 @@ pub fn verify_periodic_housing_surfaces_and_bounds(
     Ok(())
 }
 
-fn then_periodic_surfaces_import_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
+fn given_periodic_housing_step_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
+    let r_base = world.rng.f64_step("periodic_r_base_mm", 20.0, 28.0, 2.0);
+    let h_cone = world.rng.f64_step("periodic_h_cone_mm", 8.0, 12.0, 1.0);
+    let r_fillet = world.rng.f64_step("periodic_r_fillet_mm", 3.0, 4.5, 0.5);
+    let h_cyl = world.rng.f64_step("periodic_h_cyl_mm", 6.0, 10.0, 1.0);
+    let step = encode_torus_cone_fillet_housing_step(r_base, h_cone, r_fillet, h_cyl, false);
+    let st = &mut world.cad_state.p44_m4;
+    st.periodic_housing_step_bytes = step.into_bytes();
+    st.periodic_housing_expected_r_mm = r_base;
+    st.periodic_housing_expected_h_mm = h_cone + r_fillet + h_cyl;
+    Ok(())
+}
+
+fn when_import_periodic_housing_step(world: &mut BddWorld) -> Result<(), StepError> {
+    let bytes = world.cad_state.p44_m4.periodic_housing_step_bytes.clone();
+    if bytes.is_empty() {
+        return Err(StepError::MissingState(
+            "periodic_housing_step_bytes".to_string(),
+        ));
+    }
+    let doc = world
+        .driver
+        .import_step("torus_cone_fillet_housing.step", &bytes)?;
+    world.mark_driver_exercised();
+    world.cad_doc = Some(doc);
+    Ok(())
+}
+
+fn then_periodic_surfaces_import_verified(world: &mut BddWorld) -> Result<(), StepError> {
     let doc = world
         .cad_doc
         .as_ref()
         .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
-    let r_base = world
-        .cad_state
-        .p44_m4
-        .periodic_v2_r_base_mm
-        .or_else(|| {
-            world
-                .cursor
-                .model_features
-                .as_ref()
-                .and_then(|f| f.outer_radius_mm)
-        })
-        .unwrap_or(24.0);
-    let total_h = world
-        .cad_state
-        .p44_m4
-        .periodic_v2_total_h_mm
-        .or_else(|| world.cursor.model_features.as_ref().map(|f| f.size_mm.z))
-        .unwrap_or(18.0);
-    verify_periodic_housing_surfaces_and_bounds(doc, r_base, total_h)
+    let st = &world.cad_state.p44_m4;
+    verify_periodic_housing_surfaces_and_bounds(
+        doc,
+        st.periodic_housing_expected_r_mm,
+        st.periodic_housing_expected_h_mm,
+    )
 }
 
 fn then_associative_loop_and_edge_rematch_clean(world: &mut BddWorld) -> Result<(), StepError> {
@@ -840,87 +917,111 @@ fn then_associative_loop_and_edge_rematch_clean(world: &mut BddWorld) -> Result<
 
 // ── Scenario 5.2: Extended entity measurement & lay-flat/align-edge/non-uniform scaling ──────────
 
-pub(super) fn try_measure_extended_entity_targets(
+fn given_imported_step_for_extended_entity_measure(world: &mut BddWorld) -> Result<(), StepError> {
+    let lx = world.rng.f64_step("entity_meas_lx_mm", 44.0, 80.0, 2.0);
+    let ly = world.rng.f64_step("entity_meas_ly_mm", 32.0, 60.0, 2.0);
+    let lz = world.rng.f64_step("entity_meas_lz_mm", 12.0, 24.0, 1.0);
+    let bore_x = (lx * 0.42).round().max(12.0);
+    let bore_y = (ly * 0.50).round().max(10.0);
+    let bore_r = 4.0;
+    let step_text = build_parametric_plate_step(
+        "bdd_entity_measure.step",
+        [lx, ly, lz],
+        0.0,
+        &[(bore_x, bore_y, bore_r)],
+        &[],
+        false,
+    )?;
+    let step_bytes = step_text.into_bytes();
+    let doc = crate::steps::common::load_step_doc("bdd_entity_measure.step", &step_bytes)?;
+
+    let edge_id: EdgeId = doc
+        .edges
+        .iter()
+        .find(|e| {
+            matches!(e.curve, CurveKind::Line { .. })
+                && (e.length_mm - lx).abs() < 0.05
+                && (e.aabb_mm.max.x - e.aabb_mm.min.x - lx).abs() < 0.05
+        })
+        .ok_or_else(|| {
+            StepError::Execution(format!("no X-aligned straight edge of length {lx:.2} mm"))
+        })?
+        .id;
+    let bore_face_id: FaceId = doc
+        .faces
+        .iter()
+        .find(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
+        .ok_or_else(|| StepError::Execution("missing cylindrical bore face".to_string()))?
+        .id;
+    let x0_plane_face_id: FaceId = doc
+        .faces
+        .iter()
+        .find(|f| {
+            matches!(
+                f.surface,
+                SurfaceKind::Plane { origin_mm, normal }
+                if normal.x.abs() > 0.99 && origin_mm.x.abs() < 0.05
+            )
+        })
+        .ok_or_else(|| StepError::Execution("missing X=0 planar side face".to_string()))?
+        .id;
+
+    let mesh_p1 = DVec3::new(0.0, 0.0, lz);
+    let mesh_p2 = DVec3::new(lx, ly, lz);
+    let expected_mesh_dist = mesh_p1.distance(mesh_p2);
+
+    world.cad_doc = Some(doc);
+    world.set_primary_model_bytes("bdd_entity_measure.step", step_bytes.clone());
+    let st = &mut world.cad_state.p44_m4;
+    st.ext_measure_step_bytes = step_bytes;
+    st.ext_measure_edge_id = Some(edge_id);
+    st.ext_measure_bore_face_id = Some(bore_face_id);
+    st.ext_measure_x0_face_id = Some(x0_plane_face_id);
+    st.ext_measure_mesh_p1 = mesh_p1;
+    st.ext_measure_mesh_p2 = mesh_p2;
+    st.ext_measure_expected_edge_mm = lx;
+    st.ext_measure_expected_bore_to_face_mm = bore_x;
+    st.ext_measure_expected_mesh_dist_mm = expected_mesh_dist;
+    st.ext_measurements = None;
+    Ok(())
+}
+
+fn when_measure_single_entity_target(
     world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    let size = world.cad_state.model_transform.as_ref()?.size_mm;
-    Some((|| {
-        let [lx, ly, lz] = size;
-        let bore_x = (lx * 0.42).round().max(12.0);
-        let bore_y = (ly * 0.50).round().max(10.0);
-        let bore_r = 4.0;
-        let step_text = build_parametric_plate_step(
-            "bdd_entity_measure.step",
-            [lx, ly, lz],
-            0.0,
-            &[(bore_x, bore_y, bore_r)],
-            &[],
-            false,
-        )?;
-        let step_bytes = step_text.into_bytes();
-        let doc = world
-            .driver
-            .import_step("bdd_entity_measure.step", &step_bytes)?;
-        world.mark_driver_exercised();
+    metric: EntityMeasureMetric,
+) -> Result<(), StepError> {
+    let doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?
+        .clone();
+    let st = &world.cad_state.p44_m4;
+    let edge_id = st
+        .ext_measure_edge_id
+        .ok_or_else(|| StepError::MissingState("ext_measure_edge_id".to_string()))?;
+    let bore_face_id = st
+        .ext_measure_bore_face_id
+        .ok_or_else(|| StepError::MissingState("ext_measure_bore_face_id".to_string()))?;
+    let x0_plane_face_id = st
+        .ext_measure_x0_face_id
+        .ok_or_else(|| StepError::MissingState("ext_measure_x0_face_id".to_string()))?;
+    let p1 = st.ext_measure_mesh_p1;
+    let p2 = st.ext_measure_mesh_p2;
+    let step_bytes = st.ext_measure_step_bytes.clone();
 
-        // Find a straight X-aligned line edge of exact length `lx`
-        let edge_id: EdgeId = doc
-            .edges
-            .iter()
-            .find(|e| {
-                matches!(e.curve, CurveKind::Line { .. })
-                    && (e.length_mm - lx).abs() < 0.05
-                    && (e.aabb_mm.max.x - e.aabb_mm.min.x - lx).abs() < 0.05
-            })
-            .ok_or_else(|| {
-                StepError::Execution(format!("no X-aligned straight edge of length {lx:.2} mm"))
-            })?
-            .id;
-
-        // Find the cylindrical bore face and the X=0 planar side face
-        let bore_face_id: FaceId = doc
-            .faces
-            .iter()
-            .find(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
-            .ok_or_else(|| StepError::Execution("missing cylindrical bore face".to_string()))?
-            .id;
-        let x0_plane_face_id: FaceId = doc
-            .faces
-            .iter()
-            .find(|f| {
-                matches!(
-                    f.surface,
-                    SurfaceKind::Plane { origin_mm, normal }
-                    if normal.x.abs() > 0.99 && origin_mm.x.abs() < 0.05
-                )
-            })
-            .ok_or_else(|| StepError::Execution("missing X=0 planar side face".to_string()))?
-            .id;
-
-        let mesh_p1 = DVec3::new(0.0, 0.0, lz);
-        let mesh_p2 = DVec3::new(lx, ly, lz);
-        let expected_mesh_dist = mesh_p1.distance(mesh_p2);
-
-        let ext = world.driver.measure_entity_targets(
-            &doc,
-            Some(("bdd_entity_measure.step", &step_bytes)),
-            edge_id,
-            bore_face_id,
-            x0_plane_face_id,
-            mesh_p1,
-            mesh_p2,
-        )?;
-        world.mark_driver_exercised();
-
-        world.cad_doc = Some(doc);
-        world.set_primary_model_bytes("bdd_entity_measure.step", step_bytes);
-        let st = &mut world.cad_state.p44_m4;
-        st.ext_measure_expected_edge_mm = lx;
-        st.ext_measure_expected_bore_to_face_mm = bore_x;
-        st.ext_measure_expected_mesh_dist_mm = expected_mesh_dist;
-        st.ext_measurements = Some(ext);
-        Ok(())
-    })())
+    let ext = world.driver.measure_entity_targets(
+        &doc,
+        Some(("bdd_entity_measure.step", &step_bytes)),
+        edge_id,
+        bore_face_id,
+        x0_plane_face_id,
+        p1,
+        p2,
+    )?;
+    world.mark_driver_exercised();
+    world.record_observation("entity_measure_metric", format!("{metric:?}"));
+    world.cad_state.p44_m4.ext_measurements = Some(ext);
+    Ok(())
 }
 
 /// Verifies `edge_result` is a `BRepEdge` matching `expected_len_mm` within `tol_mm`.
@@ -1030,7 +1131,10 @@ pub(super) fn then_verify_mesh_hit_distance(world: &mut BddWorld) -> Result<(), 
     )
 }
 
-fn when_apply_lay_flat_align_edge_non_uniform_scale(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_apply_lay_flat_align_edge_non_uniform_scale(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
     let (model_path, orig_size) = {
         let st = world
             .cad_state
@@ -1040,10 +1144,10 @@ fn when_apply_lay_flat_align_edge_non_uniform_scale(world: &mut BddWorld) -> Res
         (st.temp_file.path.clone(), st.size_mm)
     };
 
-    // Scale factors (all distinct, strictly non-uniform!)
-    let sx = world.rng.f64_step("non_unif_sx", 1.15, 1.35, 0.05);
-    let sy = world.rng.f64_step("non_unif_sy", 0.70, 0.90, 0.05);
-    let sz = world.rng.f64_step("non_unif_sz", 1.40, 1.70, 0.10);
+    let sx = args.var_num("sx")?;
+    let sy = args.var_num("sy")?;
+    let sz = args.var_num("sz")?;
+    world.record_observation("non_uniform_scale", format!("[{sx:.3}, {sy:.3}, {sz:.3}]"));
 
     // 1. Start with non-uniform local scaling `[sx, sy, sz]`, then
     // 2. Lay the `+X` face normal `(1, 0, 0)` flat onto `-Z` (maps local +X -> world -Z, local +Z -> world +X), then

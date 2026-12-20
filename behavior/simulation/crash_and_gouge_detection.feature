@@ -21,16 +21,19 @@ Feature: Stock Simulation Crash and Gouge Detection
     And I run setup stock simulation
     Then setup stock simulation reports critical target-part-gouge diagnostic
 
-  Scenario: Striking a vise or clamp reports a critical fixture collision while shallow cutting within a spoilboard's allowed overcut does not
+  Scenario: Striking a vise or clamp reports a critical fixture collision
     Given a 3-axis setup with rectangular-box stock
     And a workholding-clamp-overlapping-cut fixture
-    And a spoilboard-with-allowed-overcut fixture
     When I configure a cutter pass encroaching into the setup fixture
     And I run setup stock simulation
-    And I configure a shallow through-cut within the spoilboard's allowed overcut
-    And I run setup stock simulation
     Then setup stock simulation reports critical fixture-collision diagnostic
-    And setup stock simulation reports zero fixture-collisions
+
+  Scenario: Shallow cutting within a spoilboard's allowed overcut reports zero fixture collisions
+    Given a 3-axis setup with rectangular-box stock
+    And a spoilboard-with-allowed-overcut fixture
+    When I configure a shallow through-cut within the spoilboard's allowed overcut
+    And I run setup stock simulation
+    Then setup stock simulation reports zero fixture-collisions
 
   Scenario: Colliding the tool holder with uncut stock reports a critical holder collision
     Given a 3-axis setup with deep-rectangular-box stock

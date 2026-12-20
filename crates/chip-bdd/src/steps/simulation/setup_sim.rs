@@ -67,14 +67,10 @@ fn when_configure_encroaching_fixture_pass(world: &mut BddWorld) -> Result<(), S
         world.orientation_workholding.pending_rotary_encroach = true;
         return Ok(());
     }
-    world.simulation.pending_clamp_strike = true;
-    Ok(())
+    super::volumetric_and_collision::when_configure_clamp_strike_pass(world)
 }
 
 fn when_run_stock_simulation_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(res) = super::volumetric_and_collision::try_sim_clamp_or_spoilboard(world) {
-        return res;
-    }
     if world.cursor.sim_plan.surface_finish {
         return super::surface_finish::run_stock_surface_finish_sim(world);
     }
@@ -424,11 +420,6 @@ fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), St
     }
     if let Some(res) =
         crate::steps::orientation_workholding::try_verify_safe_rotary_zero_collisions(world)
-    {
-        return res;
-    }
-    if let Some(res) =
-        super::volumetric_and_collision::try_verify_spoilboard_zero_fixture_collision(world)
     {
         return res;
     }

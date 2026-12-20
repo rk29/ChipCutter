@@ -11,14 +11,18 @@ Feature: Built-In Sample Project Zero-Warning Material and Validation Hygiene
     Then every opened hardwood sign sample resolves a hardwood workpiece material
     And every opened built-in sample project reports zero material mismatch warnings
 
-  Scenario: Opening built-in sample projects across the catalog reports zero validation warnings, zero preset material mismatches, and zero unintended machinability warnings
+  Scenario Outline: Opening <category> built-in sample projects reports zero validation, material, and machinability warnings
     Given the built-in sample project catalog is available
-    When I open all 2d-milling built-in sample projects
-    And I open all 3d-surfacing built-in sample projects
-    And I open all 4-axis-rotary built-in sample projects
-    And I open all vcarve-inlay built-in sample projects
-    And I open all workholding-wizards built-in sample projects
+    When I open all <category> built-in sample projects
     And I validate the opened built-in sample projects
     Then every opened built-in sample project reports zero validation warnings
     And every opened built-in sample project reports zero material mismatch warnings
     And every opened built-in sample project reports zero unintended machinability warnings
+
+    Examples:
+      | category            |
+      | 2d-milling          |
+      | 3d-surfacing        |
+      | 4-axis-rotary       |
+      | vcarve-inlay        |
+      | workholding-wizards |

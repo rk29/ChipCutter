@@ -404,10 +404,10 @@ fn negative_m4_invalid_asset_fault_template_rejects_unreported_errors() {
         "attempting to import rejects the invalid-file with a clear error",
         "attempting to import rejects the malformed-fusion-360-archive with a clear error",
         "attempting to import rejects the path-traversal-fusion-360-archive with a clear error",
-        "attempting to open rejects the corrupted-project-file with a clear error",
-        "attempting to open rejects the unsupported-future-project-version with a clear error",
-        "attempting to unpack rejects the corrupted-chipz-bundle with a clear error",
-        "attempting to unpack rejects the path-traversal-chipz-bundle with a clear error",
+        "opening the project file fails with toml-parse-error",
+        "opening the project file fails with unsupported-schema-version",
+        "unpacking the portable bundle fails with archive-corrupt",
+        "unpacking the portable bundle fails with unsafe-archive-path",
     ] {
         assert_fails_assertion(&reg, step, &mut w);
     }

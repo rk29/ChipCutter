@@ -25,7 +25,7 @@ use crate::{
     context::ModelArchetype,
     driver::DriverSimSetupRequest,
     registry::{StepError, StepRegistry},
-    steps::simulation::state::ViewportHeatmapObservation,
+    steps::{params::ViewportHeatmapMode, simulation::state::ViewportHeatmapObservation},
     world::BddWorld,
 };
 
@@ -34,14 +34,18 @@ pub fn register(reg: &mut StepRegistry) {
         "a completed stock simulation result",
         given_completed_stock_simulation_result,
     );
+    reg.given(
+        "a baseline setup stock simulation has completed without surface finish analysis",
+        given_baseline_setup_sim_without_surface_finish,
+    );
 
     reg.when(
         "I enable surface cutting-speed and finish analysis for stock simulation",
         when_enable_surface_finish_analysis,
     );
-    reg.when(
-        "I switch the stock simulation viewport display between Error Heatmap, Cutting-Speed Heatmap, and Finish-Estimate Heatmap",
-        when_switch_viewport_stock_heatmap_modes,
+    reg.when_param(
+        "I switch the stock simulation viewport display to the {mode:ViewportHeatmapMode} heatmap",
+        when_switch_viewport_stock_heatmap_mode,
     );
 
     reg.then(
@@ -60,10 +64,46 @@ pub fn register(reg: &mut StepRegistry) {
         "remaining-stock metrology and collision verification diagnostics match identically with and without surface finish analysis",
         then_metrology_and_diagnostics_match_identically,
     );
-    reg.then(
-        "the 3D viewport updates its active stock heatmap mode and displays the matching scale legend without layout drift",
-        then_viewport_updates_heatmap_mode_and_legend_without_drift,
+    reg.then_param(
+        "the 3D viewport displays the {mode:ViewportHeatmapMode} stock heatmap and matching scale legend within 1 px layout stability",
+        then_viewport_displays_heatmap_mode_without_drift,
     );
+}
+
+fn given_baseline_setup_sim_without_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Fine,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    req.extra_model_files = (!world.model_files.is_empty()).then_some(&world.model_files);
+    req.smooth_preview = true;
+    req.surface_finish = false;
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
+
+    let sim = world.driver.simulate_setup(req)?;
+    world.mark_driver_exercised();
+    world.simulation.baseline_sim_without_surface_finish = Some(sim);
+    Ok(())
 }
 
 fn run_sim_with_surface_finish(
@@ -493,7 +533,18 @@ fn given_completed_stock_simulation_result(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-fn when_switch_viewport_stock_heatmap_modes(world: &mut BddWorld) -> Result<(), StepError> {
+fn to_display_mode(mode: ViewportHeatmapMode) -> SimStockDisplayMode {
+    match mode {
+        ViewportHeatmapMode::Error => SimStockDisplayMode::ErrorHeatmap,
+        ViewportHeatmapMode::CuttingSpeed => SimStockDisplayMode::CuttingSpeedHeatmap,
+        ViewportHeatmapMode::SurfaceFinish => SimStockDisplayMode::FinishEstimateHeatmap,
+    }
+}
+
+fn when_switch_viewport_stock_heatmap_mode(
+    world: &mut BddWorld,
+    mode: ViewportHeatmapMode,
+) -> Result<(), StepError> {
     let ctx = world
         .gui_state
         .app_ctx
@@ -506,24 +557,14 @@ fn when_switch_viewport_stock_heatmap_modes(world: &mut BddWorld) -> Result<(), 
         .as_mut()
         .ok_or_else(|| StepError::MissingState("gui_state.app".to_string()))?;
 
-    let modes = [
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-        SimStockDisplayMode::ErrorHeatmap,
-        SimStockDisplayMode::CuttingSpeedHeatmap,
-        SimStockDisplayMode::FinishEstimateHeatmap,
-    ];
+    let target_mode = to_display_mode(mode);
     let vp_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 560.0));
     let mut t = 1.0_f64;
-    let mut observations = Vec::with_capacity(modes.len());
+    let mut observations = Vec::with_capacity(2);
 
-    for mode in modes {
+    for _ in 0..2 {
         t += 0.016;
-        app.set_sim_stock_display_mode_headless(mode);
+        app.set_sim_stock_display_mode_headless(target_mode);
         let active_mode = app.sim_stock_display_mode();
         let legend = app.active_sim_heatmap_legend();
         let has_stock_visual = app.highlight().sim_stock_source.is_some();
@@ -548,7 +589,7 @@ fn when_switch_viewport_stock_heatmap_modes(world: &mut BddWorld) -> Result<(), 
         }
 
         observations.push(ViewportHeatmapObservation {
-            requested_mode: mode,
+            requested_mode: target_mode,
             active_mode,
             legend,
             painted_rect,
@@ -564,21 +605,20 @@ fn when_switch_viewport_stock_heatmap_modes(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn then_viewport_updates_heatmap_mode_and_legend_without_drift(
-    world: &mut BddWorld,
+/// Verifies a single viewport stock heatmap mode rendered with matching title/units and `<= 1.0 px`
+/// legend layout drift across consecutive frames.
+pub fn verify_single_viewport_heatmap_mode(
+    obs: &[ViewportHeatmapObservation],
+    unit: DisplayUnit,
+    mode: ViewportHeatmapMode,
 ) -> Result<(), StepError> {
-    let unit = world
-        .simulation
-        .viewport_heatmap_unit
-        .unwrap_or(DisplayUnit::Millimeter);
-    let obs = &world.simulation.viewport_heatmap_observations;
-    if obs.len() < 3 {
+    if obs.len() < 2 {
         return Err(StepError::Assertion(format!(
-            "expected at least 3 heatmap mode observations, got {}",
+            "expected at least 2 consecutive frames for heatmap mode {mode:?}, got {}",
             obs.len()
         )));
     }
-
+    let expected_mode = to_display_mode(mode);
     let expected_speed_unit = unit.surface_speed_suffix();
     let expected_cusp_unit = match unit {
         DisplayUnit::Millimeter => "um",
@@ -587,32 +627,32 @@ fn then_viewport_updates_heatmap_mode_and_legend_without_drift(
 
     let mut base_rect: Option<egui::Rect> = None;
     for (idx, o) in obs.iter().enumerate() {
-        if o.active_mode != o.requested_mode {
+        if o.active_mode != expected_mode {
             return Err(StepError::Assertion(format!(
                 "frame {idx}: expected active display mode {:?}, got {:?}",
-                o.requested_mode, o.active_mode
+                expected_mode, o.active_mode
             )));
         }
         if !o.has_stock_visual {
             return Err(StepError::Assertion(format!(
                 "frame {idx} ({:?}): viewport stock render source missing after mode switch",
-                o.requested_mode
+                expected_mode
             )));
         }
         let legend = o.legend.as_ref().ok_or_else(|| {
             StepError::Assertion(format!(
                 "frame {idx} ({:?}): active_sim_heatmap_legend returned None",
-                o.requested_mode
+                expected_mode
             ))
         })?;
         let rect = o.painted_rect.ok_or_else(|| {
             StepError::Assertion(format!(
                 "frame {idx} ({:?}): viewport heatmap legend pill did not paint",
-                o.requested_mode
+                expected_mode
             ))
         })?;
 
-        let (expected_title, expected_unit) = match o.requested_mode {
+        let (expected_title, expected_unit) = match expected_mode {
             SimStockDisplayMode::ErrorHeatmap => ("Error Deviation Heatmap", unit.suffix()),
             SimStockDisplayMode::CuttingSpeedHeatmap => {
                 ("Cutting-Speed Heatmap", expected_speed_unit)
@@ -622,7 +662,7 @@ fn then_viewport_updates_heatmap_mode_and_legend_without_drift(
             }
             other => {
                 return Err(StepError::Assertion(format!(
-                    "unexpected non-heatmap mode in scenario 4: {other:?}"
+                    "unexpected non-heatmap mode: {other:?}"
                 )));
             }
         };
@@ -648,12 +688,12 @@ fn then_viewport_updates_heatmap_mode_and_legend_without_drift(
                 "frame {idx}: rendered viewport shapes missing legend title '{expected_title}'"
             )));
         }
-        if o.requested_mode.is_surface_analysis_heatmap()
+        if expected_mode.is_surface_analysis_heatmap()
             && (!o.has_surface_finish_report || o.analyzed_vertex_count == 0)
         {
             return Err(StepError::Assertion(format!(
                 "frame {idx} ({:?}): expected populated SurfaceFinishReport with >0 analyzed vertices",
-                o.requested_mode
+                expected_mode
             )));
         }
 
@@ -665,7 +705,7 @@ fn then_viewport_updates_heatmap_mode_and_legend_without_drift(
             if dx > 1.0 || dy > 1.0 || dw > 1.0 || dh > 1.0 {
                 return Err(StepError::Assertion(format!(
                     "frame {idx} ({:?}): viewport legend pill drifted dx={dx:.2} dy={dy:.2} dw={dw:.2} dh={dh:.2} (limit <= 1.0 px)",
-                    o.requested_mode
+                    expected_mode
                 )));
             }
         } else {
@@ -674,4 +714,15 @@ fn then_viewport_updates_heatmap_mode_and_legend_without_drift(
     }
 
     Ok(())
+}
+
+fn then_viewport_displays_heatmap_mode_without_drift(
+    world: &mut BddWorld,
+    mode: ViewportHeatmapMode,
+) -> Result<(), StepError> {
+    let unit = world
+        .simulation
+        .viewport_heatmap_unit
+        .unwrap_or(DisplayUnit::Millimeter);
+    verify_single_viewport_heatmap_mode(&world.simulation.viewport_heatmap_observations, unit, mode)
 }

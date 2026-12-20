@@ -632,11 +632,7 @@ fn given_op_pass_modifier(world: &mut BddWorld, modifier: OpPassModifier) -> Res
         | OpPassModifier::IndexedOppositeAngleFixtureAvoidance
         | OpPassModifier::SharedFacePocketRegion
         | OpPassModifier::TwoZoneAcrossStockPockets
-        | OpPassModifier::CentralThroughCutPocket
-        | OpPassModifier::GeneratedInchPeckDrilling
-        | OpPassModifier::GeneratedRotaryPostSpiral
-        | OpPassModifier::InternalAndExternalThreadPost
-        | OpPassModifier::EmptySetupAndUnsafePostPair => {
+        | OpPassModifier::CentralThroughCutPocket => {
             super::passes_setups_post::apply_setups_post_pass_modifier(world, modifier)
         }
         OpPassModifier::PencilValleyCleanupFromReference

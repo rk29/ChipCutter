@@ -64,6 +64,8 @@ mod p46_negative_tests;
 #[cfg(test)]
 mod p47_negative_tests;
 #[cfg(test)]
+mod p48_m2_negative_tests;
+#[cfg(test)]
 mod p48_m4_negative_tests;
 #[cfg(test)]
 mod param_negative_tests;

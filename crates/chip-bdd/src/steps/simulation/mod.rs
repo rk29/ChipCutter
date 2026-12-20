@@ -5,8 +5,8 @@ pub mod backplot_extended;
 pub mod gpu_and_scrub;
 mod setup_sim;
 pub mod standalone_backplot;
-mod state;
-mod surface_finish;
+pub mod state;
+pub mod surface_finish;
 mod volumetric_and_collision;
 
 use crate::{

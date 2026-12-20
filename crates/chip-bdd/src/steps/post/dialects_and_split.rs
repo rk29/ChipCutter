@@ -1,13 +1,20 @@
 //! Split-by-tool posting, inch/canned-drill cycles, and 4th-axis rotary vs. rotary-wrap
 //! G-code dialect BDD steps (`behavior/post/split_by_tool_and_dialects.feature`).
 
-use chip_cam::RotaryDriveMode;
-use chip_math::MM_PER_INCH;
+use chip_cad::SurfaceKind;
+use chip_cam::{
+    BoxAnchor27, DrillCycleKind, GeometrySelectionItem, HoleMachiningMode, RotaryAxisKind,
+    RotaryDirection, RotaryDriveMode, RotaryPatternMode, StockAxis, StockConfig, StrategyParams,
+    WcsOriginMode,
+};
+use chip_cl::ClEvent;
+use chip_math::{MM_PER_INCH, ParamLength};
 use chip_post::{
     PostOutputFile, PostUnits, SwapAxisTarget, clone_post_profile, resolve_post_profile,
 };
 
 use crate::{
+    builders::world_context::{active_op_mut, active_setup_mut},
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
     steps::params::{InchDrillMode, InchDrillOutput},
@@ -27,12 +34,32 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     // Inch units & native vs. expanded canned drill cycles
+    reg.given(
+        "the drilling operation uses deep-peck cycles on unique plate holes",
+        given_deep_peck_drilling_on_unique_holes,
+    );
+    reg.when_param(
+        "I post G-code using an inch {mode:InchDrillMode} drill-cycle post-processor",
+        when_post_drilling_inch,
+    );
     reg.then_template(
         "the {mode:InchDrillMode} inch drilling output emits {output:InchDrillOutput}",
         then_verify_inch_drilling_output,
     );
 
     // Simultaneous 4th-axis G93 vs. rotary-wrap linear-axis mapping
+    reg.given(
+        "the rotary setup uses a continuous spiral pass",
+        given_rotary_continuous_spiral_pass,
+    );
+    reg.when(
+        "I post G-code using a simultaneous 4th-axis post-processor",
+        when_post_rotary_4axis,
+    );
+    reg.when(
+        "I post G-code using a rotary-wrap post-processor",
+        when_post_rotary_wrap,
+    );
     reg.then(
         "the simultaneous 4th-axis G-code emits inverse-time feedrates with rotary axis motion and restores feed-per-minute mode",
         then_verify_rotary_4axis_gcode,
@@ -222,24 +249,131 @@ fn then_split_by_tool_files_contain_no_m6(world: &mut BddWorld) -> Result<(), St
 
 // ── Inch units & native vs expanded canned drill cycles ──────────────────────────────────────────
 
-pub(super) fn try_post_dialects(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if !world.post_state.expected_drill_holes_wcs_mm.is_empty() {
-        return Some((|| {
-            when_post_drilling_native_inch(world)?;
-            when_post_drilling_expanded_inch(world)
-        })());
+fn given_deep_peck_drilling_on_unique_holes(world: &mut BddWorld) -> Result<(), StepError> {
+    let peck_q = world.rng.f64_step("drill_peck_q_mm", 2.0, 4.0, 0.5);
+    let unique_holes: Vec<GeometrySelectionItem> = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+        let mut seen: Vec<(i64, i64)> = Vec::new();
+        let mut items = Vec::new();
+        for face in &doc.faces {
+            if let SurfaceKind::Cylinder {
+                axis_origin_mm,
+                is_internal: true,
+                ..
+            } = face.surface
+            {
+                let key = (
+                    (axis_origin_mm.x * 10.0).round() as i64,
+                    (axis_origin_mm.y * 10.0).round() as i64,
+                );
+                if !seen.contains(&key)
+                    && let Some(binding) = doc.bind_face(face.id)
+                {
+                    seen.push(key);
+                    items.push(GeometrySelectionItem::CylindricalHole { binding });
+                }
+            }
+        }
+        items
+    };
+    {
+        let setup = active_setup_mut(world)?;
+        setup.post_profile = "linuxcnc".to_string();
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: BoxAnchor27::TOP_CENTER,
+        };
     }
-    if world.project.as_ref().is_some_and(|p| {
-        p.setups
-            .first()
-            .is_some_and(|s| s.rotary.mode == RotaryDriveMode::Simultaneous4Axis)
-    }) {
-        return Some((|| {
-            when_post_rotary_4axis(world)?;
-            when_post_rotary_wrap(world)
-        })());
+    {
+        let op = active_op_mut(world)?;
+        op.selections = unique_holes;
+        if let StrategyParams::DrillBore(p) = op.strategy_mut() {
+            p.mode = HoleMachiningMode::Drill;
+            p.cycle_kind = DrillCycleKind::DeepPeck;
+            p.peck_depth = ParamLength::from_mm(peck_q);
+            p.decreasing_peck_factor = None;
+            p.tip_breakthrough = false;
+        }
     }
-    None
+    Ok(())
+}
+
+fn given_rotary_continuous_spiral_pass(world: &mut BddWorld) -> Result<(), StepError> {
+    let stock_dia = world.rng.f64_step("rotary_stock_dia_mm", 36.0, 48.0, 4.0);
+    let stock_len = world.rng.f64_step("rotary_stock_len_mm", 64.0, 88.0, 8.0);
+    {
+        let setup = active_setup_mut(world)?;
+        setup.post_profile = "linuxcnc_4axis".to_string();
+        setup.wcs.origin = WcsOriginMode::ModelBoxPoint {
+            anchor: BoxAnchor27::VOLUMETRIC_CENTER,
+        };
+        setup.stock = StockConfig::FixedCylinder {
+            axis: StockAxis::X,
+            diameter: ParamLength::from_mm(stock_dia),
+            length: ParamLength::from_mm(stock_len),
+            axial_top_offset: ParamLength::from_mm(0.0),
+        };
+        setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+        setup.rotary.axis = RotaryAxisKind::XAxis;
+        setup.rotary.direction = RotaryDirection::RightHandCcw;
+        setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
+        setup.rotary.chuck_length = ParamLength::from_mm(18.0);
+        setup.rotary.chuck_diameter = ParamLength::from_mm(stock_dia + 16.0);
+    }
+    {
+        let op = active_op_mut(world)?;
+        op.passes.multiple_depths = false;
+        if let StrategyParams::Rotary2Linear(p) = op.strategy_mut() {
+            p.pattern = RotaryPatternMode::ContinuousSpiral;
+            p.stepover = ParamLength::from_mm(6.0);
+            p.use_cusp_height = false;
+            p.angular_sample_deg = 20.0;
+            p.axial_sample_step = ParamLength::from_mm(2.0);
+            p.axial_boundary.axial_margin_start = ParamLength::from_mm(14.0);
+            p.axial_boundary.axial_margin_end = ParamLength::from_mm(14.0);
+        }
+    }
+    Ok(())
+}
+
+fn record_expected_drill_holes_from_cache(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let (_, tp) = world
+        .toolpath_cache
+        .get_for_operation(project, setup_idx, op_idx, world.cad_revision)
+        .ok_or_else(|| StepError::Execution("missing generated drill toolpath".to_string()))?;
+    let expected_holes: Vec<[f64; 3]> = tp
+        .events
+        .iter()
+        .filter_map(|ev| match ev {
+            ClEvent::DrillCycle { bottom_wcs, .. } => {
+                Some([bottom_wcs.x, bottom_wcs.y, bottom_wcs.z])
+            }
+            _ => None,
+        })
+        .collect();
+    if expected_holes.is_empty() {
+        return Err(StepError::Execution(
+            "generated drill toolpath produced zero ClEvent::DrillCycle events".to_string(),
+        ));
+    }
+    world.record_observation("drill_hole_count", expected_holes.len().to_string());
+    world.post_state.expected_drill_holes_wcs_mm = expected_holes;
+    Ok(())
+}
+
+fn when_post_drilling_inch(world: &mut BddWorld, mode: InchDrillMode) -> Result<(), StepError> {
+    record_expected_drill_holes_from_cache(world)?;
+    match mode {
+        InchDrillMode::Native => when_post_drilling_native_inch(world),
+        InchDrillMode::Expanded => when_post_drilling_expanded_inch(world),
+    }
 }
 
 fn when_post_drilling_native_inch(world: &mut BddWorld) -> Result<(), StepError> {

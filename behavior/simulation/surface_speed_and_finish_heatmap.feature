@@ -9,8 +9,8 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     And a 3-axis setup with rectangular-box stock
     And a 3d-parallel operation with a ball-nose cutter
     And a model-silhouette boundary with tool-center
-    When I generate toolpaths for the setup
-    And I enable surface cutting-speed and finish analysis for stock simulation
+    And toolpaths have been generated for the setup
+    When I enable surface cutting-speed and finish analysis for stock simulation
     And I run setup stock simulation
     Then stock simulation reports finite effective surface speed, rubbing-zone percentage, and estimated surface finish metrics
     And stock simulation flags low-speed center-tip rubbing on shallow surfaces cut near the ball-nose tip
@@ -19,8 +19,8 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     Given a rotary-shaft 3D model
     And a 4-axis-rotary setup with cylindrical stock
     And a rotary-4-axis-sim operation with a ball-nose cutter
-    When I generate toolpaths for the setup
-    And I enable surface cutting-speed and finish analysis for stock simulation
+    And toolpaths have been generated for the setup
+    When I enable surface cutting-speed and finish analysis for stock simulation
     And I run 4th-axis-rotary stock simulation
     Then stock simulation reports combined linear-and-rotary effective surface velocity along with dwell and speed-spike percentages
 
@@ -28,14 +28,20 @@ Feature: Surface Cutting-Speed and Finish-Estimate Heatmap
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
-    When I generate toolpaths for the setup
-    And I run setup stock simulation
-    And I enable surface cutting-speed and finish analysis for stock simulation
+    And toolpaths have been generated for the setup
+    And a baseline setup stock simulation has completed without surface finish analysis
+    When I enable surface cutting-speed and finish analysis for stock simulation
     And I run setup stock simulation
     Then remaining-stock metrology and collision verification diagnostics match identically with and without surface finish analysis
 
-  Scenario: Switching the 3D viewport between error, cutting-speed, and finish-estimate heatmaps updates the active display mode and legend cleanly
+  Scenario Outline: Switching the 3D viewport to the <mode> stock heatmap updates the active mode and legend without layout drift
     Given an open desktop workspace
     And a completed stock simulation result
-    When I switch the stock simulation viewport display between Error Heatmap, Cutting-Speed Heatmap, and Finish-Estimate Heatmap
-    Then the 3D viewport updates its active stock heatmap mode and displays the matching scale legend without layout drift
+    When I switch the stock simulation viewport display to the <mode> heatmap
+    Then the 3D viewport displays the <mode> stock heatmap and matching scale legend within 1 px layout stability
+
+    Examples:
+      | mode           |
+      | error          |
+      | cutting-speed  |
+      | surface-finish |

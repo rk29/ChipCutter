@@ -19,8 +19,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<ThreadMillFault>();
     reg.register_param::<UncoveredMaterialScope>();
     reg.register_param::<InvalidAssetFixture>();
-    reg.register_param::<FileLoadAction>();
-    reg.register_param::<InvalidAssetTarget>();
     reg.register_param::<InvalidAssetFault>();
     reg.register_param::<StepRevisionChange>();
     reg.register_param::<OperationFlagStatus>();
@@ -49,6 +47,25 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<ExtendedCadMeasureMetric>();
     reg.register_param::<ModelTransformAction>();
     reg.register_param::<ProjectValidationFault>();
+    reg.register_param::<MachineLimitViolation>();
+    reg.register_param::<PortableBundleFault>();
+    reg.register_param::<PortableBundleErrorKind>();
+    reg.register_param::<InvalidProjectFileFault>();
+    reg.register_param::<ProjectOpenErrorKind>();
+    reg.register_param::<BackplotStockShape>();
+    reg.register_param::<FixtureAssetValidationFault>();
+    reg.register_param::<ValidationSeverityKind>();
+    reg.register_param::<MeshImportErrorClass>();
+    reg.register_param::<ExtendedMeshAssetKind>();
+    reg.register_param::<MeshArchiveFault>();
+    reg.register_param::<MeshArchiveErrorKind>();
+    reg.register_param::<InvalidModelScaleKind>();
+    reg.register_param::<EntityMeasureMetric>();
+    reg.register_param::<InvalidStepFixture>();
+    reg.register_param::<StepImportErrorClass>();
+    reg.register_param::<CurvedStepKind>();
+    reg.register_param::<ReloadWarningChange>();
+    reg.register_param::<FeaturedStepTransformKind>();
 }
 
 // ── ValidationOutcome ────────────────────────────────────────────────────────────────────────────
@@ -428,93 +445,24 @@ impl StepParam for UncoveredMaterialScope {
 /// Malformed, corrupted, unsupported-version, or path-traversal asset prepared on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvalidAssetFixture {
-    EmptyStepFile,
-    MalformedStepFile,
-    InvalidMeshArchive,
     MalformedVectorFile,
     InvalidFusionArchives,
-    InvalidProjectFiles,
-    InvalidChipzBundles,
-    GCodeOversizedFile,
-    ThreeMfOversizedArchive,
     CorruptFontFile,
 }
 
 impl StepParam for InvalidAssetFixture {
     const TYPE_NAME: &'static str = "InvalidAssetFixture";
     const VARIANTS: &'static [&'static str] = &[
-        "empty-step-file",
-        "malformed-step-file",
-        "invalid-mesh-archive",
         "malformed-vector-file",
         "invalid-fusion-archives",
-        "invalid-project-files",
-        "invalid-chipz-bundles",
-        "gcode-oversized-file",
-        "3mf-oversized-archive",
         "corrupt-font-file",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
-            "empty-step-file" => Some(Self::EmptyStepFile),
-            "malformed-step-file" => Some(Self::MalformedStepFile),
-            "invalid-mesh-archive" => Some(Self::InvalidMeshArchive),
             "malformed-vector-file" => Some(Self::MalformedVectorFile),
             "invalid-fusion-archives" => Some(Self::InvalidFusionArchives),
-            "invalid-project-files" => Some(Self::InvalidProjectFiles),
-            "invalid-chipz-bundles" => Some(Self::InvalidChipzBundles),
-            "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
-            "3mf-oversized-archive" => Some(Self::ThreeMfOversizedArchive),
             "corrupt-font-file" => Some(Self::CorruptFontFile),
-            _ => None,
-        }
-    }
-}
-
-// ── FileLoadAction ───────────────────────────────────────────────────────────────────────────────
-
-/// File or archive loading verb (`import`, `open`, `unpack`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileLoadAction {
-    Import,
-    Open,
-    Unpack,
-}
-
-impl StepParam for FileLoadAction {
-    const TYPE_NAME: &'static str = "FileLoadAction";
-    const VARIANTS: &'static [&'static str] = &["import", "open", "unpack"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "import" => Some(Self::Import),
-            "open" => Some(Self::Open),
-            "unpack" => Some(Self::Unpack),
-            _ => None,
-        }
-    }
-}
-
-// ── InvalidAssetTarget ───────────────────────────────────────────────────────────────────────────
-
-/// Target invalid file/bundle kind passed to a negative load attempt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InvalidAssetTarget {
-    File,
-    ProjectFiles,
-    ChipzBundles,
-}
-
-impl StepParam for InvalidAssetTarget {
-    const TYPE_NAME: &'static str = "InvalidAssetTarget";
-    const VARIANTS: &'static [&'static str] = &["file", "project-files", "chipz-bundles"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "file" => Some(Self::File),
-            "project-files" => Some(Self::ProjectFiles),
-            "chipz-bundles" => Some(Self::ChipzBundles),
             _ => None,
         }
     }
@@ -528,12 +476,6 @@ pub enum InvalidAssetFault {
     InvalidFile,
     MalformedFusionArchive,
     PathTraversalFusionArchive,
-    CorruptedProjectFile,
-    UnsupportedFutureProjectVersion,
-    CorruptedChipzBundle,
-    PathTraversalChipzBundle,
-    GCodeOversizedFile,
-    ThreeMfOversizedArchive,
     CorruptFontFile,
 }
 
@@ -543,12 +485,6 @@ impl StepParam for InvalidAssetFault {
         "invalid-file",
         "malformed-fusion-360-archive",
         "path-traversal-fusion-360-archive",
-        "corrupted-project-file",
-        "unsupported-future-project-version",
-        "corrupted-chipz-bundle",
-        "path-traversal-chipz-bundle",
-        "gcode-oversized-file",
-        "3mf-oversized-archive",
         "corrupt-font-file",
     ];
 
@@ -557,12 +493,6 @@ impl StepParam for InvalidAssetFault {
             "invalid-file" => Some(Self::InvalidFile),
             "malformed-fusion-360-archive" => Some(Self::MalformedFusionArchive),
             "path-traversal-fusion-360-archive" => Some(Self::PathTraversalFusionArchive),
-            "corrupted-project-file" => Some(Self::CorruptedProjectFile),
-            "unsupported-future-project-version" => Some(Self::UnsupportedFutureProjectVersion),
-            "corrupted-chipz-bundle" => Some(Self::CorruptedChipzBundle),
-            "path-traversal-chipz-bundle" => Some(Self::PathTraversalChipzBundle),
-            "gcode-oversized-file" => Some(Self::GCodeOversizedFile),
-            "3mf-oversized-archive" => Some(Self::ThreeMfOversizedArchive),
             "corrupt-font-file" => Some(Self::CorruptFontFile),
             _ => None,
         }
@@ -1441,6 +1371,441 @@ impl StepParam for ProjectValidationFault {
             "zero-spindle-speed" => Some(Self::ZeroSpindleSpeed),
             "excluded-target-body" => Some(Self::ExcludedTargetBody),
             "rotary-op-on-3-axis-machine" => Some(Self::RotaryOpOn3AxisMachine),
+            _ => None,
+        }
+    }
+}
+
+// ── MachineLimitViolation ────────────────────────────────────────────────────────────────────────
+
+/// Single-fault machine-limit violation verified independently by project validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MachineLimitViolation {
+    SpindleRpmExceedsMax,
+    FeedrateExceedsMax,
+    RotaryOpOn3AxisMachine,
+    ZeroRotaryClearance,
+}
+
+impl StepParam for MachineLimitViolation {
+    const TYPE_NAME: &'static str = "MachineLimitViolation";
+    const VARIANTS: &'static [&'static str] = &[
+        "spindle-rpm-exceeds-max",
+        "feedrate-exceeds-max",
+        "rotary-op-on-3-axis-machine",
+        "zero-rotary-clearance",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "spindle-rpm-exceeds-max" => Some(Self::SpindleRpmExceedsMax),
+            "feedrate-exceeds-max" => Some(Self::FeedrateExceedsMax),
+            "rotary-op-on-3-axis-machine" => Some(Self::RotaryOpOn3AxisMachine),
+            "zero-rotary-clearance" => Some(Self::ZeroRotaryClearance),
+            _ => None,
+        }
+    }
+}
+
+// ── PortableBundleFault & PortableBundleErrorKind ────────────────────────────────────────────────
+
+/// Single-fault `.chipz` archive fixture kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortableBundleFault {
+    CorruptedChipzBundle,
+    PathTraversalChipzBundle,
+}
+
+impl StepParam for PortableBundleFault {
+    const TYPE_NAME: &'static str = "PortableBundleFault";
+    const VARIANTS: &'static [&'static str] =
+        &["corrupted-chipz-bundle", "path-traversal-chipz-bundle"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "corrupted-chipz-bundle" => Some(Self::CorruptedChipzBundle),
+            "path-traversal-chipz-bundle" => Some(Self::PathTraversalChipzBundle),
+            _ => None,
+        }
+    }
+}
+
+/// Concrete unpack error class asserted for malformed or unsafe `.chipz` bundles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortableBundleErrorKind {
+    ArchiveCorrupt,
+    UnsafeArchivePath,
+}
+
+impl StepParam for PortableBundleErrorKind {
+    const TYPE_NAME: &'static str = "PortableBundleErrorKind";
+    const VARIANTS: &'static [&'static str] = &["archive-corrupt", "unsafe-archive-path"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "archive-corrupt" => Some(Self::ArchiveCorrupt),
+            "unsafe-archive-path" => Some(Self::UnsafeArchivePath),
+            _ => None,
+        }
+    }
+}
+
+// ── InvalidProjectFileFault & ProjectOpenErrorKind ───────────────────────────────────────────────
+
+/// Single-fault `.chip.toml` project file fixture kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidProjectFileFault {
+    CorruptedProjectToml,
+    UnsupportedFutureSchema,
+}
+
+impl StepParam for InvalidProjectFileFault {
+    const TYPE_NAME: &'static str = "InvalidProjectFileFault";
+    const VARIANTS: &'static [&'static str] =
+        &["corrupted-project-toml", "unsupported-future-schema"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "corrupted-project-toml" => Some(Self::CorruptedProjectToml),
+            "unsupported-future-schema" => Some(Self::UnsupportedFutureSchema),
+            _ => None,
+        }
+    }
+}
+
+/// Concrete project-open error class asserted for invalid `.chip.toml` files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectOpenErrorKind {
+    TomlParseError,
+    UnsupportedSchemaVersion,
+}
+
+impl StepParam for ProjectOpenErrorKind {
+    const TYPE_NAME: &'static str = "ProjectOpenErrorKind";
+    const VARIANTS: &'static [&'static str] = &["toml-parse-error", "unsupported-schema-version"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "toml-parse-error" => Some(Self::TomlParseError),
+            "unsupported-schema-version" => Some(Self::UnsupportedSchemaVersion),
+            _ => None,
+        }
+    }
+}
+
+// ── BackplotStockShape ───────────────────────────────────────────────────────────────────────────
+
+/// Explicit stock shape bound to standalone G-code backplot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackplotStockShape {
+    ExplicitBox,
+    ExplicitCylinder,
+}
+
+impl StepParam for BackplotStockShape {
+    const TYPE_NAME: &'static str = "BackplotStockShape";
+    const VARIANTS: &'static [&'static str] = &["explicit-box", "explicit-cylinder"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "explicit-box" => Some(Self::ExplicitBox),
+            "explicit-cylinder" => Some(Self::ExplicitCylinder),
+            _ => None,
+        }
+    }
+}
+
+// ── FixtureAssetValidationFault & ValidationSeverityKind ─────────────────────────────────────────
+
+/// Single-fault workholding fixture or project asset validation fault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixtureAssetValidationFault {
+    InvalidVBlock,
+    InvalidParallels,
+    Invalid123Block,
+    MissingImportedFixture,
+    NegativeSharedKeepout,
+    UnregisteredSketchAsset,
+}
+
+impl StepParam for FixtureAssetValidationFault {
+    const TYPE_NAME: &'static str = "FixtureAssetValidationFault";
+    const VARIANTS: &'static [&'static str] = &[
+        "invalid-v-block",
+        "invalid-parallels",
+        "invalid-1-2-3-block",
+        "missing-imported-fixture",
+        "negative-shared-keepout",
+        "unregistered-sketch-asset",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "invalid-v-block" => Some(Self::InvalidVBlock),
+            "invalid-parallels" => Some(Self::InvalidParallels),
+            "invalid-1-2-3-block" => Some(Self::Invalid123Block),
+            "missing-imported-fixture" => Some(Self::MissingImportedFixture),
+            "negative-shared-keepout" => Some(Self::NegativeSharedKeepout),
+            "unregistered-sketch-asset" => Some(Self::UnregisteredSketchAsset),
+            _ => None,
+        }
+    }
+}
+
+/// Validation diagnostic severity asserted in single-fault validation outlines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidationSeverityKind {
+    Error,
+    Warning,
+}
+
+impl StepParam for ValidationSeverityKind {
+    const TYPE_NAME: &'static str = "ValidationSeverityKind";
+    const VARIANTS: &'static [&'static str] = &["error", "warning"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "error" => Some(Self::Error),
+            "warning" => Some(Self::Warning),
+            _ => None,
+        }
+    }
+}
+
+// ── CAD & Mesh Rejection / Outline Enums ─────────────────────────────────────────────────────────
+
+/// Concrete error class returned when rejecting an invalid STL, OBJ, or 3MF mesh fixture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeshImportErrorClass {
+    MeshParseError,
+    UnsafeArchivePath,
+    EmptyInput,
+    UnsupportedMeshFormat,
+}
+
+impl StepParam for MeshImportErrorClass {
+    const TYPE_NAME: &'static str = "MeshImportErrorClass";
+    const VARIANTS: &'static [&'static str] = &[
+        "mesh-parse-error",
+        "unsafe-archive-path",
+        "empty-input",
+        "unsupported-mesh-format",
+    ];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "mesh-parse-error" => Some(Self::MeshParseError),
+            "unsafe-archive-path" => Some(Self::UnsafeArchivePath),
+            "empty-input" => Some(Self::EmptyInput),
+            "unsupported-mesh-format" => Some(Self::UnsupportedMeshFormat),
+            _ => None,
+        }
+    }
+}
+
+/// Extended 3MF/OBJ mesh format asset kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtendedMeshAssetKind {
+    ThreeMfNativeUnits,
+    ThreeMfMultiObject,
+    ObjNgonMesh,
+}
+
+impl StepParam for ExtendedMeshAssetKind {
+    const TYPE_NAME: &'static str = "ExtendedMeshAssetKind";
+    const VARIANTS: &'static [&'static str] =
+        &["3mf-native-units", "3mf-multi-object", "obj-ngon-mesh"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "3mf-native-units" => Some(Self::ThreeMfNativeUnits),
+            "3mf-multi-object" => Some(Self::ThreeMfMultiObject),
+            "obj-ngon-mesh" => Some(Self::ObjNgonMesh),
+            _ => None,
+        }
+    }
+}
+
+/// Malformed or path-traversal triangle mesh archive fixture kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeshArchiveFault {
+    CorruptMeshArchive,
+    PathTraversalMeshArchive,
+}
+
+impl StepParam for MeshArchiveFault {
+    const TYPE_NAME: &'static str = "MeshArchiveFault";
+    const VARIANTS: &'static [&'static str] =
+        &["corrupt-mesh-archive", "path-traversal-mesh-archive"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "corrupt-mesh-archive" => Some(Self::CorruptMeshArchive),
+            "path-traversal-mesh-archive" => Some(Self::PathTraversalMeshArchive),
+            _ => None,
+        }
+    }
+}
+
+/// Concrete rejection error class for corrupt or path-traversal triangle mesh archives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeshArchiveErrorKind {
+    ArchiveParseError,
+    UnsafeArchivePathError,
+}
+
+impl StepParam for MeshArchiveErrorKind {
+    const TYPE_NAME: &'static str = "MeshArchiveErrorKind";
+    const VARIANTS: &'static [&'static str] = &["archive-parse-error", "unsafe-archive-path-error"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "archive-parse-error" => Some(Self::ArchiveParseError),
+            "unsafe-archive-path-error" => Some(Self::UnsafeArchivePathError),
+            _ => None,
+        }
+    }
+}
+
+/// Invalid non-positive model scale factor category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidModelScaleKind {
+    ZeroScale,
+    NegativeScale,
+}
+
+impl StepParam for InvalidModelScaleKind {
+    const TYPE_NAME: &'static str = "InvalidModelScaleKind";
+    const VARIANTS: &'static [&'static str] = &["zero-scale", "negative-scale"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "zero-scale" => Some(Self::ZeroScale),
+            "negative-scale" => Some(Self::NegativeScale),
+            _ => None,
+        }
+    }
+}
+
+/// Extended single-target entity measurement metric (`edge-length`, `bore-to-face`, `mesh-hit-distance`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityMeasureMetric {
+    EdgeLength,
+    BoreToFace,
+    MeshHitDistance,
+}
+
+impl StepParam for EntityMeasureMetric {
+    const TYPE_NAME: &'static str = "EntityMeasureMetric";
+    const VARIANTS: &'static [&'static str] = &["edge-length", "bore-to-face", "mesh-hit-distance"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "edge-length" => Some(Self::EdgeLength),
+            "bore-to-face" => Some(Self::BoreToFace),
+            "mesh-hit-distance" => Some(Self::MeshHitDistance),
+            _ => None,
+        }
+    }
+}
+
+/// Invalid STEP file fixture kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidStepFixture {
+    EmptyStepFile,
+    MalformedStepFile,
+}
+
+impl StepParam for InvalidStepFixture {
+    const TYPE_NAME: &'static str = "InvalidStepFixture";
+    const VARIANTS: &'static [&'static str] = &["empty-step-file", "malformed-step-file"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "empty-step-file" => Some(Self::EmptyStepFile),
+            "malformed-step-file" => Some(Self::MalformedStepFile),
+            _ => None,
+        }
+    }
+}
+
+/// Concrete STEP import rejection error class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepImportErrorClass {
+    EmptyInput,
+    StepParseError,
+}
+
+impl StepParam for StepImportErrorClass {
+    const TYPE_NAME: &'static str = "StepImportErrorClass";
+    const VARIANTS: &'static [&'static str] = &["empty-input", "step-parse-error"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "empty-input" => Some(Self::EmptyInput),
+            "step-parse-error" => Some(Self::StepParseError),
+            _ => None,
+        }
+    }
+}
+
+/// Curved STEP surface asset kind (`freeform-curved-step` vs `spherical-dome-step`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurvedStepKind {
+    FreeformCurvedStep,
+    SphericalDomeStep,
+}
+
+impl StepParam for CurvedStepKind {
+    const TYPE_NAME: &'static str = "CurvedStepKind";
+    const VARIANTS: &'static [&'static str] = &["freeform-curved-step", "spherical-dome-step"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "freeform-curved-step" => Some(Self::FreeformCurvedStep),
+            "spherical-dome-step" => Some(Self::SphericalDomeStep),
+            _ => None,
+        }
+    }
+}
+
+/// Associative STEP reload warning change (`removed-edge-loop` vs `ambiguous-face-rematch`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadWarningChange {
+    RemovedEdgeLoop,
+    AmbiguousFaceRematch,
+}
+
+impl StepParam for ReloadWarningChange {
+    const TYPE_NAME: &'static str = "ReloadWarningChange";
+    const VARIANTS: &'static [&'static str] = &["removed-edge-loop", "ambiguous-face-rematch"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "removed-edge-loop" => Some(Self::RemovedEdgeLoop),
+            "ambiguous-face-rematch" => Some(Self::AmbiguousFaceRematch),
+            _ => None,
+        }
+    }
+}
+
+/// Featured STEP plate transform kind (`fit-axis-scale`, `non-uniform-scale`, `yz-mirror`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeaturedStepTransformKind {
+    FitAxisScale,
+    NonUniformScale,
+    YzMirror,
+}
+
+impl StepParam for FeaturedStepTransformKind {
+    const TYPE_NAME: &'static str = "FeaturedStepTransformKind";
+    const VARIANTS: &'static [&'static str] = &["fit-axis-scale", "non-uniform-scale", "yz-mirror"];
+
+    fn parse(token: &str) -> Option<Self> {
+        match token {
+            "fit-axis-scale" => Some(Self::FitAxisScale),
+            "non-uniform-scale" => Some(Self::NonUniformScale),
+            "yz-mirror" => Some(Self::YzMirror),
             _ => None,
         }
     }

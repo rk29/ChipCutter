@@ -198,23 +198,6 @@ pub(super) fn then_sim_reports_critical_target_gouge(
 
 // ── Clamp Strike vs Spoilboard Allowed Overcut ───────────────────────────────────────────────────
 
-fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepError> {
-    world.simulation.pending_spoilboard_overcut = true;
-    Ok(())
-}
-
-pub(super) fn try_sim_clamp_or_spoilboard(world: &mut BddWorld) -> Option<Result<(), StepError>> {
-    if world.simulation.pending_clamp_strike {
-        world.simulation.pending_clamp_strike = false;
-        return Some(when_simulate_clamp_strike(world));
-    }
-    if world.simulation.pending_spoilboard_overcut {
-        world.simulation.pending_spoilboard_overcut = false;
-        return Some(when_simulate_spoilboard_overcut(world));
-    }
-    None
-}
-
 fn when_configure_valid_rotary_cuts(world: &mut BddWorld) -> Result<(), StepError> {
     world.simulation.pending_rotary_case = Some(super::RotarySimCase::ValidCuts);
     Ok(())
@@ -232,14 +215,15 @@ pub(super) fn try_sim_rotary_case(world: &mut BddWorld) -> Option<Result<(), Ste
     }
 }
 
-fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
+pub(super) fn when_configure_clamp_strike_pass(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::FlatEndmill)?;
     let setup_idx = world.cursor.active_setup_idx.unwrap_or(0);
-    let mut proj_clamp = world
+    world.active_setup_idx = setup_idx;
+
+    let mut proj = world
         .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .clone();
+        .take()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
@@ -249,15 +233,14 @@ fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let preset_id = proj_clamp
+    let preset_id = proj
         .tool(&tool_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
-    let setup = proj_clamp
+    let setup = proj
         .setups
         .get_mut(setup_idx)
         .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
-    // Keep only non-spoilboard clamping fixtures attached by contextual Given steps.
     setup
         .fixtures
         .retain(|f| !matches!(f.kind, FixtureKind::Spoilboard { .. }));
@@ -272,40 +255,29 @@ fn when_simulate_clamp_strike(world: &mut BddWorld) -> Result<(), StepError> {
     op_clamp.passes.multiple_depths = false;
     setup.operations.push(op_clamp);
 
-    let mut cache_clamp = chip_project::ToolpathCache::new(16);
-    let batch_clamp = world.driver.generate_project_all_setups(
-        &mut proj_clamp,
+    let batch = world.driver.generate_project_all_setups(
+        &mut proj,
         doc,
-        &mut cache_clamp,
-        1,
+        &mut world.toolpath_cache,
+        world.cad_revision,
         model_ref,
         None,
     )?;
-    if !batch_clamp.errors.is_empty() {
+    world.project = Some(proj);
+    world.mark_driver_exercised();
+    if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "clamp strike op generation failed: {:?}",
-            batch_clamp.errors
+            batch.errors
         )));
     }
-    let sim_clamp = world.driver.simulate_setup(DriverSimSetupRequest::new(
-        &proj_clamp,
-        setup_idx,
-        doc,
-        1,
-        &cache_clamp,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    ))?;
-    world.mark_driver_exercised();
-    world.simulation.clamp_strike_sim = Some(sim_clamp);
     Ok(())
 }
 
-fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepError> {
+fn when_configure_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepError> {
     let tool_id = resolve_or_embed_cutter(world, ContextCutterClass::FlatEndmill)?;
     let setup_idx = world.cursor.active_setup_idx.unwrap_or(0);
+    world.active_setup_idx = setup_idx;
     let shallow_overcut = world
         .cursor
         .sim_plan
@@ -316,11 +288,10 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
     let features = world.cursor.require_model_features()?;
     let (lx, ly) = (features.size_mm.x, features.size_mm.y);
 
-    let mut proj_spoil = world
+    let mut proj = world
         .project
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?
-        .clone();
+        .take()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
     let doc = world
         .cad_doc
         .as_ref()
@@ -330,16 +301,15 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
 
-    let preset_id = proj_spoil
+    let preset_id = proj
         .tool(&tool_id)
         .and_then(|t| t.presets.first().map(|p| p.id.clone()));
 
     let setup_id = {
-        let setup = proj_spoil
+        let setup = proj
             .setups
             .get_mut(setup_idx)
             .ok_or_else(|| StepError::MissingState(format!("setup {setup_idx}")))?;
-        // Isolate the spoilboard fixture configured by contextual Given steps for the overcut test.
         setup
             .fixtures
             .retain(|f| matches!(f.kind, FixtureKind::Spoilboard { .. }));
@@ -368,7 +338,7 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
         .ok_or_else(|| StepError::Execution("spoilboard pocket sketch has no region".to_string()))?
         .id
         .clone();
-    proj_spoil.sketches.push(sk);
+    proj.sketches.push(sk);
 
     let mut op_spoil = Operation::new("op_thru_cut", "Shallow Overcut", OperationKind::Pocket2D);
     op_spoil.tool_id = Some(tool_id);
@@ -386,38 +356,26 @@ fn when_simulate_spoilboard_overcut(world: &mut BddWorld) -> Result<(), StepErro
     if let StrategyParams::Pocket2D(p) = op_spoil.strategy_mut() {
         p.strategy = PocketStrategyKind::ContourParallel;
     }
-    if let Some(setup) = proj_spoil.setups.get_mut(setup_idx) {
+    if let Some(setup) = proj.setups.get_mut(setup_idx) {
         setup.operations.push(op_spoil);
     }
 
-    let mut cache_spoil = chip_project::ToolpathCache::new(16);
-    let batch_spoil = world.driver.generate_project_all_setups(
-        &mut proj_spoil,
+    let batch = world.driver.generate_project_all_setups(
+        &mut proj,
         doc,
-        &mut cache_spoil,
-        1,
+        &mut world.toolpath_cache,
+        world.cad_revision,
         model_ref,
         None,
     )?;
-    if !batch_spoil.errors.is_empty() {
+    world.project = Some(proj);
+    world.mark_driver_exercised();
+    if !batch.errors.is_empty() {
         return Err(StepError::Execution(format!(
             "spoilboard overcut op generation failed: {:?}",
-            batch_spoil.errors
+            batch.errors
         )));
     }
-    let sim_spoil = world.driver.simulate_setup(DriverSimSetupRequest::new(
-        &proj_spoil,
-        setup_idx,
-        doc,
-        1,
-        &cache_spoil,
-        model_ref,
-        SimResolution::Standard,
-        SimEngineKind::Heightmap,
-        SimVerificationConfig::default(),
-    ))?;
-    world.mark_driver_exercised();
-    world.simulation.spoilboard_overcut_sim = Some(sim_spoil);
     Ok(())
 }
 
@@ -428,30 +386,13 @@ pub(super) fn then_clamp_sim_reports_critical_fixture_collision(
         .simulation
         .clamp_strike_sim
         .as_ref()
+        .or_else(|| world.driver_sim_results.first())
         .ok_or_else(|| StepError::MissingState("clamp_strike_sim".to_string()))?;
     verify_diagnostics_have(
         &sim.diagnostics,
         SimIssueKind::FixtureCollision,
         Some(SimSeverity::CriticalError),
     )
-}
-
-pub(super) fn try_verify_spoilboard_zero_fixture_collision(
-    world: &mut BddWorld,
-) -> Option<Result<(), StepError>> {
-    if world.simulation.spoilboard_overcut_sim.is_some() {
-        return Some(then_spoilboard_sim_reports_no_fixture_collision(world));
-    }
-    None
-}
-
-fn then_spoilboard_sim_reports_no_fixture_collision(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = world
-        .simulation
-        .spoilboard_overcut_sim
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("spoilboard_overcut_sim".to_string()))?;
-    verify_diagnostics_lack(&sim.diagnostics, SimIssueKind::FixtureCollision)
 }
 
 // ── Tool Holder Collision & Flute-Reach Diagnostics ──────────────────────────────────────────────

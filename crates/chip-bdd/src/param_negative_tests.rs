@@ -600,7 +600,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the empty-setup with a clear error",
+            "G-code posting rejects with empty-setup error",
             &mut ok_world
         ),
         Err(StepError::Assertion(_))
@@ -609,7 +609,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the unsafe-control-characters with a clear error",
+            "G-code posting rejects with unsafe-control-characters error",
             &mut ok_world
         ),
         Err(StepError::Assertion(_))
@@ -623,7 +623,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the empty-setup with a clear error",
+            "G-code posting rejects with empty-setup error",
             &mut vague_world
         ),
         Err(StepError::Assertion(_))
@@ -632,7 +632,7 @@ fn negative_post_reject_reason_template_rejects_missing_or_unclear_errors() {
         invoke_step(
             &reg,
             StepKind::Then,
-            "G-code posting rejects the unsafe-control-characters with a clear error",
+            "G-code posting rejects with unsafe-control-characters error",
             &mut vague_world
         ),
         Err(StepError::Assertion(_))

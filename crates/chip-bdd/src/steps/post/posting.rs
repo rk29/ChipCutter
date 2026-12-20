@@ -121,19 +121,13 @@ fn when_post_gcode_for_each_configured_post(world: &mut BddWorld) -> Result<(), 
     if let Some(res) = crate::steps::fixture_plate::try_post_grbl_and_linuxcnc(world) {
         return res;
     }
-    if let Some(res) = super::dialects_and_split::try_post_dialects(world) {
-        return res;
-    }
-    if let Some(res) = super::thread_mill::try_post_thread_mill(world) {
-        return res;
-    }
     Err(StepError::MissingState(
         "configured post-processor pair".to_string(),
     ))
 }
 
 fn when_attempt_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    super::profile_guards::when_attempt_post_empty_and_unsafe(world)
+    super::profile_guards::when_attempt_post_active_setup(world)
 }
 
 fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {

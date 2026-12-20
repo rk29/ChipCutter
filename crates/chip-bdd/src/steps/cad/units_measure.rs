@@ -7,14 +7,19 @@ use super::state::{DIHEDRAL_ANGLE_TOL_DEG, INCH_STEP_BOUND_TOL_MM, PARALLEL_GAP_
 use crate::{
     builders::geometry::{build_beveled_block_step, build_parametric_plate_step},
     registry::{StepError, StepRegistry},
+    template::StepArgs,
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── behavior/cad/step_units_and_face_measurement.feature ─────────────────────────────────
-    reg.given(
-        "an imperial inch STEP model with generated part dimensions",
+    reg.given_template(
+        "an imperial inch STEP model of size {w_in:VarNum} by {d_in:VarNum} by {h_in:VarNum} inches",
         given_imperial_inch_step_model,
+    );
+    reg.then_template(
+        "the imported imperial STEP model has bounding dimensions {w:VarNum} by {d:VarNum} by {h:VarNum} mm within geometric tolerance",
+        then_verify_imperial_inch_bounds,
     );
 
     reg.given(
@@ -145,10 +150,10 @@ fn rewrite_step_length_unit_to_inch(step_text: &str) -> Result<String, StepError
     Ok(step_text.replacen(needle, replacement, 1))
 }
 
-fn given_imperial_inch_step_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let lx_in = world.rng.f64_step("inch_part_lx", 1.5, 4.5, 0.25);
-    let ly_in = world.rng.f64_step("inch_part_ly", 1.0, 3.5, 0.25);
-    let lz_in = world.rng.f64_step("inch_part_lz", 0.375, 1.25, 0.125);
+fn given_imperial_inch_step_model(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+    let lx_in = args.var_num("w_in")?;
+    let ly_in = args.var_num("d_in")?;
+    let lz_in = args.var_num("h_in")?;
     let raw_step = build_parametric_plate_step(
         "imperial_part.step",
         [lx_in, ly_in, lz_in],
@@ -164,7 +169,6 @@ fn given_imperial_inch_step_model(world: &mut BddWorld) -> Result<(), StepError>
         ly_in * MM_PER_INCH,
         lz_in * MM_PER_INCH,
     ];
-    world.cam_2d.expected_model_bounds_check = Some(then_verify_imperial_inch_bounds);
     Ok(())
 }
 
@@ -184,16 +188,24 @@ pub(super) fn when_import_imperial_step_model(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-fn then_verify_imperial_inch_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let doc = world
-        .cad_doc
-        .as_ref()
-        .ok_or_else(|| StepError::Execution("missing imported CAD doc".to_string()))?;
-    verify_imperial_inch_bounds(
-        doc,
-        world.cad_state.inch_expected_mm,
-        INCH_STEP_BOUND_TOL_MM,
-    )
+fn then_verify_imperial_inch_bounds(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
+    let expected = [args.var_num("w")?, args.var_num("d")?, args.var_num("h")?];
+    let sz = {
+        let doc = world
+            .cad_doc
+            .as_ref()
+            .ok_or_else(|| StepError::Execution("missing imported CAD doc".to_string()))?;
+        verify_imperial_inch_bounds(doc, expected, INCH_STEP_BOUND_TOL_MM)?;
+        doc.aabb_mm.size()
+    };
+    world.record_observation(
+        "imperial_step_bounds_mm",
+        format!("{:.3} x {:.3} x {:.3}", sz.x, sz.y, sz.z),
+    );
+    Ok(())
 }
 
 fn given_step_with_parallel_planar_faces(world: &mut BddWorld) -> Result<(), StepError> {

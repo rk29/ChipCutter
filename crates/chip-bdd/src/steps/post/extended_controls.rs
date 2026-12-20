@@ -32,7 +32,7 @@ use crate::{
     },
     driver::{DriverMachineProfileAction, DriverPostProfileAction, DriverPostRequest},
     registry::{StepError, StepRegistry},
-    steps::params::{PostDialect, ProfileKind, RotaryUnwindChoice},
+    steps::params::{MachineLimitViolation, PostDialect, ProfileKind, RotaryUnwindChoice},
     world::BddWorld,
 };
 
@@ -80,8 +80,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     // Formatting controls + extended WCS rejection (M1, M8)
     reg.given(
-        "the setup includes flood and mist canned cycles paired with wear-compensated vertical-arc contour operations",
-        given_setup_controls_operations,
+        "wear-compensated 2D contour operations with XZ and YZ vertical lead-in arcs",
+        given_wear_comp_vertical_arc_contour_ops,
+    );
+    reg.given(
+        "flood-cooled spot-dwell, simple, and mist-cooled chip-break drilling operations",
+        given_coolant_and_canned_cycle_drilling_ops,
     );
     reg.when(
         "I post G-code for the setup with custom formatting controls",
@@ -92,22 +96,34 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_attempt_post_unsupported_extended_wcs,
     );
     reg.then(
-        "posted G-code emits cutter compensation, flood and mist coolant, spot and chip-break canned cycles with dwell, line numbers, path blending, and vertical-plane arcs",
-        then_posted_gcode_emits_all_controls,
+        "posted G-code emits G41 and G42 cutter compensation with G40 cancel and G18 and G19 vertical-plane arcs",
+        then_posted_gcode_emits_cutter_comp_and_vertical_arcs,
+    );
+    reg.then(
+        "posted G-code emits M8 flood, M7 mist, and M9 coolant-off with G81, G82 dwell, G73 chip-break, and G80 cancel",
+        then_posted_gcode_emits_coolant_and_canned_cycles,
+    );
+    reg.then(
+        "posted G-code emits sequential N10 and N20 line numbers and G64 path blending tolerance",
+        then_posted_gcode_emits_line_numbers_and_path_blending,
     );
 
     // Profile export/import portability + machine limit validation (L3)
-    reg.given(
-        "a 3-axis machine project with operations exceeding spindle, feedrate, and rotary limits",
-        given_3axis_machine_limit_exceeding_project,
+    reg.given_param(
+        "a 3-axis machine project with a {violation:MachineLimitViolation} configuration",
+        given_3axis_machine_limit_violation_project,
     );
     reg.when_param(
         "I export and re-import the custom {kind:ProfileKind} profile",
         when_export_and_reimport_custom_profile,
     );
-    reg.then(
-        "the re-imported custom machine and post-processor profiles match their exported settings identically",
-        then_reimported_profiles_match_exported,
+    reg.then_param(
+        "the re-imported custom {kind:ProfileKind} profile matches its exported settings identically",
+        then_reimported_profile_matches_exported,
+    );
+    reg.then_param(
+        "project validation reports a {violation:MachineLimitViolation} diagnostic",
+        then_verify_machine_limit_violation_report,
     );
 }
 
@@ -319,13 +335,8 @@ fn then_posted_carvera_4axis_satisfies_unwind_mode(
 
 // ── Cutter Comp, Coolant, Canned Cycles + Dwell, Line Numbers, G64, G18/G19 & WCS ───────────────
 
-fn given_setup_controls_operations(world: &mut BddWorld) -> Result<(), StepError> {
-    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
-    let features = world.cursor.require_model_features()?.clone();
-    let hole_d = features
-        .through_holes
-        .first()
-        .map_or(6.0, |h| 2.0 * h.radius_mm);
+fn given_wear_comp_vertical_arc_contour_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    let setup_idx = world.active_setup_idx;
     let setup_id = world
         .project
         .as_ref()
@@ -333,25 +344,13 @@ fn given_setup_controls_operations(world: &mut BddWorld) -> Result<(), StepError
         .map(|s| s.id.clone())
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
 
-    let drill_flood = twist_drill("ctx_p10_drill_flood", 1, hole_d)
-        .coolant(CoolantMode::Flood)
-        .flute_length(28.0)
-        .stickout(34.0)
-        .build();
-    let drill_mist = twist_drill("ctx_p10_drill_mist", 2, hole_d)
-        .coolant(CoolantMode::Mist)
-        .flute_length(28.0)
-        .stickout(34.0)
-        .build();
     let flat_dry = flat_endmill("ctx_p10_flat_dry", 3, 6.0)
         .coolant(CoolantMode::Disabled)
         .flute_length(20.0)
         .stickout(28.0)
         .build();
 
-    // Sketches for open X-aligned line (triggers `ArcPlane::XZ` = `G18` vertical lead-in arc!)
-    // and open Y-aligned line (triggers `ArcPlane::YZ` = `G19` vertical lead-in arc!).
-    let sk_id = format!("sk_p10_arcs_{}_{}", setup_idx + 1, op_idx + 1);
+    let sk_id = format!("sk_p10_arcs_{}", setup_idx + 1);
     let mut sk = SketchLayer::new(&sk_id, "Vertical Lead-In Contours", &setup_id);
     sk.entities.push(SketchEntityEntry {
         id: "e_line_x".to_string(),
@@ -375,6 +374,91 @@ fn given_setup_controls_operations(world: &mut BddWorld) -> Result<(), StepError
     });
     sk.rebuild_regions(None);
 
+    {
+        let project = world
+            .project
+            .as_mut()
+            .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+        project.ensure_tool_embedded(&flat_dry);
+        project.sketches.push(sk);
+    }
+
+    let mut op_g41_g18 = Operation::new(
+        "op_p10_g41_g18",
+        "Wear Left G41 + G18 Arc",
+        OperationKind::Contour2D,
+    );
+    op_g41_g18.tool_id = Some(flat_dry.id.clone());
+    op_g41_g18.preset_id = flat_dry.presets.first().map(|p| p.id.clone());
+    op_g41_g18.selections = vec![GeometrySelectionItem::SketchEntity {
+        sketch_id: sk_id.clone(),
+        entity_id: "e_line_x".to_string(),
+        reverse: false,
+        side_flip: false,
+    }];
+    op_g41_g18.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op_g41_g18.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -3.0);
+    op_g41_g18.passes.multiple_depths = false;
+    op_g41_g18.linking.lead_in.enabled = true;
+    op_g41_g18.linking.lead_in.horizontal_radius = ParamLength::from_mm(0.0);
+    op_g41_g18.linking.lead_in.vertical_radius = ParamLength::from_mm(2.0);
+    op_g41_g18.linking.lead_out.enabled = false;
+    if let StrategyParams::Contour2D(p) = op_g41_g18.strategy_mut() {
+        p.compensation = ContourCompensation::LeftClimb;
+        p.wear_comp_metadata = true;
+    }
+
+    let mut op_g42_g19 = Operation::new(
+        "op_p10_g42_g19",
+        "Wear Right G42 + G19 Arc",
+        OperationKind::Contour2D,
+    );
+    op_g42_g19.tool_id = Some(flat_dry.id.clone());
+    op_g42_g19.preset_id = flat_dry.presets.first().map(|p| p.id.clone());
+    op_g42_g19.selections = vec![GeometrySelectionItem::SketchEntity {
+        sketch_id: sk_id,
+        entity_id: "e_line_y".to_string(),
+        reverse: false,
+        side_flip: false,
+    }];
+    op_g42_g19.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
+    op_g42_g19.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -3.0);
+    op_g42_g19.passes.multiple_depths = false;
+    op_g42_g19.linking.lead_in.enabled = true;
+    op_g42_g19.linking.lead_in.horizontal_radius = ParamLength::from_mm(0.0);
+    op_g42_g19.linking.lead_in.vertical_radius = ParamLength::from_mm(2.0);
+    op_g42_g19.linking.lead_out.enabled = false;
+    if let StrategyParams::Contour2D(p) = op_g42_g19.strategy_mut() {
+        p.compensation = ContourCompensation::RightConventional;
+        p.wear_comp_metadata = true;
+    }
+
+    let setup = active_setup_mut(world)?;
+    setup.operations.push(op_g41_g18);
+    setup.operations.push(op_g42_g19);
+    world.cursor.active_op_idx = Some(setup.operations.len().saturating_sub(1));
+    Ok(())
+}
+
+fn given_coolant_and_canned_cycle_drilling_ops(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.require_op_coords()?;
+    let features = world.cursor.require_model_features()?.clone();
+    let hole_d = features
+        .through_holes
+        .first()
+        .map_or(6.0, |h| 2.0 * h.radius_mm);
+
+    let drill_flood = twist_drill("ctx_p10_drill_flood", 1, hole_d)
+        .coolant(CoolantMode::Flood)
+        .flute_length(28.0)
+        .stickout(34.0)
+        .build();
+    let drill_mist = twist_drill("ctx_p10_drill_mist", 2, hole_d)
+        .coolant(CoolantMode::Mist)
+        .flute_length(28.0)
+        .stickout(34.0)
+        .build();
+
     let hole_sels = {
         let project = world
             .project
@@ -392,8 +476,6 @@ fn given_setup_controls_operations(world: &mut BddWorld) -> Result<(), StepError
             .ok_or_else(|| StepError::MissingState("project".to_string()))?;
         project.ensure_tool_embedded(&drill_flood);
         project.ensure_tool_embedded(&drill_mist);
-        project.ensure_tool_embedded(&flat_dry);
-        project.sketches.push(sk);
     }
 
     // Op 0: Spot Drill with Dwell + Flood Coolant -> M8, G82 ... P0.5
@@ -447,66 +529,9 @@ fn given_setup_controls_operations(world: &mut BddWorld) -> Result<(), StepError
         p.tip_breakthrough = false;
     }
 
-    // Op 3: Contour2D WearLeft (`G41 D3`) + X-aligned vertical lead-in arc (`G18`) + Coolant Off (`M9`)
-    let mut op_g41_g18 = Operation::new(
-        "op_p10_g41_g18",
-        "Wear Left G41 + G18 Arc",
-        OperationKind::Contour2D,
-    );
-    op_g41_g18.tool_id = Some(flat_dry.id.clone());
-    op_g41_g18.preset_id = flat_dry.presets.first().map(|p| p.id.clone());
-    op_g41_g18.selections = vec![GeometrySelectionItem::SketchEntity {
-        sketch_id: sk_id.clone(),
-        entity_id: "e_line_x".to_string(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op_g41_g18.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_g41_g18.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -3.0);
-    op_g41_g18.passes.multiple_depths = false;
-    op_g41_g18.linking.lead_in.enabled = true;
-    op_g41_g18.linking.lead_in.horizontal_radius = ParamLength::from_mm(0.0);
-    op_g41_g18.linking.lead_in.vertical_radius = ParamLength::from_mm(2.0);
-    op_g41_g18.linking.lead_out.enabled = false;
-    if let StrategyParams::Contour2D(p) = op_g41_g18.strategy_mut() {
-        p.compensation = ContourCompensation::LeftClimb;
-        p.wear_comp_metadata = true;
-    }
-
-    // Op 4: Contour2D WearRight (`G42 D3`) + Y-aligned vertical lead-in arc (`G19`)
-    let mut op_g42_g19 = Operation::new(
-        "op_p10_g42_g19",
-        "Wear Right G42 + G19 Arc",
-        OperationKind::Contour2D,
-    );
-    op_g42_g19.tool_id = Some(flat_dry.id.clone());
-    op_g42_g19.preset_id = flat_dry.presets.first().map(|p| p.id.clone());
-    op_g42_g19.selections = vec![GeometrySelectionItem::SketchEntity {
-        sketch_id: sk_id,
-        entity_id: "e_line_y".to_string(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op_g42_g19.heights.top = HeightSpec::new(HeightReference::ModelTop, 0.0);
-    op_g42_g19.heights.bottom = HeightSpec::new(HeightReference::ModelTop, -3.0);
-    op_g42_g19.passes.multiple_depths = false;
-    op_g42_g19.linking.lead_in.enabled = true;
-    op_g42_g19.linking.lead_in.horizontal_radius = ParamLength::from_mm(0.0);
-    op_g42_g19.linking.lead_in.vertical_radius = ParamLength::from_mm(2.0);
-    op_g42_g19.linking.lead_out.enabled = false;
-    if let StrategyParams::Contour2D(p) = op_g42_g19.strategy_mut() {
-        p.compensation = ContourCompensation::RightConventional;
-        p.wear_comp_metadata = true;
-    }
-
-    {
-        let setup = active_setup_mut(world)?;
-        setup.operations.push(op_simple);
-        setup.operations.push(op_chip);
-        setup.operations.push(op_g41_g18);
-        setup.operations.push(op_g42_g19);
-    }
-
+    let setup = active_setup_mut(world)?;
+    setup.operations.push(op_simple);
+    setup.operations.push(op_chip);
     Ok(())
 }
 
@@ -594,10 +619,11 @@ fn when_attempt_post_unsupported_extended_wcs(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Verifies posted G-code contains cutter comp (`G41`, `G42`, `G40`), coolant (`M8`, `M7`, `M9`),
-/// canned cycles with dwell (`G81`, `G82` + `P`, `G73` + `Q`, `G80`), sequential `N#` line numbers,
-/// path blending (`G64 P`), and vertical-plane arcs (`G18`, `G19`).
-pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) -> Result<(), StepError> {
+/// Verifies posted G-code contains cutter comp (`G41`, `G42`, `G40`) and vertical-plane arcs
+/// (`G18`, `G19`).
+pub fn verify_post_emits_cutter_comp_and_vertical_arcs(
+    files: &[PostOutputFile],
+) -> Result<(), StepError> {
     if files.len() != 1 {
         return Err(StepError::Assertion(format!(
             "expected 1 posted controls file, got {}",
@@ -605,10 +631,35 @@ pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) -> Result<(), St
         )));
     }
     let nc = &files[0].content;
-    let required_tokens = [
+    for (needle, label) in [
         ("G41", "cutter comp left G41"),
         ("G42", "cutter comp right G42"),
         ("G40", "cutter comp cancel G40"),
+        ("G18", "XZ vertical-plane arc G18"),
+        ("G19", "YZ vertical-plane arc G19"),
+    ] {
+        if !nc.contains(needle) {
+            return Err(StepError::Assertion(format!(
+                "posted controls G-code missing {label} ('{needle}')"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Verifies posted G-code contains coolant (`M8`, `M7`, `M9`) and canned drill cycles with dwell
+/// (`G81`, `G82` + `P0.5`, `G73`, `G80`).
+pub fn verify_post_emits_coolant_and_canned_cycles(
+    files: &[PostOutputFile],
+) -> Result<(), StepError> {
+    if files.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 posted controls file, got {}",
+            files.len()
+        )));
+    }
+    let nc = &files[0].content;
+    for (needle, label) in [
         ("M8", "flood coolant M8"),
         ("M7", "mist coolant M7"),
         ("M9", "coolant off M9"),
@@ -616,13 +667,7 @@ pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) -> Result<(), St
         ("G82", "spot drill dwell cycle G82"),
         ("G73", "chip-break cycle G73"),
         ("G80", "canned cycle cancel G80"),
-        ("G64 P", "path blending G64 P"),
-        ("G18", "XZ vertical-plane arc G18"),
-        ("G19", "YZ vertical-plane arc G19"),
-        ("N10 ", "line number N10"),
-        ("N20 ", "line number N20"),
-    ];
-    for (needle, label) in required_tokens {
+    ] {
         if !nc.contains(needle) {
             return Err(StepError::Assertion(format!(
                 "posted controls G-code missing {label} ('{needle}')"
@@ -636,6 +681,39 @@ pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) -> Result<(), St
         ));
     }
     Ok(())
+}
+
+/// Verifies posted G-code contains sequential `N10`/`N20` line numbers and `G64 P` path blending.
+pub fn verify_post_emits_line_numbers_and_path_blending(
+    files: &[PostOutputFile],
+) -> Result<(), StepError> {
+    if files.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected 1 posted controls file, got {}",
+            files.len()
+        )));
+    }
+    let nc = &files[0].content;
+    for (needle, label) in [
+        ("N10 ", "line number N10"),
+        ("N20 ", "line number N20"),
+        ("G64 P", "path blending G64 P"),
+    ] {
+        if !nc.contains(needle) {
+            return Err(StepError::Assertion(format!(
+                "posted controls G-code missing {label} ('{needle}')"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Verifies posted G-code contains all formatting controls (kept for `p44_m3_negative_tests`).
+#[cfg(test)]
+pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) -> Result<(), StepError> {
+    verify_post_emits_cutter_comp_and_vertical_arcs(files)?;
+    verify_post_emits_coolant_and_canned_cycles(files)?;
+    verify_post_emits_line_numbers_and_path_blending(files)
 }
 
 /// Verifies posting a setup with an unsupported extended work offset (`G59.1`) failed clearly.
@@ -654,8 +732,26 @@ pub fn verify_extended_wcs_rejected(err: Option<&str>) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_posted_gcode_emits_all_controls(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_post_emits_all_controls(&world.post_state.extended.controls_posted_files)
+fn then_posted_gcode_emits_cutter_comp_and_vertical_arcs(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    verify_post_emits_cutter_comp_and_vertical_arcs(
+        &world.post_state.extended.controls_posted_files,
+    )
+}
+
+fn then_posted_gcode_emits_coolant_and_canned_cycles(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    verify_post_emits_coolant_and_canned_cycles(&world.post_state.extended.controls_posted_files)
+}
+
+fn then_posted_gcode_emits_line_numbers_and_path_blending(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    verify_post_emits_line_numbers_and_path_blending(
+        &world.post_state.extended.controls_posted_files,
+    )
 }
 
 pub(super) fn then_post_rejects_extended_wcs_unsupported(
@@ -828,9 +924,10 @@ fn export_and_reimport_post_profile(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-fn given_3axis_machine_limit_exceeding_project(world: &mut BddWorld) -> Result<(), StepError> {
-    // Pick a built-in 3-axis machine so rotary-axis limits + spindle RPM + XY/Z feedrate limits
-    // are ALL evaluated cleanly when the canonical `When I validate the project` step runs (`L3`).
+fn given_3axis_machine_limit_violation_project(
+    world: &mut BddWorld,
+    violation: MachineLimitViolation,
+) -> Result<(), StepError> {
     let machine = builtin_machine_definitions()
         .into_iter()
         .find(|m| m.rotary.is_none())
@@ -846,23 +943,13 @@ fn given_3axis_machine_limit_exceeding_project(world: &mut BddWorld) -> Result<(
 
     let mut setup = Setup::new(
         "setup_limits",
-        "Setup 1 - Limit Violations",
+        "Setup 1 - Limit Violation",
         WorkOffsetSlot::G54,
     );
     setup.post_profile = "grbl".to_string();
     setup.wcs.origin = WcsOriginMode::StockBoxPoint {
         anchor: BoxAnchor27::VOLUMETRIC_CENTER,
     };
-    setup.stock = StockConfig::FixedCylinder {
-        axis: StockAxis::X,
-        diameter: ParamLength::from_mm(40.0),
-        length: ParamLength::from_mm(80.0),
-        axial_top_offset: ParamLength::from_mm(0.0),
-    };
-    setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
-    setup.rotary.axis = RotaryAxisKind::XAxis;
-    // Zero clearance offset -> clearance_radius == stock_outer_radius -> hard validation Error!
-    setup.rotary.clearance_radial_offset = ParamLength::from_mm(0.0);
 
     let mut op = Operation::new(
         "op_exceed_limits",
@@ -871,26 +958,56 @@ fn given_3axis_machine_limit_exceeding_project(world: &mut BddWorld) -> Result<(
     );
     op.tool_id = Some(flat.id.clone());
     op.preset_id = flat.presets.first().map(|p| p.id.clone());
-    op.feed_overrides.spindle_rpm = Some(machine.spindle.max_rpm + 8_000.0);
-    op.feed_overrides.cutting_feed_mm_min =
-        Some(machine.kinematics.max_cut_feed_xy_mm_min + 3_000.0);
-    op.feed_overrides.plunge_feed_mm_min = Some(machine.kinematics.max_cut_feed_z_mm_min + 2_000.0);
+
+    match violation {
+        MachineLimitViolation::SpindleRpmExceedsMax => {
+            setup.stock = crate::steps::common::fixed_box_stock(80.0, 60.0, 20.0);
+            op.feed_overrides.spindle_rpm = Some(machine.spindle.max_rpm + 8_000.0);
+        }
+        MachineLimitViolation::FeedrateExceedsMax => {
+            setup.stock = crate::steps::common::fixed_box_stock(80.0, 60.0, 20.0);
+            op.feed_overrides.cutting_feed_mm_min =
+                Some(machine.kinematics.max_cut_feed_xy_mm_min + 3_000.0);
+            op.feed_overrides.plunge_feed_mm_min =
+                Some(machine.kinematics.max_cut_feed_z_mm_min + 2_000.0);
+        }
+        MachineLimitViolation::RotaryOpOn3AxisMachine => {
+            setup.stock = StockConfig::FixedCylinder {
+                axis: StockAxis::X,
+                diameter: ParamLength::from_mm(40.0),
+                length: ParamLength::from_mm(80.0),
+                axial_top_offset: ParamLength::from_mm(0.0),
+            };
+            setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+            setup.rotary.axis = RotaryAxisKind::XAxis;
+            setup.rotary.clearance_radial_offset = ParamLength::from_mm(10.0);
+        }
+        MachineLimitViolation::ZeroRotaryClearance => {
+            setup.stock = StockConfig::FixedCylinder {
+                axis: StockAxis::X,
+                diameter: ParamLength::from_mm(40.0),
+                length: ParamLength::from_mm(80.0),
+                axial_top_offset: ParamLength::from_mm(0.0),
+            };
+            setup.rotary.mode = RotaryDriveMode::Simultaneous4Axis;
+            setup.rotary.axis = RotaryAxisKind::XAxis;
+            setup.rotary.clearance_radial_offset = ParamLength::from_mm(0.0);
+        }
+    }
+
     setup.operations.push(op);
     project.setups = vec![setup];
 
     world.project = Some(project);
     world.cad_doc = Some(CadDocument::empty());
     world.primary_model_bytes = None;
-    world.cam_2d.expected_validation_error = Some(then_verify_machine_limit_validation_report);
     Ok(())
 }
 
-/// Verifies exported and re-imported custom machine & post profiles match identically.
-pub fn verify_reimported_profiles_match(
+/// Verifies exported and re-imported custom machine profile matches identically.
+pub fn verify_reimported_machine_profile_matches(
     exported_machine: &MachineDefinition,
     reimported_machine: &MachineDefinition,
-    exported_post: &PostProfile,
-    reimported_post: &PostProfile,
 ) -> Result<(), StepError> {
     if reimported_machine.is_builtin {
         return Err(StepError::Assertion(
@@ -910,7 +1027,14 @@ pub fn verify_reimported_profiles_match(
             reimported_machine.id
         )));
     }
+    Ok(())
+}
 
+/// Verifies exported and re-imported custom post-processor profile matches identically.
+pub fn verify_reimported_post_profile_matches(
+    exported_post: &PostProfile,
+    reimported_post: &PostProfile,
+) -> Result<(), StepError> {
     if reimported_post.is_builtin {
         return Err(StepError::Assertion(
             "re-imported custom post profile must not be marked is_builtin".to_string(),
@@ -933,65 +1057,122 @@ pub fn verify_reimported_profiles_match(
     Ok(())
 }
 
-/// Verifies project validation flagged hard rotary error plus spindle speed, XY feedrate,
-/// Z plunge feedrate, and 4th-axis machine capability warnings.
-pub fn verify_machine_limit_validation_report(
-    report: &ProjectValidationReport,
+/// Verifies exported and re-imported custom machine & post profiles match identically (kept for
+/// `p44_m3_negative_tests`).
+#[cfg(test)]
+pub fn verify_reimported_profiles_match(
+    exported_machine: &MachineDefinition,
+    reimported_machine: &MachineDefinition,
+    exported_post: &PostProfile,
+    reimported_post: &PostProfile,
 ) -> Result<(), StepError> {
-    if report.error_count() == 0 {
-        return Err(StepError::Assertion(format!(
-            "expected hard validation error for invalid rotary clearance, got {:?}",
-            report.diagnostics
-        )));
-    }
+    verify_reimported_machine_profile_matches(exported_machine, reimported_machine)?;
+    verify_reimported_post_profile_matches(exported_post, reimported_post)
+}
+
+/// Verifies project validation flagged a single specific [`MachineLimitViolation`].
+pub fn verify_machine_limit_violation_report(
+    report: &ProjectValidationReport,
+    violation: MachineLimitViolation,
+) -> Result<(), StepError> {
     let has_warn = |substr: &str| {
         report.diagnostics.iter().any(|d| {
             d.severity == DiagnosticSeverity::Warning
                 && d.message.to_ascii_lowercase().contains(substr)
         })
     };
-    for (needle, label) in [
-        ("spindle speed", "spindle speed limit"),
-        ("cutting feedrate", "XY cutting feedrate limit"),
-        ("plunge feedrate", "Z plunge feedrate limit"),
-        ("4th-axis rotary", "4th-axis rotary capability"),
-    ] {
-        if !has_warn(needle) {
-            return Err(StepError::Assertion(format!(
-                "machine limit validation missing expected warning for {label}: {:?}",
-                report.diagnostics
-            )));
+    match violation {
+        MachineLimitViolation::SpindleRpmExceedsMax => {
+            if !has_warn("spindle speed") {
+                return Err(StepError::Assertion(format!(
+                    "machine limit validation missing spindle speed limit warning: {:?}",
+                    report.diagnostics
+                )));
+            }
+        }
+        MachineLimitViolation::FeedrateExceedsMax => {
+            for (needle, label) in [
+                ("cutting feedrate", "XY cutting feedrate limit"),
+                ("plunge feedrate", "Z plunge feedrate limit"),
+            ] {
+                if !has_warn(needle) {
+                    return Err(StepError::Assertion(format!(
+                        "machine limit validation missing expected warning for {label}: {:?}",
+                        report.diagnostics
+                    )));
+                }
+            }
+        }
+        MachineLimitViolation::RotaryOpOn3AxisMachine => {
+            if !has_warn("4th-axis rotary") {
+                return Err(StepError::Assertion(format!(
+                    "machine limit validation missing 4th-axis rotary capability warning: {:?}",
+                    report.diagnostics
+                )));
+            }
+        }
+        MachineLimitViolation::ZeroRotaryClearance => {
+            if report.error_count() == 0 {
+                return Err(StepError::Assertion(format!(
+                    "expected hard validation error for zero rotary clearance, got {:?}",
+                    report.diagnostics
+                )));
+            }
         }
     }
     Ok(())
 }
 
-fn then_reimported_profiles_match_exported(world: &mut BddWorld) -> Result<(), StepError> {
-    let ext = &world.post_state.extended;
-    let exp_m = ext
-        .exported_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("exported_machine".to_string()))?;
-    let re_m = ext
-        .reimported_machine
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reimported_machine".to_string()))?;
-    let exp_p = ext
-        .exported_post
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("exported_post".to_string()))?;
-    let re_p = ext
-        .reimported_post
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("reimported_post".to_string()))?;
-    verify_reimported_profiles_match(exp_m, re_m, exp_p, re_p)
+/// Verifies combined machine limit report (kept for `p44_m3_negative_tests`).
+#[cfg(test)]
+pub fn verify_machine_limit_validation_report(
+    report: &ProjectValidationReport,
+) -> Result<(), StepError> {
+    verify_machine_limit_violation_report(report, MachineLimitViolation::ZeroRotaryClearance)?;
+    verify_machine_limit_violation_report(report, MachineLimitViolation::SpindleRpmExceedsMax)?;
+    verify_machine_limit_violation_report(report, MachineLimitViolation::FeedrateExceedsMax)?;
+    verify_machine_limit_violation_report(report, MachineLimitViolation::RotaryOpOn3AxisMachine)
 }
 
-fn then_verify_machine_limit_validation_report(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_reimported_profile_matches_exported(
+    world: &mut BddWorld,
+    kind: ProfileKind,
+) -> Result<(), StepError> {
+    let ext = &world.post_state.extended;
+    match kind {
+        ProfileKind::Machine => {
+            let exp_m = ext
+                .exported_machine
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("exported_machine".to_string()))?;
+            let re_m = ext
+                .reimported_machine
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("reimported_machine".to_string()))?;
+            verify_reimported_machine_profile_matches(exp_m, re_m)
+        }
+        ProfileKind::PostProcessor => {
+            let exp_p = ext
+                .exported_post
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("exported_post".to_string()))?;
+            let re_p = ext
+                .reimported_post
+                .as_ref()
+                .ok_or_else(|| StepError::MissingState("reimported_post".to_string()))?;
+            verify_reimported_post_profile_matches(exp_p, re_p)
+        }
+    }
+}
+
+fn then_verify_machine_limit_violation_report(
+    world: &mut BddWorld,
+    violation: MachineLimitViolation,
+) -> Result<(), StepError> {
     let report = world
         .cam_2d
         .validation_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("validation_report".to_string()))?;
-    verify_machine_limit_validation_report(report)
+    verify_machine_limit_violation_report(report, violation)
 }
