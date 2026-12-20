@@ -1,0 +1,434 @@
+//! Focused CLI driver helpers for `project`, `keepout`, `posts`, and `machines` subcommands
+//! (`cli_project_pipeline_and_profiles.feature`).
+
+use std::collections::BTreeMap;
+
+use chip_project::ProjectDocument;
+use serde_json::Value;
+
+use crate::{
+    driver::{
+        cli::{
+            CliDriver, reload_project,
+            remediation_r2::{expect_cli_err, is_human_text},
+            run_cli_json, run_cli_ok,
+        },
+        remediation_r2_types::{
+            CliR2KeepoutLifecycleOutcome, CliR2MachineSwapOutcome,
+            CliR2ProfileBuiltinRejectOutcome, CliR2ProfileRoundTripOutcome,
+            CliR2ProjectLifecycleOutcome,
+        },
+    },
+    registry::StepError,
+    steps::params::CliProfileDomain,
+};
+
+fn round_trip_post_profile(
+    dir: &std::path::Path,
+    cfg: &str,
+) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
+    let exp_path = dir.join("my_r2_post.post.toml");
+    let exp_s = exp_path.to_string_lossy().into_owned();
+
+    let j_clone: Value = run_cli_json(
+        &[
+            "posts",
+            "clone",
+            "grbl",
+            "my_r2_post",
+            "--name",
+            "My R2 GRBL",
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "posts clone (json)",
+    )?;
+    let j_edit: Value = run_cli_json(
+        &[
+            "posts",
+            "edit",
+            "my_r2_post",
+            "--units",
+            "mm",
+            "--comment-style",
+            "parentheses",
+            "--arc-mode",
+            "radius",
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "posts edit (json)",
+    )?;
+    let j_exp: Value = run_cli_json(
+        &[
+            "posts",
+            "export",
+            "my_r2_post",
+            "-o",
+            &exp_s,
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "posts export (json)",
+    )?;
+    let j_del: Value = run_cli_json(
+        &[
+            "posts",
+            "delete",
+            "my_r2_post",
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "posts delete (json)",
+    )?;
+    let j_imp: Value = run_cli_json(
+        &["posts", "import", &exp_s, "--config-dir", cfg, "--json"],
+        "posts import (json)",
+    )?;
+
+    Ok(CliR2ProfileRoundTripOutcome {
+        domain: CliProfileDomain::PostProcessor.as_str().to_string(),
+        clone_action: j_clone["action"].as_str().unwrap_or_default().to_string(),
+        edit_action: j_edit["action"].as_str().unwrap_or_default().to_string(),
+        export_action: j_exp["action"].as_str().unwrap_or_default().to_string(),
+        delete_action: j_del["action"].as_str().unwrap_or_default().to_string(),
+        import_action: j_imp["action"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+fn round_trip_machine_profile(
+    dir: &std::path::Path,
+    cfg: &str,
+) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
+    let exp_path = dir.join("my_r2_mill.machine.toml");
+    let exp_s = exp_path.to_string_lossy().into_owned();
+
+    let j_clone: Value = run_cli_json(
+        &[
+            "machines",
+            "clone",
+            "carvera-air",
+            "my-r2-mill",
+            "--name",
+            "My R2 Mill",
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "machines clone (json)",
+    )?;
+    let j_edit: Value = run_cli_json(
+        &[
+            "machines",
+            "edit",
+            "my-r2-mill",
+            "--travel-x",
+            "350",
+            "--max-rpm",
+            "18000",
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "machines edit (json)",
+    )?;
+    let j_exp: Value = run_cli_json(
+        &[
+            "machines",
+            "export",
+            "my-r2-mill",
+            "-o",
+            &exp_s,
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "machines export (json)",
+    )?;
+    let j_del: Value = run_cli_json(
+        &[
+            "machines",
+            "delete",
+            "my-r2-mill",
+            "--config-dir",
+            cfg,
+            "--json",
+        ],
+        "machines delete (json)",
+    )?;
+    let j_imp: Value = run_cli_json(
+        &["machines", "import", &exp_s, "--config-dir", cfg, "--json"],
+        "machines import (json)",
+    )?;
+
+    Ok(CliR2ProfileRoundTripOutcome {
+        domain: CliProfileDomain::MachineDefinition.as_str().to_string(),
+        clone_action: j_clone["action"].as_str().unwrap_or_default().to_string(),
+        edit_action: j_edit["action"].as_str().unwrap_or_default().to_string(),
+        export_action: j_exp["action"].as_str().unwrap_or_default().to_string(),
+        delete_action: j_del["action"].as_str().unwrap_or_default().to_string(),
+        import_action: j_imp["action"].as_str().unwrap_or_default().to_string(),
+    })
+}
+
+impl CliDriver {
+    pub(super) fn r2_project_create_props_save(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2ProjectLifecycleOutcome, StepError> {
+        let (dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_proj_life",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+        let new_2d = dir.join("new_2d.chip.toml").to_string_lossy().into_owned();
+
+        let j_new: Value = run_cli_json(
+            &[
+                "project",
+                "new",
+                &new_2d,
+                "--pure-2d",
+                "--units",
+                "in",
+                "--stock-x",
+                "200",
+                "--stock-y",
+                "150",
+                "--stock-z",
+                "12",
+                "--json",
+            ],
+            "project new pure-2d (json)",
+        )?;
+        let j_props: Value = run_cli_json(
+            &[
+                "project",
+                "set-properties",
+                &p,
+                "--name",
+                "Renamed Job",
+                "--units",
+                "mm",
+                "--material",
+                "aluminum-6061-t6",
+                "--json",
+            ],
+            "project set-properties (json)",
+        )?;
+        let j_save: Value =
+            run_cli_json(&["project", "save", &p, "--json"], "project save (json)")?;
+        *project = reload_project(&proj_path, "after r2 project props/save")?;
+
+        Ok(CliR2ProjectLifecycleOutcome {
+            pure_2d: j_new["info"]["pure_2d"].as_bool() == Some(true),
+            material_id: j_props["info"]["workpiece_material_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            schema_version: j_save["schema_version"].as_u64().unwrap_or(0),
+        })
+    }
+
+    pub(super) fn r2_project_machine_swap(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2MachineSwapOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_proj_swap",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+
+        let h_dry = run_cli_ok(
+            &[
+                "project",
+                "swap-machine",
+                &p,
+                "--machine",
+                "carvera-air",
+                "--dry-run",
+            ],
+            "project swap-machine dry-run",
+        )?;
+        let j_apply: Value = run_cli_json(
+            &[
+                "project",
+                "swap-machine",
+                &p,
+                "--machine",
+                "generic",
+                "--json",
+            ],
+            "project swap-machine apply (json)",
+        )?;
+        *project = reload_project(&proj_path, "after r2 machine swap")?;
+
+        Ok(CliR2MachineSwapOutcome {
+            dry_run_human_non_empty: is_human_text(&h_dry.stdout),
+            target_machine_id: j_apply["target_machine_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        })
+    }
+
+    pub(super) fn r2_keepout_author_apply_remove(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2KeepoutLifecycleOutcome, StepError> {
+        let (_dir, proj_path) = self.write_project_and_models(
+            "bdd_r2_keepout",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let p = proj_path.to_string_lossy().into_owned();
+
+        let j_add: Value = run_cli_json(
+            &[
+                "keepout",
+                "add",
+                &p,
+                "--id",
+                "ko_box_1",
+                "--name",
+                "Clamp Zone",
+                "--box",
+                "10,10,5,12,12,8",
+                "--setup",
+                "0",
+                "--radial-clearance",
+                "2.0",
+                "--json",
+            ],
+            "keepout add (json)",
+        )?;
+        let _j_ed: Value = run_cli_json(
+            &[
+                "keepout",
+                "edit",
+                &p,
+                "--id",
+                "ko_box_1",
+                "--radial-clearance",
+                "1.5",
+                "--json",
+            ],
+            "keepout edit (json)",
+        )?;
+        let j_app: Value = run_cli_json(
+            &[
+                "keepout",
+                "apply-to-setup",
+                &p,
+                "--setup",
+                "0",
+                "--id",
+                "ko_box_1",
+                "--avoid-all-fixtures",
+                "true",
+                "--json",
+            ],
+            "keepout apply-to-setup (json)",
+        )?;
+        let j_rm: Value = run_cli_json(
+            &["keepout", "remove", &p, "--id", "ko_box_1", "--json"],
+            "keepout remove (json)",
+        )?;
+        *project = reload_project(&proj_path, "after r2 keepout")?;
+
+        Ok(CliR2KeepoutLifecycleOutcome {
+            created_keepout_id: j_add["keepout"]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            applied_setup_id: j_app["setup_id"].as_str().unwrap_or_default().to_string(),
+            removed_keepout_id: j_rm["removed_id"].as_str().unwrap_or_default().to_string(),
+        })
+    }
+
+    pub(super) fn r2_profile_custom_round_trip(
+        &mut self,
+        domain: CliProfileDomain,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
+        let (dir, _proj_path) = self.write_project_and_models(
+            "bdd_r2_prof_rt",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let cfg_dir = dir.join("_cfg");
+        std::fs::create_dir_all(&cfg_dir)
+            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
+        let cfg = cfg_dir.to_string_lossy().into_owned();
+
+        match domain {
+            CliProfileDomain::PostProcessor => round_trip_post_profile(&dir, &cfg),
+            CliProfileDomain::MachineDefinition => round_trip_machine_profile(&dir, &cfg),
+        }
+    }
+
+    pub(super) fn r2_profile_reject_builtin_mutation(
+        &mut self,
+        domain: CliProfileDomain,
+        project: &mut ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+        extra_model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<CliR2ProfileBuiltinRejectOutcome, StepError> {
+        let (dir, _proj_path) = self.write_project_and_models(
+            "bdd_r2_prof_bi",
+            project,
+            model_bytes,
+            Some(extra_model_files),
+        )?;
+        let cfg_dir = dir.join("_cfg");
+        std::fs::create_dir_all(&cfg_dir)
+            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
+        let cfg = cfg_dir.to_string_lossy().into_owned();
+
+        let (subcmd, builtin_id) = match domain {
+            CliProfileDomain::PostProcessor => ("posts", "grbl"),
+            CliProfileDomain::MachineDefinition => ("machines", "generic"),
+        };
+        let edit_rejected = expect_cli_err(
+            &[
+                subcmd,
+                "edit",
+                builtin_id,
+                "--name",
+                "Hacked",
+                "--config-dir",
+                &cfg,
+            ],
+            "edit builtin profile rejected",
+        )?;
+        let delete_rejected = expect_cli_err(
+            &[subcmd, "delete", builtin_id, "--config-dir", &cfg],
+            "delete builtin profile rejected",
+        )?;
+
+        Ok(CliR2ProfileBuiltinRejectOutcome {
+            domain: domain.as_str().to_string(),
+            edit_rejected,
+            delete_rejected,
+        })
+    }
+}

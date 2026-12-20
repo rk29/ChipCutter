@@ -1,7 +1,7 @@
 @automation
 Feature: Local Automation Session Lifecycle, Message Handling, Security Validation, and Structured Errors
   As a CNC Machinist
-  I want the local automation server to track concurrent client sessions with clean disconnect and idle expiry, process chunked messages and lifecycle pings reliably, reject malformed or unauthorized requests, and return structured errors for invalid project or resource requests
+  I want the local automation server to track concurrent client sessions with explicit disconnect and idle expiry, process chunked messages and lifecycle pings, reject malformed or unauthorized requests, and return structured errors for invalid project or resource requests
   So that connected shop tools and assistants interact safely and recover predictably from errors
 
   Scenario: Local automation server tracks multiple client sessions with distinct client identities and cleans up on explicit disconnect
@@ -15,28 +15,41 @@ Feature: Local Automation Session Lifecycle, Message Handling, Security Validati
     Given a local automation server running with an active machining project
     And an automation client has established an active session
     When the idle automation session exceeds the inactivity timeout and the client sends a follow-up request
-    Then the idle session is removed from active tracking before the follow-up request revives its original identity cleanly
+    Then the active session count drops to 0 after inactivity expiry
+    And the follow-up request re-registers the original client identity as 1 active session
 
-  Scenario: Local automation server handles chunked automation messages, health pings, and initialization notifications reliably
+  Scenario: Local automation server processes a chunked HTTP JSON-RPC request
     Given a local automation server running with an active machining project
     When an automation client sends a chunked automation message
-    And the automation client sends a health ping and an initialization notification
-    Then the local automation server accepts the chunked message, acknowledges the health ping, and completes session initialization cleanly
+    Then the chunked automation request returns HTTP 200 with the active project name
 
-  Scenario: Local automation server rejects malformed requests, unknown methods, invalid session tokens, disallowed browser origins, and non-local host headers
+  Scenario: Local automation server responds to health check, ping, and session initialization
     Given a local automation server running with an active machining project
-    When an automation client sends a request with malformed-payload to the local automation server
-    And an automation client sends a request with unknown-method to the local automation server
-    And an automation client sends a request with invalid-session-token to the local automation server
-    And an automation client sends a request with disallowed-browser-origin to the local automation server
-    And an automation client sends a request with non-local-host-header to the local automation server
-    Then the local automation server rejects every malformed, unknown, invalid-session, cross-origin, and non-local request without modifying project state
+    When the automation client sends a health ping and an initialization notification
+    Then the health endpoint and ping return HTTP 200 and session initialization returns HTTP 202
 
-  Scenario: Local automation server returns structured errors for unopened projects, missing identifiers, unknown resources or prompts, and read-only write attempts
+  Scenario Outline: Local automation server rejects invalid HTTP and JSON-RPC requests without mutating project state
+    Given a local automation server running with an active machining project
+    When an automation client sends a request with <case> to the local automation server
+    Then the local automation server refuses <case> with its expected status and leaves the project unchanged
+
+    Examples:
+      | case                      |
+      | malformed-payload         |
+      | unknown-method            |
+      | invalid-session-token     |
+      | disallowed-browser-origin |
+      | non-local-host-header     |
+
+  Scenario Outline: Local automation server returns a structured error for invalid executor requests
     Given the local automation server is running in read-only mode
-    When an automation client requests an action with unopened-project
-    And an automation client requests an action with missing-identifier
-    And an automation client requests an action with unknown-resource
-    And an automation client requests an action with unknown-prompt
-    And an automation client requests an action with read-only-write-attempt
-    Then the local automation server returns a structured error for each invalid automation request without altering state
+    When an automation client requests an action with <case>
+    Then the local automation server returns a structured error for <case> without altering state
+
+    Examples:
+      | case                    |
+      | unopened-project        |
+      | missing-identifier      |
+      | unknown-resource        |
+      | unknown-prompt          |
+      | read-only-write-attempt |

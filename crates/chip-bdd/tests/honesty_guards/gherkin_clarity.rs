@@ -516,75 +516,6 @@ const VAGUE_THEN_ALLOWLIST: &[(&str, &str)] = &[
         "sketches/sketch_primitives_and_vectors.feature::Authoring slot, regular-polygon, arc-polyline, and linear hole-grid sketch entities, moving and removing entities, and generating 2D toolpaths succeeds cleanly",
         "p48-m3",
     ),
-    // ── p48-m4 ──
-    (
-        "automation/cli_full_subcommand_parity.feature::Command-line custom fixture attachment, fixture removal, post-processor listing, and built-in sample part generation succeed cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_full_subcommand_parity.feature::Full command-line operation and keep-out management workflow creates, edits, reorders, unsuppresses, and applies keep-outs cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_full_subcommand_parity.feature::Full command-line project and setup management workflow swaps machines, manages models, and maintains setups cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_human_output_and_errors.feature::Adding a custom fixture model and removing workholding fixtures through the command-line persists cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_project_pipeline_and_profiles.feature::Command-line custom post-processor and machine profiles clone, edit, export, import, and protect built-in definitions",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_project_pipeline_and_profiles.feature::Command-line project creation, property updates, machine swaps, shared keep-outs, and canonical saves persist accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_project_pipeline_and_profiles.feature::Command-line project validation, stock simulation metrology and ray probes, G-code builds, CAD reloads, and portable bundle round-trips succeed",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line operation authoring configures all machining strategies, heights, passes, tabs, rest machining, feed optimization, rotary modes, and selections",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line parametric workholding fixtures, modular fixture plates, and flip and soft-jaw wizards resolve with valid geometry",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line setup rotary kinematics, rigid model poses, per-part placements, and standalone model transforms persist accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line setup stock modes, work coordinate origins, alignments, and stock carryover resolve and persist cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_and_cli_automation.feature::Local automation server rejects unauthorized or cross-origin requests and preserves Undo history",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation authors and edits parametric sketch shapes including rectangles, circles, slots, polygons, polylines, hole patterns, and engraved text",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_full_surface_and_resources.feature::Automation resource catalog and guided machining prompt templates are discoverable and readable",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_full_surface_and_resources.feature::Core automation tool library, operation, advisor, backplot, bundle, and validation tools succeed cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_http_sessions_and_errors.feature::Local automation server expires idle client sessions automatically after the inactivity timeout",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_http_sessions_and_errors.feature::Local automation server handles chunked automation messages, health pings, and initialization notifications reliably",
-        "p48-m4",
-    ),
     // ── p48-m5 ──
     (
         "gui/app_shell_menus_and_picking.feature::External automation controls focus workspace items, toggle viewport display modes, verify G-code backplot, and reject invalid requests",
@@ -864,41 +795,7 @@ fn no_vague_then_phrasing() {
     assert_scenario_allowlist("no_vague_then_phrasing", &offending, VAGUE_THEN_ALLOWLIST);
 }
 
-const POS_NEG_BUNDLING_ALLOWLIST: &[(&str, &str)] = &[
-    // ── p48-m4 ──
-    (
-        "automation/cli_full_subcommand_parity.feature::Full command-line tool library management workflow edits, duplicates, prunes, syncs tools, manages cutting presets, and refuses removing an in-use tool without force",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line operation authoring configures all machining strategies, heights, passes, tabs, rest machining, feed optimization, rotary modes, and selections",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line setup rotary kinematics, rigid model poses, per-part placements, and standalone model transforms persist accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line setup stock modes, work coordinate origins, alignments, and stock carryover resolve and persist cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation configures 4th-axis rotary setup parameters, stock shapes, work coordinate datums, and part poses accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation manages specialty tool library cutters, machine profiles, and post-processor profiles with export and import",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation places standard workholding fixtures with geometric telemetry and rejects invalid fixture dimensions",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation verifies multi-tool external G-code across box and cylindrical stock definitions and exports the machined stock mesh",
-        "p48-m4",
-    ),
-];
+const POS_NEG_BUNDLING_ALLOWLIST: &[(&str, &str)] = &[];
 
 #[test]
 fn no_positive_negative_bundling() {
@@ -941,11 +838,6 @@ const SIDE_EFFECT_UNDO_ALLOWLIST: &[(&str, &str)] = &[
     (
         "setups/per_setup_orientation_and_stock_placement.feature::Independent per-setup model orientation and placement across two setups with volumetric stock carryover and Undo",
         "p48-m3",
-    ),
-    // ── p48-m4 ──
-    (
-        "automation/mcp_and_cli_automation.feature::Local automation server rejects unauthorized or cross-origin requests and preserves Undo history",
-        "p48-m4",
     ),
     // ── p48-m5 ──
     (
@@ -1319,127 +1211,6 @@ const WHEN_COMPLEXITY_ALLOWLIST: &[(&str, &str)] = &[
     (
         "sketches/sketch_primitives_and_vectors.feature::Importing complex DXF drawings with arcs, splines, ellipses, and blocks and SVG drawings with nested groups and transforms yields machinable profiles",
         "p48-m3",
-    ),
-    // ── p48-m4 ──
-    (
-        "automation/cli_full_subcommand_parity.feature::Standalone command-line G-code verification exercises target comparison, tool libraries, inch fallback, arc center mode, strict failure exit, report output, and stock mesh export",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_human_output_and_errors.feature::Command-line commands exit with clear non-zero errors for missing project files and unknown identifiers",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_human_output_and_errors.feature::Command-line generation, simulation, advisor, backplot, and posting commands render human-readable terminal summaries",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_human_output_and_errors.feature::Command-line project, setup, operation, measurement, and validation commands render human-readable terminal summaries",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_human_output_and_errors.feature::Command-line tool, machine, post-processor, material, and sample catalog commands render human-readable terminal tables",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_project_pipeline_and_profiles.feature::Command-line custom post-processor and machine profiles clone, edit, export, import, and protect built-in definitions",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_project_pipeline_and_profiles.feature::Command-line project creation, property updates, machine swaps, shared keep-outs, and canonical saves persist accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_project_pipeline_and_profiles.feature::Command-line project validation, stock simulation metrology and ray probes, G-code builds, CAD reloads, and portable bundle round-trips succeed",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line operation authoring configures all machining strategies, heights, passes, tabs, rest machining, feed optimization, rotary modes, and selections",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line parametric workholding fixtures, modular fixture plates, and flip and soft-jaw wizards resolve with valid geometry",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line setup rotary kinematics, rigid model poses, per-part placements, and standalone model transforms persist accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_setup_op_workholding_commands.feature::Command-line setup stock modes, work coordinate origins, alignments, and stock carryover resolve and persist cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_sketch_and_tool_commands.feature::Command-line 2D sketch authoring rejects invalid parameters and spindle-misaligned feature extraction",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_sketch_and_tool_commands.feature::Command-line 2D sketch creation, primitive authoring, editing, rebuilding, and feature extraction persist accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/cli_sketch_and_tool_commands.feature::Command-line cutting preset authoring, speeds-and-feeds calculation, preset matching, and Fusion library import report consistent parameters",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_and_cli_automation.feature::Automated CAM workflow authors, verifies, and posts a machining job over the local automation server",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_and_cli_automation.feature::Desktop automation inspects live session state, switches camera views, and captures a viewport preview",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation authors and edits parametric sketch shapes including rectangles, circles, slots, polygons, polylines, hole patterns, and engraved text",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation configures 4th-axis rotary setup parameters, stock shapes, work coordinate datums, and part poses accurately",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation places standard workholding fixtures with geometric telemetry and rejects invalid fixture dimensions",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation runs two-sided flip-jig, modular fixture-plate, and soft-jaw workholding wizards with printable jaw export",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation runs volumetric and heightfield stock simulation with ray probes, smooth preview, holding-tab checks, and machined stock export",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_executor_edge_coverage.feature::Local automation verifies multi-tool external G-code across box and cylindrical stock definitions and exports the machined stock mesh",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_full_surface_and_resources.feature::Automation resource catalog and guided machining prompt templates are discoverable and readable",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_full_surface_and_resources.feature::Core automation project, CAD inspection, measurement, reach, and sample catalog tools succeed cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_full_surface_and_resources.feature::Core automation setup, sketch, workholding, and keep-out tools manage machining job structure cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_full_surface_and_resources.feature::Core automation tool library, operation, advisor, backplot, bundle, and validation tools succeed cleanly",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_full_surface_and_resources.feature::Live desktop automation focuses browser items, selects models, focuses setup parts, and opens external G-code in backplot mode",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_http_sessions_and_errors.feature::Local automation server rejects malformed requests, unknown methods, invalid session tokens, disallowed browser origins, and non-local host headers",
-        "p48-m4",
-    ),
-    (
-        "automation/mcp_http_sessions_and_errors.feature::Local automation server returns structured errors for unopened projects, missing identifiers, unknown resources or prompts, and read-only write attempts",
-        "p48-m4",
     ),
     // ── p48-m5 ──
     (

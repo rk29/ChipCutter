@@ -42,6 +42,11 @@ pub fn register(reg: &mut StepRegistry) {
         given_custom_fixture_mesh_file_on_disk,
     );
 
+    reg.given(
+        "the custom fixture model has been added to the setup through the command-line",
+        when_add_custom_fixture_via_cli,
+    );
+
     reg.when_param(
         "I run the command-line {cmd:CliHumanInspectCmd} command in human-readable format",
         when_run_human_inspect_cmd,
@@ -67,25 +72,29 @@ pub fn register(reg: &mut StepRegistry) {
         when_remove_workholding_fixture_via_cli,
     );
 
-    reg.then(
-        "each human-readable command-line inspection output displays clear non-empty terminal summaries matching the project",
-        then_human_inspection_outputs_valid,
+    reg.then_param(
+        "the human-readable {cmd:CliHumanInspectCmd} terminal output reports the expected project summary fields",
+        then_single_human_inspect_output_valid,
+    );
+    reg.then_param(
+        "the human-readable {cmd:CliHumanCatalogCmd} terminal output lists known built-in shop entries",
+        then_single_human_catalog_output_valid,
+    );
+    reg.then_param(
+        "the human-readable {cmd:CliHumanPipelineCmd} terminal output reports the expected execution summary",
+        then_single_human_pipeline_output_valid,
+    );
+    reg.then_param(
+        "the command-line invocation for {case:CliErrorCase} exits non-zero and names the missing resource in stderr",
+        then_single_cli_error_exit_valid,
     );
     reg.then(
-        "each human-readable command-line catalog output displays formatted terminal tables listing available shop entries",
-        then_human_catalog_outputs_valid,
+        "reloading the setup lists the added custom fixture ID in human-readable output",
+        then_custom_fixture_added_persists,
     );
     reg.then(
-        "each human-readable command-line execution output displays clear summaries of toolpaths, simulation, advisor findings, backplot status, and posted G-code",
-        then_human_pipeline_outputs_valid,
-    );
-    reg.then(
-        "each invalid command-line invocation exits with a non-zero status and an actionable error message",
-        then_cli_error_exits_valid,
-    );
-    reg.then(
-        "adding the custom fixture model registers it on the setup and removing it clears the fixture cleanly",
-        then_custom_fixture_lifecycle_valid,
+        "reloading the setup leaves 0 workholding fixtures",
+        then_custom_fixture_removed_leaves_zero,
     );
 }
 
@@ -308,8 +317,46 @@ fn assert_human_non_json_stdout(label: &str, rec: &CliHumanOutputRecord) -> Resu
     Ok(())
 }
 
-/// Verifies Scenario 1 human-readable inspection outputs (`inspect`, `setup-inspect`, `op-inspect`,
-/// `measure`, `validate`).
+/// Verifies a single human-readable CLI inspection command output.
+pub fn verify_single_cli_human_inspect(
+    cmd: CliHumanInspectCmd,
+    rec: &CliHumanOutputRecord,
+    expected_setup_id: &str,
+    expected_op_id: &str,
+) -> Result<(), StepError> {
+    assert_human_non_json_stdout(cmd.as_str(), rec)?;
+    let lower = rec.stdout.to_ascii_lowercase();
+    let matched = match cmd {
+        CliHumanInspectCmd::Inspect => {
+            lower.contains("inspection") && (lower.contains("faces") || lower.contains("solid"))
+        }
+        CliHumanInspectCmd::SetupInspect => {
+            (!expected_setup_id.is_empty() && rec.stdout.contains(expected_setup_id))
+                || lower.contains("setup")
+        }
+        CliHumanInspectCmd::OpInspect => {
+            (!expected_op_id.is_empty() && rec.stdout.contains(expected_op_id))
+                || lower.contains("operation")
+        }
+        CliHumanInspectCmd::Measure => {
+            lower.contains("measurement") || lower.contains("hole") || lower.contains("diameter")
+        }
+        CliHumanInspectCmd::Validate => {
+            lower.contains("valid") || lower.contains("pass") || lower.contains("error")
+        }
+    };
+    if !matched {
+        return Err(StepError::Assertion(format!(
+            "CLI human output for '{}' missing expected summary fields:\n{}",
+            cmd.as_str(),
+            rec.stdout
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies human-readable inspection outputs across all `CliHumanInspectCmd` variants.
+#[cfg(test)]
 pub fn verify_cli_human_inspect_capture(cap: &CliHumanInspectCapture) -> Result<(), StepError> {
     for cmd in CliHumanInspectCmd::ALL {
         let rec = cap.outputs.get(&cmd).ok_or_else(|| {
@@ -318,42 +365,41 @@ pub fn verify_cli_human_inspect_capture(cap: &CliHumanInspectCapture) -> Result<
                 cmd.as_str()
             ))
         })?;
-        assert_human_non_json_stdout(cmd.as_str(), rec)?;
-        let lower = rec.stdout.to_ascii_lowercase();
-        let matched = match cmd {
-            CliHumanInspectCmd::Inspect => {
-                lower.contains("inspection") && (lower.contains("faces") || lower.contains("solid"))
-            }
-            CliHumanInspectCmd::SetupInspect => {
-                (!cap.expected_setup_id.is_empty() && rec.stdout.contains(&cap.expected_setup_id))
-                    || lower.contains("setup")
-            }
-            CliHumanInspectCmd::OpInspect => {
-                (!cap.expected_op_id.is_empty() && rec.stdout.contains(&cap.expected_op_id))
-                    || lower.contains("operation")
-            }
-            CliHumanInspectCmd::Measure => {
-                lower.contains("measurement")
-                    || lower.contains("hole")
-                    || lower.contains("diameter")
-            }
-            CliHumanInspectCmd::Validate => {
-                lower.contains("valid") || lower.contains("pass") || lower.contains("error")
-            }
-        };
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "CLI human output for '{}' missing expected summary fields:\n{}",
-                cmd.as_str(),
-                rec.stdout
-            )));
-        }
+        verify_single_cli_human_inspect(cmd, rec, &cap.expected_setup_id, &cap.expected_op_id)?;
     }
     Ok(())
 }
 
-/// Verifies Scenario 2 human-readable catalog outputs (`tools-list`, `machines-list`, `posts-list`,
-/// `materials-list`, `samples-list`).
+/// Verifies a single human-readable CLI catalog command output.
+pub fn verify_single_cli_human_catalog(
+    cmd: CliHumanCatalogCmd,
+    rec: &CliHumanOutputRecord,
+) -> Result<(), StepError> {
+    assert_human_non_json_stdout(cmd.as_str(), rec)?;
+    let lower = rec.stdout.to_ascii_lowercase();
+    let matched = match cmd {
+        CliHumanCatalogCmd::Tools => {
+            lower.contains("tool") || lower.contains("mm") || lower.contains("endmill")
+        }
+        CliHumanCatalogCmd::Machines => {
+            lower.contains("generic") && (lower.contains("carvera") || lower.contains("milo"))
+        }
+        CliHumanCatalogCmd::Posts => lower.contains("grbl") && lower.contains("linuxcnc"),
+        CliHumanCatalogCmd::Materials => lower.contains("aluminum-6061-t6"),
+        CliHumanCatalogCmd::Samples => lower.contains("01-facing") && lower.contains("wrote"),
+    };
+    if !matched {
+        return Err(StepError::Assertion(format!(
+            "CLI human catalog output for '{}' missing expected shop entries:\n{}",
+            cmd.as_str(),
+            rec.stdout
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies human-readable catalog outputs across all `CliHumanCatalogCmd` variants.
+#[cfg(test)]
 pub fn verify_cli_human_catalog_capture(cap: &CliHumanCatalogCapture) -> Result<(), StepError> {
     for cmd in CliHumanCatalogCmd::ALL {
         let rec = cap.outputs.get(&cmd).ok_or_else(|| {
@@ -362,32 +408,47 @@ pub fn verify_cli_human_catalog_capture(cap: &CliHumanCatalogCapture) -> Result<
                 cmd.as_str()
             ))
         })?;
-        assert_human_non_json_stdout(cmd.as_str(), rec)?;
-        let lower = rec.stdout.to_ascii_lowercase();
-        let matched = match cmd {
-            CliHumanCatalogCmd::Tools => {
-                lower.contains("tool") || lower.contains("mm") || lower.contains("endmill")
-            }
-            CliHumanCatalogCmd::Machines => {
-                lower.contains("generic") && (lower.contains("carvera") || lower.contains("milo"))
-            }
-            CliHumanCatalogCmd::Posts => lower.contains("grbl") && lower.contains("linuxcnc"),
-            CliHumanCatalogCmd::Materials => lower.contains("aluminum-6061-t6"),
-            CliHumanCatalogCmd::Samples => lower.contains("01-facing") && lower.contains("wrote"),
-        };
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "CLI human catalog output for '{}' missing expected shop entries:\n{}",
-                cmd.as_str(),
-                rec.stdout
-            )));
-        }
+        verify_single_cli_human_catalog(cmd, rec)?;
     }
     Ok(())
 }
 
-/// Verifies Scenario 3 human-readable pipeline outputs (`generate`, `sim`, `advisor`,
-/// `verify-gcode`, `post`).
+/// Verifies a single human-readable CLI pipeline execution output.
+pub fn verify_single_cli_human_pipeline(
+    cmd: CliHumanPipelineCmd,
+    rec: &CliHumanOutputRecord,
+) -> Result<(), StepError> {
+    assert_human_non_json_stdout(cmd.as_str(), rec)?;
+    let lower = rec.stdout.to_ascii_lowercase();
+    let matched = match cmd {
+        CliHumanPipelineCmd::Generate => {
+            lower.contains("generat") || lower.contains("pass") || lower.contains("ok")
+        }
+        CliHumanPipelineCmd::Sim => {
+            lower.contains("sim") || lower.contains("stock") || lower.contains("removed")
+        }
+        CliHumanPipelineCmd::Advisor => {
+            lower.contains("advisor") || lower.contains("finding") || lower.contains("machine")
+        }
+        CliHumanPipelineCmd::VerifyGcode => {
+            lower.contains("backplot") || lower.contains("pass") || lower.contains("g-code")
+        }
+        CliHumanPipelineCmd::Post => {
+            lower.contains("wrote") || lower.contains("build") || lower.contains("gcode")
+        }
+    };
+    if !matched {
+        return Err(StepError::Assertion(format!(
+            "CLI human execution output for '{}' missing expected summary details:\n{}",
+            cmd.as_str(),
+            rec.stdout
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies human-readable pipeline outputs across all `CliHumanPipelineCmd` variants.
+#[cfg(test)]
 pub fn verify_cli_human_pipeline_capture(cap: &CliHumanPipelineCapture) -> Result<(), StepError> {
     for cmd in CliHumanPipelineCmd::ALL {
         let rec = cap.outputs.get(&cmd).ok_or_else(|| {
@@ -396,37 +457,65 @@ pub fn verify_cli_human_pipeline_capture(cap: &CliHumanPipelineCapture) -> Resul
                 cmd.as_str()
             ))
         })?;
-        assert_human_non_json_stdout(cmd.as_str(), rec)?;
-        let lower = rec.stdout.to_ascii_lowercase();
-        let matched = match cmd {
-            CliHumanPipelineCmd::Generate => {
-                lower.contains("generat") || lower.contains("pass") || lower.contains("ok")
-            }
-            CliHumanPipelineCmd::Sim => {
-                lower.contains("sim") || lower.contains("stock") || lower.contains("removed")
-            }
-            CliHumanPipelineCmd::Advisor => {
-                lower.contains("advisor") || lower.contains("finding") || lower.contains("machine")
-            }
-            CliHumanPipelineCmd::VerifyGcode => {
-                lower.contains("backplot") || lower.contains("pass") || lower.contains("g-code")
-            }
-            CliHumanPipelineCmd::Post => {
-                lower.contains("wrote") || lower.contains("build") || lower.contains("gcode")
-            }
-        };
-        if !matched {
-            return Err(StepError::Assertion(format!(
-                "CLI human execution output for '{}' missing expected summary details:\n{}",
-                cmd.as_str(),
-                rec.stdout
-            )));
-        }
+        verify_single_cli_human_pipeline(cmd, rec)?;
     }
     Ok(())
 }
 
-/// Verifies Scenario 4 negative CLI error exits across all 6 `CliErrorCase` variants.
+/// Verifies a single negative CLI error-exit invocation.
+pub fn verify_single_cli_error_exit(
+    case: CliErrorCase,
+    rec: &crate::driver::CliErrorExitRecord,
+) -> Result<(), StepError> {
+    if rec.exit_code == 0 {
+        return Err(StepError::Assertion(format!(
+            "expected non-zero exit code for CLI error case '{}', got 0",
+            case.as_str()
+        )));
+    }
+    let combined = format!("{} {}", rec.stderr, rec.stdout).to_ascii_lowercase();
+    if combined.trim().is_empty() {
+        return Err(StepError::Assertion(format!(
+            "CLI error case '{}' exited non-zero ({}) with empty diagnostic message",
+            case.as_str(),
+            rec.exit_code
+        )));
+    }
+    let names_resource = match case {
+        CliErrorCase::MissingProjectFile => {
+            combined.contains("no such file")
+                || combined.contains("not found")
+                || combined.contains("failed")
+                || combined.contains("cannot")
+                || combined.contains("error")
+        }
+        CliErrorCase::UnknownSetupId => {
+            combined.contains("setup") || combined.contains("not found")
+        }
+        CliErrorCase::UnknownOperationId => {
+            combined.contains("operation")
+                || combined.contains("op")
+                || combined.contains("not found")
+        }
+        CliErrorCase::UnknownToolId => combined.contains("tool") || combined.contains("not found"),
+        CliErrorCase::UnknownMachineId => {
+            combined.contains("machine") || combined.contains("not found")
+        }
+        CliErrorCase::UnknownPostId => combined.contains("post") || combined.contains("not found"),
+    };
+    if !names_resource {
+        return Err(StepError::Assertion(format!(
+            "CLI error case '{}' diagnostic does not identify missing resource: stderr='{}' stdout='{}'",
+            case.as_str(),
+            rec.stderr,
+            rec.stdout
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies negative CLI error exits across all 6 `CliErrorCase` variants.
+#[cfg(test)]
 pub fn verify_cli_error_exits_capture(cap: &CliErrorExitsCapture) -> Result<(), StepError> {
     for case in CliErrorCase::ALL {
         let rec = cap.records.get(&case).ok_or_else(|| {
@@ -435,60 +524,13 @@ pub fn verify_cli_error_exits_capture(cap: &CliErrorExitsCapture) -> Result<(), 
                 case.as_str()
             ))
         })?;
-        if rec.exit_code == 0 {
-            return Err(StepError::Assertion(format!(
-                "expected non-zero exit code for CLI error case '{}', got 0",
-                case.as_str()
-            )));
-        }
-        let combined = format!("{} {}", rec.stderr, rec.stdout).to_ascii_lowercase();
-        if combined.trim().is_empty() {
-            return Err(StepError::Assertion(format!(
-                "CLI error case '{}' exited non-zero ({}) with empty diagnostic message",
-                case.as_str(),
-                rec.exit_code
-            )));
-        }
-        let actionable = match case {
-            CliErrorCase::MissingProjectFile => {
-                combined.contains("no such file")
-                    || combined.contains("not found")
-                    || combined.contains("failed")
-                    || combined.contains("cannot")
-                    || combined.contains("error")
-            }
-            CliErrorCase::UnknownSetupId => {
-                combined.contains("setup") || combined.contains("not found")
-            }
-            CliErrorCase::UnknownOperationId => {
-                combined.contains("operation")
-                    || combined.contains("op")
-                    || combined.contains("not found")
-            }
-            CliErrorCase::UnknownToolId => {
-                combined.contains("tool") || combined.contains("not found")
-            }
-            CliErrorCase::UnknownMachineId => {
-                combined.contains("machine") || combined.contains("not found")
-            }
-            CliErrorCase::UnknownPostId => {
-                combined.contains("post") || combined.contains("not found")
-            }
-        };
-        if !actionable {
-            return Err(StepError::Assertion(format!(
-                "CLI error case '{}' diagnostic is not actionable: stderr='{}' stdout='{}'",
-                case.as_str(),
-                rec.stderr,
-                rec.stdout
-            )));
-        }
+        verify_single_cli_error_exit(case, rec)?;
     }
     Ok(())
 }
 
-/// Verifies Scenario 5 custom fixture model attach + remove persistence.
-pub fn verify_cli_custom_fixture_lifecycle_capture(
+/// Verifies that adding a custom fixture model persists and lists it in human-readable output.
+pub fn verify_cli_custom_fixture_added(
     cap: &CliCustomFixtureLifecycleCapture,
 ) -> Result<(), StepError> {
     if !cap.add_exit_zero || cap.added_fixture_id.trim().is_empty() {
@@ -505,13 +547,20 @@ pub fn verify_cli_custom_fixture_lifecycle_capture(
     }
     if !cap.persisted_after_add || !cap.listed_in_human_output {
         return Err(StepError::Assertion(format!(
-            "custom fixture did not persist/list cleanly: persisted={}, listed={}",
+            "custom fixture did not persist/list on setup: persisted={}, listed={}",
             cap.persisted_after_add, cap.listed_in_human_output
         )));
     }
+    Ok(())
+}
+
+/// Verifies that removing an existing custom fixture leaves 0 fixtures on reload.
+pub fn verify_cli_custom_fixture_removed(
+    cap: &CliCustomFixtureLifecycleCapture,
+) -> Result<(), StepError> {
     if !cap.remove_exit_zero || !cap.cleared_after_remove {
         return Err(StepError::Assertion(format!(
-            "CLI workholding remove did not clear fixture cleanly: exit0={}, cleared={}",
+            "CLI workholding remove did not clear fixture: exit0={}, cleared={}",
             cap.remove_exit_zero, cap.cleared_after_remove
         )));
     }
@@ -525,29 +574,130 @@ pub fn verify_cli_custom_fixture_lifecycle_capture(
     Ok(())
 }
 
+/// Verifies custom fixture model attach + remove persistence.
+#[cfg(test)]
+pub fn verify_cli_custom_fixture_lifecycle_capture(
+    cap: &CliCustomFixtureLifecycleCapture,
+) -> Result<(), StepError> {
+    verify_cli_custom_fixture_added(cap)?;
+    verify_cli_custom_fixture_removed(cap)
+}
+
 // ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
 
-fn then_human_inspection_outputs_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_cli_human_inspect_capture(&world.cli_human_errors.inspect)
+fn then_single_human_inspect_output_valid(
+    world: &mut BddWorld,
+    cmd: CliHumanInspectCmd,
+) -> Result<(), StepError> {
+    let rec = world
+        .cli_human_errors
+        .inspect
+        .outputs
+        .get(&cmd)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "missing human-readable inspection output for '{}'",
+                cmd.as_str()
+            ))
+        })?;
+    let expected_setup_id = world.cli_human_errors.inspect.expected_setup_id.clone();
+    let expected_op_id = world.cli_human_errors.inspect.expected_op_id.clone();
+    world.record_observation(
+        format!("cli_human.{}", cmd.as_str()),
+        format!("exit={} stdout_bytes={}", rec.exit_code, rec.stdout.len()),
+    );
+    verify_single_cli_human_inspect(cmd, &rec, &expected_setup_id, &expected_op_id)
 }
 
-fn then_human_catalog_outputs_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_cli_human_catalog_capture(&world.cli_human_errors.catalog)
+fn then_single_human_catalog_output_valid(
+    world: &mut BddWorld,
+    cmd: CliHumanCatalogCmd,
+) -> Result<(), StepError> {
+    let rec = world
+        .cli_human_errors
+        .catalog
+        .outputs
+        .get(&cmd)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "missing human-readable catalog output for '{}'",
+                cmd.as_str()
+            ))
+        })?;
+    world.record_observation(
+        format!("cli_catalog.{}", cmd.as_str()),
+        format!("exit={} stdout_bytes={}", rec.exit_code, rec.stdout.len()),
+    );
+    verify_single_cli_human_catalog(cmd, &rec)
 }
 
-fn then_human_pipeline_outputs_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_cli_human_pipeline_capture(&world.cli_human_errors.pipeline)
+fn then_single_human_pipeline_output_valid(
+    world: &mut BddWorld,
+    cmd: CliHumanPipelineCmd,
+) -> Result<(), StepError> {
+    let rec = world
+        .cli_human_errors
+        .pipeline
+        .outputs
+        .get(&cmd)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "missing human-readable execution output for '{}'",
+                cmd.as_str()
+            ))
+        })?;
+    world.record_observation(
+        format!("cli_pipeline.{}", cmd.as_str()),
+        format!("exit={} stdout_bytes={}", rec.exit_code, rec.stdout.len()),
+    );
+    verify_single_cli_human_pipeline(cmd, &rec)
 }
 
-fn then_cli_error_exits_valid(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_cli_error_exits_capture(&world.cli_human_errors.errors)
+fn then_single_cli_error_exit_valid(
+    world: &mut BddWorld,
+    case: CliErrorCase,
+) -> Result<(), StepError> {
+    let rec = world
+        .cli_human_errors
+        .errors
+        .records
+        .get(&case)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "missing CLI error exit record for '{}'",
+                case.as_str()
+            ))
+        })?;
+    world.record_observation(
+        format!("cli_error.{}", case.as_str()),
+        format!("exit={}", rec.exit_code),
+    );
+    verify_single_cli_error_exit(case, &rec)
 }
 
-fn then_custom_fixture_lifecycle_valid(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_custom_fixture_added_persists(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .cli_human_errors
         .fixture_lifecycle
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("cli_human_errors.fixture_lifecycle".to_string()))?;
-    verify_cli_custom_fixture_lifecycle_capture(cap)
+    world.record_observation("added_fixture_id", cap.added_fixture_id.clone());
+    verify_cli_custom_fixture_added(&cap)
+}
+
+fn then_custom_fixture_removed_leaves_zero(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .cli_human_errors
+        .fixture_lifecycle
+        .clone()
+        .ok_or_else(|| StepError::MissingState("cli_human_errors.fixture_lifecycle".to_string()))?;
+    world.record_observation(
+        "fixture_cleared_after_remove",
+        cap.cleared_after_remove.to_string(),
+    );
+    verify_cli_custom_fixture_removed(&cap)
 }

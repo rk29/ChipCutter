@@ -1193,35 +1193,13 @@ impl BddDriver for McpDriver {
         )
     }
 
-    fn mcp_run_project_cad_reach_tools(
+    fn mcp_run_surface_action(
         &mut self,
+        action: crate::driver::McpSurfaceAction,
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<crate::driver::McpDomainToolsCapture, StepError> {
-        self.mcp_run_project_cad_reach_tools_impl(project, model_bytes)
-    }
-
-    fn mcp_run_setups_workholding_keepouts_tools(
-        &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<crate::driver::McpDomainToolsCapture, StepError> {
-        self.mcp_run_setups_workholding_keepouts_tools_impl(project, model_bytes)
-    }
-
-    fn mcp_run_tools_ops_advisor_backplot_tools(
-        &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<
-        (
-            crate::driver::McpDomainToolsCapture,
-            ProjectDocument,
-            ProjectValidationReport,
-        ),
-        StepError,
-    > {
-        self.mcp_run_tools_ops_advisor_backplot_tools_impl(project, model_bytes)
+    ) -> Result<crate::driver::McpSurfaceActionCapture, StepError> {
+        self.mcp_run_surface_action_impl(action, project, model_bytes)
     }
 
     fn mcp_read_resources(

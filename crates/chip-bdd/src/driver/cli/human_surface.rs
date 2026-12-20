@@ -68,45 +68,7 @@ impl CliDriver {
                 )?,
             ),
             CliHumanInspectCmd::Measure => {
-                // Exercise human-readable entity listing plus bore/pair measurement on the STEP part.
-                let ent_out = run_cli_ok(
-                    &["measure", &step_arg, "--entities"],
-                    "measure --entities (human)",
-                )?;
-                let mut combined = ent_out.stdout.clone();
-                let ent_json: Value = run_cli_json(
-                    &["measure", &step_arg, "--entities", "--json"],
-                    "measure --entities --json (for face ids)",
-                )?;
-                if let Some(holes) = ent_json["logical_holes"].as_array()
-                    && holes.len() >= 2
-                    && let (Some(f1), Some(f2)) = (
-                        holes[0]["representative_face_id"].as_u64(),
-                        holes[1]["representative_face_id"].as_u64(),
-                    )
-                {
-                    let f1_s = f1.to_string();
-                    let bore_out = run_cli_ok(
-                        &["measure", &step_arg, "--bore", &f1_s],
-                        "measure --bore (human)",
-                    )?;
-                    combined.push('\n');
-                    combined.push_str(&bore_out.stdout);
-
-                    let pair_s = format!("{f1},{f2}");
-                    let pair_out = run_cli_ok(
-                        &["measure", &step_arg, "--bores", &pair_s],
-                        "measure --bores (human)",
-                    )?;
-                    combined.push('\n');
-                    combined.push_str(&pair_out.stdout);
-                }
-                return Ok(CliHumanOutputRecord {
-                    command_label: "measure".to_string(),
-                    exit_code: ent_out.exit_code,
-                    stdout: combined,
-                    stderr: ent_out.stderr,
-                });
+                return run_human_measure_cmd(&step_arg);
             }
             CliHumanInspectCmd::Validate => (
                 "validate",
@@ -142,54 +104,9 @@ impl CliDriver {
         let cfg_arg = cfg_dir.to_string_lossy().into_owned();
 
         match cmd {
-            CliHumanCatalogCmd::Tools => {
-                let proj_out = run_cli_ok(
-                    &["tools", "list", "--project", &proj_arg],
-                    "tools list --project (human)",
-                )?;
-                let global_out = run_cli_ok(
-                    &["tools", "list", "--config-dir", &cfg_arg],
-                    "tools list (global human)",
-                )?;
-                Ok(CliHumanOutputRecord {
-                    command_label: "tools list".to_string(),
-                    exit_code: proj_out.exit_code,
-                    stdout: format!("{}\n{}", proj_out.stdout, global_out.stdout),
-                    stderr: proj_out.stderr,
-                })
-            }
-            CliHumanCatalogCmd::Machines => {
-                let list_out = run_cli_ok(
-                    &["machines", "list", "--config-dir", &cfg_arg],
-                    "machines list (human)",
-                )?;
-                let insp_out = run_cli_ok(
-                    &["machines", "inspect", "generic", "--config-dir", &cfg_arg],
-                    "machines inspect (human)",
-                )?;
-                Ok(CliHumanOutputRecord {
-                    command_label: "machines list".to_string(),
-                    exit_code: list_out.exit_code,
-                    stdout: format!("{}\n{}", list_out.stdout, insp_out.stdout),
-                    stderr: list_out.stderr,
-                })
-            }
-            CliHumanCatalogCmd::Posts => {
-                let list_out = run_cli_ok(
-                    &["posts", "list", "--config-dir", &cfg_arg],
-                    "posts list (human)",
-                )?;
-                let insp_out = run_cli_ok(
-                    &["posts", "inspect", "grbl", "--config-dir", &cfg_arg],
-                    "posts inspect (human)",
-                )?;
-                Ok(CliHumanOutputRecord {
-                    command_label: "posts list".to_string(),
-                    exit_code: list_out.exit_code,
-                    stdout: format!("{}\n{}", list_out.stdout, insp_out.stdout),
-                    stderr: list_out.stderr,
-                })
-            }
+            CliHumanCatalogCmd::Tools => run_human_catalog_tools(&proj_arg, &cfg_arg),
+            CliHumanCatalogCmd::Machines => run_human_catalog_machines(&cfg_arg),
+            CliHumanCatalogCmd::Posts => run_human_catalog_posts(&cfg_arg),
             CliHumanCatalogCmd::Materials => {
                 let out = run_cli_ok(&["tools", "materials"], "tools materials (human)")?;
                 Ok(CliHumanOutputRecord {
@@ -199,33 +116,7 @@ impl CliDriver {
                     stderr: out.stderr,
                 })
             }
-            CliHumanCatalogCmd::Samples => {
-                let help_out = run_cli_ok(
-                    &["generate-sample-step", "--help"],
-                    "generate-sample-step --help",
-                )?;
-                let sample_out_path = dir.join("catalog_sample.step");
-                let sample_proj_path = dir.join("catalog_sample.chip.toml");
-                let sample_arg = sample_out_path.to_string_lossy().into_owned();
-                let sample_proj_arg = sample_proj_path.to_string_lossy().into_owned();
-                let gen_out = run_cli_ok(
-                    &[
-                        "generate-sample-step",
-                        &sample_arg,
-                        "--tutorial",
-                        "01-facing",
-                        "--project-out",
-                        &sample_proj_arg,
-                    ],
-                    "generate-sample-step --tutorial 01-facing",
-                )?;
-                Ok(CliHumanOutputRecord {
-                    command_label: "samples list".to_string(),
-                    exit_code: help_out.exit_code,
-                    stdout: format!("{}\n{}", help_out.stdout, gen_out.stdout),
-                    stderr: help_out.stderr,
-                })
-            }
+            CliHumanCatalogCmd::Samples => run_human_catalog_samples(&dir),
         }
     }
 
@@ -312,55 +203,56 @@ impl CliDriver {
         let missing_proj = dir.join("does_not_exist_job.chip.toml");
         let missing_arg = missing_proj.to_string_lossy().into_owned();
 
-        let (label, out) = match case {
+        let (label, args): (&str, Vec<&str>) = match case {
             CliErrorCase::MissingProjectFile => {
-                ("validate <missing>", run_cli(&["validate", &missing_arg]))
+                ("validate <missing>", vec!["validate", &missing_arg])
             }
             CliErrorCase::UnknownSetupId => (
                 "setup inspect --setup unknown",
-                run_cli(&[
+                vec![
                     "setup",
                     "inspect",
                     &proj_arg,
                     "--setup",
                     "no_such_setup_999",
-                ]),
+                ],
             ),
             CliErrorCase::UnknownOperationId => (
                 "op inspect --op unknown",
-                run_cli(&["op", "inspect", &proj_arg, "--op", "no_such_op_999"]),
+                vec!["op", "inspect", &proj_arg, "--op", "no_such_op_999"],
             ),
             CliErrorCase::UnknownToolId => (
                 "tools inspect unknown",
-                run_cli(&[
+                vec![
                     "tools",
                     "inspect",
                     "no_such_tool_999",
                     "--project",
                     &proj_arg,
-                ]),
+                ],
             ),
             CliErrorCase::UnknownMachineId => (
                 "machines inspect unknown",
-                run_cli(&[
+                vec![
                     "machines",
                     "inspect",
                     "no_such_machine_999",
                     "--config-dir",
                     &cfg_arg,
-                ]),
+                ],
             ),
             CliErrorCase::UnknownPostId => (
                 "posts inspect unknown",
-                run_cli(&[
+                vec![
                     "posts",
                     "inspect",
                     "no_such_post_999",
                     "--config-dir",
                     &cfg_arg,
-                ]),
+                ],
             ),
         };
+        let out = run_cli(&args);
 
         Ok(CliErrorExitRecord {
             command_label: label.to_string(),
@@ -472,8 +364,131 @@ impl CliDriver {
         capture.cleared_after_remove = after_rm
             .setups
             .first()
-            .is_some_and(|s| s.fixtures.iter().all(|f| f.id != fix_id));
+            .is_some_and(|s| s.fixtures.is_empty() && s.fixtures.iter().all(|f| f.id != fix_id));
         *project = after_rm;
         Ok(())
     }
+}
+
+fn run_human_measure_cmd(step_arg: &str) -> Result<CliHumanOutputRecord, StepError> {
+    let ent_out = run_cli_ok(
+        &["measure", step_arg, "--entities"],
+        "measure --entities (human)",
+    )?;
+    let mut combined = ent_out.stdout.clone();
+    let ent_json: Value = run_cli_json(
+        &["measure", step_arg, "--entities", "--json"],
+        "measure --entities --json (for face ids)",
+    )?;
+    if let Some(holes) = ent_json["logical_holes"].as_array()
+        && holes.len() >= 2
+        && let (Some(f1), Some(f2)) = (
+            holes[0]["representative_face_id"].as_u64(),
+            holes[1]["representative_face_id"].as_u64(),
+        )
+    {
+        let f1_s = f1.to_string();
+        let bore_out = run_cli_ok(
+            &["measure", step_arg, "--bore", &f1_s],
+            "measure --bore (human)",
+        )?;
+        combined.push('\n');
+        combined.push_str(&bore_out.stdout);
+
+        let pair_s = format!("{f1},{f2}");
+        let pair_out = run_cli_ok(
+            &["measure", step_arg, "--bores", &pair_s],
+            "measure --bores (human)",
+        )?;
+        combined.push('\n');
+        combined.push_str(&pair_out.stdout);
+    }
+    Ok(CliHumanOutputRecord {
+        command_label: "measure".to_string(),
+        exit_code: ent_out.exit_code,
+        stdout: combined,
+        stderr: ent_out.stderr,
+    })
+}
+
+fn run_human_catalog_tools(
+    proj_arg: &str,
+    cfg_arg: &str,
+) -> Result<CliHumanOutputRecord, StepError> {
+    let proj_out = run_cli_ok(
+        &["tools", "list", "--project", proj_arg],
+        "tools list --project (human)",
+    )?;
+    let global_out = run_cli_ok(
+        &["tools", "list", "--config-dir", cfg_arg],
+        "tools list (global human)",
+    )?;
+    Ok(CliHumanOutputRecord {
+        command_label: "tools list".to_string(),
+        exit_code: proj_out.exit_code,
+        stdout: format!("{}\n{}", proj_out.stdout, global_out.stdout),
+        stderr: proj_out.stderr,
+    })
+}
+
+fn run_human_catalog_machines(cfg_arg: &str) -> Result<CliHumanOutputRecord, StepError> {
+    let list_out = run_cli_ok(
+        &["machines", "list", "--config-dir", cfg_arg],
+        "machines list (human)",
+    )?;
+    let insp_out = run_cli_ok(
+        &["machines", "inspect", "generic", "--config-dir", cfg_arg],
+        "machines inspect (human)",
+    )?;
+    Ok(CliHumanOutputRecord {
+        command_label: "machines list".to_string(),
+        exit_code: list_out.exit_code,
+        stdout: format!("{}\n{}", list_out.stdout, insp_out.stdout),
+        stderr: list_out.stderr,
+    })
+}
+
+fn run_human_catalog_posts(cfg_arg: &str) -> Result<CliHumanOutputRecord, StepError> {
+    let list_out = run_cli_ok(
+        &["posts", "list", "--config-dir", cfg_arg],
+        "posts list (human)",
+    )?;
+    let insp_out = run_cli_ok(
+        &["posts", "inspect", "grbl", "--config-dir", cfg_arg],
+        "posts inspect (human)",
+    )?;
+    Ok(CliHumanOutputRecord {
+        command_label: "posts list".to_string(),
+        exit_code: list_out.exit_code,
+        stdout: format!("{}\n{}", list_out.stdout, insp_out.stdout),
+        stderr: list_out.stderr,
+    })
+}
+
+fn run_human_catalog_samples(dir: &Path) -> Result<CliHumanOutputRecord, StepError> {
+    let help_out = run_cli_ok(
+        &["generate-sample-step", "--help"],
+        "generate-sample-step --help",
+    )?;
+    let sample_out_path = dir.join("catalog_sample.step");
+    let sample_proj_path = dir.join("catalog_sample.chip.toml");
+    let sample_arg = sample_out_path.to_string_lossy().into_owned();
+    let sample_proj_arg = sample_proj_path.to_string_lossy().into_owned();
+    let gen_out = run_cli_ok(
+        &[
+            "generate-sample-step",
+            &sample_arg,
+            "--tutorial",
+            "01-facing",
+            "--project-out",
+            &sample_proj_arg,
+        ],
+        "generate-sample-step --tutorial 01-facing",
+    )?;
+    Ok(CliHumanOutputRecord {
+        command_label: "samples list".to_string(),
+        exit_code: help_out.exit_code,
+        stdout: format!("{}\n{}", help_out.stdout, gen_out.stdout),
+        stderr: help_out.stderr,
+    })
 }

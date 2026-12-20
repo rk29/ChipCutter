@@ -1159,91 +1159,14 @@ pub trait BddDriver {
 
     // ── CLI-Surface-Scoped Operations (default: NotApplicableToDriver; implemented on CliDriver) ──
 
-    /// Executes CLI project & setup CRUD commands (`project swap-machine/add-model/remove-model`,
-    /// `setup add/duplicate/reorder/set-rotary/set-post/set-target-bodies/set-stock/set-wcs/remove`).
-    fn cli_run_project_and_setup_crud(
+    /// Executes a single focused CLI parity action (`<= 5` CLI invocations per action).
+    fn cli_run_parity_action(
         &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-        _secondary_step_bytes: &[u8],
-    ) -> Result<(ProjectSetupCrudCapture, ProjectDocument), StepError> {
+        _action: CliParityAction<'_>,
+    ) -> Result<CliParityOutcome, StepError> {
         Err(not_applicable(
             self.kind(),
-            "CLI-only project and setup CRUD commands",
-        ))
-    }
-
-    /// Executes CLI operation & keep-out CRUD commands (`op list/inspect/select/suppress/duplicate/
-    /// edit/reorder/remove`, `keepout add/list/edit/link/unlink/apply-to-setup/remove`).
-    fn cli_run_op_and_keepout_crud(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-        _face_id: u32,
-    ) -> Result<(OpKeepoutCrudCapture, ProjectDocument), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only operation and keep-out CRUD commands",
-        ))
-    }
-
-    /// Executes CLI tool library & cutting preset CRUD commands (`tools materials/list/inspect/
-    /// edit/duplicate/preset/remove/sync-from-machine/prune-unused/remove --force`).
-    fn cli_run_tools_full_crud(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<(ToolsFullCrudCapture, ProjectDocument), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only tool library and preset CRUD commands",
-        ))
-    }
-
-    /// Executes CLI custom fixture model attach/remove, post-processor catalog listing/inspect,
-    /// and sample STEP generation.
-    fn cli_run_workholding_and_samples(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-        _fixture_step_bytes: &[u8],
-    ) -> Result<(WorkholdingSamplesCapture, ProjectDocument), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only workholding model, post listing, and sample STEP generation",
-        ))
-    }
-
-    /// Executes standalone CLI `verify-gcode` across explicitly declared G-code inputs and flags.
-    fn cli_run_verify_gcode_flags(
-        &mut self,
-        _req: &CliVerifyGcodeFlagsRequest,
-    ) -> Result<VerifyGcodeFlagsCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only verify-gcode flag verification",
-        ))
-    }
-
-    /// Executes CLI `validate --generate`, `simulate --benchmark --export-stock-stl`, and
-    /// `measure --entities --bores`.
-    #[allow(clippy::too_many_arguments)]
-    fn cli_run_validate_sim_measure_flags(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-        _expected_d1: f64,
-        _expected_d2: f64,
-        _expected_spacing: f64,
-    ) -> Result<(ValidateSimMeasureCapture, ProjectValidationReport), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only validate/simulate benchmark/measure commands",
+            "CLI-only subcommand parity action",
         ))
     }
 
@@ -1337,47 +1260,14 @@ pub trait BddDriver {
 
     // ── MCP-Surface-Scoped Operations (default: NotApplicableToDriver; implemented on McpDriver) ──
 
-    /// Exercises project lifecycle, CAD inspect, measurement, reach, and sample catalog MCP tools.
-    fn mcp_run_project_cad_reach_tools(
+    /// Executes a single focused MCP tool surface action (`<= 5` tool calls per action).
+    fn mcp_run_surface_action(
         &mut self,
+        _action: McpSurfaceAction,
         _project: &ProjectDocument,
         _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpDomainToolsCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only project/CAD/reach/sample tool surface",
-        ))
-    }
-
-    /// Exercises setup, sketch, workholding, and keep-out MCP tools.
-    fn mcp_run_setups_workholding_keepouts_tools(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpDomainToolsCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only setup/sketch/workholding/keep-out tool surface",
-        ))
-    }
-
-    /// Exercises catalog, tool library, operation, advisor, backplot, bundle, and validate MCP tools.
-    fn mcp_run_tools_ops_advisor_backplot_tools(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<
-        (
-            McpDomainToolsCapture,
-            ProjectDocument,
-            ProjectValidationReport,
-        ),
-        StepError,
-    > {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only catalog/tool/operation/advisor/backplot/bundle/validate tool surface",
-        ))
+    ) -> Result<McpSurfaceActionCapture, StepError> {
+        Err(not_applicable(self.kind(), "MCP-only tool surface action"))
     }
 
     /// Reads MCP static or parameterized setup/operation resources via `resources/list` + `resources/read`.

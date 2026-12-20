@@ -71,16 +71,6 @@ pub struct WorkholdingSamplesCapture {
     pub sample_step_bounds_valid: bool,
 }
 
-/// Explicitly declared G-code inputs for `cli_full_subcommand_parity` Scenario 5 (`L5`).
-#[derive(Debug, Clone)]
-pub struct CliVerifyGcodeFlagsRequest {
-    pub valid_gcode: String,
-    pub rapid_crash_gcode: String,
-    pub inch_fallback_gcode: String,
-    pub abs_arc_gcode: String,
-    pub warning_only_gcode: String,
-}
-
 /// Captured outcome of `cli_full_subcommand_parity` Scenario 5 (`verify-gcode` flags).
 #[derive(Debug, Clone, Default)]
 pub struct VerifyGcodeFlagsCapture {
@@ -113,6 +103,124 @@ pub struct ValidateSimMeasureCapture {
     pub expected_bore2_dia_mm: f64,
     pub measured_spacing_mm: f64,
     pub expected_spacing_mm: f64,
+}
+
+/// Focused capture for `setup create/edit/delete` CLI parity scenario.
+#[derive(Debug, Clone, Default)]
+pub struct CliParitySetupCrudCapture {
+    pub added_setup_id: String,
+    pub wcs_slot_g55_persisted: bool,
+    pub fixed_box_stock_persisted: bool,
+    pub post_override_linuxcnc: bool,
+    pub duplicate_removed: bool,
+}
+
+/// Atomic CLI parity action dispatched through [`crate::driver::BddDriver::cli_run_parity_action`].
+#[derive(Debug)]
+pub enum CliParityAction<'a> {
+    MachineSwap {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    ModelAddRemove {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        secondary_step_bytes: &'a [u8],
+    },
+    SetupCreateEditDelete {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    OpLifecycle {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        face_id: u32,
+    },
+    KeepoutLinkApply {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    ToolsRefuseInUse {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    ToolsForceRemove {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    ToolsEditDupPrune {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    ToolsPresetAndSync {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    PostsListInspect,
+    SamplesGenerate,
+    FixtureAttachRemove {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+        fixture_step_bytes: &'a [u8],
+    },
+    VerifyGcodeValidReportMesh {
+        gcode: &'a str,
+    },
+    VerifyGcodeStrictCrash {
+        gcode: &'a str,
+    },
+    VerifyGcodeInchFallback {
+        gcode: &'a str,
+    },
+    VerifyGcodeAbsArc {
+        gcode: &'a str,
+    },
+    VerifyGcodeStrictWarning {
+        gcode: &'a str,
+    },
+    ValidateGenerate {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    SimBenchmarkExport {
+        project: &'a chip_project::ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+        extra_model_files: &'a BTreeMap<String, Vec<u8>>,
+    },
+    MeasureBores {
+        expected_d1: f64,
+        expected_d2: f64,
+        expected_spacing: f64,
+    },
+}
+
+/// Outcome returned by [`crate::driver::BddDriver::cli_run_parity_action`].
+#[derive(Debug)]
+pub enum CliParityOutcome {
+    ProjectSetup(ProjectSetupCrudCapture, chip_project::ProjectDocument),
+    SetupCrud(CliParitySetupCrudCapture, chip_project::ProjectDocument),
+    OpKeepout(OpKeepoutCrudCapture, chip_project::ProjectDocument),
+    ToolsCrud(ToolsFullCrudCapture, chip_project::ProjectDocument),
+    WorkholdingSamples(
+        WorkholdingSamplesCapture,
+        Option<chip_project::ProjectDocument>,
+    ),
+    VerifyGcode(VerifyGcodeFlagsCapture),
+    ValidateSimMeasure(
+        ValidateSimMeasureCapture,
+        Option<chip_project::ProjectValidationReport>,
+    ),
 }
 
 // ── CLI Human-Readable Output, Error Exits, & Custom Fixture Captures (`p45-m5`) ─────────────────
@@ -177,12 +285,43 @@ pub struct CliCustomFixtureLifecycleCapture {
 // ── MCP Full Surface Captures (`mcp_full_surface_and_resources.feature`) ─────────────────────────
 
 /// Captured outcome of focused MCP core tool domain scenarios (`H3` decomposed).
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
 pub struct McpDomainToolsCapture {
     pub completed_tools: BTreeSet<String>,
     pub bundle_unpacked_exists: bool,
     pub verify_gcode_passed: bool,
     pub project_valid: bool,
+}
+
+/// Focused atomic MCP surface action (`<= 5` tool calls per action).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpSurfaceAction {
+    ProjectLifecycleAndSwap,
+    CadInspectAndMeasure,
+    ReachAnalysis,
+    SampleCatalogList,
+    SetupCrudLifecycle,
+    SketchCreateAndList,
+    WorkholdingViseLifecycle,
+    KeepoutLifecycle,
+    CatalogAndToolLifecycle,
+    OperationCrudLifecycle,
+    AdvisorAndValidate,
+    VerifyGcodeValid,
+    BundlePackUnpack,
+    ProbeReadOnlyMutations,
+    ProbePathTraversalEscapes,
+}
+
+/// Focused outcome from [`crate::driver::BddDriver::mcp_run_surface_action`].
+#[derive(Debug, Clone, Default)]
+pub struct McpSurfaceActionCapture {
+    pub completed_tools: BTreeSet<String>,
+    pub detail: String,
+    pub passed: bool,
+    pub validation_report: Option<chip_project::ProjectValidationReport>,
+    pub readonly_security: Option<McpReadOnlySecurityCapture>,
 }
 
 /// Captured outcome of MCP resource catalog & reads (`7` static + `2` template URIs).

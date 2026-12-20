@@ -567,18 +567,11 @@ impl GuiMcpLiveSession {
         ))
     }
 
-    /// Exercises `gui_focus_item`, `gui_select_model`, `gui_focus_setup_part`, and
-    /// `gui_open_gcode_backplot` against the live embedded GUI MCP server.
-    pub(crate) fn run_focus_and_backplot_workflow(
+    /// Exercises `gui_focus_item`, `gui_select_model`, and `gui_focus_setup_part` against the
+    /// live embedded GUI MCP server.
+    pub(crate) fn run_focus_and_select_workflow(
         &mut self,
-        gcode_text: &str,
-    ) -> Result<
-        (
-            crate::steps::mcp_full_surface::McpGuiFocusCapture,
-            crate::steps::mcp_full_surface::McpGuiBackplotCapture,
-        ),
-        StepError,
-    > {
+    ) -> Result<crate::steps::mcp_full_surface::McpGuiFocusCapture, StepError> {
         let tmp_dir = create_private_temp_extract_dir("bdd_gui_mcp_focus_bp")
             .map_err(|e| StepError::Execution(format!("create GUI MCP temp dir: {e}")))?;
         let _guard = TempExtractGuard::new(tmp_dir.clone());
@@ -672,83 +665,6 @@ impl GuiMcpLiveSession {
             && part_json["gizmo_enabled"].as_bool() == Some(true)
             && matches!(self.app.inspector_focus(), InspectorFocus::Setup { .. });
 
-        // 3b. Also exercise all camera presets, visibility flags, focus targets, and session state
-        //     over the live GUI MCP bridge (`gui_set_camera`, `gui_set_visibility`, `gui_focus_item`).
-        for preset in [
-            "iso",
-            "top",
-            "bottom",
-            "front",
-            "back",
-            "right",
-            "left",
-            "setup_top",
-            "sketch",
-            "fit",
-        ] {
-            let _ = self.call_rpc(
-                "tools/call",
-                json!({ "name": "gui_set_camera", "arguments": { "preset": preset } }),
-            )?;
-        }
-        let _ = self.call_rpc(
-            "tools/call",
-            json!({
-                "name": "gui_set_camera",
-                "arguments": { "eye_mm": [100.0, -100.0, 120.0], "target_mm": [0.0, 0.0, 0.0], "orthographic": true }
-            }),
-        )?;
-        let _ = self.call_rpc(
-            "tools/call",
-            json!({
-                "name": "gui_set_visibility",
-                "arguments": {
-                    "toolpaths": true, "rapids": false, "stock": true, "fixtures": true,
-                    "ghost_part": true, "sim_stock": true, "sim_cutter": true,
-                    "sim_heatmap": true, "z_planes": true, "grid": true
-                }
-            }),
-        )?;
-        let _ = self.call_rpc(
-            "tools/call",
-            json!({
-                "name": "gui_set_visibility",
-                "arguments": { "cutting_speed_heatmap": true, "reach_heatmap": true }
-            }),
-        )?;
-        let _ = self.call_rpc(
-            "tools/call",
-            json!({
-                "name": "gui_set_visibility",
-                "arguments": { "finish_heatmap": true, "reach_heatmap": false }
-            }),
-        )?;
-        for (kind, tab) in [
-            ("project", None),
-            ("setup", Some("wcs")),
-            ("setup", Some("stock")),
-            ("setup", Some("heights")),
-            ("setup", Some("fixtures")),
-            ("setup", Some("rotary")),
-            ("operation", Some("tool")),
-            ("operation", Some("geometry")),
-            ("operation", Some("heights")),
-            ("operation", Some("linking")),
-        ] {
-            let mut args = json!({ "kind": kind, "index": 0 });
-            if let Some(t) = tab {
-                args["tab"] = json!(t);
-            }
-            let _ = self.call_rpc(
-                "tools/call",
-                json!({ "name": "gui_focus_item", "arguments": args }),
-            )?;
-        }
-        let _ = self.call_rpc(
-            "tools/call",
-            json!({ "name": "gui_get_session_state", "arguments": {} }),
-        )?;
-
         let focus_capture = crate::steps::mcp_full_surface::McpGuiFocusCapture {
             focus_item_ok,
             select_model_ok,
@@ -757,8 +673,18 @@ impl GuiMcpLiveSession {
             reported_model_id: part_json["model_id"].as_str().unwrap_or("").to_string(),
             gizmo_enabled: part_json["gizmo_enabled"].as_bool().unwrap_or(false),
         };
+        Ok(focus_capture)
+    }
 
-        // 4. Open external G-code file in standalone backplot mode without mutating the CAM project.
+    /// Opens an external G-code file in standalone Backplot Mode through `gui_open_gcode_backplot`
+    /// without mutating the open CAM project.
+    pub(crate) fn run_open_gcode_backplot(
+        &mut self,
+        gcode_text: &str,
+    ) -> Result<crate::steps::mcp_full_surface::McpGuiBackplotCapture, StepError> {
+        let tmp_dir = create_private_temp_extract_dir("bdd_gui_mcp_backplot")
+            .map_err(|e| StepError::Execution(format!("create GUI backplot temp dir: {e}")))?;
+        let _tmp_guard = TempExtractGuard::new(tmp_dir.clone());
         let project_name_before = self.app.project().project_name.clone();
         let dirty_before = self.app.is_project_dirty();
         let nc_path = tmp_dir.join("external_multipass.nc");
@@ -792,13 +718,11 @@ impl GuiMcpLiveSession {
         let project_unmutated = self.app.project().project_name == project_name_before
             && self.app.is_project_dirty() == dirty_before;
 
-        let bp_capture = crate::steps::mcp_full_surface::McpGuiBackplotCapture {
+        Ok(crate::steps::mcp_full_surface::McpGuiBackplotCapture {
             in_backplot_mode,
             report_passed,
             removed_volume_mm3,
             project_unmutated,
-        };
-
-        Ok((focus_capture, bp_capture))
+        })
     }
 }

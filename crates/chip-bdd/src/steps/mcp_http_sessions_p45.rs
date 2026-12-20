@@ -83,20 +83,28 @@ pub fn register(reg: &mut StepRegistry) {
         then_disconnected_session_removed_others_stay_active,
     );
     reg.then(
-        "the idle session is removed from active tracking before the follow-up request revives its original identity cleanly",
-        then_idle_session_expired_and_revived_cleanly,
+        "the active session count drops to 0 after inactivity expiry",
+        then_idle_session_count_drops_to_zero,
     );
     reg.then(
-        "the local automation server accepts the chunked message, acknowledges the health ping, and completes session initialization cleanly",
-        then_chunked_ping_and_init_succeed,
+        "the follow-up request re-registers the original client identity as 1 active session",
+        then_followup_reregisters_original_client_identity,
     );
     reg.then(
-        "the local automation server rejects every malformed, unknown, invalid-session, cross-origin, and non-local request without modifying project state",
-        then_http_rejections_enforced_without_mutation,
+        "the chunked automation request returns HTTP 200 with the active project name",
+        then_chunked_request_returns_http_200,
     );
     reg.then(
-        "the local automation server returns a structured error for each invalid automation request without altering state",
-        then_executor_errors_structured_without_altering_state,
+        "the health endpoint and ping return HTTP 200 and session initialization returns HTTP 202",
+        then_health_ping_and_init_return_expected_statuses,
+    );
+    reg.then_param(
+        "the local automation server refuses {case:McpHttpRejectCase} with its expected status and leaves the project unchanged",
+        then_single_http_rejection_enforced_without_mutation,
+    );
+    reg.then_param(
+        "the local automation server returns a structured error for {case:McpExecutorErrorCase} without altering state",
+        then_single_executor_error_structured_without_altering_state,
     );
 }
 
@@ -308,8 +316,8 @@ pub fn verify_mcp_http_disconnect_teardown(
     Ok(())
 }
 
-/// Verifies Scenario 2 idle TTL expiry sweep and clean identity revival on follow-up request.
-pub fn verify_mcp_http_idle_expiry_capture(
+/// Verifies that an idle HTTP session drops active count to `0` after TTL expiry.
+pub fn verify_mcp_http_idle_expiry_drops_to_zero(
     cap: &McpHttpIdleExpiryCapture,
 ) -> Result<(), StepError> {
     if cap.active_count_before_expiry != 1 {
@@ -329,6 +337,13 @@ pub fn verify_mcp_http_idle_expiry_capture(
             "expected idle expiry sweep to invoke session-change callback".to_string(),
         ));
     }
+    Ok(())
+}
+
+/// Verifies that a follow-up request revives the expired client identity as `1` active session.
+pub fn verify_mcp_http_idle_followup_revives_identity(
+    cap: &McpHttpIdleExpiryCapture,
+) -> Result<(), StepError> {
     if cap.followup_http_status != 200 || cap.followup_returned_session_id != cap.session_id {
         return Err(StepError::Assertion(format!(
             "expected follow-up request to revive session '{}' with HTTP 200, got status={} sid='{}'",
@@ -351,10 +366,17 @@ pub fn verify_mcp_http_idle_expiry_capture(
     Ok(())
 }
 
-/// Verifies Scenario 3 chunked transfer framing, `/health`, `ping`, and `notifications/initialized`.
-pub fn verify_mcp_http_chunked_ping_capture(
-    cap: &McpHttpChunkedPingCapture,
+/// Verifies idle TTL expiry sweep and identity revival on follow-up request.
+#[cfg(test)]
+pub fn verify_mcp_http_idle_expiry_capture(
+    cap: &McpHttpIdleExpiryCapture,
 ) -> Result<(), StepError> {
+    verify_mcp_http_idle_expiry_drops_to_zero(cap)?;
+    verify_mcp_http_idle_followup_revives_identity(cap)
+}
+
+/// Verifies chunked HTTP `Transfer-Encoding: chunked` JSON-RPC handling.
+pub fn verify_mcp_http_chunked_request(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
     if cap.chunked_http_status != 200
         || !cap.chunked_response_has_result
         || !cap.chunked_project_name_matched
@@ -366,6 +388,13 @@ pub fn verify_mcp_http_chunked_ping_capture(
             cap.chunked_project_name_matched
         )));
     }
+    Ok(())
+}
+
+/// Verifies `/health`, JSON-RPC `ping`, and `initialize` / `notifications/initialized` statuses.
+pub fn verify_mcp_http_health_ping_and_init(
+    cap: &McpHttpChunkedPingCapture,
+) -> Result<(), StepError> {
     if cap.health_http_status != 200 || !cap.health_status_ok {
         return Err(StepError::Assertion(format!(
             "GET /health failed: status={}, ok={}",
@@ -390,7 +419,80 @@ pub fn verify_mcp_http_chunked_ping_capture(
     Ok(())
 }
 
-/// Verifies Scenario 4 HTTP security & JSON-RPC protocol rejections across all 5 cases.
+/// Verifies chunked transfer framing, `/health`, `ping`, and `notifications/initialized`.
+#[cfg(test)]
+pub fn verify_mcp_http_chunked_ping_capture(
+    cap: &McpHttpChunkedPingCapture,
+) -> Result<(), StepError> {
+    verify_mcp_http_chunked_request(cap)?;
+    verify_mcp_http_health_ping_and_init(cap)
+}
+
+/// Verifies a single HTTP security or JSON-RPC protocol rejection probe.
+pub fn verify_single_mcp_http_rejection(
+    case: McpHttpRejectCase,
+    rec: &crate::driver::McpHttpRejectRecord,
+    project_manifest_unchanged: bool,
+) -> Result<(), StepError> {
+    match case {
+        McpHttpRejectCase::MalformedPayload => {
+            let valid_reject = rec.http_status == 400 || rec.jsonrpc_error_code == Some(-32700);
+            if !valid_reject {
+                return Err(StepError::Assertion(format!(
+                    "malformed-payload must return HTTP 400 or JSON-RPC -32700, got status={} code={:?}",
+                    rec.http_status, rec.jsonrpc_error_code
+                )));
+            }
+        }
+        McpHttpRejectCase::UnknownMethod => {
+            if rec.jsonrpc_error_code != Some(-32601) {
+                return Err(StepError::Assertion(format!(
+                    "unknown-method must return JSON-RPC -32601, got status={} code={:?}",
+                    rec.http_status, rec.jsonrpc_error_code
+                )));
+            }
+        }
+        McpHttpRejectCase::InvalidSessionToken => {
+            if rec.http_status != 401 {
+                return Err(StepError::Assertion(format!(
+                    "invalid-session-token must return HTTP 401 Unauthorized, got {}",
+                    rec.http_status
+                )));
+            }
+        }
+        McpHttpRejectCase::DisallowedBrowserOrigin => {
+            if rec.http_status != 403 {
+                return Err(StepError::Assertion(format!(
+                    "disallowed-browser-origin must return HTTP 403 Forbidden, got {}",
+                    rec.http_status
+                )));
+            }
+        }
+        McpHttpRejectCase::NonLocalHostHeader => {
+            if rec.http_status != 403 {
+                return Err(StepError::Assertion(format!(
+                    "non-local-host-header must return HTTP 403 Forbidden, got {}",
+                    rec.http_status
+                )));
+            }
+        }
+    }
+    if rec.error_message.trim().is_empty() {
+        return Err(StepError::Assertion(format!(
+            "rejection probe '{}' returned empty error diagnostic",
+            case.as_str()
+        )));
+    }
+    if !project_manifest_unchanged {
+        return Err(StepError::Assertion(
+            "project manifest changed despite HTTP/protocol rejection".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies HTTP security & JSON-RPC protocol rejections across all 5 cases.
+#[cfg(test)]
 pub fn verify_mcp_http_rejections_capture(cap: &McpHttpRejectionsCapture) -> Result<(), StepError> {
     for case in McpHttpRejectCase::ALL {
         let rec = cap.probes.get(&case).ok_or_else(|| {
@@ -399,65 +501,42 @@ pub fn verify_mcp_http_rejections_capture(cap: &McpHttpRejectionsCapture) -> Res
                 case.as_str()
             ))
         })?;
-        match case {
-            McpHttpRejectCase::MalformedPayload => {
-                let valid_reject = rec.http_status == 400 || rec.jsonrpc_error_code == Some(-32700);
-                if !valid_reject {
-                    return Err(StepError::Assertion(format!(
-                        "malformed-payload must return HTTP 400 or JSON-RPC -32700, got status={} code={:?}",
-                        rec.http_status, rec.jsonrpc_error_code
-                    )));
-                }
-            }
-            McpHttpRejectCase::UnknownMethod => {
-                if rec.jsonrpc_error_code != Some(-32601) {
-                    return Err(StepError::Assertion(format!(
-                        "unknown-method must return JSON-RPC -32601, got status={} code={:?}",
-                        rec.http_status, rec.jsonrpc_error_code
-                    )));
-                }
-            }
-            McpHttpRejectCase::InvalidSessionToken => {
-                if rec.http_status != 401 {
-                    return Err(StepError::Assertion(format!(
-                        "invalid-session-token must return HTTP 401 Unauthorized, got {}",
-                        rec.http_status
-                    )));
-                }
-            }
-            McpHttpRejectCase::DisallowedBrowserOrigin => {
-                if rec.http_status != 403 {
-                    return Err(StepError::Assertion(format!(
-                        "disallowed-browser-origin must return HTTP 403 Forbidden, got {}",
-                        rec.http_status
-                    )));
-                }
-            }
-            McpHttpRejectCase::NonLocalHostHeader => {
-                if rec.http_status != 403 {
-                    return Err(StepError::Assertion(format!(
-                        "non-local-host-header must return HTTP 403 Forbidden, got {}",
-                        rec.http_status
-                    )));
-                }
-            }
-        }
-        if rec.error_message.trim().is_empty() {
-            return Err(StepError::Assertion(format!(
-                "rejection probe '{}' returned empty error diagnostic",
-                case.as_str()
-            )));
-        }
-    }
-    if !cap.project_manifest_unchanged {
-        return Err(StepError::Assertion(
-            "project manifest changed despite HTTP/protocol rejections".to_string(),
-        ));
+        verify_single_mcp_http_rejection(case, rec, cap.project_manifest_unchanged)?;
     }
     Ok(())
 }
 
-/// Verifies Scenario 5 structured MCP executor/resource/prompt negative errors across all 5 cases.
+/// Verifies a single structured MCP executor/resource/prompt negative error probe.
+pub fn verify_single_mcp_executor_error(
+    case: McpExecutorErrorCase,
+    rec: &crate::driver::McpExecutorErrorRecord,
+) -> Result<(), StepError> {
+    if rec.total_probes == 0 || rec.rejected_count != rec.total_probes {
+        return Err(StepError::Assertion(format!(
+            "MCP executor error case '{}' did not reject all probes ({}/{})",
+            case.as_str(),
+            rec.rejected_count,
+            rec.total_probes
+        )));
+    }
+    if rec.error_messages.iter().any(|m| m.trim().is_empty()) {
+        return Err(StepError::Assertion(format!(
+            "MCP executor error case '{}' returned an empty error message: {:?}",
+            case.as_str(),
+            rec.error_messages
+        )));
+    }
+    if !rec.state_unchanged {
+        return Err(StepError::Assertion(format!(
+            "MCP executor error case '{}' altered project state",
+            case.as_str()
+        )));
+    }
+    Ok(())
+}
+
+/// Verifies structured MCP executor/resource/prompt negative errors across all 5 cases.
+#[cfg(test)]
 pub fn verify_mcp_executor_errors_capture(cap: &McpExecutorErrorsCapture) -> Result<(), StepError> {
     for case in McpExecutorErrorCase::ALL {
         let rec = cap.records.get(&case).ok_or_else(|| {
@@ -466,27 +545,7 @@ pub fn verify_mcp_executor_errors_capture(cap: &McpExecutorErrorsCapture) -> Res
                 case.as_str()
             ))
         })?;
-        if rec.total_probes == 0 || rec.rejected_count != rec.total_probes {
-            return Err(StepError::Assertion(format!(
-                "MCP executor error case '{}' did not reject all probes ({}/{})",
-                case.as_str(),
-                rec.rejected_count,
-                rec.total_probes
-            )));
-        }
-        if rec.error_messages.iter().any(|m| m.trim().is_empty()) {
-            return Err(StepError::Assertion(format!(
-                "MCP executor error case '{}' returned an empty error message: {:?}",
-                case.as_str(),
-                rec.error_messages
-            )));
-        }
-        if !rec.state_unchanged {
-            return Err(StepError::Assertion(format!(
-                "MCP executor error case '{}' altered project state",
-                case.as_str()
-            )));
-        }
+        verify_single_mcp_executor_error(case, rec)?;
     }
     Ok(())
 }
@@ -513,25 +572,109 @@ fn then_disconnected_session_removed_others_stay_active(
     verify_mcp_http_disconnect_teardown(cap)
 }
 
-fn then_idle_session_expired_and_revived_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_idle_session_count_drops_to_zero(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .mcp_http_sessions
         .idle_expiry
-        .as_ref()
+        .clone()
         .ok_or_else(|| StepError::MissingState("mcp_http_sessions.idle_expiry".to_string()))?;
-    verify_mcp_http_idle_expiry_capture(cap)
+    world.record_observation(
+        "active_sessions_after_expiry",
+        cap.active_count_after_expiry.to_string(),
+    );
+    verify_mcp_http_idle_expiry_drops_to_zero(&cap)
 }
 
-fn then_chunked_ping_and_init_succeed(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_mcp_http_chunked_ping_capture(&world.mcp_http_sessions.chunked_ping)
-}
-
-fn then_http_rejections_enforced_without_mutation(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_mcp_http_rejections_capture(&world.mcp_http_sessions.rejections)
-}
-
-fn then_executor_errors_structured_without_altering_state(
+fn then_followup_reregisters_original_client_identity(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
-    verify_mcp_executor_errors_capture(&world.mcp_http_sessions.executor_errors)
+    let cap = world
+        .mcp_http_sessions
+        .idle_expiry
+        .clone()
+        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.idle_expiry".to_string()))?;
+    world.record_observation(
+        "revived_client",
+        format!(
+            "{} (active={})",
+            cap.revived_client_name, cap.active_count_after_followup
+        ),
+    );
+    verify_mcp_http_idle_followup_revives_identity(&cap)
+}
+
+fn then_chunked_request_returns_http_200(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world.mcp_http_sessions.chunked_ping.clone();
+    world.record_observation("chunked_http_status", cap.chunked_http_status.to_string());
+    verify_mcp_http_chunked_request(&cap)
+}
+
+fn then_health_ping_and_init_return_expected_statuses(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let cap = world.mcp_http_sessions.chunked_ping.clone();
+    world.record_observation(
+        "http_statuses",
+        format!(
+            "health={} ping={} init={} notif={}",
+            cap.health_http_status,
+            cap.ping_http_status,
+            cap.init_http_status,
+            cap.initialized_notif_http_status
+        ),
+    );
+    verify_mcp_http_health_ping_and_init(&cap)
+}
+
+fn then_single_http_rejection_enforced_without_mutation(
+    world: &mut BddWorld,
+    case: McpHttpRejectCase,
+) -> Result<(), StepError> {
+    let rec = world
+        .mcp_http_sessions
+        .rejections
+        .probes
+        .get(&case)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "missing HTTP rejection probe for '{}'",
+                case.as_str()
+            ))
+        })?;
+    let unchanged = world
+        .mcp_http_sessions
+        .rejections
+        .project_manifest_unchanged;
+    world.record_observation(
+        format!("http_reject.{}", case.as_str()),
+        format!(
+            "status={} jsonrpc_code={:?}",
+            rec.http_status, rec.jsonrpc_error_code
+        ),
+    );
+    verify_single_mcp_http_rejection(case, &rec, unchanged)
+}
+
+fn then_single_executor_error_structured_without_altering_state(
+    world: &mut BddWorld,
+    case: McpExecutorErrorCase,
+) -> Result<(), StepError> {
+    let rec = world
+        .mcp_http_sessions
+        .executor_errors
+        .records
+        .get(&case)
+        .cloned()
+        .ok_or_else(|| {
+            StepError::Assertion(format!(
+                "missing MCP executor error capture for '{}'",
+                case.as_str()
+            ))
+        })?;
+    world.record_observation(
+        format!("executor_error.{}", case.as_str()),
+        format!("rejected={}/{}", rec.rejected_count, rec.total_probes),
+    );
+    verify_single_mcp_executor_error(case, &rec)
 }

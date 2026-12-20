@@ -1,5 +1,5 @@
-//! Typed driver request and outcome DTOs for Wave 2.5 Remediation `p45-r1`
-//! (`behavior/automation/mcp_executor_edge_coverage.feature`).
+//! Typed driver request and outcome DTOs for
+//! `behavior/automation/mcp_executor_edge_coverage.feature`.
 //!
 //! Kept in a dedicated module so `crates/chip-bdd/src/driver/mod.rs` remains compact.
 
@@ -12,7 +12,19 @@ use crate::steps::params::{McpBackplotStockKind, McpFixtureCatalogKind, McpWorkh
 /// Request payload dispatched through `BddDriver::mcp_execute_edge_workflow`.
 #[derive(Debug)]
 pub enum McpEdgeWorkflowRequest<'a> {
-    ConfigureRotaryStockWcsPoses {
+    ConfigureRotaryAndCylinderStock {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    ConfigureWcsDatums {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    ConfigureRigidPoses {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    RejectInvalidRotaryAxis {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
@@ -21,16 +33,40 @@ pub enum McpEdgeWorkflowRequest<'a> {
         model_bytes: Option<(&'a str, &'a [u8])>,
         fixture_kind: McpFixtureCatalogKind,
     },
+    RejectInvalidFixture {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
     RunWorkholdingWizard {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
         wizard_kind: McpWorkholdingWizardKind,
     },
-    AuthorParametricSketches {
+    RejectUnknownWizard {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
-    ManageToolsMachinesPosts {
+    AuthorSketchPrimitives {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    EditSketchEntities {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    ManageSpecialtyCutters {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    ManageCustomMachineProfile {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    ManageCustomPostProfile {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    RejectBuiltinProfileEdits {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
@@ -39,7 +75,19 @@ pub enum McpEdgeWorkflowRequest<'a> {
         model_bytes: Option<(&'a str, &'a [u8])>,
         stock_kind: McpBackplotStockKind,
     },
-    RunExtendedSimulationProbes {
+    RejectInvalidBackplotInput {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    SimRayProbesAndSmoothPreview {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    SimHoldingTabVerification {
+        project: &'a ProjectDocument,
+        model_bytes: Option<(&'a str, &'a [u8])>,
+    },
+    SimExportMachinedStockStl {
         project: &'a ProjectDocument,
         model_bytes: Option<(&'a str, &'a [u8])>,
     },
@@ -55,9 +103,10 @@ pub enum McpEdgeWorkflowOutcome {
     ToolsMachinesPosts(McpProfilesLifecycleCapture),
     BackplotVerified(McpBackplotStockCapture),
     ExtendedSimProbes(McpExtendedSimProbesCapture),
+    RejectionObserved { rejected: bool, detail: String },
 }
 
-/// Outcome of Scenario 1: rotary setup, stock modes, WCS datums, and part poses.
+/// Outcome of rotary setup, stock modes, WCS datums, and part poses.
 #[derive(Debug, Clone, Default)]
 pub struct McpRotarySetupPoseCapture {
     pub rotary_enabled: bool,
@@ -69,7 +118,7 @@ pub struct McpRotarySetupPoseCapture {
     pub invalid_rotary_axis_rejected: bool,
 }
 
-/// Outcome of placing a single catalog fixture kind in Scenario 2.
+/// Outcome of placing a single catalog fixture kind.
 #[derive(Debug, Clone)]
 pub struct McpFixtureCatalogEntry {
     pub kind: McpFixtureCatalogKind,
@@ -80,7 +129,7 @@ pub struct McpFixtureCatalogEntry {
     pub invalid_input_rejected: bool,
 }
 
-/// Outcome of running one workholding wizard in Scenario 3.
+/// Outcome of running one workholding wizard.
 #[derive(Debug, Clone)]
 pub struct McpWizardOutcomeEntry {
     pub wizard: McpWorkholdingWizardKind,
@@ -91,7 +140,7 @@ pub struct McpWizardOutcomeEntry {
     pub invalid_wizard_rejected: bool,
 }
 
-/// Outcome of Scenario 4: full parametric sketch entity authoring & edits.
+/// Outcome of parametric sketch entity authoring & edits.
 #[derive(Debug, Clone, Default)]
 pub struct McpSketchAuthoringCapture {
     pub authored_entity_kinds: BTreeSet<String>,
@@ -104,7 +153,7 @@ pub struct McpSketchAuthoringCapture {
     pub sketch_removed: bool,
 }
 
-/// Outcome of Scenario 5: specialty tools, custom machines, and custom post profiles.
+/// Outcome of specialty tools, custom machines, and custom post profiles.
 #[derive(Debug, Clone, Default)]
 pub struct McpProfilesLifecycleCapture {
     pub added_cutter_kinds: BTreeSet<String>,
@@ -117,7 +166,7 @@ pub struct McpProfilesLifecycleCapture {
     pub builtin_post_edit_rejected: bool,
 }
 
-/// Outcome of verifying one external G-code backplot stock mode in Scenario 6.
+/// Outcome of verifying one external G-code backplot stock mode.
 #[derive(Debug, Clone)]
 pub struct McpBackplotStockCapture {
     pub stock_kind: McpBackplotStockKind,
@@ -130,7 +179,7 @@ pub struct McpBackplotStockCapture {
     pub invalid_input_rejected: bool,
 }
 
-/// Outcome of Scenario 7: extended stock simulation probes, smooth preview, tabs, STL export.
+/// Outcome of extended stock simulation probes, smooth preview, tabs, and STL export.
 #[derive(Debug, Clone, Default)]
 pub struct McpExtendedSimProbesCapture {
     pub tridexel_ray_probe_non_empty: bool,

@@ -1211,85 +1211,11 @@ impl BddDriver for CliDriver {
         )
     }
 
-    fn cli_run_project_and_setup_crud(
+    fn cli_run_parity_action(
         &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
-        secondary_step_bytes: &[u8],
-    ) -> Result<(crate::driver::ProjectSetupCrudCapture, ProjectDocument), StepError> {
-        self.cli_run_project_and_setup_crud_impl(
-            project,
-            model_bytes,
-            extra_model_files,
-            secondary_step_bytes,
-        )
-    }
-
-    fn cli_run_op_and_keepout_crud(
-        &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
-        face_id: u32,
-    ) -> Result<(crate::driver::OpKeepoutCrudCapture, ProjectDocument), StepError> {
-        self.cli_run_op_and_keepout_crud_impl(project, model_bytes, extra_model_files, face_id)
-    }
-
-    fn cli_run_tools_full_crud(
-        &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<(crate::driver::ToolsFullCrudCapture, ProjectDocument), StepError> {
-        self.cli_run_tools_full_crud_impl(project, model_bytes, extra_model_files)
-    }
-
-    fn cli_run_workholding_and_samples(
-        &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
-        fixture_step_bytes: &[u8],
-    ) -> Result<(crate::driver::WorkholdingSamplesCapture, ProjectDocument), StepError> {
-        self.cli_run_workholding_and_samples_impl(
-            project,
-            model_bytes,
-            extra_model_files,
-            fixture_step_bytes,
-        )
-    }
-
-    fn cli_run_verify_gcode_flags(
-        &mut self,
-        req: &crate::driver::CliVerifyGcodeFlagsRequest,
-    ) -> Result<crate::driver::VerifyGcodeFlagsCapture, StepError> {
-        self.cli_run_verify_gcode_flags_impl(req)
-    }
-
-    fn cli_run_validate_sim_measure_flags(
-        &mut self,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
-        expected_d1: f64,
-        expected_d2: f64,
-        expected_spacing: f64,
-    ) -> Result<
-        (
-            crate::driver::ValidateSimMeasureCapture,
-            ProjectValidationReport,
-        ),
-        StepError,
-    > {
-        self.cli_run_validate_sim_measure_flags_impl(
-            project,
-            model_bytes,
-            extra_model_files,
-            expected_d1,
-            expected_d2,
-            expected_spacing,
-        )
+        action: crate::driver::CliParityAction<'_>,
+    ) -> Result<crate::driver::CliParityOutcome, StepError> {
+        self.cli_run_parity_action_impl(action)
     }
 
     fn cli_run_human_inspect_cmd(
