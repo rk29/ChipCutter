@@ -220,7 +220,7 @@ fn when_agent_attempts_read_only_and_modifying_edit(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative unit testing) ─────────────────────────────────────
+// ── Pure Verifiers (public for negative unit testing) ─────────────────────────────────────
 
 /// Verifies Lever A Scenario 1 live query completeness and matching setup/operation/focus state.
 pub fn verify_live_mcp_inspection_query(cap: &GuiMcpInspectionCapture) -> Result<(), StepError> {

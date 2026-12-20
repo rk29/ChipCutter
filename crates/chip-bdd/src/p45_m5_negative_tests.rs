@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 45 Milestone `p45-m5`:
+//! Negative assertion unit tests for Phase 45 Milestone `p45-m5`:
 //! - Verifies all 6 cohesive `StepParam` enums obey strict `kebab-case` and reject invalid tokens.
 //! - Proves every new CLI human-output, negative error-exit, and custom fixture `Then` verifier
 //!   rejects JSON blobs, empty stdout, zero exit codes, generic stderr, or unpersisted fixtures.

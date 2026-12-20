@@ -364,7 +364,7 @@ fn when_run_gui_focus_and_backplot_workflow(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-// ── Public Rule 4 Verifiers & Then Steps ─────────────────────────────────────────────────────────
+// ── Public the reusable step-library rule Verifiers & Then Steps ─────────────────────────────────────────────────────────
 
 /// Verifies a domain tool group capture against its required tool names and valid project state.
 pub fn verify_domain_tools_capture(
@@ -403,7 +403,7 @@ pub fn verify_domain_tools_capture(
     Ok(())
 }
 
-/// Verifies MCP resource catalog & read capture (public for Rule 4 negative tests).
+/// Verifies MCP resource catalog & read capture (public for negative tests).
 pub fn verify_mcp_resources_capture(cap: &McpResourcesCapture) -> Result<(), StepError> {
     for &uri in REQUIRED_STATIC_RESOURCE_URIS {
         if !cap.listed_static_uris.contains(uri) {
@@ -458,7 +458,7 @@ pub fn verify_mcp_resources_capture(cap: &McpResourcesCapture) -> Result<(), Ste
     Ok(())
 }
 
-/// Verifies guided machinist prompt capture (public for Rule 4 negative tests).
+/// Verifies guided machinist prompt capture (public for negative tests).
 pub fn verify_mcp_prompts_capture(cap: &McpPromptsCapture) -> Result<(), StepError> {
     for &name in REQUIRED_GUIDED_PROMPT_NAMES {
         if !cap.listed_prompt_names.contains(name) {
@@ -486,7 +486,7 @@ pub fn verify_mcp_prompts_capture(cap: &McpPromptsCapture) -> Result<(), StepErr
     Ok(())
 }
 
-/// Verifies read-only security & workspace-escape capture (public for Rule 4 tests).
+/// Verifies read-only security & workspace-escape capture (public for the reusable step-library rule tests).
 pub fn verify_readonly_security_capture(cap: &McpReadOnlySecurityCapture) -> Result<(), StepError> {
     if !cap.mutating_calls_refused {
         return Err(StepError::Assertion(
@@ -512,7 +512,7 @@ pub fn verify_readonly_security_capture(cap: &McpReadOnlySecurityCapture) -> Res
     Ok(())
 }
 
-/// Verifies `stdio` transport capture (public for Rule 4 negative tests).
+/// Verifies `stdio` transport capture (public for negative tests).
 pub fn verify_stdio_transport_capture(cap: &McpStdioTransportCapture) -> Result<(), StepError> {
     if !cap.initialize_ok {
         return Err(StepError::Assertion(
@@ -538,7 +538,7 @@ pub fn verify_stdio_transport_capture(cap: &McpStdioTransportCapture) -> Result<
     Ok(())
 }
 
-/// Verifies live desktop focus/select/setup-part capture (public for Rule 4 tests).
+/// Verifies live desktop focus/select/setup-part capture (public for the reusable step-library rule tests).
 pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
     if !cap.focus_item_ok {
         return Err(StepError::Assertion(
@@ -563,7 +563,7 @@ pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) -> Result<()
     Ok(())
 }
 
-/// Verifies live desktop standalone backplot capture (public for Rule 4 tests).
+/// Verifies live desktop standalone backplot capture (public for the reusable step-library rule tests).
 pub fn verify_gui_backplot_capture(cap: &McpGuiBackplotCapture) -> Result<(), StepError> {
     if !cap.in_backplot_mode {
         return Err(StepError::Assertion(

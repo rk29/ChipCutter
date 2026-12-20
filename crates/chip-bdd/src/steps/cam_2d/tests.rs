@@ -1,4 +1,4 @@
-//! Rule 4 negative self-tests for all 14 `cam_2d` verification functions.
+//! negative self-tests for all 14 `cam_2d` verification functions.
 
 use chip_cam::{
     DrillCycleKind, DrillCycleSpec, MotionRole, TabMarker3D, ToolpathBuilder, XyArcMove,

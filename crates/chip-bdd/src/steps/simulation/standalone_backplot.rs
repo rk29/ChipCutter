@@ -890,7 +890,7 @@ fn render_preview_contains_active_line(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Pure Rule 4 verifiers (independently unit-tested with negative tests!)
+// Pure read-only verifiers (independently unit-tested with negative tests!)
 // ─────────────────────────────────────────────────────────────────────────────
 
 pub fn verify_backplot_material_removed(obs: &BackplotRunObservation) -> Result<(), StepError> {

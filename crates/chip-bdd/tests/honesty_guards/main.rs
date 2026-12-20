@@ -1,10 +1,12 @@
-//! Rule 9 Mechanical BDD Honesty & Anti-Pattern Static Guardrails (`p45-m1`).
+//! Mechanical BDD Honesty & Clarity Static Guardrails (`16` automated checks).
 //!
-//! Enforces `behavior/RULES.md` Rules 4, 7, 8, and 9 across `crates/chip-bdd/src/steps/` and
-//! `StepRegistry` on every `cargo test --locked -p chip-bdd` run so Wave 2 milestones
-//! (`p45-m2`–`p45-m7`) can only burn down legacy allowlist entries and can NEVER introduce new
-//! macro-enum bloat, single-variant enums, driver bypasses, unasserted sweeps, GUI state-mutation
-//! shortcuts, or `fn try_*` side-channel interceptors.
+//! Enforces `behavior/RULES.md` across `behavior/**/*.feature`, `crates/chip-bdd/src/`,
+//! `crates/chip-bdd/tests/`, `StepRegistry`, `AGENTS.md`, and `specs/12-behavior-testing.md` on
+//! every `cargo test --locked -p chip-bdd` run so Wave 2 milestones (`p48-m2`–`p48-m5`) can only
+//! burn down per-domain allowlists to `0` and can NEVER introduce regressions.
+
+mod driver_fanout;
+mod gherkin_clarity;
 
 use std::{
     collections::BTreeMap,
@@ -14,43 +16,50 @@ use std::{
 
 use chip_bdd::catalog::ALL_SCENARIOS;
 
-fn steps_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+pub(crate) fn steps_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src/steps")
 }
 
-fn collect_step_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let entries = match fs::read_dir(dir) {
         Ok(rd) => rd,
-        Err(e) => panic!("failed to read steps dir '{}': {e}", dir.display()),
+        Err(e) => panic!("failed to read dir '{}': {e}", dir.display()),
     };
     let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
         if path.is_dir() {
-            collect_step_rs_files(&path, out);
+            collect_rs_files(&path, out);
         } else if path.extension().and_then(|s| s.to_str()) == Some("rs") {
             out.push(path);
         }
     }
 }
 
-fn rel_step_path(root: &Path, file: &Path) -> String {
+pub(crate) fn rel_path_from(root: &Path, file: &Path) -> String {
     file.strip_prefix(root)
         .unwrap_or(file)
         .to_string_lossy()
         .replace('\\', "/")
 }
 
-fn read_step_source(file: &Path) -> String {
+pub(crate) fn read_source(file: &Path) -> String {
     match fs::read_to_string(file) {
         Ok(s) => s,
-        Err(e) => panic!("failed to read step file '{}': {e}", file.display()),
+        Err(e) => panic!("failed to read source file '{}': {e}", file.display()),
     }
 }
 
 /// Strips a trailing `#[cfg(test)]\nmod tests { ... }` unit-test section if present so static
-/// step-body audits focus strictly on production BDD step implementations.
-fn production_step_source(src: &str) -> &str {
+/// step-body audits focus strictly on production BDD code.
+pub(crate) fn production_source(src: &str) -> &str {
     if let Some(pos) = src.find("\n#[cfg(test)]\nmod tests") {
         &src[..pos]
     } else {
@@ -84,7 +93,7 @@ fn check_per_file_allowlist(
     }
     if !violations.is_empty() {
         panic!(
-            "Rule 9 honesty guard `{audit_name}` failed:\n  - {}",
+            "CI honesty guard `{audit_name}` failed:\n  - {}",
             violations.join("\n  - ")
         );
     }
@@ -92,27 +101,25 @@ fn check_per_file_allowlist(
 
 #[test]
 fn frozen_macro_enum_variant_ceilings() {
-    // M1 & M7: Hard non-growth ceilings on legacy macro-enums. Wave 2 milestones may shrink or
-    // completely retire these enums (missing -> 0 <= ceiling); extending any of them fails CI.
+    // Hard non-growth ceilings on legacy macro-enums. Wave 2 milestones ratchet these down as
+    // bundled macros are retired; extending any of them fails CI immediately.
+    // Phase 48 ratchet target: `OpPassModifier`: 112 -> <= 95 by `p48-m6` (retiring legacy
+    // multi-project post/reach/rotary macros in `p48-m2` and `p48-m3`).
     let registry = chip_bdd::build_default_registry();
     let param_types = registry.param_types();
     let checks: &[(&str, usize, &str)] = &[
         (
             "OpPassModifier",
-            112, // Ratcheted down from 118 -> 113 (p45-m1) -> 112 (p45-m4 H13)
-            "M1 (frozen in p45-m1; never extend)",
+            112, // Ratchet target: 112 -> <= 95 by p48-m6 (never extend)
+            "frozen macro-enum ceiling; ratchet down in p48-m2/p48-m3",
         ),
-        ("CliWorkflowKind", 0, "M7 / H6 (retired in p45-m5)"),
-        ("McpToolGroup", 0, "M7 / H3 (retired in p45-m5)"),
-        ("InspectorTabKind", 0, "M7 / H2 (retired in p45-m7)"),
-        ("WorkspaceShortcutKind", 0, "M7 / H2 (retired in p45-m7)"),
-        ("GuiModalKind", 0, "M7 / H2 (retired in p45-m7)"),
-        ("SampleCategoryKind", 5, "M7 / H11 (shrunk 6->5 in p45-m3)"),
-        (
-            "InvalidAssetFixture",
-            10,
-            "M7 / M2 (shrunk 11->10 in p45-m3)",
-        ),
+        ("CliWorkflowKind", 0, "retired workflow-macro enum"),
+        ("McpToolGroup", 0, "retired workflow-macro enum"),
+        ("InspectorTabKind", 0, "retired workflow-macro enum"),
+        ("WorkspaceShortcutKind", 0, "retired workflow-macro enum"),
+        ("GuiModalKind", 0, "retired workflow-macro enum"),
+        ("SampleCategoryKind", 5, "shrunk ceiling; never extend"),
+        ("InvalidAssetFixture", 10, "shrunk ceiling; never extend"),
     ];
 
     let mut violations = Vec::new();
@@ -120,30 +127,30 @@ fn frozen_macro_enum_variant_ceilings() {
         let actual = param_types.get(name).map_or(0, |spec| spec.variants.len());
         if actual > ceiling {
             violations.push(format!(
-                "`{name}` has {actual} variants, exceeding Phase 45 honesty ceiling {ceiling} ({note})"
+                "`{name}` has {actual} variants, exceeding honesty ceiling {ceiling} ({note})"
             ));
         }
     }
     assert!(
         violations.is_empty(),
-        "Phase 45 frozen macro-enum ceiling(s) breached:\n  - {}",
+        "Frozen macro-enum ceiling(s) breached:\n  - {}",
         violations.join("\n  - ")
     );
 }
 
 #[test]
 fn no_single_variant_step_param_enums_and_enum_hygiene() {
-    // Rule 4 & Rule 9 #4 (L1, M1, M7):
+    // Enum cohesion & reuse hygiene (per `behavior/RULES.md`):
     // - Zero single-variant StepParam enums allowed globally.
     // - Legacy >8-variant enums with >50% single-use variants are explicitly allowlisted below
-    //   so no new catch-all enum can be introduced in Wave 2.
+    //   so no new catch-all enum can be introduced.
     const LEGACY_SINGLE_USE_HEAVY_ENUMS: &[&str] = &[
-        "BoundaryModifier",    // legacy 8/12 single-use (frozen; never extend)
-        "ImportAssetKind",     // p45-m2/p45-m3 — 12/13 single-use
-        "InvalidAssetFault",   // p45-m2/p45-m3 — 14/15 single-use
-        "InvalidAssetFixture", // p45-m2/p45-m3 (M2) — 11/11 single-use
-        "OpPassModifier",      // p45-m1 (M1) — frozen at <=113 (102/113 single-use)
-        "SimDiagnosticKind",   // legacy 6/9 single-use (domain sim diagnostics)
+        "BoundaryModifier",    // frozen legacy ceiling; never extend
+        "ImportAssetKind",     // legacy single-use-heavy enum
+        "InvalidAssetFault",   // legacy single-use-heavy enum
+        "InvalidAssetFixture", // legacy single-use-heavy enum
+        "OpPassModifier",      // frozen macro-enum ceiling (ratchet target <= 95 by p48-m6)
+        "SimDiagnosticKind",   // domain sim diagnostics
     ];
 
     let registry = chip_bdd::build_default_registry();
@@ -151,7 +158,7 @@ fn no_single_variant_step_param_enums_and_enum_hygiene() {
         registry.audit_enum_hygiene(ALL_SCENARIOS, LEGACY_SINGLE_USE_HEAVY_ENUMS)
     {
         panic!(
-            "Rule 9 StepParam enum hygiene audit failed ({}):\n  - {}",
+            "StepParam enum hygiene audit failed ({}):\n  - {}",
             violations.len(),
             violations.join("\n  - ")
         );
@@ -160,43 +167,42 @@ fn no_single_variant_step_param_enums_and_enum_hygiene() {
 
 #[test]
 fn no_direct_generate_project_blocking_in_steps() {
-    // L4 / Rule 9 #3: Zero direct `generate_project_blocking(` calls may exist in `steps/`.
+    // Zero direct `generate_project_blocking(` calls may exist in `steps/` (route via BddDriver).
     let root = steps_root();
     let mut files = Vec::new();
-    collect_step_rs_files(&root, &mut files);
+    collect_rs_files(&root, &mut files);
 
     let mut hits = Vec::new();
     for file in files {
-        let src = read_step_source(&file);
-        let code = production_step_source(&src);
+        let src = read_source(&file);
+        let code = production_source(&src);
         if code.contains("generate_project_blocking(") {
-            hits.push(rel_step_path(&root, &file));
+            hits.push(rel_path_from(&root, &file));
         }
     }
     assert!(
         hits.is_empty(),
-        "Rule 9 / L4 violation: direct `generate_project_blocking(` found in steps/ (route via BddDriver): {:?}",
+        "Driver-routing violation: direct `generate_project_blocking(` found in steps/ (route via BddDriver): {:?}",
         hits
     );
 }
 
 #[test]
 fn no_hand_rolled_driver_kind_match_in_steps() {
-    // M3 / Rule 9 #3: Zero hand-rolled `match world.driver_kind` blocks permitted anywhere in `steps/`.
-    // Legacy `cli_full_parity/*` entries retired in `p45-m5` (H6).
+    // Zero hand-rolled `match world.driver_kind` blocks permitted anywhere in `steps/`.
     const LEGACY_DRIVER_KIND_MATCH_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();
-    collect_step_rs_files(&root, &mut files);
+    collect_rs_files(&root, &mut files);
 
     let mut counts = BTreeMap::new();
     for file in files {
-        let src = read_step_source(&file);
-        let code = production_step_source(&src);
+        let src = read_source(&file);
+        let code = production_source(&src);
         let n = code.matches("match world.driver_kind").count();
         if n > 0 {
-            counts.insert(rel_step_path(&root, &file), n);
+            counts.insert(rel_path_from(&root, &file), n);
         }
     }
     check_per_file_allowlist(
@@ -208,21 +214,20 @@ fn no_hand_rolled_driver_kind_match_in_steps() {
 
 #[test]
 fn no_driver_bypass_server_or_docgen_in_steps() {
-    // Rule 9 #3: Zero direct `McpServer::new` and `chip_cli::docgen` calls permitted in `steps/`.
-    // Legacy `cli_full_parity/*` & `mcp_full_surface.rs` entries retired in `p45-m5` (H3, H4, H6).
+    // Zero direct `McpServer::new` and `chip_cli::docgen` calls permitted in `steps/`.
     const LEGACY_MCP_SERVER_NEW_ALLOWLIST: &[(&str, usize, &str)] = &[];
     const LEGACY_DOCGEN_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();
-    collect_step_rs_files(&root, &mut files);
+    collect_rs_files(&root, &mut files);
 
     let mut mcp_counts = BTreeMap::new();
     let mut docgen_counts = BTreeMap::new();
     for file in files {
-        let src = read_step_source(&file);
-        let code = production_step_source(&src);
-        let rel = rel_step_path(&root, &file);
+        let src = read_source(&file);
+        let code = production_source(&src);
+        let rel = rel_path_from(&root, &file);
         let mcp_n = code.matches("McpServer::new").count();
         if mcp_n > 0 {
             mcp_counts.insert(rel.clone(), mcp_n);
@@ -247,22 +252,21 @@ fn no_driver_bypass_server_or_docgen_in_steps() {
 
 #[test]
 fn no_direct_gui_internal_mutations_or_secondary_apps_in_steps() {
-    // Rule 9 #2: Zero `.project_mut()`, `.global_tools_mut()`, `.prefs_mut()`, and secondary
+    // Zero `.project_mut()`, `.global_tools_mut()`, `.prefs_mut()`, and secondary
     // `new_headless_app()` / `::new_headless(` construction permitted anywhere in `steps/`.
-    // All legacy GUI allowlist entries retired in `p45-m7` (H1, H2, M5).
     const LEGACY_GUI_MUT_ALLOWLIST: &[(&str, usize, &str)] = &[];
     const LEGACY_NEW_HEADLESS_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();
-    collect_step_rs_files(&root, &mut files);
+    collect_rs_files(&root, &mut files);
 
     let mut mut_counts = BTreeMap::new();
     let mut headless_counts = BTreeMap::new();
     for file in files {
-        let src = read_step_source(&file);
-        let code = production_step_source(&src);
-        let rel = rel_step_path(&root, &file);
+        let src = read_source(&file);
+        let code = production_source(&src);
+        let rel = rel_path_from(&root, &file);
         let mut_n = code.matches(".project_mut(").count()
             + code.matches(".global_tools_mut(").count()
             + code.matches(".prefs_mut(").count();
@@ -290,12 +294,13 @@ fn no_direct_gui_internal_mutations_or_secondary_apps_in_steps() {
 
 #[test]
 fn try_interceptor_count_never_regresses() {
-    // M8 / Rule 4: Track every `fn try_` function in `steps/` on a strictly shrinking allowlist
-    // (total reduced below pre-Phase-45 baseline of 58 in p45-m1 after retiring
-    // `post/extended_controls.rs::try_post_extended_controls`).
+    // No hidden `try_*` side-channel interceptors (per `behavior/RULES.md`):
+    // Track every `fn try_` function in `steps/` on a strictly shrinking allowlist.
+    // Phase 48 ratchet target: `MAX_TOTAL_TRY_FNS`: 49 -> <= 35 by `p48-m6` as legacy
+    // dual-project and pass-hook interceptors are retired across `p48-m2`–`p48-m5`.
     const MAX_TOTAL_TRY_FNS: usize = 49;
     const LEGACY_TRY_FN_ALLOWLIST: &[(&str, usize, &str)] = &[
-        ("cad/mesh_formats_p44.rs", 2, "p45-m2/p45-m3 (H8/H9)"),
+        ("cad/mesh_formats_p44.rs", 2, "p48-m2"),
         ("cam_2d/mod.rs", 1, "legacy hook (never extend)"),
         (
             "cam_2d/tools_and_fusion.rs",
@@ -320,57 +325,49 @@ fn try_interceptor_count_never_regresses() {
             "contextual enum sub-dispatch",
         ),
         ("fixture_plate.rs", 2, "legacy hook (never extend)"),
-        ("keepout_reach/mod.rs", 3, "p45-m4 (H13 reduced 7->3)"),
-        ("keepout_reach/reach_advisor.rs", 4, "p45-m4 (H13)"),
+        ("keepout_reach/mod.rs", 3, "p48-m3"),
+        ("keepout_reach/reach_advisor.rs", 4, "p48-m3"),
         (
             "orientation_workholding.rs",
             4,
             "legacy hook (never extend)",
         ),
-        (
-            "post/dialects_and_split.rs",
-            1,
-            "legacy hook (never extend)",
-        ),
-        ("post/mod.rs", 1, "legacy hook (never extend)"),
-        ("post/profile_guards.rs", 1, "legacy hook (never extend)"),
-        ("post/thread_mill.rs", 1, "legacy hook (never extend)"),
-        ("project.rs", 1, "legacy hook (never extend)"),
-        ("project_p44.rs", 1, "p45-m3 (H11/M2 reduced 4->1)"),
+        ("post/dialects_and_split.rs", 1, "p48-m2"),
+        ("post/mod.rs", 1, "p48-m2"),
+        ("post/profile_guards.rs", 1, "p48-m2"),
+        ("post/thread_mill.rs", 1, "p48-m2"),
+        ("project.rs", 1, "p48-m2"),
+        ("project_p44.rs", 1, "p48-m2"),
         (
             "setups/expanded_workholding.rs",
             1,
             "legacy hook (never extend)",
         ),
         ("setups/mod.rs", 1, "legacy hook (never extend)"),
-        ("simulation/mod.rs", 1, "legacy hook (never extend)"),
-        (
-            "simulation/volumetric_and_collision.rs",
-            3,
-            "legacy hook (never extend)",
-        ),
-        ("sketches.rs", 1, "legacy hook (never extend)"),
-        ("sketches_p44.rs", 1, "p45-m2 (H10)"),
+        ("simulation/mod.rs", 1, "p48-m2"),
+        ("simulation/volumetric_and_collision.rs", 3, "p48-m2"),
+        ("sketches.rs", 1, "p48-m3"),
+        ("sketches_p44.rs", 1, "p48-m3"),
     ];
 
     let root = steps_root();
     let mut files = Vec::new();
-    collect_step_rs_files(&root, &mut files);
+    collect_rs_files(&root, &mut files);
 
     let mut counts = BTreeMap::new();
     let mut total = 0usize;
     for file in files {
-        let src = read_step_source(&file);
-        let code = production_step_source(&src);
+        let src = read_source(&file);
+        let code = production_source(&src);
         let n = code.matches("fn try_").count();
         if n > 0 {
             total += n;
-            counts.insert(rel_step_path(&root, &file), n);
+            counts.insert(rel_path_from(&root, &file), n);
         }
     }
     assert!(
         total <= MAX_TOTAL_TRY_FNS,
-        "Rule 4 / M8 violation: total `fn try_` count {total} exceeds ceiling {MAX_TOTAL_TRY_FNS}"
+        "Hidden `fn try_` interceptor ceiling breached: {total} exceeds ceiling {MAX_TOTAL_TRY_FNS} (Phase 48 target: <= 35 by p48-m6)"
     );
     check_per_file_allowlist(
         "try_interceptor_count_never_regresses",
@@ -381,30 +378,26 @@ fn try_interceptor_count_never_regresses() {
 
 #[test]
 fn no_unasserted_envelope_or_fallible_sweeps_in_steps() {
-    // H7 & Rule 9 #1:
+    // Truthful specs & zero unasserted sweeps (per `behavior/RULES.md`):
     // 1. Zero `AnalyticCutterEnvelope` or `let _ = env.` sweeps anywhere in `steps/`.
-    // 2. Zero unasserted `let _ =` discards over fallible server/driver/CLI/geometry sweeps
-    //    outside the strictly scoped legacy files scheduled for cleanup in `p45-m2`, `p45-m5`,
-    //    and `p45-m7`.
+    // 2. Zero unasserted `let _ =` discards over fallible server/driver/CLI/geometry sweeps.
     const LEGACY_UNASSERTED_DISCARD_ALLOWLIST: &[(&str, usize, &str)] = &[];
 
     let root = steps_root();
     let mut files = Vec::new();
-    collect_step_rs_files(&root, &mut files);
+    collect_rs_files(&root, &mut files);
 
     let mut env_hits = Vec::new();
     let mut discard_counts = BTreeMap::new();
     for file in files {
-        let src = read_step_source(&file);
-        let code = production_step_source(&src);
-        let rel = rel_step_path(&root, &file);
+        let src = read_source(&file);
+        let code = production_source(&src);
+        let rel = rel_path_from(&root, &file);
 
         if code.contains("AnalyticCutterEnvelope") || code.contains("let _ = env.") {
             env_hits.push(rel.clone());
         }
 
-        // Scan every `let _ = ...;` statement in production step code for unasserted fallible
-        // server/driver/import/CLI/geometry discards.
         let mut idx = 0usize;
         let mut unasserted = 0usize;
         while let Some(pos) = code[idx..].find("let _ =") {
@@ -441,7 +434,7 @@ fn no_unasserted_envelope_or_fallible_sweeps_in_steps() {
 
     assert!(
         env_hits.is_empty(),
-        "Rule 8 / H7 violation: `AnalyticCutterEnvelope` / `let _ = env.` sweep found in steps/: {:?}",
+        "Coverage-padding violation: `AnalyticCutterEnvelope` / `let _ = env.` sweep found in steps/: {:?}",
         env_hits
     );
     check_per_file_allowlist(
@@ -449,4 +442,61 @@ fn no_unasserted_envelope_or_fallible_sweeps_in_steps() {
         &discard_counts,
         LEGACY_UNASSERTED_DISCARD_ALLOWLIST,
     );
+}
+
+#[test]
+fn no_brittle_rule_number_citations() {
+    // Referencing hygiene (per `PLANNING.md` & `behavior/RULES.md`):
+    // Zero hardcoded numeric behavior-testing rule citations across `crates/chip-bdd/`,
+    // `AGENTS.md`, and `specs/12-behavior-testing.md` (`0` allowlist entries from Day 1).
+    let root = repo_root();
+    let mut files = Vec::new();
+    collect_rs_files(&root.join("crates/chip-bdd/src"), &mut files);
+    collect_rs_files(&root.join("crates/chip-bdd/tests"), &mut files);
+    files.push(root.join("crates/chip-bdd/build.rs"));
+    files.push(root.join("AGENTS.md"));
+    files.push(root.join("specs/12-behavior-testing.md"));
+
+    let mut violations = Vec::new();
+    for file in files {
+        let content = read_source(&file);
+        let rel = rel_path_from(&root, &file);
+        for (line_idx, line) in content.lines().enumerate() {
+            if contains_brittle_rule_number_citation(line) {
+                violations.push(format!("{rel}:{}: {}", line_idx + 1, line.trim()));
+            }
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "Brittle numeric behavior-testing rule citation(s) detected ({}); refer to `behavior/RULES.md` or a descriptive phrase instead:\n  - {}",
+        violations.len(),
+        violations.join("\n  - ")
+    );
+}
+
+fn contains_brittle_rule_number_citation(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i + 5 < bytes.len() {
+        let word_start = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if word_start && &bytes[i..i + 4] == b"Rule" {
+            let mut j = i + 4;
+            if j < bytes.len() && bytes[j] == b's' {
+                j += 1;
+            }
+            if j + 1 < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'-') {
+                let mut k = j;
+                while k < bytes.len() && (bytes[k] == b' ' || bytes[k] == b'-') {
+                    k += 1;
+                }
+                if k < bytes.len() && bytes[k].is_ascii_digit() {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
 }

@@ -2,7 +2,7 @@
 //! semantic [`SetupTag`] / [`OpTag`] registries, [`OpContextParams`], and [`ContextSimPlan`].
 //!
 //! Decouples composable Gherkin `Given`/`And` steps from brittle positional indices and
-//! hardcoded geometry constants while preserving Rule 1 (`GenCtx`-generated dimensions)
+//! hardcoded geometry constants while preserving equivalence-class value discipline (`GenCtx`-generated dimensions)
 //! and multi-driver (`InProcess`, `CLI`, `GUI`) parity.
 
 use std::collections::BTreeMap;
@@ -172,7 +172,7 @@ pub enum ModelFormat {
     Step,
 }
 
-/// Finite Rule-1 equivalence-class catalog of procedural 3D model archetypes used by contextual
+/// Finite equivalence-class catalog of procedural 3D model archetypes used by contextual
 /// BDD scenarios (zero magic numbers in `.feature` files; exact dimensions come from `GenCtx`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ModelArchetype {

@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Wave 2.5 Remediation `p45-r4` (`chip-gui` Part 2).
+//! Negative assertion unit tests for Wave 2.5 Remediation `p45-r4` (`chip-gui` Part 2).
 //!
 //! Proves that:
 //! - Both new `StepParam` enums (`WorkholdingWizardKind`, `SimHeatmapVisualMode`) accept every

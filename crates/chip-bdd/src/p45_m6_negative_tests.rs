@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 45 Milestone `p45-m6` (`chip-gui` Levers A & B:
+//! Negative assertion unit tests for Phase 45 Milestone `p45-m6` (`chip-gui` Levers A & B:
 //! Live Desktop GUI–MCP Bridge workflows and Headless Offscreen `wgpu` 3D Viewport & Gizmo
 //! Rendering).
 //!

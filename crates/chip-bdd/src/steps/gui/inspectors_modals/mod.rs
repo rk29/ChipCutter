@@ -735,7 +735,7 @@ fn when_browse_and_edit_passes_25d_and_specialty(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 1 (`passes-25d-and-specialty`).
+/// Pure read-only verifier for Scenario 1 (`passes-25d-and-specialty`).
 pub fn verify_passes_25d_capture(cap: &Passes25dCapture) -> Result<(), StepError> {
     let required = [
         OperationKind::Facing,
@@ -949,7 +949,7 @@ fn when_browse_and_edit_passes_3d_and_rotary(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 2 (`passes-3d-and-rotary`).
+/// Pure read-only verifier for Scenario 2 (`passes-3d-and-rotary`).
 pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
     let required = [
         OperationKind::Adaptive3D,
@@ -1212,7 +1212,7 @@ fn when_browse_shared_tabs_and_apply_advisor_fix(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 3 (`op-shared-tabs-and-advisor`).
+/// Pure read-only verifier for Scenario 3 (`op-shared-tabs-and-advisor`).
 pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
     for req in [
         OperationTab::Tool,
@@ -1451,7 +1451,7 @@ fn when_browse_and_edit_setup_all_tabs(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 4 (`setup-all-tabs`).
+/// Pure read-only verifier for Scenario 4 (`setup-all-tabs`).
 pub fn verify_setup_all_tabs_capture(cap: &SetupAllTabsCapture) -> Result<(), StepError> {
     for req in [
         SetupTab::Wcs,

@@ -335,7 +335,7 @@ fn then_max_simulated_gouge_within_tolerance(world: &mut BddWorld) -> Result<(),
 }
 
 /// Verifies every simulation result in `sims` contains zero `CriticalError` diagnostics.
-/// Exposed publicly for Rule 4 negative unit tests.
+/// Exposed publicly for negative unit tests.
 pub fn verify_zero_critical_diagnostics_in_results(
     sims: &[crate::driver::DriverSimResult],
     label: &str,
@@ -363,7 +363,7 @@ pub fn verify_zero_critical_diagnostics_in_results(
 }
 
 /// Verifies every simulation result in `sims` contains zero `FixtureCollision` diagnostics.
-/// Exposed publicly for Rule 4 negative unit tests.
+/// Exposed publicly for negative unit tests.
 pub fn verify_zero_fixture_collisions_in_results(
     sims: &[crate::driver::DriverSimResult],
     label: &str,

@@ -285,7 +285,7 @@ fn given_relative_box_stock_for_included_parts(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-/// Public verifier asserting shared stock AABB matches the union of all included parts + allowance (Rule 4).
+/// Public verifier asserting shared stock AABB matches the union of all included parts + allowance (reusable step library).
 pub fn verify_shared_stock_encloses_parts(
     stock_aabb_world: &Aabb3,
     included_part_aabbs: &[Aabb3],
@@ -538,7 +538,7 @@ fn when_generate_toolpaths_for_all_setups(world: &mut BddWorld) -> Result<(), St
 }
 
 /// Public verifier checking a Setup's stock and toolpath enclose ONLY `included_aabb` and stay
-/// completely clear of `excluded_aabb` (Rule 4 negative-testable).
+/// completely clear of `excluded_aabb` (negative-testable).
 pub fn verify_setup_encloses_only_included_part(
     setup_label: &str,
     stock_world: &Aabb3,
@@ -779,7 +779,7 @@ fn then_multimodel_saved_project_preserves_state(world: &mut BddWorld) -> Result
 }
 
 /// Public verifier checking unpacked `.chipz` bundle preserves all part models, per-part placements,
-/// inclusion states, and concrete model files on disk (Rule 4 negative-testable).
+/// inclusion states, and concrete model files on disk (negative-testable).
 pub fn verify_unpacked_chipz_multimodel_state(
     original: &ProjectDocument,
     roundtrip: &DriverBundleRoundtripOutcome,
@@ -954,7 +954,7 @@ fn given_op_encroaching_into_sibling_part(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-/// Public verifier checking a critical `TargetModelGouge` diagnostic names the gouged sibling part (Rule 4).
+/// Public verifier checking a critical `TargetModelGouge` diagnostic names the gouged sibling part (reusable step library).
 pub fn verify_target_part_gouge_identifies_part(
     diagnostics: &[SimDiagnostic],
     expected_part_substring: &str,
@@ -1116,7 +1116,7 @@ fn when_alter_relative_placement_in_setup2(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Public verifier checking carryover relative-placement mismatch warning text (Rule 4).
+/// Public verifier checking carryover relative-placement mismatch warning text (reusable step library).
 pub fn verify_carryover_relative_placement_warning(
     report: &ProjectValidationReport,
 ) -> Result<(), StepError> {

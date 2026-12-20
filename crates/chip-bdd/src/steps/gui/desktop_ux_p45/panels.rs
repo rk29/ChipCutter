@@ -228,7 +228,7 @@ fn when_change_save_prefs_and_reset_layout(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 7 (preferences TOML persistence & layout reset).
+/// Pure read-only verifier for Scenario 7 (preferences TOML persistence & layout reset).
 pub fn verify_prefs_and_layout_reset_capture(
     cap: &PrefsAndLayoutResetCapture,
 ) -> Result<(), StepError> {
@@ -394,7 +394,7 @@ fn when_search_command_palette_and_browse_post_tabs(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 8 (Command Palette & Post-Processor profile tabs).
+/// Pure read-only verifier for Scenario 8 (Command Palette & Post-Processor profile tabs).
 pub fn verify_command_palette_and_post_tabs_capture(
     cap: &CommandPaletteAndPostTabsCapture,
 ) -> Result<(), StepError> {
@@ -481,7 +481,7 @@ fn when_open_about_dialog(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 9 (About dialog version, platform, license & stability).
+/// Pure read-only verifier for Scenario 9 (About dialog version, platform, license & stability).
 pub fn verify_about_dialog_capture(cap: &AboutDialogCapture) -> Result<(), StepError> {
     verify_modal_stability_report("about", &cap.stability)?;
     let joined = cap.rendered_texts.join("\n");
@@ -760,7 +760,7 @@ fn when_review_multi_setup_sim_timeline_and_metrology(
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 10 (multi-setup simulation timeline & metrology cards).
+/// Pure read-only verifier for Scenario 10 (multi-setup simulation timeline & metrology cards).
 pub fn verify_multi_setup_sim_cards_capture(
     cap: &MultiSetupSimCardsCapture,
 ) -> Result<(), StepError> {
@@ -902,7 +902,7 @@ fn when_select_backplot_diagnostic_entry(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 11 (standalone backplot diagnostics G-code line jump).
+/// Pure read-only verifier for Scenario 11 (standalone backplot diagnostics G-code line jump).
 pub fn verify_backplot_diagnostic_jump_capture(
     cap: &BackplotDiagnosticJumpCapture,
 ) -> Result<(), StepError> {

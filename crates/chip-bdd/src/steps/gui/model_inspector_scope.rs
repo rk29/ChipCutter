@@ -427,7 +427,7 @@ fn check_no_tofu_or_banned_glyphs(surface: &str, joined: &str) -> Result<(), Ste
     Ok(())
 }
 
-/// Pure Rule-4 verifier proving the Model Properties inspector exposes project-level model
+/// Pure reusable step-library verifier proving the Model Properties inspector exposes project-level model
 /// details, role, import units, uniform scale controls, and the Setup Inspector navigation link.
 pub fn verify_model_inspector_shows_global_controls(
     cap: &ModelPropertiesInspectCapture,
@@ -459,7 +459,7 @@ pub fn verify_model_inspector_shows_global_controls(
     Ok(())
 }
 
-/// Pure Rule-4 verifier proving the Model Properties inspector omits setup-scoped orientation,
+/// Pure reusable step-library verifier proving the Model Properties inspector omits setup-scoped orientation,
 /// placement, and legacy pose migration controls.
 pub fn verify_model_inspector_omits_setup_pose_controls(
     cap: &ModelPropertiesInspectCapture,
@@ -489,7 +489,7 @@ pub fn verify_model_inspector_omits_setup_pose_controls(
     Ok(())
 }
 
-/// Pure Rule-4 verifier proving the Setup Properties `[WCS & Post]` inspector hosts setup-scoped
+/// Pure reusable step-library verifier proving the Setup Properties `[WCS & Post]` inspector hosts setup-scoped
 /// orientation and placement controls (plus conditional legacy pose migration controls).
 pub fn verify_setup_inspector_displays_pose_controls(
     cap: &SetupPoseInspectCapture,
@@ -528,7 +528,7 @@ pub fn verify_setup_inspector_displays_pose_controls(
     Ok(())
 }
 
-/// Pure Rule-4 verifier proving legacy pose migration copies the saved rigid pose into Setup 1,
+/// Pure reusable step-library verifier proving legacy pose migration copies the saved rigid pose into Setup 1,
 /// clears project-level rigid pose while preserving project scale, and leaves Setup 2 untouched.
 pub fn verify_legacy_pose_migration_outcome(
     cap: &LegacyPoseMigrationCapture,

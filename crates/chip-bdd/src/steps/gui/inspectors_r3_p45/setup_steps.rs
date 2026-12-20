@@ -1,4 +1,4 @@
-//! Step bindings and pure Rule 4 verifiers for
+//! Step bindings and pure the reusable step-library rule verifiers for
 //! `behavior/gui/setup_inspector_tabs_and_fixtures.feature`.
 
 use super::invoke_r3;
@@ -254,9 +254,9 @@ fn when_configure_multipart_placements(world: &mut BddWorld) -> Result<(), StepE
     }
 }
 
-// ── Pure Rule 4 Verifiers (pub for negative assertion tests) ─────────────────────────────────────
+// ── Pure the reusable step-library rule Verifiers (pub for negative assertion tests) ─────────────────────────────────────
 
-/// Pure Rule 4 verifier for Setup Inspector Stock tab (Fixed Box, Cylinders, Relative, Carryover).
+/// Pure read-only verifier for Setup Inspector Stock tab (Fixed Box, Cylinders, Relative, Carryover).
 pub fn verify_setup_stock_steps(steps: &[SetupStockStepCapture]) -> Result<(), StepError> {
     let fixed = steps
         .iter()
@@ -322,7 +322,7 @@ fn then_verify_setup_stock_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     verify_setup_stock_steps(&world.gui_state.inspectors_r3_p45.stock_steps)
 }
 
-/// Pure Rule 4 verifier for Setup Inspector WCS tab (Target Bodies, Pose, Orientation, Origins).
+/// Pure read-only verifier for Setup Inspector WCS tab (Target Bodies, Pose, Orientation, Origins).
 pub fn verify_setup_wcs_capture(
     orient: &SetupWcsOrientationCapture,
     origins: &[SetupWcsOriginStepCapture],
@@ -385,7 +385,7 @@ fn then_verify_setup_wcs_tabs(world: &mut BddWorld) -> Result<(), StepError> {
     verify_setup_wcs_capture(orient, &world.gui_state.inspectors_r3_p45.wcs_origin_steps)
 }
 
-/// Pure Rule 4 verifier for Setup Inspector standard & catalog workholding fixtures.
+/// Pure read-only verifier for Setup Inspector standard & catalog workholding fixtures.
 pub fn verify_setup_fixtures_catalog(cap: &SetupFixturesCatalogCapture) -> Result<(), StepError> {
     if !cap.visibility_and_rapid_avoid_toggled
         || !cap.vise_presets_and_capacity_exercised
@@ -416,7 +416,7 @@ fn then_verify_setup_fixtures_catalog(world: &mut BddWorld) -> Result<(), StepEr
     verify_setup_fixtures_catalog(cap)
 }
 
-/// Pure Rule 4 verifier for Setup Inspector modular fixture plate editor.
+/// Pure read-only verifier for Setup Inspector modular fixture plate editor.
 pub fn verify_setup_fixture_plate(cap: &SetupFixturePlateCapture) -> Result<(), StepError> {
     if !cap.plate_added_via_menu
         || cap.presets_switched_count < 3
@@ -448,7 +448,7 @@ fn then_verify_setup_fixture_plate(world: &mut BddWorld) -> Result<(), StepError
     verify_setup_fixture_plate(cap)
 }
 
-/// Pure Rule 4 verifier for Setup Inspector multi-part placements card.
+/// Pure read-only verifier for Setup Inspector multi-part placements card.
 pub fn verify_setup_multipart_placements(cap: &SetupMultiPartCapture) -> Result<(), StepError> {
     if cap.initial_part_count < 2
         || !cap.excluded_and_reincluded_part

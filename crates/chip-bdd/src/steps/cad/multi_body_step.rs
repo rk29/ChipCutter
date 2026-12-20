@@ -258,7 +258,7 @@ pub(super) fn when_import_multi_body_or_assembly_step(
     Ok(())
 }
 
-/// Public verifier for Scenario 1 & 2 selectable body/instance entries (Rule 4 negative-testable).
+/// Public verifier for Scenario 1 & 2 selectable body/instance entries (negative-testable).
 pub fn verify_multibody_selectable_entries(
     doc: &CadDocument,
     effective_placements: &[SetupPartPlacement],
@@ -306,7 +306,7 @@ pub fn verify_multibody_selectable_entries(
     Ok(())
 }
 
-/// Public verifier for Scenario 1 & 2 relative position & orientation bounds (Rule 4 negative-testable).
+/// Public verifier for Scenario 1 & 2 relative position & orientation bounds (negative-testable).
 pub fn verify_multibody_relative_placements(
     doc: &CadDocument,
     expected: &[ExpectedBodySpec],
@@ -539,7 +539,7 @@ fn when_reposition_targeted_body(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-/// Public verifier checking sibling body AABB remained unchanged after target body move (Rule 4).
+/// Public verifier checking sibling body AABB remained unchanged after target body move (reusable step library).
 pub fn verify_sibling_body_undisturbed(
     composed_doc: &CadDocument,
     sibling_key: &PartKey,
@@ -576,7 +576,7 @@ pub fn verify_sibling_body_undisturbed(
     Ok(())
 }
 
-/// Public verifier checking moved body's bound operation toolpath centroid aligns with new placement (Rule 4).
+/// Public verifier checking moved body's bound operation toolpath centroid aligns with new placement (reusable step library).
 pub fn verify_toolpath_aligned_with_moved_body(
     tp_center_world_xy: DVec2,
     expected_new_center_xy: DVec2,
@@ -871,7 +871,7 @@ fn when_reload_first_model_with_moved_feature(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Public verifier checking reloaded model's op rebound to moved bore and is Dirty (Rule 4).
+/// Public verifier checking reloaded model's op rebound to moved bore and is Dirty (reusable step library).
 pub fn verify_reloaded_model_op_rebound_and_dirty(
     op_a: &Operation,
     reloaded_doc: &CadDocument,
@@ -919,7 +919,7 @@ pub fn verify_reloaded_model_op_rebound_and_dirty(
     Ok(())
 }
 
-/// Public verifier checking untouched sibling model preserved placement, selections, and Clean status (Rule 4).
+/// Public verifier checking untouched sibling model preserved placement, selections, and Clean status (reusable step library).
 pub fn verify_sibling_model_preserved_on_reload(
     project: &ProjectDocument,
     sibling_model_id: &str,

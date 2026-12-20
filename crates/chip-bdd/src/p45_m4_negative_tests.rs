@@ -1,4 +1,4 @@
-//! Milestone `p45-m4` Rule 4 negative assertion tests proving every new or refactored `Then`
+//! Milestone `p45-m4` Negative assertion tests proving every new or refactored `Then`
 //! verifier (`H12` timeline scrub, `H13` per-strategy keep-outs, `chip-stock` GPU 2.5D/shaped
 //! cutter parity, resolution tiers, 90°-indexed carryover, and `chip-cam` extended presets,
 //! bull-nose cusp finishing, external thread milling, adaptive V-Carve, Machinability Advisor,

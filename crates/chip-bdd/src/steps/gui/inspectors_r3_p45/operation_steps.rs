@@ -1,4 +1,4 @@
-//! Step bindings and pure Rule 4 verifiers for
+//! Step bindings and pure the reusable step-library rule verifiers for
 //! `behavior/gui/operation_inspector_tabs_and_passes.feature`.
 
 use super::invoke_r3;
@@ -162,9 +162,9 @@ fn when_drive_op_passes_3d_heights_linking(world: &mut BddWorld) -> Result<(), S
     }
 }
 
-// ── Pure Rule 4 Verifiers ────────────────────────────────────────────────────────────────────────
+// ── Pure the reusable step-library rule Verifiers ────────────────────────────────────────────────────────────────────────
 
-/// Pure Rule 4 verifier for Operation Inspector Tool tab.
+/// Pure read-only verifier for Operation Inspector Tool tab.
 pub fn verify_op_tool_tab(cap: &OpToolTabCapture) -> Result<(), StepError> {
     if !cap.empty_tool_banner_rendered
         || !cap.incompatible_tool_warning_rendered
@@ -197,7 +197,7 @@ fn then_verify_op_tool_tab(world: &mut BddWorld) -> Result<(), StepError> {
     verify_op_tool_tab(cap)
 }
 
-/// Pure Rule 4 verifier for Operation Inspector Geometry, Cutting Area & Keep-Out cards.
+/// Pure read-only verifier for Operation Inspector Geometry, Cutting Area & Keep-Out cards.
 pub fn verify_op_geometry_tab(cap: &OpGeometryCapture) -> Result<(), StepError> {
     if cap.machining_boundary_modes_cycled < 4
         || cap.tool_containment_modes_cycled < 3
@@ -229,7 +229,7 @@ fn then_verify_op_geometry_tab(world: &mut BddWorld) -> Result<(), StepError> {
     verify_op_geometry_tab(cap)
 }
 
-/// Pure Rule 4 verifier for Operation Inspector 2.5D & Specialty Passes tab.
+/// Pure read-only verifier for Operation Inspector 2.5D & Specialty Passes tab.
 pub fn verify_op_passes_25d(cap: &OpPasses25dCapture) -> Result<(), StepError> {
     if !cap.facing_controls_updated
         || !cap.pocket_modes_and_adaptive_card_updated
@@ -260,7 +260,7 @@ fn then_verify_op_passes_25d(world: &mut BddWorld) -> Result<(), StepError> {
     verify_op_passes_25d(cap)
 }
 
-/// Pure Rule 4 verifier for Operation Inspector 3D/Rotary Passes, Heights & Linking tabs.
+/// Pure read-only verifier for Operation Inspector 3D/Rotary Passes, Heights & Linking tabs.
 pub fn verify_op_passes_3d_heights_linking(
     cap: &OpPasses3dHeightsLinkingCapture,
 ) -> Result<(), StepError> {

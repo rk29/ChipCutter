@@ -93,6 +93,10 @@ ChipCutter/
     - **In filenames:** use the 3-digit zero-padded per-phase milestone number inside the phase directory (e.g., `plans/p050-<short-name>/002-something.md`).
 - Milestone plan contents remain unchanged in scope (goals, design/invariants, crate/file ownership, BDD `@ignore` scenarios to untag, and verification commands).
 
+### 2.6 Documentation & Code Referencing Hygiene (Permanent Rule)
+- **No brittle numeric rule citations:** Never cite hardcoded behavior-testing rule numbers (such as `"Rule 4"` or `"Rules 1–9"`) in code comments, docstrings, plans, or specifications — rules may be consolidated or reorganized over time. Refer instead to *"the behavior testing rules (`behavior/RULES.md`)"* or use a descriptive phrase guiding the reader to the relevant principle (for example, *"the contract-stability rule"*, *"the single-target scenario rule"*, or *"the negative-assertion unit test requirement"*).
+- **Descriptive domain names over opaque phase shorthand:** Use meaningful, self-explanatory domain names and descriptions in docs, specs, plans, and code comments rather than opaque `"Phase X style ..."` shorthand (for example, write *"cursor-based contextual composition"* or *"randomized scenario variables"* rather than *"Phase 40 style steps"*). Mentioning *"introduced in Phase X"* is fine when historical context genuinely helps the reader understand provenance, but the concept itself must always be named descriptively.
+
 ---
 
 ## 3. Ongoing Workflow for New Phases & Milestones

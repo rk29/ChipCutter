@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for every consolidated parameterized `Then` template
+//! Negative assertion unit tests for every consolidated parameterized `Then` template
 //! introduced in Milestone `p39-m2` (zero `.unwrap()` / `.expect()` per workspace lints).
 
 use std::sync::Arc;

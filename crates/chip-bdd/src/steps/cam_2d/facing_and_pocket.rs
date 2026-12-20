@@ -1,4 +1,4 @@
-//! Rule 3 BDD steps for 2D Facing boundaries, 2D Pockets (enclosed, outside-boss, narrow,
+//! BDD steps for 2D Facing boundaries, 2D Pockets (enclosed, outside-boss, narrow,
 //! wide inside-out), rectangular holding tabs, and 2D rest machining
 //! (`facing_and_pocket_2d.feature`, `contour_tabs_and_rest.feature`).
 

@@ -1,4 +1,4 @@
-//! Phase 47 closed-set `StepParam` domain enums (`Rule 1`, `Rule 4`, `Rule 9`).
+//! Phase 47 closed-set `StepParam` domain enums (`equivalence-class value discipline`, `the reusable step-library rule`, `CI honesty guard`).
 
 use crate::{registry::StepRegistry, template::StepParam};
 

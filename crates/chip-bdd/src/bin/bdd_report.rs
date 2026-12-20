@@ -12,12 +12,15 @@
 use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromStr as _};
 
 use chip_bdd::{
-    DriverSelection, build_default_registry, catalog::ALL_SCENARIOS, configured_driver_selection,
-    run_default_multi_driver_report,
+    DriverSelection, ScenarioTraceRecord, build_default_registry, catalog::ALL_SCENARIOS,
+    configured_driver_selection, configured_trace_enabled,
+    run_default_multi_driver_report_with_trace,
 };
 
 fn main() -> ExitCode {
     let mut markdown_out: Option<PathBuf> = None;
+    let mut trace_json_out: Option<PathBuf> = None;
+    let mut trace_print = false;
     let mut driver_override: Option<DriverSelection> = None;
     let mut fail_on_unsupported = false;
     let mut fail_on_ignored = false;
@@ -63,9 +66,20 @@ fn main() -> ExitCode {
             "--json" => {
                 json_out = true;
             }
+            "--trace" => {
+                trace_print = true;
+            }
+            "--trace-json" => {
+                if let Some(p) = args.next() {
+                    trace_json_out = Some(PathBuf::from(p));
+                } else {
+                    eprintln!("error: --trace-json requires a file path argument");
+                    return ExitCode::from(2);
+                }
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--step-stats [--json]]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--trace] [--trace-json <path>] [--step-stats [--json]]\n\n\
                      Flags:\n  \
                        --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
@@ -73,6 +87,8 @@ fn main() -> ExitCode {
                                                (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n  \
                        --fail-on-ignored       Exit non-zero if any selected driver reports `Ignored (@ignore) > 0`\n  \
                                                (enforces zero remaining `@ignore` scenarios at phase completion / release)\n  \
+                       --trace                 Print per-scenario variable & execution value logs for all runs\n  \
+                       --trace-json <path>     Write structured JSON execution value logs to `<path>`\n  \
                        --step-stats            Validate templates and print instant catalog step reuse statistics\n  \
                                                without executing scenario bodies\n  \
                        --json                  Emit deterministic JSON output (requires `--step-stats`)\n\n\
@@ -80,6 +96,7 @@ fn main() -> ExitCode {
                        CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
                        CHIP_BDD_SEEDS=<usize>  Iterations per scenario (default: 1)\n  \
+                       CHIP_BDD_TRACE=1        Emit per-scenario execution value logs on passing runs\n  \
                        GITHUB_STEP_SUMMARY     Append Markdown report to GitHub Actions summary"
                 );
                 return ExitCode::SUCCESS;
@@ -150,8 +167,38 @@ fn main() -> ExitCode {
         },
     };
 
-    let report = run_default_multi_driver_report(selection);
+    let capture_trace = trace_print || trace_json_out.is_some() || configured_trace_enabled();
+    let report = run_default_multi_driver_report_with_trace(selection, capture_trace);
     print!("{}", report.format_terminal());
+
+    if trace_print || configured_trace_enabled() {
+        for r in &report.reports {
+            for tr in &r.traces {
+                print!("{}", tr.format_terminal());
+            }
+        }
+    }
+
+    if let Some(path) = trace_json_out {
+        let all_traces: Vec<&ScenarioTraceRecord> = report
+            .reports
+            .iter()
+            .flat_map(|r| r.traces.iter())
+            .collect();
+        match serde_json::to_string_pretty(&all_traces) {
+            Ok(rendered) => {
+                if let Err(e) = fs::write(&path, rendered) {
+                    eprintln!(
+                        "warning: failed to write trace JSON to '{}': {e}",
+                        path.display()
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!("warning: failed to serialize execution traces as JSON: {e}");
+            }
+        }
+    }
 
     let md = report.format_markdown();
     if let Some(path) = markdown_out

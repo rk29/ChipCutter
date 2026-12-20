@@ -545,7 +545,7 @@ fn when_format_machining_readouts_imperial(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── Pure verification helpers (public for Rule 4 negative assertion tests) ───────────────────────
+// ── Pure verification helpers (public for Negative assertion tests) ───────────────────────
 
 /// Verifies every recorded formula evaluation matched its expected millimeter length within `tol_mm`.
 pub fn verify_formula_eval_records(

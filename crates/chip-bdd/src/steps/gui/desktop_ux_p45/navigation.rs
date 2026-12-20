@@ -240,7 +240,7 @@ fn when_cycle_camera_views_and_toggle_projection(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 1 (standard camera views & projection toggle).
+/// Pure read-only verifier for Scenario 1 (standard camera views & projection toggle).
 pub fn verify_camera_views_projection_capture(
     cap: &CameraViewsProjectionCapture,
 ) -> Result<(), StepError> {
@@ -525,7 +525,7 @@ fn when_exercise_all_mouse_navigation_presets(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 2 (mouse navigation presets).
+/// Pure read-only verifier for Scenario 2 (mouse navigation presets).
 pub fn verify_mouse_presets_capture(cap: &MousePresetsCapture) -> Result<(), StepError> {
     for req in MousePreset::ALL {
         let obs = cap
@@ -856,7 +856,7 @@ fn when_exercise_browser_tree_keyboard_nav(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 3 (Project Browser tree keyboard navigation).
+/// Pure read-only verifier for Scenario 3 (Project Browser tree keyboard navigation).
 pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
     if cap.frames_audited < STABILITY_FRAMES {
         return Err(StepError::Assertion(format!(
@@ -1200,7 +1200,7 @@ fn when_pick_lay_flat_face_and_align_edge(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 4 (Lay Flat & Align Edge interactive picking).
+/// Pure read-only verifier for Scenario 4 (Lay Flat & Align Edge interactive picking).
 pub fn verify_face_edge_orient_capture(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
     if !cap.lay_flat_mode_entered {
         return Err(StepError::Assertion(
@@ -1396,7 +1396,7 @@ fn when_place_toe_clamp_and_cylinder_keepout_in_viewport(
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 5 (interactive toe-clamp & cylinder keep-out placement).
+/// Pure read-only verifier for Scenario 5 (interactive toe-clamp & cylinder keep-out placement).
 pub fn verify_fixture_interactive_place_capture(
     cap: &FixtureInteractivePlaceCapture,
 ) -> Result<(), StepError> {
@@ -1647,7 +1647,7 @@ fn when_draw_five_sketch_shapes_interactively(world: &mut BddWorld) -> Result<()
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 6 (interactive 2D sketch primitive drawing).
+/// Pure read-only verifier for Scenario 6 (interactive 2D sketch primitive drawing).
 pub fn verify_interactive_sketch_draw_capture(
     cap: &InteractiveSketchDrawCapture,
 ) -> Result<(), StepError> {

@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 45 Milestone `p45-m7` (`chip-gui` Lever C atomic
+//! Negative assertion unit tests for Phase 45 Milestone `p45-m7` (`chip-gui` Lever C atomic
 //! Desktop UX scenarios + `L2` status bar stability + `M5` pocket/waterline inspector parity).
 //!
 //! Each test proves that the corresponding pure `Then` verifier accepts genuine passing evidence

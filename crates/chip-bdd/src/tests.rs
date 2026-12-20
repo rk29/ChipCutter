@@ -1,5 +1,5 @@
 //! Unit tests for `GenCtx`, `StepRegistry`, and negative assertion tests for the step library
-//! (Rule 4 self-testing — zero `.unwrap()` / `.expect()` per workspace lints).
+//! (step-library self-testing — zero `.unwrap()` / `.expect()` per workspace lints).
 
 use chip_cad::{CadDocument, CadKernel, MonstertruckKernel};
 use chip_cam::{
@@ -130,7 +130,7 @@ fn step_registry_resolves_canonical_aliases_missing_and_ambiguous() {
     ));
 }
 
-// ── Negative assertion unit tests (Rule 4) ───────────────────────────────────────────────────────
+// ── Negative assertion unit tests (reusable step library) ───────────────────────────────────────────────────────
 
 #[test]
 fn negative_step_bounds_and_stray_vertex_assertions_reject_defective_cad() {
@@ -607,6 +607,8 @@ fn ignored_scenario_executes_steps_without_failing_on_error_and_detects_now_pass
         tags: &["cam", "ignore"],
         execution_mode: ExecutionMode::Ignored,
         scenario_name: "Known defect",
+        outline_name: None,
+        example_row: None,
         steps: &[
             StepSpec {
                 kind: StepKind::Given,
@@ -642,6 +644,8 @@ fn ignored_scenario_executes_steps_without_failing_on_error_and_detects_now_pass
         tags: &["cam", "ignore"],
         execution_mode: ExecutionMode::Ignored,
         scenario_name: "Fixed defect",
+        outline_name: None,
+        example_row: None,
         steps: &[
             StepSpec {
                 kind: StepKind::Given,
@@ -744,6 +748,8 @@ fn suite_report_aggregates_active_ignored_and_disabled_counts_and_formats_tables
         tags,
         execution_mode: mode,
         scenario_name: name,
+        outline_name: None,
+        example_row: None,
         steps: match then_step {
             "pass step" => &[
                 StepSpec {
@@ -862,6 +868,8 @@ fn audit_scenarios_allows_unbound_steps_for_ignored_but_rejects_ambiguous_and_ac
         tags: &["setups", "ignore"],
         execution_mode: ExecutionMode::Ignored,
         scenario_name: "Planned scenario",
+        outline_name: None,
+        example_row: None,
         steps: &[
             StepSpec {
                 kind: StepKind::Given,
@@ -898,6 +906,8 @@ fn audit_scenarios_allows_unbound_steps_for_ignored_but_rejects_ambiguous_and_ac
         tags: &["setups", "ignore"],
         execution_mode: ExecutionMode::Ignored,
         scenario_name: "Ignored ambiguous",
+        outline_name: None,
+        example_row: None,
         steps: &[StepSpec {
             kind: StepKind::When,
             text: "shared ambiguous alias",
@@ -917,6 +927,8 @@ fn audit_scenarios_allows_unbound_steps_for_ignored_but_rejects_ambiguous_and_ac
         tags: &["setups"],
         execution_mode: ExecutionMode::Active,
         scenario_name: "Active unbound",
+        outline_name: None,
+        example_row: None,
         steps: &[StepSpec {
             kind: StepKind::Given,
             text: "an unbound future setup precondition",
@@ -942,6 +954,8 @@ fn ignored_scenario_with_unbound_step_reports_ignored_without_failing_suite() {
         tags: &["workholding", "ignore"],
         execution_mode: ExecutionMode::Ignored,
         scenario_name: "Unbound planned scenario",
+        outline_name: None,
+        example_row: None,
         steps: &[
             StepSpec {
                 kind: StepKind::Given,
@@ -1099,6 +1113,8 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
         feature_name: "Multi-Driver Synthetic",
         feature_description: "",
         scenario_name: name,
+        outline_name: None,
+        example_row: None,
         tags: &["cad"],
         execution_mode: ExecutionMode::Active,
         steps,
@@ -1757,6 +1773,8 @@ fn multi_driver_report_has_unsupported_distinguishes_unsupported_from_not_applic
         feature_name: "Parity Gate Synthetic",
         feature_description: "",
         scenario_name: name,
+        outline_name: None,
+        example_row: None,
         tags: &["cad"],
         execution_mode: ExecutionMode::Active,
         steps,
@@ -1960,6 +1978,8 @@ fn step_registry_unused_bindings_and_canonical_p38_m4_negative_assertions() {
         tags: &[],
         execution_mode: ExecutionMode::Active,
         scenario_name: "Checks unused bindings",
+        outline_name: None,
+        example_row: None,
         steps: &[StepSpec {
             kind: StepKind::When,
             text: "I run stock simulation for the setup",

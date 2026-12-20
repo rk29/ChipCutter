@@ -115,11 +115,22 @@ RE_CFG_TEST_MOD = re.compile(
     r"#\[\s*cfg\s*\(\s*test\s*\)\s*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
 )
 RE_TAG = re.compile(r"@[A-Za-z0-9_:-]+")
-RE_SCENARIO = re.compile(r"^Scenario(?: Outline)?:")
+RE_SCENARIO = re.compile(r"^(?:Scenario(?: Outline| Template)?|Example):")
+RE_SCENARIO_OUTLINE = re.compile(r"^Scenario\s+(?:Outline|Template):")
+RE_EXAMPLES = re.compile(r"^(?:Examples|Scenarios):")
 RE_STEP = re.compile(r"^(Given|When|Then|And|But)\s+(.+?)\s*$")
 RE_ASCII_WS = re.compile(r"[ \t\n\x0c\r]+")
 RE_PLACEHOLDER_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 RE_TYPE_IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+RE_VAR_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+RE_VAR_DECL_FLOAT = re.compile(
+    r'^a variable "([a-z][a-z0-9_]*)" with an arbitrary value between ([^\s]+) and ([^\s]+)$'
+)
+RE_VAR_DECL_INT = re.compile(
+    r'^a variable "([a-z][a-z0-9_]*)" with an arbitrary integer between ([^\s]+) and ([^\s]+)$'
+)
+CANONICAL_FLOAT_VAR_STEP = 'a variable "<name>" with an arbitrary value between <low> and <high>'
+CANONICAL_INT_VAR_STEP = 'a variable "<name>" with an arbitrary integer between <low> and <high>'
 RE_IMPL_STEP_PARAM = re.compile(
     r"\bimpl\b(?:\s*<[^>]*>)?\s+(?:[A-Za-z_]\w*::)*StepParam\s+for\s+[A-Za-z_]\w*(?:\s*<[^>]*>)?\s*\{"
 )
@@ -134,9 +145,12 @@ RE_VARIANTS_CONST = re.compile(
 )
 DISALLOWED_PARAM_TYPES = frozenset({"str", "string", "text", "f32", "f64", "float"})
 BUILTIN_INT_TYPES = frozenset({"usize", "u32", "i32"})
+BUILTIN_VAR_TYPES = frozenset({"VarNum", "VarInt"})
 U32_MAX = (1 << 32) - 1
 I32_MIN = -(1 << 31)
 I32_MAX = (1 << 31) - 1
+I64_MIN = -(1 << 63)
+I64_MAX = (1 << 63) - 1
 USIZE_MAX = (1 << 64) - 1
 
 # Release summaries for releases not yet recorded in an existing progression.html
@@ -709,19 +723,93 @@ def bdd_area_for_path(path: str) -> str:
     return "other"
 
 
+def _parse_gherkin_table_row(s: str) -> list[str] | None:
+    """Parse a Gherkin pipe-delimited table row (`| a | b |`) into trimmed cells."""
+    if not (s.startswith("|") and s.endswith("|") and len(s) >= 2):
+        return None
+    cells: list[str] = []
+    buf: list[str] = []
+    i = 1
+    end = len(s) - 1
+    while i < end:
+        ch = s[i]
+        if ch == "\\" and i + 1 < end and s[i + 1] in ("|", "\\", "n"):
+            esc = s[i + 1]
+            buf.append("\n" if esc == "n" else esc)
+            i += 2
+            continue
+        if ch == "|":
+            cells.append("".join(buf).strip())
+            buf.clear()
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _substitute_outline_text(template: str, row_pairs: list[tuple[str, str]]) -> str:
+    """Substitute `<col>` placeholders identically to `crates/chip-bdd/src/outline.rs`."""
+    out = template
+    for col, val in row_pairs:
+        needle = f"<{col}>"
+        if needle in out:
+            out = out.replace(needle, val)
+    return out
+
+
 def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
-    """Return (sloc, active, ignored, disabled, cli_na, gui_na)."""
+    """Return (sloc, active, ignored, disabled, cli_na, gui_na).
+
+    Expands `Scenario Outline:` rows across all `Examples:` tables (merging Feature + Rule +
+    Outline + Examples tags) identically to `crates/chip-bdd/build.rs`.
+    """
     fsl = active = ignored = disabled = cli_na = gui_na = 0
     feature_tags: set[str] = set()
     rule_tags: set[str] = set()
     pending_tags: set[str] = set()
     seen_feature = False
+    in_rule = False
+    in_docstring = False
+    section: str | None = None
+    feature_bg_steps: list[str] = []
+    rule_bg_steps: list[str] = []
     cur_active = False
     cur_cli_na = False
+    outline_tags: set[str] = set()
+    outline_steps: list[str] = []
+    examples_tags: set[str] = set()
+    examples_headers: list[str] | None = None
+
+    def count_one(eff_tags: set[str], has_desktop_ws: bool) -> tuple[bool, bool]:
+        nonlocal active, ignored, disabled, cli_na, gui_na
+        if "@disabled" in eff_tags:
+            disabled += 1
+            return False, False
+        if "@ignore" in eff_tags:
+            ignored += 1
+            return False, False
+        active += 1
+        is_cli_na = False
+        if has_desktop_ws or any(
+            t in eff_tags for t in ("@gui", "@gui-only", "@gui_only", "@cli-na", "@cli_na", "@no-cli")
+        ):
+            cli_na += 1
+            is_cli_na = True
+        if any(t in eff_tags for t in ("@cli-only", "@cli_only", "@gui-na", "@gui_na", "@no-gui")):
+            gui_na += 1
+        return True, is_cli_na
+
     for ln in src.splitlines():
         s = ln.strip()
         if s and not s.startswith("#"):
             fsl += 1
+        if s.startswith('"""') or s.startswith("'''"):
+            in_docstring = not in_docstring
+            continue
+        if in_docstring or not s or s.startswith("#"):
+            continue
         if s.startswith("@"):
             tags = {t.lower() for t in RE_TAG.findall(s)}
             if not seen_feature:
@@ -730,32 +818,66 @@ def analyze_feature(src: str) -> tuple[int, int, int, int, int, int]:
                 pending_tags |= tags
         elif s.startswith("Feature:"):
             seen_feature = True
+            in_rule = False
             rule_tags = set()
             pending_tags = set()
+            feature_bg_steps = []
+            rule_bg_steps = []
+            section = None
         elif s.startswith("Rule:"):
+            in_rule = True
             rule_tags = set(pending_tags)
             pending_tags = set()
-        elif RE_SCENARIO.match(s):
-            eff = feature_tags | rule_tags | pending_tags
+            rule_bg_steps = []
+            section = None
+        elif s.startswith("Background:"):
+            section = "rule_bg" if in_rule else "feature_bg"
+            pending_tags = set()
+        elif RE_SCENARIO_OUTLINE.match(s):
+            section = "outline_steps"
+            outline_tags = feature_tags | rule_tags | pending_tags
+            outline_steps = []
+            examples_tags = set()
+            examples_headers = None
             cur_active = False
             cur_cli_na = False
-            if "@disabled" in eff:
-                disabled += 1
-            elif "@ignore" in eff:
-                ignored += 1
-            else:
-                active += 1
-                cur_active = True
-                if any(t in eff for t in ("@gui", "@gui-only", "@gui_only", "@cli-na", "@cli_na", "@no-cli")):
+            pending_tags = set()
+        elif RE_SCENARIO.match(s):
+            section = "scenario"
+            eff = feature_tags | rule_tags | pending_tags
+            bg_desktop = any("an open desktop workspace" in st for st in feature_bg_steps + rule_bg_steps)
+            cur_active, cur_cli_na = count_one(eff, bg_desktop)
+            pending_tags = set()
+        elif RE_EXAMPLES.match(s):
+            section = "examples"
+            examples_tags = set(pending_tags)
+            examples_headers = None
+            pending_tags = set()
+        elif section == "examples" and s.startswith("|"):
+            cells = _parse_gherkin_table_row(s)
+            if cells is not None:
+                if examples_headers is None:
+                    examples_headers = cells
+                else:
+                    row_pairs = list(zip(examples_headers, cells))
+                    eff = outline_tags | examples_tags
+                    has_desktop = any(
+                        "an open desktop workspace" in _substitute_outline_text(st, row_pairs)
+                        for st in (feature_bg_steps + rule_bg_steps + outline_steps)
+                    )
+                    count_one(eff, has_desktop)
+            pending_tags = set()
+        else:
+            if section == "feature_bg":
+                feature_bg_steps.append(s)
+            elif section == "rule_bg":
+                rule_bg_steps.append(s)
+            elif section == "outline_steps":
+                outline_steps.append(s)
+            elif section == "scenario":
+                if cur_active and not cur_cli_na and "an open desktop workspace" in s:
                     cli_na += 1
                     cur_cli_na = True
-                if any(t in eff for t in ("@cli-only", "@cli_only", "@gui-na", "@gui_na", "@no-gui")):
-                    gui_na += 1
-            pending_tags = set()
-        elif s and not s.startswith("#") and not s.startswith(("Rule:", "Background:")):
-            if cur_active and not cur_cli_na and "an open desktop workspace" in s:
-                cli_na += 1
-                cur_cli_na = True
             pending_tags = set()
     return fsl, active, ignored, disabled, cli_na, gui_na
 
@@ -764,13 +886,15 @@ def extract_feature_steps(src: str) -> Counter[tuple[str, str]]:
     """Extract normalized (resolved_kind, step_text) invocation counts from a .feature blob.
 
     Resolves `And` and `But` keywords to the preceding `Given`, `When`, or `Then`
-    keyword within each Background / Scenario block, prepends Feature and Rule
-    Background steps to every scenario they cover (matching `crates/chip-bdd/build.rs`),
-    and skips comments and fenced docstrings.
+    keyword within each Background / Scenario / Scenario Outline block, prepends Feature and Rule
+    Background steps to every scenario (and every expanded `Examples:` row, substituting `<col>`
+    placeholders identically to `crates/chip-bdd/build.rs`), and skips comments and docstrings.
     """
     counts: Counter[tuple[str, str]] = Counter()
     feature_bg: list[tuple[str, str]] = []
     rule_bg: list[tuple[str, str]] = []
+    outline_steps: list[tuple[str, str]] = []
+    examples_headers: list[str] | None = None
     in_rule = False
     section: str | None = None
     cur_kind: str | None = None
@@ -780,23 +904,33 @@ def extract_feature_steps(src: str) -> Counter[tuple[str, str]]:
         if s.startswith('"""') or s.startswith("'''"):
             in_docstring = not in_docstring
             continue
-        if in_docstring or not s or s.startswith("#"):
+        if in_docstring or not s or s.startswith("#") or s.startswith("@"):
             continue
         if s.startswith("Feature:"):
             in_rule = False
             feature_bg = []
             rule_bg = []
+            outline_steps = []
+            examples_headers = None
             section = None
             cur_kind = None
             continue
         if s.startswith("Rule:"):
             in_rule = True
             rule_bg = []
+            outline_steps = []
+            examples_headers = None
             section = None
             cur_kind = None
             continue
         if s.startswith("Background:"):
             section = "rule_bg" if in_rule else "feature_bg"
+            cur_kind = None
+            continue
+        if RE_SCENARIO_OUTLINE.match(s):
+            section = "outline_steps"
+            outline_steps = []
+            examples_headers = None
             cur_kind = None
             continue
         if RE_SCENARIO.match(s):
@@ -807,9 +941,21 @@ def extract_feature_steps(src: str) -> Counter[tuple[str, str]]:
             for bg_step in rule_bg:
                 counts[bg_step] += 1
             continue
-        if s.startswith("Examples:"):
-            section = None
+        if RE_EXAMPLES.match(s):
+            section = "examples"
+            examples_headers = None
             cur_kind = None
+            continue
+        if section == "examples":
+            cells = _parse_gherkin_table_row(s)
+            if cells is not None:
+                if examples_headers is None:
+                    examples_headers = cells
+                else:
+                    row_pairs = list(zip(examples_headers, cells))
+                    for kind, text in feature_bg + rule_bg + outline_steps:
+                        sub = normalize_step_text(_substitute_outline_text(text, row_pairs))
+                        counts[(kind, sub)] += 1
             continue
         m = RE_STEP.match(s)
         if not m:
@@ -822,6 +968,8 @@ def extract_feature_steps(src: str) -> Counter[tuple[str, str]]:
             feature_bg.append((resolved_kind, text))
         elif section == "rule_bg":
             rule_bg.append((resolved_kind, text))
+        elif section == "outline_steps":
+            outline_steps.append((resolved_kind, text))
         else:
             counts[(resolved_kind, text)] += 1
     return counts
@@ -1334,6 +1482,17 @@ class CompiledStepTemplate:
             captures.pop()
             return False
 
+        if ptype in ("VarNum", "VarInt"):
+            tok = _parse_var_placeholder_token(text, pos, is_int=(ptype == "VarInt"))
+            if tok is None:
+                return False
+            end_pos, parsed_val = tok
+            captures.append((name, parsed_val))
+            if self._match_from(seg_idx + 1, end_pos, text, sorted_param_types, captures):
+                return True
+            captures.pop()
+            return False
+
         variants = sorted_param_types.get(ptype)
         if not variants:
             return False
@@ -1352,6 +1511,86 @@ def _is_ascii_alpha(ch: str) -> bool:
 
 def _is_ascii_alnum(ch: str) -> bool:
     return _is_ascii_alpha(ch) or ("0" <= ch <= "9")
+
+
+def _parse_var_placeholder_token(text: str, pos: int, *, is_int: bool) -> tuple[int, Any] | None:
+    """Match a `VarNum` or `VarInt` token (`$name`, `$(expr)`, or numeric literal) at `pos`."""
+    n = len(text)
+    if pos >= n:
+        return None
+    if text[pos] == "$":
+        if pos + 1 < n and text[pos + 1] == "(":
+            depth = 0
+            j = pos + 1
+            while j < n:
+                if text[j] == "(":
+                    depth += 1
+                elif text[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        if j > pos + 2:
+                            return j + 1, text[pos : j + 1]
+                        return None
+                j += 1
+            return None
+        if pos + 1 < n and "a" <= text[pos + 1] <= "z":
+            j = pos + 2
+            while j < n and (("a" <= text[j] <= "z") or ("0" <= text[j] <= "9") or text[j] == "_"):
+                j += 1
+            return j, text[pos:j]
+        return None
+
+    j = pos + 1 if text[pos] == "-" else pos
+    digit_start = j
+    while j < n and "0" <= text[j] <= "9":
+        j += 1
+    if j == digit_start:
+        return None
+    if is_int:
+        val = int(text[pos:j])
+        if val < I64_MIN or val > I64_MAX:
+            return None
+        return j, val
+    if j < n and text[j] == ".":
+        frac_start = j + 1
+        k = frac_start
+        while k < n and "0" <= text[k] <= "9":
+            k += 1
+        if k > frac_start:
+            j = k
+    try:
+        fval = float(text[pos:j])
+    except ValueError:
+        return None
+    if not math.isfinite(fval):
+        return None
+    return j, fval
+
+
+def _match_builtin_var_decl_canonical(kind: str, text: str) -> str | None:
+    """Mirror Rust `StepRegistry` built-in variable declaration step canonicalization."""
+    if kind != "Given":
+        return None
+    norm = normalize_step_text(text)
+    m_f = RE_VAR_DECL_FLOAT.match(norm)
+    if m_f:
+        try:
+            lo, hi = float(m_f.group(2)), float(m_f.group(3))
+        except ValueError:
+            return None
+        if math.isfinite(lo) and math.isfinite(hi):
+            return CANONICAL_FLOAT_VAR_STEP
+        return None
+    m_i = RE_VAR_DECL_INT.match(norm)
+    if m_i:
+        try:
+            lo_i, hi_i = int(m_i.group(2)), int(m_i.group(3))
+        except ValueError:
+            return None
+        if I64_MIN <= lo_i <= I64_MAX and I64_MIN <= hi_i <= I64_MAX:
+            return CANONICAL_INT_VAR_STEP
+        return None
+    return None
 
 
 def sort_param_types_longest_first(
@@ -1410,7 +1649,7 @@ def parse_step_template(raw: str) -> CompiledStepTemplate:
             seen_names.add(name)
             if ptype.lower() in DISALLOWED_PARAM_TYPES:
                 raise ValueError(f"disallowed placeholder type `{ptype}` in template `{raw}`")
-            if ptype not in BUILTIN_INT_TYPES and not RE_TYPE_IDENT.match(ptype):
+            if ptype not in BUILTIN_INT_TYPES and ptype not in BUILTIN_VAR_TYPES and not RE_TYPE_IDENT.match(ptype):
                 raise ValueError(f"invalid placeholder type `{ptype}` in template `{raw}`")
             if segments and segments[-1][0] == "ph":
                 raise ValueError(f"adjacent unseparated placeholders in template `{raw}`")
@@ -1464,6 +1703,10 @@ def canonicalize_step_counts(
     parameterized_invocations = 0
 
     for (kind, text), count in exact_counts.items():
+        var_canonical = _match_builtin_var_decl_canonical(kind, text)
+        if var_canonical is not None:
+            template_counts[(kind, var_canonical)] += count
+            continue
         candidates = compiled_by_kind.get(kind)
         if not candidates:
             template_counts[(kind, text)] += count

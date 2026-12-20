@@ -1394,7 +1394,7 @@ fn then_reported_center_spacing_matches(world: &mut BddWorld) -> Result<(), Step
     )
 }
 
-// ── Unit & Negative Assertion Tests (Rule 4 — zero `.unwrap()` / `.expect()`) ────────────────────
+// ── Unit & Negative Assertion Tests (step-library self-testing — zero `.unwrap()` / `.expect()`) ────────────────────
 
 #[cfg(test)]
 mod tests {

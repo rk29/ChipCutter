@@ -282,7 +282,7 @@ fn when_create_rectangular_array(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-/// Pure Rule 4 verifier for rectangular array part instancing.
+/// Pure read-only verifier for rectangular array part instancing.
 pub fn verify_rectangular_array_instances(
     out: &P47PatternOutcome,
     count_x: u32,
@@ -341,7 +341,7 @@ fn segment_is_cutting(seg: &ToolpathSegment3D) -> bool {
     !matches!(seg.motion, SegmentMotion3D::Rapid)
 }
 
-/// Pure Rule 4 verifier ensuring every cutting operation covers every placed instance footprint.
+/// Pure read-only verifier ensuring every cutting operation covers every placed instance footprint.
 pub fn verify_toolpaths_cover_instance_bounds(
     toolpaths: &[&chip_cam::GeneratedToolpath],
     instance_bounds_xy: &[([f64; 2], [f64; 2])],
@@ -578,7 +578,7 @@ fn angle_diff_deg(a: f64, b: f64) -> f64 {
     d.min(360.0 - d)
 }
 
-/// Pure Rule 4 verifier for polar circular array placement & rotation angles.
+/// Pure read-only verifier for polar circular array placement & rotation angles.
 pub fn verify_polar_array_outcome(
     out: &P47PatternOutcome,
     expected_count: u32,
@@ -646,7 +646,7 @@ fn then_verify_updated_polar_array(world: &mut BddWorld) -> Result<(), StepError
     )
 }
 
-/// Pure Rule 4 verifier for clearing derived part pattern instances.
+/// Pure read-only verifier for clearing derived part pattern instances.
 pub fn verify_cleared_part_pattern(
     clr: &P47ClearPatternOutcome,
     expected_removed_min: usize,
@@ -772,7 +772,7 @@ fn when_create_mirrored_instance(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-/// Pure Rule 4 verifier for mirrored part reflection symmetry and outward surface normals.
+/// Pure read-only verifier for mirrored part reflection symmetry and outward surface normals.
 pub fn verify_mirrored_instance_geometry(
     out: &P47PatternOutcome,
     source_bounds: ([f64; 3], [f64; 3]),
@@ -878,7 +878,7 @@ fn when_attempt_invalid_part_pattern(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-/// Pure Rule 4 verifier for rejected invalid pattern/nesting requests.
+/// Pure read-only verifier for rejected invalid pattern/nesting requests.
 pub fn verify_rejected_request_clean(
     rej: &P47RejectedRequestOutcome,
     label: &str,
@@ -1018,7 +1018,7 @@ fn when_nest_parts_onto_fixed_sheet_with_stock_sync(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-/// Pure Rule 4 verifier for fixed-sheet border margin & tool-diameter inter-part clearance.
+/// Pure read-only verifier for fixed-sheet border margin & tool-diameter inter-part clearance.
 pub fn verify_nested_margin_and_clearance(
     out: &P47SheetNestOutcome,
     expected_placed: usize,
@@ -1060,7 +1060,7 @@ fn then_verify_nested_parts_margin_and_clearance(world: &mut BddWorld) -> Result
     )
 }
 
-/// Pure Rule 4 verifier ensuring setup stock dimensions match the configured nesting sheet.
+/// Pure read-only verifier ensuring setup stock dimensions match the configured nesting sheet.
 pub fn verify_stock_matches_sheet(
     out: &P47SheetNestOutcome,
     sheet_w: f64,
@@ -1151,7 +1151,7 @@ fn when_nest_parts_with_grain_mode(
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring every grain-direction rotation mode strictly restricts placed
+/// Pure read-only verifier ensuring every grain-direction rotation mode strictly restricts placed
 /// Z rotation angles to its legal set.
 pub fn verify_grain_rotation_outcomes(
     outcomes: &[(GrainRotationMode, f64, P47SheetNestOutcome)],
@@ -1248,7 +1248,7 @@ fn when_nest_parts_onto_fixed_sheet_overflow(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring partial overflow nesting places non-overlapping parts within bounds.
+/// Pure read-only verifier ensuring partial overflow nesting places non-overlapping parts within bounds.
 pub fn verify_overflow_placed_subset(out: &P47SheetNestOutcome) -> Result<(), StepError> {
     if out.report.placed_count == 0 {
         return Err(StepError::Assertion(
@@ -1285,7 +1285,7 @@ fn then_verify_overflow_placed_subset(world: &mut BddWorld) -> Result<(), StepEr
     verify_overflow_placed_subset(out)
 }
 
-/// Pure Rule 4 verifier ensuring unplaced overflow parts are accounted for cleanly (`placed + overflow == requested`).
+/// Pure read-only verifier ensuring unplaced overflow parts are accounted for cleanly (`placed + overflow == requested`).
 pub fn verify_overflow_reported_clearly(out: &P47SheetNestOutcome) -> Result<(), StepError> {
     let overflow_total: usize = out
         .report
@@ -1385,7 +1385,7 @@ fn given_shared_holding_tabs_enabled(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring Contour2D generated shared holding-tab bridge markers and lifts
+/// Pure read-only verifier ensuring Contour2D generated shared holding-tab bridge markers and lifts
 /// over every shared bridge.
 pub fn verify_contour_lifts_over_shared_bridges(
     tp: &chip_cam::GeneratedToolpath,
@@ -1439,7 +1439,7 @@ fn then_verify_contour_lifts_over_shared_bridges(world: &mut BddWorld) -> Result
     verify_contour_lifts_over_shared_bridges(tp)
 }
 
-/// Pure Rule 4 verifier ensuring stock simulation confirms every shared holding-tab bridge intact
+/// Pure read-only verifier ensuring stock simulation confirms every shared holding-tab bridge intact
 /// with zero critical crashes or gouges.
 pub fn verify_shared_bridges_intact_in_sim(
     sim: &DriverSimResult,

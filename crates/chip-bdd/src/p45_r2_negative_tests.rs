@@ -1,4 +1,4 @@
-//! Rule 4 & Rule 9 #5 deterministic negative unit tests for every `Then` verifier added in
+//! Deterministic deterministic negative unit tests for every `Then` verifier added in
 //! Phase 45 Wave 2.5 Remediation `p45-r2` (`steps/cli_remediation_r2_p45.rs`).
 
 use std::collections::BTreeSet;

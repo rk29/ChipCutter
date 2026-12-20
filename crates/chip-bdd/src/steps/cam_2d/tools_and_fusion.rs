@@ -1,4 +1,4 @@
-//! Rule 3 BDD steps for Tool Library feeds/speeds kinematics, radial chip thinning,
+//! BDD steps for Tool Library feeds/speeds kinematics, radial chip thinning,
 //! Fusion 360 `.tools`/`.json` import & path-traversal security, and cutter geometry/compatibility
 //! validation (`tool_library_and_fusion_import.feature`, `tool_and_cutter_validation.feature`).
 

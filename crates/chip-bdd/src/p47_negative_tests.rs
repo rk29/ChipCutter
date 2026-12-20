@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Rule 4 & Rule 9 #5 negative assertion unit tests for every Phase 47 (`p47-m6`) `Then`
+//! Deterministic negative assertion unit tests for every Phase 47 (`p47-m6`) `Then`
 //! verifier helper, proving every verifier fails deterministically when presented with missing,
 //! inverted, or violated state.
 

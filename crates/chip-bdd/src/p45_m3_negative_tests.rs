@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion & closed-set parameter parsing unit tests for Milestone `p45-m3`
+//! Negative assertion & closed-set parameter parsing unit tests for Milestone `p45-m3`
 //! (`chip-cad`, `chip-project`, `H9`, `H11`, `M2`).
 
 #![allow(clippy::unwrap_used)]

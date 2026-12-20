@@ -1,4 +1,4 @@
-//! Rule 4 unit and negative assertion tests for Domain 3 setup verifiers.
+//! the reusable step-library rule unit and negative assertion tests for Domain 3 setup verifiers.
 
 use chip_cad::CadDocument;
 use chip_cam::{

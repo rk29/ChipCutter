@@ -1,4 +1,4 @@
-//! Public assertion verifiers and negative self-tests (`Rule 4`) for boundary, overhang,
+//! Public assertion verifiers and negative self-tests (reusable step library) for boundary, overhang,
 //! and undercut/thread-verification BDD steps.
 
 use chip_cam::{GeneratedToolpath, SegmentMotion3D};
@@ -167,7 +167,7 @@ pub fn verify_sim_reports_issue(
     verify_diagnostics_report_issue(&sim.diagnostics, kind, severity, op_id, label)
 }
 
-// ── Negative Assertion Unit Tests (Rule 4, Zero .unwrap() / .expect()) ───────────────────────────
+// ── Negative Assertion Unit Tests (Zero .unwrap() / .expect()) ───────────────────────────
 
 #[cfg(test)]
 mod tests {

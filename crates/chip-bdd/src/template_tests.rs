@@ -235,7 +235,7 @@ fn param_map_with<E: StepParam>(map: &mut BTreeMap<String, ParamTypeSpec>) {
     }
 }
 
-// ── Syntax & Rule 1 rejection tests ──────────────────────────────────────────────────────────────
+// ── Syntax & disallowed-wildcard rejection tests ──────────────────────────────────────────────────────────────
 
 #[test]
 fn template_rejects_rule1_disallowed_wildcards() {
@@ -735,6 +735,8 @@ fn execute_scenario_invokes_parameterized_and_single_param_handlers() {
         tags: &[],
         execution_mode: ExecutionMode::Active,
         scenario_name: "Runs parameterized steps end-to-end",
+        outline_name: None,
+        example_row: None,
         steps: STEPS,
     };
 
@@ -814,6 +816,8 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
             tags: &[],
             execution_mode: ExecutionMode::Active,
             scenario_name: "Scenario 1",
+            outline_name: None,
+            example_row: None,
             steps: SC1_STEPS,
         },
         ScenarioSpec {
@@ -824,6 +828,8 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
             tags: &[],
             execution_mode: ExecutionMode::Active,
             scenario_name: "Scenario 2",
+            outline_name: None,
+            example_row: None,
             steps: SC2_STEPS,
         },
         ScenarioSpec {
@@ -834,6 +840,8 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
             tags: &["@ignore"],
             execution_mode: ExecutionMode::Ignored,
             scenario_name: "Scenario 3",
+            outline_name: None,
+            example_row: None,
             steps: SC3_IGNORED_STEPS,
         },
     ];
@@ -960,6 +968,8 @@ fn audit_enum_hygiene_rejects_single_variant_and_unallowlisted_single_use_heavy_
         feature_name: "T",
         feature_description: "As a CNC Machinist",
         scenario_name: "Heavy",
+        outline_name: None,
+        example_row: None,
         tags: &[],
         execution_mode: ExecutionMode::Active,
         steps: &[

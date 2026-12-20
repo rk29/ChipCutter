@@ -1,5 +1,5 @@
 //! BDD steps for 2.5D/3D Machining Boundaries, Overhang & Reach Protection,
-//! and Undercut / 3D Deburr / Thread-Milling Verification (`Rule 1`–`Rule 7`).
+//! and Undercut / 3D Deburr / Thread-Milling Verification (per the behavior testing rules).
 //!
 //! Zero `unsafe`, zero `.unwrap()`, zero `.expect()` across all step implementations and
 //! negative assertion unit tests.

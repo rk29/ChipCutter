@@ -18,7 +18,7 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    // Shared canonical When step (Rule 4)
+    // Shared canonical When step (reusable step library)
     reg.when(
         "I generate toolpaths for the setup",
         when_generate_toolpaths_for_setup,
@@ -59,7 +59,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Shared canonical toolpath generation (Rule 4) ────────────────────────────────────────────────
+// ── Shared canonical toolpath generation (reusable step library) ────────────────────────────────────────────────
 
 fn when_generate_toolpaths_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
     if let Some(res) = crate::steps::cam_rotary::try_generate_rotary_toolpaths(world) {

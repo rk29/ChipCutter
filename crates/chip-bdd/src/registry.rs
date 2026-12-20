@@ -1,8 +1,9 @@
-//! Decoupled synchronous step registry (`StepRegistry`, Rules 4 & 5).
+//! Decoupled synchronous step registry (`StepRegistry`, per the behavior testing rules).
 //!
-//! Maps `(StepKind, canonical_text | alias)` exact-literal bindings and typed parameterized
-//! [`CompiledTemplate`] bindings (`{name:type}` + optional plural `(s)`) to pure synchronous Rust
-//! handlers, detecting missing, ambiguous, invalid, or orphaned bindings and unused enum variants.
+//! Maps `(StepKind, canonical_text | alias)` exact-literal bindings, built-in scenario variable
+//! declarations, and typed parameterized [`CompiledTemplate`] bindings (`{name:type}` + optional
+//! plural `(s)`) to pure synchronous Rust handlers, detecting missing, ambiguous, invalid, or
+//! orphaned bindings and unused enum variants.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,6 +20,10 @@ use crate::{
         CompiledTemplate, ParamType, ParamTypeSpec, StepArgs, StepParam, StepTemplateError,
         find_template_overlap_witness, is_valid_kebab_case, normalize_step_text,
         normalize_step_text_cow, validate_param_type_spec,
+    },
+    vars::{
+        CANONICAL_FLOAT_VAR_STEP, CANONICAL_INT_VAR_STEP, VarDecl, execute_var_decl,
+        parse_var_decl_step,
     },
     world::BddWorld,
 };
@@ -106,6 +111,12 @@ pub struct ScenarioSpec {
     pub tags: &'static [&'static str],
     pub execution_mode: ExecutionMode,
     pub scenario_name: &'static str,
+    /// Original `Scenario Outline:` title when expanded from an `Examples:` table; `None` for
+    /// standard `Scenario:` entries.
+    pub outline_name: Option<&'static str>,
+    /// 1-based row index across all `Examples:` tables of the outline; `None` for standard
+    /// `Scenario:` entries.
+    pub example_row: Option<usize>,
     pub steps: &'static [StepSpec],
 }
 
@@ -160,16 +171,20 @@ type BoxedParamHandler =
 enum RegisteredHandler {
     Literal(StepHandler),
     Parameterized(BoxedParamHandler),
+    VarDecl,
 }
 
 enum StepMatcher {
     Literal { aliases: &'static [&'static str] },
     Template(CompiledTemplate),
+    VarDeclFloat,
+    VarDeclInt,
 }
 
 struct StepEntry {
     kind: StepKind,
     canonical: &'static str,
+    builtin: bool,
     matcher: StepMatcher,
     handler: RegisteredHandler,
 }
@@ -184,7 +199,7 @@ impl StepEntry {
         kind: StepKind,
         text: &str,
         param_types: &BTreeMap<String, ParamTypeSpec>,
-    ) -> Option<StepArgs> {
+    ) -> Option<(StepArgs, Option<VarDecl>)> {
         if self.kind != kind {
             return None;
         }
@@ -196,12 +211,22 @@ impl StepEntry {
                         .iter()
                         .any(|alias| normalize_step_text_cow(alias) == norm)
                 {
-                    Some(StepArgs::default())
+                    Some((StepArgs::default(), None))
                 } else {
                     None
                 }
             }
-            StepMatcher::Template(compiled) => compiled.match_text(text, param_types),
+            StepMatcher::Template(compiled) => compiled
+                .match_text(text, param_types)
+                .map(|args| (args, None)),
+            StepMatcher::VarDeclFloat => match parse_var_decl_step(text) {
+                Some(decl @ VarDecl::Float { .. }) => Some((StepArgs::default(), Some(decl))),
+                _ => None,
+            },
+            StepMatcher::VarDeclInt => match parse_var_decl_step(text) {
+                Some(decl @ VarDecl::Int { .. }) => Some((StepArgs::default(), Some(decl))),
+                _ => None,
+            },
         }
     }
 }
@@ -211,6 +236,7 @@ pub struct ResolvedStep<'a> {
     pub canonical: &'static str,
     pub is_template: bool,
     pub args: StepArgs,
+    var_decl: Option<VarDecl>,
     handler: &'a RegisteredHandler,
 }
 
@@ -220,6 +246,14 @@ impl ResolvedStep<'_> {
         match self.handler {
             RegisteredHandler::Literal(h) => h(world),
             RegisteredHandler::Parameterized(h) => h(world, &self.args),
+            RegisteredHandler::VarDecl => {
+                let Some(decl) = &self.var_decl else {
+                    return Err(StepError::InvalidParameter(
+                        "missing parsed variable declaration payload".to_string(),
+                    ));
+                };
+                execute_var_decl(world, decl)
+            }
         }
     }
 }
@@ -240,6 +274,7 @@ pub struct StepReuseStats {
     pub active_scenarios: usize,
     pub ignored_scenarios: usize,
     pub disabled_scenarios: usize,
+    pub outline_expanded_scenarios: usize,
     pub total_invocations: usize,
 
     pub exact_unique_steps: usize,
@@ -278,11 +313,12 @@ impl StepReuseStats {
         );
         let _ = writeln!(
             out,
-            "  Scenarios:                {:>4} total ({} active, {} @ignore, {} @disabled)",
+            "  Scenarios:                {:>4} total ({} active, {} @ignore, {} @disabled, {} outline rows)",
             self.total_scenarios,
             self.active_scenarios,
             self.ignored_scenarios,
-            self.disabled_scenarios
+            self.disabled_scenarios,
+            self.outline_expanded_scenarios
         );
         let _ = writeln!(
             out,
@@ -409,6 +445,28 @@ impl StepRegistry {
         &self.param_types
     }
 
+    /// Registers the built-in canonical scenario variable declaration steps (`Given a variable
+    /// "<name>" with an arbitrary value|integer between <low> and <high>`).
+    ///
+    /// Built-in harness primitives are excluded from [`Self::unused_bindings`] so empty or
+    /// non-variable catalogs never report false-positive orphaned bindings.
+    pub fn register_builtin_var_steps(&mut self) {
+        self.entries.push(StepEntry {
+            kind: StepKind::Given,
+            canonical: CANONICAL_FLOAT_VAR_STEP,
+            builtin: true,
+            matcher: StepMatcher::VarDeclFloat,
+            handler: RegisteredHandler::VarDecl,
+        });
+        self.entries.push(StepEntry {
+            kind: StepKind::Given,
+            canonical: CANONICAL_INT_VAR_STEP,
+            builtin: true,
+            matcher: StepMatcher::VarDeclInt,
+            handler: RegisteredHandler::VarDecl,
+        });
+    }
+
     /// Registers an exact-literal handler for `(kind, canonical)` with optional `aliases`.
     pub fn register(
         &mut self,
@@ -420,6 +478,7 @@ impl StepRegistry {
         self.entries.push(StepEntry {
             kind,
             canonical,
+            builtin: false,
             matcher: StepMatcher::Literal { aliases },
             handler: RegisteredHandler::Literal(handler),
         });
@@ -442,7 +501,7 @@ impl StepRegistry {
 
     /// Registers a typed parameterized template handler for `(kind, template)`.
     ///
-    /// Syntax or Rule-1 violations are recorded and reported deterministically by
+    /// Syntax or disallowed-wildcard violations are recorded and reported deterministically by
     /// [`Self::validate_templates`].
     pub fn register_template(
         &mut self,
@@ -461,6 +520,7 @@ impl StepRegistry {
         self.entries.push(StepEntry {
             kind,
             canonical: template,
+            builtin: false,
             matcher: StepMatcher::Template(compiled),
             handler: RegisteredHandler::Parameterized(boxed),
         });
@@ -540,6 +600,7 @@ impl StepRegistry {
         self.entries.push(StepEntry {
             kind,
             canonical: template,
+            builtin: false,
             matcher: StepMatcher::Template(compiled),
             handler: RegisteredHandler::Parameterized(boxed),
         });
@@ -578,11 +639,12 @@ impl StepRegistry {
     pub fn resolve(&self, kind: StepKind, text: &str) -> Result<ResolvedStep<'_>, StepError> {
         let mut matched: Vec<ResolvedStep<'_>> = Vec::new();
         for entry in &self.entries {
-            if let Some(args) = entry.match_with_args(kind, text, &self.param_types) {
+            if let Some((args, var_decl)) = entry.match_with_args(kind, text, &self.param_types) {
                 matched.push(ResolvedStep {
                     canonical: entry.canonical,
                     is_template: entry.is_template(),
                     args,
+                    var_decl,
                     handler: &entry.handler,
                 });
             }
@@ -624,7 +686,7 @@ impl StepRegistry {
     }
 
     /// Statically validates all registered [`StepParam`] types and parameterized templates:
-    /// 1. Syntax, Rule-1 disallowed-type checks, and `StepParam` spec validity.
+    /// 1. Syntax, disallowed-wildcard checks, and `StepParam` spec validity.
     /// 2. Completeness of all referenced enum placeholder types against `param_types`.
     /// 3. Literal-vs-template conflict detection (same `StepKind`).
     /// 4. Template-vs-template ambiguity detection via bidirectional prefix-pruned witness search.
@@ -741,20 +803,21 @@ impl StepRegistry {
         }
     }
 
-    /// Returns every registered `(StepKind, canonical)` entry (literal or parameterized template)
-    /// that is never matched by any step across `scenarios`.
+    /// Returns every non-builtin registered `(StepKind, canonical)` entry (literal or parameterized
+    /// template) that is never matched by any step across `scenarios`.
     #[must_use]
     pub fn unused_bindings(&self, scenarios: &[ScenarioSpec]) -> Vec<String> {
         self.entries
             .iter()
             .filter(|entry| {
-                !scenarios.iter().any(|sc| {
-                    sc.steps.iter().any(|step| {
-                        entry
-                            .match_with_args(step.kind, step.text, &self.param_types)
-                            .is_some()
+                !entry.builtin
+                    && !scenarios.iter().any(|sc| {
+                        sc.steps.iter().any(|step| {
+                            entry
+                                .match_with_args(step.kind, step.text, &self.param_types)
+                                .is_some()
+                        })
                     })
-                })
             })
             .map(|entry| format!("{} {}", entry.kind, entry.canonical))
             .collect()
@@ -791,9 +854,9 @@ impl StepRegistry {
         unused
     }
 
-    /// Audits closed-set [`StepParam`] enum hygiene across `scenarios` (`behavior/RULES.md`
-    /// Rules 4 & 9):
-    /// 1. Rejects any registered `StepParam` enum with fewer than `2` variants (`L1`).
+    /// Audits closed-set [`StepParam`] enum hygiene across `scenarios` (per `behavior/RULES.md`
+    /// reusable step-library and CI honesty guard rules):
+    /// 1. Rejects any registered `StepParam` enum with fewer than `2` variants.
     /// 2. Flags any `StepParam` enum with `> 8` variants where strictly more than `50%` of its
     ///    variants are matched at most once across `scenarios` (`single_use * 2 > total_variants`),
     ///    unless explicitly listed on `single_use_heavy_allowlist`.
@@ -824,7 +887,7 @@ impl StepRegistry {
             let total = spec.variants.len();
             if total < 2 {
                 violations.push(format!(
-                    "StepParam enum `{type_name}` has only {total} variant(s); Rule 4/L1 requires >= 2 distinct variants"
+                    "StepParam enum `{type_name}` has only {total} variant(s); enum cohesion requires >= 2 distinct variants"
                 ));
                 continue;
             }
@@ -855,6 +918,7 @@ impl StepRegistry {
         let mut active_scenarios = 0usize;
         let mut ignored_scenarios = 0usize;
         let mut disabled_scenarios = 0usize;
+        let mut outline_expanded_scenarios = 0usize;
         let mut total_invocations = 0usize;
         let mut parameterized_invocations = 0usize;
 
@@ -862,6 +926,9 @@ impl StepRegistry {
         let mut template_counts: BTreeMap<(String, String), (usize, bool)> = BTreeMap::new();
 
         for sc in scenarios {
+            if sc.outline_name.is_some() {
+                outline_expanded_scenarios += 1;
+            }
             match sc.execution_mode_from_tags().unwrap_or(sc.execution_mode) {
                 ExecutionMode::Active => active_scenarios += 1,
                 ExecutionMode::Ignored => ignored_scenarios += 1,
@@ -946,6 +1013,7 @@ impl StepRegistry {
             active_scenarios,
             ignored_scenarios,
             disabled_scenarios,
+            outline_expanded_scenarios,
             total_invocations,
             exact_unique_steps,
             exact_reused_steps,

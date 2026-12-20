@@ -52,7 +52,7 @@ fn when_open_hardwood_sign_samples(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring every opened hardwood sign sample resolves a hardwood workpiece material.
+/// Pure read-only verifier ensuring every opened hardwood sign sample resolves a hardwood workpiece material.
 pub fn verify_hardwood_sign_materials(records: &[P47SampleAuditRecord]) -> Result<(), StepError> {
     if records.is_empty() {
         return Err(StepError::Assertion(
@@ -77,7 +77,7 @@ pub fn verify_hardwood_sign_materials(records: &[P47SampleAuditRecord]) -> Resul
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring every opened sample has 0 validation errors, 0 validation warnings,
+/// Pure read-only verifier ensuring every opened sample has 0 validation errors, 0 validation warnings,
 /// and 0 machine-limit warnings.
 pub fn verify_samples_zero_validation_warnings(
     records: &[P47SampleAuditRecord],
@@ -109,7 +109,7 @@ pub fn verify_samples_zero_validation_warnings(
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring every opened sample has 0 preset material mismatch warnings and 0
+/// Pure read-only verifier ensuring every opened sample has 0 preset material mismatch warnings and 0
 /// operations needing preset updates.
 pub fn verify_samples_zero_material_mismatches(
     records: &[P47SampleAuditRecord],
@@ -144,7 +144,7 @@ pub fn verify_samples_zero_material_mismatches(
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring every opened sample has 0 machinability Warning or Critical findings.
+/// Pure read-only verifier ensuring every opened sample has 0 machinability Warning or Critical findings.
 pub fn verify_samples_zero_machinability_warnings(
     records: &[P47SampleAuditRecord],
 ) -> Result<(), StepError> {

@@ -1,5 +1,5 @@
 //! Closed-set [`StepParam`] domain enums for parameterized BDD step templates
-//! (`Rule 1` & `Rule 4`).
+//! (`equivalence-class value discipline` & `the reusable step-library rule`).
 //!
 //! Every enum implements [`StepParam`] explicitly with a finite, verified `VARIANTS` table so both
 //! `StepRegistry::validate_templates()` and static tooling (`scripts/update_progression.py`) can

@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 44 Milestone `p44-m1`:
+//! Negative assertion unit tests for Phase 44 Milestone `p44-m1`:
 //! proves every new `mcp_full_surface` verifier rejects defective outcomes deterministically
 //! with `StepError::Assertion`.
 

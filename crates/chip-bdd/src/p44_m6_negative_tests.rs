@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 44 Milestone `p44-m6`:
+//! Negative assertion unit tests for Phase 44 Milestone `p44-m6`:
 //! proves every new GUI `StepParam` enum rejects invalid tokens, modal 10-frame stability and
 //! exotic-Unicode-glyph verifiers reject regressions, and all 15 GUI inspector/modal/workspace/
 //! gizmo verifiers deterministically reject defective outcomes with `StepError::Assertion`.

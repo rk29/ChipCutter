@@ -975,7 +975,7 @@ pub(crate) fn gui_mcp_probe_read_only_guard_impl(
 // ── Lever B: Headless Offscreen wgpu 3D Viewport & All 7 Gizmos ──────────────────────────────────
 
 /// Decodes a rendered PNG + RGBA buffer and computes non-background coverage, color diversity,
-/// and optional baseline pixel delta. Exposed publicly for Rule 4 negative unit tests.
+/// and optional baseline pixel delta. Exposed publicly for negative unit tests.
 pub fn analyze_offscreen_render_stats(
     rgba: &[u8],
     png_bytes: &[u8],

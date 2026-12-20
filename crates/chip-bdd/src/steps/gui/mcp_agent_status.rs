@@ -712,7 +712,7 @@ fn when_disconnect_connected_agents(
 
 /// Verifies that `snap` and `rendered_texts` reflect exactly `expected_count` active MCP
 /// connections on `bound_port`, with listening/singular/plural status bar formatting matching
-/// `specs/13-mcp-automation.md` §8. Exposed for Rule 4 negative unit testing.
+/// `specs/13-mcp-automation.md` §8. Exposed for negative unit testing.
 pub fn verify_status_bar_active_connections(
     snap: &StatusBarSnapshot,
     rendered_texts: &[String],
@@ -938,7 +938,7 @@ pub fn verify_status_bar_sanitized_and_stable(
 
 /// Verifies plural multi-agent pill formatting, printable-ASCII sanitized tooltip listing for
 /// every tracked agent, zero bearer-token leakage, and `<= 1.0 px` status bar layout stability.
-/// Exposed for Rule 4 negative unit testing.
+/// Exposed for negative unit testing.
 #[cfg(test)]
 pub fn verify_status_bar_plural_multi_agent(
     snap: &StatusBarSnapshot,

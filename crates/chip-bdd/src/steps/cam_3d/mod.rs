@@ -1,6 +1,6 @@
 //! BDD steps for 3D Surfacing & Overhang Protection, Undercuts & 3D Deburring,
 //! 4th-Axis Rotary Machining, Operation Lifecycle/Rest Invalidation, Feedrate Optimization,
-//! and the Machinability Advisor (`Rule 3`, `Rule 4`, `Rule 7`).
+//! and the Machinability Advisor (per the behavior testing rules).
 
 mod adaptive_roughing;
 mod deburr_undercut;

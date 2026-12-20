@@ -1,5 +1,5 @@
 //! Unit & negative assertion self-tests for all `cam_3d` `verify_*` helpers
-//! (`Rule 4` — zero `.unwrap()` / `.expect()`).
+//! (step-library self-testing — zero `.unwrap()` / `.expect()`).
 
 use std::sync::Arc;
 

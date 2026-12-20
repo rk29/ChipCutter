@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 42 Milestone `p42-m1`:
+//! Negative assertion unit tests for Phase 42 Milestone `p42-m1`:
 //! proves every new Model Properties & Setup Properties scope-separation `verify_*` assertion
 //! fails deterministically with `StepError::Assertion` when the corresponding defect is injected.
 
@@ -227,7 +227,7 @@ fn p42_m1_negative_legacy_pose_migration_rejects_wrong_setup1_altered_setup2_or_
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Phase 42 Milestone p42-m5 Rule 4 Negative Assertion Tests (Standalone Backplot)
+// Phase 42 Milestone p42-m5 Negative Assertion Tests (Standalone Backplot)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -428,7 +428,7 @@ fn p42_m5_negative_backplot_verifiers_reject_defective_observations() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Phase 42 Milestone p42-m3 Rule 4 Negative Assertion Tests (Multi-Model & Multi-Body)
+// Phase 42 Milestone p42-m3 Negative Assertion Tests (Multi-Model & Multi-Body)
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[test]

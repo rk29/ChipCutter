@@ -442,7 +442,7 @@ fn when_pipeline_sim_build_reload_bundle(world: &mut BddWorld) -> Result<(), Ste
     }
 }
 
-// ── Pure Read-Only Verifiers (public for Rule 4 negative tests) ──────────────────────────────────
+// ── Pure Read-Only Verifiers (public for negative tests) ──────────────────────────────────
 
 pub fn verify_r2_sketch_authoring(cap: &CliR2SketchAuthoringCapture) -> Result<(), StepError> {
     let layers = cap

@@ -8,6 +8,9 @@ use std::{
 
 use gherkin::{Feature, GherkinEnv, Scenario, Step, StepType};
 
+#[path = "src/outline.rs"]
+mod outline;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let behavior_dir = manifest_dir.join("../../behavior");
@@ -72,59 +75,155 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (domain, file_stem) = split_domain_and_stem(&rel_path);
         let description = feature.description.clone().unwrap_or_default();
 
-        for (bg_steps, tags, sc) in all_scenarios {
+        for (bg_steps, base_tags, sc) in all_scenarios {
             if sc.steps.is_empty() && bg_steps.is_empty() {
                 return Err(
                     format!("Scenario '{}' in '{rel_path}' contains no steps", sc.name).into(),
                 );
             }
 
-            let mut has_ignore = false;
-            let mut has_disabled = false;
-            for tag in &tags {
-                let norm = tag.trim().trim_start_matches('@').to_ascii_lowercase();
-                if norm == "ignore" {
-                    has_ignore = true;
-                } else if norm == "disabled" {
-                    has_disabled = true;
+            let is_outline_kw = sc.keyword.eq_ignore_ascii_case("Scenario Outline")
+                || sc.keyword.eq_ignore_ascii_case("Scenario Template");
+
+            if sc.examples.is_empty() {
+                if is_outline_kw {
+                    return Err(format!(
+                        "Scenario Outline '{}' in '{rel_path}' has no Examples table",
+                        sc.name
+                    )
+                    .into());
+                }
+                let execution_mode = resolve_execution_mode(&base_tags, &sc.name, &rel_path)?;
+                let scenario_slug = slugify(&sc.name);
+                let base_fn_name =
+                    make_valid_ident(&format!("{domain}__{file_stem}__{scenario_slug}"));
+                let fn_name = disambiguate_name(base_fn_name, &mut used_fn_names);
+                let scenario_id = format!("{rel_path}::{}", sc.name);
+
+                let mut steps = Vec::with_capacity(bg_steps.len() + sc.steps.len());
+                for step in bg_steps.into_iter().chain(sc.steps.iter()) {
+                    steps.push((step.ty, step.value.trim().to_string()));
+                }
+
+                scenario_entries.push(GeneratedScenario {
+                    fn_name,
+                    scenario_id,
+                    file_path: format!("behavior/{rel_path}"),
+                    feature_name: feature.name.clone(),
+                    feature_description: description.clone(),
+                    tags: base_tags,
+                    execution_mode,
+                    scenario_name: sc.name.clone(),
+                    outline_name: None,
+                    example_row: None,
+                    steps,
+                });
+                continue;
+            }
+
+            // Expand every Scenario Outline row across all Examples blocks.
+            let mut global_row = 0usize;
+            for (ex_idx, ex) in sc.examples.iter().enumerate() {
+                let Some(table) = &ex.table else {
+                    return Err(format!(
+                        "Scenario Outline '{}' in '{rel_path}' Examples block #{} has no table",
+                        sc.name,
+                        ex_idx + 1
+                    )
+                    .into());
+                };
+                if table.rows.len() < 2 {
+                    return Err(format!(
+                        "Scenario Outline '{}' in '{rel_path}' Examples block #{} must have a header row and at least one data row",
+                        sc.name,
+                        ex_idx + 1
+                    )
+                    .into());
+                }
+
+                let headers =
+                    outline::validate_examples_headers(&table.rows[0], &rel_path, &sc.name)?;
+
+                let mut merged_tags = base_tags.clone();
+                merged_tags.extend(ex.tags.iter().cloned());
+                let execution_mode = resolve_execution_mode(&merged_tags, &sc.name, &rel_path)?;
+
+                for data_row in &table.rows[1..] {
+                    global_row += 1;
+                    if data_row.len() != headers.len() {
+                        return Err(format!(
+                            "Scenario Outline '{}' in '{rel_path}' Example #{global_row} has {} cell(s), expected {}",
+                            sc.name,
+                            data_row.len(),
+                            headers.len()
+                        )
+                        .into());
+                    }
+
+                    let row_pairs: Vec<(String, String)> = headers
+                        .iter()
+                        .zip(data_row.iter())
+                        .map(|(h, v)| (h.clone(), v.trim().to_string()))
+                        .collect();
+
+                    let expanded_name =
+                        outline::substitute_outline_text(sc.name.trim(), &row_pairs);
+                    let unresolved_name =
+                        outline::find_unresolved_outline_placeholders(&expanded_name);
+                    if !unresolved_name.is_empty() {
+                        return Err(format!(
+                            "Scenario Outline '{}' in '{rel_path}' Example #{global_row} has unresolved placeholder(s) in name: {:?}",
+                            sc.name, unresolved_name
+                        )
+                        .into());
+                    }
+
+                    let mut steps = Vec::with_capacity(bg_steps.len() + sc.steps.len());
+                    for step in bg_steps.iter().copied().chain(sc.steps.iter()) {
+                        let substituted =
+                            outline::substitute_outline_text(step.value.trim(), &row_pairs);
+                        let unresolved =
+                            outline::find_unresolved_outline_placeholders(&substituted);
+                        if !unresolved.is_empty() {
+                            return Err(format!(
+                                "Scenario Outline '{}' in '{rel_path}' Example #{global_row} has unresolved placeholder(s) {:?} in step `{}`",
+                                sc.name, unresolved, substituted
+                            )
+                            .into());
+                        }
+                        steps.push((step.ty, substituted));
+                    }
+
+                    let scenario_name = outline::format_outline_scenario_name(
+                        &expanded_name,
+                        global_row,
+                        &row_pairs,
+                    );
+                    let scenario_id = format!("{rel_path}::{scenario_name}");
+                    let fn_slug = slugify(&outline::format_outline_fn_slug(
+                        &expanded_name,
+                        global_row,
+                        &row_pairs,
+                    ));
+                    let base_fn_name =
+                        make_valid_ident(&format!("{domain}__{file_stem}__{fn_slug}"));
+                    let fn_name = disambiguate_name(base_fn_name, &mut used_fn_names);
+
+                    scenario_entries.push(GeneratedScenario {
+                        fn_name,
+                        scenario_id,
+                        file_path: format!("behavior/{rel_path}"),
+                        feature_name: feature.name.clone(),
+                        feature_description: description.clone(),
+                        tags: merged_tags.clone(),
+                        execution_mode,
+                        scenario_name,
+                        outline_name: Some(sc.name.clone()),
+                        example_row: Some(global_row),
+                        steps,
+                    });
                 }
             }
-            if has_ignore && has_disabled {
-                return Err(format!(
-                    "Scenario '{}' in '{rel_path}' carries both `@ignore` and `@disabled` tags (mutually exclusive)",
-                    sc.name
-                )
-                .into());
-            }
-            let execution_mode = if has_disabled {
-                GeneratedExecutionMode::Disabled
-            } else if has_ignore {
-                GeneratedExecutionMode::Ignored
-            } else {
-                GeneratedExecutionMode::Active
-            };
-
-            let scenario_slug = slugify(&sc.name);
-            let base_fn_name = make_valid_ident(&format!("{domain}__{file_stem}__{scenario_slug}"));
-            let fn_name = disambiguate_name(base_fn_name, &mut used_fn_names);
-            let scenario_id = format!("{rel_path}::{}", sc.name);
-
-            let mut steps = Vec::with_capacity(bg_steps.len() + sc.steps.len());
-            for step in bg_steps.into_iter().chain(sc.steps.iter()) {
-                steps.push((step.ty, step.value.trim().to_string()));
-            }
-
-            scenario_entries.push(GeneratedScenario {
-                fn_name,
-                scenario_id,
-                file_path: format!("behavior/{rel_path}"),
-                feature_name: feature.name.clone(),
-                feature_description: description.clone(),
-                tags,
-                execution_mode,
-                scenario_name: sc.name.clone(),
-                steps,
-            });
         }
     }
 
@@ -156,6 +255,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         writeln!(catalog, "        execution_mode: {mode_str},")?;
         writeln!(catalog, "        scenario_name: {:?},", sc.scenario_name)?;
+        match &sc.outline_name {
+            Some(name) => writeln!(catalog, "        outline_name: Some({name:?}),")?,
+            None => writeln!(catalog, "        outline_name: None,")?,
+        }
+        match sc.example_row {
+            Some(row) => writeln!(catalog, "        example_row: Some({row}),")?,
+            None => writeln!(catalog, "        example_row: None,")?,
+        }
         writeln!(catalog, "        steps: &[")?;
         for (ty, text) in &sc.steps {
             let kind_str = match ty {
@@ -197,6 +304,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn resolve_execution_mode(
+    tags: &[String],
+    scenario_name: &str,
+    rel_path: &str,
+) -> Result<GeneratedExecutionMode, Box<dyn std::error::Error>> {
+    let mut has_ignore = false;
+    let mut has_disabled = false;
+    for tag in tags {
+        let norm = tag.trim().trim_start_matches('@').to_ascii_lowercase();
+        if norm == "ignore" {
+            has_ignore = true;
+        } else if norm == "disabled" {
+            has_disabled = true;
+        }
+    }
+    if has_ignore && has_disabled {
+        return Err(format!(
+            "Scenario '{scenario_name}' in '{rel_path}' carries both `@ignore` and `@disabled` tags (mutually exclusive)"
+        )
+        .into());
+    }
+    Ok(if has_disabled {
+        GeneratedExecutionMode::Disabled
+    } else if has_ignore {
+        GeneratedExecutionMode::Ignored
+    } else {
+        GeneratedExecutionMode::Active
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GeneratedExecutionMode {
     Active,
@@ -213,6 +350,8 @@ struct GeneratedScenario {
     tags: Vec<String>,
     execution_mode: GeneratedExecutionMode,
     scenario_name: String,
+    outline_name: Option<String>,
+    example_row: Option<usize>,
     steps: Vec<(StepType, String)>,
 }
 

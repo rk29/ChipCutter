@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for every Phase 46 (`p46-m5`) `Then` verifier.
+//! Negative assertion unit tests for every Phase 46 (`p46-m5`) `Then` verifier.
 //! Proves that each verifier fails deterministically (`Err(StepError::Assertion(_))` or
 //! `Err(StepError::MissingState(_))`) on defective, inverted, or missing state.
 

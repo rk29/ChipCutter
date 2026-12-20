@@ -13,7 +13,7 @@ use crate::{
     context::WorldCursor,
     driver::{BddDriver, DriverKind, DriverSimResult},
     gen_ctx::GenCtx,
-    registry::StepError,
+    registry::{StepError, StepKind},
     steps::{
         cad::CadState,
         cam_2d::Cam2dState,
@@ -38,6 +38,8 @@ use crate::{
         simulation::SimulationState,
         sketches::SketchesState,
     },
+    trace::ExecutionValueLog,
+    vars::ScenarioVars,
 };
 
 /// STEP import integrity state: parametric STEP solid with generated through-holes and counterbores.
@@ -95,6 +97,10 @@ pub struct ViewportPerfState {
 /// Mutable state passed through every step of a BDD scenario execution.
 pub struct BddWorld {
     pub rng: GenCtx,
+    /// First-class deterministic randomized scenario variables (`$name` / `$(expr)`).
+    pub vars: ScenarioVars,
+    /// Structured chronological execution value log for manual GUI/CLI reproduction & `--trace`.
+    pub value_log: ExecutionValueLog,
     pub driver_kind: DriverKind,
     pub driver: Box<dyn BddDriver>,
     pub driver_invoked: bool,
@@ -157,6 +163,8 @@ impl BddWorld {
     pub fn new_with_driver(rng: GenCtx, driver_kind: DriverKind) -> Self {
         Self {
             rng,
+            vars: ScenarioVars::new(),
+            value_log: ExecutionValueLog::new(),
             driver_kind,
             driver: driver_kind.create_driver(),
             driver_invoked: false,
@@ -206,6 +214,33 @@ impl BddWorld {
     /// Marks that a real driver action was exercised during this scenario execution.
     pub fn mark_driver_exercised(&mut self) {
         self.driver_invoked = true;
+    }
+
+    /// Records a scenario variable assignment in [`Self::value_log`].
+    pub fn record_var(
+        &mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+        range: impl Into<String>,
+    ) {
+        self.value_log.record_var_assigned(name, value, range);
+    }
+
+    /// Records a concrete resolved step dispatched at `step_idx` in [`Self::value_log`].
+    pub fn record_resolved_step(
+        &mut self,
+        step_idx: usize,
+        kind: StepKind,
+        raw_text: impl Into<String>,
+        resolved_text: impl Into<String>,
+    ) {
+        self.value_log
+            .record_step_resolved(step_idx, kind, raw_text, resolved_text);
+    }
+
+    /// Records a key user-observable value produced or verified during the current step.
+    pub fn record_observation(&mut self, label: impl Into<String>, value: impl Into<String>) {
+        self.value_log.record_observation(label, value);
     }
 
     /// Asserts the active driver supports GUI interaction (`InProcess` or `Gui`) and marks it exercised.

@@ -235,7 +235,7 @@ fn when_client_triggers_executor_error(
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative tests) ────────────────────────────────────────────
+// ── Pure Verifiers (public for negative tests) ────────────────────────────────────────────
 
 /// Verifies Scenario 1 active session identity tracking.
 pub fn verify_mcp_http_multi_session_identities(

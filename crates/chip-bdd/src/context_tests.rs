@@ -757,6 +757,8 @@ fn dummy_scenario(name: &'static str, steps: &'static [StepSpec]) -> ScenarioSpe
         tags: &[],
         execution_mode: ExecutionMode::Active,
         scenario_name: name,
+        outline_name: None,
+        example_row: None,
         steps,
     }
 }
@@ -973,7 +975,7 @@ fn pilot_contextual_params_enforce_kebab_case_and_resolve_with_implicit_init() {
         Some((0, 1))
     );
 
-    // Negative cursor guard (Rule 4): migrated Then steps fail cleanly with MissingState on an empty world.
+    // Negative cursor guard (reusable step library): migrated Then steps fail cleanly with MissingState on an empty world.
     let mut empty_world = test_world("ctx::pilot_missing_state", 0);
     for then_text in [
         "the model silhouette matches the circular part outline without corner air-cuts",

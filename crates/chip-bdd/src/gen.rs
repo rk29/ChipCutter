@@ -1,4 +1,4 @@
-//! Deterministic seeded domain parameter generator (`GenCtx`, Rule 1).
+//! Deterministic seeded domain parameter generator (`GenCtx`, per the behavior testing rules).
 //!
 //! Uses a zero-dependency SplitMix64 PRNG seeded from FNV-1a(`scenario_id`), a configurable
 //! base seed (`CHIP_BDD_SEED`), and iteration index (`CHIP_BDD_SEEDS`). Every generated value
@@ -138,6 +138,24 @@ impl GenCtx {
         };
         let span = u64::from(b - a);
         let val = a + (self.next_u64() % (span + 1)) as u32;
+        self.record_param(name, val.to_string());
+        val
+    }
+
+    /// Generates an inclusive `i64` in `[lo, hi_inclusive]` and records it under `name`.
+    pub fn i64_range(&mut self, name: &str, lo: i64, hi_inclusive: i64) -> i64 {
+        let (a, b) = if lo <= hi_inclusive {
+            (lo, hi_inclusive)
+        } else {
+            (hi_inclusive, lo)
+        };
+        let span = b.abs_diff(a);
+        let val = if span == u64::MAX {
+            self.next_u64() as i64
+        } else {
+            let offset = self.next_u64() % (span + 1);
+            a.wrapping_add_unsigned(offset)
+        };
         self.record_param(name, val.to_string());
         val
     }

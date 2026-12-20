@@ -456,7 +456,7 @@ fn when_exercise_bottom_workspace_panes(world: &mut BddWorld) -> Result<(), Step
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 10 (`SimulationTimeline`, `GCodePreview`, `DiagnosticsLog`).
+/// Pure read-only verifier for Scenario 10 (`SimulationTimeline`, `GCodePreview`, `DiagnosticsLog`).
 pub fn verify_bottom_panes_capture(cap: &BottomPanesCapture) -> Result<(), StepError> {
     if !cap.sim_pane_rendered
         || cap.playback_scrubbed_progress <= 0.1
@@ -576,7 +576,7 @@ fn when_override_reverify_and_exit_backplot(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 11 (`backplot-inspector`).
+/// Pure read-only verifier for Scenario 11 (`backplot-inspector`).
 pub fn verify_backplot_inspector_capture(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
     if !cap.inspector_rendered
         || !cap.tool_and_stock_overridden
@@ -759,7 +759,7 @@ fn when_exercise_help_dialogs_menus_shortcuts_and_escape(
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 12 (`CommandPalette`, shortcuts, menus, toolbar, Esc cascade).
+/// Pure read-only verifier for Scenario 12 (`CommandPalette`, shortcuts, menus, toolbar, Esc cascade).
 pub fn verify_shortcuts_palette_capture(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
     for (name, opt) in [
         ("command-palette", &cap.command_palette_stability),
@@ -836,7 +836,7 @@ fn when_open_welcome_and_launch_sample(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 13 (`welcome-modal`).
+/// Pure read-only verifier for Scenario 13 (`welcome-modal`).
 pub fn verify_welcome_modal_capture(cap: &WelcomeModalCapture) -> Result<(), StepError> {
     verify_modal_stability_report("welcome-modal", &cap.stability)?;
     if !cap.sample_loaded_cleanly || !cap.recent_project_tracked || !cap.camera_fitted_to_workspace
@@ -1233,7 +1233,7 @@ fn when_edit_keepout_inspector_clearances(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 14 (`PartTransformGizmo` + `KeepoutInspector`).
+/// Pure read-only verifier for Scenario 14 (`PartTransformGizmo` + `KeepoutInspector`).
 pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
     let snapped_delta = (cap.snapped_translate_x_mm - cap.initial_translate_x_mm).abs();
     let snapped_rem = (snapped_delta % 5.0).min(5.0 - (snapped_delta % 5.0));
@@ -1465,7 +1465,7 @@ fn when_exercise_viewport_overlays_and_manual_tabs(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 15 (27-pt WCS, ViewCube, Reach legend, manual holding tabs).
+/// Pure read-only verifier for Scenario 15 (27-pt WCS, ViewCube, Reach legend, manual holding tabs).
 pub fn verify_viewport_overlays_capture(cap: &ViewportOverlaysCapture) -> Result<(), StepError> {
     if cap.wcs_origin_after == cap.wcs_origin_before {
         return Err(StepError::Assertion(format!(

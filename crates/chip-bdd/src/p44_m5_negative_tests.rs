@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 44 Milestone `p44-m5`:
+//! Negative assertion unit tests for Phase 44 Milestone `p44-m5`:
 //! - Proves `CliWorkflowKind` obeys strict `kebab-case` and rejects invalid tokens.
 //! - Proves all 7 CLI full-subcommand-parity `Then` verifiers reject every defective capture
 //!   field with `StepError::Assertion`.

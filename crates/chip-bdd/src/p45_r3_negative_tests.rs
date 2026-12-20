@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Wave 2.5 Remediation `p45-r3`
+//! Negative assertion unit tests for Wave 2.5 Remediation `p45-r3`
 //! (Setup Inspector tabs & fixtures, Operation Inspector tabs & passes, Tool Library cutter
 //! profiles & delete guard, and Project Browser context menus).
 //!

@@ -1,4 +1,4 @@
-//! Step bindings and pure Rule 4 verifiers for
+//! Step bindings and pure the reusable step-library rule verifiers for
 //! `behavior/gui/tool_library_and_browser_context_menus.feature`.
 
 use super::invoke_r3;
@@ -178,9 +178,9 @@ fn when_browser_setup_ops_fixture_menus(world: &mut BddWorld) -> Result<(), Step
     }
 }
 
-// ── Pure Rule 4 Verifiers ────────────────────────────────────────────────────────────────────────
+// ── Pure the reusable step-library rule Verifiers ────────────────────────────────────────────────────────────────────────
 
-/// Pure Rule 4 verifier for Tool Library all-cutter-profiles & schematics scenario.
+/// Pure read-only verifier for Tool Library all-cutter-profiles & schematics scenario.
 pub fn verify_tool_library_profiles(cap: &ToolLibraryProfilesCapture) -> Result<(), StepError> {
     verify_modal_stability_report("tool_library_profiles", &cap.modal_stability)?;
     if !cap.custom_cutter_created
@@ -206,7 +206,7 @@ fn then_verify_tool_library_profiles(world: &mut BddWorld) -> Result<(), StepErr
     verify_tool_library_profiles(cap)
 }
 
-/// Pure Rule 4 verifier for Tool Library filters, presets, sync & in-use delete guard scenario.
+/// Pure read-only verifier for Tool Library filters, presets, sync & in-use delete guard scenario.
 pub fn verify_tool_library_filters_and_guard(
     cap: &ToolLibraryFiltersAndGuardCapture,
 ) -> Result<(), StepError> {
@@ -236,7 +236,7 @@ fn then_verify_tool_library_filters_and_guard(world: &mut BddWorld) -> Result<()
     verify_tool_library_filters_and_guard(cap)
 }
 
-/// Pure Rule 4 verifier for Project Browser context menus across root/models/sketches/keep-outs/tools.
+/// Pure read-only verifier for Project Browser context menus across root/models/sketches/keep-outs/tools.
 pub fn verify_browser_non_setup_menus(cap: &BrowserNonSetupMenusCapture) -> Result<(), StepError> {
     if !cap.root_added_setup_sketch_keepout
         || !cap.root_opened_props_and_tools_modals
@@ -265,7 +265,7 @@ fn then_verify_browser_non_setup_menus(world: &mut BddWorld) -> Result<(), StepE
     verify_browser_non_setup_menus(cap)
 }
 
-/// Pure Rule 4 verifier for Project Browser context menus across setups, operations, and fixtures.
+/// Pure read-only verifier for Project Browser context menus across setups, operations, and fixtures.
 pub fn verify_browser_setup_ops_fixture_menus(
     cap: &BrowserSetupOpsFixtureMenusCapture,
 ) -> Result<(), StepError> {

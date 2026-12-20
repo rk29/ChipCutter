@@ -6,7 +6,7 @@
 //!
 //! All state toggles are driven strictly through rendered `egui` widgets inside
 //! [`ChipCutterApp::render_headless_single_pane`] with 10-frame stability and zero exotic glyphs
-//! (`M5` / Rule 7).
+//! (`M5` / the user-mechanism rule).
 
 use chip_cam::{Operation, OperationKind, StrategyParams};
 use chip_gui::{
@@ -387,7 +387,7 @@ fn when_inspect_pocket_linking_tab(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-/// Pure Rule-4 verifier for `Waterline3D` Passes tab inspector visibility & rendered widget text.
+/// Pure reusable step-library verifier for `Waterline3D` Passes tab inspector visibility & rendered widget text.
 pub fn verify_waterline_passes_inspector_parity(
     cap: &WaterlinePassesInspectCapture,
 ) -> Result<(), StepError> {
@@ -456,7 +456,7 @@ pub fn verify_waterline_passes_inspector_parity(
     Ok(())
 }
 
-/// Pure Rule-4 verifier for `Pocket2D` Linking tab finish-wall lead/seam visibility & rendered text.
+/// Pure reusable step-library verifier for `Pocket2D` Linking tab finish-wall lead/seam visibility & rendered text.
 pub fn verify_pocket_linking_inspector_parity(
     cap: &PocketLinkingInspectCapture,
 ) -> Result<(), StepError> {

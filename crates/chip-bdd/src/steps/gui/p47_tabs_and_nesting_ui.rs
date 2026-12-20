@@ -278,7 +278,7 @@ fn when_open_second_saved_project(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-/// Pure Rule 4 verifier for zero-tab embedded main-window Welcome screen.
+/// Pure read-only verifier for zero-tab embedded main-window Welcome screen.
 pub fn verify_zero_tab_welcome_screen(obs: &P47ZeroTabWelcomeObs) -> Result<(), StepError> {
     if !obs.is_welcome_view || obs.tab_count != 0 {
         return Err(StepError::Assertion(format!(
@@ -319,7 +319,7 @@ fn then_verify_zero_tab_welcome_screen(world: &mut BddWorld) -> Result<(), StepE
     verify_zero_tab_welcome_screen(obs)
 }
 
-/// Pure Rule 4 verifier for opening the first saved project into a workspace tab.
+/// Pure read-only verifier for opening the first saved project into a workspace tab.
 pub fn verify_first_workspace_tab_opened(obs: &P47OpenedTabObs) -> Result<(), StepError> {
     if obs.is_welcome_view || obs.tab_count != 1 || obs.active_tab_id.is_none() {
         return Err(StepError::Assertion(format!(
@@ -365,7 +365,7 @@ fn when_edit_select_and_switch_tabs(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring multiple opened projects each appear in their own tab.
+/// Pure read-only verifier ensuring multiple opened projects each appear in their own tab.
 pub fn verify_distinct_workspace_tabs(obs: &P47TabIsolationObs) -> Result<(), StepError> {
     if obs.tab_count < 2 || obs.tab_titles.len() < 2 {
         return Err(StepError::Assertion(format!(
@@ -382,7 +382,7 @@ pub fn verify_distinct_workspace_tabs(obs: &P47TabIsolationObs) -> Result<(), St
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring selection focus, undo stacks, and 3D CAD revisions are isolated.
+/// Pure read-only verifier ensuring selection focus, undo stacks, and 3D CAD revisions are isolated.
 pub fn verify_tab_isolation(obs: &P47TabIsolationObs) -> Result<(), StepError> {
     if !obs.tab_a_focus_isolated || !obs.tab_b_focus_isolated {
         return Err(StepError::Assertion(format!(
@@ -453,7 +453,7 @@ fn when_reopen_first_project_file(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring re-opening an already-open path focuses the existing tab.
+/// Pure read-only verifier ensuring re-opening an already-open path focuses the existing tab.
 pub fn verify_duplicate_open_focuses_existing(
     expected_tab_id: u64,
     expected_tab_count: usize,
@@ -593,7 +593,7 @@ fn when_close_remaining_dirty_tab_and_save(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Pure Rule 4 verifier for closing a clean tab without prompting.
+/// Pure read-only verifier for closing a clean tab without prompting.
 pub fn verify_clean_tab_closed_immediately(obs: &P47TabCloseObs) -> Result<(), StepError> {
     if obs.prompted_unsaved {
         return Err(StepError::Assertion(
@@ -608,7 +608,7 @@ pub fn verify_clean_tab_closed_immediately(obs: &P47TabCloseObs) -> Result<(), S
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Cancel, Discard, and Save dirty-tab close outcomes.
+/// Pure read-only verifier for Cancel, Discard, and Save dirty-tab close outcomes.
 pub fn verify_dirty_tab_close_outcomes(
     cancel: &P47TabCloseObs,
     discard: &P47TabCloseObs,
@@ -632,7 +632,7 @@ pub fn verify_dirty_tab_close_outcomes(
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring closing the final tab returns to the zero-tab Welcome View.
+/// Pure read-only verifier ensuring closing the final tab returns to the zero-tab Welcome View.
 pub fn verify_final_tab_close_returns_welcome(obs: &P47TabCloseObs) -> Result<(), StepError> {
     if obs.tab_count != 0 || !obs.is_welcome_view {
         return Err(StepError::Assertion(format!(
@@ -714,7 +714,7 @@ fn when_close_all_tabs_and_resolve(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring top project tab bar height stays stable (`<= 1.0 px`) with zero
+/// Pure read-only verifier ensuring top project tab bar height stays stable (`<= 1.0 px`) with zero
 /// missing glyphs across both Light and Dark themes.
 pub fn verify_tab_bar_theme_stability(obs_list: &[P47TabBarThemeObs]) -> Result<(), StepError> {
     if obs_list.len() < 2 {
@@ -746,7 +746,7 @@ pub fn verify_tab_bar_theme_stability(obs_list: &[P47TabBarThemeObs]) -> Result<
     Ok(())
 }
 
-/// Pure Rule 4 verifier for `Close All Tabs` returning cleanly to the zero-tab Welcome screen.
+/// Pure read-only verifier for `Close All Tabs` returning cleanly to the zero-tab Welcome screen.
 pub fn verify_close_all_tabs_outcome(obs: &P47CloseAllTabsObs) -> Result<(), StepError> {
     if !obs.prompted_unsaved {
         return Err(StepError::Assertion(
@@ -808,7 +808,7 @@ fn when_apply_pattern_from_setup_inspector(
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Setup Inspector pattern controls + undo reversion.
+/// Pure read-only verifier for Setup Inspector pattern controls + undo reversion.
 pub fn verify_inspector_patterns_and_undo(
     runs: &[P47InspectorPatternObs],
     undo_ok: bool,
@@ -889,7 +889,7 @@ fn when_run_inspector_nesting(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Setup Inspector 2D sheet nesting utilization & overflow feedback.
+/// Pure read-only verifier for Setup Inspector 2D sheet nesting utilization & overflow feedback.
 pub fn verify_inspector_nesting_feedback(obs: &P47InspectorNestingObs) -> Result<(), StepError> {
     let rep = obs.report.as_ref().ok_or_else(|| {
         StepError::Assertion("Setup Inspector nesting run did not store a SheetNestReport".into())
@@ -949,7 +949,7 @@ fn when_inspect_nesting_and_shared_tabs_stability(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring shared holding tabs are enabled on the Contour2D operation.
+/// Pure read-only verifier ensuring shared holding tabs are enabled on the Contour2D operation.
 pub fn verify_shared_tabs_ui_enabled(obs: &P47SharedTabsUiObs) -> Result<(), StepError> {
     if !obs.tabs_enabled || !obs.shared_tabs_enabled {
         return Err(StepError::Assertion(format!(
@@ -964,7 +964,7 @@ pub fn verify_shared_tabs_ui_enabled(obs: &P47SharedTabsUiObs) -> Result<(), Ste
     Ok(())
 }
 
-/// Pure Rule 4 verifier ensuring pattern, nesting, and shared-tab inspectors maintain `<= 1.0 px`
+/// Pure read-only verifier ensuring pattern, nesting, and shared-tab inspectors maintain `<= 1.0 px`
 /// multi-frame layout stability and zero exotic glyphs.
 pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
     if obs.frames_checked < 8 {

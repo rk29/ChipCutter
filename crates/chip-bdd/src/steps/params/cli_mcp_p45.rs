@@ -1,6 +1,6 @@
 //! Closed-set [`StepParam`] domain enums for Phase 45 Milestone `p45-m5` honest CLI human-output /
-//! error-exit scenarios and MCP HTTP session / transport / executor error scenarios (`Rule 1` &
-//! `Rule 4`).
+//! error-exit scenarios and MCP HTTP session / transport / executor error scenarios (`equivalence-class value discipline` &
+//! `the reusable step-library rule`).
 
 use crate::{registry::StepRegistry, template::StepParam};
 

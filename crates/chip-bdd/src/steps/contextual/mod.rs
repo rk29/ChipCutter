@@ -1,5 +1,5 @@
 //! Composable contextual BDD `Given` step templates driven by [`crate::context::WorldCursor`]
-//! and [`crate::context::ModelFeatures`] (`Phase 40`, Rule 1 & Rule 4).
+//! and [`crate::context::ModelFeatures`] (contextual composition, per the behavior testing rules).
 //!
 //! Zero `unsafe`, zero `.unwrap()`, zero `.expect()` across all step implementations.
 

@@ -12,9 +12,12 @@ pub mod context;
 pub(crate) mod driver;
 #[path = "gen.rs"]
 pub(crate) mod gen_ctx;
+pub mod outline;
 pub(crate) mod registry;
 pub(crate) mod steps;
 pub(crate) mod template;
+pub mod trace;
+pub mod vars;
 pub(crate) mod workflows;
 pub(crate) mod world;
 
@@ -68,19 +71,22 @@ mod param_negative_tests_m4;
 mod template_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vars_tests;
 
 use std::{fmt::Write as _, time::Instant};
 
 use driver::DriverKind;
 pub use driver::{DriverSelection, configured_driver_selection};
 use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
-use registry::{ExecutionMode, StepKind, StepRegistry, StepSpec};
 pub use registry::{
-    ScenarioSpec, StepError, StepReuseStats, StepUsageEntry,
-    audit_no_ambiguous_adjacent_contextual_ops, is_operation_adding_step_text,
+    ExecutionMode, ScenarioSpec, StepError, StepKind, StepRegistry, StepReuseStats, StepSpec,
+    StepUsageEntry, audit_no_ambiguous_adjacent_contextual_ops, is_operation_adding_step_text,
 };
 pub use steps::build_default_registry;
 pub use template::{ParamTypeSpec, StepArgs, StepParam, StepTemplateError, is_valid_kebab_case};
+pub use trace::{ExecutionValueLog, ScenarioTraceRecord, ValueLogEntry, configured_trace_enabled};
+pub use vars::{ScenarioVars, VarDecl, VarValue, extract_var_references, parse_var_decl_step};
 use world::BddWorld;
 
 /// Outcome of running a [`ScenarioSpec`] under its resolved [`ExecutionMode`] and [`DriverKind`].
@@ -113,6 +119,7 @@ pub struct ScenarioFailure {
     pub failing_step: StepSpec,
     pub error: StepError,
     pub param_table: String,
+    pub value_log: String,
 }
 
 impl std::fmt::Display for ScenarioFailure {
@@ -134,25 +141,51 @@ impl std::fmt::Display for ScenarioFailure {
             self.failing_step.text
         )?;
         writeln!(f, "  Error:    {}", self.error)?;
+        writeln!(f, "  Scenario Variables & Execution Value Log:")?;
+        write!(f, "{}", self.value_log)?;
         writeln!(f, "  Generated parameters:")?;
         write!(f, "{}", self.param_table)
     }
 }
 
-/// Runs a single iteration of `spec` using `registry`, `driver_kind`, `base_seed`, and `iteration`.
-pub fn run_scenario_once_with_driver(
+/// Runs a single iteration of `spec`, returning the full [`ExecutionValueLog`] on success or a
+/// detailed [`ScenarioFailure`] (always carrying the execution value log) on failure.
+pub fn run_scenario_once_with_driver_traced(
     spec: &ScenarioSpec,
     registry: &StepRegistry,
     driver_kind: DriverKind,
     base_seed: u64,
     iteration: usize,
-) -> Result<(), Box<ScenarioFailure>> {
+) -> Result<(u64, ExecutionValueLog), Box<ScenarioFailure>> {
     let gen_ctx = GenCtx::for_scenario(spec.id, base_seed, iteration);
     let scenario_seed = gen_ctx.seed();
     let mut world = BddWorld::new_with_driver(gen_ctx, driver_kind);
 
     for (idx, step) in spec.steps.iter().enumerate() {
-        let resolved = match registry.resolve(step.kind, step.text) {
+        world.value_log.set_current_step(idx);
+        let resolved_text = match vars::interpolate_step_text(step.text, &world.vars) {
+            Ok(s) => s,
+            Err(error) => {
+                world.record_resolved_step(idx, step.kind, step.text, step.text);
+                return Err(Box::new(ScenarioFailure {
+                    driver: driver_kind,
+                    scenario_id: spec.id,
+                    file_path: spec.file_path,
+                    scenario_name: spec.scenario_name,
+                    base_seed,
+                    iteration,
+                    scenario_seed,
+                    failing_step_idx: idx,
+                    failing_step: *step,
+                    error,
+                    param_table: world.rng.format_param_table(),
+                    value_log: world.value_log.format_block(),
+                }));
+            }
+        };
+        world.record_resolved_step(idx, step.kind, step.text, resolved_text.as_str());
+
+        let resolved = match registry.resolve(step.kind, &resolved_text) {
             Ok(r) => r,
             Err(error) => {
                 return Err(Box::new(ScenarioFailure {
@@ -167,6 +200,7 @@ pub fn run_scenario_once_with_driver(
                     failing_step: *step,
                     error,
                     param_table: world.rng.format_param_table(),
+                    value_log: world.value_log.format_block(),
                 }));
             }
         };
@@ -183,6 +217,7 @@ pub fn run_scenario_once_with_driver(
                 failing_step: *step,
                 error,
                 param_table: world.rng.format_param_table(),
+                value_log: world.value_log.format_block(),
             }));
         }
     }
@@ -213,9 +248,39 @@ pub fn run_scenario_once_with_driver(
                 ),
             },
             param_table: world.rng.format_param_table(),
+            value_log: world.value_log.format_block(),
         }));
     }
 
+    Ok((scenario_seed, world.value_log))
+}
+
+/// Runs a single iteration of `spec` using `registry`, `driver_kind`, `base_seed`, and `iteration`.
+pub fn run_scenario_once_with_driver(
+    spec: &ScenarioSpec,
+    registry: &StepRegistry,
+    driver_kind: DriverKind,
+    base_seed: u64,
+    iteration: usize,
+) -> Result<(), Box<ScenarioFailure>> {
+    let (scenario_seed, value_log) =
+        run_scenario_once_with_driver_traced(spec, registry, driver_kind, base_seed, iteration)?;
+    if configured_trace_enabled() {
+        let rec = ScenarioTraceRecord {
+            driver: driver_kind.as_str().to_string(),
+            scenario_id: spec.id.to_string(),
+            file_path: spec.file_path.to_string(),
+            scenario_name: spec.scenario_name.to_string(),
+            outline_name: spec.outline_name.map(str::to_string),
+            example_row: spec.example_row,
+            base_seed,
+            iteration,
+            scenario_seed,
+            outcome: "passed".to_string(),
+            entries: value_log.entries().to_vec(),
+        };
+        eprint!("{}", rec.format_terminal());
+    }
     Ok(())
 }
 
@@ -253,6 +318,7 @@ pub fn execute_scenario_with_driver(
                 failing_step: fallback_step,
                 error: StepError::Assertion(msg),
                 param_table: gen_ctx.format_param_table(),
+                value_log: ExecutionValueLog::new().format_block(),
             }));
         }
     };
@@ -339,6 +405,7 @@ pub struct ScenarioFailureSummary {
     pub error: String,
     pub repro_seed: u64,
     pub iteration: usize,
+    pub value_log: String,
 }
 
 impl ScenarioFailureSummary {
@@ -350,6 +417,7 @@ impl ScenarioFailureSummary {
             error: f.error.to_string(),
             repro_seed: f.base_seed,
             iteration: f.iteration,
+            value_log: f.value_log.clone(),
         }
     }
 }
@@ -375,6 +443,7 @@ pub struct SuiteReport {
     pub base_seed: u64,
     pub seed_iterations: usize,
     pub elapsed_secs: f64,
+    pub traces: Vec<ScenarioTraceRecord>,
 }
 
 impl SuiteReport {
@@ -494,14 +563,15 @@ impl SuiteReport {
             for f in &self.active_failures {
                 let _ = writeln!(
                     out,
-                    "  [FAIL] {} :: {}\n         Step: {}\n         Err:  {}\n         Repro: CHIP_BDD_DRIVER={} CHIP_BDD_SEED={} (iter {})",
+                    "  [FAIL] {} :: {}\n         Step: {}\n         Err:  {}\n         Repro: CHIP_BDD_DRIVER={} CHIP_BDD_SEED={} (iter {})\n         Value Log:\n{}",
                     f.file_path,
                     f.scenario_name,
                     f.failing_step,
                     f.error,
                     self.driver,
                     f.repro_seed,
-                    f.iteration
+                    f.iteration,
+                    f.value_log
                 );
             }
         }
@@ -808,16 +878,16 @@ impl MultiDriverReport {
     }
 }
 
-/// Runs `scenarios` with `registry` on `driver_kind`, skipping `Disabled` scenarios, recording
-/// `UnsupportedByDriver` cleanly without failing, running `Ignored` scenarios without failing,
-/// and aggregating full pass/fail/ignored/disabled/unsupported statistics.
+/// Runs `scenarios` with `registry` on `driver_kind`, optionally capturing per-scenario
+/// [`ScenarioTraceRecord`] logs for `--trace` / `--trace-json`.
 #[must_use]
-pub fn run_suite_report_for_driver(
+pub fn run_suite_report_for_driver_with_trace(
     scenarios: &[ScenarioSpec],
     registry: &StepRegistry,
     driver_kind: DriverKind,
     base_seed: u64,
     iterations: usize,
+    capture_trace: bool,
 ) -> SuiteReport {
     let t_start = Instant::now();
     let total_iters = iterations.max(1);
@@ -840,6 +910,7 @@ pub fn run_suite_report_for_driver(
         base_seed,
         seed_iterations: total_iters,
         elapsed_secs: 0.0,
+        traces: Vec::new(),
     };
 
     for spec in scenarios {
@@ -850,13 +921,16 @@ pub fn run_suite_report_for_driver(
                 report.disabled_names.push(label);
             }
             Ok(ExecutionMode::Ignored) => {
-                match execute_scenario_with_driver(
+                let outcome = execute_scenario_with_driver_collecting_traces(
                     spec,
                     registry,
                     driver_kind,
                     base_seed,
                     total_iters,
-                ) {
+                    capture_trace,
+                    &mut report.traces,
+                );
+                match outcome {
                     Ok(ScenarioOutcome::UnsupportedByDriver { .. }) => {
                         report.unsupported_by_driver += 1;
                     }
@@ -884,13 +958,16 @@ pub fn run_suite_report_for_driver(
                 }
             }
             Ok(ExecutionMode::Active) => {
-                match execute_scenario_with_driver(
+                let outcome = execute_scenario_with_driver_collecting_traces(
                     spec,
                     registry,
                     driver_kind,
                     base_seed,
                     total_iters,
-                ) {
+                    capture_trace,
+                    &mut report.traces,
+                );
+                match outcome {
                     Ok(ScenarioOutcome::UnsupportedByDriver { .. }) => {
                         report.unsupported_by_driver += 1;
                     }
@@ -917,6 +994,7 @@ pub fn run_suite_report_for_driver(
                     error: err,
                     repro_seed: base_seed,
                     iteration: 0,
+                    value_log: ExecutionValueLog::new().format_block(),
                 });
             }
         }
@@ -924,6 +1002,129 @@ pub fn run_suite_report_for_driver(
 
     report.elapsed_secs = t_start.elapsed().as_secs_f64();
     report
+}
+
+fn execute_scenario_with_driver_collecting_traces(
+    spec: &ScenarioSpec,
+    registry: &StepRegistry,
+    driver_kind: DriverKind,
+    base_seed: u64,
+    iterations: usize,
+    capture_trace: bool,
+    traces: &mut Vec<ScenarioTraceRecord>,
+) -> Result<ScenarioOutcome, Box<ScenarioFailure>> {
+    if !capture_trace {
+        return execute_scenario_with_driver(spec, registry, driver_kind, base_seed, iterations);
+    }
+
+    let mode = match spec.execution_mode_from_tags() {
+        Ok(m) => m,
+        Err(msg) => {
+            let gen_ctx = GenCtx::for_scenario(spec.id, base_seed, 0);
+            let fallback_step = spec.steps.first().copied().unwrap_or(StepSpec {
+                kind: StepKind::Given,
+                text: "<lifecycle tag validation>",
+            });
+            return Err(Box::new(ScenarioFailure {
+                driver: driver_kind,
+                scenario_id: spec.id,
+                file_path: spec.file_path,
+                scenario_name: spec.scenario_name,
+                base_seed,
+                iteration: 0,
+                scenario_seed: gen_ctx.seed(),
+                failing_step_idx: 0,
+                failing_step: fallback_step,
+                error: StepError::Assertion(msg),
+                param_table: gen_ctx.format_param_table(),
+                value_log: ExecutionValueLog::new().format_block(),
+            }));
+        }
+    };
+
+    let mut first_ignored_failure: Option<Box<ScenarioFailure>> = None;
+    let total_iters = iterations.max(1);
+    for iteration in 0..total_iters {
+        match run_scenario_once_with_driver_traced(
+            spec,
+            registry,
+            driver_kind,
+            base_seed,
+            iteration,
+        ) {
+            Ok((scenario_seed, value_log)) => {
+                traces.push(ScenarioTraceRecord {
+                    driver: driver_kind.as_str().to_string(),
+                    scenario_id: spec.id.to_string(),
+                    file_path: spec.file_path.to_string(),
+                    scenario_name: spec.scenario_name.to_string(),
+                    outline_name: spec.outline_name.map(str::to_string),
+                    example_row: spec.example_row,
+                    base_seed,
+                    iteration,
+                    scenario_seed,
+                    outcome: if mode == ExecutionMode::Ignored {
+                        "ignored_now_passing".to_string()
+                    } else {
+                        "passed".to_string()
+                    },
+                    entries: value_log.entries().to_vec(),
+                });
+            }
+            Err(failure) => {
+                if let StepError::UnsupportedByDriver { driver, action } = failure.error {
+                    return Ok(ScenarioOutcome::UnsupportedByDriver { driver, action });
+                }
+                if let StepError::NotApplicableToDriver { driver, action } = failure.error {
+                    return Ok(ScenarioOutcome::NotApplicableToDriver { driver, action });
+                }
+                if mode == ExecutionMode::Ignored {
+                    if first_ignored_failure.is_none() {
+                        first_ignored_failure = Some(failure);
+                    }
+                    break;
+                }
+                return Err(failure);
+            }
+        }
+    }
+
+    match (mode, first_ignored_failure) {
+        (ExecutionMode::Ignored, Some(failure)) => {
+            eprintln!("\n[BDD IGNORED] Known failure (does not fail build):\n{failure}");
+            Ok(ScenarioOutcome::IgnoredFailed(failure))
+        }
+        (ExecutionMode::Ignored, None) => {
+            eprintln!(
+                "[BDD IGNORED -> NOW PASSING] [{}] {} :: {} (remove `@ignore` tag to promote to Active)",
+                driver_kind, spec.file_path, spec.scenario_name
+            );
+            Ok(ScenarioOutcome::IgnoredNowPassing)
+        }
+        (_, None) => Ok(ScenarioOutcome::Passed),
+        (_, Some(failure)) => Err(failure),
+    }
+}
+
+/// Runs `scenarios` with `registry` on `driver_kind`, skipping `Disabled` scenarios, recording
+/// `UnsupportedByDriver` cleanly without failing, running `Ignored` scenarios without failing,
+/// and aggregating full pass/fail/ignored/disabled/unsupported statistics.
+#[must_use]
+pub fn run_suite_report_for_driver(
+    scenarios: &[ScenarioSpec],
+    registry: &StepRegistry,
+    driver_kind: DriverKind,
+    base_seed: u64,
+    iterations: usize,
+) -> SuiteReport {
+    run_suite_report_for_driver_with_trace(
+        scenarios,
+        registry,
+        driver_kind,
+        base_seed,
+        iterations,
+        false,
+    )
 }
 
 /// Runs `scenarios` with `registry` on the default [`DriverKind::InProcess`] driver.
@@ -943,14 +1144,15 @@ pub fn run_suite_report(
     )
 }
 
-/// Runs `scenarios` across every driver in `selection`, returning a [`MultiDriverReport`].
+/// Runs `scenarios` across every driver in `selection`, optionally capturing per-scenario traces.
 #[must_use]
-pub fn run_multi_driver_suite_report(
+pub fn run_multi_driver_suite_report_with_trace(
     scenarios: &[ScenarioSpec],
     registry: &StepRegistry,
     selection: DriverSelection,
     base_seed: u64,
     iterations: usize,
+    capture_trace: bool,
 ) -> MultiDriverReport {
     let t_start = Instant::now();
     let total_iters = iterations.max(1);
@@ -958,7 +1160,14 @@ pub fn run_multi_driver_suite_report(
         .drivers()
         .into_iter()
         .map(|driver| {
-            run_suite_report_for_driver(scenarios, registry, driver, base_seed, total_iters)
+            run_suite_report_for_driver_with_trace(
+                scenarios,
+                registry,
+                driver,
+                base_seed,
+                total_iters,
+                capture_trace,
+            )
         })
         .collect();
     MultiDriverReport {
@@ -969,18 +1178,44 @@ pub fn run_multi_driver_suite_report(
     }
 }
 
-/// Runs the complete compile-time discovered catalog across `selection` using the default
-/// [`StepRegistry`] and `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS`.
+/// Runs `scenarios` across every driver in `selection`, returning a [`MultiDriverReport`].
 #[must_use]
-pub fn run_default_multi_driver_report(selection: DriverSelection) -> MultiDriverReport {
+pub fn run_multi_driver_suite_report(
+    scenarios: &[ScenarioSpec],
+    registry: &StepRegistry,
+    selection: DriverSelection,
+    base_seed: u64,
+    iterations: usize,
+) -> MultiDriverReport {
+    run_multi_driver_suite_report_with_trace(
+        scenarios, registry, selection, base_seed, iterations, false,
+    )
+}
+
+/// Runs the complete compile-time discovered catalog across `selection` using the default
+/// [`StepRegistry`] and `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS`, optionally capturing per-scenario
+/// execution value traces.
+#[must_use]
+pub fn run_default_multi_driver_report_with_trace(
+    selection: DriverSelection,
+    capture_trace: bool,
+) -> MultiDriverReport {
     let registry = build_default_registry();
     let base_seed = configured_base_seed();
     let iterations = configured_seed_iterations();
-    run_multi_driver_suite_report(
+    run_multi_driver_suite_report_with_trace(
         catalog::ALL_SCENARIOS,
         &registry,
         selection,
         base_seed,
         iterations,
+        capture_trace,
     )
+}
+
+/// Runs the complete compile-time discovered catalog across `selection` using the default
+/// [`StepRegistry`] and `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS`.
+#[must_use]
+pub fn run_default_multi_driver_report(selection: DriverSelection) -> MultiDriverReport {
+    run_default_multi_driver_report_with_trace(selection, false)
 }

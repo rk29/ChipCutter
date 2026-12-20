@@ -1,4 +1,4 @@
-//! Compile-time generated native `#[test]` BDD scenarios + Rules 4–6 mechanical meta-audits.
+//! Compile-time generated native `#[test]` BDD scenarios + behavior-testing mechanical meta-audits.
 
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -103,7 +103,7 @@ fn all_feature_personas_are_defined() {
 
     if !violations.is_empty() {
         panic!(
-            "Rule 6 persona audit failed:\n  - {}",
+            "Persona vocabulary audit failed:\n  - {}",
             violations.join("\n  - ")
         );
     }
@@ -130,7 +130,7 @@ fn extract_persona_from_description(description: &str) -> Option<&str> {
 
 #[test]
 fn no_runner_mechanic_tags_in_feature_files() {
-    // Only `@ignore` and `@disabled` are permitted formal lifecycle status tags (Rule 5 & Spec 12).
+    // Only `@ignore` and `@disabled` are permitted formal lifecycle status tags (per `behavior/RULES.md` & `specs/12-behavior-testing.md`).
     // Ad-hoc CI/runner tags remain strictly forbidden.
     const FORBIDDEN_EXACT: &[&str] = &[
         "skip", "ignored", "ci", "slow", "fast", "flaky", "seed", "wip", "todo", "manual", "only",
@@ -171,7 +171,7 @@ fn no_runner_mechanic_tags_in_feature_files() {
 
     if !violations.is_empty() {
         panic!(
-            "Rule 5 tag audit failed (runner mechanics or mutually exclusive lifecycle tags in .feature files):\n  - {}",
+            "Lifecycle & runner-tag audit failed (runner mechanics or mutually exclusive lifecycle tags in .feature files):\n  - {}",
             violations.join("\n  - ")
         );
     }

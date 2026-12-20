@@ -426,7 +426,7 @@ fn when_run_validate_sim_measure_commands(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative tests) ────────────────────────────────────────────
+// ── Pure Verifiers (public for negative tests) ────────────────────────────────────────────
 
 /// Verifies Scenario 1 (`project` & `setup` CRUD) outcomes.
 pub fn verify_project_setup_crud_capture(cap: &ProjectSetupCrudCapture) -> Result<(), StepError> {

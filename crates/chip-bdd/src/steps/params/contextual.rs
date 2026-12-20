@@ -1,5 +1,5 @@
 //! Strictly `kebab-case` closed-set [`StepParam`] domain enums for composable contextual BDD
-//! `Given` step templates (`Phase 40`, Rule 1 & Rule 4).
+//! `Given` step templates (contextual composition, per the behavior testing rules).
 //!
 //! Every enum is registered via [`StepRegistry::register_param`] so `validate_templates()`
 //! mechanically enforces `^[a-z0-9]+(-[a-z0-9]+)*$` tokens globally with zero unused variants.

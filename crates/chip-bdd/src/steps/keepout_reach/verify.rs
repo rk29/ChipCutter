@@ -1,4 +1,4 @@
-//! Public assertion verification helpers and Rule 4 negative self-tests for fixture and
+//! Public assertion verification helpers and negative self-tests for fixture and
 //! keep-out avoidance behavioral checks.
 
 use chip_cam::{GeneratedToolpath, SegmentMotion3D};
@@ -125,7 +125,7 @@ pub fn verify_rotary_axial_keepout_band(
     Ok(())
 }
 
-// ── Negative assertion unit tests (Rule 4 self-testing) ──────────────────────────────────────────
+// ── Negative assertion unit tests (step-library self-testing) ──────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

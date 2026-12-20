@@ -1,4 +1,4 @@
-//! Public assertion verification helpers and Rule 4 negative self-tests for 4th-axis rotary
+//! Public assertion verification helpers and negative self-tests for 4th-axis rotary
 //! toolpaths and surface-accuracy behavioral checks.
 
 use chip_cam::{ClEvent, GeneratedToolpath, RotaryAxisKind};
@@ -151,7 +151,7 @@ pub fn verify_monotonic_tolerance_coverage(
     Ok(())
 }
 
-// ── Negative assertion unit tests (Rule 4 self-testing) ──────────────────────────────────────────
+// ── Negative assertion unit tests (step-library self-testing) ──────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

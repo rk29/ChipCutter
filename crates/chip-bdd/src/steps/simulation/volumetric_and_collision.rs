@@ -995,7 +995,7 @@ fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-// ── Unit & Negative Assertion Tests (Rule 4) ─────────────────────────────────────────────────────
+// ── Unit & Negative Assertion Tests (reusable step library) ─────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

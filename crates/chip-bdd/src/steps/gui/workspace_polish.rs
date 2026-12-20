@@ -561,7 +561,7 @@ fn then_local_automation_server_starts_and_stops_cleanly(
     Ok(())
 }
 
-/// Pure Rule 4 verifier proving bottom status bar height stays within `<= 1.0 px` drift across
+/// Pure read-only verifier proving bottom status bar height stays within `<= 1.0 px` drift across
 /// recorded frames (strictly read-only, zero project mutations).
 pub fn verify_status_bar_stable_height(heights: &[f32]) -> Result<(), StepError> {
     if heights.len() < 3 {

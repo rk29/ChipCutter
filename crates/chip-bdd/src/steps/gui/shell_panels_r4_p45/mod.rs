@@ -4,7 +4,7 @@
 //! - `behavior/gui/settings_machine_gcode_and_simulation_ui.feature` (`settings_sim_vp`)
 //!
 //! 100% routed through `world.driver.gui_r4_execute(...)` with zero direct GUI state mutations,
-//! zero secondary app creation, and strict Rule 4 public verifiers for every `Then` step.
+//! zero secondary app creation, and strict the reusable step-library rule public verifiers for every `Then` step.
 
 pub mod m8_steps;
 pub mod settings_sim_vp;

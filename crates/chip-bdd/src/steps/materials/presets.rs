@@ -16,7 +16,7 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    // ── Shared canonical steps (Rule 4 — reused across workpiece_material_presets &
+    // ── Shared canonical steps (step-library self-testing — reused across workpiece_material_presets &
     //    global_tools_and_derived_presets) ──
     reg.when(
         "I apply a manual spindle override to the operation",
@@ -67,7 +67,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 }
 
-// ── Shared canonical steps (Rule 4) ──────────────────────────────────────────────────────────────
+// ── Shared canonical steps (reusable step library) ──────────────────────────────────────────────────────────────
 
 fn when_apply_manual_spindle_override_to_operation(world: &mut BddWorld) -> Result<(), StepError> {
     let rpm = world

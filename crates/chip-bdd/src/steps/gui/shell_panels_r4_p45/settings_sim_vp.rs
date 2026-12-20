@@ -1,4 +1,4 @@
-//! Step bindings and pure Rule 4 verifiers for
+//! Step bindings and pure the reusable step-library rule verifiers for
 //! `behavior/gui/settings_machine_gcode_and_simulation_ui.feature`.
 
 use crate::{
@@ -135,7 +135,7 @@ fn when_run_viewport_extended_modes(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative unit tests) ───────────────────────────────────────
+// ── Pure Verifiers (public for negative unit tests) ───────────────────────────────────────
 
 pub fn verify_r4_settings_all_sections(cap: &GuiR4SettingsCapture) -> Result<(), StepError> {
     let rep = cap.modal_stability.as_ref().ok_or_else(|| {

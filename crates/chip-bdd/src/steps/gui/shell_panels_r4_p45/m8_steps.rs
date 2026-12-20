@@ -1,8 +1,8 @@
-//! Milestone `p45-m8` closing `@gui` step bindings and Rule 4 public verifiers for
+//! Milestone `p45-m8` closing `@gui` step bindings and the reusable step-library rule public verifiers for
 //! `behavior/gui/desktop_toolbar_overlays_and_panels_p45.feature`.
 //!
 //! 100% routed through `world.driver.gui_r4_execute(...)` with zero direct GUI state mutations
-//! and strict Rule 4 public verifiers for all 7 `Then` steps.
+//! and strict the reusable step-library rule public verifiers for all 7 `Then` steps.
 
 use crate::{
     driver::{
@@ -195,7 +195,7 @@ fn when_m8_bridge_focus_jobs(world: &mut BddWorld) -> Result<(), StepError> {
     }
 }
 
-// ── Pure Rule 4 Public Verifiers & Then Steps ────────────────────────────────────────────────────
+// ── Pure the reusable step-library rule Public Verifiers & Then Steps ────────────────────────────────────────────────────
 
 pub fn verify_m8_toolbar_and_samples(cap: &GuiM8ToolbarSamplesCapture) -> Result<(), StepError> {
     if !cap.exotic_glyph_violations.is_empty() {

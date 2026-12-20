@@ -1,5 +1,5 @@
 //! 2D sketches, parametric formulas, construction geometry, face-anchored 3D sketches,
-//! DXF/SVG vector import, and CAM typography BDD steps (`behavior/sketches/*.feature`, Rules 3 & 4).
+//! DXF/SVG vector import, and CAM typography BDD steps (`behavior/sketches/*.feature`, per the behavior testing rules).
 
 use chip_cad::{FaceId, SurfaceKind};
 use chip_cam::{
@@ -1723,7 +1723,7 @@ fn then_single_line_matches_height(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-// ── Unit & Negative Assertion Tests (Rule 4 — zero `.unwrap()` / `.expect()`) ────────────────────
+// ── Unit & Negative Assertion Tests (step-library self-testing — zero `.unwrap()` / `.expect()`) ────────────────────
 
 #[cfg(test)]
 mod tests {

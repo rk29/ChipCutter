@@ -2,7 +2,7 @@
 //! `behavior/automation/mcp_executor_edge_coverage.feature`.
 //!
 //! Routes 100% through `world.driver.mcp_execute_edge_workflow(...)`. Non-MCP drivers
-//! (`InProcess`, `Cli`, `Gui`) return `StepError::NotApplicableToDriver` cleanly (Rule 7).
+//! (`InProcess`, `Cli`, `Gui`) return `StepError::NotApplicableToDriver` cleanly (the user-mechanism rule).
 
 use crate::{
     driver::{

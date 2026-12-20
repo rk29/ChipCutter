@@ -1,4 +1,4 @@
-//! Rule 4 deterministic negative assertion unit tests for Milestone `p45-m8` closing GUI
+//! Deterministic negative assertion unit tests for Milestone `p45-m8` closing GUI
 //! verifiers (`desktop_toolbar_overlays_and_panels_p45.feature`).
 
 use crate::{

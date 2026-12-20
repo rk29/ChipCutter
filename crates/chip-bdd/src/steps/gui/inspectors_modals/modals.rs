@@ -338,7 +338,7 @@ pub(super) fn when_manage_tool_library_cutters_and_embed(
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 5 (`tool-library`).
+/// Pure read-only verifier for Scenario 5 (`tool-library`).
 pub fn verify_tool_library_modal_capture(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
     verify_modal_stability_report("tool-library", &cap.stability)?;
     if !cap.created_cutter
@@ -588,7 +588,7 @@ pub(super) fn when_manage_post_profiles_in_dialog(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 6 (`machine-manager` & `post-profile-inspector`).
+/// Pure read-only verifier for Scenario 6 (`machine-manager` & `post-profile-inspector`).
 pub fn verify_machine_post_modals_capture(cap: &MachinePostModalsCapture) -> Result<(), StepError> {
     let m_stab = cap
         .machine_stability
@@ -859,7 +859,7 @@ pub(super) fn when_update_project_properties_dialog(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 7 (`settings` & `project-properties`).
+/// Pure read-only verifier for Scenario 7 (`settings` & `project-properties`).
 pub fn verify_settings_and_props_capture(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
     let s_stab = cap
         .settings_stability
@@ -1119,7 +1119,7 @@ pub(super) fn when_run_mesh_and_vector_import_dialogs(
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 8 (workholding wizards + mesh/vector import modals).
+/// Pure read-only verifier for Scenario 8 (workholding wizards + mesh/vector import modals).
 pub fn verify_wizards_and_imports_capture(cap: &WizardsAndImportsCapture) -> Result<(), StepError> {
     for (name, opt) in [
         ("flip-jig-wizard", &cap.flip_jig_stability),
@@ -1305,7 +1305,7 @@ pub(super) fn when_author_and_edit_sketch_entities(world: &mut BddWorld) -> Resu
     Ok(())
 }
 
-/// Pure Rule 4 verifier for Scenario 9 (`sketch-authoring`).
+/// Pure read-only verifier for Scenario 9 (`sketch-authoring`).
 pub fn verify_sketch_authoring_capture(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
     if cap.authored_entity_count < cap.initial_entity_count + 6 {
         return Err(StepError::Assertion(format!(

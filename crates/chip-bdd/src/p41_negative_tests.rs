@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Phase 41 Milestones `p41-m2`, `p41-m3`, and `p41-m4`:
+//! Negative assertion unit tests for Phase 41 Milestones `p41-m2`, `p41-m3`, and `p41-m4`:
 //! proves every new `Pocket2D`, `2D Adaptive`, indexed `3+1` rotary open-pocket, `Adaptive3D`,
 //! `Waterline3D`, and Operation Inspector parity `verify_*` assertion fails deterministically
 //! with `StepError::Assertion` when the corresponding defect is injected.

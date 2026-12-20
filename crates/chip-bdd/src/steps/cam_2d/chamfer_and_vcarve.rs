@@ -1,4 +1,4 @@
-//! Rule 3 BDD steps for Stepped Edge Chamfering, Curve Trace Engraving, Two-Stage Flat-Depth
+//! BDD steps for Stepped Edge Chamfering, Curve Trace Engraving, Two-Stage Flat-Depth
 //! V-Carving, and V-Inlay Male Plugs
 //! (`chamfer_and_engraving.feature`, `vcarve_clearing_and_inlay.feature`).
 

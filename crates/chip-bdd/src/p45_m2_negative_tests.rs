@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for Milestone `p45-m2` (`chip-mesh-io`, `chip-math`,
+//! Negative assertion unit tests for Milestone `p45-m2` (`chip-mesh-io`, `chip-math`,
 //! `chip-gcode`, and `chip-sketch` honest BDD verifiers).
 //!
 //! Every test proves that a new or modified `Then` helper deterministically rejects defective,

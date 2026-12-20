@@ -283,7 +283,7 @@ fn when_remove_workholding_fixture_via_cli(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative tests) ────────────────────────────────────────────
+// ── Pure Verifiers (public for negative tests) ────────────────────────────────────────────
 
 fn assert_human_non_json_stdout(label: &str, rec: &CliHumanOutputRecord) -> Result<(), StepError> {
     if rec.exit_code != 0 {

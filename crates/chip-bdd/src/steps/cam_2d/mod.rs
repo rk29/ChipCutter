@@ -1,4 +1,4 @@
-//! Rule 3 BDD steps for Tool Library, Fusion 360 Import, Cutter Validation, 2.5D Operations
+//! BDD steps for Tool Library, Fusion 360 Import, Cutter Validation, 2.5D Operations
 //! (Facing, Pocket, Contour Tabs & Rest, Drilling/Helical Boring, Thread Milling,
 //! Chamfer/Engraving), and Two-Stage V-Carve Clearing & V-Inlay Male Plugs.
 
@@ -73,7 +73,7 @@ pub use tools_and_fusion::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    // Shared canonical When & Then steps (Rule 4)
+    // Shared canonical When & Then steps (reusable step library)
     reg.when("I validate the project", when_validate_project);
     reg.when(
         "I attempt to generate toolpaths for the setup",
@@ -174,7 +174,7 @@ pub(crate) fn then_fusion_traversal_rejected(world: &mut BddWorld) -> Result<(),
 }
 
 /// Verifies `report` contains at least one `Severity::Error` diagnostic.
-/// Exposed publicly for Rule 4 negative unit tests.
+/// Exposed publicly for negative unit tests.
 pub fn verify_validation_report_has_error(
     report: Option<&chip_project::ProjectValidationReport>,
 ) -> Result<(), StepError> {
@@ -189,7 +189,7 @@ pub fn verify_validation_report_has_error(
 }
 
 /// Verifies `report` contains at least one `Severity::Warning` diagnostic.
-/// Exposed publicly for Rule 4 negative unit tests.
+/// Exposed publicly for negative unit tests.
 pub fn verify_validation_report_has_warning(
     report: Option<&chip_project::ProjectValidationReport>,
 ) -> Result<(), StepError> {
@@ -208,7 +208,7 @@ pub fn verify_validation_report_has_warning(
 }
 
 /// Verifies `errors` is non-empty with at least one non-blank actionable error message.
-/// Exposed publicly for Rule 4 negative unit tests.
+/// Exposed publicly for negative unit tests.
 pub fn verify_toolpath_generation_failed_actionably(
     errors: &[(String, String)],
 ) -> Result<(), StepError> {

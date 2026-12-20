@@ -1,4 +1,4 @@
-//! Milestone `p44-m4` Rule 4 negative assertion tests covering every new/extended `StepParam`
+//! Milestone `p44-m4` Negative assertion tests covering every new/extended `StepParam`
 //! enum & variant and every domain verifier introduced across the 6 target feature files.
 
 use chip_cad::{

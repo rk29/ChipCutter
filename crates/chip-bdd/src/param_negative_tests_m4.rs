@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion unit tests for every newly consolidated parameterized `Then`
+//! Negative assertion unit tests for every newly consolidated parameterized `Then`
 //! template introduced in Milestone `p39-m4` (zero `.unwrap()` / `.expect()` per workspace lints).
 
 use chip_cad::{CadDocument, FaceId, MeasureSnapTarget, MeasurementResult, TopologyGraph};

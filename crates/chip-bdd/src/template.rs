@@ -1,9 +1,10 @@
 //! Zero-dependency pure-Rust typed parameterized BDD step template engine.
 //!
-//! Supports strictly typed integer counts (`usize`, `u32`, `i32`), closed-set domain enums
-//! implementing [`StepParam`], and lightweight inline optional plural `(s)` suffixes while
-//! mechanically rejecting unconstrained string (`str`/`string`/`text`) and floating-point
-//! (`f32`/`f64`/`float`) wildcards (Rule 1).
+//! Supports strictly typed integer counts (`usize`, `u32`, `i32`), scenario-variable-backed
+//! numeric placeholders (`VarNum`, `VarInt`), closed-set domain enums implementing [`StepParam`],
+//! and lightweight inline optional plural `(s)` suffixes while mechanically rejecting
+//! unconstrained string (`str`/`string`/`text`) and floating-point (`f32`/`f64`/`float`)
+//! wildcards per the behavior testing rules (`behavior/RULES.md`).
 
 use std::{
     borrow::Cow,
@@ -12,13 +13,17 @@ use std::{
 
 use thiserror::Error;
 
-use crate::registry::StepError;
+use crate::{registry::StepError, vars::find_matching_paren};
 
-/// Placeholder type names explicitly banned by Rule 1 (no arbitrary strings or floats in Gherkin).
+/// Placeholder type names explicitly banned by the behavior testing rules (no arbitrary string or
+/// float wildcards in Gherkin).
 const DISALLOWED_PARAM_TYPES: &[&str] = &["str", "string", "text", "f32", "f64", "float"];
 
 /// Built-in integer placeholder type names.
 const BUILTIN_INT_TYPES: &[&str] = &["usize", "u32", "i32"];
+
+/// Built-in scenario-variable-backed numeric placeholder type names (case-insensitive check).
+const BUILTIN_VAR_TYPES_LOWER: &[&str] = &["varnum", "varint"];
 
 /// Upper bound on DFS states explored per direction during static template-vs-template witness
 /// generation so adversarial templates can never cause combinatorial blowups.
@@ -102,9 +107,9 @@ pub fn is_valid_kebab_case(token: &str) -> bool {
 
 /// Closed-set domain enum usable as a typed `{name:TYPE_NAME}` placeholder in BDD step templates.
 ///
-/// Rule 1 guardrail: only finite, enumerated equivalence-class tokens in strict `kebab-case`
-/// (`^[a-z0-9]+(-[a-z0-9]+)*$`) may implement `StepParam`; unconstrained string and
-/// floating-point wildcards are deliberately forbidden.
+/// Value-discipline guardrail (per `behavior/RULES.md`): only finite, enumerated equivalence-class
+/// tokens in strict `kebab-case` (`^[a-z0-9]+(-[a-z0-9]+)*$`) may implement `StepParam`;
+/// unconstrained string and floating-point wildcards are deliberately forbidden.
 pub trait StepParam: Sized + Copy + 'static {
     /// Canonical type name referenced in template placeholders (e.g. `"SimDiagnosticKind"`).
     const TYPE_NAME: &'static str;
@@ -151,7 +156,7 @@ pub enum StepTemplateError {
     DuplicatePlaceholderName { template: String, name: String },
 
     #[error(
-        "disallowed placeholder type `{param_type}` in template `{template}` (Rule 1 forbids unconstrained string/float wildcards; use `usize`/`u32`/`i32` or a closed-set `StepParam` enum)"
+        "disallowed placeholder type `{param_type}` in template `{template}` (behavior testing rules forbid unconstrained string/float wildcards; use `usize`/`u32`/`i32`, `VarNum`/`VarInt`, or a closed-set `StepParam` enum)"
     )]
     DisallowedParamType {
         template: String,
@@ -222,6 +227,7 @@ pub fn validate_param_type_spec<E: StepParam>() -> Result<ParamTypeSpec, StepTem
     let lowered = type_name.to_ascii_lowercase();
     if DISALLOWED_PARAM_TYPES.contains(&lowered.as_str())
         || BUILTIN_INT_TYPES.contains(&lowered.as_str())
+        || BUILTIN_VAR_TYPES_LOWER.contains(&lowered.as_str())
     {
         return Err(StepTemplateError::InvalidParamSpec {
             type_name: type_name.to_string(),
@@ -287,6 +293,8 @@ pub enum ParamType {
     Usize,
     U32,
     I32,
+    VarNum,
+    VarInt,
     Enum(String),
 }
 
@@ -298,6 +306,8 @@ impl ParamType {
             Self::Usize => "usize",
             Self::U32 => "u32",
             Self::I32 => "i32",
+            Self::VarNum => "VarNum",
+            Self::VarInt => "VarInt",
             Self::Enum(name) => name.as_str(),
         }
     }
@@ -323,11 +333,17 @@ pub enum TemplateSegment {
 }
 
 /// Parsed typed value stored inside [`StepArgs`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ParsedArg {
     Usize(usize),
     U32(u32),
     I32(i32),
+    /// Concrete numeric value after variable interpolation (`Some(v)`), or uninterpolated
+    /// symbolic `$var` / `$(expr)` token at static audit / step-stats time (`None`).
+    VarNum(Option<f64>),
+    /// Concrete integer value after variable interpolation (`Some(v)`), or uninterpolated
+    /// symbolic `$var` / `$(expr)` token at static audit / step-stats time (`None`).
+    VarInt(Option<i64>),
     Enum {
         type_name: String,
         variant: &'static str,
@@ -335,7 +351,7 @@ pub(crate) enum ParsedArg {
 }
 
 /// Zero-panic typed arguments extracted when a [`CompiledTemplate`] matches a Gherkin step.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StepArgs {
     values: Vec<(String, ParsedArg)>,
 }
@@ -386,6 +402,34 @@ impl StepArgs {
         }
     }
 
+    /// Extracts a resolved scenario-variable numeric (`f64`) parameter (`{name:VarNum}`).
+    pub fn var_num(&self, name: &str) -> Result<f64, StepError> {
+        match self.lookup(name)? {
+            ParsedArg::VarNum(Some(v)) => Ok(*v),
+            ParsedArg::VarNum(None) => Err(StepError::InvalidParameter(format!(
+                "parameter `{name}` is an uninterpolated symbolic variable expression"
+            ))),
+            other => Err(StepError::InvalidParameter(format!(
+                "parameter `{name}` has type `{}`, expected `VarNum`",
+                parsed_arg_type_name(other)
+            ))),
+        }
+    }
+
+    /// Extracts a resolved scenario-variable integer (`i64`) parameter (`{name:VarInt}`).
+    pub fn var_int(&self, name: &str) -> Result<i64, StepError> {
+        match self.lookup(name)? {
+            ParsedArg::VarInt(Some(v)) => Ok(*v),
+            ParsedArg::VarInt(None) => Err(StepError::InvalidParameter(format!(
+                "parameter `{name}` is an uninterpolated symbolic variable expression"
+            ))),
+            other => Err(StepError::InvalidParameter(format!(
+                "parameter `{name}` has type `{}`, expected `VarInt`",
+                parsed_arg_type_name(other)
+            ))),
+        }
+    }
+
     /// Extracts a closed-set [`StepParam`] enum value by placeholder `name`.
     pub fn param<E: StepParam>(&self, name: &str) -> Result<E, StepError> {
         match self.lookup(name)? {
@@ -425,7 +469,11 @@ impl StepArgs {
     pub(crate) fn enum_matches(&self) -> impl Iterator<Item = (&str, &'static str)> {
         self.values.iter().filter_map(|(_, arg)| match arg {
             ParsedArg::Enum { type_name, variant } => Some((type_name.as_str(), *variant)),
-            ParsedArg::Usize(_) | ParsedArg::U32(_) | ParsedArg::I32(_) => None,
+            ParsedArg::Usize(_)
+            | ParsedArg::U32(_)
+            | ParsedArg::I32(_)
+            | ParsedArg::VarNum(_)
+            | ParsedArg::VarInt(_) => None,
         })
     }
 }
@@ -435,6 +483,8 @@ fn parsed_arg_type_name(arg: &ParsedArg) -> &str {
         ParsedArg::Usize(_) => "usize",
         ParsedArg::U32(_) => "u32",
         ParsedArg::I32(_) => "i32",
+        ParsedArg::VarNum(_) => "VarNum",
+        ParsedArg::VarInt(_) => "VarInt",
         ParsedArg::Enum { type_name, .. } => type_name.as_str(),
     }
 }
@@ -662,6 +712,30 @@ impl CompiledTemplate {
                         false
                     }
                 }
+                ParamType::VarNum => {
+                    let Some((tok_len, val)) = parse_var_num_token(rest) else {
+                        return false;
+                    };
+                    captures.push((spec.name.clone(), ParsedArg::VarNum(val)));
+                    if self.match_from(seg_idx + 1, pos + tok_len, input, param_types, captures) {
+                        true
+                    } else {
+                        captures.pop();
+                        false
+                    }
+                }
+                ParamType::VarInt => {
+                    let Some((tok_len, val)) = parse_var_int_token(rest) else {
+                        return false;
+                    };
+                    captures.push((spec.name.clone(), ParsedArg::VarInt(val)));
+                    if self.match_from(seg_idx + 1, pos + tok_len, input, param_types, captures) {
+                        true
+                    } else {
+                        captures.pop();
+                        false
+                    }
+                }
                 ParamType::Enum(type_name) => {
                     let Some(param_spec) = param_types.get(type_name) else {
                         return false;
@@ -807,6 +881,30 @@ impl CompiledTemplate {
                             prefix,
                             param_types,
                         )
+                }
+                ParamType::VarNum => {
+                    if is_var_num_prefix_only(rest) {
+                        return true;
+                    }
+                    let Some((tok_len, _)) = parse_var_num_token(rest) else {
+                        return false;
+                    };
+                    if tok_len == rest.len() {
+                        return true;
+                    }
+                    self.can_match_prefix_from(seg_idx + 1, pos + tok_len, prefix, param_types)
+                }
+                ParamType::VarInt => {
+                    if is_var_int_prefix_only(rest) {
+                        return true;
+                    }
+                    let Some((tok_len, _)) = parse_var_int_token(rest) else {
+                        return false;
+                    };
+                    if tok_len == rest.len() {
+                        return true;
+                    }
+                    self.can_match_prefix_from(seg_idx + 1, pos + tok_len, prefix, param_types)
                 }
                 ParamType::Enum(type_name) => {
                     let Some(param_spec) = param_types.get(type_name) else {
@@ -1001,6 +1099,42 @@ fn dfs_overlap(
                     buf.truncate(saved_len);
                 }
             }
+            ParamType::VarNum => {
+                let mut candidates: Vec<&str> = vec!["0", "1", "90", "-1", "1.5", "$v"];
+                for tok in extra_ints {
+                    if !candidates.contains(&tok.as_str()) {
+                        candidates.push(tok.as_str());
+                    }
+                }
+                for cand in candidates {
+                    buf.push_str(cand);
+                    if dst.can_match_prefix(buf, param_types)
+                        && let Some(hit) =
+                            dfs_overlap(src, seg_idx + 1, dst, param_types, extra_ints, buf, visits)
+                    {
+                        return Some(hit);
+                    }
+                    buf.truncate(saved_len);
+                }
+            }
+            ParamType::VarInt => {
+                let mut candidates: Vec<&str> = vec!["0", "1", "2", "-1", "$n"];
+                for tok in extra_ints {
+                    if tok.parse::<i64>().is_ok() && !candidates.contains(&tok.as_str()) {
+                        candidates.push(tok.as_str());
+                    }
+                }
+                for cand in candidates {
+                    buf.push_str(cand);
+                    if dst.can_match_prefix(buf, param_types)
+                        && let Some(hit) =
+                            dfs_overlap(src, seg_idx + 1, dst, param_types, extra_ints, buf, visits)
+                    {
+                        return Some(hit);
+                    }
+                    buf.truncate(saved_len);
+                }
+            }
             ParamType::Enum(type_name) => {
                 let param_spec = param_types.get(type_name)?;
                 for &variant in param_spec.variants {
@@ -1093,6 +1227,8 @@ fn parse_placeholder_spec(
         "usize" => ParamType::Usize,
         "u32" => ParamType::U32,
         "i32" => ParamType::I32,
+        "VarNum" => ParamType::VarNum,
+        "VarInt" => ParamType::VarInt,
         other => {
             if !is_valid_type_ident(other) {
                 return Err(StepTemplateError::InvalidParamTypeName {
@@ -1125,4 +1261,106 @@ fn is_valid_type_ident(ident: &str) -> bool {
         return false;
     };
     first.is_ascii_alphabetic() && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Parses a symbolic `$var` or `$(expr)` token at the start of `rest`, returning its byte length.
+fn parse_symbolic_var_token(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    if bytes.first() != Some(&b'$') {
+        return None;
+    }
+    if bytes.get(1) == Some(&b'(') {
+        let close = find_matching_paren(rest, 1)?;
+        if close > 2 {
+            return Some(close + 1);
+        }
+        return None;
+    }
+    if bytes.get(1).is_some_and(u8::is_ascii_lowercase) {
+        let mut end = 2usize;
+        while end < bytes.len()
+            && (bytes[end].is_ascii_lowercase()
+                || bytes[end].is_ascii_digit()
+                || bytes[end] == b'_')
+        {
+            end += 1;
+        }
+        return Some(end);
+    }
+    None
+}
+
+/// Parses a `VarNum` token (symbolic `$var` / `$(expr)` or finite `-?[0-9]+(\.[0-9]+)?`) at the
+/// start of `rest`.
+fn parse_var_num_token(rest: &str) -> Option<(usize, Option<f64>)> {
+    if let Some(len) = parse_symbolic_var_token(rest) {
+        return Some((len, None));
+    }
+    let sign_len = usize::from(rest.starts_with('-'));
+    let int_len = rest[sign_len..]
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if int_len == 0 {
+        return None;
+    }
+    let mut tok_len = sign_len + int_len;
+    if rest.as_bytes().get(tok_len) == Some(&b'.') {
+        let frac_len = rest[tok_len + 1..]
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .count();
+        if frac_len > 0 {
+            tok_len += 1 + frac_len;
+        }
+    }
+    let val = rest[..tok_len].parse::<f64>().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    Some((tok_len, Some(val)))
+}
+
+/// Parses a `VarInt` token (symbolic `$var` / `$(expr)` or `i64` literal) at the start of `rest`.
+fn parse_var_int_token(rest: &str) -> Option<(usize, Option<i64>)> {
+    if let Some(len) = parse_symbolic_var_token(rest) {
+        return Some((len, None));
+    }
+    let sign_len = usize::from(rest.starts_with('-'));
+    let digit_len = rest[sign_len..]
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if digit_len == 0 {
+        return None;
+    }
+    let tok_len = sign_len + digit_len;
+    let val = rest[..tok_len].parse::<i64>().ok()?;
+    Some((tok_len, Some(val)))
+}
+
+fn is_var_num_prefix_only(rest: &str) -> bool {
+    if rest == "-" || rest == "$" || rest == "$(" {
+        return true;
+    }
+    if rest.starts_with("$(") && find_matching_paren(rest, 1).is_none() {
+        return true;
+    }
+    if let Some(sign_stripped) = rest.strip_suffix('.') {
+        let s = sign_stripped.strip_prefix('-').unwrap_or(sign_stripped);
+        if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_var_int_prefix_only(rest: &str) -> bool {
+    if rest == "-" || rest == "$" || rest == "$(" {
+        return true;
+    }
+    if rest.starts_with("$(") && find_matching_paren(rest, 1).is_none() {
+        return true;
+    }
+    false
 }

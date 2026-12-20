@@ -1,4 +1,4 @@
-//! Step bindings and pure Rule 4 verifiers for
+//! Step bindings and pure the reusable step-library rule verifiers for
 //! `behavior/gui/workholding_wizards_and_sketch_editor.feature`.
 
 use crate::{
@@ -77,7 +77,7 @@ fn when_run_import_modals(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative unit tests) ───────────────────────────────────────
+// ── Pure Verifiers (public for negative unit tests) ───────────────────────────────────────
 
 pub fn verify_r4_workholding_wizard(
     cap: &GuiR4WorkholdingWizardCapture,

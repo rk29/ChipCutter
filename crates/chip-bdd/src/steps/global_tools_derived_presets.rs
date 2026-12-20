@@ -280,7 +280,7 @@ pub(crate) fn when_apply_matching_presets_to_existing_ops(
 }
 
 /// Verifies honest mismatch reporting in both `preset_match_summary()` and Machinability Advisor.
-/// Exposed publicly for Rule 4 negative unit testing.
+/// Exposed publicly for negative unit testing.
 pub fn verify_mismatch_reported_by_summary_and_advisor(
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
@@ -347,7 +347,7 @@ fn then_mismatch_reported_by_summary_and_advisor(world: &mut BddWorld) -> Result
 }
 
 /// Verifies derived preset upgrade safety, manual override preservation, advisor clearance, and
-/// Undo/rollback restoration. Exposed publicly for Rule 4 negative unit testing.
+/// Undo/rollback restoration. Exposed publicly for negative unit testing.
 pub fn verify_derived_upgrade_preserves_override_and_undo(
     req: &DerivedPresetMismatchRequest,
     out: &DerivedPresetMismatchOutcome,
@@ -646,7 +646,7 @@ fn materialize_outcome_from_world(world: &BddWorld) -> Result<MaterializePresetO
 }
 
 /// Verifies materialized preset canonical `material_id`, exact match quality, and safe cutting
-/// parameters after `.chip.toml` reload. Exposed publicly for Rule 4 negative unit testing.
+/// parameters after `.chip.toml` reload. Exposed publicly for negative unit testing.
 pub fn verify_materialized_preset_persistence(
     req: &MaterializePresetRequest,
     out: &MaterializePresetOutcome,
@@ -1029,7 +1029,7 @@ fn global_tool_outcome_from_world(world: &BddWorld) -> Result<GlobalToolCatalogO
 }
 
 /// Verifies preferred-tool prioritization and cross-machine global tool availability.
-/// Exposed publicly for Rule 4 negative unit testing.
+/// Exposed publicly for negative unit testing.
 pub fn verify_global_tool_cross_machine_availability(
     req: &GlobalToolCatalogRequest,
     out: &GlobalToolCatalogOutcome,

@@ -1,4 +1,4 @@
-//! Rule 3 BDD steps for Drilling cycles (deep peck, chip-breaking, tip breakthrough),
+//! BDD steps for Drilling cycles (deep peck, chip-breaking, tip breakthrough),
 //! deep helical bore milling (inner-arc feed compensation, chip-clear retracts), undersized
 //! hole rejection, and internal helical thread milling
 //! (`drilling_and_helical_boring.feature`, `helical_thread_milling.feature`).

@@ -1,4 +1,4 @@
-//! Rule 4 deterministic negative unit tests for Wave 2.5 Remediation `p45-r1`
+//! Deterministic negative unit tests for Wave 2.5 Remediation `p45-r1`
 //! (`behavior/cam/cam_tools_and_cad_edge_coverage.feature` and
 //! `behavior/automation/mcp_executor_edge_coverage.feature`).
 //!

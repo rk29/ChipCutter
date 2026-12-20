@@ -136,7 +136,7 @@ fn when_capture_shaded_viewport_snapshot(
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative unit testing) ─────────────────────────────────────
+// ── Pure Verifiers (public for negative unit testing) ─────────────────────────────────────
 
 /// Verifies generic rendered RGBA/PNG invariants: valid dimensions, non-blank foreground pixel
 /// ratio, shaded color diversity, and measurable pixel delta against baseline.

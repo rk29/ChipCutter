@@ -335,6 +335,106 @@ class TestBddCoverageAndAreaExtraction(unittest.TestCase):
         active_total = sum(a["active_scenarios"] for a in areas)
         self.assertEqual(round(active_total * 1000.0 / prod_loc, 2), 0.05)
 
+    def test_scenario_outline_multi_examples_tags_and_background_multiplication(self) -> None:
+        feat_src = """
+        @cad
+        Feature: Malformed Mesh Matrix
+
+          Background:
+            Given a clean workspace for <format>
+
+          Scenario Outline: Rejects malformed <format> mesh with <fault>
+            Given a variable "offset" with an arbitrary value between 10 and 50
+            When I import a <fault> <format> mesh at $offset mm
+            Then import reports <fault>
+
+            Examples: Active binary faults
+              | format     | fault            |
+              | binary-stl | truncated-header |
+              | binary-stl | zero-triangles   |
+
+            @ignore
+            Examples: Pending ASCII fault
+              | format    | fault           |
+              | ascii-stl | unclosed-facet  |
+
+            @disabled
+            Examples: Disabled OBJ fault
+              | format | fault       |
+              | obj    | bad-indices |
+        """
+        fsl, active, ignored, disabled, cli_na, gui_na = up.analyze_feature(feat_src)
+        self.assertGreater(fsl, 0)
+        self.assertEqual(active, 2)
+        self.assertEqual(ignored, 1)
+        self.assertEqual(disabled, 1)
+        self.assertEqual(cli_na, 0)
+        self.assertEqual(gui_na, 0)
+
+        steps = up.extract_feature_steps(feat_src)
+        # 4 expanded rows * 4 steps (1 Background + 3 Outline steps) = 16 step invocations
+        self.assertEqual(sum(steps.values()), 16)
+        self.assertEqual(steps[("Given", "a clean workspace for binary-stl")], 2)
+        self.assertEqual(steps[("Given", "a clean workspace for ascii-stl")], 1)
+        self.assertEqual(steps[("Given", "a clean workspace for obj")], 1)
+        self.assertEqual(
+            steps[("Given", 'a variable "offset" with an arbitrary value between 10 and 50')],
+            4,
+        )
+        self.assertEqual(
+            steps[("When", "I import a truncated-header binary-stl mesh at $offset mm")],
+            1,
+        )
+        self.assertEqual(steps[("Then", "import reports bad-indices")], 1)
+
+        # Verify VarNum template + built-in variable declaration canonicalization parity.
+        params = {"Format": ["binary-stl", "ascii-stl", "obj"], "Fault": ["truncated-header", "zero-triangles", "unclosed-facet", "bad-indices"]}
+        tpls = [
+            ("When", "I import a {fault:Fault} {fmt:Format} mesh at {off:VarNum} mm"),
+            ("Then", "import reports {fault:Fault}"),
+        ]
+        stats = up.compute_step_reuse_stats_dict(
+            total_scenarios=4,
+            active_scenarios=2,
+            ignored_scenarios=1,
+            disabled_scenarios=1,
+            exact_counts=steps,
+            templates=tpls,
+            param_types=params,
+        )
+        by_key = {
+            (e["kind"], e["canonical"]): (e["count"], e["is_template"])
+            for e in stats["canonical_counts"]
+        }
+        self.assertEqual(
+            by_key[("Given", up.CANONICAL_FLOAT_VAR_STEP)],
+            (4, False),
+        )
+        self.assertEqual(
+            by_key[("When", "I import a {fault:Fault} {fmt:Format} mesh at {off:VarNum} mm")],
+            (4, True),
+        )
+        self.assertEqual(
+            by_key[("Then", "import reports {fault:Fault}")],
+            (4, True),
+        )
+        self.assertEqual(stats["parameterized_invocations"], 8)
+
+    def test_var_num_and_var_int_placeholder_matching(self) -> None:
+        tpl = up.parse_step_template(
+            "I array {rows:VarInt} by {cols:VarInt} at spacing {dx:VarNum} mm"
+        )
+        self.assertEqual(
+            tpl.match_text("I array $rows by $(cols + 1) at spacing $dx mm", {}),
+            {"rows": "$rows", "cols": "$(cols + 1)", "dx": "$dx"},
+        )
+        self.assertEqual(
+            tpl.match_text("I array 3 by 2 at spacing 74.25 mm", {}),
+            {"rows": 3, "cols": 2, "dx": 74.25},
+        )
+        self.assertIsNone(tpl.match_text("I array abc by 2 at spacing 74.25 mm", {}))
+        self.assertIsNone(tpl.match_text("I array 3 by 2 at spacing xyz mm", {}))
+
 
 class TestLiveRustPythonParityGate(unittest.TestCase):
     def test_live_parity_matches_bdd_report_exactly(self) -> None:

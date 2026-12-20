@@ -1,4 +1,4 @@
-//! Step bindings and pure Rule 4 verifiers for `behavior/gui/app_shell_menus_and_picking.feature`.
+//! Step bindings and pure the reusable step-library rule verifiers for `behavior/gui/app_shell_menus_and_picking.feature`.
 
 use crate::{
     builders::gui_harness::verify_modal_stability_report,
@@ -140,7 +140,7 @@ fn when_run_welcome_and_sample_gallery(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-// ── Pure Verifiers (public for Rule 4 negative unit tests) ───────────────────────────────────────
+// ── Pure Verifiers (public for negative unit tests) ───────────────────────────────────────
 
 pub fn verify_r4_menus_and_commands(cap: &GuiR4MenusCommandsCapture) -> Result<(), StepError> {
     if cap.menus_opened_count < 8 {

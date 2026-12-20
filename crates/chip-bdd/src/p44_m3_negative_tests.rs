@@ -1,4 +1,4 @@
-//! Rule 4 negative assertion tests for all `p44-m3` CAM, Machinability Advisor, Post-Processor,
+//! Negative assertion tests for all `p44-m3` CAM, Machinability Advisor, Post-Processor,
 //! and Standalone Backplot `verify_*` helpers.
 //!
 //! Each test proves that its paired verifier returns `Err(StepError::Assertion(_))` when given

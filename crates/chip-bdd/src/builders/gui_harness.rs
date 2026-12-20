@@ -661,7 +661,7 @@ pub fn assert_no_exotic_glyphs(
     Ok(texts)
 }
 
-/// Pure Rule 4 verifier for [`ModalStabilityReport`]: enforces `>= 8` pumped frames, finite
+/// Pure read-only verifier for [`ModalStabilityReport`]: enforces `>= 8` pumped frames, finite
 /// non-empty settled outer rect, `<= 1.0 px` width/height drift, and zero exotic Unicode glyphs.
 pub fn verify_modal_stability_report(
     label: &str,

@@ -1,5 +1,5 @@
 //! Closed-set [`StepParam`] domain enums for Phase 45 Wave 2.5 Remediation `p45-r2`
-//! honest CLI subcommand coverage scenarios (`Rule 1` & `Rule 4`).
+//! honest CLI subcommand coverage scenarios (`equivalence-class value discipline` & `the reusable step-library rule`).
 
 use crate::{registry::StepRegistry, template::StepParam};
 

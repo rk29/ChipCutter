@@ -1071,7 +1071,7 @@ fn when_import_periodic_bspline_sleeve_step(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-/// Rule 4 verifiable assertion helper for periodic closed B-spline STEP import and `-X` placement
+/// Verifiable assertion helper for periodic closed B-spline STEP import and `-X` placement
 /// sanitization.
 pub fn verify_periodic_bspline_sleeve_doc(
     doc: &CadDocument,
@@ -1269,7 +1269,7 @@ fn when_import_slanted_periodic_bspline_tube_step(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-/// Rule 4 verifiable assertion helper for slanted two-loop periodic B-spline STEP tube import.
+/// Verifiable assertion helper for slanted two-loop periodic B-spline STEP tube import.
 pub fn verify_slanted_periodic_tube_doc(
     doc: &CadDocument,
     expected_size_mm: [f64; 3],
