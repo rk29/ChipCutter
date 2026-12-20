@@ -47,7 +47,7 @@ use crate::{
 };
 
 /// Scenario state for `behavior/cad/step_surfaces_picking_and_topology.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct StepTopologyP45State {
     // Freeform B-spline & spherical dome STEP
     pub freeform_step_bytes: Vec<u8>,

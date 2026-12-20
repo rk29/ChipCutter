@@ -65,6 +65,32 @@ impl GenCtx {
         Self::new(seed)
     }
 
+    /// Creates a deterministic `Given`-prefix generator keyed by the canonical prefix root hash,
+    /// `base_seed`, and `iteration` so scenarios sharing a `Given` prefix draw identical setup
+    /// values and can safely share cached [`crate::prefix_cache::PrefixSnapshot`]s.
+    #[must_use]
+    pub fn for_prefix(prefix_root_hash: u64, base_seed: u64, iteration: usize) -> Self {
+        let iter_mix = (iteration as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let seed = prefix_root_hash ^ base_seed ^ iter_mix ^ 0x5052_4546_4958_5F31;
+        Self::new(seed)
+    }
+
+    /// Re-seeds the PRNG state for a scenario's `When`/`Then` tail from
+    /// `(scenario_id, base_seed, iteration)` while preserving all recorded `Given` parameters in
+    /// the audit table. Returns the new scenario tail seed.
+    pub fn reseed_for_scenario_tail(
+        &mut self,
+        scenario_id: &str,
+        base_seed: u64,
+        iteration: usize,
+    ) -> u64 {
+        let iter_mix = (iteration as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let seed = fnv1a_64(scenario_id) ^ base_seed ^ iter_mix;
+        self.initial_seed = seed;
+        self.state = seed;
+        seed
+    }
+
     /// Returns the exact 64-bit seed used to initialize this generator.
     #[must_use]
     pub const fn seed(&self) -> u64 {

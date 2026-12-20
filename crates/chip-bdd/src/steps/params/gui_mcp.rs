@@ -16,7 +16,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<InlineRenameAction>();
     reg.register_param::<InlineRenameOutcome>();
     reg.register_param::<HistoryAction>();
-    reg.register_param::<HistoryRestoreAction>();
     reg.register_param::<McpResourceKind>();
 }
 
@@ -350,28 +349,6 @@ impl StepParam for HistoryAction {
         match token {
             "undo" => Some(Self::Undo),
             "redo" => Some(Self::Redo),
-            _ => None,
-        }
-    }
-}
-
-// ── HistoryRestoreAction ─────────────────────────────────────────────────────────────────────────
-
-/// History restoration assertion subject (`Undo restores` vs `Undo and Redo restore`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HistoryRestoreAction {
-    UndoRestores,
-    UndoAndRedoRestore,
-}
-
-impl StepParam for HistoryRestoreAction {
-    const TYPE_NAME: &'static str = "HistoryRestoreAction";
-    const VARIANTS: &'static [&'static str] = &["undo-restores", "undo-and-redo-restore"];
-
-    fn parse(token: &str) -> Option<Self> {
-        match token {
-            "undo-restores" => Some(Self::UndoRestores),
-            "undo-and-redo-restore" => Some(Self::UndoAndRedoRestore),
             _ => None,
         }
     }

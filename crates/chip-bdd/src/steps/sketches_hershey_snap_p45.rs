@@ -61,7 +61,7 @@ pub struct SketchPickObservation {
 }
 
 /// Scenario state carried on [`super::sketches::SketchesState`] for `p45-m2`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SketchesHersheySnapP45State {
     // Scenario 1: All 4 built-in Hershey fonts
     pub hershey_cap_height_mm: Option<f64>,

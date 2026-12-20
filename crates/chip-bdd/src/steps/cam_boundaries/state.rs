@@ -28,7 +28,7 @@ pub enum BoundaryGenWarnKind {
 
 /// Scenario state carried on [`crate::world::BddWorld`] for overhang, undercut, and thread-mill
 /// verification behaviors.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CamBoundariesState {
     // Deburr3D auto-detect sharp edges
     pub auto_deburr_expected_z_mm: f64,

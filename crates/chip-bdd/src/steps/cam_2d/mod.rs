@@ -17,9 +17,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         common::generate_project_for_world,
-        params::{
-            CamGenErrorKind, CamToolValidationErrorKind, HistoryRestoreAction, ValidationOutcome,
-        },
+        params::{CamGenErrorKind, CamToolValidationErrorKind, ValidationOutcome},
     },
     world::BddWorld,
 };
@@ -104,9 +102,9 @@ pub fn register(reg: &mut StepRegistry) {
         "reloading the saved project preserves the configured state identically",
         then_reloading_saved_project_preserves_state,
     );
-    reg.then_param(
-        "{history:HistoryRestoreAction} the prior project-state",
-        then_history_restores_prior_project_state,
+    reg.then(
+        "undo-and-redo-restore the prior project-state",
+        crate::steps::gui::then_verify_undo_redo_state_restoration,
     );
     reg.then(
         "the imported model bounds match the generated dimensions within geometric tolerance",
@@ -291,24 +289,6 @@ fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<
         .expected_reload_check
         .ok_or_else(|| StepError::MissingState("expected_reload_check".to_string()))?;
     check(world)
-}
-
-fn then_history_restores_prior_project_state(
-    world: &mut BddWorld,
-    history: HistoryRestoreAction,
-) -> Result<(), StepError> {
-    match history {
-        HistoryRestoreAction::UndoRestores => {
-            let check = world
-                .cam_2d
-                .expected_undo_check
-                .ok_or_else(|| StepError::MissingState("expected_undo_check".to_string()))?;
-            check(world)
-        }
-        HistoryRestoreAction::UndoAndRedoRestore => {
-            crate::steps::gui::then_verify_undo_redo_state_restoration(world)
-        }
-    }
 }
 
 fn then_imported_model_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {

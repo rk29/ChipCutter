@@ -82,6 +82,57 @@ pub struct MeshPeriodicP44State {
     pub advanced_xf_doc: Option<CadDocument>,
 }
 
+impl MeshPeriodicP44State {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.oversized_3mf_error.is_some() {
+            return None;
+        }
+        Some(Self {
+            inch_3mf_bytes: self.inch_3mf_bytes.clone(),
+            inch_3mf_expected_mm: self.inch_3mf_expected_mm,
+            cm_3mf_bytes: self.cm_3mf_bytes.clone(),
+            cm_3mf_expected_mm: self.cm_3mf_expected_mm,
+            multi_3mf_bytes: self.multi_3mf_bytes.clone(),
+            multi_3mf_expected_min: self.multi_3mf_expected_min,
+            multi_3mf_expected_max: self.multi_3mf_expected_max,
+            ngon_obj_bytes: self.ngon_obj_bytes.clone(),
+            ngon_obj_expected_size: self.ngon_obj_expected_size,
+            imported_inch_3mf: self.imported_inch_3mf.clone(),
+            imported_cm_3mf: self.imported_cm_3mf.clone(),
+            imported_multi_3mf: self.imported_multi_3mf.clone(),
+            imported_ngon_obj: self.imported_ngon_obj.clone(),
+            oversized_3mf_bytes: self.oversized_3mf_bytes.clone(),
+            oversized_3mf_error: None,
+            exported_stock_stl_bytes: self.exported_stock_stl_bytes.clone(),
+            exported_stock_expected_aabb: self.exported_stock_expected_aabb,
+            reimported_stock_stl_doc: self.reimported_stock_stl_doc.clone(),
+            periodic_housing_step_bytes: self.periodic_housing_step_bytes.clone(),
+            periodic_housing_expected_r_mm: self.periodic_housing_expected_r_mm,
+            periodic_housing_expected_h_mm: self.periodic_housing_expected_h_mm,
+            periodic_reload_report: self.periodic_reload_report.clone(),
+            periodic_v1_loop_idx: self.periodic_v1_loop_idx,
+            periodic_v1_edge_idx: self.periodic_v1_edge_idx,
+            periodic_v2_loop_idx: self.periodic_v2_loop_idx,
+            periodic_v2_edge_idx: self.periodic_v2_edge_idx,
+            periodic_v2_total_h_mm: self.periodic_v2_total_h_mm,
+            periodic_v2_r_base_mm: self.periodic_v2_r_base_mm,
+            ext_measure_step_bytes: self.ext_measure_step_bytes.clone(),
+            ext_measure_edge_id: self.ext_measure_edge_id,
+            ext_measure_bore_face_id: self.ext_measure_bore_face_id,
+            ext_measure_x0_face_id: self.ext_measure_x0_face_id,
+            ext_measure_mesh_p1: self.ext_measure_mesh_p1,
+            ext_measure_mesh_p2: self.ext_measure_mesh_p2,
+            ext_measure_expected_edge_mm: self.ext_measure_expected_edge_mm,
+            ext_measure_expected_bore_to_face_mm: self.ext_measure_expected_bore_to_face_mm,
+            ext_measure_expected_mesh_dist_mm: self.ext_measure_expected_mesh_dist_mm,
+            ext_measurements: self.ext_measurements.clone(),
+            advanced_xf_expected_size_mm: self.advanced_xf_expected_size_mm,
+            advanced_xf_doc: self.advanced_xf_doc.clone(),
+        })
+    }
+}
+
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── mesh_formats_and_errors.feature ──────────────────────────────────────────────────────
     reg.given_param(

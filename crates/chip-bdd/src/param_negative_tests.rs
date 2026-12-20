@@ -650,18 +650,17 @@ fn negative_undo_restore_scope_template_rejects_unrestored_preset_and_project_st
         Err(StepError::Assertion(_))
     ));
 
-    // Failing project state undo check -> MUST fail.
+    // Failing undo/redo history check -> MUST fail.
     let mut proj_world = fresh_world("neg/undo_project");
-    proj_world.cam_2d.expected_undo_check = Some(|_| {
-        Err(StepError::Assertion(
-            "project state remained modified after Undo".to_string(),
-        ))
-    });
+    proj_world.gui_state.history_checks = vec![
+        ("undo edit 1".to_string(), true),
+        ("redo edit 1".to_string(), false),
+    ];
     assert!(matches!(
         invoke_step(
             &reg,
             StepKind::Then,
-            "undo-restores the prior project-state",
+            "undo-and-redo-restore the prior project-state",
             &mut proj_world
         ),
         Err(StepError::Assertion(_))

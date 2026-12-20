@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Mutable per-scenario state slot on [`BddWorld`] for `mcp_executor_edge_coverage.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct McpRemediationR1State {
     pub rotary_pose: Option<McpRotarySetupPoseCapture>,
     pub placed_fixtures: Vec<McpFixtureCatalogEntry>,

@@ -101,6 +101,53 @@ pub struct ProjectState {
     pub p45_m3_extra: super::project_coverage_p45::ProjectCoverageP45State,
 }
 
+impl ProjectState {
+    /// Clones pure-data project state for [`crate::prefix_cache::PrefixSnapshot`], returning `None`
+    /// if any RAII [`TempExtractGuard`] directory handle is currently held.
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if !self.temp_guards.is_empty() {
+            return None;
+        }
+        Some(Self {
+            temp_guards: Vec::new(),
+            saved_toml: self.saved_toml.clone(),
+            reloaded_project: self.reloaded_project.clone(),
+            resaved_toml: self.resaved_toml.clone(),
+            legacy_path: self.legacy_path.clone(),
+            legacy_source_version: self.legacy_source_version,
+            legacy_expected_project: self.legacy_expected_project.clone(),
+            legacy_loaded_project: self.legacy_loaded_project.clone(),
+            corrupt_path: self.corrupt_path.clone(),
+            future_path: self.future_path.clone(),
+            future_version_written: self.future_version_written,
+            corrupt_open_outcome: self.corrupt_open_outcome.clone(),
+            future_open_outcome: self.future_open_outcome.clone(),
+            modified_cad_report: self.modified_cad_report.clone(),
+            missing_cad_report: self.missing_cad_report.clone(),
+            bundle_src_dir: self.bundle_src_dir.clone(),
+            bundle_src_project: self.bundle_src_project.clone(),
+            bundle_custom_post_id: self.bundle_custom_post_id.clone(),
+            bundle_custom_post_decimals: self.bundle_custom_post_decimals,
+            bundle_custom_machine_id: self.bundle_custom_machine_id.clone(),
+            bundle_custom_machine_x_travel_mm: self.bundle_custom_machine_x_travel_mm,
+            bundle_roundtrip: self.bundle_roundtrip.clone(),
+            corrupt_chipz_path: self.corrupt_chipz_path.clone(),
+            traversal_chipz_path: self.traversal_chipz_path.clone(),
+            traversal_escape_filename: self.traversal_escape_filename.clone(),
+            traversal_extract_dir: self.traversal_extract_dir.clone(),
+            corrupt_unpack_err: self.corrupt_unpack_err.clone(),
+            traversal_unpack_err: self.traversal_unpack_err.clone(),
+            builtin_sample_active: self.builtin_sample_active,
+            reloaded_project_dir: self.reloaded_project_dir.clone(),
+            active_validation_dir: self.active_validation_dir.clone(),
+            p44_m4: self.p44_m4.clone_pure_snapshot()?,
+            p45_m3: self.p45_m3.clone(),
+            p45_m3_extra: self.p45_m3_extra.clone(),
+        })
+    }
+}
+
 pub fn register(reg: &mut StepRegistry) {
     // File 4: project_persistence_and_migration.feature
     reg.given(

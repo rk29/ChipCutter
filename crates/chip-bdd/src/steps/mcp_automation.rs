@@ -62,6 +62,47 @@ pub struct McpAutomationState {
     pub full_surface: crate::steps::mcp_full_surface::McpFullSurfaceState,
 }
 
+impl McpAutomationState {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.workflow_temp_guard.is_some() || self.gui_live_session.is_some() {
+            return None;
+        }
+        Some(Self {
+            workflow_req: self.workflow_req.clone(),
+            workflow_temp_guard: None,
+            workflow_cfg_dir: self.workflow_cfg_dir.clone(),
+            workflow_proj_path: self.workflow_proj_path.clone(),
+            workflow_out_dir: self.workflow_out_dir.clone(),
+            readonly_allowed_reads: self.readonly_allowed_reads,
+            readonly_blocked_writes: self.readonly_blocked_writes,
+            readonly_guided_allow_write: self.readonly_guided_allow_write,
+            validation_passed: self.validation_passed,
+            simulation_passed: self.simulation_passed,
+            critical_error_count: self.critical_error_count,
+            gcode_file_count: self.gcode_file_count,
+            summary_file_exists: self.summary_file_exists,
+            security_req: self.security_req.clone(),
+            authorized_edit_prepared: self.authorized_edit_prepared,
+            security_rejection_out: self.security_rejection_out.clone(),
+            security_undo_out: self.security_undo_out.clone(),
+            gui_viewport_req: self.gui_viewport_req.clone(),
+            gui_live_session: None,
+            gui_session_matches_project: self.gui_session_matches_project,
+            gui_camera_applied: self.gui_camera_applied,
+            gui_visibility_applied: self.gui_visibility_applied,
+            gui_png_valid_header: self.gui_png_valid_header,
+            gui_captured_width: self.gui_captured_width,
+            gui_captured_height: self.gui_captured_height,
+            gui_has_nonzero_pixels: self.gui_has_nonzero_pixels,
+            workflow_outcome: self.workflow_outcome.clone(),
+            security_combined_out: self.security_combined_out.clone(),
+            gui_viewport_outcome: self.gui_viewport_outcome.clone(),
+            full_surface: self.full_surface.clone(),
+        })
+    }
+}
+
 /// Registers canonical composable step bindings for MCP automation scenarios.
 pub fn register(reg: &mut StepRegistry) {
     // ── Automated CAM workflow (read-only guard + --allow-write end-to-end) ──────────────────────

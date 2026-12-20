@@ -84,7 +84,7 @@ pub struct DriverTabVerification {
 }
 
 /// Driver-neutral simulation summary returned by both [`InProcessDriver`] and [`CliDriver`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverSimResult {
     pub carried_over_from_setup: Option<String>,
     pub stock_kind: String,
@@ -215,7 +215,7 @@ impl DriverSimResult {
 }
 
 /// Result of reloading a revised STEP model through a [`BddDriver`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverReloadOutcome {
     pub cad_doc: CadDocument,
     pub report: CadReloadReport,
@@ -312,7 +312,7 @@ pub struct DriverGenerateRequest<'a> {
 }
 
 /// Outcome of toolpath generation through [`BddDriver::generate_project`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverGenerateOutcome {
     pub generated: Vec<(String, String, Arc<GeneratedToolpath>)>,
     pub errors: Vec<(String, String)>,
@@ -327,7 +327,7 @@ impl DriverGenerateOutcome {
 }
 
 /// Outcome of applying Machinability Advisor fixes through [`BddDriver::apply_machinability_fixes`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverAdvisorFixOutcome {
     pub before: ProjectMachinabilityReport,
     pub after: ProjectMachinabilityReport,
@@ -470,7 +470,7 @@ pub struct DriverPostRequest<'a> {
 }
 
 /// Outcome of packing and unpacking a portable `.chipz` bundle through a [`BddDriver`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverBundleRoundtripOutcome {
     pub model_count: usize,
     pub custom_post_count: usize,
@@ -563,7 +563,7 @@ impl DriverBundleErrorKind {
 }
 
 /// Outcome of attempting to pack or unpack an unsafe or corrupted `.chipz` archive.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverUnsafeBundleError {
     pub is_unsafe_path: bool,
     pub kind: DriverBundleErrorKind,
@@ -571,7 +571,7 @@ pub struct DriverUnsafeBundleError {
 }
 
 /// Outcome of opening a built-in catalog sample through a [`BddDriver`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverLoadedSample {
     pub project: ProjectDocument,
     pub cad_doc: CadDocument,
@@ -702,7 +702,7 @@ pub struct DriverTimelineScrubReport {
 }
 
 /// Outcome of running the Flip-Jig Wizard through a [`BddDriver`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverFlipJigOutcome {
     pub plan: Option<FlipJigPlan>,
     pub pin_centers_setup1_wcs: Vec<DVec2>,
@@ -715,7 +715,7 @@ pub struct DriverFlipJigOutcome {
 }
 
 /// Outcome of running the Auto Soft-Jaw Wizard through a [`BddDriver`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DriverSoftJawOutcome {
     pub plan: Option<SoftJawPlan>,
     pub machining_setup: Option<chip_cam::Setup>,
@@ -811,7 +811,7 @@ pub struct DriverMcpSecurityUndoOutcome {
 }
 
 /// Outcome of validating/opening a project file on disk (legacy migration vs corrupted/future).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum DriverProjectOpenOutcome {
     Loaded(Box<ProjectDocument>),
     ParseError(String),

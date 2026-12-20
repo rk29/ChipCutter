@@ -107,6 +107,24 @@ pub struct SketchesState {
     pub p45_m2: super::sketches_hershey_snap_p45::SketchesHersheySnapP45State,
 }
 
+impl SketchesState {
+    /// Clones pure-data sketch state for [`crate::prefix_cache::PrefixSnapshot`], returning `None`
+    /// if RAII temporary font files are currently held.
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        Some(Self {
+            pure_2d: self.pure_2d.clone(),
+            construction: self.construction.clone(),
+            face_anchored: self.face_anchored.clone(),
+            dxf_import: self.dxf_import.clone(),
+            svg_import: self.svg_import.clone(),
+            typography: self.typography.clone(),
+            p44_m4: self.p44_m4.clone_pure_snapshot()?,
+            p45_m2: self.p45_m2.clone(),
+        })
+    }
+}
+
 /// Registers all Domain 2 2D sketch, vector import, and typography BDD steps.
 pub fn register(reg: &mut StepRegistry) {
     // Pure-2D parametric sketch & construction geometry

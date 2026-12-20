@@ -35,6 +35,24 @@ pub struct CliHumanErrorsState {
     pub fixture_lifecycle: Option<CliCustomFixtureLifecycleCapture>,
 }
 
+impl CliHumanErrorsState {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.fixture_temp_guard.is_some() {
+            return None;
+        }
+        Some(Self {
+            inspect: self.inspect.clone(),
+            catalog: self.catalog.clone(),
+            pipeline: self.pipeline.clone(),
+            errors: self.errors.clone(),
+            fixture_disk_path: self.fixture_disk_path.clone(),
+            fixture_temp_guard: None,
+            fixture_lifecycle: self.fixture_lifecycle.clone(),
+        })
+    }
+}
+
 /// Registers all `cli_human_output_and_errors.feature` step bindings on `reg`.
 pub fn register(reg: &mut StepRegistry) {
     reg.given(

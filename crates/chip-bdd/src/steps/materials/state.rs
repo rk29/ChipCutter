@@ -6,7 +6,7 @@ use chip_project::ProjectDocument;
 use chip_tools::Tool;
 
 /// State carried on [`crate::world::BddWorld`] for workpiece material preset scenarios.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct MaterialsState {
     pub starter_tool: Option<Tool>,
     pub exact_material_matches: Vec<(String, String, Option<String>)>,

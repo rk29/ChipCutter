@@ -36,6 +36,7 @@ pub struct SingleRotary4AxisState {
     pub resolved_rotary: ResolvedRotaryConfig,
 }
 
+#[derive(Clone)]
 pub struct SingleSteppedCeilingState {
     pub label: String,
     pub doc: CadDocument,
@@ -58,6 +59,7 @@ pub struct CeilingSimMetric {
     pub max_allowed_mm: f64,
 }
 
+#[derive(Clone)]
 pub struct RotaryCuspQualityState {
     pub doc_4ax: CadDocument,
     pub stl_4ax: Vec<u8>,
@@ -136,7 +138,7 @@ pub struct StubbedShaftMetrologyState {
 }
 
 /// Consolidated state stored on [`crate::world::BddWorld`] for 4th-axis rotary machining scenarios.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CamRotaryState {
     pub sim_both_engines: bool,
     pub rotary_2lin_single: Option<SingleRotary2LinearState>,

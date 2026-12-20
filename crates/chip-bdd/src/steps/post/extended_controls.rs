@@ -51,6 +51,24 @@ pub struct ExtendedPostState {
     pub reimported_post: Option<PostProfile>,
 }
 
+impl ExtendedPostState {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if !self.reimport_temp_guards.is_empty() {
+            return None;
+        }
+        Some(Self {
+            controls_posted_files: self.controls_posted_files.clone(),
+            extended_wcs_reject_err: self.extended_wcs_reject_err.clone(),
+            reimport_temp_guards: Vec::new(),
+            exported_machine: self.exported_machine.clone(),
+            reimported_machine: self.reimported_machine.clone(),
+            exported_post: self.exported_post.clone(),
+            reimported_post: self.reimported_post.clone(),
+        })
+    }
+}
+
 pub(super) fn register(reg: &mut StepRegistry) {
     // Carvera 3-axis & 4-axis explicit rotary unwind setup + assertions (M9)
     reg.given_param(

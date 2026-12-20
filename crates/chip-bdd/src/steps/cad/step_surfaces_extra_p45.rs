@@ -51,6 +51,33 @@ pub struct StepSurfacesExtraP45State {
     pub imported_slanted_tube: Option<CadDocument>,
 }
 
+impl StepSurfacesExtraP45State {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.featured_step_file.is_some() {
+            return None;
+        }
+        Some(Self {
+            high_knot_bytes: self.high_knot_bytes.clone(),
+            high_knot_expected_size_mm: self.high_knot_expected_size_mm,
+            imported_high_knot: self.imported_high_knot.clone(),
+            featured_step_file: None,
+            featured_orig_size_mm: self.featured_orig_size_mm,
+            featured_fit_target_x_mm: self.featured_fit_target_x_mm,
+            featured_non_uniform_scale: self.featured_non_uniform_scale,
+            featured_uniform_doc: self.featured_uniform_doc.clone(),
+            featured_non_uniform_doc: self.featured_non_uniform_doc.clone(),
+            featured_mirrored_doc: self.featured_mirrored_doc.clone(),
+            periodic_sleeve_bytes: self.periodic_sleeve_bytes.clone(),
+            periodic_sleeve_expected_size_mm: self.periodic_sleeve_expected_size_mm,
+            imported_periodic_sleeve: self.imported_periodic_sleeve.clone(),
+            slanted_tube_bytes: self.slanted_tube_bytes.clone(),
+            slanted_tube_expected_size_mm: self.slanted_tube_expected_size_mm,
+            imported_slanted_tube: self.imported_slanted_tube.clone(),
+        })
+    }
+}
+
 pub(super) fn register(reg: &mut StepRegistry) {
     // High-knot sculpted B-spline solid
     reg.given(

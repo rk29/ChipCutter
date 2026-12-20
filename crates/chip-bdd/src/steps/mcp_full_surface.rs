@@ -100,7 +100,7 @@ pub struct McpGuiBackplotCapture {
 }
 
 /// Mutable state for `behavior/automation/mcp_full_surface_and_resources.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct McpFullSurfaceState {
     pub readonly_mode_requested: bool,
     pub surface_action: Option<McpSurfaceActionCapture>,

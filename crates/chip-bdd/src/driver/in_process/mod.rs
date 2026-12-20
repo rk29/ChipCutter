@@ -1205,4 +1205,26 @@ impl BddDriver for InProcessDriver {
     ) -> Result<crate::driver::p47_types::P47CoreOutcome, StepError> {
         self.p47_execute_impl(project, model_files, req)
     }
+
+    fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {
+        Some(crate::prefix_cache::DriverPrefixState::InProcessUndo(
+            self.undo_history.clone(),
+        ))
+    }
+
+    fn restore_prefix_state(
+        &mut self,
+        state: Option<&crate::prefix_cache::DriverPrefixState>,
+        _project: Option<&ProjectDocument>,
+        _cad_doc: Option<&std::sync::Arc<CadDocument>>,
+        _cad_revision: u64,
+        _toolpath_cache: &ToolpathCache,
+        _active_setup_idx: usize,
+        _model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        if let Some(crate::prefix_cache::DriverPrefixState::InProcessUndo(history)) = state {
+            self.undo_history = history.clone();
+        }
+        Ok(())
+    }
 }

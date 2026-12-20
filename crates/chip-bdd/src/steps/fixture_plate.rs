@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Scenario state for `behavior/setups/modular_fixture_plates.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct FixturePlateBddState {
     pub selected_preset: Option<FixturePlatePreset>,
     pub invalid_pin_rejected: bool,

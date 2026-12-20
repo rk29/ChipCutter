@@ -13,6 +13,7 @@ pub(crate) mod driver;
 #[path = "gen.rs"]
 pub(crate) mod gen_ctx;
 pub mod outline;
+pub mod prefix_cache;
 pub(crate) mod registry;
 pub(crate) mod steps;
 pub(crate) mod template;
@@ -76,17 +77,23 @@ mod param_negative_tests;
 #[cfg(test)]
 mod param_negative_tests_m4;
 #[cfg(test)]
+mod prefix_cache_tests;
+#[cfg(test)]
 mod template_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod vars_tests;
 
-use std::{fmt::Write as _, time::Instant};
+use std::{collections::BTreeMap, fmt::Write as _, time::Instant};
 
 use driver::DriverKind;
 pub use driver::{DriverSelection, configured_driver_selection};
 use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
+pub use prefix_cache::{
+    PrefixCache, PrefixCacheKey, PrefixCacheStats, PrefixSnapshot, configured_prefix_cache_enabled,
+    hash_given_prefix,
+};
 pub use registry::{
     ExecutionMode, ScenarioSpec, StepError, StepKind, StepRegistry, StepReuseStats, StepSpec,
     StepUsageEntry, audit_no_ambiguous_adjacent_contextual_ops, is_operation_adding_step_text,
@@ -156,6 +163,73 @@ impl std::fmt::Display for ScenarioFailure {
     }
 }
 
+/// Returns `true` when per-phase timing profiling (`CHIP_BDD_PROFILE=1`) is enabled.
+#[must_use]
+pub fn configured_profile_enabled() -> bool {
+    std::env::var("CHIP_BDD_PROFILE").ok().is_some_and(|raw| {
+        matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+#[derive(Debug, Default)]
+struct DriverProfileAccum {
+    world_init_secs: f64,
+    given_secs: f64,
+    when_secs: f64,
+    then_secs: f64,
+    given_step_totals: BTreeMap<&'static str, (usize, f64)>,
+    scenario_timings: Vec<(f64, f64, f64, f64, &'static str)>,
+}
+
+impl DriverProfileAccum {
+    fn print_summary(&self, driver: DriverKind, total_secs: f64) {
+        eprintln!(
+            "\n[PROFILE] [{driver}] total={total_secs:.2}s | init={:.2}s | Given={:.2}s ({:.1}%) | When={:.2}s ({:.1}%) | Then={:.2}s ({:.1}%)",
+            self.world_init_secs,
+            self.given_secs,
+            if total_secs > 0.0 {
+                self.given_secs * 100.0 / total_secs
+            } else {
+                0.0
+            },
+            self.when_secs,
+            if total_secs > 0.0 {
+                self.when_secs * 100.0 / total_secs
+            } else {
+                0.0
+            },
+            self.then_secs,
+            if total_secs > 0.0 {
+                self.then_secs * 100.0 / total_secs
+            } else {
+                0.0
+            },
+        );
+        let mut top_givens: Vec<(&'static str, usize, f64)> = self
+            .given_step_totals
+            .iter()
+            .map(|(&txt, &(cnt, secs))| (txt, cnt, secs))
+            .collect();
+        top_givens.sort_by(|a, b| b.2.total_cmp(&a.2));
+        eprintln!("[PROFILE] [{driver}] Top 15 Given steps by cumulative time:");
+        for (txt, cnt, secs) in top_givens.iter().take(15) {
+            eprintln!(
+                "  {secs:7.2}s ({cnt:3}x, avg {:5.1}ms): Given {txt}",
+                secs * 1000.0 / (*cnt as f64)
+            );
+        }
+        let mut top_sc = self.scenario_timings.clone();
+        top_sc.sort_by(|a, b| b.0.total_cmp(&a.0));
+        eprintln!("[PROFILE] [{driver}] Top 15 slowest scenarios:");
+        for (tot, g, w, t, id) in top_sc.iter().take(15) {
+            eprintln!("  {tot:6.2}s (G={g:5.2}s W={w:5.2}s T={t:5.2}s) {id}");
+        }
+    }
+}
+
 /// Runs a single iteration of `spec`, returning the full [`ExecutionValueLog`] on success or a
 /// detailed [`ScenarioFailure`] (always carrying the execution value log) on failure.
 pub fn run_scenario_once_with_driver_traced(
@@ -165,16 +239,133 @@ pub fn run_scenario_once_with_driver_traced(
     base_seed: u64,
     iteration: usize,
 ) -> Result<(u64, ExecutionValueLog), Box<ScenarioFailure>> {
-    let gen_ctx = GenCtx::for_scenario(spec.id, base_seed, iteration);
-    let scenario_seed = gen_ctx.seed();
-    let mut world = BddWorld::new_with_driver(gen_ctx, driver_kind);
+    run_scenario_once_with_driver_traced_profiled(
+        spec,
+        registry,
+        driver_kind,
+        base_seed,
+        iteration,
+        None,
+        None,
+    )
+}
 
-    for (idx, step) in spec.steps.iter().enumerate() {
+/// Runs a single iteration of `spec` using an optional per-backend [`PrefixCache`] to restore
+/// pure-data `Given`-prefix snapshots (`world.vars`, `world.value_log` + `CacheRestored`, project,
+/// `Arc<CadDocument>`, `ToolpathCache`, `UndoHistory`, and `GuiDriver` hybrid scene re-install).
+pub fn run_scenario_once_with_driver_cached(
+    spec: &ScenarioSpec,
+    registry: &StepRegistry,
+    driver_kind: DriverKind,
+    base_seed: u64,
+    iteration: usize,
+    cache: Option<&mut PrefixCache>,
+) -> Result<(u64, ExecutionValueLog), Box<ScenarioFailure>> {
+    run_scenario_once_with_driver_traced_profiled(
+        spec,
+        registry,
+        driver_kind,
+        base_seed,
+        iteration,
+        None,
+        cache,
+    )
+}
+
+fn run_scenario_once_with_driver_traced_profiled(
+    spec: &ScenarioSpec,
+    registry: &StepRegistry,
+    driver_kind: DriverKind,
+    base_seed: u64,
+    iteration: usize,
+    mut profile: Option<&mut DriverProfileAccum>,
+    mut cache: Option<&mut PrefixCache>,
+) -> Result<(u64, ExecutionValueLog), Box<ScenarioFailure>> {
+    let t_sc = Instant::now();
+    let given_len = spec
+        .steps
+        .iter()
+        .take_while(|s| s.kind == StepKind::Given)
+        .count();
+    let using_cache = cache.is_some();
+
+    let mut start_idx = 0usize;
+    let mut reused_given_steps = 0usize;
+    let mut executed_given_steps = 0usize;
+    let mut bypassed_ineligible = false;
+    let mut scenario_seed: u64;
+    let mut world: BddWorld;
+
+    if let Some(prefix_cache) = cache.as_deref_mut()
+        && given_len > 0
+    {
+        let given_slice = &spec.steps[..given_len];
+        if let Some((hit_key, snap)) =
+            prefix_cache.find_longest_prefix(driver_kind, given_slice, base_seed, iteration)
+        {
+            let placeholder_ctx = GenCtx::for_scenario(spec.id, base_seed, iteration);
+            scenario_seed = placeholder_ctx.seed();
+            world = BddWorld::new_with_driver(placeholder_ctx, driver_kind);
+            if let Err(error) = snap.restore_into_world(&mut world, &hit_key) {
+                let fallback_step = spec.steps[0];
+                return Err(Box::new(ScenarioFailure {
+                    driver: driver_kind,
+                    scenario_id: spec.id,
+                    file_path: spec.file_path,
+                    scenario_name: spec.scenario_name,
+                    base_seed,
+                    iteration,
+                    scenario_seed,
+                    failing_step_idx: 0,
+                    failing_step: fallback_step,
+                    error,
+                    param_table: world.rng.format_param_table(),
+                    value_log: world.value_log.format_block(),
+                }));
+            }
+            start_idx = hit_key.prefix_len;
+            reused_given_steps = hit_key.prefix_len;
+        } else {
+            let root_hash = prefix_cache::hash_given_prefix(&given_slice[..1]);
+            let gen_ctx = GenCtx::for_prefix(root_hash, base_seed, iteration);
+            scenario_seed = gen_ctx.seed();
+            world = BddWorld::new_with_driver(gen_ctx, driver_kind);
+        }
+    } else {
+        let gen_ctx = GenCtx::for_scenario(spec.id, base_seed, iteration);
+        scenario_seed = gen_ctx.seed();
+        world = BddWorld::new_with_driver(gen_ctx, driver_kind);
+    }
+
+    let init_s = t_sc.elapsed().as_secs_f64();
+    if let Some(p) = profile.as_deref_mut() {
+        p.world_init_secs += init_s;
+    }
+    let mut sc_given = 0.0_f64;
+    let mut sc_when = 0.0_f64;
+    let mut sc_then = 0.0_f64;
+
+    for (idx, step) in spec.steps.iter().enumerate().skip(start_idx) {
+        if using_cache && idx == given_len {
+            scenario_seed = world
+                .rng
+                .reseed_for_scenario_tail(spec.id, base_seed, iteration);
+        }
+        let t_step = Instant::now();
         world.value_log.set_current_step(idx);
         let resolved_text = match vars::interpolate_step_text(step.text, &world.vars) {
             Ok(s) => s,
             Err(error) => {
                 world.record_resolved_step(idx, step.kind, step.text, step.text);
+                if let Some(prefix_cache) = cache.as_deref_mut() {
+                    prefix_cache.record_scenario_outcome(
+                        driver_kind,
+                        given_len,
+                        reused_given_steps,
+                        executed_given_steps,
+                        bypassed_ineligible,
+                    );
+                }
                 return Err(Box::new(ScenarioFailure {
                     driver: driver_kind,
                     scenario_id: spec.id,
@@ -196,6 +387,15 @@ pub fn run_scenario_once_with_driver_traced(
         let resolved = match registry.resolve(step.kind, &resolved_text) {
             Ok(r) => r,
             Err(error) => {
+                if let Some(prefix_cache) = cache.as_deref_mut() {
+                    prefix_cache.record_scenario_outcome(
+                        driver_kind,
+                        given_len,
+                        reused_given_steps,
+                        executed_given_steps,
+                        bypassed_ineligible,
+                    );
+                }
                 return Err(Box::new(ScenarioFailure {
                     driver: driver_kind,
                     scenario_id: spec.id,
@@ -212,7 +412,37 @@ pub fn run_scenario_once_with_driver_traced(
                 }));
             }
         };
-        if let Err(error) = resolved.invoke(&mut world) {
+        let res = resolved.invoke(&mut world);
+        let dt = t_step.elapsed().as_secs_f64();
+        if let Some(p) = profile.as_deref_mut() {
+            match step.kind {
+                StepKind::Given => {
+                    sc_given += dt;
+                    p.given_secs += dt;
+                    let entry = p.given_step_totals.entry(step.text).or_insert((0, 0.0));
+                    entry.0 += 1;
+                    entry.1 += dt;
+                }
+                StepKind::When => {
+                    sc_when += dt;
+                    p.when_secs += dt;
+                }
+                StepKind::Then => {
+                    sc_then += dt;
+                    p.then_secs += dt;
+                }
+            }
+        }
+        if let Err(error) = res {
+            if let Some(prefix_cache) = cache.as_deref_mut() {
+                prefix_cache.record_scenario_outcome(
+                    driver_kind,
+                    given_len,
+                    reused_given_steps,
+                    executed_given_steps,
+                    bypassed_ineligible,
+                );
+            }
             return Err(Box::new(ScenarioFailure {
                 driver: driver_kind,
                 scenario_id: spec.id,
@@ -228,6 +458,50 @@ pub fn run_scenario_once_with_driver_traced(
                 value_log: world.value_log.format_block(),
             }));
         }
+
+        if idx < given_len {
+            executed_given_steps += 1;
+            if let Some(prefix_cache) = cache.as_deref_mut()
+                && world.prefix_cache_eligible
+            {
+                let prefix_hash = hash_given_prefix(&spec.steps[..=idx]);
+                if prefix_cache.should_capture(prefix_hash, idx + 1) {
+                    if let Some(snap) = PrefixSnapshot::capture_from_world(&world) {
+                        let key = PrefixCacheKey {
+                            driver_kind,
+                            prefix_hash,
+                            prefix_len: idx + 1,
+                            base_seed,
+                            iteration,
+                        };
+                        prefix_cache.insert(key, snap);
+                    } else {
+                        world.prefix_cache_eligible = false;
+                        bypassed_ineligible = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(prefix_cache) = cache {
+        prefix_cache.record_scenario_outcome(
+            driver_kind,
+            given_len,
+            reused_given_steps,
+            executed_given_steps,
+            bypassed_ineligible,
+        );
+    }
+
+    if let Some(p) = profile {
+        p.scenario_timings.push((
+            t_sc.elapsed().as_secs_f64(),
+            sc_given,
+            sc_when,
+            sc_then,
+            spec.id,
+        ));
     }
 
     // Prevent fake passes on non-InProcess drivers: a scenario only counts as supported if at
@@ -452,6 +726,7 @@ pub struct SuiteReport {
     pub seed_iterations: usize,
     pub elapsed_secs: f64,
     pub traces: Vec<ScenarioTraceRecord>,
+    pub prefix_cache_stats: Option<PrefixCacheStats>,
 }
 
 impl SuiteReport {
@@ -828,6 +1103,23 @@ impl MultiDriverReport {
             "  Seed / Iterations: CHIP_BDD_SEED={} (x{}), total elapsed {:.2}s",
             self.base_seed, self.seed_iterations, self.elapsed_secs
         );
+        for r in &self.reports {
+            if let Some(st) = &r.prefix_cache_stats {
+                let _ = writeln!(
+                    out,
+                    "  Prefix cache [{:<10}]: {:.1}% scenario hit ({}/{}), {:.1}% Given steps reused ({}/{}), {} snapshots ({} bypassed)",
+                    r.driver.as_str(),
+                    st.scenario_hit_rate_pct(),
+                    st.scenarios_with_hit,
+                    st.scenarios_total,
+                    st.given_step_reuse_pct(),
+                    st.given_steps_reused,
+                    st.given_steps_total,
+                    st.snapshots_stored,
+                    st.snapshots_bypassed_ineligible,
+                );
+            }
+        }
         let _ = writeln!(
             out,
             "==============================================================================================================="
@@ -887,15 +1179,17 @@ impl MultiDriverReport {
 }
 
 /// Runs `scenarios` with `registry` on `driver_kind`, optionally capturing per-scenario
-/// [`ScenarioTraceRecord`] logs for `--trace` / `--trace-json`.
+/// [`ScenarioTraceRecord`] logs for `--trace` / `--trace-json` and toggling per-backend
+/// [`PrefixSnapshot`] caching.
 #[must_use]
-pub fn run_suite_report_for_driver_with_trace(
+pub fn run_suite_report_for_driver_with_options(
     scenarios: &[ScenarioSpec],
     registry: &StepRegistry,
     driver_kind: DriverKind,
     base_seed: u64,
     iterations: usize,
     capture_trace: bool,
+    use_prefix_cache: bool,
 ) -> SuiteReport {
     let t_start = Instant::now();
     let total_iters = iterations.max(1);
@@ -919,7 +1213,11 @@ pub fn run_suite_report_for_driver_with_trace(
         seed_iterations: total_iters,
         elapsed_secs: 0.0,
         traces: Vec::new(),
+        prefix_cache_stats: None,
     };
+
+    let mut profile = configured_profile_enabled().then(DriverProfileAccum::default);
+    let mut prefix_cache = use_prefix_cache.then(|| PrefixCache::for_suite(scenarios));
 
     for spec in scenarios {
         let label = format!("{} :: {}", spec.file_path, spec.scenario_name);
@@ -937,6 +1235,8 @@ pub fn run_suite_report_for_driver_with_trace(
                     total_iters,
                     capture_trace,
                     &mut report.traces,
+                    profile.as_mut(),
+                    prefix_cache.as_mut(),
                 );
                 match outcome {
                     Ok(ScenarioOutcome::UnsupportedByDriver { .. }) => {
@@ -974,6 +1274,8 @@ pub fn run_suite_report_for_driver_with_trace(
                     total_iters,
                     capture_trace,
                     &mut report.traces,
+                    profile.as_mut(),
+                    prefix_cache.as_mut(),
                 );
                 match outcome {
                     Ok(ScenarioOutcome::UnsupportedByDriver { .. }) => {
@@ -1009,9 +1311,38 @@ pub fn run_suite_report_for_driver_with_trace(
     }
 
     report.elapsed_secs = t_start.elapsed().as_secs_f64();
+    if let Some(cache) = prefix_cache {
+        report.prefix_cache_stats = Some(cache.stats(driver_kind));
+    }
+    if let Some(p) = profile {
+        p.print_summary(driver_kind, report.elapsed_secs);
+    }
     report
 }
 
+/// Runs `scenarios` with `registry` on `driver_kind`, optionally capturing per-scenario
+/// [`ScenarioTraceRecord`] logs for `--trace` / `--trace-json`.
+#[must_use]
+pub fn run_suite_report_for_driver_with_trace(
+    scenarios: &[ScenarioSpec],
+    registry: &StepRegistry,
+    driver_kind: DriverKind,
+    base_seed: u64,
+    iterations: usize,
+    capture_trace: bool,
+) -> SuiteReport {
+    run_suite_report_for_driver_with_options(
+        scenarios,
+        registry,
+        driver_kind,
+        base_seed,
+        iterations,
+        capture_trace,
+        configured_prefix_cache_enabled(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn execute_scenario_with_driver_collecting_traces(
     spec: &ScenarioSpec,
     registry: &StepRegistry,
@@ -1020,8 +1351,10 @@ fn execute_scenario_with_driver_collecting_traces(
     iterations: usize,
     capture_trace: bool,
     traces: &mut Vec<ScenarioTraceRecord>,
+    mut profile: Option<&mut DriverProfileAccum>,
+    mut cache: Option<&mut PrefixCache>,
 ) -> Result<ScenarioOutcome, Box<ScenarioFailure>> {
-    if !capture_trace {
+    if !capture_trace && profile.is_none() && cache.is_none() {
         return execute_scenario_with_driver(spec, registry, driver_kind, base_seed, iterations);
     }
 
@@ -1053,31 +1386,35 @@ fn execute_scenario_with_driver_collecting_traces(
     let mut first_ignored_failure: Option<Box<ScenarioFailure>> = None;
     let total_iters = iterations.max(1);
     for iteration in 0..total_iters {
-        match run_scenario_once_with_driver_traced(
+        match run_scenario_once_with_driver_traced_profiled(
             spec,
             registry,
             driver_kind,
             base_seed,
             iteration,
+            profile.as_deref_mut(),
+            cache.as_deref_mut(),
         ) {
             Ok((scenario_seed, value_log)) => {
-                traces.push(ScenarioTraceRecord {
-                    driver: driver_kind.as_str().to_string(),
-                    scenario_id: spec.id.to_string(),
-                    file_path: spec.file_path.to_string(),
-                    scenario_name: spec.scenario_name.to_string(),
-                    outline_name: spec.outline_name.map(str::to_string),
-                    example_row: spec.example_row,
-                    base_seed,
-                    iteration,
-                    scenario_seed,
-                    outcome: if mode == ExecutionMode::Ignored {
-                        "ignored_now_passing".to_string()
-                    } else {
-                        "passed".to_string()
-                    },
-                    entries: value_log.entries().to_vec(),
-                });
+                if capture_trace {
+                    traces.push(ScenarioTraceRecord {
+                        driver: driver_kind.as_str().to_string(),
+                        scenario_id: spec.id.to_string(),
+                        file_path: spec.file_path.to_string(),
+                        scenario_name: spec.scenario_name.to_string(),
+                        outline_name: spec.outline_name.map(str::to_string),
+                        example_row: spec.example_row,
+                        base_seed,
+                        iteration,
+                        scenario_seed,
+                        outcome: if mode == ExecutionMode::Ignored {
+                            "ignored_now_passing".to_string()
+                        } else {
+                            "passed".to_string()
+                        },
+                        entries: value_log.entries().to_vec(),
+                    });
+                }
             }
             Err(failure) => {
                 if let StepError::UnsupportedByDriver { driver, action } = failure.error {
@@ -1152,6 +1489,43 @@ pub fn run_suite_report(
     )
 }
 
+/// Runs `scenarios` across every driver in `selection`, optionally capturing per-scenario traces
+/// and toggling per-backend [`PrefixSnapshot`] caching.
+#[must_use]
+pub fn run_multi_driver_suite_report_with_options(
+    scenarios: &[ScenarioSpec],
+    registry: &StepRegistry,
+    selection: DriverSelection,
+    base_seed: u64,
+    iterations: usize,
+    capture_trace: bool,
+    use_prefix_cache: bool,
+) -> MultiDriverReport {
+    let t_start = Instant::now();
+    let total_iters = iterations.max(1);
+    let reports = selection
+        .drivers()
+        .into_iter()
+        .map(|driver| {
+            run_suite_report_for_driver_with_options(
+                scenarios,
+                registry,
+                driver,
+                base_seed,
+                total_iters,
+                capture_trace,
+                use_prefix_cache,
+            )
+        })
+        .collect();
+    MultiDriverReport {
+        reports,
+        base_seed,
+        seed_iterations: total_iters,
+        elapsed_secs: t_start.elapsed().as_secs_f64(),
+    }
+}
+
 /// Runs `scenarios` across every driver in `selection`, optionally capturing per-scenario traces.
 #[must_use]
 pub fn run_multi_driver_suite_report_with_trace(
@@ -1162,28 +1536,15 @@ pub fn run_multi_driver_suite_report_with_trace(
     iterations: usize,
     capture_trace: bool,
 ) -> MultiDriverReport {
-    let t_start = Instant::now();
-    let total_iters = iterations.max(1);
-    let reports = selection
-        .drivers()
-        .into_iter()
-        .map(|driver| {
-            run_suite_report_for_driver_with_trace(
-                scenarios,
-                registry,
-                driver,
-                base_seed,
-                total_iters,
-                capture_trace,
-            )
-        })
-        .collect();
-    MultiDriverReport {
-        reports,
+    run_multi_driver_suite_report_with_options(
+        scenarios,
+        registry,
+        selection,
         base_seed,
-        seed_iterations: total_iters,
-        elapsed_secs: t_start.elapsed().as_secs_f64(),
-    }
+        iterations,
+        capture_trace,
+        configured_prefix_cache_enabled(),
+    )
 }
 
 /// Runs `scenarios` across every driver in `selection`, returning a [`MultiDriverReport`].
@@ -1201,6 +1562,29 @@ pub fn run_multi_driver_suite_report(
 }
 
 /// Runs the complete compile-time discovered catalog across `selection` using the default
+/// [`StepRegistry`] and `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS`, with explicit trace and prefix-cache
+/// toggles.
+#[must_use]
+pub fn run_default_multi_driver_report_with_options(
+    selection: DriverSelection,
+    capture_trace: bool,
+    use_prefix_cache: bool,
+) -> MultiDriverReport {
+    let registry = build_default_registry();
+    let base_seed = configured_base_seed();
+    let iterations = configured_seed_iterations();
+    run_multi_driver_suite_report_with_options(
+        catalog::ALL_SCENARIOS,
+        &registry,
+        selection,
+        base_seed,
+        iterations,
+        capture_trace,
+        use_prefix_cache,
+    )
+}
+
+/// Runs the complete compile-time discovered catalog across `selection` using the default
 /// [`StepRegistry`] and `CHIP_BDD_SEED` / `CHIP_BDD_SEEDS`, optionally capturing per-scenario
 /// execution value traces.
 #[must_use]
@@ -1208,16 +1592,10 @@ pub fn run_default_multi_driver_report_with_trace(
     selection: DriverSelection,
     capture_trace: bool,
 ) -> MultiDriverReport {
-    let registry = build_default_registry();
-    let base_seed = configured_base_seed();
-    let iterations = configured_seed_iterations();
-    run_multi_driver_suite_report_with_trace(
-        catalog::ALL_SCENARIOS,
-        &registry,
+    run_default_multi_driver_report_with_options(
         selection,
-        base_seed,
-        iterations,
         capture_trace,
+        configured_prefix_cache_enabled(),
     )
 }
 

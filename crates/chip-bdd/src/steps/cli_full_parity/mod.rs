@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Mutable per-scenario state slot on [`BddWorld`] for `cli_full_subcommand_parity.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct CliFullParityState {
     pub project_setup: Option<ProjectSetupCrudCapture>,
     pub setup_crud: Option<CliParitySetupCrudCapture>,

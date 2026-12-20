@@ -14,7 +14,7 @@ use crate::driver::{DriverFlipJigOutcome, DriverSoftJawOutcome};
 pub const TILTED_WCS_BOUND_TOL_MM: f64 = 0.08;
 
 /// Dedicated Setup/WCS/Stock/Workholding BDD scenario state stored on `BddWorld`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SetupsState {
     pub part_size_xyz_mm: [f64; 3],
     pub wcs_anchor: Option<BoxAnchor27>,
@@ -56,7 +56,7 @@ pub struct SetupsState {
 }
 
 /// Scenario state for `behavior/setups/expanded_workholding_fixtures.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ExpandedWorkholdingState {
     pub added_fixture_idx: Option<usize>,
     pub stock_dims_xyz_mm: [f64; 3],

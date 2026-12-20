@@ -51,6 +51,35 @@ pub struct SketchesP44State {
     pub complex_svg_report: Option<SvgImportReport>,
 }
 
+impl SketchesP44State {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.custom_font_file.is_some() || self.corrupt_font_file.is_some() {
+            return None;
+        }
+        Some(Self {
+            primitives_sketch_id: self.primitives_sketch_id.clone(),
+            active_entity_id: self.active_entity_id.clone(),
+            authored_kinds: self.authored_kinds.clone(),
+            grid_holes_before_move: self.grid_holes_before_move.clone(),
+            grid_holes_after_move: self.grid_holes_after_move.clone(),
+            move_delta_mm: self.move_delta_mm,
+            removed_entity_id: self.removed_entity_id.clone(),
+            custom_font_file: None,
+            corrupt_font_file: None,
+            custom_font_strokes: self.custom_font_strokes.clone(),
+            baseline_unrotated_aabb: self.baseline_unrotated_aabb,
+            custom_font_aabb: self.custom_font_aabb,
+            custom_font_region_count: self.custom_font_region_count,
+            corrupt_font_error: self.corrupt_font_error.clone(),
+            complex_dxf_bytes: self.complex_dxf_bytes.clone(),
+            complex_svg_bytes: self.complex_svg_bytes.clone(),
+            complex_dxf_report: self.complex_dxf_report.clone(),
+            complex_svg_report: self.complex_svg_report.clone(),
+        })
+    }
+}
+
 pub(crate) fn register(reg: &mut StepRegistry) {
     // Scenario Outline 1: Extended sketch primitives
     reg.when_param(

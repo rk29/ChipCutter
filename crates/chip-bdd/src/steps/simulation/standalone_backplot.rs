@@ -78,6 +78,50 @@ pub struct StandaloneBackplotBddState {
     pub gui_single_sync_obs: Option<BackplotSingleGuiSyncObservation>,
 }
 
+impl StandaloneBackplotBddState {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.oversized_gcode_file.is_some() {
+            return None;
+        }
+        Some(Self {
+            pending_programs: self.pending_programs.clone(),
+            tool_overrides: self.tool_overrides.clone(),
+            cli_tool_specs: self.cli_tool_specs.clone(),
+            target_stl_bytes: self.target_stl_bytes.clone(),
+            target_attached: self.target_attached,
+            opened: self.opened,
+            expected_rapid_crash_line: self.expected_rapid_crash_line,
+            expected_target_gouge_line: self.expected_target_gouge_line,
+            expected_flute_reach_lines: self.expected_flute_reach_lines.clone(),
+            expected_holder_collision_lines: self.expected_holder_collision_lines.clone(),
+            expected_unsafe_plunge_lines: self.expected_unsafe_plunge_lines.clone(),
+            expected_unsupported_lines: self.expected_unsupported_lines.clone(),
+            expected_malformed_arc_lines: self.expected_malformed_arc_lines.clone(),
+            expected_extended_faults: self.expected_extended_faults.clone(),
+            expected_header_tool_numbers: self.expected_header_tool_numbers.clone(),
+            expected_section_count: self.expected_section_count,
+            loader_only: self.loader_only,
+            expected_arc_sweep_mm: self.expected_arc_sweep_mm,
+            expected_inc_rotary_cut_mm: self.expected_inc_rotary_cut_mm,
+            expected_fusion_stock_mm: self.expected_fusion_stock_mm,
+            expected_fusion_tool_dias_mm: self.expected_fusion_tool_dias_mm.clone(),
+            expected_cyl_stock_dims_mm: self.expected_cyl_stock_dims_mm,
+            expected_canned_faults: self.expected_canned_faults.clone(),
+            expected_hazardous_codes: self.expected_hazardous_codes.clone(),
+            oversized_gcode_file: None,
+            oversized_open_err: self.oversized_open_err.clone(),
+            single_observation: self.single_observation.clone(),
+            batch_observations: self.batch_observations.clone(),
+            gui_crash_line: self.gui_crash_line,
+            gui_other_line: self.gui_other_line,
+            gui_initial_project_name: self.gui_initial_project_name.clone(),
+            gui_initial_project_dirty: self.gui_initial_project_dirty,
+            gui_single_sync_obs: self.gui_single_sync_obs.clone(),
+        })
+    }
+}
+
 /// Registers all standalone external G-code backplot steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {
     // Given

@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Mutable per-scenario state slot on [`BddWorld`] for `mcp_http_sessions_and_errors.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct McpHttpSessionsState {
     pub project_name: String,
     pub multi_session: Option<McpHttpMultiSessionCapture>,

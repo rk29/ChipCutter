@@ -1606,4 +1606,32 @@ pub trait BddDriver {
     ) -> Result<p47_types::P47GuiOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 47 GUI workflow"))
     }
+
+    /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching
+    /// (bypassed for live loopback HTTP MCP sockets or live interactive GUI widget mutations).
+    fn is_prefix_snapshot_eligible(&self) -> bool {
+        true
+    }
+
+    /// Captures optional pure-data driver state alongside a [`crate::prefix_cache::PrefixSnapshot`].
+    fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {
+        None
+    }
+
+    /// Restores driver state from a cached [`crate::prefix_cache::PrefixSnapshot`] (e.g.,
+    /// `InProcessDriver` `UndoHistory` or `GuiDriver` hybrid scene re-install via
+    /// `install_headless_scene(...)`).
+    #[allow(clippy::too_many_arguments)]
+    fn restore_prefix_state(
+        &mut self,
+        _state: Option<&crate::prefix_cache::DriverPrefixState>,
+        _project: Option<&ProjectDocument>,
+        _cad_doc: Option<&std::sync::Arc<CadDocument>>,
+        _cad_revision: u64,
+        _toolpath_cache: &ToolpathCache,
+        _active_setup_idx: usize,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        Ok(())
+    }
 }

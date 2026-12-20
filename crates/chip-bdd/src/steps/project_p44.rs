@@ -55,6 +55,37 @@ pub struct ProjectP44State {
     pub sample_generated_op_counts: Vec<(String, usize)>,
 }
 
+impl ProjectP44State {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if !self.temp_guards.is_empty() {
+            return None;
+        }
+        Some(Self {
+            temp_guards: Vec::new(),
+            legacy_v1_path: self.legacy_v1_path.clone(),
+            legacy_v2_path: self.legacy_v2_path.clone(),
+            legacy_v1_circle_center: self.legacy_v1_circle_center,
+            legacy_v1_loaded: self.legacy_v1_loaded.clone(),
+            legacy_v2_loaded: self.legacy_v2_loaded.clone(),
+            fusion_json_bytes: self.fusion_json_bytes.clone(),
+            fusion_json_expected_dia_mm: self.fusion_json_expected_dia_mm,
+            fusion_json_expected_stickout_mm: self.fusion_json_expected_stickout_mm,
+            fusion_json_expected_rpm: self.fusion_json_expected_rpm,
+            fusion_json_report: self.fusion_json_report.clone(),
+            pending_unpack_fault: self.pending_unpack_fault.clone(),
+            unpack_fault_err: self.unpack_fault_err.clone(),
+            pending_pack_fault: self.pending_pack_fault.clone(),
+            pack_fault_err: self.pack_fault_err.clone(),
+            external_optin_loaded_project: self.external_optin_loaded_project.clone(),
+            catalog_active: self.catalog_active,
+            opened_samples: self.opened_samples.clone(),
+            sample_validation_reports: self.sample_validation_reports.clone(),
+            sample_generated_op_counts: self.sample_generated_op_counts.clone(),
+        })
+    }
+}
+
 pub(crate) fn register(reg: &mut StepRegistry) {
     // ── persistence_security_and_migration.feature ───────────────────────────────────────────
     reg.given(

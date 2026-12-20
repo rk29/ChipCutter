@@ -274,7 +274,7 @@ pub enum P46GuiOutcome {
 }
 
 /// Scenario-scoped Phase 46 observation state stored on [`crate::world::BddWorld`].
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct P46BddState {
     pub arrange_gap_mm: f64,
     pub linear_report: Option<P46ArrangeReport>,

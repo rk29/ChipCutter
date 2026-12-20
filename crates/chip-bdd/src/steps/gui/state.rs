@@ -291,3 +291,28 @@ pub struct GuiState {
     pub inspectors_r3_p45: super::inspectors_r3_p45::InspectorsR3P45State,
     pub shell_panels_r4: super::shell_panels_r4_p45::ShellPanelsR4State,
 }
+
+impl GuiState {
+    /// Returns `true` if any live `ChipCutterApp`, `egui::Context`, headless browser, or
+    /// interactive GUI capture handle is populated on this world (disqualifying pure-data
+    /// [`crate::prefix_cache::PrefixSnapshot`] capture).
+    #[must_use]
+    pub fn has_non_cloneable_state(&self) -> bool {
+        self.app.is_some()
+            || self.app_ctx.is_some()
+            || self.vp_app.is_some()
+            || self.browser.is_some()
+            || self.expr_egui_ctx.is_some()
+            || self.swap_egui_ctx.is_some()
+            || self.history.is_some()
+            || !self.history_snaps.is_empty()
+            || !self.browser_observations.is_empty()
+            || self.session_guard.is_some()
+            || self.missing_model.is_some()
+            || self.vp_measure.is_some()
+            || self.op_hover.is_some()
+            || self.keepout_setup_hover.is_some()
+            || self.rename_capture.is_some()
+            || self.menu_capture.is_some()
+    }
+}

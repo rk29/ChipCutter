@@ -28,7 +28,7 @@ use crate::workflows::orientation_workholding::{
 };
 
 /// Mutable state for orientation, stock placement, and workholding scenarios.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct OrientationWorkholdingState {
     // 4th-axis rotary module fixtures
     pub rotary_req: Option<RotaryFixtureRequest>,

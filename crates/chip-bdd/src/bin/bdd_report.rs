@@ -13,8 +13,8 @@ use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromSt
 
 use chip_bdd::{
     DriverSelection, ScenarioTraceRecord, build_default_registry, catalog::ALL_SCENARIOS,
-    configured_driver_selection, configured_trace_enabled,
-    run_default_multi_driver_report_with_trace,
+    configured_driver_selection, configured_prefix_cache_enabled, configured_trace_enabled,
+    run_default_multi_driver_report_with_options,
 };
 
 fn main() -> ExitCode {
@@ -24,6 +24,7 @@ fn main() -> ExitCode {
     let mut driver_override: Option<DriverSelection> = None;
     let mut fail_on_unsupported = false;
     let mut fail_on_ignored = false;
+    let mut no_prefix_cache = false;
     let mut step_stats = false;
     let mut json_out = false;
     let mut args = env::args().skip(1);
@@ -60,6 +61,9 @@ fn main() -> ExitCode {
             "--fail-on-ignored" => {
                 fail_on_ignored = true;
             }
+            "--no-prefix-cache" => {
+                no_prefix_cache = true;
+            }
             "--step-stats" => {
                 step_stats = true;
             }
@@ -79,7 +83,7 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--trace] [--trace-json <path>] [--step-stats [--json]]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--no-prefix-cache] [--trace] [--trace-json <path>] [--step-stats [--json]]\n\n\
                      Flags:\n  \
                        --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
@@ -87,6 +91,7 @@ fn main() -> ExitCode {
                                                (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n  \
                        --fail-on-ignored       Exit non-zero if any selected driver reports `Ignored (@ignore) > 0`\n  \
                                                (enforces zero remaining `@ignore` scenarios at phase completion / release)\n  \
+                       --no-prefix-cache       Disable per-backend Given-prefix snapshot caching (parity toggle)\n  \
                        --trace                 Print per-scenario variable & execution value logs for all runs\n  \
                        --trace-json <path>     Write structured JSON execution value logs to `<path>`\n  \
                        --step-stats            Validate templates and print instant catalog step reuse statistics\n  \
@@ -96,6 +101,7 @@ fn main() -> ExitCode {
                        CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
                        CHIP_BDD_SEEDS=<usize>  Iterations per scenario (default: 1)\n  \
+                       CHIP_BDD_PREFIX_CACHE=0 Disable per-backend Given-prefix snapshot caching\n  \
                        CHIP_BDD_TRACE=1        Emit per-scenario execution value logs on passing runs\n  \
                        GITHUB_STEP_SUMMARY     Append Markdown report to GitHub Actions summary"
                 );
@@ -168,7 +174,9 @@ fn main() -> ExitCode {
     };
 
     let capture_trace = trace_print || trace_json_out.is_some() || configured_trace_enabled();
-    let report = run_default_multi_driver_report_with_trace(selection, capture_trace);
+    let use_prefix_cache = !no_prefix_cache && configured_prefix_cache_enabled();
+    let report =
+        run_default_multi_driver_report_with_options(selection, capture_trace, use_prefix_cache);
     print!("{}", report.format_terminal());
 
     if trace_print || configured_trace_enabled() {

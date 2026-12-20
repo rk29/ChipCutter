@@ -111,7 +111,7 @@ pub struct ModelTransformScenarioState {
     pub validation_error: Option<CadError>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CadMeasureScenarioState {
     pub topo: TopologyGraph,
     pub bore1_face: FaceId,
@@ -155,4 +155,45 @@ pub struct CadState {
     // STEP surfaces, filtered 3D picking, topology expansion & reload warnings (`p45-m3`)
     pub p45_m3: super::step_topology_p45::StepTopologyP45State,
     pub p45_m3_extra: super::step_surfaces_extra_p45::StepSurfacesExtraP45State,
+}
+
+impl CadState {
+    /// Clones pure-data CAD state for [`crate::prefix_cache::PrefixSnapshot`], returning `None`
+    /// if any RAII [`TempDiskFile`] handle or non-cloneable [`CadError`] is currently held.
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.step_error.is_some() || self.model_transform.is_some() {
+            return None;
+        }
+        let mesh_import = match &self.mesh_import {
+            None => None,
+            Some(m) if m.import_error.is_some() => return None,
+            Some(m) => Some(MeshImportScenarioState {
+                file_name: m.file_name.clone(),
+                raw_bytes: m.raw_bytes.clone(),
+                size_inches: m.size_inches,
+                import_error: None,
+            }),
+        };
+        Some(Self {
+            missing_feature_snapshot: self.missing_feature_snapshot.clone(),
+            step_error: None,
+            mesh_import,
+            model_transform: None,
+            measurement: self.measurement.clone(),
+            inch_step_text: self.inch_step_text.clone(),
+            inch_expected_mm: self.inch_expected_mm,
+            parallel_gap_expected_mm: self.parallel_gap_expected_mm,
+            parallel_faces: self.parallel_faces,
+            parallel_result: self.parallel_result.clone(),
+            angled_expected_deg: self.angled_expected_deg,
+            angled_faces: self.angled_faces,
+            angled_result: self.angled_result.clone(),
+            multi_body: self.multi_body.clone(),
+            p44_m4: self.p44_m4.clone_pure_snapshot()?,
+            p45_m2: self.p45_m2.clone_pure_snapshot()?,
+            p45_m3: self.p45_m3.clone(),
+            p45_m3_extra: self.p45_m3_extra.clone_pure_snapshot()?,
+        })
+    }
 }

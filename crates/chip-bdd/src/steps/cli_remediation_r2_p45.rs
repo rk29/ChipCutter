@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// Mutable per-scenario state slot on [`BddWorld`] for command-line automation scenarios.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct CliRemediationR2State {
     pub last_outcome: Option<CliR2Outcome>,
 }

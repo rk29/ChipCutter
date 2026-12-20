@@ -40,7 +40,7 @@ use crate::{
 };
 
 /// Scenario state for `behavior/project/background_dispatch_cache_and_validation.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ProjectDispatchCacheP45State {
     pub bg_gen_outcome: Option<DriverBackgroundGenOutcome>,
     pub bg_cancel_outcome: Option<DriverBackgroundCancelOutcome>,

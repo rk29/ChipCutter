@@ -1373,4 +1373,8 @@ impl BddDriver for McpDriver {
     ) -> Result<crate::driver::p47_types::P47CoreOutcome, StepError> {
         self.p47_execute_impl(project, model_files, req)
     }
+
+    fn is_prefix_snapshot_eligible(&self) -> bool {
+        self.active_http.is_none()
+    }
 }

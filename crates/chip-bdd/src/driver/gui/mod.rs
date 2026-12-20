@@ -114,6 +114,7 @@ pub struct GuiDriver {
     pub(super) ctx: egui::Context,
     pub(super) app: ChipCutterApp,
     pub(super) workspaces: TempWorkspacePool,
+    pub(super) dirty_live_gui_state: bool,
 }
 
 impl fmt::Debug for GuiDriver {
@@ -141,6 +142,7 @@ impl GuiDriver {
             ctx,
             app,
             workspaces: TempWorkspacePool::default(),
+            dirty_live_gui_state: false,
         }
     }
 
@@ -241,6 +243,7 @@ impl BddDriver for GuiDriver {
         &mut self,
         theme: Option<chip_gui::theme::AppTheme>,
     ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
+        self.dirty_live_gui_state = true;
         let (ctx, mut app) = match theme {
             Some(t) => new_headless_app_with_theme(t),
             None => new_headless_app(),
@@ -253,6 +256,7 @@ impl BddDriver for GuiDriver {
         &mut self,
         theme: Option<chip_gui::theme::AppTheme>,
     ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
+        self.dirty_live_gui_state = true;
         self.open_welcome_desktop_session_impl(theme)
     }
 
@@ -819,6 +823,7 @@ impl BddDriver for GuiDriver {
         material_id: &str,
         apply_matching_presets: bool,
     ) -> Result<usize, StepError> {
+        self.dirty_live_gui_state = true;
         self.apply_workpiece_material_presets_impl(project, material_id, apply_matching_presets)
     }
 
@@ -845,6 +850,7 @@ impl BddDriver for GuiDriver {
         op_idx: usize,
         machine_max_rpm: Option<f64>,
     ) -> Result<String, StepError> {
+        self.dirty_live_gui_state = true;
         self.materialize_derived_preset_impl(project, setup_idx, op_idx, machine_max_rpm)
     }
 
@@ -1386,6 +1392,49 @@ impl BddDriver for GuiDriver {
         ctx: &egui::Context,
         req: crate::driver::p47_types::P47GuiRequest,
     ) -> Result<crate::driver::p47_types::P47GuiOutcome, StepError> {
+        self.dirty_live_gui_state = true;
         self.p47_gui_execute_impl(app, ctx, req)
+    }
+
+    fn is_prefix_snapshot_eligible(&self) -> bool {
+        !self.dirty_live_gui_state
+    }
+
+    fn restore_prefix_state(
+        &mut self,
+        _state: Option<&crate::prefix_cache::DriverPrefixState>,
+        project: Option<&ProjectDocument>,
+        cad_doc: Option<&Arc<CadDocument>>,
+        cad_revision: u64,
+        toolpath_cache: &ToolpathCache,
+        active_setup_idx: usize,
+        model_files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StepError> {
+        // Hybrid Scene-Snapshot Re-Install: NEVER clone `ChipCutterApp`, `egui::Context`,
+        // `JobDispatcher`, or `wgpu` handles — fast-install pure-data scene into our fresh app.
+        if let (Some(project), Some(cad_doc)) = (project, cad_doc) {
+            if crate::driver::project_uses_multimodel_composition(project)
+                && !model_files.is_empty()
+            {
+                let part_cads = crate::driver::load_part_cads_from_files(project, model_files)?;
+                self.app.install_headless_multimodel_scene(
+                    project.clone(),
+                    part_cads,
+                    cad_revision,
+                    toolpath_cache.clone(),
+                    active_setup_idx,
+                );
+            } else {
+                self.app.install_headless_scene(
+                    project.clone(),
+                    Arc::clone(cad_doc),
+                    cad_revision,
+                    toolpath_cache.clone(),
+                    active_setup_idx,
+                );
+            }
+            self.app.sim_panel_mut().backend_choice = SimComputeBackendChoice::Cpu;
+        }
+        Ok(())
     }
 }

@@ -43,7 +43,7 @@ use crate::{
 };
 
 /// Captured mesh + fixture + SVG bundle round-trip expectations for Scenario 12.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MeshFixtureBundleObservation {
     pub expected_model_id: String,
     pub expected_fixture_model_id: String,
@@ -54,7 +54,7 @@ pub struct MeshFixtureBundleObservation {
 }
 
 /// Scenario state for Scenarios 10, 11, 12 of `background_dispatch_cache_and_validation.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ProjectCoverageP45State {
     pub bg_carryover_outcome: Option<DriverBackgroundGenOutcome>,
     pub mesh_bundle_src_dir: Option<std::path::PathBuf>,

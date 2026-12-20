@@ -66,6 +66,7 @@ impl GuiDriver {
         _model_bytes: Option<(&str, &[u8])>,
         spec: &DriverModelPoseSpec,
     ) -> Result<(), StepError> {
+        self.dirty_live_gui_state = true;
         let pose = compute_model_pose_from_spec(spec, cad_doc)?;
         self.install_scene_for_driver(project, cad_doc, 1, &ToolpathCache::new(8), setup_idx);
         self.app
@@ -95,6 +96,7 @@ impl GuiDriver {
         _model_bytes: Option<(&str, &[u8])>,
         transform: StockTransform,
     ) -> Result<(), StepError> {
+        self.dirty_live_gui_state = true;
         self.install_scene_for_driver(project, cad_doc, 1, &ToolpathCache::new(8), setup_idx);
         self.app
             .set_setup_stock_transform_headless(setup_idx, transform)

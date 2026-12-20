@@ -104,6 +104,9 @@ pub struct BddWorld {
     pub driver_kind: DriverKind,
     pub driver: Box<dyn BddDriver>,
     pub driver_invoked: bool,
+    /// Remains `true` while every executed `Given` step produces pure-data cloneable state; set
+    /// to `false` as soon as a live GUI session or non-cloneable handle is allocated.
+    pub prefix_cache_eligible: bool,
     pub project: Option<ProjectDocument>,
     pub cad_doc: Option<CadDocument>,
     pub primary_model_bytes: Option<(String, Vec<u8>)>,
@@ -168,6 +171,7 @@ impl BddWorld {
             driver_kind,
             driver: driver_kind.create_driver(),
             driver_invoked: false,
+            prefix_cache_eligible: true,
             project: None,
             cad_doc: None,
             primary_model_bytes: None,
@@ -247,6 +251,7 @@ impl BddWorld {
     pub fn require_gui(&mut self, action: &str) -> Result<(), StepError> {
         self.driver.require_gui(action)?;
         self.driver_invoked = true;
+        self.prefix_cache_eligible = false;
         Ok(())
     }
 
@@ -257,6 +262,7 @@ impl BddWorld {
     ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
         let session = self.driver.open_desktop_session(theme)?;
         self.driver_invoked = true;
+        self.prefix_cache_eligible = false;
         Ok(session)
     }
 

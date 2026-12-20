@@ -54,7 +54,7 @@ pub struct FacingDepthReductionState {
 
 /// Consolidated state stored on [`crate::world::BddWorld`] for fixture/keep-out avoidance,
 /// reach inspection, and Machinability Advisor scenarios.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct KeepoutReachState {
     pub rapid_avoid: Option<RapidAvoidState>,
     pub sketched_keepouts: Vec<SketchedKeepoutCheck>,

@@ -32,7 +32,7 @@ pub use undercut_deburr_tools::{
 
 /// Mutable per-scenario state slot on [`crate::world::BddWorld`] for
 /// `cam_tools_and_cad_edge_coverage.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct CamRemediationR1State {
     // Blind T-slot entry bore & multi-pass depth
     pub blind_slot_op_idx: Option<usize>,

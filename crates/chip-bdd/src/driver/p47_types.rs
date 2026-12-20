@@ -395,7 +395,7 @@ pub enum P47GuiOutcome {
 }
 
 /// Scenario-scoped Phase 47 observation state stored on [`crate::world::BddWorld`].
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct P47BddState {
     // Patterned model instancing
     pub rect_count_x: u32,

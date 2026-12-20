@@ -50,6 +50,34 @@ pub struct MeshEdgeCasesP45State {
     pub last_error_fixture: Option<MeshErrorFixture>,
 }
 
+impl MeshEdgeCasesP45State {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if !self.error_results.is_empty() {
+            return None;
+        }
+        Some(Self {
+            ascii_stl_bytes: self.ascii_stl_bytes.clone(),
+            ascii_stl_expected_mm: self.ascii_stl_expected_mm,
+            binary_solid_stl_bytes: self.binary_solid_stl_bytes.clone(),
+            binary_solid_stl_expected_mm: self.binary_solid_stl_expected_mm,
+            imported_ascii_stl: self.imported_ascii_stl.clone(),
+            imported_binary_solid_stl: self.imported_binary_solid_stl.clone(),
+            obj_rel_bytes: self.obj_rel_bytes.clone(),
+            obj_rel_expected_mm: self.obj_rel_expected_mm,
+            mirrored_3mf_bytes: self.mirrored_3mf_bytes.clone(),
+            mirrored_3mf_expected_size_mm: self.mirrored_3mf_expected_size_mm,
+            mirrored_3mf_split_x_mm: self.mirrored_3mf_split_x_mm,
+            mirrored_3mf_mirrored_center_mm: self.mirrored_3mf_mirrored_center_mm,
+            minimal_3mf_bytes: self.minimal_3mf_bytes.clone(),
+            minimal_3mf_expected_mm: self.minimal_3mf_expected_mm,
+            pending_error_fixtures: self.pending_error_fixtures.clone(),
+            error_results: BTreeMap::new(),
+            last_error_fixture: self.last_error_fixture,
+        })
+    }
+}
+
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given_template(
         "an ASCII STL box mesh file of size {w:VarNum} by {d:VarNum} by {h:VarNum} mm on disk",

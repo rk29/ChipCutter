@@ -75,3 +75,63 @@ pub struct PostState {
     // Extended Carvera, formatting controls, profile portability, & machine limit checks (p44-m3)
     pub extended: ExtendedPostState,
 }
+
+impl PostState {
+    /// Clones pure-data post-processing state for [`crate::prefix_cache::PrefixSnapshot`],
+    /// returning `None` if any RAII [`TempExtractGuard`] handle is currently held.
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.post_guard_temp_guard.is_some()
+            || self.cli_temp_guard.is_some()
+            || self.machine_guard_temp_guard.is_some()
+        {
+            return None;
+        }
+        Some(Self {
+            expected_drill_holes_wcs_mm: self.expected_drill_holes_wcs_mm.clone(),
+            drill_native_inch_files: self.drill_native_inch_files.clone(),
+            drill_expanded_inch_files: self.drill_expanded_inch_files.clone(),
+            rotary_4axis_files: self.rotary_4axis_files.clone(),
+            rotary_wrap_files: self.rotary_wrap_files.clone(),
+            rotary_wrap_swap_target: self.rotary_wrap_swap_target,
+            builtin_post_profile: self.builtin_post_profile.clone(),
+            post_guard_temp_guard: None,
+            post_guard_cfg_dir: self.post_guard_cfg_dir.clone(),
+            post_guard_save_err: self.post_guard_save_err.clone(),
+            post_guard_delete_err: self.post_guard_delete_err.clone(),
+            post_guard_shadow_clone_err: self.post_guard_shadow_clone_err.clone(),
+            post_guard_custom_id: self.post_guard_custom_id.clone(),
+            post_guard_custom_name: self.post_guard_custom_name.clone(),
+            post_guard_expected_decimals: self.post_guard_expected_decimals,
+            post_guard_reloaded_custom: self.post_guard_reloaded_custom.clone(),
+            post_guard_custom_deleted: self.post_guard_custom_deleted,
+            unsafe_ctrl_profile: self.unsafe_ctrl_profile.clone(),
+            empty_setup_post_err: self.empty_setup_post_err.clone(),
+            ctrl_char_post_err: self.ctrl_char_post_err.clone(),
+            cli_temp_guard: None,
+            cli_project_path: self.cli_project_path.clone(),
+            cli_output_dir: self.cli_output_dir.clone(),
+            cli_build_exit: self.cli_build_exit,
+            builtin_machine: self.builtin_machine.clone(),
+            machine_guard_temp_guard: None,
+            machine_guard_cfg_dir: self.machine_guard_cfg_dir.clone(),
+            machine_guard_save_err: self.machine_guard_save_err.clone(),
+            machine_guard_delete_err: self.machine_guard_delete_err.clone(),
+            machine_guard_shadow_clone_err: self.machine_guard_shadow_clone_err.clone(),
+            machine_guard_custom_id: self.machine_guard_custom_id.clone(),
+            machine_guard_custom_name: self.machine_guard_custom_name.clone(),
+            machine_guard_expected_x_travel_mm: self.machine_guard_expected_x_travel_mm,
+            machine_guard_expected_tool_count: self.machine_guard_expected_tool_count,
+            machine_guard_reloaded_custom: self.machine_guard_reloaded_custom.clone(),
+            machine_guard_builtin_still_readonly: self.machine_guard_builtin_still_readonly,
+            travel_target_machine: self.travel_target_machine.clone(),
+            travel_validation_report: self.travel_validation_report.clone(),
+            thread_tool: self.thread_tool.clone(),
+            thread_pitch_mm: self.thread_pitch_mm,
+            thread_revs: self.thread_revs,
+            thread_posted_split: self.thread_posted_split.clone(),
+            thread_posted_native: self.thread_posted_native.clone(),
+            extended: self.extended.clone_pure_snapshot()?,
+        })
+    }
+}

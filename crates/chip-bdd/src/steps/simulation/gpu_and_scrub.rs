@@ -31,7 +31,7 @@ use crate::{
 
 /// State for `behavior/simulation/gpu_parity_and_timeline_scrub.feature` and
 /// `behavior/simulation/gpu_heightfield_cutters_and_carryover.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct GpuScrubP44State {
     // Scenario 4.1: GPU vs CPU volumetric 3D & 4th-axis rotary parity
     pub cpu_volumetric_sim: Option<DriverSimResult>,

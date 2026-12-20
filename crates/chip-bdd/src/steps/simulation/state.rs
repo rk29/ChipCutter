@@ -47,3 +47,28 @@ pub struct SimulationState {
     pub backplot: StandaloneBackplotBddState,
     pub p44_m4: super::gpu_and_scrub::GpuScrubP44State,
 }
+
+impl SimulationState {
+    /// Clones pure-data simulation state for [`crate::prefix_cache::PrefixSnapshot`], returning
+    /// `None` if an RAII temporary G-code disk file is held.
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        Some(Self {
+            part_size_xyz_mm: self.part_size_xyz_mm,
+            clamp_strike_sim: self.clamp_strike_sim.clone(),
+            undercut_throat_width_mm: self.undercut_throat_width_mm,
+            undercut_slot_width_mm: self.undercut_slot_width_mm,
+            undercut_bottom_z_wcs: self.undercut_bottom_z_wcs,
+            undercut_slot_height_mm: self.undercut_slot_height_mm,
+            pending_rotary_case: self.pending_rotary_case,
+            rotary_valid_sim: self.rotary_valid_sim.clone(),
+            rotary_chuck_sim: self.rotary_chuck_sim.clone(),
+            baseline_sim_without_surface_finish: self.baseline_sim_without_surface_finish.clone(),
+            surface_finish_rerun_sim: self.surface_finish_rerun_sim.clone(),
+            viewport_heatmap_unit: self.viewport_heatmap_unit,
+            viewport_heatmap_observations: self.viewport_heatmap_observations.clone(),
+            backplot: self.backplot.clone_pure_snapshot()?,
+            p44_m4: self.p44_m4.clone(),
+        })
+    }
+}

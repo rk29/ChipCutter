@@ -26,7 +26,7 @@ use crate::{
 pub const MULTIMODEL_STOCK_TOL_MM: f64 = 0.08;
 
 /// Scenario state for `behavior/setups/multi_model_shared_stock.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct MultiModelSetupState {
     pub part_a_size: [f64; 3],
     pub part_b_size: [f64; 3],

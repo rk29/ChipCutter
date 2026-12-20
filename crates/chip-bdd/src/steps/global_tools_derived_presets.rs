@@ -65,6 +65,46 @@ pub struct GlobalToolsDerivedPresetsState {
     pub global_tools_assigned_custom_after_switch: Option<String>,
 }
 
+impl GlobalToolsDerivedPresetsState {
+    #[must_use]
+    pub fn clone_pure_snapshot(&self) -> Option<Self> {
+        if self.global_tools_temp_guard.is_some() {
+            return None;
+        }
+        Some(Self {
+            mismatch_req: self.mismatch_req.clone(),
+            mismatch_machine: self.mismatch_machine.clone(),
+            mismatch_cutter: self.mismatch_cutter.clone(),
+            mismatch_initial_preset_id: self.mismatch_initial_preset_id.clone(),
+            mismatch_summary_before: self.mismatch_summary_before,
+            mismatch_advisor_warning_before: self.mismatch_advisor_warning_before,
+            mismatch_advisor_suggested_preset_id: self.mismatch_advisor_suggested_preset_id.clone(),
+            mismatch_updated_count: self.mismatch_updated_count,
+            mismatch_applied_project: self.mismatch_applied_project.clone(),
+            materialize_req: self.materialize_req.clone(),
+            materialize_machine: self.materialize_machine.clone(),
+            materialize_cutter: self.materialize_cutter.clone(),
+            materialize_saved_preset_id: self.materialize_saved_preset_id.clone(),
+            global_tools_req: self.global_tools_req.clone(),
+            global_tools_temp_guard: None,
+            global_tools_cfg_dir: self.global_tools_cfg_dir.clone(),
+            global_tools_custom_tool: self.global_tools_custom_tool.clone(),
+            global_tools_source_view: self.global_tools_source_view.clone(),
+            global_tools_target_view: self.global_tools_target_view.clone(),
+            global_tools_foreign_builtin_id: self.global_tools_foreign_builtin_id.clone(),
+            global_tools_assigned_foreign_on_source: self
+                .global_tools_assigned_foreign_on_source
+                .clone(),
+            global_tools_assigned_custom_on_source: self
+                .global_tools_assigned_custom_on_source
+                .clone(),
+            global_tools_assigned_custom_after_switch: self
+                .global_tools_assigned_custom_after_switch
+                .clone(),
+        })
+    }
+}
+
 /// Registers canonical composable step bindings for `global_tools_and_derived_presets.feature`.
 pub fn register(reg: &mut StepRegistry) {
     // Material mismatch detection & physics-derived preset upgrade / materialization

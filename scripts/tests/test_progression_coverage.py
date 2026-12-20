@@ -903,8 +903,14 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             199: "p47-m4",
             200: "p47-m5",
             201: "p47-m6",
+            202: "p48-m1",
+            203: "p48-m2",
+            204: "p48-m3",
+            205: "p48-m4",
+            206: "p48-m5",
+            207: "p48-m6",
             145: "M145",
-            202: "M202",
+            208: "M208",
         }
         for ms_num, label in expected.items():
             self.assertEqual(up.fmt_ms_id(ms_num), label)
@@ -925,6 +931,7 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             "m >= 183 && m <= 190",
             "m >= 191 && m <= 195",
             "m >= 196 && m <= 201",
+            "m >= 202 && m <= 207",
         ):
             self.assertIn(phrase, js_body)
 

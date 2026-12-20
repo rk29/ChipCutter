@@ -48,7 +48,7 @@ impl ExpectedBodySpec {
 }
 
 /// Scenario state for `behavior/cad/multi_body_step_parts.feature`.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct MultiBodyStepState {
     pub file_name: String,
     pub step_bytes: Vec<u8>,
