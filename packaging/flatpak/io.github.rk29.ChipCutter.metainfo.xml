@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.47.0" date="2026-12-20">
+      <description>
+        <p>Feature release completing Phase 47 2D Sheet Nesting &amp; Patterned Instancing, Tabbed Multi-Project Workspace, &amp; Zero-Warning Built-In Samples (p47-m1–p47-m6 + 4 Showcase Samples &amp; Steady-State Performance Optimization):</p>
+        <ul>
+          <li>Added patterned model instancing (RectangularArray, PolarArray, and MirrorArray with right-handed reflection mirroring, automatic mirrored-winding/normal repair, and multi-instance B-Rep face/loop binding expansion) across chip-cad, chip-project, chip-cam, CLI (setup pattern add/update/remove), MCP (setup_pattern_manage), and Setup Inspector.</li>
+          <li>Added 2D true-shape sheet nesting (chip-cam::nesting with sheet bounds, grain-direction constraints, rotation step, and kerf/part spacing) plus Contour2D Shared Holding Tabs bridging adjacent parts and PartOuterSilhouettes selection across chip-cam, chip-project, CLI (setup nest-parts, op set-params), MCP (setup_nest_parts -> 62 MCP tools: 53 core + 9 GUI), and Setup Inspector/viewport overlays.</li>
+          <li>Added tabbed multi-project workspace in chip-gui (ProjectTab isolation for document/undo/viewport/selection/background jobs/per-tab MachinabilityCache, Ctrl+T / Ctrl+W / Ctrl+Tab / Ctrl+Shift+Tab shortcuts, dirty close prompts, and embedded zero-tab Welcome View) plus a 48x–695x steady-state UI frame-time optimization on multi-instance nested and patterned projects.</li>
+          <li>Eliminated all built-in sample validation warnings across all 51 pre-existing samples, added 4 new Phase 47 showcase samples (sheet-nesting-shared-tabs, mirrored-pair-brackets, batch-rectangular-array, polar-radial-array -> 55 SAMPLE_CATALOG entries with 0-warning regression gate), and promoted 19 new Phase 47 BDD scenarios across all 4 drivers (505 Active BDD scenarios across 131 features, 1,610/1,610 4-driver parity, 0 @ignore, 0 unsupported, 8/8 honesty_guards, 0 new external Rust dependencies).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.46.0" date="2026-12-18">
       <description>
         <p>Feature release completing Phase 46 Viewport Transform Gizmo, Multi-Model Placement, &amp; 2D Drawing Group Scaling (p46-m1–p46-m5):</p>
