@@ -12,7 +12,8 @@ Feature: Indexed 3+1 Rotary Open-Pocket Holding Stub Preservation
     And the operation uses indexed-open-flat-preserving-stubs
     When I generate toolpaths for the setup
     And I run 4th-axis-rotary stock simulation
-    Then the indexed open pocket clears past the cross-axis bar corners while staying within the feature axial span plus overhang
+    Then the indexed open pocket clears past the cross-axis bar corners
+    And the indexed open pocket stays within the feature axial span plus overhang
     And every rotary cutting move stays clear of the rotary chuck and tailstock keep-out guards
     And simulated rotary stock preserves both unmachined axial holding stubs
     And 4th-axis-rotary stock simulation reports zero collisions

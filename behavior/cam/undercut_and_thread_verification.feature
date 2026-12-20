@@ -32,7 +32,8 @@ Feature: Undercut Machining, 3D Deburring, and Thread Milling Verification
     When I generate toolpaths for the setup
     And I run volumetric-3d stock simulation
     Then the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip and enter and exit in open air
-    And volumetric stock simulation carves the undercut cavity while preserving the overhanging roof
+    And volumetric stock simulation carves the undercut cavity
+    And volumetric stock simulation preserves the overhanging roof
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Simulating a pre-drilled pilot hole followed by helical thread milling succeeds with zero gouge or reach diagnostics

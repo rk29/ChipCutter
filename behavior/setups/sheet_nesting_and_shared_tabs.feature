@@ -6,7 +6,7 @@ Feature: 2D Sheet Nesting, Grain-Direction Rotation, and Shared Holding Tabs
 
   Scenario: Nest multiple parts and instances onto a fixed sheet respecting tool-diameter clearance, border margin, and optional stock sizing
     Given a variable "clearance" with an arbitrary value between 4 and 6
-    And a variable "margin" with an arbitrary value between 6 and 10
+    And a variable "margin" with an arbitrary value between 6 and 10 that is not equal to $clearance
     And a multi-model project with multiple part models and requested instance quantities in one 3-axis setup
     When I nest the setup parts onto a fixed sheet with clearance $clearance mm and border margin $margin mm
     Then every placed part fits inside the $margin mm sheet border margin with at least $clearance mm clearance between neighbors

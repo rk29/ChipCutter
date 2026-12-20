@@ -63,7 +63,8 @@ Feature: Box-Stock and Eccentric 4th-Axis Rotary Safety, Reach, Advisor, and Met
     And the eccentric shaft setup is configured for polar versus volumetric void inspection
     When I run 4th-axis-rotary stock simulation
     And I run volumetric-3d stock simulation
-    Then polar rotary simulation emits a non-critical centerline-void warning recommending volumetric simulation while volumetric rotary simulation emits none
+    Then polar rotary simulation emits a non-critical centerline-void warning recommending volumetric simulation
+    And volumetric rotary simulation emits no centerline-void warning
     And 4th-axis-rotary stock simulation reports zero collisions
 
   Scenario: Stubbed-shaft rotary metrology separates the chuck holding stub volume from machined part surface accuracy

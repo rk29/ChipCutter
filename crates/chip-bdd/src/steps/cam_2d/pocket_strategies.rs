@@ -34,8 +34,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_zig_zag_pocket_honors_angle_and_cleans_perimeter,
     );
     reg.then(
-        "the wall-finished pocket emits a dedicated finishing pass with tangent lead-in, lead-out, and seam overlap while honoring radial and axial stock-to-leave",
-        then_wall_finished_pocket_emits_leads_overlap_and_allowance,
+        "the wall-finished pocket emits a dedicated finishing pass with tangent lead-in, lead-out, and seam overlap",
+        then_wall_finished_pocket_emits_leads_and_overlap,
+    );
+    reg.then(
+        "the wall-finished pocket honors radial and axial stock-to-leave",
+        then_wall_finished_pocket_honors_stock_to_leave,
     );
     reg.then(
         "the rough-only pocket omits the wall finishing pass and stays inside the pocket walls",
@@ -391,25 +395,30 @@ pub struct WallFinishExpectation {
 /// Verifies a wall-finished pocket emits `FinishCut` segments preceded by tangent `LeadIn` and
 /// followed by `LeadOut`, extends closed finish length by `seam_overlap_mm`, and honors both
 /// radial and axial stock-to-leave allowances.
-pub fn verify_wall_finish_leads_overlap_and_allowance(
-    tp: &GeneratedToolpath,
-    exp: WallFinishExpectation,
-) -> Result<(), StepError> {
-    let expected_fin_hx = 0.5 * exp.pocket_w_mm - (exp.tool_r_mm + exp.radial_stl_mm);
-    let expected_fin_hy = 0.5 * exp.pocket_h_mm - (exp.tool_r_mm + exp.radial_stl_mm);
-    let expected_fin_perim = 2.0 * (2.0 * expected_fin_hx + 2.0 * expected_fin_hy);
-    let expected_z = -(exp.pocket_depth_mm - exp.axial_stl_mm);
+struct WallFinishMetrics {
+    rough_max_x: f64,
+    rough_count: usize,
+    finish_max_x: f64,
+    finish_max_y: f64,
+    finish_len: f64,
+    finish_count: usize,
+    min_cut_z: f64,
+    has_finish_lead_in: bool,
+    has_finish_lead_out: bool,
+}
 
-    let mut rough_max_x = 0.0_f64;
-    let mut rough_count = 0usize;
-    let mut finish_max_x = 0.0_f64;
-    let mut finish_max_y = 0.0_f64;
-    let mut finish_len = 0.0_f64;
-    let mut finish_count = 0usize;
-    let mut min_cut_z = f64::INFINITY;
-    let mut has_finish_lead_in = false;
-    let mut has_finish_lead_out = false;
-
+fn measure_wall_finish_metrics(tp: &GeneratedToolpath) -> WallFinishMetrics {
+    let mut m = WallFinishMetrics {
+        rough_max_x: 0.0,
+        rough_count: 0,
+        finish_max_x: 0.0,
+        finish_max_y: 0.0,
+        finish_len: 0.0,
+        finish_count: 0,
+        min_cut_z: f64::INFINITY,
+        has_finish_lead_in: false,
+        has_finish_lead_out: false,
+    };
     for (idx, seg) in tp.segments_wcs.iter().enumerate() {
         let role = match seg.motion {
             SegmentMotion3D::Rapid => None,
@@ -417,19 +426,19 @@ pub fn verify_wall_finish_leads_overlap_and_allowance(
         };
         match role {
             Some(MotionRole::Cut) => {
-                rough_count += 1;
+                m.rough_count += 1;
                 for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                    rough_max_x = rough_max_x.max(pt.x.abs());
-                    min_cut_z = min_cut_z.min(pt.z);
+                    m.rough_max_x = m.rough_max_x.max(pt.x.abs());
+                    m.min_cut_z = m.min_cut_z.min(pt.z);
                 }
             }
             Some(MotionRole::FinishCut) => {
-                finish_count += 1;
-                finish_len += seg.length_mm();
+                m.finish_count += 1;
+                m.finish_len += seg.length_mm();
                 for pt in [seg.start_wcs, seg.sample_point(0.5), seg.end_wcs] {
-                    finish_max_x = finish_max_x.max(pt.x.abs());
-                    finish_max_y = finish_max_y.max(pt.y.abs());
-                    min_cut_z = min_cut_z.min(pt.z);
+                    m.finish_max_x = m.finish_max_x.max(pt.x.abs());
+                    m.finish_max_y = m.finish_max_y.max(pt.y.abs());
+                    m.min_cut_z = m.min_cut_z.min(pt.z);
                 }
                 if idx > 0
                     && matches!(
@@ -443,7 +452,7 @@ pub fn verify_wall_finish_leads_overlap_and_allowance(
                         }
                     )
                 {
-                    has_finish_lead_in = true;
+                    m.has_finish_lead_in = true;
                 }
                 if idx + 1 < tp.segments_wcs.len()
                     && matches!(
@@ -457,52 +466,87 @@ pub fn verify_wall_finish_leads_overlap_and_allowance(
                         }
                     )
                 {
-                    has_finish_lead_out = true;
+                    m.has_finish_lead_out = true;
                 }
             }
             _ => {}
         }
     }
+    m
+}
 
-    if rough_count == 0 || finish_count == 0 {
+pub fn verify_wall_finish_leads_and_overlap(
+    tp: &GeneratedToolpath,
+    exp: WallFinishExpectation,
+) -> Result<(), StepError> {
+    let expected_fin_hx = 0.5 * exp.pocket_w_mm - (exp.tool_r_mm + exp.radial_stl_mm);
+    let expected_fin_hy = 0.5 * exp.pocket_h_mm - (exp.tool_r_mm + exp.radial_stl_mm);
+    let expected_fin_perim = 2.0 * (2.0 * expected_fin_hx + 2.0 * expected_fin_hy);
+    let m = measure_wall_finish_metrics(tp);
+
+    if m.rough_count == 0 || m.finish_count == 0 {
         return Err(StepError::Assertion(format!(
-            "expected both roughing Cut ({rough_count}) and wall FinishCut ({finish_count}) segments"
+            "expected both roughing Cut ({}) and wall FinishCut ({}) segments",
+            m.rough_count, m.finish_count
         )));
     }
-    if !has_finish_lead_in || !has_finish_lead_out {
+    if !m.has_finish_lead_in || !m.has_finish_lead_out {
         return Err(StepError::Assertion(format!(
-            "wall finish pass missing tangent lead moves (lead_in={has_finish_lead_in}, lead_out={has_finish_lead_out})"
+            "wall finish pass missing tangent lead moves (lead_in={}, lead_out={})",
+            m.has_finish_lead_in, m.has_finish_lead_out
         )));
     }
-
     let expected_total_fin = expected_fin_perim + exp.seam_overlap_mm;
-    if (finish_len - expected_total_fin).abs() > 0.5
-        || finish_len <= expected_fin_perim + 0.5 * exp.seam_overlap_mm
+    if (m.finish_len - expected_total_fin).abs() > 0.5
+        || m.finish_len <= expected_fin_perim + 0.5 * exp.seam_overlap_mm
     {
         return Err(StepError::Assertion(format!(
-            "finish pass length {finish_len:.3} mm did not match perimeter ({expected_fin_perim:.3}) + seam_overlap ({:.3}) = {expected_total_fin:.3} mm",
-            exp.seam_overlap_mm
-        )));
-    }
-    if (finish_max_x - expected_fin_hx).abs() > 0.15
-        || (finish_max_y - expected_fin_hy).abs() > 0.15
-    {
-        return Err(StepError::Assertion(format!(
-            "radial stock-to-leave not honored: finish max XY ({finish_max_x:.3}, {finish_max_y:.3}) != expected ({expected_fin_hx:.3}, {expected_fin_hy:.3})"
-        )));
-    }
-    if (min_cut_z - expected_z).abs() > 0.05 {
-        return Err(StepError::Assertion(format!(
-            "axial stock-to-leave not honored: min cut Z={min_cut_z:.3} != expected {expected_z:.3}"
-        )));
-    }
-    if finish_max_x < rough_max_x + 0.5 * exp.finish_stepover_mm {
-        return Err(StepError::Assertion(format!(
-            "roughing max X ({rough_max_x:.3}) was not inset from finish max X ({finish_max_x:.3}) by finish_stepover ({:.3})",
-            exp.finish_stepover_mm
+            "finish pass length {:.3} mm did not match perimeter ({expected_fin_perim:.3}) + seam_overlap ({:.3}) = {expected_total_fin:.3} mm",
+            m.finish_len, exp.seam_overlap_mm
         )));
     }
     Ok(())
+}
+
+pub fn verify_wall_finish_stock_to_leave(
+    tp: &GeneratedToolpath,
+    exp: WallFinishExpectation,
+) -> Result<(), StepError> {
+    let expected_fin_hx = 0.5 * exp.pocket_w_mm - (exp.tool_r_mm + exp.radial_stl_mm);
+    let expected_fin_hy = 0.5 * exp.pocket_h_mm - (exp.tool_r_mm + exp.radial_stl_mm);
+    let expected_z = -(exp.pocket_depth_mm - exp.axial_stl_mm);
+    let m = measure_wall_finish_metrics(tp);
+
+    if (m.finish_max_x - expected_fin_hx).abs() > 0.15
+        || (m.finish_max_y - expected_fin_hy).abs() > 0.15
+    {
+        return Err(StepError::Assertion(format!(
+            "radial stock-to-leave not honored: finish max XY ({:.3}, {:.3}) != expected ({expected_fin_hx:.3}, {expected_fin_hy:.3})",
+            m.finish_max_x, m.finish_max_y
+        )));
+    }
+    if (m.min_cut_z - expected_z).abs() > 0.05 {
+        return Err(StepError::Assertion(format!(
+            "axial stock-to-leave not honored: min cut Z={:.3} != expected {expected_z:.3}",
+            m.min_cut_z
+        )));
+    }
+    if m.finish_max_x < m.rough_max_x + 0.5 * exp.finish_stepover_mm {
+        return Err(StepError::Assertion(format!(
+            "roughing max X ({:.3}) was not inset from finish max X ({:.3}) by finish_stepover ({:.3})",
+            m.rough_max_x, m.finish_max_x, exp.finish_stepover_mm
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_wall_finish_leads_overlap_and_allowance(
+    tp: &GeneratedToolpath,
+    exp: WallFinishExpectation,
+) -> Result<(), StepError> {
+    verify_wall_finish_leads_and_overlap(tp, exp)?;
+    verify_wall_finish_stock_to_leave(tp, exp)
 }
 
 /// Verifies a rough-only pocket emits zero `FinishCut` segments and stays within pocket walls.
@@ -564,40 +608,50 @@ pub fn verify_rough_only_pocket_omits_finish(
     Ok(())
 }
 
-fn then_wall_finished_pocket_emits_leads_overlap_and_allowance(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn load_wall_finish_context(
+    world: &BddWorld,
+) -> Result<(std::sync::Arc<GeneratedToolpath>, WallFinishExpectation), StepError> {
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::WallFinishPocket)?;
     let p = world.cursor.op_params_by_tag(OpTag::WallFinishPocket)?;
     let size = p
         .region_size_xy_mm
         .ok_or_else(|| StepError::MissingState("wall-finish region_size_xy_mm".to_string()))?;
     let tp = cached_toolpath(world, setup_idx, op_idx, "wall-finished pocket")?;
-    verify_wall_finish_leads_overlap_and_allowance(
-        &tp,
-        WallFinishExpectation {
-            pocket_w_mm: size.x,
-            pocket_h_mm: size.y,
-            pocket_depth_mm: p
-                .pocket_depth_mm
-                .ok_or_else(|| StepError::MissingState("pocket_depth_mm".to_string()))?,
-            tool_r_mm: p
-                .tool_radius_mm
-                .ok_or_else(|| StepError::MissingState("tool_radius_mm".to_string()))?,
-            radial_stl_mm: p
-                .rough_stock_to_leave_mm
-                .ok_or_else(|| StepError::MissingState("rough_stock_to_leave_mm".to_string()))?,
-            axial_stl_mm: p
-                .stock_to_leave_axial_mm
-                .ok_or_else(|| StepError::MissingState("stock_to_leave_axial_mm".to_string()))?,
-            finish_stepover_mm: p
-                .finish_stepover_mm
-                .ok_or_else(|| StepError::MissingState("finish_stepover_mm".to_string()))?,
-            seam_overlap_mm: p
-                .seam_overlap_mm
-                .ok_or_else(|| StepError::MissingState("seam_overlap_mm".to_string()))?,
-        },
-    )
+    let exp = WallFinishExpectation {
+        pocket_w_mm: size.x,
+        pocket_h_mm: size.y,
+        pocket_depth_mm: p
+            .pocket_depth_mm
+            .ok_or_else(|| StepError::MissingState("pocket_depth_mm".to_string()))?,
+        tool_r_mm: p
+            .tool_radius_mm
+            .ok_or_else(|| StepError::MissingState("tool_radius_mm".to_string()))?,
+        radial_stl_mm: p
+            .rough_stock_to_leave_mm
+            .ok_or_else(|| StepError::MissingState("rough_stock_to_leave_mm".to_string()))?,
+        axial_stl_mm: p
+            .stock_to_leave_axial_mm
+            .ok_or_else(|| StepError::MissingState("stock_to_leave_axial_mm".to_string()))?,
+        finish_stepover_mm: p
+            .finish_stepover_mm
+            .ok_or_else(|| StepError::MissingState("finish_stepover_mm".to_string()))?,
+        seam_overlap_mm: p
+            .seam_overlap_mm
+            .ok_or_else(|| StepError::MissingState("seam_overlap_mm".to_string()))?,
+    };
+    Ok((tp, exp))
+}
+
+fn then_wall_finished_pocket_emits_leads_and_overlap(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let (tp, exp) = load_wall_finish_context(world)?;
+    verify_wall_finish_leads_and_overlap(&tp, exp)
+}
+
+fn then_wall_finished_pocket_honors_stock_to_leave(world: &mut BddWorld) -> Result<(), StepError> {
+    let (tp, exp) = load_wall_finish_context(world)?;
+    verify_wall_finish_stock_to_leave(&tp, exp)
 }
 
 fn then_rough_only_pocket_omits_wall_finish(world: &mut BddWorld) -> Result<(), StepError> {

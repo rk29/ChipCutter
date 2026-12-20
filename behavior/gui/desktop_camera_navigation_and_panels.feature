@@ -80,7 +80,8 @@ Feature: Desktop 3D Camera Navigation, Interactive Placement, Sketch Drawing, Pr
     Given an open desktop workspace
     And the workspace contains an imported 3D solid model with planar faces and straight edges
     When I pick a part edge to align in the 3D viewport
-    Then the setup orientation aligns the picked edge along the target axis while preserving Z
+    Then the setup orientation aligns the picked edge along the target axis
+    And the setup orientation preserves the Z axis
 
   Scenario: Placing a toe clamp interactively in the 3D viewport attaches it at the clicked coordinates
     Given an open desktop workspace

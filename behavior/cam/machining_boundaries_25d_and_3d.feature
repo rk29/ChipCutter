@@ -74,7 +74,8 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a model-bounding-box boundary with signed-per-side-offsets
     When I generate toolpaths for the setup
     And I run setup stock simulation
-    Then the model bounding-box boundary applies signed per-side offsets while preserving sharp corners
+    Then the model bounding-box boundary applies signed per-side offsets
+    And the model bounding-box boundary preserves sharp corners
     And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Model bounding-box boundary clears concave exterior bays while stopping short of extended raw stock ends
@@ -84,7 +85,8 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     And a model-bounding-box boundary with tool-outside
     When I generate toolpaths for the setup
     And I run setup stock simulation
-    Then the 3D Adaptive roughing toolpath clears the concave exterior bays while stopping short of the extended stock ends
+    Then the 3D Adaptive roughing toolpath clears the concave exterior bays
+    And the 3D Adaptive roughing toolpath stops short of the extended stock ends
     And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Collapsing a model bounding-box boundary with excessive negative offsets warns without generating invalid passes
@@ -129,7 +131,8 @@ Feature: 2.5D and 3D Machining Boundaries and Cutting Areas
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then the facing toolpath avoids the raised boss and empty quadrant with a finishing pass
-    And simulated stock clears the L-shaped deck to target depth while leaving the raised boss and empty quadrant untouched
+    And simulated stock clears the L-shaped deck to target depth
+    And simulated stock leaves the raised boss and empty quadrant untouched
     And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Closed 2D pocket stays strictly inside the pocket boundary

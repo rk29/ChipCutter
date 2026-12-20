@@ -15,7 +15,8 @@ Feature: 2D Drawing Group Scaling, Fitting, and Layer Transforms
     Given a variable "target" with an arbitrary value between 60 and 140
     And a pure-2D sketch containing an imported multi-shape vector drawing with disjoint contours
     When I apply <fit_mode> to target $target mm on the drawing group
-    Then the fitted drawing matches <fit_mode> of $target mm while preserving its original aspect ratio
+    Then the fitted drawing matches <fit_mode> of $target mm
+    And the fitted drawing preserves its original aspect ratio
 
     Examples:
       | fit_mode   |
@@ -24,7 +25,7 @@ Feature: 2D Drawing Group Scaling, Fitting, and Layer Transforms
 
   Scenario: Translate an imported multi-shape sketch layer by explicit XY offsets as a single object
     Given a variable "dx" with an arbitrary value between 10 and 30
-    And a variable "dy" with an arbitrary value between 5 and 20
+    And a variable "dy" with an arbitrary value between 5 and 20 that is not equal to $dx
     And a pure-2D sketch containing an imported multi-shape vector drawing on its own sketch layer
     When I translate the sketch layer by $dx mm in X and $dy mm in Y
     Then every shape on the sketch layer shifts by $dx mm in X and $dy mm in Y with preserved inter-shape spacing

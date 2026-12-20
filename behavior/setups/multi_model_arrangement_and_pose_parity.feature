@@ -25,7 +25,8 @@ Feature: Multi-Model Arrangement, Alignment, and Consistent Part Orientation
   Scenario Outline: Align a subset of setup parts to a shared reference plane while leaving non-selected parts undisturbed
     Given a multi-model project with multiple part models at distinct positions in one 3-axis setup
     When I align a subset of setup parts to the shared <align_plane> reference plane
-    Then the aligned parts share the target <align_plane> reference plane while non-selected parts remain undisturbed
+    Then the aligned parts share the target <align_plane> reference plane
+    And non-selected setup parts remain undisturbed
 
     Examples:
       | align_plane |

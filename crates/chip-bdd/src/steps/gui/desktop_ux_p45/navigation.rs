@@ -150,8 +150,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_lay_flat_only,
     );
     reg.then(
-        "the setup orientation aligns the picked edge along the target axis while preserving Z",
-        then_verify_align_edge_only,
+        "the setup orientation aligns the picked edge along the target axis",
+        then_verify_align_edge_axis,
+    );
+    reg.then(
+        "the setup orientation preserves the Z axis",
+        then_verify_align_edge_preserves_z,
     );
 
     // Scenario 5a & 5b: Interactive toe-clamp vs cylindrical keep-out placement
@@ -1708,7 +1712,7 @@ pub fn verify_lay_flat_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError
 }
 
 /// Pure read-only verifier for interactive Align Edge alignment.
-pub fn verify_align_edge_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
+pub fn verify_align_edge_axis(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
     if !cap.align_edge_mode_entered {
         return Err(StepError::Assertion(
             "clicking 'Align Edge -> +X...' did not enter PickSetupAlignEdge mode".to_string(),
@@ -1720,18 +1724,28 @@ pub fn verify_align_edge_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepErr
             cap.align_edge_axis_dot
         )));
     }
-    if cap.align_edge_preserved_z_dot < 0.999 {
-        return Err(StepError::Assertion(format!(
-            "Align Edge broke prior Lay Flat Z orientation (dot={:.6})",
-            cap.align_edge_preserved_z_dot
-        )));
-    }
     if !cap.stock_align_edge_mode_entered || !cap.stock_align_edge_rotated {
         return Err(StepError::Assertion(format!(
             "Stock Align Edge interactive pick did not enter mode or rotate stock: {cap:?}"
         )));
     }
     Ok(())
+}
+
+pub fn verify_align_edge_preserves_z(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
+    if cap.align_edge_preserved_z_dot < 0.999 {
+        return Err(StepError::Assertion(format!(
+            "Align Edge broke prior Lay Flat Z orientation (dot={:.6})",
+            cap.align_edge_preserved_z_dot
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_align_edge_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
+    verify_align_edge_axis(cap)?;
+    verify_align_edge_preserves_z(cap)
 }
 
 /// Pure read-only verifier for Scenario 4 (interactive Lay Flat & Align Edge).
@@ -1751,14 +1765,24 @@ fn then_verify_lay_flat_only(world: &mut BddWorld) -> Result<(), StepError> {
     verify_lay_flat_only(cap)
 }
 
-fn then_verify_align_edge_only(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_verify_align_edge_axis(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .gui_state
         .desktop_ux_p45
         .face_edge_orient
         .as_ref()
         .ok_or_else(|| StepError::MissingState("face_edge_orient".to_string()))?;
-    verify_align_edge_only(cap)
+    verify_align_edge_axis(cap)
+}
+
+fn then_verify_align_edge_preserves_z(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .gui_state
+        .desktop_ux_p45
+        .face_edge_orient
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("face_edge_orient".to_string()))?;
+    verify_align_edge_preserves_z(cap)
 }
 
 // ── Scenario 5: Interactive Toe-Clamp & Cylindrical Keep-Out Placement ───────────────────────────

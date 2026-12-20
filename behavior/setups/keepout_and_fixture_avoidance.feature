@@ -28,7 +28,7 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
     Given a 2.5D block setup with an east toe clamp, an MDF spoilboard, and avoid-all-fixtures enabled
     When I generate toolpaths for the setup
     And I run setup stock simulation
-    Then cutting passes remove at least 5000 mm3 of stock while ignoring the spoilboard beneath the stock
+    Then cutting passes remove at least 5000 mm3 of stock
     And setup stock simulation reports zero fixture-collisions
     And setup stock simulation reports zero rapid-into-stock-crashes
 
@@ -36,7 +36,7 @@ Feature: Automatic Rapid Fixture Avoidance and Keep-Out Region Enforcement
     Given a 3D circular-dome setup with a pedestal toe clamp and avoid-all-fixtures enabled
     When I generate toolpaths for the setup
     And I run volumetric-3d stock simulation
-    Then cutting passes remove at least 20000 mm3 of stock while avoiding the pedestal clamp
+    Then cutting passes remove at least 20000 mm3 of stock
     And volumetric stock simulation reports zero fixture-collisions
     And volumetric stock simulation reports zero critical-crashes-or-gouges
 

@@ -24,7 +24,8 @@ Feature: Tabbed Multi-Project Desktop Workspace
     Given an open desktop workspace with two distinct saved projects open in separate workspace tabs
     And distinct edits and selections have been made in each open project tab
     When I invoke undo
-    Then undo restores only the active tab while preserving the other tab's edit history
+    Then the active tab reflects the undone state
+    And the other open tab preserves its edit history
 
   Scenario: Re-opening an already open project focuses its existing workspace tab instead of creating a duplicate tab
     Given an open desktop workspace with two distinct saved projects open in separate workspace tabs

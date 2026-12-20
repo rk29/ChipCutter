@@ -18,4 +18,5 @@ Feature: Stock Simulation Metrology and Visual Preview Independence
     And a facing operation with a flat-endmill cutter
     And toolpaths have been generated for the setup
     When I run setup stock simulation
-    Then enabling smooth visual preview produces a display mesh while leaving remaining-stock metrology unchanged
+    Then smooth visual preview produces a display mesh
+    And remaining-stock metrology remains unchanged

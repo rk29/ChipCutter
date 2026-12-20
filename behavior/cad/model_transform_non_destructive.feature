@@ -6,11 +6,11 @@ Feature: Non-Destructive Model Orientation, Scaling, and Placement Transforms
 
   Scenario: Applying non-destructive orientation, uniform scaling, and placement transforms updates imported part bounds without modifying the source file on disk
     Given a variable "w" with an arbitrary value between 40 and 80
-    And a variable "d" with an arbitrary value between 28 and 60
+    And a variable "d" with an arbitrary value between 28 and 60 that is not equal to $w
     And a variable "h" with an arbitrary value between 10 and 24
     And a variable "scale" with an arbitrary value between 0.5 and 2
     And a variable "tx" with an arbitrary value between -30 and 30
-    And a variable "ty" with an arbitrary value between -30 and 30
+    And a variable "ty" with an arbitrary value between -30 and 30 that is not equal to $tx
     And a CAD model file of size $w by $d by $h mm saved on disk
     When I load the model with uniform scale $scale and translation $tx, $ty mm
     Then the imported model bounds reflect scale $scale and translation $tx, $ty mm within geometric tolerance

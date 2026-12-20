@@ -50,8 +50,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_fit_single_axis,
     );
     reg.then_template(
-        "the fitted drawing matches {fit_mode:SketchFitMode} of {target:VarNum} mm while preserving its original aspect ratio",
-        then_verify_single_axis_fit,
+        "the fitted drawing matches {fit_mode:SketchFitMode} of {target:VarNum} mm",
+        then_verify_single_axis_fit_dimension,
+    );
+    reg.then(
+        "the fitted drawing preserves its original aspect ratio",
+        then_verify_fitted_drawing_aspect_ratio,
     );
 
     // Scenarios 3a/3b/3c: Translate, center at origin, and rotate sketch layer
@@ -438,11 +442,10 @@ fn when_fit_single_axis(world: &mut BddWorld, args: &StepArgs) -> Result<(), Ste
 
 /// Verifies a single-axis (`fit-width` or `fit-height`) group fit matches `target_mm` and preserves
 /// `expected_aspect`.
-pub(crate) fn verify_single_axis_fit(
+pub(crate) fn verify_single_axis_fit_dimension(
     post: &P46SketchTransformReport,
     mode: SketchFitMode,
     target_mm: f64,
-    expected_aspect: f64,
 ) -> Result<(), StepError> {
     let w = post.bbox_max_mm[0] - post.bbox_min_mm[0];
     let h = post.bbox_max_mm[1] - post.bbox_min_mm[1];
@@ -462,13 +465,33 @@ pub(crate) fn verify_single_axis_fit(
             }
         }
     }
+    Ok(())
+}
+
+pub(crate) fn verify_fitted_drawing_aspect_ratio(
+    post: &P46SketchTransformReport,
+    expected_aspect: f64,
+) -> Result<(), StepError> {
+    let w = post.bbox_max_mm[0] - post.bbox_min_mm[0];
+    let h = post.bbox_max_mm[1] - post.bbox_min_mm[1];
     let aspect = w / h.max(1e-6);
     if (aspect - expected_aspect).abs() > 0.01 {
         return Err(StepError::Assertion(format!(
-            "{mode:?} aspect ratio drifted: {aspect:.4} != {expected_aspect:.4}"
+            "fitted drawing aspect ratio drifted: {aspect:.4} != {expected_aspect:.4}"
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn verify_single_axis_fit(
+    post: &P46SketchTransformReport,
+    mode: SketchFitMode,
+    target_mm: f64,
+    expected_aspect: f64,
+) -> Result<(), StepError> {
+    verify_single_axis_fit_dimension(post, mode, target_mm)?;
+    verify_fitted_drawing_aspect_ratio(post, expected_aspect)
 }
 
 #[cfg(test)]
@@ -493,7 +516,10 @@ pub(crate) fn verify_fitted_dimension_and_aspect(
     )
 }
 
-fn then_verify_single_axis_fit(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+fn then_verify_single_axis_fit_dimension(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
     let mode = args.param::<SketchFitMode>("fit_mode")?;
     let target = args.var_num("target")?;
     let post = world
@@ -501,7 +527,16 @@ fn then_verify_single_axis_fit(world: &mut BddWorld, args: &StepArgs) -> Result<
         .sketch_post_report
         .as_ref()
         .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
-    verify_single_axis_fit(post, mode, target, world.p46.sketch_aspect_ratio_pre)
+    verify_single_axis_fit_dimension(post, mode, target)
+}
+
+fn then_verify_fitted_drawing_aspect_ratio(world: &mut BddWorld) -> Result<(), StepError> {
+    let post = world
+        .p46
+        .sketch_post_report
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("post sketch report".into()))?;
+    verify_fitted_drawing_aspect_ratio(post, world.p46.sketch_aspect_ratio_pre)
 }
 
 fn when_translate_layer(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {

@@ -41,8 +41,9 @@ use crate::{
         setups::p47_nesting_patterns::{
             verify_cleared_part_pattern, verify_contour_lifts_over_shared_bridges,
             verify_grain_rotation_outcomes, verify_mirrored_instance_geometry,
-            verify_nested_margin_and_clearance, verify_overflow_placed_subset,
-            verify_overflow_reported_clearly, verify_polar_array_outcome,
+            verify_nested_margin_and_clearance, verify_no_derived_pattern_instances,
+            verify_overflow_placed_subset, verify_overflow_reported_clearly,
+            verify_polar_array_outcome, verify_preserved_source_part_placement,
             verify_rectangular_array_instances, verify_rejected_request_clean,
             verify_shared_bridges_intact_in_sim, verify_stock_matches_sheet,
             verify_toolpaths_cover_instance_bounds,
@@ -155,6 +156,44 @@ fn neg_rectangular_and_polar_and_clear_pattern_verifiers() {
     rect.placements.pop();
     assert!(verify_rectangular_array_instances(&rect, 2, 1, 50.0, 40.0).is_err());
 
+    // 2x2 grid with distinct X and Y spacings: swapping X and Y spacings MUST fail!
+    let rect_2x2 = P47PatternOutcome {
+        pattern_id: "pat_2x2".into(),
+        placements: vec![
+            SetupPartPlacement::new("m1"),
+            SetupPartPlacement {
+                model_id: "m1".into(),
+                transform: SetupModelTransform::with_euler_deg([0.0; 3], [51.0, 0.0, 0.0]),
+                ..SetupPartPlacement::default()
+            },
+            SetupPartPlacement {
+                model_id: "m1".into(),
+                transform: SetupModelTransform::with_euler_deg([0.0; 3], [0.0, 45.0, 0.0]),
+                ..SetupPartPlacement::default()
+            },
+            SetupPartPlacement {
+                model_id: "m1".into(),
+                transform: SetupModelTransform::with_euler_deg([0.0; 3], [51.0, 45.0, 0.0]),
+                ..SetupPartPlacement::default()
+            },
+        ],
+        composed_parts: (0..4)
+            .map(|i| P47ComposedPartSummary {
+                part_key: format!("m1#r{i}"),
+                min_mm: [0.0, 0.0, 0.0],
+                max_mm: [40.0, 30.0, 10.0],
+                triangle_count: 12,
+                signed_volume_mm3: 12000.0,
+                outward_normals_valid: true,
+            })
+            .collect(),
+        all_outward_normals_valid: true,
+    };
+    assert!(verify_rectangular_array_instances(&rect_2x2, 2, 2, 51.0, 45.0).is_ok());
+    // Swapped X/Y gaps (40 + 15 = 55 vs 30 + 11 = 41) or swapped pitches (45 vs 51) MUST fail.
+    assert!(verify_rectangular_array_instances(&rect_2x2, 2, 2, 45.0, 51.0).is_err());
+    assert!(verify_rectangular_array_instances(&rect_2x2, 2, 2, 55.0, 41.0).is_err());
+
     // Polar angle verification
     let mut polar = P47PatternOutcome {
         pattern_id: "pol".into(),
@@ -173,14 +212,21 @@ fn neg_rectangular_and_polar_and_clear_pattern_verifiers() {
     polar.placements[2].transform.rotate_deg[2] = 145.0;
     assert!(verify_polar_array_outcome(&polar, 4, 360.0, "polar").is_err());
 
-    // Clear pattern verification
+    // Clear pattern verification (both atomic halves + combined verifier)
     let mut clr = P47ClearPatternOutcome {
         removed_instance_count: 3,
         remaining_placements: vec![SetupPartPlacement::new("m1")],
     };
+    let expected_origin = SetupModelTransform::default();
+    assert!(verify_no_derived_pattern_instances(&clr, 3).is_ok());
+    assert!(verify_preserved_source_part_placement(&clr, &expected_origin).is_ok());
     assert!(verify_cleared_part_pattern(&clr, 3).is_ok());
     clr.remaining_placements[0].pattern_id = Some("stale_pat".into());
+    assert!(verify_no_derived_pattern_instances(&clr, 3).is_err());
     assert!(verify_cleared_part_pattern(&clr, 3).is_err());
+    clr.remaining_placements[0].pattern_id = None;
+    clr.remaining_placements[0].transform.translate_mm[0] = 5.0;
+    assert!(verify_preserved_source_part_placement(&clr, &expected_origin).is_err());
 }
 
 #[test]

@@ -41,7 +41,8 @@ Feature: 2D Pocket and 2D Adaptive Clearing Strategies, Entry Modes, and Validat
     And the operation uses pocket-with-wall-finish-leads-and-allowance
     When I generate toolpaths for the setup
     And I run setup stock simulation
-    Then the wall-finished pocket emits a dedicated finishing pass with tangent lead-in, lead-out, and seam overlap while honoring radial and axial stock-to-leave
+    Then the wall-finished pocket emits a dedicated finishing pass with tangent lead-in, lead-out, and seam overlap
+    And the wall-finished pocket honors radial and axial stock-to-leave
     And setup stock simulation reports zero critical-crashes-or-gouges
 
   Scenario: Rough-only 2D pocket without wall finishing omits the finishing pass and stays inside the pocket walls

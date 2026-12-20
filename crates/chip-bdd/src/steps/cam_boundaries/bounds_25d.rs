@@ -19,8 +19,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_facing_l_shape_toolpath_avoids_boss_and_quadrant,
     );
     reg.then(
-        "simulated stock clears the L-shaped deck to target depth while leaving the raised boss and empty quadrant untouched",
-        then_facing_l_shape_sim_clears_deck_leaves_boss_untouched,
+        "simulated stock clears the L-shaped deck to target depth",
+        then_facing_l_shape_sim_clears_deck,
+    );
+    reg.then(
+        "simulated stock leaves the raised boss and empty quadrant untouched",
+        then_facing_l_shape_sim_leaves_boss_and_quadrant_untouched,
     );
     reg.then(
         "the closed 2D pocket stays strictly inside the pocket boundary",
@@ -112,9 +116,7 @@ fn then_facing_l_shape_toolpath_avoids_boss_and_quadrant(
     Ok(())
 }
 
-fn then_facing_l_shape_sim_clears_deck_leaves_boss_untouched(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_facing_l_shape_sim_clears_deck(world: &mut BddWorld) -> Result<(), StepError> {
     let features = world.cursor.require_model_features()?;
     let arm = features
         .l_arm_mm
@@ -122,6 +124,42 @@ fn then_facing_l_shape_sim_clears_deck_leaves_boss_untouched(
     let deck_z = features
         .deck_z_mm
         .ok_or_else(|| StepError::MissingState("ModelFeatures.deck_z_mm".to_string()))?;
+
+    let sim = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let sample_probe_z = |idx: usize, label: &str| -> Result<f64, StepError> {
+        sim.ray_probes
+            .get(idx)
+            .and_then(|p| p.spans.first())
+            .map(|s| s.exit_wcs[2])
+            .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))
+    };
+    let boss_c = 0.5 * arm;
+    let far = 1.6 * arm;
+    for (probe_idx, label, x, y) in [
+        (1usize, "lower-right arm", far, boss_c),
+        (2usize, "upper-left arm", boss_c, far),
+        (3usize, "lower-left corner", 5.0, 5.0),
+    ] {
+        let z_deck = sample_probe_z(probe_idx, label)?;
+        if (z_deck - deck_z).abs() > 0.15 {
+            return Err(StepError::Assertion(format!(
+                "L-shape {label} ({x:.1}, {y:.1}) expected cleared to {deck_z:.2}, got {z_deck:.3}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn then_facing_l_shape_sim_leaves_boss_and_quadrant_untouched(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let features = world.cursor.require_model_features()?;
+    let arm = features
+        .l_arm_mm
+        .ok_or_else(|| StepError::MissingState("ModelFeatures.l_arm_mm".to_string()))?;
     let boss_top_z = features
         .boss_top_z_mm
         .ok_or_else(|| StepError::MissingState("ModelFeatures.boss_top_z_mm".to_string()))?;
@@ -137,7 +175,6 @@ fn then_facing_l_shape_sim_clears_deck_leaves_boss_untouched(
             .map(|s| s.exit_wcs[2])
             .ok_or_else(|| StepError::Assertion(format!("{label} missing from stock")))
     };
-    let boss_c = 0.5 * arm;
     let z_boss = sample_probe_z(0, "boss center")?;
     if z_boss < boss_top_z - 0.1 {
         return Err(StepError::Assertion(format!(
@@ -146,18 +183,6 @@ fn then_facing_l_shape_sim_clears_deck_leaves_boss_untouched(
         )));
     }
     let far = 1.6 * arm;
-    for (probe_idx, label, x, y) in [
-        (1usize, "lower-right arm", far, boss_c),
-        (2usize, "upper-left arm", boss_c, far),
-        (3usize, "lower-left corner", 5.0, 5.0),
-    ] {
-        let z_deck = sample_probe_z(probe_idx, label)?;
-        if (z_deck - deck_z).abs() > 0.15 {
-            return Err(StepError::Assertion(format!(
-                "L-shape {label} ({x:.1}, {y:.1}) expected cleared to {deck_z:.2}, got {z_deck:.3}"
-            )));
-        }
-    }
     let z_missing = sample_probe_z(4, "missing quadrant probe")?;
     if z_missing < boss_top_z - 0.1 {
         return Err(StepError::Assertion(format!(

@@ -8,7 +8,7 @@ Feature: Setup Inspector Patterns, 2D Sheet Nesting, and Shared Holding Tabs UI
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
     And a variable "dx" with an arbitrary value between 55 and 95
-    And a variable "dy" with an arbitrary value between 45 and 85
+    And a variable "dy" with an arbitrary value between 45 and 85 that is not equal to $dx
     When I apply a 3 by 2 rectangular-array pattern with X spacing $dx mm and Y spacing $dy mm in the Setup Inspector
     Then the active setup contains 6 placed instances
     And the Measure tool reports $dx mm horizontal and 0 mm vertical spacing along rows and $dy mm vertical spacing between rows
@@ -33,7 +33,7 @@ Feature: Setup Inspector Patterns, 2D Sheet Nesting, and Shared Holding Tabs UI
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
     And a variable "dx" with an arbitrary value between 55 and 95
-    And a variable "dy" with an arbitrary value between 45 and 85
+    And a variable "dy" with an arbitrary value between 45 and 85 that is not equal to $dx
     And a 3 by 2 rectangular-array pattern with X spacing $dx mm and Y spacing $dy mm has been applied in the Setup Inspector
     When I invoke undo
     Then the active setup contains 1 placed instance at the original pre-pattern position and orientation

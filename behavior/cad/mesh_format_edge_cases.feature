@@ -6,24 +6,24 @@ Feature: Triangle Mesh Format Edge Cases, Relative Indices, Mirrored Assemblies,
 
   Scenario: Importing an ASCII STL mesh preserves its format classification and bounding dimensions
     Given a variable "w" with an arbitrary value between 24 and 56
-    And a variable "d" with an arbitrary value between 18 and 42
-    And a variable "h" with an arbitrary value between 8 and 20
+    And a variable "d" with an arbitrary value between 18 and 42 that is not equal to $w
+    And a variable "h" with an arbitrary value between 8 and 20 that is not equal to $d
     And an ASCII STL box mesh file of size $w by $d by $h mm on disk
     When I import the ascii-stl-block
     Then the imported ASCII STL mesh has bounding dimensions $w by $d by $h mm within geometric tolerance
 
   Scenario: Importing a binary STL mesh starting with a solid header disambiguates binary format and preserves bounding dimensions
     Given a variable "w" with an arbitrary value between 30 and 62
-    And a variable "d" with an arbitrary value between 20 and 44
-    And a variable "h" with an arbitrary value between 10 and 24
+    And a variable "d" with an arbitrary value between 20 and 44 that is not equal to $w
+    And a variable "h" with an arbitrary value between 10 and 24 that is not equal to $d
     And a solid-prefixed binary STL box mesh file of size $w by $d by $h mm on disk
     When I import the binary-stl-solid-header
     Then the imported binary STL mesh has bounding dimensions $w by $d by $h mm within geometric tolerance
 
   Scenario: Importing an OBJ mesh with inch unit header comments and negative relative face indices converts bounds to millimeters
     Given a variable "w_in" with an arbitrary value between 1.25 and 3
-    And a variable "d_in" with an arbitrary value between 1 and 2.5
-    And a variable "h_in" with an arbitrary value between 0.5 and 1.5
+    And a variable "d_in" with an arbitrary value between 1 and 2.5 that is not equal to $w_in
+    And a variable "h_in" with an arbitrary value between 0.5 and 1.5 that is not equal to $d_in
     And an OBJ mesh file of size $w_in by $d_in by $h_in inches on disk declaring inch unit header comments and negative relative face indices
     When I import the obj-unit-comment-relative
     Then the imported inch-declared OBJ mesh has bounding dimensions $(w_in * 25.4) by $(d_in * 25.4) by $(h_in * 25.4) mm within geometric tolerance
@@ -36,8 +36,8 @@ Feature: Triangle Mesh Format Edge Cases, Relative Indices, Mirrored Assemblies,
 
   Scenario: Importing a minimal 3MF archive without relationships or build items falls back to meter units and top-level objects
     Given a variable "w_mm" with an arbitrary value between 30 and 70
-    And a variable "d_mm" with an arbitrary value between 20 and 50
-    And a variable "h_mm" with an arbitrary value between 10 and 25
+    And a variable "d_mm" with an arbitrary value between 20 and 50 that is not equal to $w_mm
+    And a variable "h_mm" with an arbitrary value between 10 and 25 that is not equal to $d_mm
     And a minimal meter-unit 3MF archive of size $w_mm by $d_mm by $h_mm mm without relationships or build items on disk
     When I import the minimal-3mf-meter-fallback
     Then the imported meter-unit 3MF mesh has bounding dimensions $w_mm by $d_mm by $h_mm mm within geometric tolerance

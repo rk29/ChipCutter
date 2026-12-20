@@ -24,12 +24,15 @@ Feature: Workpiece Material Presets and Auto-Matching
     And standard and adaptive operations with a manual spindle override exist in the project
     When I switch the project workpiece material
     And I apply matching cutting presets to existing operations
-    Then applying matching presets updates the operation preset while preserving the manual spindle override
+    Then the operation uses the updated matching material preset
+    And the operation retains its manual spindle override
 
   Scenario: Applying matching presets to a mixed project updates unmatched operations while leaving already-matched operations up to date
     Given a mixed workpiece-material project with one unmatched operation with manual overrides and one already-matched operation
     When I apply matching cutting presets to existing operations
-    Then applying matching presets updates unmatched operations while preserving manual overrides and leaving already-matched operations up to date
+    Then unmatched operations use the updated matching material presets
+    And operations with manual overrides retain their manual overrides
+    And already-matched operations remain up to date
 
   Scenario: Undoing a workpiece material preset update restores the operation's prior cutting preset
     Given a project configured for an ATC-capable machine with a selected workpiece material

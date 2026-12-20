@@ -319,6 +319,17 @@ fn all_scenario_variables_declared() {
             if step.kind == StepKind::Given
                 && let Some(decl) = parse_var_decl_step(step.text)
             {
+                if let Some(other) = decl.not_equal_to()
+                    && !declared.contains(other)
+                {
+                    violations.push(format!(
+                        "{} step #{} (`{} {}`): undeclared excluded variable `${other}`",
+                        sc.id,
+                        idx + 1,
+                        step.kind,
+                        step.text
+                    ));
+                }
                 let name = decl.name().to_string();
                 if !declared.insert(name.clone()) {
                     violations.push(format!(
@@ -360,5 +371,134 @@ fn all_scenario_variables_declared() {
         "Scenario variable declaration audit failed ({}):\n  - {}",
         violations.len(),
         violations.join("\n  - ")
+    );
+}
+
+const OPPOSING_LIFECYCLE_WHEN_PAIRS: &[(&str, &str)] = &[
+    ("add", "remove"),
+    ("attach", "remove"),
+    ("create", "delete"),
+    ("clone", "delete"),
+    ("promote", "detach"),
+    ("collapse", "expand"),
+    ("expand", "collapse"),
+    ("activate", "dismiss"),
+    ("open", "close"),
+    ("undo", "redo"),
+    ("show", "hide"),
+    ("enable", "disable"),
+    ("lock", "unlock"),
+    ("suppress", "unsuppress"),
+];
+
+const HISTORICAL_THEN_PHRASES: &[&str] = &[
+    "after adding",
+    "after removal",
+    "before deletion",
+    "initially",
+    "redo re-applies",
+];
+
+fn find_bounded_phrase_index(
+    haystack_lower: &str,
+    needle: &str,
+    start_from: usize,
+) -> Option<usize> {
+    let bytes = haystack_lower.as_bytes();
+    let nlen = needle.len();
+    let mut start = start_from;
+    while start <= bytes.len() {
+        let rel = haystack_lower[start..].find(needle)?;
+        let idx = start + rel;
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after = idx + nlen;
+        let after_ok = after == bytes.len() || !bytes[after].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return Some(idx);
+        }
+        start = idx + 1;
+    }
+    None
+}
+
+fn contains_ordered_when_lifecycle_pair(low: &str, first: &str, second: &str) -> bool {
+    let Some(i1) = find_bounded_phrase_index(low, first, 0) else {
+        return false;
+    };
+    let Some(i_and) = find_bounded_phrase_index(low, "and", i1 + first.len()) else {
+        return false;
+    };
+    find_bounded_phrase_index(low, second, i_and + 3).is_some()
+}
+
+fn contains_multi_action_create_chain(low: &str) -> bool {
+    let Some(i_create) = find_bounded_phrase_index(low, "create", 0) else {
+        return false;
+    };
+    let after = &low[i_create + "create".len()..];
+    after.starts_with(',') && contains_bounded_phrase(after, "and")
+}
+
+const LIFECYCLE_ROUNDTRIP_ALLOWLIST: &[(&str, &str)] = &[];
+
+#[test]
+fn no_lifecycle_roundtrip_or_historical_then() {
+    // Enforces single-action `When` (zero bundled opposing lifecycle round-trips or multi-action
+    // chains) and atomic current-state `Then` assertions (zero historical intermediate-state
+    // claims and zero compound `"while ..."` assertions) at `0` allowlist entries.
+    let mut offending: BTreeMap<&'static str, String> = BTreeMap::new();
+    for sc in ALL_SCENARIOS {
+        let mut hits = Vec::new();
+        for step in sc.steps {
+            let low = step.text.to_ascii_lowercase();
+            match step.kind {
+                StepKind::When => {
+                    for &(first, second) in OPPOSING_LIFECYCLE_WHEN_PAIRS {
+                        if contains_ordered_when_lifecycle_pair(&low, first, second) {
+                            hits.push(format!(
+                                "opposing lifecycle pair `{first} ... and ... {second}` in `When {}`",
+                                step.text
+                            ));
+                        }
+                    }
+                    if contains_multi_action_create_chain(&low) {
+                        hits.push(format!(
+                            "multi-action chain `create, ..., and` in `When {}`",
+                            step.text
+                        ));
+                    }
+                }
+                StepKind::Then => {
+                    for &phrase in HISTORICAL_THEN_PHRASES {
+                        if contains_bounded_phrase(&low, phrase) {
+                            hits.push(format!(
+                                "historical phrasing `{phrase}` in `Then {}`",
+                                step.text
+                            ));
+                        }
+                    }
+                    if contains_bounded_phrase(&low, "restores")
+                        && contains_bounded_phrase(&low, "redo")
+                    {
+                        hits.push(format!("bundled undo/redo claim in `Then {}`", step.text));
+                    }
+                    if contains_bounded_phrase(&low, "while") {
+                        hits.push(format!(
+                            "compound `while` clause in `Then {}` (split into atomic `Then` + `And` steps)",
+                            step.text
+                        ));
+                    }
+                }
+                StepKind::Given => {}
+            }
+        }
+        if !hits.is_empty() {
+            offending.insert(sc.id, hits.join("; "));
+        }
+    }
+    assert_scenario_allowlist(
+        "no_lifecycle_roundtrip_or_historical_then",
+        &offending,
+        LIFECYCLE_ROUNDTRIP_ALLOWLIST,
     );
 }

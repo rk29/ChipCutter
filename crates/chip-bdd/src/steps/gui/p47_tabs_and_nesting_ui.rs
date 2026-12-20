@@ -69,8 +69,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_tab_isolation,
     );
     reg.then(
-        "undo restores only the active tab while preserving the other tab's edit history",
-        then_verify_tab_undo_isolation,
+        "the active tab reflects the undone state",
+        then_verify_active_tab_undone,
+    );
+    reg.then(
+        "the other open tab preserves its edit history",
+        then_verify_other_tab_edit_history_preserved,
     );
 
     reg.given(
@@ -422,7 +426,7 @@ fn given_distinct_edits_in_each_tab(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 /// Pure read-only verifier proving undoing in the active tab restores only that tab.
-pub fn verify_tab_undo_isolation(obs: &P47TabUndoIsolationObs) -> Result<(), StepError> {
+pub fn verify_active_tab_undone(obs: &P47TabUndoIsolationObs) -> Result<(), StepError> {
     if !obs.undo_succeeded {
         return Err(StepError::Assertion(
             "undo in active tab A reported failure".into(),
@@ -434,6 +438,12 @@ pub fn verify_tab_undo_isolation(obs: &P47TabUndoIsolationObs) -> Result<(), Ste
             obs.expected_tab_a_original, obs.tab_a_name_after_undo
         )));
     }
+    Ok(())
+}
+
+pub fn verify_other_tab_edit_history_preserved(
+    obs: &P47TabUndoIsolationObs,
+) -> Result<(), StepError> {
     if obs.tab_b_name_after_undo != obs.expected_tab_b_edited || obs.tab_b_undo_len_after == 0 {
         return Err(StepError::Assertion(format!(
             "undo in tab A leaked into tab B (got name='{}', expected='{}', undo_len={})",
@@ -443,13 +453,28 @@ pub fn verify_tab_undo_isolation(obs: &P47TabUndoIsolationObs) -> Result<(), Ste
     Ok(())
 }
 
-fn then_verify_tab_undo_isolation(world: &mut BddWorld) -> Result<(), StepError> {
+#[cfg(test)]
+pub fn verify_tab_undo_isolation(obs: &P47TabUndoIsolationObs) -> Result<(), StepError> {
+    verify_active_tab_undone(obs)?;
+    verify_other_tab_edit_history_preserved(obs)
+}
+
+fn then_verify_active_tab_undone(world: &mut BddWorld) -> Result<(), StepError> {
     let obs = world
         .p47
         .tab_undo_isolation
         .as_ref()
         .ok_or_else(|| StepError::MissingState("p47.tab_undo_isolation".into()))?;
-    verify_tab_undo_isolation(obs)
+    verify_active_tab_undone(obs)
+}
+
+fn then_verify_other_tab_edit_history_preserved(world: &mut BddWorld) -> Result<(), StepError> {
+    let obs = world
+        .p47
+        .tab_undo_isolation
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p47.tab_undo_isolation".into()))?;
+    verify_other_tab_edit_history_preserved(obs)
 }
 
 fn given_single_dirty_project_tab(world: &mut BddWorld) -> Result<(), StepError> {

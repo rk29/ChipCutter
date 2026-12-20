@@ -78,12 +78,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_new_ops_automatch_active_material_preset,
     );
     reg.then(
-        "applying matching presets updates the operation preset while preserving the manual spindle override",
-        then_apply_matching_presets_updates_switched_op_and_preserves_override,
+        "the operation uses the updated matching material preset",
+        then_switched_op_uses_updated_matching_preset,
     );
     reg.then(
-        "applying matching presets updates unmatched operations while preserving manual overrides and leaving already-matched operations up to date",
-        then_apply_matching_presets_updates_mixed_project,
+        "the operation retains its manual spindle override",
+        then_switched_op_retains_manual_spindle_override,
+    );
+    reg.then(
+        "unmatched operations use the updated matching material presets",
+        then_mixed_project_unmatched_ops_updated,
+    );
+    reg.then(
+        "operations with manual overrides retain their manual overrides",
+        then_mixed_project_manual_overrides_retained,
+    );
+    reg.then(
+        "already-matched operations remain up to date",
+        then_mixed_project_matched_ops_remain_clean,
     );
 }
 
@@ -427,30 +439,50 @@ fn then_new_ops_automatch_active_material_preset(world: &mut BddWorld) -> Result
     Ok(())
 }
 
-fn then_apply_matching_presets_updates_switched_op_and_preserves_override(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let manual_rpm = world
-        .materials
-        .manual_rpm_override
-        .ok_or_else(|| StepError::MissingState("manual_rpm_override".to_string()))?;
-    if world.materials.op0_preset_after_apply.as_deref() != Some("carvera_atc_al6061")
-        || world
-            .materials
-            .op0_rpm_after_apply
-            .is_none_or(|r| (r - manual_rpm).abs() > 1e-6)
-    {
+fn then_switched_op_uses_updated_matching_preset(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.materials.op0_preset_after_apply.as_deref() != Some("carvera_atc_al6061") {
         return Err(StepError::Assertion(format!(
-            "Apply Matching Presets must update preset to carvera_atc_al6061 while preserving manual RPM override {manual_rpm}: preset={:?}, rpm={:?}",
-            world.materials.op0_preset_after_apply, world.materials.op0_rpm_after_apply
+            "Apply Matching Presets must update preset to carvera_atc_al6061, got {:?}",
+            world.materials.op0_preset_after_apply
         )));
     }
     Ok(())
 }
 
-fn then_apply_matching_presets_updates_mixed_project(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_switched_op_retains_manual_spindle_override(world: &mut BddWorld) -> Result<(), StepError> {
+    let manual_rpm = world
+        .materials
+        .manual_rpm_override
+        .ok_or_else(|| StepError::MissingState("manual_rpm_override".to_string()))?;
+    if world
+        .materials
+        .op0_rpm_after_apply
+        .is_none_or(|r| (r - manual_rpm).abs() > 1e-6)
+    {
+        return Err(StepError::Assertion(format!(
+            "Apply Matching Presets must preserve manual RPM override {manual_rpm}, got {:?}",
+            world.materials.op0_rpm_after_apply
+        )));
+    }
+    Ok(())
+}
+
+fn then_mixed_project_unmatched_ops_updated(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.materials.doc_unmatched_before != Some((1, 2))
+        || world.materials.doc_updated_count != Some(1)
+        || world.materials.doc_unmatched_after != Some((0, 2))
+        || world.materials.doc_op0_preset_after.as_deref() != Some("carvera_atc_al6063")
+        || world.materials.doc_op0_status_after != Some(OperationStatus::Dirty)
+    {
+        return Err(StepError::Assertion(
+            "document-level preset matching must update the unmatched operation to carvera_atc_al6063 and mark it Dirty"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_mixed_project_manual_overrides_retained(world: &mut BddWorld) -> Result<(), StepError> {
     let expected_doc_rpm = world
         .materials
         .expected_doc_rpm
@@ -459,25 +491,29 @@ fn then_apply_matching_presets_updates_mixed_project(
         .materials
         .expected_doc_feed
         .ok_or_else(|| StepError::MissingState("expected_doc_feed".to_string()))?;
-    if world.materials.doc_unmatched_before != Some((1, 2))
-        || world.materials.doc_updated_count != Some(1)
-        || world.materials.doc_unmatched_after != Some((0, 2))
-        || world.materials.doc_op0_preset_after.as_deref() != Some("carvera_atc_al6063")
-        || world
-            .materials
-            .doc_op0_rpm_after
-            .is_none_or(|r| (r - expected_doc_rpm).abs() > 1e-6)
+    if world
+        .materials
+        .doc_op0_rpm_after
+        .is_none_or(|r| (r - expected_doc_rpm).abs() > 1e-6)
         || world
             .materials
             .doc_op0_feed_after
             .is_none_or(|f| (f - expected_doc_feed).abs() > 1e-6)
-        || world.materials.doc_op0_status_after != Some(OperationStatus::Dirty)
-        || world.materials.doc_op1_status_after != Some(OperationStatus::Clean)
     {
-        return Err(StepError::Assertion(
-            "document-level preset matching must update unmatched op, preserve overrides, and keep matched op Clean"
-                .to_string(),
-        ));
+        return Err(StepError::Assertion(format!(
+            "document-level preset matching must preserve manual overrides (expected rpm={expected_doc_rpm}, feed={expected_doc_feed}; got rpm={:?}, feed={:?})",
+            world.materials.doc_op0_rpm_after, world.materials.doc_op0_feed_after
+        )));
+    }
+    Ok(())
+}
+
+fn then_mixed_project_matched_ops_remain_clean(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.materials.doc_op1_status_after != Some(OperationStatus::Clean) {
+        return Err(StepError::Assertion(format!(
+            "already-matched operation must remain Clean, got {:?}",
+            world.materials.doc_op1_status_after
+        )));
     }
     Ok(())
 }

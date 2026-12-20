@@ -92,8 +92,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_link_keepout_and_regenerate_toolpaths,
     );
     reg.then(
-        "editing the second operation reuses the first operation's generated toolpath while regenerating only the second operation",
-        then_second_op_edit_reuses_first_op_toolpath,
+        "the first operation retains its cached generated toolpath",
+        then_first_op_retains_cached_toolpath,
+    );
+    reg.then(
+        "only the second operation regenerates a new toolpath",
+        then_second_op_regenerates_new_toolpath,
     );
     reg.then(
         "linking the keep-out region invalidates prior hashes and regenerates Clean non-empty toolpaths for every affected operation",
@@ -618,15 +622,9 @@ fn when_link_keepout_and_regenerate_toolpaths(world: &mut BddWorld) -> Result<()
 
 /// Verifies editing Op 2 dirtied ONLY Op 2, preserved Op 1's hash/cache hit/toolpath Arc,
 /// and regenerated ONLY Op 2 with updated geometry.
-pub fn verify_selective_single_op_cache_reuse(
+pub fn verify_first_op_retains_cached_toolpath(
     obs: &SelectiveRegenObservation,
 ) -> Result<(), StepError> {
-    if !obs.dirty_ids_after_op1_edit.contains(&obs.op1_id) {
-        return Err(StepError::Assertion(format!(
-            "editing '{}' did not mark it dirty: {:?}",
-            obs.op1_id, obs.dirty_ids_after_op1_edit
-        )));
-    }
     if obs.dirty_ids_after_op1_edit.contains(&obs.op0_id) {
         return Err(StepError::Assertion(format!(
             "editing '{}' unexpectedly invalidated unaffected op '{}': {:?}",
@@ -639,31 +637,16 @@ pub fn verify_selective_single_op_cache_reuse(
                 .to_string(),
         ));
     }
-    if obs.op1_hash_after_edit == obs.op1_before.hash {
-        return Err(StepError::Assertion(
-            "edited second operation input hash did not change".to_string(),
-        ));
-    }
     if !obs.op0_cache_hit_after_edit || obs.op0_status_after_edit != OperationStatus::Clean {
         return Err(StepError::Assertion(format!(
             "expected unaffected op '{}' to remain Clean & cached after op2 edit (hit={}, status={:?})",
             obs.op0_id, obs.op0_cache_hit_after_edit, obs.op0_status_after_edit
         )));
     }
-    if obs.op1_cache_hit_after_edit || obs.op1_status_after_edit != OperationStatus::Dirty {
-        return Err(StepError::Assertion(format!(
-            "expected edited op '{}' to be Dirty & cache miss (hit={}, status={:?})",
-            obs.op1_id, obs.op1_cache_hit_after_edit, obs.op1_status_after_edit
-        )));
-    }
     let op0_gen2 = obs
         .op0_after_gen2
         .as_ref()
         .ok_or_else(|| StepError::MissingState("op0_after_gen2".to_string()))?;
-    let op1_gen2 = obs
-        .op1_after_gen2
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("op1_after_gen2".to_string()))?;
     if !obs.op0_arc_reused_after_gen2
         || op0_gen2.hash != obs.op0_before.hash
         || op0_gen2.segment_count != obs.op0_before.segment_count
@@ -676,6 +659,33 @@ pub fn verify_selective_single_op_cache_reuse(
             obs.op0_before.segment_count
         )));
     }
+    Ok(())
+}
+
+pub fn verify_second_op_regenerates_new_toolpath(
+    obs: &SelectiveRegenObservation,
+) -> Result<(), StepError> {
+    if !obs.dirty_ids_after_op1_edit.contains(&obs.op1_id) {
+        return Err(StepError::Assertion(format!(
+            "editing '{}' did not mark it dirty: {:?}",
+            obs.op1_id, obs.dirty_ids_after_op1_edit
+        )));
+    }
+    if obs.op1_hash_after_edit == obs.op1_before.hash {
+        return Err(StepError::Assertion(
+            "edited second operation input hash did not change".to_string(),
+        ));
+    }
+    if obs.op1_cache_hit_after_edit || obs.op1_status_after_edit != OperationStatus::Dirty {
+        return Err(StepError::Assertion(format!(
+            "expected edited op '{}' to be Dirty & cache miss (hit={}, status={:?})",
+            obs.op1_id, obs.op1_cache_hit_after_edit, obs.op1_status_after_edit
+        )));
+    }
+    let op1_gen2 = obs
+        .op1_after_gen2
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("op1_after_gen2".to_string()))?;
     if !obs.op1_arc_changed_after_gen2
         || op1_gen2.hash != obs.op1_hash_after_edit
         || op1_gen2.segment_count == 0
@@ -693,6 +703,14 @@ pub fn verify_selective_single_op_cache_reuse(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_selective_single_op_cache_reuse(
+    obs: &SelectiveRegenObservation,
+) -> Result<(), StepError> {
+    verify_first_op_retains_cached_toolpath(obs)?;
+    verify_second_op_regenerates_new_toolpath(obs)
 }
 
 /// Verifies linking a keep-out region invalidated both affected operations' input hashes and
@@ -750,7 +768,16 @@ pub fn verify_keepout_regenerated_affected_ops(
     Ok(())
 }
 
-fn then_second_op_edit_reuses_first_op_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
+fn capture_selective_regen_gen2_if_needed(world: &mut BddWorld) -> Result<(), StepError> {
+    let already_captured = world
+        .project_state
+        .p45_m3
+        .selective_regen
+        .as_ref()
+        .is_some_and(|o| o.op0_after_gen2.is_some() && o.op1_after_gen2.is_some());
+    if already_captured {
+        return Ok(());
+    }
     let project = world
         .project
         .as_ref()
@@ -769,7 +796,29 @@ fn then_second_op_edit_reuses_first_op_toolpath(world: &mut BddWorld) -> Result<
         !Arc::ptr_eq(&obs.op1_before.toolpath, &op1_after_gen2.toolpath);
     obs.op0_after_gen2 = Some(op0_after_gen2);
     obs.op1_after_gen2 = Some(op1_after_gen2);
-    verify_selective_single_op_cache_reuse(obs)
+    Ok(())
+}
+
+fn then_first_op_retains_cached_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
+    capture_selective_regen_gen2_if_needed(world)?;
+    let obs = world
+        .project_state
+        .p45_m3
+        .selective_regen
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p45_m3.selective_regen".to_string()))?;
+    verify_first_op_retains_cached_toolpath(obs)
+}
+
+fn then_second_op_regenerates_new_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
+    capture_selective_regen_gen2_if_needed(world)?;
+    let obs = world
+        .project_state
+        .p45_m3
+        .selective_regen
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p45_m3.selective_regen".to_string()))?;
+    verify_second_op_regenerates_new_toolpath(obs)
 }
 
 fn then_keepout_regenerates_affected_ops_cleanly(world: &mut BddWorld) -> Result<(), StepError> {

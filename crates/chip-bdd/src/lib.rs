@@ -353,38 +353,50 @@ fn run_scenario_once_with_driver_traced_profiled(
         }
         let t_step = Instant::now();
         world.value_log.set_current_step(idx);
-        let resolved_text = match vars::interpolate_step_text(step.text, &world.vars) {
-            Ok(s) => s,
-            Err(error) => {
-                world.record_resolved_step(idx, step.kind, step.text, step.text);
-                if let Some(prefix_cache) = cache.as_deref_mut() {
-                    prefix_cache.record_scenario_outcome(
-                        driver_kind,
-                        given_len,
-                        reused_given_steps,
-                        executed_given_steps,
-                        bypassed_ineligible,
-                    );
+        let is_var_decl =
+            step.kind == StepKind::Given && vars::parse_var_decl_step(step.text).is_some();
+        let resolved_text = if is_var_decl {
+            vars::interpolate_step_text(step.text, &world.vars)
+                .unwrap_or_else(|_| step.text.to_string())
+        } else {
+            match vars::interpolate_step_text(step.text, &world.vars) {
+                Ok(s) => s,
+                Err(error) => {
+                    world.record_resolved_step(idx, step.kind, step.text, step.text);
+                    if let Some(prefix_cache) = cache.as_deref_mut() {
+                        prefix_cache.record_scenario_outcome(
+                            driver_kind,
+                            given_len,
+                            reused_given_steps,
+                            executed_given_steps,
+                            bypassed_ineligible,
+                        );
+                    }
+                    return Err(Box::new(ScenarioFailure {
+                        driver: driver_kind,
+                        scenario_id: spec.id,
+                        file_path: spec.file_path,
+                        scenario_name: spec.scenario_name,
+                        base_seed,
+                        iteration,
+                        scenario_seed,
+                        failing_step_idx: idx,
+                        failing_step: *step,
+                        error,
+                        param_table: world.rng.format_param_table(),
+                        value_log: world.value_log.format_block(),
+                    }));
                 }
-                return Err(Box::new(ScenarioFailure {
-                    driver: driver_kind,
-                    scenario_id: spec.id,
-                    file_path: spec.file_path,
-                    scenario_name: spec.scenario_name,
-                    base_seed,
-                    iteration,
-                    scenario_seed,
-                    failing_step_idx: idx,
-                    failing_step: *step,
-                    error,
-                    param_table: world.rng.format_param_table(),
-                    value_log: world.value_log.format_block(),
-                }));
             }
         };
         world.record_resolved_step(idx, step.kind, step.text, resolved_text.as_str());
 
-        let resolved = match registry.resolve(step.kind, &resolved_text) {
+        let resolve_input = if is_var_decl {
+            step.text
+        } else {
+            resolved_text.as_str()
+        };
+        let resolved = match registry.resolve(step.kind, resolve_input) {
             Ok(r) => r,
             Err(error) => {
                 if let Some(prefix_cache) = cache.as_deref_mut() {

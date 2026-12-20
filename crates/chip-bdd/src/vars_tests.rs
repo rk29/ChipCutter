@@ -18,6 +18,7 @@ use crate::{
     run_scenario_once_with_driver_traced,
     template::CompiledTemplate,
     vars::{
+        CANONICAL_DISTINCT_FLOAT_VAR_STEP, CANONICAL_DISTINCT_INT_VAR_STEP,
         CANONICAL_FLOAT_VAR_STEP, CANONICAL_INT_VAR_STEP, eval_var_expr, extract_var_references,
         format_clean_f64, interpolate_step_text, parse_var_decl_step,
     },
@@ -194,6 +195,18 @@ fn interpolation_and_safe_arithmetic_evaluate_and_reject_errors() {
             name: "dx".to_string(),
             low: 55.0,
             high: 95.0,
+            not_equal_to: None,
+        })
+    );
+    assert_eq!(
+        parse_var_decl_step(
+            r#"a variable "dy" with an arbitrary value between 45 and 85 that is not equal to $dx"#
+        ),
+        Some(VarDecl::Float {
+            name: "dy".to_string(),
+            low: 45.0,
+            high: 85.0,
+            not_equal_to: Some("dx".to_string()),
         })
     );
     assert_eq!(
@@ -202,11 +215,35 @@ fn interpolation_and_safe_arithmetic_evaluate_and_reject_errors() {
             name: "rows".to_string(),
             low: 2,
             high: 5,
+            not_equal_to: None,
+        })
+    );
+    assert_eq!(
+        parse_var_decl_step(
+            r#"a variable "cols" with an arbitrary integer between 2 and 5 that is not equal to $rows"#
+        ),
+        Some(VarDecl::Int {
+            name: "cols".to_string(),
+            low: 2,
+            high: 5,
+            not_equal_to: Some("rows".to_string()),
         })
     );
     assert!(
         parse_var_decl_step(r#"a variable "Bad" with an arbitrary value between 1 and 2"#)
             .is_none()
+    );
+    assert!(
+        parse_var_decl_step(
+            r#"a variable "dy" with an arbitrary value between 1 and 2 that is not equal to $Bad"#
+        )
+        .is_none()
+    );
+    assert!(
+        parse_var_decl_step(
+            r#"a variable "dy" with an arbitrary value between 1 and 2 that is not equal to 1.5"#
+        )
+        .is_none()
     );
 }
 
@@ -426,4 +463,147 @@ fn end_to_end_variable_execution_logs_values_and_dumps_on_failure() {
         ),
         Ok(ScenarioOutcome::Passed)
     ));
+}
+
+#[test]
+fn distinct_scenario_variables_guarantee_inequality_log_exclusion_and_reject_errors() {
+    // 1. Float and integer distinct draws across many seeds & narrow ranges must always differ.
+    for iter in 0..40 {
+        let mut rng = GenCtx::for_scenario("demo::distinct", DEFAULT_BASE_SEED, iter);
+        let mut vars = ScenarioVars::new();
+        let (gx, _) = vars
+            .declare_float("gap_x", 10.0, 10.01, &mut rng)
+            .unwrap_or_else(|e| panic!("gap_x failed: {e}"));
+        let (gy, gy_range) = vars
+            .declare_float_distinct("gap_y", 10.0, 10.01, "gap_x", &mut rng)
+            .unwrap_or_else(|e| panic!("gap_y failed: {e}"));
+        assert_ne!(
+            format_clean_f64(gx),
+            format_clean_f64(gy),
+            "float distinct draw collided at iter={iter}"
+        );
+        assert!(gy_range.contains("!= $gap_x"));
+
+        let (rows, _) = vars
+            .declare_int("rows", 2, 3, &mut rng)
+            .unwrap_or_else(|e| panic!("rows failed: {e}"));
+        let (cols, cols_range) = vars
+            .declare_int_distinct("cols", 2, 3, "rows", &mut rng)
+            .unwrap_or_else(|e| panic!("cols failed: {e}"));
+        assert_ne!(rows, cols, "int distinct draw collided at iter={iter}");
+        assert!(cols_range.contains("!= $rows"));
+    }
+
+    // 2. Undeclared `$<other>` fails with StepError::MissingState.
+    let mut rng = GenCtx::for_scenario("demo::distinct_err", DEFAULT_BASE_SEED, 0);
+    let mut vars = ScenarioVars::new();
+    assert!(matches!(
+        vars.declare_float_distinct("gap_y", 10.0, 16.0, "missing_x", &mut rng),
+        Err(StepError::MissingState(_))
+    ));
+    assert!(matches!(
+        vars.declare_int_distinct("cols", 2, 5, "missing_rows", &mut rng),
+        Err(StepError::MissingState(_))
+    ));
+
+    // 3. Impossible range fails cleanly with StepError::InvalidParameter.
+    let _ = vars.insert_fixed("fixed_int", VarValue::Int(5), "[5..5]");
+    assert!(matches!(
+        vars.declare_int_distinct("other_int", 5, 5, "fixed_int", &mut rng),
+        Err(StepError::InvalidParameter(_))
+    ));
+    let _ = vars.insert_fixed("fixed_f", VarValue::Float(10.0), "[10..10]");
+    assert!(matches!(
+        vars.declare_float_distinct("other_f", 10.0, 10.00001, "fixed_f", &mut rng),
+        Err(StepError::InvalidParameter(_))
+    ));
+
+    // 4. End-to-end execution logs exclusion range and maps to distinct canonical steps.
+    fn then_check_distinct(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
+        let gx = args.var_num("gx")?;
+        let gy = args.var_num("gy")?;
+        let r = args.var_int("r")?;
+        let c = args.var_int("c")?;
+        if (gx - gy).abs() <= 1e-9 || r == c {
+            return Err(StepError::Assertion("expected distinct values".into()));
+        }
+        world.record_observation("distinct_ok", format!("{gx} != {gy}, {r} != {c}"));
+        Ok(())
+    }
+
+    let mut reg = StepRegistry::new();
+    reg.register_builtin_var_steps();
+    reg.when("I trigger distinct check", |_| Ok(()));
+    reg.then_template(
+        "values {gx:VarNum} and {gy:VarNum} and counts {r:VarInt} and {c:VarInt} are distinct",
+        then_check_distinct,
+    );
+
+    const DISTINCT_STEPS: &[StepSpec] = &[
+        StepSpec {
+            kind: StepKind::Given,
+            text: r#"a variable "gap_x" with an arbitrary value between 10 and 16"#,
+        },
+        StepSpec {
+            kind: StepKind::Given,
+            text: r#"a variable "gap_y" with an arbitrary value between 10 and 16 that is not equal to $gap_x"#,
+        },
+        StepSpec {
+            kind: StepKind::Given,
+            text: r#"a variable "rows" with an arbitrary integer between 2 and 4"#,
+        },
+        StepSpec {
+            kind: StepKind::Given,
+            text: r#"a variable "cols" with an arbitrary integer between 2 and 4 that is not equal to $rows"#,
+        },
+        StepSpec {
+            kind: StepKind::When,
+            text: "I trigger distinct check",
+        },
+        StepSpec {
+            kind: StepKind::Then,
+            text: "values $gap_x and $gap_y and counts $rows and $cols are distinct",
+        },
+    ];
+    let spec = ScenarioSpec {
+        id: "vars_tests::distinct_e2e",
+        file_path: "behavior/test/distinct.feature",
+        feature_name: "Distinct Variables",
+        feature_description: "As a CNC Machinist",
+        tags: &[],
+        execution_mode: ExecutionMode::Active,
+        scenario_name: "Draws distinct float and integer pairs",
+        outline_name: None,
+        example_row: None,
+        steps: DISTINCT_STEPS,
+    };
+
+    assert!(reg.audit_scenarios(&[spec]).is_ok());
+    let stats = reg.step_reuse_stats(&[spec]);
+    assert!(
+        stats
+            .canonical_counts
+            .iter()
+            .any(|e| e.canonical == CANONICAL_DISTINCT_FLOAT_VAR_STEP && e.count == 1)
+    );
+    assert!(
+        stats
+            .canonical_counts
+            .iter()
+            .any(|e| e.canonical == CANONICAL_DISTINCT_INT_VAR_STEP && e.count == 1)
+    );
+
+    let (_, log) = run_scenario_once_with_driver_traced(
+        &spec,
+        &reg,
+        DriverKind::InProcess,
+        DEFAULT_BASE_SEED,
+        0,
+    )
+    .unwrap_or_else(|f| panic!("distinct scenario failed:\n{f}"));
+    let block = log.format_block();
+    assert!(block.contains("[var]   $gap_y = "));
+    assert!(block.contains("[10..16, != $gap_x ("));
+    assert!(block.contains("[var]   $cols = "));
+    assert!(block.contains("[2..4, != $rows ("));
 }

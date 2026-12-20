@@ -435,6 +435,39 @@ class TestBddCoverageAndAreaExtraction(unittest.TestCase):
         self.assertIsNone(tpl.match_text("I array abc by 2 at spacing 74.25 mm", {}))
         self.assertIsNone(tpl.match_text("I array 3 by 2 at spacing xyz mm", {}))
 
+    def test_distinct_var_decl_canonicalization(self) -> None:
+        exact = Counter(
+            {
+                ("Given", 'a variable "gap_x" with an arbitrary value between 10 and 16'): 1,
+                (
+                    "Given",
+                    'a variable "gap_y" with an arbitrary value between 10 and 16 that is not equal to $gap_x',
+                ): 2,
+                ("Given", 'a variable "rows" with an arbitrary integer between 2 and 5'): 1,
+                (
+                    "Given",
+                    'a variable "cols" with an arbitrary integer between 2 and 5 that is not equal to $rows',
+                ): 1,
+            }
+        )
+        stats = up.compute_step_reuse_stats_dict(
+            total_scenarios=1,
+            active_scenarios=1,
+            ignored_scenarios=0,
+            disabled_scenarios=0,
+            exact_counts=exact,
+            templates=[("When", "I trigger {n:usize} check(s)")],
+            param_types={},
+        )
+        by_key = {
+            (e["kind"], e["canonical"]): (e["count"], e["is_template"])
+            for e in stats["canonical_counts"]
+        }
+        self.assertEqual(by_key[("Given", up.CANONICAL_FLOAT_VAR_STEP)], (1, False))
+        self.assertEqual(by_key[("Given", up.CANONICAL_DISTINCT_FLOAT_VAR_STEP)], (2, False))
+        self.assertEqual(by_key[("Given", up.CANONICAL_INT_VAR_STEP)], (1, False))
+        self.assertEqual(by_key[("Given", up.CANONICAL_DISTINCT_INT_VAR_STEP)], (1, False))
+
 
 class TestLiveRustPythonParityGate(unittest.TestCase):
     def test_live_parity_matches_bdd_report_exactly(self) -> None:

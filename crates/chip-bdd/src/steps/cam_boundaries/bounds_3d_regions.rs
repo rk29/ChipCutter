@@ -21,12 +21,20 @@ use crate::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
-        "the model bounding-box boundary applies signed per-side offsets while preserving sharp corners",
+        "the model bounding-box boundary applies signed per-side offsets",
         then_model_bounding_box_applies_signed_offsets,
     );
     reg.then(
-        "the 3D Adaptive roughing toolpath clears the concave exterior bays while stopping short of the extended stock ends",
-        then_model_bounding_box_clears_bays_stops_short,
+        "the model bounding-box boundary preserves sharp corners",
+        then_model_bounding_box_preserves_sharp_corners,
+    );
+    reg.then(
+        "the 3D Adaptive roughing toolpath clears the concave exterior bays",
+        then_model_bounding_box_clears_concave_bays,
+    );
+    reg.then(
+        "the 3D Adaptive roughing toolpath stops short of the extended stock ends",
+        then_model_bounding_box_stops_short_of_stock_ends,
     );
     reg.then(
         "toolpath generation produces no invalid cutting passes for the collapsed boundary",
@@ -44,7 +52,26 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 // ── ModelBoundingBox Per-Side Offsets & Concave Bay Clearing ─────────────────────────────────────
 
-fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Result<(), StepError> {
+struct ModelBboxBoundaryEval {
+    half_x: f64,
+    tool_r: f64,
+    x_neg_off: f64,
+    x_pos_off: f64,
+    bay_probe: DVec2,
+    nom_warnings_empty: bool,
+    nom_regions_len: usize,
+    nom_outer_segs: usize,
+    nom_contains_bay: bool,
+    sil_contains_bay: bool,
+    sides_warnings_empty: bool,
+    sides_nom_regions_len: usize,
+    sides_eff_regions_len: usize,
+    sides_eff_outer_segs: usize,
+    nb_bounds: Option<(f64, f64)>,
+    eb_bounds: Option<(f64, f64)>,
+}
+
+fn resolve_model_bbox_boundary_pair(world: &BddWorld) -> Result<ModelBboxBoundaryEval, StepError> {
     let features = world.cursor.require_model_features()?;
     let half_x = features.half_size_xy().x;
     let y_end = features
@@ -83,7 +110,6 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
     let surface = SurfaceMesh3D::from_cad_document(doc, &[], &resolved.frame);
     let empty_sel = ExtractedSelectionSummary::default();
 
-    // 1. Nominal ModelBoundingBox has crisp 4-segment rectangle containing concave exterior bay
     let cfg_nom = MachiningBoundaryConfig::new(
         MachiningBoundaryMode::ModelBoundingBox,
         ToolContainmentMode::ToolCenterOnBoundary,
@@ -91,20 +117,6 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
     );
     let res_nom =
         resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg_nom, tool_r);
-    if !res_nom.warnings.is_empty()
-        || res_nom.nominal_region.regions.len() != 1
-        || res_nom.nominal_region.regions[0].outer_ccw.segments.len() != 4
-    {
-        return Err(StepError::Assertion(
-            "ModelBoundingBox must emit a warning-free 4-segment rectangle".to_string(),
-        ));
-    }
-    let bay_probe = DVec2::new(0.0, y_end - 0.45 * bay_depth);
-    if !res_nom.nominal_region.contains_point(bay_probe) {
-        return Err(StepError::Assertion(format!(
-            "ModelBoundingBox must contain concave bay probe {bay_probe:?}"
-        )));
-    }
     let res_sil = resolve_3d_boundary_config_detailed(
         &surface,
         &resolved,
@@ -116,13 +128,6 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
         ),
         tool_r,
     );
-    if res_sil.nominal_region.contains_point(bay_probe) {
-        return Err(StepError::Assertion(format!(
-            "sanity check failed: {bay_probe:?} should sit outside ModelSilhouette"
-        )));
-    }
-
-    // 2. Signed per-side offsets + uniform offset preserve crisp 4-segment rectangle corners
     let mut cfg_sides = MachiningBoundaryConfig::new(
         MachiningBoundaryMode::ModelBoundingBox,
         ToolContainmentMode::ToolOutsideBoundary,
@@ -134,34 +139,100 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
     cfg_sides.model_bounds_offset_y_pos = ParamLength::from_mm(y_pos_off);
     let res_sides =
         resolve_3d_boundary_config_detailed(&surface, &resolved, &empty_sel, &cfg_sides, tool_r);
-    if !res_sides.warnings.is_empty()
-        || res_sides.effective_region.regions.len() != 1
-        || res_sides.effective_region.regions[0]
-            .outer_ccw
-            .segments
-            .len()
-            != 4
-    {
+
+    let bay_probe = DVec2::new(0.0, y_end - 0.45 * bay_depth);
+    let nb_bounds = res_sides.nominal_region.regions.first().map(|r| {
+        let b = r.outer_ccw.exact_aabb();
+        (b.min.x, b.max.x)
+    });
+    let eb_bounds = res_sides.effective_region.regions.first().map(|r| {
+        let b = r.outer_ccw.exact_aabb();
+        (b.min.x, b.max.x)
+    });
+
+    Ok(ModelBboxBoundaryEval {
+        half_x,
+        tool_r,
+        x_neg_off,
+        x_pos_off,
+        bay_probe,
+        nom_warnings_empty: res_nom.warnings.is_empty(),
+        nom_regions_len: res_nom.nominal_region.regions.len(),
+        nom_outer_segs: res_nom
+            .nominal_region
+            .regions
+            .first()
+            .map_or(0, |r| r.outer_ccw.segments.len()),
+        nom_contains_bay: res_nom.nominal_region.contains_point(bay_probe),
+        sil_contains_bay: res_sil.nominal_region.contains_point(bay_probe),
+        sides_warnings_empty: res_sides.warnings.is_empty(),
+        sides_nom_regions_len: res_sides.nominal_region.regions.len(),
+        sides_eff_regions_len: res_sides.effective_region.regions.len(),
+        sides_eff_outer_segs: res_sides
+            .effective_region
+            .regions
+            .first()
+            .map_or(0, |r| r.outer_ccw.segments.len()),
+        nb_bounds,
+        eb_bounds,
+    })
+}
+
+fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Result<(), StepError> {
+    let ev = resolve_model_bbox_boundary_pair(world)?;
+
+    if !ev.nom_contains_bay {
+        return Err(StepError::Assertion(format!(
+            "ModelBoundingBox must contain concave bay probe {:?}",
+            ev.bay_probe
+        )));
+    }
+    if ev.sil_contains_bay {
+        return Err(StepError::Assertion(format!(
+            "sanity check failed: {:?} should sit outside ModelSilhouette",
+            ev.bay_probe
+        )));
+    }
+    let (Some((nb_min_x, nb_max_x)), Some((eb_min_x, eb_max_x))) = (ev.nb_bounds, ev.eb_bounds)
+    else {
         return Err(StepError::Assertion(
-            "per-side offset ModelBoundingBox must preserve 4-segment sharp corners".to_string(),
+            "per-side offset ModelBoundingBox must produce a single region".to_string(),
+        ));
+    };
+    if ev.sides_nom_regions_len != 1 || ev.sides_eff_regions_len != 1 {
+        return Err(StepError::Assertion(
+            "per-side offset ModelBoundingBox must produce a single region".to_string(),
         ));
     }
-    let nb = res_sides.nominal_region.regions[0].outer_ccw.exact_aabb();
-    let eb = res_sides.effective_region.regions[0].outer_ccw.exact_aabb();
-    let delta = tool_r + 1.0;
-    if (nb.min.x - (-half_x - x_neg_off)).abs() > 1e-2
-        || (nb.max.x - (half_x + x_pos_off)).abs() > 1e-2
-        || (eb.min.x - (nb.min.x - delta)).abs() > 1e-2
-        || (eb.max.x - (nb.max.x + delta)).abs() > 1e-2
+    let delta = ev.tool_r + 1.0;
+    if (nb_min_x - (-ev.half_x - ev.x_neg_off)).abs() > 1e-2
+        || (nb_max_x - (ev.half_x + ev.x_pos_off)).abs() > 1e-2
+        || (eb_min_x - (nb_min_x - delta)).abs() > 1e-2
+        || (eb_max_x - (nb_max_x + delta)).abs() > 1e-2
     {
         return Err(StepError::Assertion(format!(
-            "per-side/effective ModelBoundingBox AABB mismatch: nb={nb:?}, eb={eb:?}"
+            "per-side/effective ModelBoundingBox AABB mismatch: nb=({nb_min_x:.3}..{nb_max_x:.3}), eb=({eb_min_x:.3}..{eb_max_x:.3})"
         )));
     }
     Ok(())
 }
 
-fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_model_bounding_box_preserves_sharp_corners(world: &mut BddWorld) -> Result<(), StepError> {
+    let ev = resolve_model_bbox_boundary_pair(world)?;
+    if !ev.nom_warnings_empty || ev.nom_regions_len != 1 || ev.nom_outer_segs != 4 {
+        return Err(StepError::Assertion(
+            "ModelBoundingBox must emit a warning-free 4-segment rectangle".to_string(),
+        ));
+    }
+    if !ev.sides_warnings_empty || ev.sides_eff_regions_len != 1 || ev.sides_eff_outer_segs != 4 {
+        return Err(StepError::Assertion(
+            "per-side offset ModelBoundingBox must preserve 4-segment sharp corners".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_model_bounding_box_clears_concave_bays(world: &mut BddWorld) -> Result<(), StepError> {
     let features = world.cursor.require_model_features()?;
     let half_x = features.half_size_xy().x;
     let y_end = features
@@ -172,11 +243,6 @@ fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Resu
         .ok_or_else(|| StepError::MissingState("ModelFeatures.bay_depth_mm".to_string()))?;
 
     let (rough_s, rough_o) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
-    let tool_r = world
-        .cursor
-        .op_params((rough_s, rough_o))
-        .and_then(|p| p.tool_radius_mm)
-        .ok_or_else(|| StepError::MissingState("PrimaryRough tool_radius_mm".to_string()))?;
     let tp_rough = cached_toolpath(world, rough_s, rough_o, "PrimaryRough")?;
 
     let bay_y_thresh = y_end - bay_depth + 2.0;
@@ -190,6 +256,22 @@ fn then_model_bounding_box_clears_bays_stops_short(world: &mut BddWorld) -> Resu
             "Adaptive3D with ModelBoundingBox did not clear concave exterior bays".to_string(),
         ));
     }
+    Ok(())
+}
+
+fn then_model_bounding_box_stops_short_of_stock_ends(
+    world: &mut BddWorld,
+) -> Result<(), StepError> {
+    let features = world.cursor.require_model_features()?;
+    let half_x = features.half_size_xy().x;
+    let (rough_s, rough_o) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    let tool_r = world
+        .cursor
+        .op_params((rough_s, rough_o))
+        .and_then(|p| p.tool_radius_mm)
+        .ok_or_else(|| StepError::MissingState("PrimaryRough tool_radius_mm".to_string()))?;
+    let tp_rough = cached_toolpath(world, rough_s, rough_o, "PrimaryRough")?;
+
     let max_abs_x = tp_rough
         .segments_wcs
         .iter()

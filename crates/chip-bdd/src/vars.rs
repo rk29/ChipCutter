@@ -19,6 +19,12 @@ pub const CANONICAL_FLOAT_VAR_STEP: &str =
 pub const CANONICAL_INT_VAR_STEP: &str =
     r#"a variable "<name>" with an arbitrary integer between <low> and <high>"#;
 
+/// Canonical step text used in statistics/diagnostics for continuous-range distinct scenario variables.
+pub const CANONICAL_DISTINCT_FLOAT_VAR_STEP: &str = r#"a variable "<name>" with an arbitrary value between <low> and <high> that is not equal to $<other>"#;
+
+/// Canonical step text used in statistics/diagnostics for integer-range distinct scenario variables.
+pub const CANONICAL_DISTINCT_INT_VAR_STEP: &str = r#"a variable "<name>" with an arbitrary integer between <low> and <high> that is not equal to $<other>"#;
+
 /// Typed value bound to a named scenario variable in [`ScenarioVars`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VarValue {
@@ -173,6 +179,193 @@ impl ScenarioVars {
         Ok((val, range))
     }
 
+    /// Declares a floating-point variable drawn deterministically in `[low, high]` via `rng` that
+    /// is guaranteed not equal to an already-declared variable `$exclude_var`.
+    ///
+    /// Retries via `rng` and falls back to a deterministic shift within `[low, high]` if needed.
+    /// Fails with [`StepError::MissingState`] if `$exclude_var` is undeclared and
+    /// [`StepError::InvalidParameter`] if `[low, high]` contains no quantized value distinct from
+    /// `$exclude_var`.
+    pub fn declare_float_distinct(
+        &mut self,
+        name: &str,
+        low: f64,
+        high: f64,
+        exclude_var: &str,
+        rng: &mut GenCtx,
+    ) -> Result<(f64, String), StepError> {
+        if !is_valid_var_name(name) {
+            return Err(StepError::InvalidParameter(format!(
+                "invalid scenario variable name `{name}` (must match `^[a-z][a-z0-9_]*$`)"
+            )));
+        }
+        if self.values.contains_key(name) {
+            return Err(StepError::InvalidParameter(format!(
+                "duplicate scenario variable declaration `${name}` (variable shadowing is forbidden)"
+            )));
+        }
+        if !low.is_finite() || !high.is_finite() || low >= high {
+            return Err(StepError::InvalidParameter(format!(
+                "invalid float variable range for `${name}`: expected finite low < high, got [{low}..{high}]"
+            )));
+        }
+        let other_val = self
+            .get(exclude_var)
+            .ok_or_else(|| undeclared_var_err(exclude_var))?;
+        let other_f64 = other_val.as_f64();
+        let other_formatted = format_clean_f64(other_f64);
+
+        let span = high - low;
+        let step = if span >= 1.0 {
+            0.01
+        } else if span >= 0.01 {
+            0.001
+        } else {
+            0.0001
+        };
+        let scale = 1.0 / step;
+        let quantize = |raw: f64| ((raw * scale).round() / scale).clamp(low, high);
+        let is_distinct = |cand: f64| {
+            (low..=high).contains(&cand)
+                && (cand - other_f64).abs() > 1e-9
+                && format_clean_f64(cand) != other_formatted
+        };
+
+        let steps = ((high - low) / step).floor() as u64;
+        let mut chosen = None;
+        for _ in 0..32 {
+            let idx = if steps == 0 {
+                0
+            } else {
+                rng.next_u64() % (steps + 1)
+            };
+            let cand = quantize(low + (idx as f64) * step);
+            if is_distinct(cand) {
+                chosen = Some(cand);
+                break;
+            }
+        }
+
+        if chosen.is_none() {
+            for cand in [
+                quantize(other_f64 + step),
+                quantize(other_f64 - step),
+                quantize(low),
+                quantize(high),
+                quantize(0.5 * (low + high)),
+                low,
+                high,
+            ] {
+                if is_distinct(cand) {
+                    chosen = Some(cand);
+                    break;
+                }
+            }
+        }
+
+        let Some(val) = chosen else {
+            return Err(StepError::InvalidParameter(format!(
+                "impossible distinct float variable range for `${name}`: [{}..{}] contains no value distinct from `${exclude_var}` ({other_val})",
+                format_clean_f64(low),
+                format_clean_f64(high),
+            )));
+        };
+
+        rng.record_param(format!("var.{name}"), format!("{val:.4}"));
+        let range = format!(
+            "[{}..{}, != ${exclude_var} ({other_val})]",
+            format_clean_f64(low),
+            format_clean_f64(high)
+        );
+        self.values.insert(name.to_string(), VarValue::Float(val));
+        self.bounds.insert(name.to_string(), range.clone());
+        Ok((val, range))
+    }
+
+    /// Declares an integer variable drawn deterministically in `[low, high]` (inclusive) via `rng`
+    /// that is guaranteed not equal to an already-declared variable `$exclude_var`.
+    ///
+    /// Retries via `rng` and falls back to a deterministic shift within `[low, high]` if needed.
+    /// Fails with [`StepError::MissingState`] if `$exclude_var` is undeclared and
+    /// [`StepError::InvalidParameter`] if `[low, high]` contains no integer distinct from
+    /// `$exclude_var`.
+    pub fn declare_int_distinct(
+        &mut self,
+        name: &str,
+        low: i64,
+        high: i64,
+        exclude_var: &str,
+        rng: &mut GenCtx,
+    ) -> Result<(i64, String), StepError> {
+        if !is_valid_var_name(name) {
+            return Err(StepError::InvalidParameter(format!(
+                "invalid scenario variable name `{name}` (must match `^[a-z][a-z0-9_]*$`)"
+            )));
+        }
+        if self.values.contains_key(name) {
+            return Err(StepError::InvalidParameter(format!(
+                "duplicate scenario variable declaration `${name}` (variable shadowing is forbidden)"
+            )));
+        }
+        if low > high {
+            return Err(StepError::InvalidParameter(format!(
+                "invalid integer variable range for `${name}`: expected low <= high, got [{low}..{high}]"
+            )));
+        }
+        let other_val = self
+            .get(exclude_var)
+            .ok_or_else(|| undeclared_var_err(exclude_var))?;
+        let excluded_int: Option<i64> = match other_val {
+            VarValue::Int(v) => Some(v),
+            VarValue::Float(v) => {
+                if v.fract() == 0.0 && v >= (low as f64) && v <= (high as f64) {
+                    Some(v as i64)
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(ex) = excluded_int
+            && low == high
+            && low == ex
+        {
+            return Err(StepError::InvalidParameter(format!(
+                "impossible distinct integer variable range for `${name}`: [{low}..{high}] contains no integer distinct from `${exclude_var}` ({other_val})"
+            )));
+        }
+
+        let span = high.abs_diff(low);
+        let mut chosen = None;
+        for _ in 0..32 {
+            let cand = if span == u64::MAX {
+                rng.next_u64() as i64
+            } else {
+                let offset = rng.next_u64() % (span + 1);
+                low.wrapping_add_unsigned(offset)
+            };
+            if excluded_int != Some(cand) {
+                chosen = Some(cand);
+                break;
+            }
+        }
+
+        let val = match chosen {
+            Some(v) => v,
+            None => match excluded_int {
+                Some(ex) if ex < high => ex + 1,
+                Some(ex) if ex > low => ex - 1,
+                _ => low,
+            },
+        };
+
+        rng.record_param(format!("var.{name}"), val.to_string());
+        let range = format!("[{low}..{high}, != ${exclude_var} ({other_val})]");
+        self.values.insert(name.to_string(), VarValue::Int(val));
+        self.bounds.insert(name.to_string(), range.clone());
+        Ok((val, range))
+    }
+
     /// Directly inserts a variable value (intended for unit tests and snapshot restoration).
     pub fn insert_fixed(
         &mut self,
@@ -256,8 +449,18 @@ fn undeclared_var_err(name: &str) -> StepError {
 /// Parsed form of a canonical `Given a variable "..." ...` declaration step.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VarDecl {
-    Float { name: String, low: f64, high: f64 },
-    Int { name: String, low: i64, high: i64 },
+    Float {
+        name: String,
+        low: f64,
+        high: f64,
+        not_equal_to: Option<String>,
+    },
+    Int {
+        name: String,
+        low: i64,
+        high: i64,
+        not_equal_to: Option<String>,
+    },
 }
 
 impl VarDecl {
@@ -268,11 +471,35 @@ impl VarDecl {
             Self::Float { name, .. } | Self::Int { name, .. } => name.as_str(),
         }
     }
+
+    /// Returns the excluded variable name if declared with `that is not equal to $<other>`.
+    #[must_use]
+    pub fn not_equal_to(&self) -> Option<&str> {
+        match self {
+            Self::Float { not_equal_to, .. } | Self::Int { not_equal_to, .. } => {
+                not_equal_to.as_deref()
+            }
+        }
+    }
 }
 
-/// Parses a normalized or raw `Given` step matching either canonical variable declaration syntax:
+fn split_distinct_suffix(s: &str) -> Option<(&str, Option<String>)> {
+    if let Some((range_part, other_part)) = s.split_once(" that is not equal to ") {
+        let other_name = other_part.trim().strip_prefix('$')?;
+        if !is_valid_var_name(other_name) {
+            return None;
+        }
+        Some((range_part, Some(other_name.to_string())))
+    } else {
+        Some((s, None))
+    }
+}
+
+/// Parses a normalized or raw `Given` step matching any canonical variable declaration syntax:
 /// - `a variable "<name>" with an arbitrary value between <low> and <high>`
+/// - `a variable "<name>" with an arbitrary value between <low> and <high> that is not equal to $<other>`
 /// - `a variable "<name>" with an arbitrary integer between <low> and <high>`
+/// - `a variable "<name>" with an arbitrary integer between <low> and <high> that is not equal to $<other>`
 #[must_use]
 pub fn parse_var_decl_step(text: &str) -> Option<VarDecl> {
     let norm = normalize_step_text(text);
@@ -284,7 +511,8 @@ pub fn parse_var_decl_step(text: &str) -> Option<VarDecl> {
     }
     let after_name = &rest[end_quote + 1..];
 
-    if let Some(range_part) = after_name.strip_prefix(" with an arbitrary value between ") {
+    if let Some(tail) = after_name.strip_prefix(" with an arbitrary value between ") {
+        let (range_part, not_equal_to) = split_distinct_suffix(tail)?;
         let (low_s, high_s) = range_part.split_once(" and ")?;
         let low = low_s.trim().parse::<f64>().ok()?;
         let high = high_s.trim().parse::<f64>().ok()?;
@@ -295,10 +523,12 @@ pub fn parse_var_decl_step(text: &str) -> Option<VarDecl> {
             name: name.to_string(),
             low,
             high,
+            not_equal_to,
         });
     }
 
-    if let Some(range_part) = after_name.strip_prefix(" with an arbitrary integer between ") {
+    if let Some(tail) = after_name.strip_prefix(" with an arbitrary integer between ") {
+        let (range_part, not_equal_to) = split_distinct_suffix(tail)?;
         let (low_s, high_s) = range_part.split_once(" and ")?;
         let low = low_s.trim().parse::<i64>().ok()?;
         let high = high_s.trim().parse::<i64>().ok()?;
@@ -306,6 +536,7 @@ pub fn parse_var_decl_step(text: &str) -> Option<VarDecl> {
             name: name.to_string(),
             low,
             high,
+            not_equal_to,
         });
     }
 
@@ -316,15 +547,51 @@ pub fn parse_var_decl_step(text: &str) -> Option<VarDecl> {
 /// `world.vars`, and recording a [`crate::trace::ValueLogEntry::VarAssigned`] entry.
 pub fn execute_var_decl(world: &mut BddWorld, decl: &VarDecl) -> Result<(), StepError> {
     match decl {
-        VarDecl::Float { name, low, high } => {
+        VarDecl::Float {
+            name,
+            low,
+            high,
+            not_equal_to: None,
+        } => {
             let (val, range) = world
                 .vars
                 .declare_float(name, *low, *high, &mut world.rng)?;
             world.record_var(name.clone(), format_clean_f64(val), range);
             Ok(())
         }
-        VarDecl::Int { name, low, high } => {
+        VarDecl::Float {
+            name,
+            low,
+            high,
+            not_equal_to: Some(other),
+        } => {
+            let (val, range) =
+                world
+                    .vars
+                    .declare_float_distinct(name, *low, *high, other, &mut world.rng)?;
+            world.record_var(name.clone(), format_clean_f64(val), range);
+            Ok(())
+        }
+        VarDecl::Int {
+            name,
+            low,
+            high,
+            not_equal_to: None,
+        } => {
             let (val, range) = world.vars.declare_int(name, *low, *high, &mut world.rng)?;
+            world.record_var(name.clone(), val.to_string(), range);
+            Ok(())
+        }
+        VarDecl::Int {
+            name,
+            low,
+            high,
+            not_equal_to: Some(other),
+        } => {
+            let (val, range) =
+                world
+                    .vars
+                    .declare_int_distinct(name, *low, *high, other, &mut world.rng)?;
             world.record_var(name.clone(), val.to_string(), range);
             Ok(())
         }

@@ -57,8 +57,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_rotary_sim_removes_substantial_material,
     );
     reg.then(
-        "the wrapped pocket spans the expected rotary angle and cut radius while removing stock material",
-        then_wrapped_2d_pocket_span_and_removal,
+        "the wrapped pocket spans the expected rotary angle and cut radius",
+        then_wrapped_2d_pocket_span_and_radius,
+    );
+    reg.then(
+        "the wrapped pocket removes stock material",
+        then_wrapped_2d_pocket_removes_stock,
     );
     reg.then(
         "every indexed operation emits its rotary index angle and retracts to rotary clearance at entry and exit",
@@ -423,17 +427,13 @@ fn then_wrapped_2d_pocket_centerline_locked(world: &mut BddWorld) -> Result<(), 
     )
 }
 
-fn then_wrapped_2d_pocket_span_and_removal(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_wrapped_2d_pocket_span_and_radius(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
         .wrap_pocket
         .as_ref()
         .ok_or_else(|| StepError::MissingState("wrap_pocket".to_string()))?;
     let tp = cached_toolpath(world, 0, 0, "wrapped pocket toolpath")?;
-    let sim = world
-        .driver_sim_results
-        .first()
-        .ok_or_else(|| StepError::MissingState("wrapped pocket sim".to_string()))?;
 
     let mut min_deg = f64::INFINITY;
     let mut max_deg = f64::NEG_INFINITY;
@@ -459,6 +459,14 @@ fn then_wrapped_2d_pocket_span_and_removal(world: &mut BddWorld) -> Result<(), S
             "expected wrapped cut floor radius {expected_floor_r:.3} mm, got {min_r:.3} mm"
         )));
     }
+    Ok(())
+}
+
+fn then_wrapped_2d_pocket_removes_stock(world: &mut BddWorld) -> Result<(), StepError> {
+    let sim = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("wrapped pocket sim".to_string()))?;
     if sim.removed_volume_mm3 <= 300.0 {
         return Err(StepError::Assertion(format!(
             "expected > 300 mm³ removed by wrapped pocket, got {:.1}",

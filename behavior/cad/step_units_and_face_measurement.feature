@@ -6,8 +6,8 @@ Feature: Imperial STEP Unit Conversion and Planar Face Measurement
 
   Scenario: Importing an imperial inch STEP model converts part bounds into millimeters
     Given a variable "w_in" with an arbitrary value between 1.5 and 4.5
-    And a variable "d_in" with an arbitrary value between 1 and 3.5
-    And a variable "h_in" with an arbitrary value between 0.375 and 1.25
+    And a variable "d_in" with an arbitrary value between 1 and 3.5 that is not equal to $w_in
+    And a variable "h_in" with an arbitrary value between 0.375 and 1.25 that is not equal to $d_in
     And an imperial inch STEP model of size $w_in by $d_in by $h_in inches
     When I import the step-model
     Then the imported imperial STEP model has bounding dimensions $(w_in * 25.4) by $(d_in * 25.4) by $(h_in * 25.4) mm within geometric tolerance

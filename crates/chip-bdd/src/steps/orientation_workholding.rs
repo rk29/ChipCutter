@@ -111,8 +111,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_two_setup_carryover_reduces_stock_cleanly,
     );
     reg.then(
-        "Setup 2 model pose reverts to identity while Setup 1 pose remains unchanged",
-        then_undo_restores_setup2_pose,
+        "Setup 2 model pose is at identity",
+        then_setup2_model_pose_is_identity,
+    );
+    reg.then(
+        "Setup 1 model pose remains unchanged",
+        then_setup1_model_pose_remains_unchanged,
     );
 
     reg.given(
@@ -900,13 +904,39 @@ fn then_two_setup_carryover_reduces_stock_cleanly(world: &mut BddWorld) -> Resul
 }
 
 fn then_undo_restores_setup2_pose(world: &mut BddWorld) -> Result<(), StepError> {
+    then_setup2_model_pose_is_identity(world)?;
+    then_setup1_model_pose_remains_unchanged(world)
+}
+
+fn then_setup2_model_pose_is_identity(world: &mut BddWorld) -> Result<(), StepError> {
     let restored = world
         .orientation_workholding
         .pose_restored_after_undo
         .ok_or_else(|| StepError::MissingState("pose_restored_after_undo".to_string()))?;
-    if !restored {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    if !restored || !project.setups[1].model_transform.is_identity() {
         return Err(StepError::Assertion(
-            "Undo/revert must restore Setup 2 prior pose without disturbing Setup 1".to_string(),
+            "Setup 2 model pose must be at identity after undo".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn then_setup1_model_pose_remains_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
+    let s1_pose_applied = world
+        .orientation_workholding
+        .setup1_pose_applied
+        .ok_or_else(|| StepError::MissingState("setup1_pose_applied".to_string()))?;
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    if project.setups[0].model_transform != s1_pose_applied {
+        return Err(StepError::Assertion(
+            "Setup 1 model pose must remain unchanged after reverting Setup 2".to_string(),
         ));
     }
     Ok(())

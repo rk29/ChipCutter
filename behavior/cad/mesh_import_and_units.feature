@@ -6,8 +6,8 @@ Feature: Triangle Mesh Import, Unit Conversion, and Archive Safety
 
   Scenario: Importing a triangle mesh with an inch unit override converts box dimensions into millimeters
     Given a variable "w_in" with an arbitrary value between 1 and 5
-    And a variable "d_in" with an arbitrary value between 1 and 4
-    And a variable "h_in" with an arbitrary value between 0.25 and 2
+    And a variable "d_in" with an arbitrary value between 1 and 4 that is not equal to $w_in
+    And a variable "h_in" with an arbitrary value between 0.25 and 2 that is not equal to $d_in
     And a triangle mesh file of size $w_in by $d_in by $h_in inches on disk
     When I import the triangle-mesh-inch-override
     Then the imported inch-override triangle mesh has bounding dimensions $(w_in * 25.4) by $(d_in * 25.4) by $(h_in * 25.4) mm within geometric tolerance

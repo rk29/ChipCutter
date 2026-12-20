@@ -36,7 +36,11 @@ pub fn register(reg: &mut StepRegistry) {
 
     // ── Volumetric 3D & 4th-axis rotary simulation ─────────────────────────────────────────────
     reg.then(
-        "volumetric stock simulation carves the undercut cavity while preserving the overhanging roof",
+        "volumetric stock simulation carves the undercut cavity",
+        then_volumetric_sim_carves_undercut_cavity,
+    );
+    reg.then(
+        "volumetric stock simulation preserves the overhanging roof",
         then_volumetric_sim_preserves_overhanging_roof,
     );
     reg.when_param(
@@ -54,7 +58,11 @@ pub fn register(reg: &mut StepRegistry) {
         then_sim_reports_finite_metrology,
     );
     reg.then(
-        "enabling smooth visual preview produces a display mesh while leaving remaining-stock metrology unchanged",
+        "smooth visual preview produces a display mesh",
+        then_smooth_visual_preview_produces_mesh,
+    );
+    reg.then(
+        "remaining-stock metrology remains unchanged",
         then_smooth_visual_preview_preserves_metrology,
     );
 }
@@ -511,6 +519,25 @@ pub fn verify_tridexel_preserves_overhanging_roof(
     Ok(())
 }
 
+fn then_volumetric_sim_carves_undercut_cavity(world: &mut BddWorld) -> Result<(), StepError> {
+    let sim = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+    let min_vol = if world.cam_boundaries.lollipop_wall_len_x_mm > 0.0 {
+        15.0
+    } else {
+        10.0
+    };
+    if sim.removed_volume_mm3 <= min_vol {
+        return Err(StepError::Assertion(format!(
+            "volumetric simulation removed negligible undercut material ({:.2} mm³ <= {min_vol:.1} mm³)",
+            sim.removed_volume_mm3
+        )));
+    }
+    Ok(())
+}
+
 fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Result<(), StepError> {
     if let Some(res) = crate::steps::cam_boundaries::try_verify_lollipop_undercut_roof(world) {
         return res;
@@ -519,12 +546,6 @@ fn then_volumetric_sim_preserves_overhanging_roof(world: &mut BddWorld) -> Resul
         .driver_sim_results
         .first()
         .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
-    if sim.removed_volume_mm3 <= 10.0 {
-        return Err(StepError::Assertion(format!(
-            "volumetric simulation removed negligible undercut material ({:.2} mm³)",
-            sim.removed_volume_mm3
-        )));
-    }
     let cavity_bottom = world.simulation.undercut_bottom_z_wcs;
     let cavity_top = cavity_bottom + world.simulation.undercut_slot_height_mm;
 
@@ -867,18 +888,13 @@ fn then_sim_reports_finite_metrology(world: &mut BddWorld) -> Result<(), StepErr
     verify_driver_sim_finite_metrology(sim)
 }
 
-fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Result<(), StepError> {
+fn then_smooth_visual_preview_produces_mesh(world: &mut BddWorld) -> Result<(), StepError> {
     let driver_sim = world
         .driver_sim_results
         .first()
         .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
 
     if let Some(sim) = driver_sim.full_result.as_ref() {
-        let vol_before = sim.final_stock.compute_volume_mm3();
-        let rep_before = sim
-            .compute_error_report_at_tolerance(0.05)
-            .ok_or_else(|| StepError::Assertion("missing baseline StockErrorReport".to_string()))?;
-
         let raw_mesh = sim.extract_stock_mesh_with_options(
             &sim.final_stock,
             SimMeshOptions::new(SimStockColorMode::ByOperation, false),
@@ -887,7 +903,6 @@ fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Resul
             &sim.final_stock,
             SimMeshOptions::new(SimStockColorMode::ByOperation, true),
         );
-
         if raw_mesh.vertices.is_empty() || raw_mesh.indices.is_empty() {
             return Err(StepError::Assertion(
                 "raw visual preview produced an empty mesh".to_string(),
@@ -905,13 +920,7 @@ fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Resul
                 smooth_mesh.vertices.len()
             )));
         }
-
-        let vol_after = sim.final_stock.compute_volume_mm3();
-        let rep_after = sim.compute_error_report_at_tolerance(0.05).ok_or_else(|| {
-            StepError::Assertion("missing post-preview StockErrorReport".to_string())
-        })?;
-
-        return verify_metrology_invariant(vol_before, vol_after, &rep_before, &rep_after);
+        return Ok(());
     }
 
     let preview = driver_sim.smooth_preview.as_ref().ok_or_else(|| {
@@ -927,6 +936,37 @@ fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Resul
             "smooth visual preview produced an empty mesh".to_string(),
         ));
     }
+    Ok(())
+}
+
+fn then_smooth_visual_preview_preserves_metrology(world: &mut BddWorld) -> Result<(), StepError> {
+    let driver_sim = world
+        .driver_sim_results
+        .first()
+        .ok_or_else(|| StepError::MissingState("driver_sim_results".to_string()))?;
+
+    if let Some(sim) = driver_sim.full_result.as_ref() {
+        let vol_before = sim.final_stock.compute_volume_mm3();
+        let rep_before = sim
+            .compute_error_report_at_tolerance(0.05)
+            .ok_or_else(|| StepError::Assertion("missing baseline StockErrorReport".to_string()))?;
+
+        let _smooth_mesh = sim.extract_stock_mesh_with_options(
+            &sim.final_stock,
+            SimMeshOptions::new(SimStockColorMode::ByOperation, true),
+        );
+
+        let vol_after = sim.final_stock.compute_volume_mm3();
+        let rep_after = sim.compute_error_report_at_tolerance(0.05).ok_or_else(|| {
+            StepError::Assertion("missing post-preview StockErrorReport".to_string())
+        })?;
+
+        return verify_metrology_invariant(vol_before, vol_after, &rep_before, &rep_after);
+    }
+
+    let preview = driver_sim.smooth_preview.as_ref().ok_or_else(|| {
+        StepError::Assertion("simulation result missing smooth_preview summary".to_string())
+    })?;
     if !preview.metrology_invariant || preview.volume_delta_mm3 > 1e-9 {
         return Err(StepError::Assertion(format!(
             "smooth visual preview violated metrology invariance: invariant={}, volume_delta={:.9}",

@@ -21,7 +21,8 @@ Feature: Per-Setup Model Orientation and Arbitrary Stock Placement
     Given a 3-axis setup with carryover-box stock
     And independent model poses are applied to Setup 1 and Setup 2
     When I invoke undo
-    Then Setup 2 model pose reverts to identity while Setup 1 pose remains unchanged
+    Then Setup 2 model pose is at identity
+    And Setup 1 model pose remains unchanged
 
   Scenario: Rotating and translating raw stock out of plane auto-selects volumetric simulation and clears oriented toolpaths
     Given a 3-axis setup with arbitrary-orientation-box stock

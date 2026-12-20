@@ -129,8 +129,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_mismatch_reported_by_summary_and_advisor,
     );
     reg.then(
-        "applying matching presets upgrades the operation to a safe physics-derived cutting preset while preserving the manual spindle override",
-        then_derived_upgrade_preserves_override,
+        "the operation uses a safe physics-derived cutting preset",
+        then_derived_preset_upgraded,
+    );
+    reg.then(
+        "the operation preserves the manual spindle override",
+        then_derived_manual_spindle_override_preserved,
     );
 
     // Materializing derived preset with canonical material_id persistence
@@ -410,7 +414,7 @@ fn then_mismatch_reported_by_summary_and_advisor(world: &mut BddWorld) -> Result
 
 /// Verifies derived preset upgrade safety, manual override preservation, and advisor clearance.
 /// Exposed publicly for negative unit testing.
-pub fn verify_derived_upgrade_preserves_override(
+pub fn verify_derived_preset_upgraded(
     req: &DerivedPresetMismatchRequest,
     out: &DerivedPresetMismatchOutcome,
 ) -> Result<(), StepError> {
@@ -440,21 +444,6 @@ pub fn verify_derived_upgrade_preserves_override(
             "Machinability Advisor must clear PresetMaterialMismatch after switching to derived preset"
                 .to_string(),
         ));
-    }
-    if out
-        .manual_rpm_override_preserved
-        .is_none_or(|rpm| (rpm - req.manual_rpm_override).abs() > 1e-6)
-    {
-        return Err(StepError::Assertion(format!(
-            "manual RPM override {:.1} was not preserved: {:?}",
-            req.manual_rpm_override, out.manual_rpm_override_preserved
-        )));
-    }
-    if (out.effective_params_with_override.spindle_rpm - req.manual_rpm_override).abs() > 1e-6 {
-        return Err(StepError::Assertion(format!(
-            "effective spindle RPM {:.1} must honor manual override {:.1}",
-            out.effective_params_with_override.spindle_rpm, req.manual_rpm_override
-        )));
     }
     let derived = &out.derived_preset_for_uncovered;
     if derived.material_id.as_deref() != Some(req.uncovered_material_id.as_str()) {
@@ -486,6 +475,37 @@ pub fn verify_derived_upgrade_preserves_override(
     Ok(())
 }
 
+pub fn verify_derived_manual_override_preserved(
+    req: &DerivedPresetMismatchRequest,
+    out: &DerivedPresetMismatchOutcome,
+) -> Result<(), StepError> {
+    if out
+        .manual_rpm_override_preserved
+        .is_none_or(|rpm| (rpm - req.manual_rpm_override).abs() > 1e-6)
+    {
+        return Err(StepError::Assertion(format!(
+            "manual RPM override {:.1} was not preserved: {:?}",
+            req.manual_rpm_override, out.manual_rpm_override_preserved
+        )));
+    }
+    if (out.effective_params_with_override.spindle_rpm - req.manual_rpm_override).abs() > 1e-6 {
+        return Err(StepError::Assertion(format!(
+            "effective spindle RPM {:.1} must honor manual override {:.1}",
+            out.effective_params_with_override.spindle_rpm, req.manual_rpm_override
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_derived_upgrade_preserves_override(
+    req: &DerivedPresetMismatchRequest,
+    out: &DerivedPresetMismatchOutcome,
+) -> Result<(), StepError> {
+    verify_derived_preset_upgraded(req, out)?;
+    verify_derived_manual_override_preserved(req, out)
+}
+
 /// Verifies derived preset upgrade safety, manual override preservation, advisor clearance, and
 /// Undo/rollback restoration. Exposed publicly for negative unit testing.
 #[cfg(test)]
@@ -503,7 +523,9 @@ pub fn verify_derived_upgrade_preserves_override_and_undo(
     Ok(())
 }
 
-fn then_derived_upgrade_preserves_override(world: &mut BddWorld) -> Result<(), StepError> {
+fn build_derived_mismatch_outcome(
+    world: &mut BddWorld,
+) -> Result<(DerivedPresetMismatchRequest, DerivedPresetMismatchOutcome), StepError> {
     let req = world
         .global_tools_derived_presets
         .mismatch_req
@@ -577,7 +599,17 @@ fn then_derived_upgrade_preserves_override(world: &mut BddWorld) -> Result<(), S
         derived_preset_for_uncovered,
         preset_id_after_undo: None,
     };
-    verify_derived_upgrade_preserves_override(&req, &out)
+    Ok((req, out))
+}
+
+fn then_derived_preset_upgraded(world: &mut BddWorld) -> Result<(), StepError> {
+    let (req, out) = build_derived_mismatch_outcome(world)?;
+    verify_derived_preset_upgraded(&req, &out)
+}
+
+fn then_derived_manual_spindle_override_preserved(world: &mut BddWorld) -> Result<(), StepError> {
+    let (req, out) = build_derived_mismatch_outcome(world)?;
+    verify_derived_manual_override_preserved(&req, &out)
 }
 
 // ── Materializing Derived Preset & Project Persistence ───────────────────────────────────────────

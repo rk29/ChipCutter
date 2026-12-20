@@ -16,7 +16,8 @@ Feature: Global Tool Library Availability and Physics-Derived Material Presets
     And a manual spindle override is applied to the operation
     And the project workpiece material has been switched to the uncovered target material
     When I apply matching cutting presets to existing operations
-    Then applying matching presets upgrades the operation to a safe physics-derived cutting preset while preserving the manual spindle override
+    Then the operation uses a safe physics-derived cutting preset
+    And the operation preserves the manual spindle override
 
   Scenario: Undoing a physics-derived preset upgrade restores the operation's prior cutting preset
     Given a project with an operation using a cutter without an authored cutting preset for the target workpiece material

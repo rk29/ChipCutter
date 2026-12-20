@@ -29,7 +29,8 @@ Feature: 2.5D Facing and Pocket Clearing
     And a 2d-pocket operation
     And the operation uses outside-boss-to-stock
     When I generate toolpaths for the setup
-    Then the outside-boss pocket enters from open air outside the stock edge while clearing around the raised boss without gouging it
+    Then the outside-boss pocket enters from open air outside the stock edge
+    And the outside-boss pocket clears around the raised boss without gouging it
 
   Scenario: Attempting to clear a pocket narrower than the assigned cutter diameter fails with a cutter-exceeds-pocket-width error
     Given a pure-2d setup with rectangular-box stock

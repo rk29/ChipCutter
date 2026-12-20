@@ -29,7 +29,8 @@ Feature: 4th-Axis Rotary Machining Strategies, Safety Guards, and Surface Qualit
     When I generate toolpaths for the setup
     And I run 4th-axis-rotary stock simulation
     Then every 2-linear-plus-rotary move stays locked to the rotary centerline
-    And the wrapped pocket spans the expected rotary angle and cut radius while removing stock material
+    And the wrapped pocket spans the expected rotary angle and cut radius
+    And the wrapped pocket removes stock material
     And 4th-axis-rotary stock simulation reports zero collisions
 
   Scenario: Indexed 3+1 machining across multiple shaft faces retracts to rotary clearance between index angles and simulates without collisions

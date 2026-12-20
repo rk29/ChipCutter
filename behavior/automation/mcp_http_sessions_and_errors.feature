@@ -13,7 +13,8 @@ Feature: Local Automation Session Lifecycle, Message Handling, Security Validati
     Given a local automation server running with an active machining project
     And multiple automation clients have connected with distinct client identities
     When one automation client explicitly disconnects its session
-    Then the disconnected session is removed while remaining client sessions stay active
+    Then the disconnected session is removed
+    And remaining client sessions stay active
 
   Scenario: Local automation server expires an idle client session after the inactivity timeout
     Given a local automation server running with an active machining project

@@ -5,19 +5,21 @@ Feature: Patterned Part Model Instancing and Mirroring
   So that multi-up production batches and left-right mirror pairs can be laid out accurately and machined gouge-free on shared stock
 
   Scenario: Create a two-dimensional rectangular array of part instances with explicit spacing
-    Given a variable "gap" with an arbitrary value between 10 and 16
+    Given a variable "gap_x" with an arbitrary value between 10 and 16
+    And a variable "gap_y" with an arbitrary value between 10 and 16 that is not equal to $gap_x
     And a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I create a rectangular array of part instances with gap $gap mm
-    Then the setup contains every rectangular-array part instance spaced by part size plus $gap mm
+    When I create a rectangular array of part instances with X gap $gap_x mm and Y gap $gap_y mm
+    Then the setup contains every rectangular-array part instance spaced along X by part width plus $gap_x mm and along Y by part depth plus $gap_y mm
 
   Scenario: Generate gouge-free toolpaths across all instances of a rectangular part array
-    Given a variable "gap" with an arbitrary value between 10 and 16
+    Given a variable "gap_x" with an arbitrary value between 10 and 16
+    And a variable "gap_y" with an arbitrary value between 10 and 16 that is not equal to $gap_x
     And a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-contour operation
     And the operation uses outer-perimeter-profile
-    And a rectangular array of part instances created with gap $gap mm
+    And a rectangular array of part instances created with X gap $gap_x mm and Y gap $gap_y mm
     When I generate toolpaths for the setup
     And I run setup stock simulation
     Then every setup operation produces a valid toolpath covering all patterned part instances
@@ -41,7 +43,8 @@ Feature: Patterned Part Model Instancing and Mirroring
     And a 3-axis setup with rectangular-box stock
     And a polar circular array of part instances rotated around a center point
     When I clear the part pattern back to the source part
-    Then clearing the pattern removes all derived instances while preserving the source part placement
+    Then the setup contains no derived pattern instances
+    And the source part placement remains at its original position and orientation
 
   Scenario: Create a mirrored part instance across an axis with valid outward geometry
     Given an asymmetric 3D part model placed in a 3-axis setup with rectangular-box stock

@@ -26,8 +26,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_enclosed_pocket_uses_helical_entry,
     );
     reg.then(
-        "the outside-boss pocket enters from open air outside the stock edge while clearing around the raised boss without gouging it",
-        then_outside_boss_pocket_uses_open_air_entry_and_spares_boss,
+        "the outside-boss pocket enters from open air outside the stock edge",
+        then_outside_boss_pocket_enters_from_open_air,
+    );
+    reg.then(
+        "the outside-boss pocket clears around the raised boss without gouging it",
+        then_outside_boss_pocket_spares_boss,
     );
 
     // File 4: contour_tabs_and_rest.feature assertions
@@ -188,34 +192,52 @@ fn then_enclosed_pocket_uses_helical_entry(world: &mut BddWorld) -> Result<(), S
     )
 }
 
-fn then_outside_boss_pocket_uses_open_air_entry_and_spares_boss(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_outside_boss_pocket_enters_from_open_air(world: &mut BddWorld) -> Result<(), StepError> {
     let st = &world.cam_2d;
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::OutsideBoss)?;
     let tp = cached_toolpath(world, setup_idx, op_idx, "OutsideBoss")?;
     let stock_hx = 0.5 * st.pocket_stock_x_mm;
     let stock_hy = 0.5 * st.pocket_stock_y_mm;
+
+    let first_plunge_xy = tp.segments_wcs.iter().find_map(|seg| {
+        if matches!(
+            seg.motion,
+            SegmentMotion3D::Linear {
+                role: MotionRole::Plunge,
+                ..
+            }
+        ) && seg.end_wcs.z < -0.5
+        {
+            Some(DVec2::new(seg.end_wcs.x, seg.end_wcs.y))
+        } else {
+            None
+        }
+    });
+
+    let plunge = first_plunge_xy.ok_or_else(|| {
+        StepError::Assertion(
+            "outside-boss clearing did not perform an open-air vertical plunge entry".to_string(),
+        )
+    })?;
+    if plunge.x.abs() < stock_hx - 0.1 && plunge.y.abs() < stock_hy - 0.1 {
+        return Err(StepError::Assertion(format!(
+            "outside-boss entry plunge at ({:.2}, {:.2}) fell inside raw stock ±({stock_hx:.2}, {stock_hy:.2}) instead of open air",
+            plunge.x, plunge.y
+        )));
+    }
+    Ok(())
+}
+
+fn then_outside_boss_pocket_spares_boss(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = &world.cam_2d;
+    let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::OutsideBoss)?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "OutsideBoss")?;
     let boss_hx = 0.5 * st.pocket_boss_w_mm;
     let boss_hy = 0.5 * st.pocket_boss_h_mm;
     let tool_r = st.pocket_tool_r_mm;
 
-    let mut first_plunge_xy: Option<DVec2> = None;
     let mut cut_count = 0usize;
     for seg in &tp.segments_wcs {
-        if first_plunge_xy.is_none()
-            && matches!(
-                seg.motion,
-                SegmentMotion3D::Linear {
-                    role: MotionRole::Plunge,
-                    ..
-                }
-            )
-            && seg.end_wcs.z < -0.5
-        {
-            first_plunge_xy = Some(DVec2::new(seg.end_wcs.x, seg.end_wcs.y));
-        }
-
         if is_cut_or_finish_motion(seg) {
             cut_count += 1;
             for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -238,17 +260,6 @@ fn then_outside_boss_pocket_uses_open_air_entry_and_spares_boss(
         return Err(StepError::Assertion(
             "outside-boss clearing produced zero cutting segments".to_string(),
         ));
-    }
-    let plunge = first_plunge_xy.ok_or_else(|| {
-        StepError::Assertion(
-            "outside-boss clearing did not perform an open-air vertical plunge entry".to_string(),
-        )
-    })?;
-    if plunge.x.abs() < stock_hx - 0.1 && plunge.y.abs() < stock_hy - 0.1 {
-        return Err(StepError::Assertion(format!(
-            "outside-boss entry plunge at ({:.2}, {:.2}) fell inside raw stock ±({stock_hx:.2}, {stock_hy:.2}) instead of open air",
-            plunge.x, plunge.y
-        )));
     }
     Ok(())
 }

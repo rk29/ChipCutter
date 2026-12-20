@@ -62,11 +62,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         given_3d_dome_with_pedestal_clamp,
     );
     reg.then_template(
-        "cutting passes remove at least {min_vol:usize} mm3 of stock while ignoring the spoilboard beneath the stock",
-        then_removed_volume_at_least,
-    );
-    reg.then_template(
-        "cutting passes remove at least {min_vol:usize} mm3 of stock while avoiding the pedestal clamp",
+        "cutting passes remove at least {min_vol:usize} mm3 of stock",
         then_removed_volume_at_least,
     );
 

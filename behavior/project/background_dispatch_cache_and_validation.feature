@@ -28,7 +28,8 @@ Feature: Background Toolpath Generation, Selective Regeneration, Validation Diag
     And toolpaths have been generated for the setup
     When I edit cutting parameters on the second operation only
     And I generate toolpaths for the setup
-    Then editing the second operation reuses the first operation's generated toolpath while regenerating only the second operation
+    Then the first operation retains its cached generated toolpath
+    And only the second operation regenerates a new toolpath
 
   Scenario: Linking a shared keep-out region invalidates and regenerates affected setup operations
     Given a pocketed-plate 3D model

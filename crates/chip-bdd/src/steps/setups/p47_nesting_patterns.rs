@@ -38,15 +38,15 @@ const ANG_TOL_DEG: f64 = 0.5;
 pub fn register(reg: &mut StepRegistry) {
     // ── patterned_model_instancing.feature ──────────────────────────────────────────────────────
     reg.when_template(
-        "I create a rectangular array of part instances with gap {gap:VarNum} mm",
+        "I create a rectangular array of part instances with X gap {gap_x:VarNum} mm and Y gap {gap_y:VarNum} mm",
         when_create_rectangular_array,
     );
     reg.given_template(
-        "a rectangular array of part instances created with gap {gap:VarNum} mm",
+        "a rectangular array of part instances created with X gap {gap_x:VarNum} mm and Y gap {gap_y:VarNum} mm",
         when_create_rectangular_array,
     );
     reg.then_template(
-        "the setup contains every rectangular-array part instance spaced by part size plus {gap:VarNum} mm",
+        "the setup contains every rectangular-array part instance spaced along X by part width plus {gap_x:VarNum} mm and along Y by part depth plus {gap_y:VarNum} mm",
         then_verify_rectangular_array_instances,
     );
     reg.then(
@@ -79,8 +79,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_verify_updated_polar_array,
     );
     reg.then(
-        "clearing the pattern removes all derived instances while preserving the source part placement",
-        then_verify_cleared_part_pattern,
+        "the setup contains no derived pattern instances",
+        then_verify_no_derived_pattern_instances,
+    );
+    reg.then(
+        "the source part placement remains at its original position and orientation",
+        then_verify_source_part_placement_preserved,
     );
 
     reg.given(
@@ -252,9 +256,10 @@ fn when_create_rectangular_array(world: &mut BddWorld, args: &StepArgs) -> Resul
         .map_or(DVec3::new(40.0, 30.0, 10.0), |d| d.aabb_mm.size());
     let count_x = world.rng.u32_range("p47_rect_cx", 2, 3);
     let count_y = world.rng.u32_range("p47_rect_cy", 2, 2);
-    let extra_gap = args.var_num("gap")?;
-    let spacing_x_mm = part_size.x + extra_gap;
-    let spacing_y_mm = part_size.y + extra_gap;
+    let gap_x = args.var_num("gap_x")?;
+    let gap_y = args.var_num("gap_y")?;
+    let spacing_x_mm = part_size.x + gap_x;
+    let spacing_y_mm = part_size.y + gap_y;
 
     world.p47.rect_count_x = count_x;
     world.p47.rect_count_y = count_y;
@@ -343,7 +348,8 @@ fn then_verify_rectangular_array_instances(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
-    let gap_mm = args.var_num("gap")?;
+    let gap_x_mm = args.var_num("gap_x")?;
+    let gap_y_mm = args.var_num("gap_y")?;
     let out = world
         .p47
         .rect_outcome
@@ -359,8 +365,8 @@ fn then_verify_rectangular_array_instances(
         out,
         world.p47.rect_count_x,
         world.p47.rect_count_y,
-        part_sx + gap_mm,
-        part_sy + gap_mm,
+        part_sx + gap_x_mm,
+        part_sy + gap_y_mm,
     )
 }
 
@@ -673,8 +679,8 @@ fn then_verify_updated_polar_array(world: &mut BddWorld) -> Result<(), StepError
     )
 }
 
-/// Pure read-only verifier for clearing derived part pattern instances.
-pub fn verify_cleared_part_pattern(
+/// Pure read-only verifier that no derived pattern instances remain in the setup.
+pub fn verify_no_derived_pattern_instances(
     clr: &P47ClearPatternOutcome,
     expected_removed_min: usize,
 ) -> Result<(), StepError> {
@@ -684,13 +690,11 @@ pub fn verify_cleared_part_pattern(
             clr.removed_instance_count
         )));
     }
-    if clr.remaining_placements.len() != 1 {
-        return Err(StepError::Assertion(format!(
-            "expected exactly 1 preserved source placement after clearing pattern, got {}",
-            clr.remaining_placements.len()
-        )));
-    }
-    if clr.remaining_placements[0].pattern_id.is_some() {
+    if clr
+        .remaining_placements
+        .iter()
+        .any(|p| p.pattern_id.is_some())
+    {
         return Err(StepError::Assertion(
             "remaining placement still carries a derived pattern_id".into(),
         ));
@@ -698,7 +702,49 @@ pub fn verify_cleared_part_pattern(
     Ok(())
 }
 
-fn then_verify_cleared_part_pattern(world: &mut BddWorld) -> Result<(), StepError> {
+/// Pure read-only verifier that the single source part placement remains at its original pose.
+pub fn verify_preserved_source_part_placement(
+    clr: &P47ClearPatternOutcome,
+    expected_source_transform: &SetupModelTransform,
+) -> Result<(), StepError> {
+    if clr.remaining_placements.len() != 1 {
+        return Err(StepError::Assertion(format!(
+            "expected exactly 1 preserved source placement after clearing pattern, got {}",
+            clr.remaining_placements.len()
+        )));
+    }
+    let src = &clr.remaining_placements[0];
+    if src.pattern_id.is_some() {
+        return Err(StepError::Assertion(
+            "preserved source placement must not carry a derived pattern_id".into(),
+        ));
+    }
+    for k in 0..3 {
+        if (src.transform.translate_mm[k] - expected_source_transform.translate_mm[k]).abs()
+            > POS_TOL_MM
+            || (src.transform.rotate_deg[k] - expected_source_transform.rotate_deg[k]).abs()
+                > ANG_TOL_DEG
+        {
+            return Err(StepError::Assertion(format!(
+                "source part placement drifted from original position/orientation: expected {:?}, got {:?}",
+                expected_source_transform, src.transform
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Pure read-only verifier for clearing derived part pattern instances.
+#[cfg(test)]
+pub fn verify_cleared_part_pattern(
+    clr: &P47ClearPatternOutcome,
+    expected_removed_min: usize,
+) -> Result<(), StepError> {
+    verify_no_derived_pattern_instances(clr, expected_removed_min)?;
+    verify_preserved_source_part_placement(clr, &SetupModelTransform::default())
+}
+
+fn then_verify_no_derived_pattern_instances(world: &mut BddWorld) -> Result<(), StepError> {
     let clr = world
         .p47
         .clear_outcome
@@ -710,7 +756,24 @@ fn then_verify_cleared_part_pattern(world: &mut BddWorld) -> Result<(), StepErro
         world.p47.polar_initial_count
     };
     let expected_removed = active_count.saturating_sub(1) as usize;
-    verify_cleared_part_pattern(clr, expected_removed.max(1))
+    verify_no_derived_pattern_instances(clr, expected_removed.max(1))
+}
+
+fn then_verify_source_part_placement_preserved(world: &mut BddWorld) -> Result<(), StepError> {
+    let clr = world
+        .p47
+        .clear_outcome
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("p47.clear_outcome".into()))?;
+    let expected_transform = world
+        .p47
+        .polar_updated_outcome
+        .as_ref()
+        .or(world.p47.polar_initial_outcome.as_ref())
+        .and_then(|o| o.placements.iter().find(|p| p.pattern_id.is_none()))
+        .map(|p| p.transform)
+        .unwrap_or_default();
+    verify_preserved_source_part_placement(clr, &expected_transform)
 }
 
 fn given_asymmetric_part_in_3axis_setup(world: &mut BddWorld) -> Result<(), StepError> {

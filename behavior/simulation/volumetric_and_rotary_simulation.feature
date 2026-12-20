@@ -10,7 +10,8 @@ Feature: Volumetric 3D and 4th-Axis Rotary Stock Simulation
     And the operation uses overhanging-roof-tslot-undercut
     When I generate toolpaths for the setup
     And I run volumetric-3d stock simulation
-    Then volumetric stock simulation carves the undercut cavity while preserving the overhanging roof
+    Then volumetric stock simulation carves the undercut cavity
+    And volumetric stock simulation preserves the overhanging roof
 
   Scenario: 4th-axis rotary stock simulation removes stock material across valid rotary cutting moves with zero chuck collisions
     Given a prismatic-block 3D model

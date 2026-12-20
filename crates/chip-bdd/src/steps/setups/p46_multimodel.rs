@@ -56,8 +56,12 @@ pub fn register(reg: &mut StepRegistry) {
         when_align_subset_to_plane,
     );
     reg.then_param(
-        "the aligned parts share the target {plane:MultiModelAlignPlane} reference plane while non-selected parts remain undisturbed",
-        then_verify_aligned_single_plane,
+        "the aligned parts share the target {plane:MultiModelAlignPlane} reference plane",
+        then_verify_aligned_single_plane_target,
+    );
+    reg.then(
+        "non-selected setup parts remain undisturbed",
+        then_verify_non_selected_parts_undisturbed,
     );
 
     // Scenario Outline 3: Single pose operation
@@ -513,7 +517,7 @@ fn find_part<'a>(parts: &'a [P46PartBounds], id: &str) -> Result<&'a P46PartBoun
 }
 
 /// Pure read-only verifier checking single-plane subset alignment and non-selected stability.
-pub fn verify_aligned_single_plane(
+pub fn verify_aligned_single_plane_target(
     pre: &[P46PartBounds],
     rep: &P46AlignReport,
     plane: MultiModelAlignPlane,
@@ -553,6 +557,13 @@ pub fn verify_aligned_single_plane(
             }
         }
     }
+    Ok(())
+}
+
+pub fn verify_non_selected_parts_undisturbed(
+    pre: &[P46PartBounds],
+    rep: &P46AlignReport,
+) -> Result<(), StepError> {
     let pre_c = find_part(pre, "part_c")?;
     let post_c = find_part(&rep.parts, "part_c")?;
     for k in 0..3 {
@@ -567,6 +578,16 @@ pub fn verify_aligned_single_plane(
 }
 
 #[cfg(test)]
+pub fn verify_aligned_single_plane(
+    pre: &[P46PartBounds],
+    rep: &P46AlignReport,
+    plane: MultiModelAlignPlane,
+) -> Result<(), StepError> {
+    verify_aligned_single_plane_target(pre, rep, plane)?;
+    verify_non_selected_parts_undisturbed(pre, rep)
+}
+
+#[cfg(test)]
 pub(crate) fn verify_aligned_parts(
     pre: &[P46PartBounds],
     bot: &P46AlignReport,
@@ -578,7 +599,7 @@ pub(crate) fn verify_aligned_parts(
     verify_aligned_single_plane(pre, center, MultiModelAlignPlane::Center)
 }
 
-fn then_verify_aligned_single_plane(
+fn then_verify_aligned_single_plane_target(
     world: &mut BddWorld,
     plane: MultiModelAlignPlane,
 ) -> Result<(), StepError> {
@@ -588,7 +609,18 @@ fn then_verify_aligned_single_plane(
         MultiModelAlignPlane::Center => world.p46.align_center_report.as_ref(),
     }
     .ok_or_else(|| StepError::MissingState(format!("{plane:?} align report")))?;
-    verify_aligned_single_plane(&world.p46.align_pre_parts, rep, plane)
+    verify_aligned_single_plane_target(&world.p46.align_pre_parts, rep, plane)
+}
+
+fn then_verify_non_selected_parts_undisturbed(world: &mut BddWorld) -> Result<(), StepError> {
+    let rep = world
+        .p46
+        .align_bottom_report
+        .as_ref()
+        .or(world.p46.align_top_report.as_ref())
+        .or(world.p46.align_center_report.as_ref())
+        .ok_or_else(|| StepError::MissingState("align report".into()))?;
+    verify_non_selected_parts_undisturbed(&world.p46.align_pre_parts, rep)
 }
 
 fn given_one_model_across_two_setups(world: &mut BddWorld) -> Result<(), StepError> {

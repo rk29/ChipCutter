@@ -22,6 +22,7 @@ use crate::{
         normalize_step_text_cow, validate_param_type_spec,
     },
     vars::{
+        CANONICAL_DISTINCT_FLOAT_VAR_STEP, CANONICAL_DISTINCT_INT_VAR_STEP,
         CANONICAL_FLOAT_VAR_STEP, CANONICAL_INT_VAR_STEP, VarDecl, execute_var_decl,
         parse_var_decl_step,
     },
@@ -179,6 +180,8 @@ enum StepMatcher {
     Template(CompiledTemplate),
     VarDeclFloat,
     VarDeclInt,
+    VarDeclFloatDistinct,
+    VarDeclIntDistinct,
 }
 
 struct StepEntry {
@@ -220,11 +223,37 @@ impl StepEntry {
                 .match_text(text, param_types)
                 .map(|args| (args, None)),
             StepMatcher::VarDeclFloat => match parse_var_decl_step(text) {
-                Some(decl @ VarDecl::Float { .. }) => Some((StepArgs::default(), Some(decl))),
+                Some(
+                    decl @ VarDecl::Float {
+                        not_equal_to: None, ..
+                    },
+                ) => Some((StepArgs::default(), Some(decl))),
                 _ => None,
             },
             StepMatcher::VarDeclInt => match parse_var_decl_step(text) {
-                Some(decl @ VarDecl::Int { .. }) => Some((StepArgs::default(), Some(decl))),
+                Some(
+                    decl @ VarDecl::Int {
+                        not_equal_to: None, ..
+                    },
+                ) => Some((StepArgs::default(), Some(decl))),
+                _ => None,
+            },
+            StepMatcher::VarDeclFloatDistinct => match parse_var_decl_step(text) {
+                Some(
+                    decl @ VarDecl::Float {
+                        not_equal_to: Some(_),
+                        ..
+                    },
+                ) => Some((StepArgs::default(), Some(decl))),
+                _ => None,
+            },
+            StepMatcher::VarDeclIntDistinct => match parse_var_decl_step(text) {
+                Some(
+                    decl @ VarDecl::Int {
+                        not_equal_to: Some(_),
+                        ..
+                    },
+                ) => Some((StepArgs::default(), Some(decl))),
                 _ => None,
             },
         }
@@ -463,6 +492,20 @@ impl StepRegistry {
             canonical: CANONICAL_INT_VAR_STEP,
             builtin: true,
             matcher: StepMatcher::VarDeclInt,
+            handler: RegisteredHandler::VarDecl,
+        });
+        self.entries.push(StepEntry {
+            kind: StepKind::Given,
+            canonical: CANONICAL_DISTINCT_FLOAT_VAR_STEP,
+            builtin: true,
+            matcher: StepMatcher::VarDeclFloatDistinct,
+            handler: RegisteredHandler::VarDecl,
+        });
+        self.entries.push(StepEntry {
+            kind: StepKind::Given,
+            canonical: CANONICAL_DISTINCT_INT_VAR_STEP,
+            builtin: true,
+            matcher: StepMatcher::VarDeclIntDistinct,
             handler: RegisteredHandler::VarDecl,
         });
     }

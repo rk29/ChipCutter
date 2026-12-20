@@ -18,8 +18,12 @@ use crate::{
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
-        "the indexed open pocket clears past the cross-axis bar corners while staying within the feature axial span plus overhang",
-        then_indexed_open_pocket_cross_axis_and_axial_span,
+        "the indexed open pocket clears past the cross-axis bar corners",
+        then_indexed_open_pocket_clears_cross_axis,
+    );
+    reg.then(
+        "the indexed open pocket stays within the feature axial span plus overhang",
+        then_indexed_open_pocket_stays_within_axial_span,
     );
     reg.then(
         "every rotary cutting move stays clear of the rotary chuck and tailstock keep-out guards",
@@ -33,13 +37,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
 /// Verifies an indexed `3+1` X-axis open pocket breaks cleanly past both cross-axis (`±Y`) bar
 /// corners while confining all cutting moves axially (`X`) to the feature span plus overhang.
-pub fn verify_indexed_open_pocket_cross_and_axial_bounds(
+fn collect_indexed_open_pocket_cut_bounds(
     tp: &GeneratedToolpath,
-    part_half_x: f64,
-    stock_half_y: f64,
-    tool_r: f64,
-    open_overhang: f64,
-) -> Result<(), StepError> {
+) -> Result<(f64, f64, f64, f64), StepError> {
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
     let mut min_y = f64::INFINITY;
@@ -64,16 +64,31 @@ pub fn verify_indexed_open_pocket_cross_and_axial_bounds(
             "indexed open pocket produced zero cutting segments".to_string(),
         ));
     }
+    Ok((min_x, max_x, min_y, max_y))
+}
 
-    // Cross-axis breakout must clear past raw bar corners (±stock_half_y + tool_r).
+pub fn verify_indexed_open_pocket_cross_axis(
+    tp: &GeneratedToolpath,
+    stock_half_y: f64,
+    tool_r: f64,
+) -> Result<(), StepError> {
+    let (_, _, min_y, max_y) = collect_indexed_open_pocket_cut_bounds(tp)?;
     let req_cross_y = stock_half_y + tool_r - 0.15;
     if min_y > -req_cross_y || max_y < req_cross_y {
         return Err(StepError::Assertion(format!(
             "indexed open pocket cross-axis Y span [{min_y:.2}, {max_y:.2}] did not clear bar corners ±{req_cross_y:.2} (stock_half_y={stock_half_y:.2}, tool_r={tool_r:.2})"
         )));
     }
+    Ok(())
+}
 
-    // Axial span must cover the feature and stay bounded by feature span + overhang (preserving stubs!).
+pub fn verify_indexed_open_pocket_axial_bounds(
+    tp: &GeneratedToolpath,
+    part_half_x: f64,
+    tool_r: f64,
+    open_overhang: f64,
+) -> Result<(), StepError> {
+    let (min_x, max_x, _, _) = collect_indexed_open_pocket_cut_bounds(tp)?;
     let max_allowed_x = part_half_x + open_overhang + 0.5;
     if min_x < -max_allowed_x || max_x > max_allowed_x {
         return Err(StepError::Assertion(format!(
@@ -86,6 +101,18 @@ pub fn verify_indexed_open_pocket_cross_and_axial_bounds(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_indexed_open_pocket_cross_and_axial_bounds(
+    tp: &GeneratedToolpath,
+    part_half_x: f64,
+    stock_half_y: f64,
+    tool_r: f64,
+    open_overhang: f64,
+) -> Result<(), StepError> {
+    verify_indexed_open_pocket_cross_axis(tp, stock_half_y, tool_r)?;
+    verify_indexed_open_pocket_axial_bounds(tp, part_half_x, tool_r, open_overhang)
 }
 
 /// Verifies every cutting move in `tp` stays strictly clear of both the chuck jaw keep-out plane
@@ -199,17 +226,25 @@ pub fn verify_rotary_holding_stub_probes(
     Ok(())
 }
 
-fn then_indexed_open_pocket_cross_axis_and_axial_span(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_indexed_open_pocket_clears_cross_axis(world: &mut BddWorld) -> Result<(), StepError> {
+    let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::IndexedOpenFlatStubs)?;
+    let p = world.cursor.op_params_by_tag(OpTag::IndexedOpenFlatStubs)?;
+    let stock_half = p
+        .stock_half_xy_mm
+        .ok_or_else(|| StepError::MissingState("indexed-open-flat stock_half_xy_mm".to_string()))?;
+    let tool_r = p
+        .tool_radius_mm
+        .ok_or_else(|| StepError::MissingState("indexed-open-flat tool_radius_mm".to_string()))?;
+    let tp = cached_toolpath(world, setup_idx, op_idx, "indexed-open-flat")?;
+    verify_indexed_open_pocket_cross_axis(&tp, stock_half.y, tool_r)
+}
+
+fn then_indexed_open_pocket_stays_within_axial_span(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.op_by_tag(OpTag::IndexedOpenFlatStubs)?;
     let p = world.cursor.op_params_by_tag(OpTag::IndexedOpenFlatStubs)?;
     let size = p.region_size_xy_mm.ok_or_else(|| {
         StepError::MissingState("indexed-open-flat region_size_xy_mm".to_string())
     })?;
-    let stock_half = p
-        .stock_half_xy_mm
-        .ok_or_else(|| StepError::MissingState("indexed-open-flat stock_half_xy_mm".to_string()))?;
     let tool_r = p
         .tool_radius_mm
         .ok_or_else(|| StepError::MissingState("indexed-open-flat tool_radius_mm".to_string()))?;
@@ -217,13 +252,7 @@ fn then_indexed_open_pocket_cross_axis_and_axial_span(
         StepError::MissingState("indexed-open-flat open_edge_overhang_mm".to_string())
     })?;
     let tp = cached_toolpath(world, setup_idx, op_idx, "indexed-open-flat")?;
-    verify_indexed_open_pocket_cross_and_axial_bounds(
-        &tp,
-        0.5 * size.x,
-        stock_half.y,
-        tool_r,
-        overhang,
-    )
+    verify_indexed_open_pocket_axial_bounds(&tp, 0.5 * size.x, tool_r, overhang)
 }
 
 fn then_rotary_cuts_clear_chuck_and_tailstock_guards(

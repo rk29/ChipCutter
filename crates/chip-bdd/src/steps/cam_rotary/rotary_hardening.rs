@@ -87,8 +87,12 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_rotary_cycle_time_parity_ok,
     );
     reg.then(
-        "polar rotary simulation emits a non-critical centerline-void warning recommending volumetric simulation while volumetric rotary simulation emits none",
-        then_polar_warns_volumetric_clean,
+        "polar rotary simulation emits a non-critical centerline-void warning recommending volumetric simulation",
+        then_polar_emits_centerline_void_warning,
+    );
+    reg.then(
+        "volumetric rotary simulation emits no centerline-void warning",
+        then_volumetric_emits_no_centerline_void_warning,
     );
     reg.then(
         "stubbed-shaft rotary metrology separates holding-stub volume from part surface accuracy",
@@ -768,12 +772,9 @@ pub(super) fn when_run_volumetric_void_sim(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Verifies polar rotary sim emits a non-critical `PolarRotaryCenterlineVoid` warning recommending
-/// Tri-Dexel while volumetric Tri-Dexel sim emits none. Exposed publicly for negative unit tests.
-pub fn verify_polar_void_vs_volumetric_warning(
+pub fn verify_polar_emits_centerline_void_warning(
     polar_has_void_warn: bool,
     polar_warn_mentions_tridexel: bool,
-    td_eccentric_has_void_warn: bool,
 ) -> Result<(), StepError> {
     if !polar_has_void_warn || !polar_warn_mentions_tridexel {
         return Err(StepError::Assertion(
@@ -781,6 +782,12 @@ pub fn verify_polar_void_vs_volumetric_warning(
                 .to_string(),
         ));
     }
+    Ok(())
+}
+
+pub fn verify_volumetric_emits_no_centerline_void_warning(
+    td_eccentric_has_void_warn: bool,
+) -> Result<(), StepError> {
     if td_eccentric_has_void_warn {
         return Err(StepError::Assertion(
             "Tri-Dexel on eccentric part expected no polar centerline-void warning".to_string(),
@@ -789,17 +796,37 @@ pub fn verify_polar_void_vs_volumetric_warning(
     Ok(())
 }
 
-fn then_polar_warns_volumetric_clean(world: &mut BddWorld) -> Result<(), StepError> {
+/// Verifies polar rotary sim emits a non-critical `PolarRotaryCenterlineVoid` warning recommending
+/// Tri-Dexel while volumetric Tri-Dexel sim emits none. Exposed publicly for negative unit tests.
+#[cfg(test)]
+pub fn verify_polar_void_vs_volumetric_warning(
+    polar_has_void_warn: bool,
+    polar_warn_mentions_tridexel: bool,
+    td_eccentric_has_void_warn: bool,
+) -> Result<(), StepError> {
+    verify_polar_emits_centerline_void_warning(polar_has_void_warn, polar_warn_mentions_tridexel)?;
+    verify_volumetric_emits_no_centerline_void_warning(td_eccentric_has_void_warn)
+}
+
+fn then_polar_emits_centerline_void_warning(world: &mut BddWorld) -> Result<(), StepError> {
     let st = world
         .cam_rotary
         .eccentric_polar_void
         .as_ref()
         .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
-    verify_polar_void_vs_volumetric_warning(
+    verify_polar_emits_centerline_void_warning(
         st.polar_has_void_warn,
         st.polar_warn_mentions_tridexel,
-        st.td_eccentric_has_void_warn,
     )
+}
+
+fn then_volumetric_emits_no_centerline_void_warning(world: &mut BddWorld) -> Result<(), StepError> {
+    let st = world
+        .cam_rotary
+        .eccentric_polar_void
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("eccentric_polar_void".to_string()))?;
+    verify_volumetric_emits_no_centerline_void_warning(st.td_eccentric_has_void_warn)
 }
 
 // ── Stubbed-Shaft Holding-Stub vs Part-Window Metrology (single project) ─────────────────────────

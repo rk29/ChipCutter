@@ -91,8 +91,12 @@ pub fn register(reg: &mut StepRegistry) {
         then_tracks_active_sessions_with_identities,
     );
     reg.then(
-        "the disconnected session is removed while remaining client sessions stay active",
-        then_disconnected_session_removed_others_stay_active,
+        "the disconnected session is removed",
+        then_disconnected_session_removed,
+    );
+    reg.then(
+        "remaining client sessions stay active",
+        then_remaining_client_sessions_stay_active,
     );
     reg.then(
         "the active session count is 0",
@@ -313,7 +317,7 @@ pub fn verify_mcp_http_multi_session_identities(
 }
 
 /// Verifies Scenario 1 explicit `DELETE /mcp` teardown leaves sibling sessions active.
-pub fn verify_mcp_http_disconnect_teardown(
+pub fn verify_mcp_http_disconnected_session_removed(
     cap: &McpHttpMultiSessionCapture,
 ) -> Result<(), StepError> {
     if cap.delete_http_status != 204 {
@@ -336,6 +340,12 @@ pub fn verify_mcp_http_disconnect_teardown(
             cap.disconnected_session_id
         )));
     }
+    Ok(())
+}
+
+pub fn verify_mcp_http_remaining_sessions_active(
+    cap: &McpHttpMultiSessionCapture,
+) -> Result<(), StepError> {
     if cap.active_count_after_delete + 1 != cap.active_count_while_connected
         || cap.active_count_after_delete == 0
     {
@@ -345,6 +355,14 @@ pub fn verify_mcp_http_disconnect_teardown(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn verify_mcp_http_disconnect_teardown(
+    cap: &McpHttpMultiSessionCapture,
+) -> Result<(), StepError> {
+    verify_mcp_http_disconnected_session_removed(cap)?;
+    verify_mcp_http_remaining_sessions_active(cap)
 }
 
 /// Verifies that an idle HTTP session drops active count to `0` after TTL expiry.
@@ -592,15 +610,22 @@ fn then_tracks_active_sessions_with_identities(world: &mut BddWorld) -> Result<(
     verify_mcp_http_multi_session_identities(cap)
 }
 
-fn then_disconnected_session_removed_others_stay_active(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
+fn then_disconnected_session_removed(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = world
         .mcp_http_sessions
         .multi_session
         .as_ref()
         .ok_or_else(|| StepError::MissingState("mcp_http_sessions.multi_session".to_string()))?;
-    verify_mcp_http_disconnect_teardown(cap)
+    verify_mcp_http_disconnected_session_removed(cap)
+}
+
+fn then_remaining_client_sessions_stay_active(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = world
+        .mcp_http_sessions
+        .multi_session
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("mcp_http_sessions.multi_session".to_string()))?;
+    verify_mcp_http_remaining_sessions_active(cap)
 }
 
 fn then_idle_session_count_drops_to_zero(world: &mut BddWorld) -> Result<(), StepError> {

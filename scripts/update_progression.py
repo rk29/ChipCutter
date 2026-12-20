@@ -129,8 +129,20 @@ RE_VAR_DECL_FLOAT = re.compile(
 RE_VAR_DECL_INT = re.compile(
     r'^a variable "([a-z][a-z0-9_]*)" with an arbitrary integer between ([^\s]+) and ([^\s]+)$'
 )
+RE_VAR_DECL_FLOAT_DISTINCT = re.compile(
+    r'^a variable "([a-z][a-z0-9_]*)" with an arbitrary value between ([^\s]+) and ([^\s]+) that is not equal to \$([a-z][a-z0-9_]*)$'
+)
+RE_VAR_DECL_INT_DISTINCT = re.compile(
+    r'^a variable "([a-z][a-z0-9_]*)" with an arbitrary integer between ([^\s]+) and ([^\s]+) that is not equal to \$([a-z][a-z0-9_]*)$'
+)
 CANONICAL_FLOAT_VAR_STEP = 'a variable "<name>" with an arbitrary value between <low> and <high>'
 CANONICAL_INT_VAR_STEP = 'a variable "<name>" with an arbitrary integer between <low> and <high>'
+CANONICAL_DISTINCT_FLOAT_VAR_STEP = (
+    'a variable "<name>" with an arbitrary value between <low> and <high> that is not equal to $<other>'
+)
+CANONICAL_DISTINCT_INT_VAR_STEP = (
+    'a variable "<name>" with an arbitrary integer between <low> and <high> that is not equal to $<other>'
+)
 RE_IMPL_STEP_PARAM = re.compile(
     r"\bimpl\b(?:\s*<[^>]*>)?\s+(?:[A-Za-z_]\w*::)*StepParam\s+for\s+[A-Za-z_]\w*(?:\s*<[^>]*>)?\s*\{"
 )
@@ -1586,6 +1598,15 @@ def _match_builtin_var_decl_canonical(kind: str, text: str) -> str | None:
         if math.isfinite(lo) and math.isfinite(hi):
             return CANONICAL_FLOAT_VAR_STEP
         return None
+    m_fd = RE_VAR_DECL_FLOAT_DISTINCT.match(norm)
+    if m_fd:
+        try:
+            lo, hi = float(m_fd.group(2)), float(m_fd.group(3))
+        except ValueError:
+            return None
+        if math.isfinite(lo) and math.isfinite(hi):
+            return CANONICAL_DISTINCT_FLOAT_VAR_STEP
+        return None
     m_i = RE_VAR_DECL_INT.match(norm)
     if m_i:
         try:
@@ -1594,6 +1615,15 @@ def _match_builtin_var_decl_canonical(kind: str, text: str) -> str | None:
             return None
         if I64_MIN <= lo_i <= I64_MAX and I64_MIN <= hi_i <= I64_MAX:
             return CANONICAL_INT_VAR_STEP
+        return None
+    m_id = RE_VAR_DECL_INT_DISTINCT.match(norm)
+    if m_id:
+        try:
+            lo_i, hi_i = int(m_id.group(2)), int(m_id.group(3))
+        except ValueError:
+            return None
+        if I64_MIN <= lo_i <= I64_MAX and I64_MIN <= hi_i <= I64_MAX:
+            return CANONICAL_DISTINCT_INT_VAR_STEP
         return None
     return None
 
