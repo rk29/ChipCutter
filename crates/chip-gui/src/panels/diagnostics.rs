@@ -66,6 +66,37 @@ pub fn show_diagnostics_panel(
     loaded_cad: Option<&CadDocument>,
     logs: &[String],
 ) -> Option<DiagnosticsPanelAction> {
+    show_diagnostics_panel_with_cached_machinability(
+        ui,
+        project,
+        active_setup_idx,
+        global_tools,
+        cache,
+        cad_revision,
+        sim_result,
+        active_machine,
+        loaded_cad,
+        logs,
+        None,
+    )
+}
+
+/// Renders the bottom **Diagnostics & Log** pane, reusing cached per-setup machinability and
+/// machine-envelope warnings when provided so idle frames perform zero recomputation.
+#[allow(clippy::too_many_arguments)]
+pub fn show_diagnostics_panel_with_cached_machinability(
+    ui: &mut egui::Ui,
+    project: &ProjectDocument,
+    active_setup_idx: usize,
+    global_tools: &ToolLibrary,
+    cache: &ToolpathCache,
+    cad_revision: u64,
+    sim_result: Option<&SetupSimulationResult>,
+    active_machine: Option<&MachineDefinition>,
+    loaded_cad: Option<&CadDocument>,
+    logs: &[String],
+    cached_machinability: Option<(&chip_cam::SetupMachinabilityReport, &[String])>,
+) -> Option<DiagnosticsPanelAction> {
     let tok = ThemeTokens::from_ui(ui);
     let u = project.display_units;
     let mut panel_action: Option<DiagnosticsPanelAction> = None;
@@ -78,16 +109,26 @@ pub fn show_diagnostics_panel(
         if let Some(setup) = project.setups.get(active_setup_idx) {
             let mut total_sec = 0.0;
             let mut total_cut_mm = 0.0;
-            let machine_warnings = active_machine
-                .map(|m| validate_setup_machine_limits(project, setup, m, loaded_cad))
-                .unwrap_or_default();
-            let setup_mach = evaluate_setup_machinability(
-                project,
-                active_setup_idx,
-                global_tools,
-                active_machine,
-                loaded_cad,
-            );
+            let owned_machine_warnings;
+            let owned_setup_mach;
+            let (setup_mach, machine_warnings): (
+                Option<&chip_cam::SetupMachinabilityReport>,
+                &[String],
+            ) = if let Some((cached_rep, cached_warn)) = cached_machinability {
+                (Some(cached_rep), cached_warn)
+            } else {
+                owned_machine_warnings = active_machine
+                    .map(|m| validate_setup_machine_limits(project, setup, m, loaded_cad))
+                    .unwrap_or_default();
+                owned_setup_mach = evaluate_setup_machinability(
+                    project,
+                    active_setup_idx,
+                    global_tools,
+                    active_machine,
+                    loaded_cad,
+                );
+                (owned_setup_mach.as_ref(), &owned_machine_warnings)
+            };
             egui::ScrollArea::vertical()
                 .id_salt("diag_tp_summary")
                 .show(&mut cols[0], |ui| {
@@ -293,7 +334,7 @@ pub fn show_diagnostics_panel(
                     }
 
                     if !machine_warnings.is_empty() {
-                        for w in &machine_warnings {
+                        for w in machine_warnings {
                             status_row(
                                 ui,
                                 StatusBadgeKind::NeedsRepick,

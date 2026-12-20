@@ -9,10 +9,10 @@ use crate::{
     panels::{
         InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
         backplot_inspector::{BackplotInspectorAction, show_backplot_inspector},
-        browser::{BrowserAction, CamBrowserCtx, show_cam_browser},
+        browser::{BrowserAction, CamBrowserCtx, show_cam_browser_with_machinability},
         diagnostics::{
             BackplotDiagnosticsAction, DiagnosticsPanelAction, show_backplot_diagnostics_panel,
-            show_diagnostics_panel,
+            show_diagnostics_panel_with_cached_machinability,
         },
         gcode_preview::{
             BackplotGCodeUiAction, GCodePanelCtx, GCodeUiAction, show_backplot_gcode_preview_ui,
@@ -21,7 +21,7 @@ use crate::{
         model_inspector::{ModelInspectorCtx, show_model_inspector},
         operation_inspector::{
             OperationInspectorAction, OperationInspectorCtx, avoid_card::mark_ops_dirty_with_rest,
-            show_operation_inspector,
+            show_operation_inspector_with_machinability,
         },
         project_properties::{ProjectPropertiesCtx, show_project_inspector},
         project_tool_inspector::{
@@ -86,6 +86,22 @@ impl PaneBehavior<'_> {
         egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
             let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
+            let setup_count = self.app.tab_manager.tabs[tab_idx].project.setups.len();
+            let cached_setup_machinability: Vec<
+                Option<std::sync::Arc<chip_cam::SetupMachinabilityReport>>,
+            > = {
+                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                (0..setup_count)
+                    .map(|s_idx| {
+                        tab.ensure_setup_machinability_cached(
+                            s_idx,
+                            &self.app.global_tools,
+                            active_machine.as_ref(),
+                        )
+                        .map(|(rep, _)| rep)
+                    })
+                    .collect()
+            };
             let action = {
                 let tab = &mut self.app.tab_manager.tabs[tab_idx];
                 let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
@@ -98,7 +114,7 @@ impl PaneBehavior<'_> {
                     .iter()
                     .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                     .collect();
-                show_cam_browser(
+                show_cam_browser_with_machinability(
                     ui,
                     CamBrowserCtx {
                         project: &mut tab.project,
@@ -121,6 +137,7 @@ impl PaneBehavior<'_> {
                         selected_fixture_idx: &mut tab.selection.selected_fixture_idx,
                         selected_setup_part: &mut tab.selection.selected_setup_part,
                     },
+                    &cached_setup_machinability,
                 )
             };
 
@@ -1151,7 +1168,25 @@ impl PaneBehavior<'_> {
                                 std::borrow::Cow::Borrowed(rs)
                             }
                         });
-                        show_operation_inspector(
+                        let uses_indexed_virtual_setup =
+                            matches!(eff_resolved.as_ref(), Some(std::borrow::Cow::Owned(_)));
+                        let cached_op_machinability = if matches!(
+                            tab.selection.op_tab,
+                            OperationTab::Tool | OperationTab::Passes
+                        ) {
+                            tab.ensure_operation_machinability_cached(
+                                setup_idx,
+                                op_idx,
+                                &self.app.global_tools,
+                                active_machine.as_ref(),
+                                eff_resolved.as_deref(),
+                                uses_indexed_virtual_setup,
+                            )
+                        } else {
+                            None
+                        };
+                        let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
+                        show_operation_inspector_with_machinability(
                             ui,
                             OperationInspectorCtx {
                                 project: &mut tab.project,
@@ -1182,6 +1217,7 @@ impl PaneBehavior<'_> {
                                 open_tool_manager: &mut self.app.modals.tool_library.open,
                                 sim_engine: tab.sim_panel.engine,
                             },
+                            cached_op_machinability.as_ref(),
                         )
                     };
                     match op_action {
@@ -1833,10 +1869,18 @@ impl PaneBehavior<'_> {
         let mut diag_action: Option<DiagnosticsPanelAction> = None;
         let active_machine = self.app.active_machine().cloned();
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
+            let active_setup_idx = self.app.tab_manager.tabs[tab_idx]
+                .selection
+                .active_setup_idx;
+            let cached_mach = self.app.tab_manager.tabs[tab_idx].ensure_setup_machinability_cached(
+                active_setup_idx,
+                &self.app.global_tools,
+                active_machine.as_ref(),
+            );
             let tab = &self.app.tab_manager.tabs[tab_idx];
             let loaded_cad = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
             let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
-            diag_action = show_diagnostics_panel(
+            diag_action = show_diagnostics_panel_with_cached_machinability(
                 ui,
                 &tab.project,
                 tab.selection.active_setup_idx,
@@ -1847,6 +1891,9 @@ impl PaneBehavior<'_> {
                 active_machine.as_ref(),
                 loaded_cad,
                 &tab.logs,
+                cached_mach
+                    .as_ref()
+                    .map(|(rep, warn)| (rep.as_ref(), warn.as_slice())),
             );
         });
         if let Some(action) = diag_action {

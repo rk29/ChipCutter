@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{setup::ResolvedSetup, wcs::CamError};
 
+pub(crate) use self::brep::part_outer_silhouettes_z_bounds_wcs;
 use self::{
     brep::{
         BRepExtractAccum, collect_cylindrical_hole, extract_closed_loop, extract_open_chain,

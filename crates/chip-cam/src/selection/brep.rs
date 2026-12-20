@@ -5,7 +5,7 @@ use chip_cad::{
     SelectionBinding, SurfaceKind, group_coaxial_holes,
 };
 use chip_geom2d::{PocketRegion2D, simplify_rdp_2d};
-use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, RigidFrame3};
+use chip_math::{Aabb3, ArcPolyline2D, ArcSegment2D, DVec2, DVec3, RigidFrame3};
 
 use crate::{
     setup::ResolvedSetup,
@@ -1296,10 +1296,11 @@ fn try_extract_exact_brep_outer_silhouette(
     doc: &CadDocument,
     body_id: BodyId,
     frame: &RigidFrame3,
-    surf: &SurfaceMesh3D,
+    body_bounds_wcs: Aabb3,
+    unique_xy_wcs: &[DVec2],
 ) -> Option<(ArcPolyline2D, Vec<EdgeId>)> {
     let body = doc.bodies.iter().find(|b| b.id == body_id)?;
-    let b = surf.bounds;
+    let b = body_bounds_wcs;
     let mut best: Option<(f64, f64, ArcPolyline2D, Vec<EdgeId>)> = None;
 
     for &fid in &body.faces {
@@ -1339,10 +1340,9 @@ fn try_extract_exact_brep_outer_silhouette(
             continue;
         }
         let region = PocketRegion2D::new(poly.ensure_orientation(true), Vec::new());
-        let encloses_all = surf.vertices.iter().all(|v| {
-            let p = DVec2::new(v.x, v.y);
-            region.contains_interior_point(p) || region.min_boundary_distance(p) <= 0.08
-        });
+        let encloses_all = unique_xy_wcs
+            .iter()
+            .all(|&p| region.contains_interior_point(p) || region.min_boundary_distance(p) <= 0.08);
         if !encloses_all {
             continue;
         }
@@ -1360,6 +1360,45 @@ fn try_extract_exact_brep_outer_silhouette(
     }
 
     best.map(|(_, _, poly, edge_ids)| (poly.ensure_orientation(false), edge_ids))
+}
+
+/// Fast `O(bodies)` WCS Z-bound query for [`GeometrySelectionItem::PartOuterSilhouettes`] used by
+/// machinability analysis when only cut depth (not full 2D contour extraction) is required.
+pub(crate) fn part_outer_silhouettes_z_bounds_wcs(
+    doc: &CadDocument,
+    setup: &ResolvedSetup,
+    part_keys: &[PartKey],
+) -> Option<(f64, f64)> {
+    if !doc.has_3d_geometry() {
+        return None;
+    }
+    let mut min_z = f64::INFINITY;
+    let mut max_z = f64::NEG_INFINITY;
+    let mut extend_aabb_z = |aabb: Aabb3| {
+        if !aabb.is_valid() {
+            return;
+        }
+        for x in [aabb.min.x, aabb.max.x] {
+            for y in [aabb.min.y, aabb.max.y] {
+                for z in [aabb.min.z, aabb.max.z] {
+                    let zw = setup.frame.world_to_local_point(DVec3::new(x, y, z)).z;
+                    min_z = min_z.min(zw);
+                    max_z = max_z.max(zw);
+                }
+            }
+        }
+    };
+    for b in &doc.bodies {
+        if body_matches_part_keys(doc, b.id, part_keys) {
+            extend_aabb_z(b.aabb_mm);
+        }
+    }
+    for m in &doc.meshes {
+        if body_matches_part_keys(doc, m.id, part_keys) {
+            extend_aabb_z(m.aabb_mm);
+        }
+    }
+    (min_z.is_finite() && max_z.is_finite()).then_some((min_z, max_z))
 }
 
 fn simplify_linear_closed_poly(poly: &ArcPolyline2D) -> ArcPolyline2D {
@@ -1407,35 +1446,104 @@ pub(super) fn extract_part_outer_silhouettes(
 
     let mut body_ids: Vec<BodyId> = Vec::with_capacity(doc.bodies.len() + doc.meshes.len());
     for b in &doc.bodies {
-        if !body_ids.contains(&b.id) {
+        if body_matches_part_keys(doc, b.id, part_keys) && !body_ids.contains(&b.id) {
             body_ids.push(b.id);
         }
     }
     for m in &doc.meshes {
-        if !body_ids.contains(&m.id) {
+        if body_matches_part_keys(doc, m.id, part_keys) && !body_ids.contains(&m.id) {
             body_ids.push(m.id);
+        }
+    }
+    if body_ids.is_empty() {
+        return Ok(());
+    }
+
+    // Collect per-body WCS bounds and deduplicated 2D XY vertices (`0.1 um` grid) in a single
+    // pass so exact B-Rep outer-silhouette extraction skips building per-body 3D BVHs and avoids
+    // redundant point-in-polygon tests over duplicated/vertical-extrusion triangle vertices.
+    struct BodyWcsSummary {
+        bounds: Aabb3,
+        seen_xy: HashSet<(i64, i64)>,
+        unique_xy: Vec<DVec2>,
+    }
+    let mut summaries: HashMap<BodyId, BodyWcsSummary> = HashMap::with_capacity(body_ids.len());
+    for &bid in &body_ids {
+        summaries.insert(
+            bid,
+            BodyWcsSummary {
+                bounds: Aabb3::EMPTY,
+                seen_xy: HashSet::new(),
+                unique_xy: Vec::new(),
+            },
+        );
+    }
+    let quant_xy = |p: DVec3| -> (i64, i64) {
+        (
+            (p.x * 10_000.0).round() as i64,
+            (p.y * 10_000.0).round() as i64,
+        )
+    };
+
+    for m in &doc.meshes {
+        if let Some(sum) = summaries.get_mut(&m.id)
+            && !m.triangles.is_empty()
+        {
+            for &v in &m.vertices_mm {
+                let p = setup.frame.world_to_local_point(v);
+                sum.bounds.extend_point(p);
+                if sum.seen_xy.insert(quant_xy(p)) {
+                    sum.unique_xy.push(DVec2::new(p.x, p.y));
+                }
+            }
+        }
+    }
+
+    if !doc.render_mesh.pick_triangles.is_empty() {
+        let mut face_to_body: HashMap<FaceId, BodyId> = HashMap::with_capacity(doc.faces.len());
+        for f in &doc.faces {
+            if summaries.contains_key(&f.body_id) {
+                face_to_body.insert(f.id, f.body_id);
+            }
+        }
+        for tri in &doc.render_mesh.pick_triangles {
+            let Some(&bid) = face_to_body.get(&tri.face_id) else {
+                continue;
+            };
+            if let Some(sum) = summaries.get_mut(&bid) {
+                for v in [tri.v0_mm, tri.v1_mm, tri.v2_mm] {
+                    let p = setup.frame.world_to_local_point(v);
+                    sum.bounds.extend_point(p);
+                    if sum.seen_xy.insert(quant_xy(p)) {
+                        sum.unique_xy.push(DVec2::new(p.x, p.y));
+                    }
+                }
+            }
         }
     }
 
     for body_id in body_ids {
-        if !body_matches_part_keys(doc, body_id, part_keys) {
+        let Some(sum) = summaries.get(&body_id) else {
+            continue;
+        };
+        if !sum.bounds.is_valid() {
             continue;
         }
-        let surf = SurfaceMesh3D::from_cad_document(doc, &[body_id], &setup.frame);
-        if surf.triangles.is_empty() || !surf.bounds.is_valid() {
-            continue;
-        }
-        let min_z = surf.bounds.min.z;
-        let max_z = surf.bounds.max.z;
+        let min_z = sum.bounds.min.z;
+        let max_z = sum.bounds.max.z;
         let top_z = if min_z < acc.model_top_z - 1e-4 {
             acc.model_top_z
         } else {
             acc.stock_top_z
         };
 
-        if let Some((poly_cw, edge_ids)) =
-            try_extract_exact_brep_outer_silhouette(doc, body_id, &setup.frame, &surf)
-        {
+        if let Some((poly_cw, edge_ids)) = try_extract_exact_brep_outer_silhouette(
+            doc,
+            body_id,
+            &setup.frame,
+            sum.bounds,
+            &sum.unique_xy,
+        ) {
             for &eid in &edge_ids {
                 if !acc.highlight_edges.contains(&eid) {
                     acc.highlight_edges.push(eid);
@@ -1460,6 +1568,12 @@ pub(super) fn extract_part_outer_silhouettes(
             continue;
         }
 
+        // Fallback for non-prismatic 3D solids or STL/OBJ/3MF meshes: build per-body surface mesh
+        // only when no exact horizontal B-Rep face spans the full XY silhouette.
+        let surf = SurfaceMesh3D::from_cad_document(doc, &[body_id], &setup.frame);
+        if surf.triangles.is_empty() || !surf.bounds.is_valid() {
+            continue;
+        }
         let span_xy = (surf.bounds.max.x - surf.bounds.min.x)
             .max(surf.bounds.max.y - surf.bounds.min.y)
             .max(1.0);

@@ -34,7 +34,8 @@ use chip_project::{JobDispatcher, ProjectDocument, ToolpathCache, UndoHistory};
 
 use crate::{
     app::{
-        BackgroundWorkers, BackplotSessionState, CachedFrameGeo, CadAssetsState, ChipCutterApp,
+        BackgroundWorkers, BackplotSessionState, CachedFocusedOpMachinability, CachedFrameGeo,
+        CachedSetupMachinability, CadAssetsState, ChipCutterApp, MachinabilityCache,
         SelectionAndPickState, ViewportOverlayPrefs, WorkbenchEvalInputs, WorkspaceMode,
         viewport_controller,
     },
@@ -590,6 +591,194 @@ impl ProjectTab {
             .resolved_setup
             .clone()
     }
+
+    pub(crate) fn compute_setup_machinability_signature(
+        &self,
+        setup_idx: usize,
+        global_tools: &chip_tools::ToolLibrary,
+        active_machine: Option<&chip_machines::MachineDefinition>,
+    ) -> Option<u64> {
+        use chip_project::hash_serde;
+        let setup = self.project.setups.get(setup_idx)?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        setup_idx.hash(&mut h);
+        (setup_idx == self.selection.active_setup_idx).hash(&mut h);
+        self.assets
+            .model
+            .as_ref()
+            .map_or(0_u64, |m| m.revision)
+            .hash(&mut h);
+        match self.project.display_units {
+            chip_math::DisplayUnit::Millimeter => 0_u8,
+            chip_math::DisplayUnit::Inch => 1_u8,
+        }
+        .hash(&mut h);
+        hash_serde(&self.project.workpiece_material, &mut h);
+        hash_serde(&self.project.sketches, &mut h);
+        match active_machine {
+            Some(m) => {
+                1_u8.hash(&mut h);
+                hash_serde(m, &mut h);
+            }
+            None => 0_u8.hash(&mut h),
+        }
+        setup.id.hash(&mut h);
+        setup.name.hash(&mut h);
+        for b in &setup.target_bodies {
+            b.0.hash(&mut h);
+        }
+        hash_serde(&setup.model_transform, &mut h);
+        hash_serde(&setup.wcs, &mut h);
+        hash_serde(&setup.stock, &mut h);
+        hash_serde(&setup.stock_transform, &mut h);
+        hash_serde(&setup.heights, &mut h);
+        hash_serde(&setup.rotary, &mut h);
+        hash_serde(&setup.part_placements, &mut h);
+        setup.operations.len().hash(&mut h);
+        for op in &setup.operations {
+            hash_serde(op, &mut h);
+            if let Some(tid) = &op.tool_id
+                && let Some(tool) = self.project.tool(tid).or_else(|| global_tools.tool(tid))
+            {
+                1_u8.hash(&mut h);
+                hash_serde(tool, &mut h);
+            } else {
+                0_u8.hash(&mut h);
+            }
+        }
+        Some(h.finish())
+    }
+
+    /// Returns cached `(SetupMachinabilityReport, machine_limit_warnings)` for `setup_idx`,
+    /// recomputing only when the setup's deterministic input signature changes.
+    pub(crate) fn ensure_setup_machinability_cached(
+        &mut self,
+        setup_idx: usize,
+        global_tools: &chip_tools::ToolLibrary,
+        active_machine: Option<&chip_machines::MachineDefinition>,
+    ) -> Option<(Arc<chip_cam::SetupMachinabilityReport>, Arc<Vec<String>>)> {
+        let sig =
+            self.compute_setup_machinability_signature(setup_idx, global_tools, active_machine)?;
+        if let Some(entry) = self
+            .workers
+            .machinability_cache
+            .by_setup_idx
+            .get(&setup_idx)
+            && entry.sig == sig
+        {
+            return Some((
+                Arc::clone(&entry.report),
+                Arc::clone(&entry.machine_warnings),
+            ));
+        }
+
+        let is_active_setup = setup_idx == self.selection.active_setup_idx;
+        let same_uncomposed_cad = !is_active_setup
+            && self
+                .project
+                .setups
+                .get(setup_idx)
+                .is_some_and(|s| s.part_placements.is_empty())
+            && self
+                .project
+                .setups
+                .get(self.selection.active_setup_idx)
+                .is_none_or(|s| s.part_placements.is_empty());
+        let cad_ref = (is_active_setup || same_uncomposed_cad)
+            .then(|| self.assets.model.as_ref().map(|m| m.doc.as_ref()))
+            .flatten();
+
+        let report = chip_project::evaluate_setup_machinability(
+            &self.project,
+            setup_idx,
+            global_tools,
+            active_machine,
+            cad_ref,
+        )?;
+        let machine_warnings = match (active_machine, self.project.setups.get(setup_idx)) {
+            (Some(m), Some(setup)) => {
+                chip_project::validate_setup_machine_limits(&self.project, setup, m, cad_ref)
+            }
+            _ => Vec::new(),
+        };
+
+        let report_arc = Arc::new(report);
+        let warnings_arc = Arc::new(machine_warnings);
+        self.workers.machinability_cache.recompute_count += 1;
+        self.workers.machinability_cache.by_setup_idx.insert(
+            setup_idx,
+            CachedSetupMachinability {
+                sig,
+                report: Arc::clone(&report_arc),
+                machine_warnings: Arc::clone(&warnings_arc),
+            },
+        );
+        self.workers
+            .machinability_cache
+            .by_setup_idx
+            .retain(|&idx, _| idx < self.project.setups.len());
+        Some((report_arc, warnings_arc))
+    }
+
+    /// Returns a cached [`chip_cam::OperationMachinabilityReport`] for `(setup_idx, op_idx)`.
+    ///
+    /// Reuses the per-setup machinability cache directly for standard 3-axis / rotary-native
+    /// operations, and caches the virtual-frame report separately when `Indexed3Plus1` preview
+    /// auto-rotation alters the resolved setup frame.
+    pub(crate) fn ensure_operation_machinability_cached(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        global_tools: &chip_tools::ToolLibrary,
+        active_machine: Option<&chip_machines::MachineDefinition>,
+        eff_resolved: Option<&ResolvedSetup>,
+        uses_indexed_virtual_setup: bool,
+    ) -> Option<chip_cam::OperationMachinabilityReport> {
+        if !uses_indexed_virtual_setup {
+            let (setup_rep, _) =
+                self.ensure_setup_machinability_cached(setup_idx, global_tools, active_machine)?;
+            return setup_rep.operations.get(op_idx).cloned();
+        }
+        let base_sig =
+            self.compute_setup_machinability_signature(setup_idx, global_tools, active_machine)?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        base_sig.hash(&mut h);
+        op_idx.hash(&mut h);
+        uses_indexed_virtual_setup.hash(&mut h);
+        if let Some(rs) = eff_resolved {
+            1_u8.hash(&mut h);
+            rs.frame.origin_mm.x.to_bits().hash(&mut h);
+            rs.frame.origin_mm.y.to_bits().hash(&mut h);
+            rs.frame.origin_mm.z.to_bits().hash(&mut h);
+            rs.frame.z_axis.x.to_bits().hash(&mut h);
+            rs.frame.z_axis.y.to_bits().hash(&mut h);
+            rs.frame.z_axis.z.to_bits().hash(&mut h);
+        } else {
+            0_u8.hash(&mut h);
+        }
+        let op_sig = h.finish();
+        if let Some(cached) = &self.workers.machinability_cache.focused_indexed_op
+            && cached.sig == op_sig
+        {
+            return Some((*cached.report).clone());
+        }
+        let cad_ref = self.assets.model.as_ref().map(|m| m.doc.as_ref());
+        let rep = chip_project::evaluate_operation_machinability(
+            &self.project,
+            setup_idx,
+            op_idx,
+            global_tools,
+            active_machine,
+            eff_resolved,
+            cad_ref,
+        )?;
+        self.workers.machinability_cache.recompute_count += 1;
+        self.workers.machinability_cache.focused_indexed_op = Some(CachedFocusedOpMachinability {
+            sig: op_sig,
+            report: Arc::new(rep.clone()),
+        });
+        Some(rep)
+    }
 }
 
 /// Read-only structured metadata describing one open workspace tab (for MCP, tests, and UI).
@@ -967,6 +1156,7 @@ impl ChipCutterApp {
                 job_tx,
                 job_rx,
                 cached_frame_geo: None,
+                machinability_cache: MachinabilityCache::default(),
                 boundary_preview_cache: BoundaryPreviewCache::default(),
                 reach_cache_key: None,
                 reach_in_flight_key: None,

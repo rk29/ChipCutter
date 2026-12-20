@@ -33,6 +33,7 @@ pub(super) fn show_setups_section(
     ui: &mut egui::Ui,
     ctx: &mut CamBrowserCtx<'_>,
     state: &mut TreeRenderState,
+    cached_setup_machinability: &[Option<std::sync::Arc<chip_cam::SetupMachinabilityReport>>],
 ) {
     let CamBrowserCtx {
         project,
@@ -791,19 +792,28 @@ pub(super) fn show_setups_section(
                     };
 
                     if !op.suppressed {
-                        let rs_for_op = (s_idx == *active_setup_idx)
-                            .then_some(resolved_active_setup)
-                            .flatten();
-                        if let Some(rep) = evaluate_operation_machinability(
-                            project,
-                            s_idx,
-                            o_idx,
-                            global_tools,
-                            active_machine,
-                            rs_for_op,
-                            cad_doc,
-                        ) && let Some(warn_line) = compact_browser_warning_summary(&rep)
-                        {
+                        let cached_rep = cached_setup_machinability
+                            .get(s_idx)
+                            .and_then(|opt| opt.as_deref())
+                            .and_then(|setup_rep| setup_rep.operations.get(o_idx));
+                        let warn_line_opt = if let Some(rep) = cached_rep {
+                            compact_browser_warning_summary(rep)
+                        } else {
+                            let rs_for_op = (s_idx == *active_setup_idx)
+                                .then_some(resolved_active_setup)
+                                .flatten();
+                            evaluate_operation_machinability(
+                                project,
+                                s_idx,
+                                o_idx,
+                                global_tools,
+                                active_machine,
+                                rs_for_op,
+                                cad_doc,
+                            )
+                            .and_then(|rep| compact_browser_warning_summary(&rep))
+                        };
+                        if let Some(warn_line) = warn_line_opt {
                             hover_note = match hover_note {
                                 Some(existing) => Some(format!("{existing}\n{warn_line}")),
                                 None => Some(warn_line),

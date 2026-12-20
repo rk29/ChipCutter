@@ -442,6 +442,13 @@ impl JobDispatcher {
     /// Cancels any in-flight job whose `OperationInputHash` no longer matches `project`
     /// (including downstream Rest operations when an upstream operation is edited!).
     pub fn cancel_stale_jobs(&mut self, project: &ProjectDocument, cad_revision: u64) {
+        if self.in_flight.is_empty() && self.pending_wave.is_empty() {
+            self.batch_ops.clear();
+            self.batch_started_at = None;
+            self.batch_succeeded = 0;
+            self.batch_failed = 0;
+            return;
+        }
         let mut current_hashes = HashMap::new();
         for s_idx in 0..project.setups.len() {
             for o_idx in 0..project.setups[s_idx].operations.len() {

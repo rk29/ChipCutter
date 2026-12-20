@@ -79,6 +79,16 @@ pub fn show_operation_inspector(
     ui: &mut egui::Ui,
     ctx: OperationInspectorCtx<'_>,
 ) -> Option<OperationInspectorAction> {
+    show_operation_inspector_with_machinability(ui, ctx, None)
+}
+
+/// Renders the standardized 5-tab **Operation Inspector**, reusing `cached_machinability` when
+/// supplied so steady-state frames avoid redundant B-Rep extraction and physics recomputation.
+pub fn show_operation_inspector_with_machinability(
+    ui: &mut egui::Ui,
+    ctx: OperationInspectorCtx<'_>,
+    cached_machinability: Option<&chip_cam::OperationMachinabilityReport>,
+) -> Option<OperationInspectorAction> {
     let OperationInspectorCtx {
         project,
         setup_idx,
@@ -256,7 +266,9 @@ pub fn show_operation_inspector(
         .ok()
     });
 
-    let machinability_report = if matches!(*tab, OperationTab::Tool | OperationTab::Passes) {
+    let owned_machinability_report = if matches!(*tab, OperationTab::Tool | OperationTab::Passes)
+        && cached_machinability.is_none()
+    {
         machinability_card::evaluate_operation_machinability(
             project,
             setup_idx,
@@ -266,6 +278,11 @@ pub fn show_operation_inspector(
             resolved_setup,
             cad_doc,
         )
+    } else {
+        None
+    };
+    let machinability_report = if matches!(*tab, OperationTab::Tool | OperationTab::Passes) {
+        cached_machinability.or(owned_machinability_report.as_ref())
     } else {
         None
     };
@@ -294,7 +311,7 @@ pub fn show_operation_inspector(
                         open_tool_manager,
                         open_project_material: &mut open_project_material_requested,
                         materialize_derived_preset: &mut materialize_derived_preset_requested,
-                        machinability_report: machinability_report.as_ref(),
+                        machinability_report,
                         machine_name,
                         show_reach_heatmap,
                         force_expand_machinability,
@@ -476,7 +493,7 @@ pub fn show_operation_inspector(
                             tool_feed_preview,
                             primary_hole_diameter_mm,
                             resolved_thread_depth_mm,
-                            machinability_report: machinability_report.as_ref(),
+                            machinability_report,
                             sim_engine,
                             display_unit,
                             setup_idx,

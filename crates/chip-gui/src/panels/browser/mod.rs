@@ -143,7 +143,18 @@ fn focus_to_tree_key(
 }
 
 /// Renders the left-hand hierarchical **Project Tree View CAM Browser** (`08-ui-viewport.md`).
-pub fn show_cam_browser(ui: &mut egui::Ui, mut ctx: CamBrowserCtx<'_>) -> Option<BrowserAction> {
+pub fn show_cam_browser(ui: &mut egui::Ui, ctx: CamBrowserCtx<'_>) -> Option<BrowserAction> {
+    show_cam_browser_with_machinability(ui, ctx, &[])
+}
+
+/// Renders the left-hand hierarchical **Project Tree View CAM Browser** using pre-cached
+/// per-setup [`chip_cam::SetupMachinabilityReport`] entries when available so idle frames do zero
+/// machinability or B-Rep selection recomputation.
+pub fn show_cam_browser_with_machinability(
+    ui: &mut egui::Ui,
+    mut ctx: CamBrowserCtx<'_>,
+    cached_setup_machinability: &[Option<std::sync::Arc<chip_cam::SetupMachinabilityReport>>],
+) -> Option<BrowserAction> {
     if !ctx.project.setups.is_empty() && *ctx.active_setup_idx >= ctx.project.setups.len() {
         *ctx.active_setup_idx = ctx.project.setups.len() - 1;
     }
@@ -260,7 +271,7 @@ pub fn show_cam_browser(ui: &mut egui::Ui, mut ctx: CamBrowserCtx<'_>) -> Option
             show_sketches_section(ui, &mut ctx, &mut state);
             show_avoid_section(ui, &mut ctx, &mut state);
             show_tools_section(ui, &mut ctx, &mut state);
-            show_setups_section(ui, &mut ctx, &mut state);
+            show_setups_section(ui, &mut ctx, &mut state, cached_setup_machinability);
         });
 
     let CamBrowserCtx {

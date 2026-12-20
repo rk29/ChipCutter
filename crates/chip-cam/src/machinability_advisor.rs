@@ -30,7 +30,10 @@ use crate::{
         PocketStrategyKind, RotaryAxialBoundaryConfig, RotaryAxialBoundaryMode, StrategyParams,
     },
     rotary::project_selections_onto_rotary_axis,
-    selection::{ExtractedFeature25D, extract_selection_features_with_sketches},
+    selection::{
+        ExtractedFeature25D, GeometrySelectionItem, extract_selection_features_with_sketches,
+        part_outer_silhouettes_z_bounds_wcs,
+    },
     setup::{ResolvedSetup, Setup},
     strategies::compute_z_levels,
 };
@@ -434,14 +437,51 @@ fn resolve_cut_depth_and_holes(
 
     let empty_cad = CadDocument::empty();
     let doc = ctx.cad_doc.unwrap_or(&empty_cad);
-    let extracted = if !op.selections.is_empty() {
-        extract_selection_features_with_sketches(doc, ctx.sketches, rs, &op.selections).ok()
+    let stock_aabb = rs.stock.aabb_wcs();
+
+    // Fast O(bodies) path when selections consist solely of `PartOuterSilhouettes`: machinability
+    // only needs inferred top/bottom Z bounds (never full 2D silhouette polylines or rasterization),
+    // and `PartOuterSilhouettes` never yields `CylindricalHole` features.
+    let only_part_silhouettes = !op.selections.is_empty()
+        && op
+            .selections
+            .iter()
+            .all(|s| matches!(s, GeometrySelectionItem::PartOuterSilhouettes { .. }));
+    let (extracted, fast_sel_z) = if only_part_silhouettes {
+        let stock_top_z = stock_aabb.max.z;
+        let model_top_z = rs.model_aabb_wcs.max.z;
+        let mut top_z: Option<f64> = None;
+        let mut bot_z: Option<f64> = None;
+        for sel in &op.selections {
+            if let GeometrySelectionItem::PartOuterSilhouettes { part_keys } = sel
+                && let Some((min_z, _max_z)) =
+                    part_outer_silhouettes_z_bounds_wcs(doc, rs, part_keys)
+            {
+                let cand_top = if min_z < model_top_z - 1e-4 {
+                    model_top_z
+                } else {
+                    stock_top_z
+                };
+                top_z = Some(top_z.map_or(cand_top, |c| c.max(cand_top)));
+                bot_z = Some(bot_z.map_or(min_z, |c| c.min(min_z)));
+            }
+        }
+        (
+            None,
+            Some((top_z.unwrap_or(stock_top_z), bot_z.unwrap_or(model_top_z))),
+        )
+    } else if !op.selections.is_empty() {
+        (
+            extract_selection_features_with_sketches(doc, ctx.sketches, rs, &op.selections).ok(),
+            None,
+        )
     } else {
-        None
+        (None, None)
     };
 
-    let stock_aabb = rs.stock.aabb_wcs();
-    let (sel_top, sel_bot) = if op.kind == OperationKind::Facing && extracted.is_none() {
+    let (sel_top, sel_bot) = if let Some(z_pair) = fast_sel_z {
+        z_pair
+    } else if op.kind == OperationKind::Facing && extracted.is_none() {
         (stock_aabb.max.z, rs.model_aabb_wcs.max.z)
     } else {
         (

@@ -6,6 +6,8 @@ pub mod mcp_bridge;
 pub mod menus;
 pub mod modals;
 pub mod pane_behavior;
+#[cfg(test)]
+mod perf_regression_tests;
 mod self_test;
 pub mod shortcuts;
 pub mod status_bar;
@@ -224,6 +226,30 @@ impl ViewportOverlayPrefs {
     }
 }
 
+/// Cached per-setup machinability report & machine-envelope warnings so steady-state UI frames
+/// (`CamBrowser`, `OperationInspector`, `DiagnosticsLog`) perform zero B-Rep extraction or
+/// physics re-evaluation unless inputs actually change.
+pub(crate) struct CachedSetupMachinability {
+    pub sig: u64,
+    pub report: Arc<chip_cam::SetupMachinabilityReport>,
+    pub machine_warnings: Arc<Vec<String>>,
+}
+
+/// Cached single-operation machinability report for an indexed-preview focused operation whose
+/// virtual setup frame differs from the base Setup frame.
+pub(crate) struct CachedFocusedOpMachinability {
+    pub sig: u64,
+    pub report: Arc<chip_cam::OperationMachinabilityReport>,
+}
+
+/// Per-tab machinability & machine-limit evaluation cache.
+#[derive(Default)]
+pub(crate) struct MachinabilityCache {
+    pub by_setup_idx: HashMap<usize, CachedSetupMachinability>,
+    pub focused_indexed_op: Option<CachedFocusedOpMachinability>,
+    pub recompute_count: u64,
+}
+
 /// Background worker channels, DAG job dispatcher, and per-frame geometry / reach analysis caches.
 pub(crate) struct BackgroundWorkers {
     pub dispatcher: JobDispatcher,
@@ -233,6 +259,7 @@ pub(crate) struct BackgroundWorkers {
     pub job_tx: Sender<LoadJobResult>,
     pub job_rx: Receiver<LoadJobResult>,
     pub cached_frame_geo: Option<Arc<CachedFrameGeo>>,
+    pub machinability_cache: MachinabilityCache,
     pub boundary_preview_cache: BoundaryPreviewCache,
     pub reach_cache_key: Option<u64>,
     pub reach_in_flight_key: Option<u64>,

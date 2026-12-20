@@ -21,6 +21,17 @@ use super::{
 };
 use crate::camera::CadCamera;
 
+/// Per-renderer GPU buffer upload/rebuild counters exposed to tests for zero-thrash verification.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ViewportCacheStats {
+    pub cad_uploads: u64,
+    pub face_state_uploads: u64,
+    pub fixture_uploads: u64,
+    pub scene_edges_rebuilds: u64,
+    pub toolpath_uploads: u64,
+}
+
 /// 4x MSAA `wgpu` 3D CAD/CAM viewport renderer shared by `egui` and headless tests.
 pub struct ViewportRenderer {
     bgl: wgpu::BindGroupLayout,
@@ -55,6 +66,8 @@ pub struct ViewportRenderer {
     edge_buf: GrowableGpuBuffer,
     gizmo_overlay_buf: GrowableGpuBuffer,
     gizmo_edge_buf: GrowableGpuBuffer,
+    #[cfg(test)]
+    cache_stats: ViewportCacheStats,
 }
 
 impl ViewportRenderer {
@@ -466,7 +479,14 @@ impl ViewportRenderer {
                 "chip_gizmo_edge_instances",
                 wgpu::BufferUsages::VERTEX,
             ),
+            #[cfg(test)]
+            cache_stats: ViewportCacheStats::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cache_stats(&self) -> ViewportCacheStats {
+        self.cache_stats
     }
 
     /// Clears all per-document cached GPU buffers and revision keys so switching or closing
@@ -623,6 +643,10 @@ impl ViewportRenderer {
                         index_buf,
                         index_count: cad_doc.render_mesh.indices.len() as u32,
                     });
+                    #[cfg(test)]
+                    {
+                        self.cache_stats.cad_uploads += 1;
+                    }
                 }
             }
             None => {
@@ -653,6 +677,10 @@ impl ViewportRenderer {
             queue.write_buffer(&self.face_state_buf, 0, bytemuck::cast_slice(&face_states));
             self.uploaded_face_states_sig = Some(face_states_sig);
             self.cached_hov_face = hov_face;
+            #[cfg(test)]
+            {
+                self.cache_stats.face_state_uploads += 1;
+            }
             hov_face
         } else {
             self.cached_hov_face
@@ -672,6 +700,10 @@ impl ViewportRenderer {
                 self.uploaded_fixtures.clear();
             }
             self.uploaded_fixtures_sig = Some(fix_sig);
+            #[cfg(test)]
+            {
+                self.cache_stats.fixture_uploads += 1;
+            }
         }
 
         // Build & upload translucent overlay triangles + wireframe/edge/arrow instances ONLY when
@@ -693,6 +725,10 @@ impl ViewportRenderer {
             self.overlay_buf.upload_slice(device, queue, &overlay_tris);
             self.edge_buf.upload_slice(device, queue, &edge_instances);
             self.uploaded_scene_edges_sig = scene_edges_sig;
+            #[cfg(test)]
+            {
+                self.cache_stats.scene_edges_rebuilds += 1;
+            }
         }
 
         let (gizmo_overlay_tris, gizmo_edge_instances) =
@@ -724,6 +760,10 @@ impl ViewportRenderer {
                 signature_hash: tp_sig,
                 buf,
             });
+            #[cfg(test)]
+            {
+                self.cache_stats.toolpath_uploads += 1;
+            }
         }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
