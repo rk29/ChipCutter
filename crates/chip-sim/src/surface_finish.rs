@@ -388,13 +388,35 @@ fn build_op_cutting_indices(
 fn tip_curvature_radius_for_shape(
     shape: CutterEnvelopeShape,
     cos_theta: f64,
+    dz_above_tip_mm: f64,
     effective_diameter_mm: f64,
     cutting_radius_mm: f64,
 ) -> f64 {
     match shape {
         CutterEnvelopeShape::Ball { radius_mm } => radius_mm.max(0.1),
-        // TODO(p49-m3): full tapered-ball flank vs hemisphere curvature evaluation
-        CutterEnvelopeShape::TaperedBall { ball_radius_mm, .. } => ball_radius_mm.max(0.1),
+        CutterEnvelopeShape::TaperedBall {
+            flat_radius_mm,
+            ball_radius_mm,
+            upper_radius_mm,
+            tan_taper_angle,
+            z_tan_mm,
+            r_tan_mm,
+            ..
+        } => {
+            let dz = if dz_above_tip_mm.is_finite() {
+                dz_above_tip_mm.max(0.0)
+            } else {
+                0.0
+            };
+            if dz <= z_tan_mm {
+                ball_radius_mm.max(0.1)
+            } else {
+                let r_join = flat_radius_mm.max(0.0) + r_tan_mm.max(0.0);
+                let r_flank = (r_join + (dz - z_tan_mm) * tan_taper_angle.max(0.0))
+                    .clamp(r_join.min(upper_radius_mm), upper_radius_mm.max(r_join));
+                r_flank.max(0.1)
+            }
+        }
         CutterEnvelopeShape::Lollipop {
             sphere_radius_mm, ..
         } => sphere_radius_mm.max(0.1),
@@ -631,6 +653,7 @@ pub fn evaluate_mesh_surface_finish(
             let tip_r = tip_curvature_radius_for_shape(
                 envelope.shape(),
                 cos_theta,
+                dz_above_tip,
                 d_eff,
                 tool_spec.profile.cutting_radius_mm,
             );
@@ -986,6 +1009,59 @@ mod tests {
         assert!(
             report.speed_spike_area_pct.is_finite()
                 && (0.0..=100.0).contains(&report.speed_spike_area_pct)
+        );
+    }
+
+    #[test]
+    fn tapered_ball_surface_finish_distinguishes_sphere_tip_from_conical_flank() {
+        let geom = CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 1.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        };
+        let env = chip_tools::AnalyticCutterEnvelope::from_geometry(&geom);
+        let a = 5.0_f64.to_radians();
+        let z_tan = 0.5 * (1.0 - a.sin());
+        let r_tan = 0.5 * a.cos();
+
+        // Below tangent height: spherical tip curvature radius (R = 0.5 mm)
+        let r_below = tip_curvature_radius_for_shape(
+            env.shape(),
+            0.9,
+            0.2,
+            env.effective_contact_diameter_mm(0.9, 0.2),
+            env.cutting_radius_mm(),
+        );
+        assert!(
+            (r_below - 0.5).abs() < 1e-9,
+            "expected R=0.5 below tangent, got {r_below}"
+        );
+
+        // Above tangent height (dz = 6.0 mm): exact conical flank contact radius
+        let dz_flank = 6.0;
+        let expected_r_flank = r_tan + (dz_flank - z_tan) * a.tan();
+        let d_eff_flank = env.effective_contact_diameter_mm(0.1, dz_flank);
+        let r_above = tip_curvature_radius_for_shape(
+            env.shape(),
+            0.1,
+            dz_flank,
+            d_eff_flank,
+            env.cutting_radius_mm(),
+        );
+        assert!(
+            (r_above - expected_r_flank).abs() < 1e-6,
+            "expected flank contact radius {expected_r_flank:.6}, got {r_above:.6}"
+        );
+        assert!(
+            r_above > 0.95,
+            "tapered flank radius at dz=6mm should exceed 0.95mm (vs 0.5mm straight ball), got {r_above:.6}"
+        );
+        assert!(
+            (d_eff_flank - 2.0 * expected_r_flank).abs() < 1e-6,
+            "effective contact diameter on flank should be 2*r_flank"
         );
     }
 }

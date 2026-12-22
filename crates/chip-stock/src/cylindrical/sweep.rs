@@ -243,6 +243,7 @@ impl CylindricalStock {
                 let is_spherical_tip = matches!(
                     shape,
                     chip_tools::CutterEnvelopeShape::Ball { .. }
+                        | chip_tools::CutterEnvelopeShape::TaperedBall { .. }
                         | chip_tools::CutterEnvelopeShape::Lollipop { .. }
                 );
                 let r_new = if c_exit >= 0.0 {

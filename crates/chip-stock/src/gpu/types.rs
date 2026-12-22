@@ -20,6 +20,7 @@ pub const SHAPE_THREADMILL: u32 = 5;
 pub const SHAPE_LOLLIPOP: u32 = 6;
 pub const SHAPE_SLOTMILL: u32 = 7;
 pub const SHAPE_DOVETAIL: u32 = 8;
+pub const SHAPE_TAPERED_BALL: u32 = 9;
 
 /// `GpuToolProfile::flags` bitmask constants.
 pub const PROF_FLAG_FLAT_ENDMILL: u32 = 1 << 0;
@@ -46,7 +47,7 @@ pub const POSE_FLAG_VERIFY: u32 = 1 << 1;
 pub const POSE_FLAG_CHECK_HOLDER: u32 = 1 << 2;
 
 /// Compact 64-byte (`4 × 16B`) GPU encoding of [`crate::types::SweepToolSpec`] /
-/// [`chip_tools::AnalyticCutterEnvelope`] covering all 7 cutter geometries.
+/// [`chip_tools::AnalyticCutterEnvelope`] covering all 10 analytic cutter envelope shapes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuToolProfile {
@@ -67,6 +68,7 @@ pub struct GpuToolProfile {
 
     /// Shape-specific parameter 0:
     /// - `BullNose` / `Face`: `flat_radius_mm`
+    /// - `TaperedBall`: `ball_radius_mm`
     /// - `Conical`: `tip_radius_mm`
     /// - `ThreadMill`: `pitch_mm`
     /// - `Lollipop`: `z_neck_join_mm`
@@ -75,6 +77,7 @@ pub struct GpuToolProfile {
     pub param0: f32,
     /// Shape-specific parameter 1:
     /// - `BullNose` / `Face`: `corner_radius_mm`
+    /// - `TaperedBall`: `tan_taper_angle`
     /// - `Conical`: `tan_half_angle`
     /// - `ThreadMill`: `z_start`
     /// - `Lollipop`: `flat_radius_mm`
@@ -83,6 +86,7 @@ pub struct GpuToolProfile {
     pub param1: f32,
     /// Shape-specific parameter 2:
     /// - `Face`: `bottom_radius_mm`
+    /// - `TaperedBall`: `z_tan_mm`
     /// - `Conical`: `cot_half_angle` (`1.0 / tan_half_angle`)
     /// - `ThreadMill`: `tooth_step`
     /// - `Lollipop`: `sphere_radius_mm`
@@ -91,6 +95,7 @@ pub struct GpuToolProfile {
     pub param2: f32,
     /// Shape-specific parameter 3:
     /// - `Face`: `outer_radius_mm`
+    /// - `TaperedBall`: `r_tan_mm`
     /// - `ThreadMill`: `tan_half_thread_angle`
     /// - `Dovetail`: `top_radius_mm`
     pub param3: f32,
@@ -127,19 +132,23 @@ impl GpuToolProfile {
                 0.0,
             ),
             CutterEnvelopeShape::Ball { .. } => (SHAPE_BALL, 0, 0.0, 0.0, 0.0, 0.0),
-            // TODO(p49-m3): pack dedicated SHAPE_TAPERED_BALL = 9 with exact tangent sphere-to-cone parameters
             CutterEnvelopeShape::TaperedBall {
-                flat_radius_mm,
                 ball_radius_mm,
+                tan_taper_angle,
+                z_tan_mm,
+                r_tan_mm,
                 ..
-            } => (
-                SHAPE_BULLNOSE,
-                0,
-                flat_radius_mm as f32,
-                ball_radius_mm as f32,
-                0.0,
-                0.0,
-            ),
+            } => {
+                flags |= PROF_FLAG_CONICAL;
+                (
+                    SHAPE_TAPERED_BALL,
+                    0,
+                    ball_radius_mm as f32,
+                    tan_taper_angle as f32,
+                    z_tan_mm as f32,
+                    r_tan_mm as f32,
+                )
+            }
             CutterEnvelopeShape::Conical {
                 tip_radius_mm,
                 tan_half_angle,
@@ -660,5 +669,73 @@ mod tests {
         assert!((d - 1.25).abs() < 1e-6);
         assert!((loc.x - 42.0).abs() < 1e-6);
         assert!((loc.z - (-3.5)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gpu_tool_profile_packs_tapered_ball_and_reconciled_conical_in_64_bytes() {
+        use chip_math::DisplayUnit;
+        use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
+
+        use crate::types::RadialCutterProfile;
+
+        let make_spec = |geometry: CutterGeometry| {
+            let tool = Tool {
+                id: ToolId("t_gpu_pack".to_string()),
+                tool_number: 1,
+                length_offset_number: 1,
+                diameter_offset_number: 1,
+                name: "Pack Test".to_string(),
+                vendor: None,
+                product_id: None,
+                native_unit: DisplayUnit::Millimeter,
+                spindle_direction: SpindleDirection::Cw,
+                default_coolant: CoolantMode::Mist,
+                stickout_length_mm: 24.0,
+                geometry,
+                presets: Vec::new(),
+            };
+            SweepToolSpec {
+                profile: RadialCutterProfile::from_tool(&tool),
+                is_flat_endmill: false,
+            }
+        };
+
+        let tb_spec = make_spec(CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 1.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        });
+        let tb_gpu = GpuToolProfile::from_tool_spec(&tb_spec);
+        assert_eq!(tb_gpu.shape_kind, SHAPE_TAPERED_BALL);
+        assert_ne!(tb_gpu.flags & PROF_FLAG_CONICAL, 0);
+        let a = 5.0_f64.to_radians();
+        assert!((f64::from(tb_gpu.param0) - 0.5).abs() < 1e-6);
+        assert!((f64::from(tb_gpu.param1) - a.tan()).abs() < 1e-6);
+        assert!((f64::from(tb_gpu.param2) - 0.5 * (1.0 - a.sin())).abs() < 1e-6);
+        assert!((f64::from(tb_gpu.param3) - 0.5 * a.cos()).abs() < 1e-6);
+        assert!((f64::from(tb_gpu.cutting_radius_mm) - 1.5875).abs() < 1e-5);
+
+        // Short-flute 20-deg V-bit whose nominal diameter exceeds tip + 2 * L_f * tan(10 deg)
+        let v_spec = make_spec(CutterGeometry::ChamferMill {
+            diameter_mm: 6.0,
+            tip_diameter_mm: 0.1,
+            included_angle_deg: 20.0,
+            flute_length_mm: 5.0,
+            overall_length_mm: 50.0,
+            shank_diameter_mm: 6.0,
+            flutes: 2,
+        });
+        let v_gpu = GpuToolProfile::from_tool_spec(&v_spec);
+        let expected_upper_r = 0.05 + 5.0 * 10.0_f64.to_radians().tan();
+        assert_eq!(v_gpu.shape_kind, SHAPE_CONICAL);
+        assert_ne!(v_gpu.flags & PROF_FLAG_CONICAL, 0);
+        assert!(
+            (f64::from(v_gpu.cutting_radius_mm) - expected_upper_r).abs() < 1e-5,
+            "expected reconciled upper radius {expected_upper_r}, got {}",
+            v_gpu.cutting_radius_mm
+        );
     }
 }

@@ -24,6 +24,7 @@ const SHAPE_THREADMILL: u32 = 5u;
 const SHAPE_LOLLIPOP: u32 = 6u;
 const SHAPE_SLOTMILL: u32 = 7u;
 const SHAPE_DOVETAIL: u32 = 8u;
+const SHAPE_TAPERED_BALL: u32 = 9u;
 
 const PROF_FLAG_FLAT_ENDMILL: u32 = 1u;
 const PROF_FLAG_THREAD_MILL: u32 = 2u;
@@ -386,9 +387,21 @@ fn eval_profile_dz(prof: GpuToolProfile, r_mm: f32) -> f32 {
         }
         case SHAPE_CONICAL: {
             let tip_r = prof.param0;
-            let tan_half = prof.param1;
+            let tan_half = max(prof.param1, 1e-6);
             if (r > tip_r) {
-                dz = (r - tip_r) / tan_half;
+                dz = min((r - tip_r) / tan_half, prof.flute_length_mm);
+            }
+        }
+        case SHAPE_TAPERED_BALL: {
+            let r_ball = prof.param0;
+            let tan_a = max(prof.param1, 1e-6);
+            let z_tan = prof.param2;
+            let r_tan = prof.param3;
+            if (r <= r_tan) {
+                let rc = min(r, r_ball);
+                dz = min(r_ball - sqrt(max((r_ball - rc) * (r_ball + rc), 0.0)), prof.flute_length_mm);
+            } else {
+                dz = min(z_tan + (r - r_tan) / tan_a, prof.flute_length_mm);
             }
         }
         case SHAPE_FACE: {
@@ -591,6 +604,17 @@ fn eval_radius_at_dz(prof: GpuToolProfile, dz_mm: f32) -> f32 {
             let tip_r = prof.param0;
             let tan_half = prof.param1;
             out = min(tip_r + dz * tan_half, prof.cutting_radius_mm);
+        }
+        case SHAPE_TAPERED_BALL: {
+            let r_ball = prof.param0;
+            let tan_a = max(prof.param1, 1e-6);
+            let z_tan = prof.param2;
+            let r_tan = prof.param3;
+            if (dz <= z_tan) {
+                out = min(sqrt(max(2.0 * r_ball * dz - dz * dz, 0.0)), prof.cutting_radius_mm);
+            } else {
+                out = min(r_tan + (dz - z_tan) * tan_a, prof.cutting_radius_mm);
+            }
         }
         case SHAPE_FACE: {
             let flat_r = prof.param0;

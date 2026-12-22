@@ -11,6 +11,7 @@ const SHAPE_THREADMILL: u32 = 5u;
 const SHAPE_LOLLIPOP: u32 = 6u;
 const SHAPE_SLOTMILL: u32 = 7u;
 const SHAPE_DOVETAIL: u32 = 8u;
+const SHAPE_TAPERED_BALL: u32 = 9u;
 
 const PROF_FLAG_FLAT_ENDMILL: u32 = 1u;
 const PROF_FLAG_THREAD_MILL: u32 = 2u;
@@ -151,9 +152,21 @@ fn eval_profile_dz(prof: GpuToolProfile, r_mm: f32) -> f32 {
         }
         case SHAPE_CONICAL: {
             let tip_r = prof.param0;
-            let tan_half = prof.param1;
+            let tan_half = max(prof.param1, 1e-6);
             if (r > tip_r) {
-                dz = (r - tip_r) / tan_half;
+                dz = min((r - tip_r) / tan_half, prof.flute_length_mm);
+            }
+        }
+        case SHAPE_TAPERED_BALL: {
+            let r_ball = prof.param0;
+            let tan_a = max(prof.param1, 1e-6);
+            let z_tan = prof.param2;
+            let r_tan = prof.param3;
+            if (r <= r_tan) {
+                let rc = min(r, r_ball);
+                dz = min(r_ball - sqrt(max((r_ball - rc) * (r_ball + rc), 0.0)), prof.flute_length_mm);
+            } else {
+                dz = min(z_tan + (r - r_tan) / tan_a, prof.flute_length_mm);
             }
         }
         case SHAPE_FACE: {
@@ -401,7 +414,7 @@ fn eval_cutter_at_xy(ch: GpuSweepChord, px: f32, py: f32, prof: GpuToolProfile) 
     }
 
     if ((prof.flags & PROF_FLAG_CONICAL) != 0u) {
-        let k_cot = prof.param2;
+        let k_cot = select(prof.param2, 1.0 / max(prof.param1, 1e-6), prof.shape_kind == SHAPE_TAPERED_BALL);
         let denom_sq = k_cot * k_cot * l2 - dz * dz;
         if (denom_sq > 1e-8) {
             let d_perp = sqrt(max(d_perp_sq, 0.0));
