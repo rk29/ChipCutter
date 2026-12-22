@@ -23,7 +23,7 @@ pub fn collect_deburr3d_banners(
     let Some(geom) = assigned_tool_geom else {
         banners.push((
             BannerKind::Warn,
-            "No deburring cutter assigned. Select a Chamfer Mill, Ball Endmill, or Lollipop Endmill in the Tool tab."
+            "No deburring cutter assigned. Select a Chamfer Mill, Ball Endmill, Tapered Ball Endmill, or Lollipop Endmill in the Tool tab."
                 .to_string(),
         ));
         return banners;
@@ -83,6 +83,28 @@ pub fn collect_deburr3d_banners(
                 ));
             }
         }
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            ..
+        } => {
+            if p.allow_underside_back_chamfer {
+                banners.push((
+                    BannerKind::Error,
+                    "Underside Back-Chamfer requires a relieved-neck Lollipop Endmill (assigned: Tapered Ball Endmill)."
+                        .to_string(),
+                ));
+            } else {
+                banners.push((
+                    BannerKind::Info,
+                    format!(
+                        "Tapered Ball Endmill (R{} / {:.1} deg taper): 3D spherical tip and conical flank contact along curved and sloped edges.",
+                        display_unit.format_length(0.5 * tip_diameter_mm),
+                        taper_angle_deg
+                    ),
+                ));
+            }
+        }
         CutterGeometry::LollipopEndmill {
             diameter_mm,
             neck_diameter_mm,
@@ -124,7 +146,7 @@ pub fn collect_deburr3d_banners(
             banners.push((
                 BannerKind::Error,
                 format!(
-                    "Assigned tool is a {} -- 3D Edge Deburr requires a Chamfer Mill, Ball Endmill, or Lollipop Endmill.",
+                    "Assigned tool is a {} -- 3D Edge Deburr requires a Chamfer Mill, Ball Endmill, Tapered Ball Endmill, or Lollipop Endmill.",
                     geom.kind_label()
                 ),
             ));

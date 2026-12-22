@@ -20,6 +20,10 @@ use crate::widgets::{
 };
 
 pub(crate) use self::geometry_editor::draw_cutter_schematic;
+pub use self::geometry_editor::{
+    CANONICAL_SCHEMATIC_ARC_SEGMENTS, build_schematic_zone_polygons,
+    canonical_2d_schematic_stations_mm,
+};
 use self::{
     geometry_editor::{TOOL_COMBO_W, edit_offset_number_row, show_cutter_geometry_editor},
     presets_editor::show_presets_editor,
@@ -1261,5 +1265,7 @@ fn tool_matches_search(tool: &Tool, query: &str) -> bool {
     })
 }
 
+#[cfg(test)]
+mod tapered_visuals_tests;
 #[cfg(test)]
 mod tests;

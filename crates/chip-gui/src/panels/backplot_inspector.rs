@@ -36,15 +36,17 @@ pub enum BackplotInspectorAction {
 enum QuickCutterKind {
     Flat,
     Ball,
+    TaperedBall,
     Bull,
     Drill,
     Chamfer,
 }
 
 impl QuickCutterKind {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Flat,
         Self::Ball,
+        Self::TaperedBall,
         Self::Bull,
         Self::Drill,
         Self::Chamfer,
@@ -54,6 +56,7 @@ impl QuickCutterKind {
         match self {
             Self::Flat => "Flat",
             Self::Ball => "Ball",
+            Self::TaperedBall => "Tapered Ball",
             Self::Bull => "Bull",
             Self::Drill => "Drill",
             Self::Chamfer => "Chamfer",
@@ -63,6 +66,7 @@ impl QuickCutterKind {
     fn from_geometry(geom: &CutterGeometry) -> Self {
         match geom {
             CutterGeometry::BallEndmill { .. } => Self::Ball,
+            CutterGeometry::TaperedBallEndmill { .. } => Self::TaperedBall,
             CutterGeometry::BullNoseEndmill { .. } => Self::Bull,
             CutterGeometry::TwistDrill { .. } => Self::Drill,
             CutterGeometry::ChamferMill { .. } => Self::Chamfer,
@@ -235,7 +239,17 @@ pub fn show_backplot_inspector(
             if resolved_snapshot.is_empty() {
                 ui.weak("No tool slots detected yet.");
             } else {
-                for (tnum, cur_tool, source, has_warn) in resolved_snapshot {
+                for (tnum, report_tool, report_source, report_warn) in resolved_snapshot {
+                    let (cur_tool, source, has_warn) =
+                        if let Some(binding) = backplot.tool_overrides.get(&tnum) {
+                            (
+                                binding.into_tool(tnum),
+                                BackplotToolSource::ExplicitOverride,
+                                false,
+                            )
+                        } else {
+                            (report_tool, report_source, report_warn)
+                        };
                     ui.group(|ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.strong(format!("T{tnum}"));
@@ -288,10 +302,33 @@ pub fn show_backplot_inspector(
                             });
 
                         // Quick inline parametric fields
-                        let mut kind = QuickCutterKind::from_geometry(&cur_tool.geometry);
+                        let prev_kind = QuickCutterKind::from_geometry(&cur_tool.geometry);
+                        let mut kind = prev_kind;
                         let mut dia = cur_tool.geometry.cutting_diameter_mm();
                         let mut flute = cur_tool.geometry.flute_length_mm();
                         let mut stickout = cur_tool.stickout_length_mm;
+                        let mut shank = cur_tool.geometry.shank_diameter_mm();
+                        let mut tip_dia = match cur_tool.geometry {
+                            CutterGeometry::ChamferMill {
+                                tip_diameter_mm, ..
+                            }
+                            | CutterGeometry::TaperedBallEndmill {
+                                tip_diameter_mm, ..
+                            } => tip_diameter_mm,
+                            _ => 0.0,
+                        };
+                        let mut included_angle = match cur_tool.geometry {
+                            CutterGeometry::ChamferMill {
+                                included_angle_deg, ..
+                            } => included_angle_deg,
+                            _ => 90.0,
+                        };
+                        let mut taper_angle = match cur_tool.geometry {
+                            CutterGeometry::TaperedBallEndmill {
+                                taper_angle_deg, ..
+                            } => taper_angle_deg,
+                            _ => 5.0,
+                        };
                         let mut changed = false;
 
                         egui::Grid::new(("bp_tool_fields", tnum))
@@ -300,7 +337,7 @@ pub fn show_backplot_inspector(
                             .show(ui, |ui| {
                                 ui.label("Type:");
                                 egui::ComboBox::from_id_salt(("bp_tool_kind", tnum))
-                                    .width(110.0)
+                                    .width(120.0)
                                     .selected_text(kind.label())
                                     .show_ui(ui, |ui| {
                                         for k in QuickCutterKind::ALL {
@@ -314,18 +351,111 @@ pub fn show_backplot_inspector(
                                     });
                                 ui.end_row();
 
-                                ui.label("Dia (mm):");
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut dia)
-                                            .range(0.1..=200.0)
-                                            .speed(0.1),
-                                    )
-                                    .changed()
-                                {
-                                    changed = true;
+                                if kind == QuickCutterKind::TaperedBall {
+                                    if prev_kind != QuickCutterKind::TaperedBall {
+                                        shank = shank.max(dia).max(3.175);
+                                        tip_dia = if dia < shank - 0.1 {
+                                            dia.max(0.1)
+                                        } else {
+                                            (shank / 3.0).clamp(0.5, 2.0)
+                                        };
+                                        dia = tip_dia;
+                                        taper_angle = 5.0;
+                                    }
+
+                                    ui.label("Tip Dia (mm):");
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut tip_dia)
+                                                .range(0.05..=100.0)
+                                                .speed(0.05),
+                                        )
+                                        .changed()
+                                    {
+                                        dia = tip_dia;
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    ui.label("Taper (deg):");
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut taper_angle)
+                                                .range(0.5..=44.0)
+                                                .speed(0.25),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    ui.label("Shank (mm):");
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut shank)
+                                                .range(0.1..=200.0)
+                                                .speed(0.1),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    let upper_d = CutterGeometry::tapered_ball_top_diameter_mm(
+                                        tip_dia,
+                                        taper_angle,
+                                        flute,
+                                        shank.max(tip_dia),
+                                    );
+                                    ui.label("Upper (mm):");
+                                    ui.monospace(format!("{upper_d:.2}"));
+                                    ui.end_row();
+                                } else {
+                                    ui.label("Dia (mm):");
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut dia)
+                                                .range(0.1..=200.0)
+                                                .speed(0.1),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    ui.end_row();
+
+                                    if kind == QuickCutterKind::Chamfer {
+                                        let max_tip = (dia - 0.01).max(0.0);
+                                        tip_dia = tip_dia.clamp(0.0, max_tip);
+                                        ui.label("Tip Dia (mm):");
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut tip_dia)
+                                                    .range(0.0..=max_tip)
+                                                    .speed(0.05),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                        ui.end_row();
+
+                                        ui.label("Angle (deg):");
+                                        if ui
+                                            .add(
+                                                egui::DragValue::new(&mut included_angle)
+                                                    .range(5.0..=170.0)
+                                                    .speed(0.5),
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                        ui.end_row();
+                                    }
                                 }
-                                ui.end_row();
 
                                 ui.label("Flute (mm):");
                                 if ui
@@ -355,30 +485,82 @@ pub fn show_backplot_inspector(
                             });
 
                         if changed {
-                            stickout = stickout.max(flute);
-                            let cr = if kind == QuickCutterKind::Bull {
-                                Some((0.15 * dia).clamp(0.1, 0.45 * dia))
-                            } else {
-                                None
+                            let binding = match kind {
+                                QuickCutterKind::TaperedBall => {
+                                    let eff_tip = tip_dia.max(0.05);
+                                    let eff_taper = taper_angle.clamp(0.5, 44.0);
+                                    let eff_shank = shank.max(eff_tip);
+                                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(
+                                        eff_tip, eff_taper,
+                                    );
+                                    let eff_flute = flute.max(z_tan + 0.1);
+                                    let eff_stickout = stickout.max(eff_flute);
+                                    BackplotToolBinding::Spec {
+                                        diameter_mm: eff_tip,
+                                        flute_length_mm: Some(eff_flute),
+                                        stickout_length_mm: Some(eff_stickout),
+                                        shank_diameter_mm: Some(eff_shank),
+                                        corner_radius_mm: None,
+                                        is_ball: false,
+                                        is_tapered_ball: true,
+                                        is_drill: false,
+                                        is_chamfer: false,
+                                        tip_diameter_mm: Some(eff_tip),
+                                        included_angle_deg: None,
+                                        taper_angle_deg: Some(eff_taper),
+                                        name: None,
+                                    }
+                                }
+                                QuickCutterKind::Chamfer => {
+                                    let eff_tip = tip_dia.clamp(0.0, (dia - 0.01).max(0.0));
+                                    let eff_ang = included_angle.clamp(5.0, 170.0);
+                                    let eff_stickout = stickout.max(flute);
+                                    let eff_shank = if prev_kind == QuickCutterKind::Chamfer {
+                                        shank.max(0.1)
+                                    } else {
+                                        dia
+                                    };
+                                    BackplotToolBinding::Spec {
+                                        diameter_mm: dia,
+                                        flute_length_mm: Some(flute),
+                                        stickout_length_mm: Some(eff_stickout),
+                                        shank_diameter_mm: Some(eff_shank),
+                                        corner_radius_mm: None,
+                                        is_ball: false,
+                                        is_tapered_ball: false,
+                                        is_drill: false,
+                                        is_chamfer: true,
+                                        tip_diameter_mm: Some(eff_tip),
+                                        included_angle_deg: Some(eff_ang),
+                                        taper_angle_deg: None,
+                                        name: None,
+                                    }
+                                }
+                                _ => {
+                                    stickout = stickout.max(flute);
+                                    let cr = if kind == QuickCutterKind::Bull {
+                                        Some((0.15 * dia).clamp(0.1, 0.45 * dia))
+                                    } else {
+                                        None
+                                    };
+                                    BackplotToolBinding::Spec {
+                                        diameter_mm: dia,
+                                        flute_length_mm: Some(flute),
+                                        stickout_length_mm: Some(stickout),
+                                        shank_diameter_mm: Some(dia),
+                                        corner_radius_mm: cr,
+                                        is_ball: kind == QuickCutterKind::Ball,
+                                        is_tapered_ball: false,
+                                        is_drill: kind == QuickCutterKind::Drill,
+                                        is_chamfer: false,
+                                        tip_diameter_mm: None,
+                                        included_angle_deg: None,
+                                        taper_angle_deg: None,
+                                        name: None,
+                                    }
+                                }
                             };
-                            backplot.tool_overrides.insert(
-                                tnum,
-                                BackplotToolBinding::Spec {
-                                    diameter_mm: dia,
-                                    flute_length_mm: Some(flute),
-                                    stickout_length_mm: Some(stickout),
-                                    shank_diameter_mm: Some(dia),
-                                    corner_radius_mm: cr,
-                                    is_ball: kind == QuickCutterKind::Ball,
-                                    is_tapered_ball: false,
-                                    is_drill: kind == QuickCutterKind::Drill,
-                                    is_chamfer: kind == QuickCutterKind::Chamfer,
-                                    tip_diameter_mm: None,
-                                    included_angle_deg: None,
-                                    taper_angle_deg: None,
-                                    name: None,
-                                },
-                            );
+                            backplot.tool_overrides.insert(tnum, binding);
                         }
                     });
                 }

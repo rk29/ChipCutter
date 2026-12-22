@@ -3,10 +3,10 @@ use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
 use chip_project::ProjectDocument;
 use chip_tools::{
-    AUTO_MATERIAL_PRESET_ID, CoolantMode, CuttingPreset, PresetMatchQuality, Tool, ToolLibrary,
-    chipload_from_feed, compute_radial_chip_thinning, evaluate_preset_match, feed_from_chipload,
-    is_auto_material_preset_id, match_best_preset_with_quality, rpm_from_surface_speed,
-    surface_speed_from_rpm,
+    AUTO_MATERIAL_PRESET_ID, CoolantMode, CutterGeometry, CuttingPreset, PresetMatchQuality, Tool,
+    ToolLibrary, chipload_from_feed, compute_radial_chip_thinning, evaluate_preset_match,
+    feed_from_chipload, is_auto_material_preset_id, match_best_preset_with_quality,
+    rpm_from_surface_speed, surface_speed_from_rpm,
 };
 
 use super::machinability_card::{MachinabilityCardCtx, show_machinability_card};
@@ -346,6 +346,60 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                     .and_then(|id| project.tool(id).cloned());
 
                 if let Some(ref active_tool) = active_tool_opt {
+                    match active_tool.geometry {
+                        CutterGeometry::TaperedBallEndmill {
+                            tip_diameter_mm,
+                            taper_angle_deg,
+                            flute_length_mm,
+                            shank_diameter_mm,
+                            ..
+                        } => {
+                            let upper_d = CutterGeometry::tapered_ball_top_diameter_mm(
+                                tip_diameter_mm,
+                                taper_angle_deg,
+                                flute_length_mm,
+                                shank_diameter_mm,
+                            );
+                            grid_row(
+                                ui,
+                                "Cutter Profile",
+                                Some(
+                                    "Tapered ball-nose tip diameter, per-side taper angle, and derived upper cutting diameter",
+                                ),
+                                |ui| {
+                                    badge_pill(ui, "Tapered Ball", BadgeTone::Info);
+                                    ui.monospace(format!(
+                                        "Tip {} | {:.1} deg/side | Upper {}",
+                                        display_unit.format_length(tip_diameter_mm),
+                                        taper_angle_deg,
+                                        display_unit.format_length(upper_d),
+                                    ));
+                                },
+                            );
+                        }
+                        CutterGeometry::ChamferMill {
+                            tip_diameter_mm,
+                            included_angle_deg,
+                            ..
+                        } => {
+                            grid_row(
+                                ui,
+                                "Cutter Profile",
+                                Some(
+                                    "Conical chamfer / V-engraving included angle and flat tip diameter",
+                                ),
+                                |ui| {
+                                    badge_pill(ui, "V-Bit / Chamfer", BadgeTone::Info);
+                                    ui.monospace(format!(
+                                        "{included_angle_deg:.1} deg | Tip {}",
+                                        display_unit.format_length(tip_diameter_mm),
+                                    ));
+                                },
+                            );
+                        }
+                        _ => {}
+                    }
+
                     let raw_pid = project.setups[setup_idx].operations[op_idx]
                         .preset_id
                         .clone();

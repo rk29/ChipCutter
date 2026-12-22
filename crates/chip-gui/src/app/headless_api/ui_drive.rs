@@ -1045,4 +1045,63 @@ impl ChipCutterApp {
         }
         (0, 0)
     }
+
+    // ── Read-Only Tapered Cutter 2D Schematic, 3D Mesh, & Backplot Override Inspection Helpers ──
+
+    /// Read-only access to the currently selected [`chip_tools::Tool`] in the Tool Library modal.
+    #[must_use]
+    pub fn selected_tool_library_tool(&self) -> Option<&chip_tools::Tool> {
+        self.global_tools
+            .tools
+            .get(self.modals.tool_library.selected_tool_idx)
+    }
+
+    /// Returns the canonical 2D schematic revolved half-profile stations (`mm`) for the currently
+    /// selected tool in the Tool Library modal.
+    #[must_use]
+    pub fn selected_tool_schematic_profile_mm(&self) -> Option<Vec<chip_tools::ProfileStation>> {
+        let tool = self.selected_tool_library_tool()?;
+        Some(crate::panels::tool_library::canonical_2d_schematic_stations_mm(tool))
+    }
+
+    /// Builds the canonical 3D viewport cutter assembly mesh for the currently selected tool in
+    /// the Tool Library modal.
+    #[must_use]
+    pub fn selected_tool_viewport_mesh(&self, radial_slices: u32) -> Option<crate::SimToolMesh> {
+        let tool = self.selected_tool_library_tool()?;
+        Some(crate::build_cutter_assembly_mesh(
+            tool,
+            radial_slices,
+            false,
+        ))
+    }
+
+    /// Read-only access to an explicit per-`T#` tool override binding in the active tab's
+    /// standalone G-code Backplot session.
+    #[must_use]
+    pub fn backplot_tool_override(
+        &self,
+        tool_number: u32,
+    ) -> Option<&chip_project::BackplotToolBinding> {
+        self.tab_manager
+            .active_tab()?
+            .backplot
+            .tool_overrides
+            .get(&tool_number)
+    }
+
+    /// Returns the effective [`chip_tools::Tool`] currently shown in the Backplot Inspector for
+    /// `tool_number` (preferring any active explicit override over the last resolved report).
+    #[must_use]
+    pub fn backplot_effective_tool(&self, tool_number: u32) -> Option<chip_tools::Tool> {
+        let bp = &self.tab_manager.active_tab()?.backplot;
+        if let Some(binding) = bp.tool_overrides.get(&tool_number) {
+            return Some(binding.into_tool(tool_number));
+        }
+        bp.last_report
+            .as_ref()?
+            .resolved_tools
+            .get(&tool_number)
+            .map(|r| r.tool.clone())
+    }
 }

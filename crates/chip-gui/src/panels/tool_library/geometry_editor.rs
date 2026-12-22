@@ -1,7 +1,12 @@
 use chip_math::DisplayUnit;
-use chip_tools::{CutterGeometry, Tool};
+use chip_tools::{
+    AnalyticCutterEnvelope, CutterGeometry, ProfileExtent, ProfileStation, ProfileZone, Tool,
+};
 
 use crate::widgets::{INPUT_COL_WIDTH, drag_angle_deg, drag_length_mm, grid_row, inspector_grid};
+
+/// Canonical arc subdivision count used by the 2D Tool Library & Project Tool schematics.
+pub const CANONICAL_SCHEMATIC_ARC_SEGMENTS: usize = 24;
 
 pub(super) const TOOL_NUM_W: f32 = INPUT_COL_WIDTH + 28.0;
 pub(super) const TOOL_COMBO_W: f32 = INPUT_COL_WIDTH + 96.0;
@@ -74,6 +79,37 @@ pub(super) fn show_cutter_geometry_editor(ui: &mut egui::Ui, tool: &mut Tool, un
                                 shank_diameter_mm: shk,
                                 flutes: n,
                             };
+                        }
+                        if ui
+                            .selectable_label(
+                                matches!(tool.geometry, CutterGeometry::TaperedBallEndmill { .. }),
+                                "Tapered Ball Endmill",
+                            )
+                            .on_hover_text(
+                                "Tapered ball-nose endmill with a spherical tip and conical flutes for rigid 3D relief and fine finishing",
+                            )
+                            .clicked()
+                        {
+                            let tb_shk = shk.max(3.175);
+                            let tb_tip = if d < tb_shk - 0.1 {
+                                d.max(0.1)
+                            } else {
+                                (tb_shk / 3.0).clamp(0.5, 2.0)
+                            };
+                            let tb_taper = 5.0_f64;
+                            let (_, z_tan) =
+                                CutterGeometry::tapered_ball_tangent_point_mm(tb_tip, tb_taper);
+                            let tb_fl = fl.max(z_tan + 2.0);
+                            let tb_oal = oal.max(tb_fl + 15.0);
+                            tool.geometry = CutterGeometry::TaperedBallEndmill {
+                                tip_diameter_mm: tb_tip,
+                                taper_angle_deg: tb_taper,
+                                flute_length_mm: tb_fl,
+                                overall_length_mm: tb_oal,
+                                shank_diameter_mm: tb_shk,
+                                flutes: n.clamp(1, 12),
+                            };
+                            tool.stickout_length_mm = tool.stickout_length_mm.max(tb_fl + 2.0);
                         }
                         if ui
                             .selectable_label(
@@ -347,7 +383,6 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                 24,
             );
         }
-        // TODO(p49-m5): dedicated tapered ball endmill editor with derived upper diameter readout
         CutterGeometry::TaperedBallEndmill {
             tip_diameter_mm,
             taper_angle_deg,
@@ -356,8 +391,14 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
             shank_diameter_mm,
             flutes,
         } => {
-            edit_mm_auto_tip_row(ui, "Tip Diameter", tip_diameter_mm, unit);
-            let ang_tip = "Per-side taper half-angle of the tapered ball-nose cutter (degrees)";
+            edit_mm_grid_row(
+                ui,
+                "Tip Diameter",
+                "Spherical ball-nose tip diameter (2 * R_tip) at the bottom of the tapered cutter",
+                tip_diameter_mm,
+                unit,
+            );
+            let ang_tip = "Per-side taper half-angle measured from the spindle axis (valid range 0.5..=44.0 degrees)";
             grid_row(ui, "Taper Angle", Some(ang_tip), |ui| {
                 drag_angle_deg(
                     ui,
@@ -368,6 +409,34 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                     0.25,
                     TOOL_NUM_W,
                 );
+            });
+            let upper_d = CutterGeometry::tapered_ball_top_diameter_mm(
+                *tip_diameter_mm,
+                *taper_angle_deg,
+                *flute_length_mm,
+                *shank_diameter_mm,
+            );
+            let (_, z_tan) =
+                CutterGeometry::tapered_ball_tangent_point_mm(*tip_diameter_mm, *taper_angle_deg);
+            let upper_valid = upper_d.is_finite()
+                && upper_d > 0.0
+                && *tip_diameter_mm <= *shank_diameter_mm + 1e-6
+                && *flute_length_mm + 1e-6 >= z_tan;
+            let upper_tip = "Derived upper cutting diameter at the top of the tapered flutes, capped by Shank Diameter";
+            let tok = crate::theme::ThemeTokens::from_ui(ui);
+            let upper_text = if upper_valid {
+                unit.format_length(upper_d)
+            } else {
+                "Invalid".to_string()
+            };
+            let upper_col = if upper_valid {
+                tok.info_fg
+            } else {
+                tok.error_fg
+            };
+            grid_row(ui, "Upper Dia (Derived)", Some(upper_tip), |ui| {
+                ui.colored_label(upper_col, upper_text)
+                    .on_hover_text(upper_tip);
             });
             edit_mm_auto_tip_row(ui, "Flute Length", flute_length_mm, unit);
             edit_mm_auto_tip_row(ui, "Overall Length", overall_length_mm, unit);
@@ -412,14 +481,13 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
         } => {
             edit_mm_auto_tip_row(ui, "Cutting Diameter", diameter_mm, unit);
             edit_mm_auto_tip_row(ui, "Tip Diameter", tip_diameter_mm, unit);
-            let ang_tip =
-                "Full included cone angle of the chamfer mill or V-bit (e.g., 60 or 90 degrees)";
+            let ang_tip = "Full included cone angle of the chamfer mill or V-engraving bit (e.g., 20, 60, or 90 degrees)";
             grid_row(ui, "Included Angle", Some(ang_tip), |ui| {
                 drag_angle_deg(
                     ui,
                     "chamfer_included_angle",
                     included_angle_deg,
-                    10.0,
+                    5.0,
                     170.0,
                     0.5,
                     TOOL_NUM_W,
@@ -825,6 +893,181 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
     }
 }
 
+/// Returns the canonical revolved half-profile stations `(r_mm, z_mm, zone)` for `tool`
+/// over its full overall length (`ProfileExtent::OverallLength`), shared by the 2D schematic
+/// renderer and geometric parity tests.
+#[must_use]
+pub fn canonical_2d_schematic_stations_mm(tool: &Tool) -> Vec<ProfileStation> {
+    AnalyticCutterEnvelope::from_geometry(&tool.geometry).revolved_profile(
+        ProfileExtent::OverallLength,
+        CANONICAL_SCHEMATIC_ARC_SEGMENTS,
+    )
+}
+
+/// Groups the canonical 2D revolved profile of `tool` into closed left/right mirrored millimeter
+/// silhouettes `Vec<(ProfileZone, Vec<(x_mm, z_mm)>)>` (`tip = (0, 0)`, spindle axis = `+Z`).
+#[must_use]
+pub fn build_schematic_zone_polygons(tool: &Tool) -> Vec<(ProfileZone, Vec<(f64, f64)>)> {
+    let stations = canonical_2d_schematic_stations_mm(tool);
+    let mut zones = Vec::new();
+    let mut start = 0usize;
+    while start < stations.len() {
+        let zone = stations[start].zone;
+        let mut end = start + 1;
+        while end < stations.len() && stations[end].zone == zone {
+            end += 1;
+        }
+        let slice = &stations[start..end];
+        if slice.len() >= 2 {
+            let mut poly: Vec<(f64, f64)> = Vec::with_capacity(slice.len() * 2);
+            let push_unique = |out: &mut Vec<(f64, f64)>, x: f64, z: f64| {
+                if out
+                    .last()
+                    .is_none_or(|&(px, pz)| (x - px).hypot(z - pz) > 1e-7)
+                {
+                    out.push((x, z));
+                }
+            };
+            for st in slice {
+                push_unique(&mut poly, st.r_mm, st.z_mm);
+            }
+            for st in slice.iter().rev() {
+                push_unique(&mut poly, -st.r_mm, st.z_mm);
+            }
+            if poly.len() >= 2
+                && (poly[0].0 - poly[poly.len() - 1].0).hypot(poly[0].1 - poly[poly.len() - 1].1)
+                    <= 1e-7
+            {
+                poly.pop();
+            }
+            if poly.len() >= 3 {
+                zones.push((zone, poly));
+            }
+        }
+        start = end;
+    }
+    zones
+}
+
+fn fmt_schematic_dim(mm: f64, unit: DisplayUnit) -> String {
+    match unit {
+        DisplayUnit::Millimeter => format!("{mm:.2} mm"),
+        DisplayUnit::Inch => format!("{:.3} in", unit.from_mm(mm)),
+    }
+}
+
+fn schematic_callout_lines(tool: &Tool) -> Vec<String> {
+    let u = tool.native_unit;
+    let loc = tool.geometry.flute_length_mm();
+    let oal = tool.geometry.overall_length_mm();
+    let shk = tool.geometry.shank_diameter_mm();
+    let mut lines = Vec::with_capacity(6);
+    match tool.geometry {
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            ..
+        } => {
+            let upper = CutterGeometry::tapered_ball_top_diameter_mm(
+                tip_diameter_mm,
+                taper_angle_deg,
+                loc,
+                shk,
+            );
+            lines.push(format!("Tip:   {}", fmt_schematic_dim(tip_diameter_mm, u)));
+            lines.push(format!("Upper: {}", fmt_schematic_dim(upper, u)));
+            lines.push(format!("Taper: {taper_angle_deg:.1} deg/s"));
+            lines.push(format!("LOC:   {}", fmt_schematic_dim(loc, u)));
+            lines.push(format!("OAL:   {}", fmt_schematic_dim(oal, u)));
+            lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
+        }
+        CutterGeometry::ChamferMill {
+            tip_diameter_mm,
+            included_angle_deg,
+            ..
+        } => {
+            let max_d = tool.geometry.max_cutting_diameter_mm();
+            lines.push(format!("Tip:   {}", fmt_schematic_dim(tip_diameter_mm, u)));
+            lines.push(format!("Upper: {}", fmt_schematic_dim(max_d, u)));
+            lines.push(format!("Angle: {included_angle_deg:.1} deg"));
+            lines.push(format!("LOC:   {}", fmt_schematic_dim(loc, u)));
+            lines.push(format!("OAL:   {}", fmt_schematic_dim(oal, u)));
+            lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
+        }
+        CutterGeometry::TwistDrill {
+            diameter_mm,
+            point_angle_deg,
+            ..
+        } => {
+            lines.push(format!("Dia:   {}", fmt_schematic_dim(diameter_mm, u)));
+            lines.push(format!("Point: {point_angle_deg:.1} deg"));
+            lines.push(format!("LOC:   {}", fmt_schematic_dim(loc, u)));
+            lines.push(format!("OAL:   {}", fmt_schematic_dim(oal, u)));
+            lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
+        }
+        CutterGeometry::DovetailCutter {
+            diameter_mm,
+            side_angle_deg,
+            neck_diameter_mm,
+            ..
+        } => {
+            lines.push(format!("Dia:   {}", fmt_schematic_dim(diameter_mm, u)));
+            lines.push(format!("Angle: {side_angle_deg:.1} deg"));
+            lines.push(format!("Neck:  {}", fmt_schematic_dim(neck_diameter_mm, u)));
+            lines.push(format!("Hcut:  {}", fmt_schematic_dim(loc, u)));
+            lines.push(format!("OAL:   {}", fmt_schematic_dim(oal, u)));
+            lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
+        }
+        CutterGeometry::ThreadMill {
+            diameter_mm,
+            neck_diameter_mm,
+            ..
+        }
+        | CutterGeometry::LollipopEndmill {
+            diameter_mm,
+            neck_diameter_mm,
+            ..
+        }
+        | CutterGeometry::SlotMill {
+            diameter_mm,
+            neck_diameter_mm,
+            ..
+        } => {
+            lines.push(format!("Dia:   {}", fmt_schematic_dim(diameter_mm, u)));
+            lines.push(format!("Neck:  {}", fmt_schematic_dim(neck_diameter_mm, u)));
+            lines.push(format!("LOC:   {}", fmt_schematic_dim(loc, u)));
+            lines.push(format!("OAL:   {}", fmt_schematic_dim(oal, u)));
+            lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
+        }
+        CutterGeometry::BullNoseEndmill {
+            diameter_mm,
+            corner_radius_mm,
+            ..
+        }
+        | CutterGeometry::FaceMill {
+            cutting_diameter_mm: diameter_mm,
+            corner_radius_mm,
+            ..
+        } => {
+            lines.push(format!("Dia:   {}", fmt_schematic_dim(diameter_mm, u)));
+            if corner_radius_mm > 1e-4 {
+                lines.push(format!("CR:    {}", fmt_schematic_dim(corner_radius_mm, u)));
+            }
+            lines.push(format!("LOC:   {}", fmt_schematic_dim(loc, u)));
+            lines.push(format!("OAL:   {}", fmt_schematic_dim(oal, u)));
+            lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
+        }
+        CutterGeometry::FlatEndmill { diameter_mm, .. }
+        | CutterGeometry::BallEndmill { diameter_mm, .. } => {
+            lines.push(format!("Dia:   {}", fmt_schematic_dim(diameter_mm, u)));
+            lines.push(format!("LOC:   {}", fmt_schematic_dim(loc, u)));
+            lines.push(format!("OAL:   {}", fmt_schematic_dim(oal, u)));
+            lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
+        }
+    }
+    lines
+}
+
 pub(crate) fn draw_cutter_schematic(ui: &mut egui::Ui, tool: &Tool) {
     let tok = crate::theme::ThemeTokens::from_ui(ui);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(260.0, 128.0), egui::Sense::hover());
@@ -837,505 +1080,133 @@ pub(crate) fn draw_cutter_schematic(ui: &mut egui::Ui, tool: &Tool) {
         egui::StrokeKind::Inside,
     );
 
-    let d = tool.geometry.cutting_diameter_mm().max(1.0) as f32;
-    let shk = tool.geometry.shank_diameter_mm().max(1.0) as f32;
-    let fl = tool.geometry.flute_length_mm().max(1.0) as f32;
-    let oal = (tool.geometry.overall_length_mm() as f32).max(fl + 2.0);
-
-    let max_w = d.max(shk).max(4.0);
-    let scale = (96.0 / oal).min(90.0 / max_w).clamp(0.4, 8.0);
-    let cx = rect.center().x;
-    let top_y = rect.top() + 14.0;
-    let shank_bot_y = top_y + (oal - fl) * scale;
-    let tip_y = top_y + oal * scale;
-
-    let r_shk = 0.5 * shk * scale;
-    let r_cut = 0.5 * d * scale;
-
-    // Fluted cutting body (gold/amber carbide tint)
-    let shank_col = egui::Color32::from_rgb(122, 130, 142);
-    let flute_col = egui::Color32::from_rgb(232, 182, 68);
-
-    match tool.geometry {
-        CutterGeometry::ThreadMill {
-            neck_diameter_mm,
-            neck_length_mm,
-            pitch_mm,
-            teeth_count,
-            ..
-        } => {
-            draw_thread_mill_schematic(
-                &painter,
-                ThreadMillSchematicSpec {
-                    cx,
-                    top_y,
-                    tip_y,
-                    scale,
-                    oal,
-                    flute_len: fl,
-                    r_shk,
-                    r_cut,
-                    neck_diameter_mm: neck_diameter_mm as f32,
-                    neck_length_mm: neck_length_mm as f32,
-                    pitch_mm: pitch_mm as f32,
-                    teeth_count,
-                    shank_col,
-                    flute_col,
-                },
-            );
-            return;
-        }
-        CutterGeometry::LollipopEndmill {
-            diameter_mm,
-            neck_diameter_mm,
-            neck_length_mm,
-            ..
-        } => {
-            draw_lollipop_schematic(
-                &painter,
-                UndercutSchematicBase {
-                    cx,
-                    top_y,
-                    tip_y,
-                    scale,
-                    oal,
-                    r_shk,
-                    r_cut,
-                    neck_diameter_mm: neck_diameter_mm as f32,
-                    neck_length_mm: neck_length_mm as f32,
-                    shank_col,
-                    flute_col,
-                },
-                diameter_mm as f32,
-            );
-            return;
-        }
-        CutterGeometry::SlotMill {
-            cutting_thickness_mm,
-            corner_radius_mm,
-            neck_diameter_mm,
-            neck_length_mm,
-            ..
-        } => {
-            draw_slot_mill_schematic(
-                &painter,
-                UndercutSchematicBase {
-                    cx,
-                    top_y,
-                    tip_y,
-                    scale,
-                    oal,
-                    r_shk,
-                    r_cut,
-                    neck_diameter_mm: neck_diameter_mm as f32,
-                    neck_length_mm: neck_length_mm as f32,
-                    shank_col,
-                    flute_col,
-                },
-                cutting_thickness_mm as f32,
-                corner_radius_mm as f32,
-            );
-            return;
-        }
-        CutterGeometry::DovetailCutter {
-            diameter_mm,
-            side_angle_deg,
-            cutting_height_mm,
-            corner_radius_mm,
-            neck_diameter_mm,
-            neck_length_mm,
-            ..
-        } => {
-            let top_d = CutterGeometry::dovetail_top_diameter_mm(
-                diameter_mm,
-                side_angle_deg,
-                cutting_height_mm,
-                corner_radius_mm,
-            )
-            .max(neck_diameter_mm) as f32;
-            draw_dovetail_schematic(
-                &painter,
-                UndercutSchematicBase {
-                    cx,
-                    top_y,
-                    tip_y,
-                    scale,
-                    oal,
-                    r_shk,
-                    r_cut,
-                    neck_diameter_mm: neck_diameter_mm as f32,
-                    neck_length_mm: neck_length_mm as f32,
-                    shank_col,
-                    flute_col,
-                },
-                cutting_height_mm as f32,
-                top_d,
-            );
-            return;
-        }
-        _ => {}
+    let stations = canonical_2d_schematic_stations_mm(tool);
+    let zone_polys = build_schematic_zone_polygons(tool);
+    if stations.len() < 2 {
+        return;
     }
 
-    // Shank rectangle (steel gray)
-    let shank_rect = egui::Rect::from_min_max(
-        egui::pos2(cx - r_shk, top_y),
-        egui::pos2(cx + r_shk, shank_bot_y),
-    );
-    painter.rect_filled(shank_rect, 1.0, shank_col);
+    let max_r_mm = stations
+        .iter()
+        .map(|s| s.r_mm)
+        .fold(0.0_f64, f64::max)
+        .max(1e-3);
+    let oal_mm = stations
+        .iter()
+        .map(|s| s.z_mm)
+        .fold(0.0_f64, f64::max)
+        .max(1e-3);
 
-    match tool.geometry {
-        CutterGeometry::ChamferMill {
-            tip_diameter_mm,
-            included_angle_deg,
-            ..
-        } => {
-            let r_tip = 0.5 * (tip_diameter_mm as f32) * scale;
-            let half_rad = 0.5 * (included_angle_deg as f32).to_radians();
-            let cone_h = ((r_cut - r_tip) / half_rad.tan().max(0.1)).min(fl * scale);
-            let shoulder_y = tip_y - cone_h;
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(cx - r_cut, shank_bot_y),
-                    egui::pos2(cx + r_cut, shank_bot_y),
-                    egui::pos2(cx + r_cut, shoulder_y),
-                    egui::pos2(cx + r_tip, tip_y),
-                    egui::pos2(cx - r_tip, tip_y),
-                    egui::pos2(cx - r_cut, shoulder_y),
-                ],
-                flute_col,
-                egui::Stroke::NONE,
-            ));
-        }
-        CutterGeometry::TwistDrill {
-            point_angle_deg, ..
-        } => {
-            let half_rad = 0.5 * (point_angle_deg as f32).to_radians();
-            let cone_h = (r_cut / half_rad.tan().max(0.2)).min(fl * scale);
-            let shoulder_y = tip_y - cone_h;
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    egui::pos2(cx - r_cut, shank_bot_y),
-                    egui::pos2(cx + r_cut, shank_bot_y),
-                    egui::pos2(cx + r_cut, shoulder_y),
-                    egui::pos2(cx, tip_y),
-                    egui::pos2(cx - r_cut, shoulder_y),
-                ],
-                flute_col,
-                egui::Stroke::NONE,
-            ));
-        }
-        CutterGeometry::BallEndmill { .. } => {
-            let body_bot = (tip_y - r_cut).max(shank_bot_y);
-            painter.rect_filled(
-                egui::Rect::from_min_max(
-                    egui::pos2(cx - r_cut, shank_bot_y),
-                    egui::pos2(cx + r_cut, body_bot),
-                ),
-                0.0,
-                flute_col,
-            );
-            painter.circle_filled(egui::pos2(cx, body_bot), r_cut, flute_col);
-        }
-        _ => {
-            painter.rect_filled(
-                egui::Rect::from_min_max(
-                    egui::pos2(cx - r_cut, shank_bot_y),
-                    egui::pos2(cx + r_cut, tip_y),
-                ),
-                1.5,
-                flute_col,
-            );
-        }
-    }
-}
+    // Reserve the left-center column for the isotropic 2D silhouette and the right strip for callouts.
+    let cx = rect.left() + 72.0;
+    let avail_w = 112.0_f64;
+    let avail_h = 108.0_f64;
+    let scale = (avail_h / oal_mm)
+        .min(avail_w / (2.0 * max_r_mm))
+        .clamp(0.05, 50.0);
+    let drawn_h = (oal_mm * scale) as f32;
+    let tip_y = rect.center().y + 0.5 * drawn_h;
+    let top_y = tip_y - drawn_h;
 
-struct ThreadMillSchematicSpec {
-    cx: f32,
-    top_y: f32,
-    tip_y: f32,
-    scale: f32,
-    oal: f32,
-    flute_len: f32,
-    r_shk: f32,
-    r_cut: f32,
-    neck_diameter_mm: f32,
-    neck_length_mm: f32,
-    pitch_mm: f32,
-    teeth_count: u32,
-    shank_col: egui::Color32,
-    flute_col: egui::Color32,
-}
-
-fn draw_thread_mill_schematic(painter: &egui::Painter, s: ThreadMillSchematicSpec) {
-    let total_h = (s.tip_y - s.top_y).max(16.0);
-    let neck_len = s.neck_length_mm.clamp(s.flute_len.max(0.5), s.oal - 1.5);
-    let r_cut = s.r_cut.max(2.5);
-    let r_neck = (0.5 * s.neck_diameter_mm.max(0.4) * s.scale)
-        .max(1.2)
-        .min((r_cut - 0.6).max(1.0));
-    let r_root = r_neck.min(r_cut * 0.72);
-
-    let neck_top_y = (s.top_y + (s.oal - neck_len) * s.scale).clamp(s.top_y + 6.0, s.tip_y - 6.0);
-    let taper_h = (s.r_shk - r_neck)
-        .abs()
-        .clamp(2.5, 8.0)
-        .min((neck_top_y - s.top_y) * 0.45);
-    let shank_end_y = (neck_top_y - taper_h).max(s.top_y + 3.0);
-
-    // 1. Cylindrical shank
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(s.cx - s.r_shk, s.top_y),
-            egui::pos2(s.cx + s.r_shk, shank_end_y),
-        ),
-        1.0,
-        s.shank_col,
-    );
-
-    // 2. Smooth shank-to-neck transition taper
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(s.cx - s.r_shk, shank_end_y),
-            egui::pos2(s.cx + s.r_shk, shank_end_y),
-            egui::pos2(s.cx + r_neck, neck_top_y),
-            egui::pos2(s.cx - r_neck, neck_top_y),
-        ],
-        s.shank_col,
-        egui::Stroke::NONE,
-    ));
-
-    // 3. Cutting tooth band height (ensure crisp readability for both single-point and multi-form)
-    let teeth = s.teeth_count.clamp(1, 12) as usize;
-    let phys_band_h = (s.flute_len.max(s.pitch_mm * (teeth as f32))) * s.scale;
-    let min_band_h = if teeth == 1 {
-        5.0_f32
-    } else {
-        (teeth as f32 * 3.4).min(total_h * 0.42)
+    let map_pt = |x_mm: f64, z_mm: f64| -> egui::Pos2 {
+        egui::pos2(cx + (x_mm * scale) as f32, tip_y - (z_mm * scale) as f32)
     };
-    let max_band_h = (s.tip_y - neck_top_y).max(4.5);
-    let band_h = phys_band_h.max(min_band_h).min(max_band_h);
-    let cut_top_y = (s.tip_y - band_h).max(neck_top_y);
 
-    // 4. Relieved cylindrical neck
-    let neck_col = egui::Color32::from_rgb(164, 172, 184);
-    if cut_top_y > neck_top_y + 0.5 {
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(s.cx - r_neck, neck_top_y),
-                egui::pos2(s.cx + r_neck, cut_top_y),
-            ),
-            0.0,
-            neck_col,
-        );
-    }
-
-    // 5. Core body behind V-teeth
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(s.cx - r_root, cut_top_y),
-            egui::pos2(s.cx + r_root, s.tip_y),
-        ),
-        0.0,
-        s.flute_col,
-    );
-
-    // 6. Sharp V-tooth silhouette(s)
-    let tooth_h = (s.tip_y - cut_top_y) / (teeth as f32);
-    let crest_stroke = egui::Stroke::new(0.8, egui::Color32::from_rgb(150, 108, 24));
-    for i in 0..teeth {
-        let y0 = cut_top_y + (i as f32) * tooth_h;
-        let y1 = y0 + tooth_h;
-        let ym = 0.5 * (y0 + y1);
-        painter.add(egui::Shape::convex_polygon(
-            vec![
-                egui::pos2(s.cx - r_root, y0),
-                egui::pos2(s.cx + r_root, y0),
-                egui::pos2(s.cx + r_cut, ym),
-                egui::pos2(s.cx + r_root, y1),
-                egui::pos2(s.cx - r_root, y1),
-                egui::pos2(s.cx - r_cut, ym),
-            ],
-            s.flute_col,
-            egui::Stroke::NONE,
-        ));
-        painter.line_segment(
-            [egui::pos2(s.cx - r_cut, ym), egui::pos2(s.cx + r_cut, ym)],
-            crest_stroke,
-        );
-    }
-}
-
-struct UndercutSchematicBase {
-    cx: f32,
-    top_y: f32,
-    tip_y: f32,
-    scale: f32,
-    oal: f32,
-    r_shk: f32,
-    r_cut: f32,
-    neck_diameter_mm: f32,
-    neck_length_mm: f32,
-    shank_col: egui::Color32,
-    flute_col: egui::Color32,
-}
-
-/// Draws the upper cylindrical shank, transition taper, and relieved cylindrical neck down to `head_top_y`.
-/// Returns `(r_neck_px, neck_top_y)`.
-fn draw_relieved_shank_and_neck(
-    painter: &egui::Painter,
-    b: &UndercutSchematicBase,
-    head_top_y: f32,
-) -> (f32, f32) {
-    let r_cut = b.r_cut.max(3.0);
-    let r_neck = (0.5 * b.neck_diameter_mm.max(0.4) * b.scale)
-        .max(1.4)
-        .min((r_cut - 0.8).max(1.2));
-    let neck_len = b.neck_length_mm.clamp(2.0, b.oal - 1.5);
-    let neck_top_y = (b.top_y + (b.oal - neck_len) * b.scale)
-        .clamp(b.top_y + 8.0, (head_top_y - 4.0).max(b.top_y + 8.0));
-    let taper_h = (b.r_shk - r_neck)
-        .abs()
-        .clamp(2.5, 8.0)
-        .min((neck_top_y - b.top_y) * 0.45);
-    let shank_end_y = (neck_top_y - taper_h).max(b.top_y + 3.0);
-
-    // 1. Cylindrical shank
-    painter.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(b.cx - b.r_shk, b.top_y),
-            egui::pos2(b.cx + b.r_shk, shank_end_y),
-        ),
-        1.0,
-        b.shank_col,
-    );
-
-    // 2. Smooth shank-to-neck transition taper
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(b.cx - b.r_shk, shank_end_y),
-            egui::pos2(b.cx + b.r_shk, shank_end_y),
-            egui::pos2(b.cx + r_neck, neck_top_y),
-            egui::pos2(b.cx - r_neck, neck_top_y),
-        ],
-        b.shank_col,
-        egui::Stroke::NONE,
-    ));
-
-    // 3. Relieved cylindrical neck down to the cutting head top
-    let neck_col = egui::Color32::from_rgb(164, 172, 184);
-    if head_top_y > neck_top_y + 0.5 {
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(b.cx - r_neck, neck_top_y),
-                egui::pos2(b.cx + r_neck, head_top_y),
-            ),
-            0.0,
-            neck_col,
-        );
-    }
-
-    (r_neck, neck_top_y)
-}
-
-fn draw_lollipop_schematic(painter: &egui::Painter, b: UndercutSchematicBase, _diameter_mm: f32) {
-    let r_ball = b.r_cut.clamp(5.0, 26.0);
-    let ball_cy = b.tip_y - r_ball;
-    let r_neck_est = (0.5 * b.neck_diameter_mm.max(0.4) * b.scale)
-        .max(1.4)
-        .min((r_ball - 1.0).max(1.2));
-    let join_dy = (r_ball * r_ball - r_neck_est * r_neck_est).max(0.0).sqrt();
-    let head_top_y = (ball_cy - join_dy).max(b.top_y + 14.0);
-
-    let _ = draw_relieved_shank_and_neck(painter, &b, head_top_y + 1.0);
-
-    // Spherical cutting ball head + subtle equatorial contour highlight
-    painter.circle_filled(egui::pos2(b.cx, ball_cy), r_ball, b.flute_col);
-    let accent = egui::Stroke::new(0.9, egui::Color32::from_rgb(156, 112, 24));
-    painter.circle_stroke(egui::pos2(b.cx, ball_cy), r_ball, accent);
+    // Subtle spindle centerline axis
     painter.line_segment(
         [
-            egui::pos2(b.cx - r_ball * 0.92, ball_cy),
-            egui::pos2(b.cx + r_ball * 0.92, ball_cy),
+            egui::pos2(cx, (top_y - 4.0).max(rect.top() + 3.0)),
+            egui::pos2(cx, (tip_y + 4.0).min(rect.bottom() - 3.0)),
         ],
-        egui::Stroke::new(0.7, egui::Color32::from_rgb(184, 136, 36)),
-    );
-}
-
-fn draw_slot_mill_schematic(
-    painter: &egui::Painter,
-    b: UndercutSchematicBase,
-    cutting_thickness_mm: f32,
-    corner_radius_mm: f32,
-) {
-    let r_disc = b.r_cut.clamp(6.0, 42.0);
-    let disc_h = (cutting_thickness_mm.max(0.5) * b.scale).clamp(6.0, 28.0);
-    let disc_top_y = (b.tip_y - disc_h).max(b.top_y + 16.0);
-    let corner_px = (corner_radius_mm.max(0.0) * b.scale).min(0.45 * disc_h);
-
-    let _ = draw_relieved_shank_and_neck(painter, &b, disc_top_y);
-
-    // Horizontal cutting disc
-    let disc_rect = egui::Rect::from_min_max(
-        egui::pos2(b.cx - r_disc, disc_top_y),
-        egui::pos2(b.cx + r_disc, b.tip_y),
-    );
-    let accent = egui::Stroke::new(0.9, egui::Color32::from_rgb(156, 112, 24));
-    painter.rect(
-        disc_rect,
-        corner_px,
-        b.flute_col,
-        accent,
-        egui::StrokeKind::Inside,
+        egui::Stroke::new(0.75, tok.border),
     );
 
-    // Subtle tooth-flute hatch marks on the cutting disc perimeter
-    let flute_stroke = egui::Stroke::new(0.8, egui::Color32::from_rgb(176, 130, 32));
-    for frac in [-0.65_f32, -0.22, 0.22, 0.65] {
-        let x = b.cx + frac * r_disc;
-        painter.line_segment(
-            [
-                egui::pos2(x, disc_top_y + 1.5),
-                egui::pos2(x, b.tip_y - 1.5),
-            ],
-            flute_stroke,
-        );
+    let flute_fill = egui::Color32::from_rgb(232, 182, 68);
+    let flute_edge = egui::Color32::from_rgb(168, 122, 26);
+    let neck_fill = egui::Color32::from_rgb(164, 172, 184);
+    let neck_edge = egui::Color32::from_rgb(118, 126, 138);
+    let shank_fill = egui::Color32::from_rgb(122, 130, 142);
+    let shank_edge = egui::Color32::from_rgb(88, 95, 106);
+
+    let zone_style = |zone: ProfileZone| match zone {
+        ProfileZone::Cutting => (flute_fill, flute_edge),
+        ProfileZone::Neck => (neck_fill, neck_edge),
+        ProfileZone::Shank => (shank_fill, shank_edge),
+    };
+
+    // Fill each contiguous axial station pair as an exact convex horizontal trapezoid/triangle
+    // so non-convex silhouettes (multi-tooth thread mills, lollipops, slot mills, dovetails) render cleanly.
+    let mut start = 0usize;
+    while start < stations.len() {
+        let zone = stations[start].zone;
+        let mut end = start + 1;
+        while end < stations.len() && stations[end].zone == zone {
+            end += 1;
+        }
+        let (fill, _) = zone_style(zone);
+        for seg in stations[start..end].windows(2) {
+            let s0 = seg[0];
+            let s1 = seg[1];
+            let y0 = tip_y - (s0.z_mm * scale) as f32;
+            let y1 = tip_y - (s1.z_mm * scale) as f32;
+            if (y0 - y1).abs() <= 1e-4 {
+                continue;
+            }
+            let r0_px = (s0.r_mm * scale) as f32;
+            let r1_px = (s1.r_mm * scale) as f32;
+            if r0_px <= 1e-4 && r1_px <= 1e-4 {
+                continue;
+            }
+            let quad = if r0_px <= 1e-4 {
+                vec![
+                    egui::pos2(cx, y0),
+                    egui::pos2(cx + r1_px, y1),
+                    egui::pos2(cx - r1_px, y1),
+                ]
+            } else if r1_px <= 1e-4 {
+                vec![
+                    egui::pos2(cx - r0_px, y0),
+                    egui::pos2(cx + r0_px, y0),
+                    egui::pos2(cx, y1),
+                ]
+            } else {
+                vec![
+                    egui::pos2(cx - r0_px, y0),
+                    egui::pos2(cx + r0_px, y0),
+                    egui::pos2(cx + r1_px, y1),
+                    egui::pos2(cx - r1_px, y1),
+                ]
+            };
+            painter.add(egui::Shape::convex_polygon(quad, fill, egui::Stroke::NONE));
+        }
+        start = end;
     }
-}
 
-fn draw_dovetail_schematic(
-    painter: &egui::Painter,
-    b: UndercutSchematicBase,
-    cutting_height_mm: f32,
-    top_diameter_mm: f32,
-) {
-    let r_bot = b.r_cut.clamp(6.0, 42.0);
-    let head_h = (cutting_height_mm.max(0.5) * b.scale).clamp(8.0, 34.0);
-    let head_top_y = (b.tip_y - head_h).max(b.top_y + 16.0);
+    // Crisp mirrored outer silhouette outline per zone so fine tips (e.g., 0.1 mm V-bits) stay sharp.
+    for (zone, poly) in &zone_polys {
+        let (_, edge) = zone_style(*zone);
+        let screen_pts: Vec<egui::Pos2> = poly.iter().map(|&(x, z)| map_pt(x, z)).collect();
+        painter.add(egui::Shape::closed_line(
+            screen_pts,
+            egui::Stroke::new(0.95, edge),
+        ));
+    }
 
-    let (r_neck, _) = draw_relieved_shank_and_neck(painter, &b, head_top_y);
-    let r_top = (0.5 * top_diameter_mm.max(0.4) * b.scale)
-        .max(r_neck)
-        .min((r_bot - 1.2).max(r_neck));
-
-    // Inverted conical dovetail frustum (narrower at top, flaring outward to major bottom diameter)
-    let pts = vec![
-        egui::pos2(b.cx - r_top, head_top_y),
-        egui::pos2(b.cx + r_top, head_top_y),
-        egui::pos2(b.cx + r_bot, b.tip_y),
-        egui::pos2(b.cx - r_bot, b.tip_y),
-    ];
-    let accent = egui::Stroke::new(0.9, egui::Color32::from_rgb(156, 112, 24));
-    painter.add(egui::Shape::convex_polygon(pts, b.flute_col, accent));
-
-    // Subtle angled flute ridge lines
-    let flute_stroke = egui::Stroke::new(0.75, egui::Color32::from_rgb(176, 130, 32));
-    for frac in [-0.45_f32, 0.45] {
-        painter.line_segment(
-            [
-                egui::pos2(b.cx + frac * r_top, head_top_y + 1.0),
-                egui::pos2(b.cx + frac * r_bot, b.tip_y - 1.0),
-            ],
-            flute_stroke,
+    // Compact dimension callouts along the right side of the preview box.
+    let callouts = schematic_callout_lines(tool);
+    let font = egui::FontId::monospace(9.5);
+    let line_h = 14.0_f32;
+    let total_h = (callouts.len() as f32) * line_h;
+    let mut text_y = rect.center().y - 0.5 * total_h;
+    let text_x = rect.left() + 138.0;
+    for line in callouts {
+        painter.text(
+            egui::pos2(text_x, text_y),
+            egui::Align2::LEFT_TOP,
+            line,
+            font.clone(),
+            tok.text_secondary,
         );
+        text_y += line_h;
     }
 }

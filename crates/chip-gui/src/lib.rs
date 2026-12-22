@@ -15,5 +15,5 @@ pub use viewport::gizmos::{
     PartGizmoMode, PartGizmoPivotMode, PartTransformGizmoState, gizmo_arm_length_mm,
     part_transform::GizmoHandle,
 };
-pub use viewport::{ViewportRenderer, encode_rgba_to_png};
+pub use viewport::{SimToolMesh, ViewportRenderer, build_cutter_assembly_mesh, encode_rgba_to_png};
 pub use widgets::ExpressionInput;

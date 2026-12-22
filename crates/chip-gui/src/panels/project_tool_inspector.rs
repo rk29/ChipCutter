@@ -4,14 +4,14 @@
 
 use chip_math::EvalContext;
 use chip_project::ProjectDocument;
-use chip_tools::{ToolId, ToolLibrary};
+use chip_tools::{CutterGeometry, ToolId, ToolLibrary};
 
 use crate::{
     panels::tool_library::draw_cutter_schematic,
     theme::ThemeTokens,
     widgets::{
-        BannerKind, InspectorForm, empty_inspector_notice, inline_banner, inspector_grid,
-        inspector_scroll_area, section_card, static_card,
+        BadgeTone, BannerKind, InspectorForm, badge_pill, empty_inspector_notice, inline_banner,
+        inspector_grid, inspector_scroll_area, section_card, static_card,
     },
 };
 
@@ -56,7 +56,12 @@ pub fn show_project_tool_inspector(
     let mut action: Option<ProjectToolInspectorAction> = None;
 
     static_card(ui, None, |ui| {
-        ui.strong(format!("T{} - {}", tool.tool_number, tool.name));
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("T{} - {}", tool.tool_number, tool.name));
+            if matches!(tool.geometry, CutterGeometry::TaperedBallEndmill { .. }) {
+                badge_pill(ui, "Tapered Ball", BadgeTone::Info);
+            }
+        });
         ui.colored_label(
             tok.text_muted,
             format!(
@@ -148,8 +153,52 @@ pub fn show_project_tool_inspector(
                         InspectorForm::new(ui, ("project_tool_dims_form", tool_idx), &eval_ctx);
                     f.set_tip("Cutting tool geometry category")
                         .value_row("Cutter Type", g.kind_label());
-                    f.set_tip("Nominal cutting diameter")
-                        .mono_row("Cutting Diameter", u.format_length(g.cutting_diameter_mm()));
+                    match *g {
+                        CutterGeometry::TaperedBallEndmill {
+                            tip_diameter_mm,
+                            taper_angle_deg,
+                            flute_length_mm,
+                            shank_diameter_mm,
+                            ..
+                        } => {
+                            let upper_d = CutterGeometry::tapered_ball_top_diameter_mm(
+                                tip_diameter_mm,
+                                taper_angle_deg,
+                                flute_length_mm,
+                                shank_diameter_mm,
+                            );
+                            f.set_tip("Spherical ball-nose tip diameter (2 * R_tip)")
+                                .mono_row("Tip Diameter", u.format_length(tip_diameter_mm));
+                            f.set_tip("Per-side taper half-angle measured from the spindle axis")
+                                .mono_row(
+                                    "Taper Angle (Per Side)",
+                                    format!("{taper_angle_deg:.2} deg"),
+                                );
+                            f.set_tip(
+                                "Derived upper cutting diameter at the top of the tapered flutes, capped by Shank Diameter",
+                            )
+                            .mono_row("Upper Dia (Derived)", u.format_length(upper_d));
+                        }
+                        CutterGeometry::ChamferMill {
+                            diameter_mm,
+                            tip_diameter_mm,
+                            included_angle_deg,
+                            ..
+                        } => {
+                            f.set_tip("Nominal upper cutting diameter")
+                                .mono_row("Cutting Diameter", u.format_length(diameter_mm));
+                            f.set_tip("Flat tip diameter at Z = 0")
+                                .mono_row("Tip Diameter", u.format_length(tip_diameter_mm));
+                            f.set_tip("Full included cone angle of the chamfer mill or V-bit")
+                                .mono_row("Included Angle", format!("{included_angle_deg:.1} deg"));
+                        }
+                        _ => {
+                            f.set_tip("Nominal cutting diameter").mono_row(
+                                "Cutting Diameter",
+                                u.format_length(g.cutting_diameter_mm()),
+                            );
+                        }
+                    }
                     f.set_tip("Effective axial cutting flute length (LOC)")
                         .mono_row("Flute Length", u.format_length(g.flute_length_mm()));
                     f.set_tip("Total physical tool length (OAL)")
