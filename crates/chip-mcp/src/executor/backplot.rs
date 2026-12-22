@@ -15,7 +15,7 @@ use chip_sim::{
     SimComputeBackendChoice, SimEngineKind, SimMeshOptions, SimResolution, SimStockColorMode,
     SimVerificationConfig, format_cycle_time_hms,
 };
-use chip_tools::ToolLibrary;
+use chip_tools::{CutterGeometry, ToolLibrary};
 use serde_json::{Value, json};
 
 use crate::executor::{McpSessionContext, arg_bool, arg_f64, arg_str, resolve_machine_for_session};
@@ -216,35 +216,70 @@ fn parse_tool_object(
     obj: &serde_json::Map<String, Value>,
     tnum: u32,
 ) -> Result<BackplotToolBinding, String> {
+    let flute_length_mm = opt_pos_f64(obj, "flute_length_mm", tnum)?;
+    let stickout_length_mm = opt_pos_f64(obj, "stickout_length_mm", tnum)?;
+    let shank_diameter_mm = opt_pos_f64(obj, "shank_diameter_mm", tnum)?;
+    let corner_radius_mm = opt_pos_f64(obj, "corner_radius_mm", tnum)?;
+    let tip_diameter_mm = opt_nonneg_f64(obj, "tip_diameter_mm", tnum)?;
+    let included_angle_deg = opt_pos_f64(obj, "included_angle_deg", tnum)?;
+    if let Some(ang) = included_angle_deg
+        && ang >= 180.0
+    {
+        return Err(format!("'included_angle_deg' for T{tnum} must be < 180"));
+    }
+    let taper_angle_deg = opt_pos_f64(obj, "taper_angle_deg", tnum)?;
+    if let Some(ang) = taper_angle_deg
+        && ang >= 45.0
+    {
+        return Err(format!("'taper_angle_deg' for T{tnum} must be < 45"));
+    }
+
+    let explicit_tapered_ball = obj
+        .get("is_tapered_ball")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let kind = obj
+        .get("type")
+        .or_else(|| obj.get("kind"))
+        .and_then(Value::as_str)
+        .map(|s| s.to_ascii_lowercase().replace('-', "_"))
+        .unwrap_or_else(|| {
+            if explicit_tapered_ball {
+                "tapered_ball".to_string()
+            } else {
+                "flat".to_string()
+            }
+        });
+    let (is_ball, is_tapered_ball, is_drill, is_chamfer) = match kind.as_str() {
+        "flat" | "flat_endmill" | "endmill" => (false, explicit_tapered_ball, false, false),
+        "ball" | "ball_endmill" => (!explicit_tapered_ball, explicit_tapered_ball, false, false),
+        "tapered_ball" | "tapered_ball_endmill" | "tapered_ball_nose" => {
+            (false, true, false, false)
+        }
+        "bull" | "bull_nose" | "bullnose" => (false, false, false, false),
+        "drill" | "twist_drill" => (false, false, true, false),
+        "chamfer" | "chamfer_mill" | "vbit" => (false, false, false, true),
+        other => {
+            return Err(format!(
+                "unsupported tool type '{other}' for T{tnum} (expected flat, ball, tapered_ball, bull, drill, or chamfer)"
+            ));
+        }
+    };
+
     let diameter_mm = obj
         .get("diameter_mm")
         .or_else(|| obj.get("diameter"))
         .and_then(Value::as_f64)
         .filter(|d| d.is_finite() && *d > 0.0)
+        .or_else(|| {
+            if is_tapered_ball {
+                tip_diameter_mm.filter(|&d| d > 0.0)
+            } else {
+                None
+            }
+        })
         .ok_or_else(|| format!("tool T{tnum} requires a positive finite 'diameter_mm'"))?;
-    let flute_length_mm = opt_pos_f64(obj, "flute_length_mm", tnum)?;
-    let stickout_length_mm = opt_pos_f64(obj, "stickout_length_mm", tnum)?;
-    let shank_diameter_mm = opt_pos_f64(obj, "shank_diameter_mm", tnum)?;
-    let corner_radius_mm = opt_pos_f64(obj, "corner_radius_mm", tnum)?;
 
-    let kind = obj
-        .get("type")
-        .or_else(|| obj.get("kind"))
-        .and_then(Value::as_str)
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| "flat".to_string());
-    let (is_ball, is_drill, is_chamfer) = match kind.as_str() {
-        "flat" | "flat_endmill" | "flat-endmill" | "endmill" => (false, false, false),
-        "ball" | "ball_endmill" | "ball-endmill" => (true, false, false),
-        "bull" | "bull_nose" | "bull-nose" | "bullnose" => (false, false, false),
-        "drill" | "twist_drill" | "twist-drill" => (false, true, false),
-        "chamfer" | "chamfer_mill" | "chamfer-mill" | "vbit" => (false, false, true),
-        other => {
-            return Err(format!(
-                "unsupported tool type '{other}' for T{tnum} (expected flat, ball, bull, drill, or chamfer)"
-            ));
-        }
-    };
     let name = obj
         .get("name")
         .and_then(Value::as_str)
@@ -259,10 +294,33 @@ fn parse_tool_object(
         shank_diameter_mm,
         corner_radius_mm,
         is_ball,
+        is_tapered_ball,
         is_drill,
         is_chamfer,
+        tip_diameter_mm,
+        included_angle_deg,
+        taper_angle_deg,
         name,
     })
+}
+
+fn opt_nonneg_f64(
+    obj: &serde_json::Map<String, Value>,
+    key: &str,
+    tnum: u32,
+) -> Result<Option<f64>, String> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v
+                .as_f64()
+                .ok_or_else(|| format!("'{key}' for T{tnum} must be a number"))?;
+            if !n.is_finite() || n < 0.0 {
+                return Err(format!("'{key}' for T{tnum} must be non-negative finite"));
+            }
+            Ok(Some(n))
+        }
+    }
 }
 
 fn opt_pos_f64(
@@ -419,7 +477,7 @@ pub fn backplot_report_to_json(
         .resolved_tools
         .values()
         .map(|r| {
-            json!({
+            let mut entry = json!({
                 "tool_number": r.tool_number,
                 "name": r.tool.name,
                 "kind": r.tool.geometry.kind_label(),
@@ -429,7 +487,29 @@ pub fn backplot_report_to_json(
                 "shank_diameter_mm": r.tool.geometry.shank_diameter_mm(),
                 "source": r.source,
                 "warning": r.warning,
-            })
+            });
+            if let Some(obj) = entry.as_object_mut() {
+                match r.tool.geometry {
+                    CutterGeometry::ChamferMill {
+                        tip_diameter_mm,
+                        included_angle_deg,
+                        ..
+                    } => {
+                        obj.insert("tip_diameter_mm".to_string(), json!(tip_diameter_mm));
+                        obj.insert("included_angle_deg".to_string(), json!(included_angle_deg));
+                    }
+                    CutterGeometry::TaperedBallEndmill {
+                        tip_diameter_mm,
+                        taper_angle_deg,
+                        ..
+                    } => {
+                        obj.insert("tip_diameter_mm".to_string(), json!(tip_diameter_mm));
+                        obj.insert("taper_angle_deg".to_string(), json!(taper_angle_deg));
+                    }
+                    _ => {}
+                }
+            }
+            entry
         })
         .collect();
 

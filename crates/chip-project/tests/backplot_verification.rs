@@ -803,8 +803,12 @@ M30
             shank_diameter_mm: None,
             corner_radius_mm: None,
             is_ball: false,
+            is_tapered_ball: false,
             is_drill: false,
             is_chamfer: false,
+            tip_diameter_mm: None,
+            included_angle_deg: None,
+            taper_angle_deg: None,
             name: Some("Override 8mm".to_string()),
         },
     );
@@ -921,4 +925,312 @@ fn sim_diagnostic_source_provenance_serde_is_backward_compatible() {
     let rt_prov: chip_sim::SimDiagnostic = toml::from_str(&toml_prov).unwrap();
     assert_eq!(rt_prov.source_line, Some(42));
     assert_eq!(rt_prov.source_gcode.as_deref(), Some("G0 Z-5"));
+}
+
+#[test]
+fn tapered_ball_and_20deg_engraving_post_to_backplot_roundtrip_preserves_exact_geometry() {
+    use chip_cam::{ClEvent, MotionRole, ToolpathBuilder, WorkOffsetSlot};
+    use chip_post::{
+        OperationPostInput, PostStockSummary, SetupPostInput, builtin_post_profiles,
+        post_process_setup,
+    };
+
+    let v20_tool = Tool {
+        id: ToolId("t27_v20".to_string()),
+        tool_number: 27,
+        length_offset_number: 27,
+        diameter_offset_number: 27,
+        name: "20° 0.1mm Tip 1FL V-Engraving Bit (1/8\" Shank)".to_string(),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Disabled,
+        stickout_length_mm: 16.0,
+        geometry: CutterGeometry::ChamferMill {
+            diameter_mm: 3.175,
+            tip_diameter_mm: 0.1,
+            included_angle_deg: 20.0,
+            flute_length_mm: 8.75,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 1,
+        },
+        presets: Vec::new(),
+    };
+    let tb5_tool = Tool {
+        id: ToolId("t28_tb5".to_string()),
+        tool_number: 28,
+        length_offset_number: 28,
+        diameter_offset_number: 28,
+        name: "5° R0.5mm (1.0mm Tip) 2FL Tapered Ball Nose (1/8\" Shank)".to_string(),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Disabled,
+        stickout_length_mm: 20.0,
+        geometry: CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 1.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        },
+        presets: Vec::new(),
+    };
+
+    let make_tp = |op_id: &str, tool: &Tool, x0: f64, x1: f64, z_cut: f64| {
+        let mut b = ToolpathBuilder::new(op_id);
+        b.push_event(ClEvent::OperationStart {
+            op_id: op_id.to_string(),
+            op_name: op_id.to_string(),
+            strategy_name: "Trace".to_string(),
+            est_time_sec: 10.0,
+        });
+        b.push_event(ClEvent::ToolChange {
+            tool_number: tool.tool_number,
+            length_offset: tool.length_offset_number,
+            diameter_offset: tool.diameter_offset_number,
+            tool_desc: tool.name.clone(),
+            is_first_tool: false,
+        });
+        b.push_event(ClEvent::SpindleStart {
+            rpm: 15_000.0,
+            direction: SpindleDirection::Cw,
+        });
+        b.rapid_to(DVec3::new(x0, 0.0, 10.0));
+        b.rapid_to(DVec3::new(x0, 0.0, 2.0));
+        b.linear_to(DVec3::new(x0, 0.0, z_cut), 200.0, MotionRole::Plunge);
+        b.linear_to(DVec3::new(x1, 0.0, z_cut), 450.0, MotionRole::Cut);
+        b.rapid_to(DVec3::new(x1, 0.0, 10.0));
+        b.push_event(ClEvent::OperationEnd);
+        b.finish()
+    };
+    let tp_v20 = make_tp("op_v20", &v20_tool, -10.0, 10.0, -0.5);
+    let tp_tb5 = make_tp("op_tb5", &tb5_tool, -10.0, 10.0, -2.0);
+
+    // Post with Carvera (strict 80-char line limit!) and verify zero truncation of geometry metadata!
+    let carvera = builtin_post_profiles()
+        .into_iter()
+        .find(|p| p.id == "carvera")
+        .expect("carvera post profile");
+    let setup_in = SetupPostInput {
+        project_name: "Tapered Roundtrip",
+        setup_name: "Setup 1",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Top Center".to_string(),
+        stock: PostStockSummary::Box {
+            size_mm: DVec3::new(60.0, 40.0, 12.0),
+        },
+        rotary: None,
+        fixture_datum: None,
+        clearance_z_wcs: 10.0,
+        retract_z_wcs: 5.0,
+        operations: vec![
+            OperationPostInput {
+                op_name: "V20 Trace",
+                tool: &v20_tool,
+                toolpath: &tp_v20,
+            },
+            OperationPostInput {
+                op_name: "TB5 Carve",
+                tool: &tb5_tool,
+                toolpath: &tp_tb5,
+            },
+        ],
+    };
+    let posted = post_process_setup(&setup_in, &carvera, "tapered_rt").unwrap();
+    assert_eq!(posted.len(), 1);
+    let gcode = &posted[0].content;
+    assert!(
+        gcode.contains("T27 Spec: Chamfer Angle=20deg Tip=0.1mm LOC=8.75mm Shank=3.175mm"),
+        "Carvera header must preserve full T27 Spec without 80-char truncation:\n{gcode}"
+    );
+    assert!(
+        gcode.contains("T28 Spec: TaperedBall Tip=1mm Taper=5deg LOC=15mm Shank=3.175mm"),
+        "Carvera header must preserve full T28 Spec without 80-char truncation:\n{gcode}"
+    );
+
+    let mut req = BackplotRequest::new(gcode.clone());
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.resolution = SimResolution::Standard;
+    let rep = run_gcode_backplot(&req).unwrap();
+    assert!(
+        rep.passed,
+        "expected clean backplot pass: {:?}",
+        rep.sim_error
+    );
+
+    let res_t27 = rep.resolved_tools.get(&27).unwrap();
+    assert_eq!(res_t27.source, BackplotToolSource::HeaderComment);
+    match res_t27.tool.geometry {
+        CutterGeometry::ChamferMill {
+            diameter_mm,
+            tip_diameter_mm,
+            included_angle_deg,
+            flute_length_mm,
+            shank_diameter_mm,
+            ..
+        } => {
+            assert!(approx_eq(diameter_mm, 3.175, 1e-6));
+            assert!(approx_eq(tip_diameter_mm, 0.1, 1e-6));
+            assert!(approx_eq(included_angle_deg, 20.0, 1e-6));
+            assert!(approx_eq(flute_length_mm, 8.75, 1e-6));
+            assert!(approx_eq(shank_diameter_mm, 3.175, 1e-6));
+        }
+        ref other => panic!("expected ChamferMill for T27, got {other:?}"),
+    }
+
+    let res_t28 = rep.resolved_tools.get(&28).unwrap();
+    assert_eq!(res_t28.source, BackplotToolSource::HeaderComment);
+    match res_t28.tool.geometry {
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            flute_length_mm,
+            shank_diameter_mm,
+            ..
+        } => {
+            assert!(approx_eq(tip_diameter_mm, 1.0, 1e-6));
+            assert!(approx_eq(taper_angle_deg, 5.0, 1e-6));
+            assert!(approx_eq(flute_length_mm, 15.0, 1e-6));
+            assert!(approx_eq(shank_diameter_mm, 3.175, 1e-6));
+        }
+        ref other => panic!("expected TaperedBallEndmill for T28, got {other:?}"),
+    }
+}
+
+#[test]
+fn backplot_explicit_spec_and_fusion_headers_preserve_tapered_geometry() {
+    // 1. Explicit BackplotToolBinding::Spec overrides
+    let gcode = "\
+G90 G21 G54
+T1 M6
+S15000 M3
+G0 X0 Y0 Z10
+G1 Z-0.5 F200
+G1 X10 F400
+G0 Z10
+T2 M6
+S15000 M3
+G0 X0 Y5 Z10
+G1 Z-2 F200
+G1 X10 F400
+G0 Z10
+M5
+M30
+";
+    let mut req = BackplotRequest::new(gcode);
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    req.tool_overrides.insert(
+        1,
+        BackplotToolBinding::Spec {
+            diameter_mm: 3.175,
+            flute_length_mm: Some(8.75),
+            stickout_length_mm: Some(16.0),
+            shank_diameter_mm: Some(3.175),
+            corner_radius_mm: None,
+            is_ball: false,
+            is_tapered_ball: false,
+            is_drill: false,
+            is_chamfer: true,
+            tip_diameter_mm: Some(0.1),
+            included_angle_deg: Some(20.0),
+            taper_angle_deg: None,
+            name: Some("20deg V-Engraver".to_string()),
+        },
+    );
+    req.tool_overrides.insert(
+        2,
+        BackplotToolBinding::Spec {
+            diameter_mm: 1.0,
+            flute_length_mm: Some(15.0),
+            stickout_length_mm: Some(20.0),
+            shank_diameter_mm: Some(3.175),
+            corner_radius_mm: None,
+            is_ball: false,
+            is_tapered_ball: true,
+            is_drill: false,
+            is_chamfer: false,
+            tip_diameter_mm: Some(1.0),
+            included_angle_deg: None,
+            taper_angle_deg: Some(5.0),
+            name: Some("5deg Tapered Ball".to_string()),
+        },
+    );
+    let rep = run_gcode_backplot(&req).unwrap();
+    assert!(rep.passed);
+
+    match rep.resolved_tools.get(&1).unwrap().tool.geometry {
+        CutterGeometry::ChamferMill {
+            included_angle_deg,
+            tip_diameter_mm,
+            ..
+        } => {
+            assert!(approx_eq(included_angle_deg, 20.0, 1e-6));
+            assert!(approx_eq(tip_diameter_mm, 0.1, 1e-6));
+        }
+        ref other => panic!("expected ChamferMill, got {other:?}"),
+    }
+    match rep.resolved_tools.get(&2).unwrap().tool.geometry {
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            shank_diameter_mm,
+            ..
+        } => {
+            assert!(approx_eq(tip_diameter_mm, 1.0, 1e-6));
+            assert!(approx_eq(taper_angle_deg, 5.0, 1e-6));
+            assert!(approx_eq(shank_diameter_mm, 3.175, 1e-6));
+        }
+        ref other => panic!("expected TaperedBallEndmill, got {other:?}"),
+    }
+
+    // 2. Fusion 360 header round-trip (20deg engraving & 5deg tapered ball)
+    let fusion_gcode = "\
+(T1 D=3.175 CR=0. TAPER=10deg TIP=0.1 - ZMIN=-1. - engraving)
+(T2 D=1. CR=0.5 TAPER=5deg - ZMIN=-3. - tapered mill)
+G90 G21 G54
+T1 M6
+S12000 M3
+G0 X0 Y0 Z10
+G1 Z-0.5 F200
+G1 X10 F400
+G0 Z10
+T2 M6
+G0 X0 Y5 Z10
+G1 Z-2 F200
+G1 X10 F400
+G0 Z10
+M5
+M30
+";
+    let mut freq = BackplotRequest::new(fusion_gcode);
+    freq.backend_choice = SimComputeBackendChoice::Cpu;
+    let frep = run_gcode_backplot(&freq).unwrap();
+    assert!(frep.passed);
+    match frep.resolved_tools.get(&1).unwrap().tool.geometry {
+        CutterGeometry::ChamferMill {
+            included_angle_deg,
+            tip_diameter_mm,
+            ..
+        } => {
+            assert!(approx_eq(included_angle_deg, 20.0, 1e-6));
+            assert!(approx_eq(tip_diameter_mm, 0.1, 1e-6));
+        }
+        ref other => panic!("expected ChamferMill for Fusion T1, got {other:?}"),
+    }
+    match frep.resolved_tools.get(&2).unwrap().tool.geometry {
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            ..
+        } => {
+            assert!(approx_eq(tip_diameter_mm, 1.0, 1e-6));
+            assert!(approx_eq(taper_angle_deg, 5.0, 1e-6));
+        }
+        ref other => panic!("expected TaperedBallEndmill for Fusion T2, got {other:?}"),
+    }
 }

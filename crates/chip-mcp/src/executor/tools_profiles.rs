@@ -123,35 +123,54 @@ pub(crate) fn tool_tools_manage(
                 .max(0.5);
             let overall_len =
                 arg_f64(args, "overall_length_mm").unwrap_or((flute_len * 2.5).max(38.0));
-            let stickout = arg_f64(args, "stickout_mm")
-                .or_else(|| arg_f64(args, "stickout_length_mm"))
-                .unwrap_or((flute_len + 6.0).min(overall_len));
             let flutes = arg_u32(args, "flutes").unwrap_or(3).max(1);
             let cutter_type = arg_str(args, "cutter_type").unwrap_or("flat");
+            let shank_opt = arg_f64(args, "shank_diameter_mm");
+            let tip_opt = arg_f64(args, "tip_diameter_mm");
+            let taper_opt = arg_f64(args, "taper_angle_deg");
 
             let geometry = match cutter_type {
                 "ball" => CutterGeometry::BallEndmill {
                     diameter_mm: diameter,
                     flute_length_mm: flute_len,
-                    shank_diameter_mm: diameter,
+                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
                     overall_length_mm: overall_len,
                     flutes,
                 },
+                "tapered_ball" | "tapered-ball" | "tapered_ball_endmill" => {
+                    let tip = tip_opt.unwrap_or(diameter).max(0.05);
+                    let taper = taper_opt.unwrap_or(5.0);
+                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(tip, taper);
+                    let tb_flute = arg_f64(args, "flute_length_mm")
+                        .unwrap_or_else(|| (tip * 15.0).clamp(12.0, 25.0).max(z_tan + 0.5))
+                        .max(0.5);
+                    let tb_overall =
+                        arg_f64(args, "overall_length_mm").unwrap_or((tb_flute * 2.5).max(38.0));
+                    let tb_shank = shank_opt.unwrap_or_else(|| tip.max(3.175));
+                    CutterGeometry::TaperedBallEndmill {
+                        tip_diameter_mm: tip,
+                        taper_angle_deg: taper,
+                        flute_length_mm: tb_flute,
+                        overall_length_mm: tb_overall,
+                        shank_diameter_mm: tb_shank,
+                        flutes,
+                    }
+                }
                 "bull_nose" => CutterGeometry::BullNoseEndmill {
                     diameter_mm: diameter,
                     corner_radius_mm: arg_f64(args, "corner_radius_mm")
                         .unwrap_or((diameter * 0.1).min(1.0)),
                     flute_length_mm: flute_len,
-                    shank_diameter_mm: diameter,
+                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
                     overall_length_mm: overall_len,
                     flutes,
                 },
                 "chamfer" => CutterGeometry::ChamferMill {
                     diameter_mm: diameter,
-                    tip_diameter_mm: 0.2,
+                    tip_diameter_mm: tip_opt.unwrap_or(0.2),
                     included_angle_deg: arg_f64(args, "included_angle_deg").unwrap_or(90.0),
                     flute_length_mm: flute_len,
-                    shank_diameter_mm: diameter,
+                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
                     overall_length_mm: overall_len,
                     flutes,
                 },
@@ -159,27 +178,31 @@ pub(crate) fn tool_tools_manage(
                     diameter_mm: diameter,
                     point_angle_deg: arg_f64(args, "included_angle_deg").unwrap_or(118.0),
                     flute_length_mm: flute_len,
-                    shank_diameter_mm: diameter,
+                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
                     overall_length_mm: overall_len,
                     flutes: flutes.min(2),
                 },
                 "face_mill" => CutterGeometry::FaceMill {
                     cutting_diameter_mm: diameter,
                     outside_diameter_mm: diameter,
-                    corner_radius_mm: 0.4,
+                    corner_radius_mm: arg_f64(args, "corner_radius_mm").unwrap_or(0.4),
                     flute_length_mm: flute_len.min(10.0),
-                    shank_diameter_mm: (diameter * 0.4).max(6.0),
+                    shank_diameter_mm: shank_opt.unwrap_or((diameter * 0.4).max(6.0)),
                     overall_length_mm: overall_len,
                     flutes: flutes.max(2),
                 },
                 _ => CutterGeometry::FlatEndmill {
                     diameter_mm: diameter,
                     flute_length_mm: flute_len,
-                    shank_diameter_mm: diameter,
+                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
                     overall_length_mm: overall_len,
                     flutes,
                 },
             };
+
+            let stickout = arg_f64(args, "stickout_mm")
+                .or_else(|| arg_f64(args, "stickout_length_mm"))
+                .unwrap_or((geometry.flute_length_mm() + 6.0).min(geometry.overall_length_mm()));
 
             let next_num = arg_u32(args, "tool_number").unwrap_or_else(|| {
                 project
@@ -196,7 +219,12 @@ pub(crate) fn tool_tools_manage(
                 .unwrap_or_else(|| format!("tool_t{next_num}"));
             let name = arg_str(args, "name")
                 .map(ToOwned::to_owned)
-                .unwrap_or_else(|| format!("T{next_num} {diameter:.2}mm {cutter_type}"));
+                .unwrap_or_else(|| {
+                    format!(
+                        "T{next_num} {:.2}mm {cutter_type}",
+                        geometry.cutting_diameter_mm()
+                    )
+                });
 
             let mut new_tool = Tool {
                 id: ToolId(id_str.clone()),
@@ -213,6 +241,9 @@ pub(crate) fn tool_tools_manage(
                 default_coolant: chip_tools::CoolantMode::Flood,
                 presets: Vec::new(),
             };
+            new_tool
+                .validate()
+                .map_err(|e| format!("invalid tool geometry: {e}"))?;
             let mat = project.effective_workpiece_material();
             new_tool
                 .presets
@@ -237,25 +268,42 @@ pub(crate) fn tool_tools_manage(
         }
         "edit" => {
             let sel = req_str(args, "tool")?;
-            let t = project
+            let idx = project
                 .tools
-                .iter_mut()
-                .find(|t| {
+                .iter()
+                .position(|t| {
                     t.id.0.eq_ignore_ascii_case(sel)
                         || t.name.eq_ignore_ascii_case(sel)
                         || format!("t{}", t.tool_number).eq_ignore_ascii_case(sel)
+                        || t.tool_number.to_string() == sel
                 })
                 .ok_or_else(|| format!("tool '{sel}' not found in project"))?;
+            let mut edited = project.tools[idx].clone();
             if let Some(name) = arg_str(args, "name") {
-                t.name = name.to_string();
+                edited.name = name.to_string();
             }
             if let Some(num) = arg_u32(args, "tool_number") {
-                t.tool_number = num;
+                edited.tool_number = num;
+                edited.length_offset_number = num;
+                edited.diameter_offset_number = num;
             }
-            if let Some(st) = arg_f64(args, "stickout_mm") {
-                t.stickout_length_mm = st.max(1.0);
+            if let Some(st) =
+                arg_f64(args, "stickout_mm").or_else(|| arg_f64(args, "stickout_length_mm"))
+            {
+                edited.stickout_length_mm = st;
             }
-            Ok(json!({ "updated_tool_id": t.id.0, "tool_number": t.tool_number, "name": t.name }))
+            apply_mcp_tool_geometry_edits(&mut edited.geometry, args);
+            edited
+                .validate()
+                .map_err(|e| format!("invalid edited tool geometry: {e}"))?;
+            let resp = json!({
+                "updated_tool_id": edited.id.0,
+                "tool_number": edited.tool_number,
+                "name": edited.name,
+                "geometry": edited.geometry,
+            });
+            project.tools[idx] = edited;
+            Ok(resp)
         }
         "duplicate" => {
             let sel = req_str(args, "tool")?;
@@ -377,6 +425,279 @@ pub(crate) fn tool_tools_manage(
             }))
         }
         other => Err(format!("unsupported tools_manage action '{other}'")),
+    }
+}
+
+fn apply_mcp_tool_geometry_edits(geom: &mut CutterGeometry, args: &Value) {
+    let dia = arg_f64(args, "diameter_mm");
+    let tip = arg_f64(args, "tip_diameter_mm");
+    let inc_ang = arg_f64(args, "included_angle_deg");
+    let taper_ang = arg_f64(args, "taper_angle_deg");
+    let cr = arg_f64(args, "corner_radius_mm");
+    let fl = arg_f64(args, "flute_length_mm");
+    let oal = arg_f64(args, "overall_length_mm");
+    let shank = arg_f64(args, "shank_diameter_mm");
+    let flutes_arg = arg_u32(args, "flutes");
+
+    match geom {
+        CutterGeometry::FlatEndmill {
+            diameter_mm,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+        }
+        | CutterGeometry::BallEndmill {
+            diameter_mm,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+        } => {
+            if let Some(v) = dia {
+                *diameter_mm = v;
+            }
+            if let Some(v) = fl {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+        } => {
+            if let Some(v) = tip.or(dia) {
+                *tip_diameter_mm = v;
+            }
+            if let Some(v) = taper_ang {
+                *taper_angle_deg = v;
+            }
+            if let Some(v) = fl {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::BullNoseEndmill {
+            diameter_mm,
+            corner_radius_mm,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+        } => {
+            if let Some(v) = dia {
+                *diameter_mm = v;
+            }
+            if let Some(v) = cr {
+                *corner_radius_mm = v;
+            }
+            if let Some(v) = fl {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::ChamferMill {
+            diameter_mm,
+            tip_diameter_mm,
+            included_angle_deg,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+        } => {
+            if let Some(v) = dia {
+                *diameter_mm = v;
+            }
+            if let Some(v) = tip {
+                *tip_diameter_mm = v;
+            }
+            if let Some(v) = inc_ang {
+                *included_angle_deg = v;
+            }
+            if let Some(v) = fl {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::TwistDrill {
+            diameter_mm,
+            point_angle_deg,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+        } => {
+            if let Some(v) = dia {
+                *diameter_mm = v;
+            }
+            if let Some(v) = inc_ang {
+                *point_angle_deg = v;
+            }
+            if let Some(v) = fl {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::FaceMill {
+            cutting_diameter_mm,
+            corner_radius_mm,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+            ..
+        } => {
+            if let Some(v) = dia {
+                *cutting_diameter_mm = v;
+            }
+            if let Some(v) = cr {
+                *corner_radius_mm = v;
+            }
+            if let Some(v) = fl {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::ThreadMill {
+            diameter_mm,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+            ..
+        }
+        | CutterGeometry::LollipopEndmill {
+            diameter_mm,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+            ..
+        } => {
+            if let Some(v) = dia {
+                *diameter_mm = v;
+            }
+            if let Some(v) = fl {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::SlotMill {
+            diameter_mm,
+            cutting_thickness_mm,
+            corner_radius_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+            ..
+        } => {
+            if let Some(v) = dia {
+                *diameter_mm = v;
+            }
+            if let Some(v) = fl {
+                *cutting_thickness_mm = v;
+            }
+            if let Some(v) = cr {
+                *corner_radius_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
+        CutterGeometry::DovetailCutter {
+            diameter_mm,
+            cutting_height_mm,
+            corner_radius_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+            ..
+        } => {
+            if let Some(v) = dia {
+                *diameter_mm = v;
+            }
+            if let Some(v) = fl {
+                *cutting_height_mm = v;
+            }
+            if let Some(v) = cr {
+                *corner_radius_mm = v;
+            }
+            if let Some(v) = oal {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = shank {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = flutes_arg {
+                *flutes = v;
+            }
+        }
     }
 }
 

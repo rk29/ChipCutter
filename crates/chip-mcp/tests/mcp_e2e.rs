@@ -1293,3 +1293,149 @@ fn mcp_simulate_surface_finish_emits_report_and_preserves_metrology() {
         sim_sf["setups"][0]["diagnostics"]
     );
 }
+
+#[test]
+fn mcp_tools_manage_and_verify_gcode_support_tapered_ball_and_chamfer_parity() {
+    let tmp = ScopedTempDir::new("mcp_tapered_parity");
+    let mut backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
+        initial_project: None,
+        config_dir: Some(tmp.0.join("cfg")),
+        allow_write: true,
+    })
+    .unwrap();
+
+    // 1. Add TaperedBallEndmill via tools_manage
+    let (err, add_tb) = backend_call_tool(
+        &mut backend,
+        "tools_manage",
+        json!({
+            "action": "add",
+            "tool": "tb5_mcp",
+            "tool_number": 28,
+            "name": "5deg Tapered Ball",
+            "cutter_type": "tapered_ball",
+            "tip_diameter_mm": 1.0,
+            "taper_angle_deg": 5.0,
+            "shank_diameter_mm": 3.175,
+            "flute_length_mm": 15.0,
+            "overall_length_mm": 38.0,
+            "flutes": 2
+        }),
+    );
+    assert!(!err, "tools_manage add tapered_ball failed: {add_tb}");
+
+    let (err, insp_tb) = backend_call_tool(
+        &mut backend,
+        "tools_manage",
+        json!({ "action": "inspect", "tool": "tb5_mcp" }),
+    );
+    assert!(!err, "inspect tapered_ball failed: {insp_tb}");
+    assert_eq!(insp_tb["geometry"]["type"], "tapered_ball_endmill");
+    assert_eq!(insp_tb["geometry"]["tip_diameter_mm"], 1.0);
+    assert_eq!(insp_tb["geometry"]["taper_angle_deg"], 5.0);
+    assert_eq!(insp_tb["geometry"]["shank_diameter_mm"], 3.175);
+
+    // 2. Edit TaperedBallEndmill via tools_manage
+    let (err, edit_tb) = backend_call_tool(
+        &mut backend,
+        "tools_manage",
+        json!({
+            "action": "edit",
+            "tool": "tb5_mcp",
+            "tip_diameter_mm": 0.5,
+            "taper_angle_deg": 7.5
+        }),
+    );
+    assert!(!err, "tools_manage edit tapered_ball failed: {edit_tb}");
+    assert_eq!(edit_tb["geometry"]["tip_diameter_mm"], 0.5);
+    assert_eq!(edit_tb["geometry"]["taper_angle_deg"], 7.5);
+
+    // 3. Add 20deg 0.1mm Tip ChamferMill (verifying tip_diameter_mm is NOT hardcoded to 0.2!)
+    let (err, add_ch) = backend_call_tool(
+        &mut backend,
+        "tools_manage",
+        json!({
+            "action": "add",
+            "tool": "v20_mcp",
+            "tool_number": 27,
+            "name": "20deg 0.1mm V-Engraver",
+            "cutter_type": "chamfer",
+            "diameter_mm": 3.175,
+            "tip_diameter_mm": 0.1,
+            "included_angle_deg": 20.0,
+            "shank_diameter_mm": 3.175,
+            "flute_length_mm": 8.75,
+            "overall_length_mm": 38.0,
+            "flutes": 1
+        }),
+    );
+    assert!(!err, "tools_manage add chamfer failed: {add_ch}");
+
+    let (err, insp_ch) = backend_call_tool(
+        &mut backend,
+        "tools_manage",
+        json!({ "action": "inspect", "tool": "v20_mcp" }),
+    );
+    assert!(!err, "inspect chamfer failed: {insp_ch}");
+    assert_eq!(insp_ch["geometry"]["type"], "chamfer_mill");
+    assert_eq!(insp_ch["geometry"]["included_angle_deg"], 20.0);
+    assert_eq!(insp_ch["geometry"]["tip_diameter_mm"], 0.1);
+    assert_eq!(insp_ch["geometry"]["shank_diameter_mm"], 3.175);
+
+    // 4. Edit ChamferMill angle & tip via tools_manage
+    let (err, edit_ch) = backend_call_tool(
+        &mut backend,
+        "tools_manage",
+        json!({
+            "action": "edit",
+            "tool": "v20_mcp",
+            "included_angle_deg": 30.0,
+            "tip_diameter_mm": 0.05
+        }),
+    );
+    assert!(!err, "tools_manage edit chamfer failed: {edit_ch}");
+    assert_eq!(edit_ch["geometry"]["included_angle_deg"], 30.0);
+    assert_eq!(edit_ch["geometry"]["tip_diameter_mm"], 0.05);
+
+    // 5. verify_gcode with explicit tapered_ball and 20deg chamfer tool overrides
+    let (err, vg) = backend_call_tool(
+        &mut backend,
+        "verify_gcode",
+        json!({
+            "gcode_text": "G90 G21 G54\nT1 M6\nS15000 M3\nG0 X0 Y0 Z10\nG1 Z-1 F200\nG1 X10 F400\nG0 Z10\nT2 M6\nG0 X0 Y5 Z10\nG1 Z-0.5 F200\nG1 X10 F400\nG0 Z10\nM5\nM30\n",
+            "backend": "cpu",
+            "tools": [
+                {
+                    "tool_number": 1,
+                    "type": "tapered_ball",
+                    "tip_diameter_mm": 1.0,
+                    "taper_angle_deg": 5.0,
+                    "shank_diameter_mm": 3.175,
+                    "flute_length_mm": 15.0,
+                    "stickout_length_mm": 20.0
+                },
+                {
+                    "tool_number": 2,
+                    "type": "chamfer",
+                    "diameter_mm": 3.175,
+                    "tip_diameter_mm": 0.1,
+                    "included_angle_deg": 20.0,
+                    "flute_length_mm": 8.75,
+                    "stickout_length_mm": 16.0
+                }
+            ]
+        }),
+    );
+    assert!(!err, "verify_gcode tapered overrides failed: {vg}");
+    assert_eq!(vg["passed"], json!(true));
+    let resolved = vg["resolved_tools"].as_array().unwrap();
+    let rt1 = resolved.iter().find(|t| t["tool_number"] == 1).unwrap();
+    assert_eq!(rt1["kind"], "Tapered Ball Endmill");
+    assert_eq!(rt1["tip_diameter_mm"], 1.0);
+    assert_eq!(rt1["taper_angle_deg"], 5.0);
+    assert_eq!(rt1["shank_diameter_mm"], 3.175);
+    let rt2 = resolved.iter().find(|t| t["tool_number"] == 2).unwrap();
+    assert_eq!(rt2["kind"], "Chamfer / Spot Mill");
+    assert_eq!(rt2["included_angle_deg"], 20.0);
+    assert_eq!(rt2["tip_diameter_mm"], 0.1);
+}

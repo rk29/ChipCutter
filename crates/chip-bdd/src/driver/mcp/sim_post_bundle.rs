@@ -539,11 +539,17 @@ impl McpDriver {
                             shank_diameter_mm,
                             corner_radius_mm,
                             is_ball,
+                            is_tapered_ball,
                             is_drill,
                             is_chamfer,
+                            tip_diameter_mm,
+                            included_angle_deg,
+                            taper_angle_deg,
                             name,
                         } => {
-                            let kind = if *is_ball {
+                            let kind = if *is_tapered_ball {
+                                "tapered_ball"
+                            } else if *is_ball {
                                 "ball"
                             } else if *is_drill {
                                 "drill"
@@ -569,6 +575,15 @@ impl McpDriver {
                             }
                             if let Some(v) = corner_radius_mm {
                                 entry.insert("corner_radius_mm".to_string(), json!(v));
+                            }
+                            if let Some(v) = tip_diameter_mm {
+                                entry.insert("tip_diameter_mm".to_string(), json!(v));
+                            }
+                            if let Some(v) = included_angle_deg {
+                                entry.insert("included_angle_deg".to_string(), json!(v));
+                            }
+                            if let Some(v) = taper_angle_deg {
+                                entry.insert("taper_angle_deg".to_string(), json!(v));
                             }
                             if let Some(n) = name {
                                 entry.insert("name".to_string(), json!(n));

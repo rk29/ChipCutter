@@ -56,6 +56,27 @@ pub(super) fn build_cutter_geometry(
                 "ball",
             )
         }
+        "tapered-ball" | "tapered-ball-endmill" | "tapered-ball-nose" => {
+            let tip = args.tip_diameter.unwrap_or(d);
+            let taper = args.taper_angle.unwrap_or(5.0);
+            let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(tip, taper);
+            let fl = args
+                .flute_length
+                .unwrap_or_else(|| (tip * 15.0).clamp(12.0, 25.0).max(z_tan + 0.5));
+            let oal = args.overall_length.unwrap_or((fl * 2.5).max(38.0));
+            let tb_shank = args.shank_diameter.unwrap_or_else(|| tip.max(3.175));
+            (
+                CutterGeometry::TaperedBallEndmill {
+                    tip_diameter_mm: tip,
+                    taper_angle_deg: taper,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: tb_shank,
+                    flutes,
+                },
+                "tapered_ball",
+            )
+        }
         "chamfer" | "chamfer-mill" | "vbit" | "spot" => {
             let fl = args.flute_length.unwrap_or((d * 1.5).max(6.0));
             let oal = args.overall_length.unwrap_or((fl * 3.0).max(50.0));
@@ -188,7 +209,7 @@ pub(super) fn build_cutter_geometry(
         }
         other => {
             return Err(format!(
-                "unknown --type '{other}'; expected flat, bull-nose, ball, chamfer, drill, face-mill, thread-mill, lollipop, slot-mill, or dovetail"
+                "unknown --type '{other}'; expected flat, bull-nose, ball, tapered-ball, chamfer, drill, face-mill, thread-mill, lollipop, slot-mill, or dovetail"
             ));
         }
     };
@@ -210,18 +231,36 @@ pub(super) fn apply_geometry_edits(geom: &mut CutterGeometry, args: &ToolsEditAr
             overall_length_mm,
             shank_diameter_mm,
             flutes,
+        } => {
+            if let Some(v) = args.diameter {
+                *diameter_mm = v;
+            }
+            if let Some(v) = args.flute_length {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = args.overall_length {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = args.shank_diameter {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = args.flutes {
+                *flutes = v;
+            }
         }
-        // TODO(p49-m4): support dedicated --tip-diameter and --taper-angle flags on tapered-ball tools
-        | CutterGeometry::TaperedBallEndmill {
-            tip_diameter_mm: diameter_mm,
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
             flute_length_mm,
             overall_length_mm,
             shank_diameter_mm,
             flutes,
-            ..
         } => {
-            if let Some(v) = args.diameter {
-                *diameter_mm = v;
+            if let Some(v) = args.tip_diameter.or(args.diameter) {
+                *tip_diameter_mm = v;
+            }
+            if let Some(v) = args.taper_angle {
+                *taper_angle_deg = v;
             }
             if let Some(v) = args.flute_length {
                 *flute_length_mm = v;
@@ -265,13 +304,36 @@ pub(super) fn apply_geometry_edits(geom: &mut CutterGeometry, args: &ToolsEditAr
         }
         CutterGeometry::ChamferMill {
             diameter_mm,
+            tip_diameter_mm,
+            included_angle_deg,
             flute_length_mm,
             overall_length_mm,
             shank_diameter_mm,
             flutes,
-            ..
+        } => {
+            if let Some(v) = args.diameter {
+                *diameter_mm = v;
+            }
+            if let Some(v) = args.tip_diameter {
+                *tip_diameter_mm = v;
+            }
+            if let Some(v) = args.included_angle {
+                *included_angle_deg = v;
+            }
+            if let Some(v) = args.flute_length {
+                *flute_length_mm = v;
+            }
+            if let Some(v) = args.overall_length {
+                *overall_length_mm = v;
+            }
+            if let Some(v) = args.shank_diameter {
+                *shank_diameter_mm = v;
+            }
+            if let Some(v) = args.flutes {
+                *flutes = v;
+            }
         }
-        | CutterGeometry::TwistDrill {
+        CutterGeometry::TwistDrill {
             diameter_mm,
             flute_length_mm,
             overall_length_mm,

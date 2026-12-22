@@ -133,7 +133,7 @@ chipcutter verify-gcode <file> [OPTIONS]
 
 | Flag | Default | Description |
 |---|---|---|
-| `--tool <T#=SPEC>` | — | Repeatable per-tool geometry override (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=ball:3`, `T1=6.35`). |
+| `--tool <T#=SPEC>` | — | Repeatable per-tool geometry override (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=tapered-ball:1:taper=5:shank=3.175`, `T3=chamfer:3.175:angle=20:tip=0.1`). |
 | `--tool-library <path>` | — | Optional `.tools.toml` or Fusion 360 `.json`/`.tools` library for `T#` resolution. |
 | `--stock-box <X,Y,Z>` | — | Explicit XY-centered box stock in mm (mutually exclusive with other `--stock-*` flags). |
 | `--stock-bounds <MINX,MINY,MINZ,MAXX,MAXY,MAXZ>` | — | Explicit WCS box bounds in mm. |

@@ -10,7 +10,7 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Binary | `chipcutter` (`v0.48.0`) |
 | Top-Level Commands | 26 |
 | Total Commands & Subcommands | 136 (124 executable leaves) |
-| Documented Arguments & Flags | 1231 |
+| Documented Arguments & Flags | 1235 |
 
 ## Quick Reference
 
@@ -154,7 +154,7 @@ Unified global & project tool libraries, cutting-physics presets, Fusion 360 imp
 - [`chipcutter tools`](#cmd-tools) — Tool library CRUD, cutting presets, calculator & Fusion 360 import (`list`, `inspect`, `add`, `edit`, `duplicate`, `remove`, `prune-unused`, `sync-from-machine`, `preset`, `import-fusion`, `calc`, `match-preset`, `materials`)
   - [`chipcutter tools list`](#cmd-tools-list) — List tools in a project, machine definition, or global user tool library
   - [`chipcutter tools inspect`](#cmd-tools-inspect) — Inspect full cutter geometry, stickout, and cutting presets for a tool
-  - [`chipcutter tools add`](#cmd-tools-add) — Add a new cutting tool (any of the 10 cutter geometries) to a project or global tool library
+  - [`chipcutter tools add`](#cmd-tools-add) — Add a new cutting tool (any of the 11 cutter geometries) to a project or global tool library
   - [`chipcutter tools edit`](#cmd-tools-edit) — Edit an existing cutting tool's dimensions, stickout, spindle/coolant, or metadata
   - [`chipcutter tools duplicate`](#cmd-tools-duplicate) — Duplicate an existing cutting tool with a new ID and tool number
   - [`chipcutter tools remove`](#cmd-tools-remove) — Remove a cutting tool from a project (refuses in-use tools unless `--force`) or global library
@@ -3018,7 +3018,7 @@ chipcutter verify-gcode [OPTIONS] <FILE>
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
-| `--tool <T#=SPEC>` | repeatable | — | Explicit per-tool geometry override `T#=SPEC` (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=ball:3`, `T1=6.35`; repeatable) |
+| `--tool <T#=SPEC>` | repeatable | — | Explicit per-tool geometry override `T#=SPEC` (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=tapered-ball:1:taper=5:shank=3.175`, `T3=chamfer:3.175:angle=20:tip=0.1`; repeatable) |
 | `--tool-library <TOOL_LIBRARY>` | value | — | Optional `.tools.toml` or Fusion 360 `.json`/`.tools` library used to resolve `T#` numbers |
 | `--stock-box <X,Y,Z>` | value | — | Explicit XY-centered rectangular box stock `X,Y,Z[,Z_TOP]` in mm (mutually exclusive with other `--stock-*` flags) |
 | `--stock-bounds <MINX,MINY,MINZ,MAXX,MAXY,MAXZ>` | value | — | Explicit WCS axis-aligned stock bounds `MINX,MINY,MINZ,MAXX,MAXY,MAXZ` in mm |
@@ -3081,7 +3081,7 @@ chipcutter tools <COMMAND>
 |---|---|
 | [`list`](#cmd-tools-list) | List tools in a project, machine definition, or global user tool library |
 | [`inspect`](#cmd-tools-inspect) | Inspect full cutter geometry, stickout, and cutting presets for a tool |
-| [`add`](#cmd-tools-add) | Add a new cutting tool (any of the 10 cutter geometries) to a project or global tool library |
+| [`add`](#cmd-tools-add) | Add a new cutting tool (any of the 11 cutter geometries) to a project or global tool library |
 | [`edit`](#cmd-tools-edit) | Edit an existing cutting tool's dimensions, stickout, spindle/coolant, or metadata |
 | [`duplicate`](#cmd-tools-duplicate) | Duplicate an existing cutting tool with a new ID and tool number |
 | [`remove`](#cmd-tools-remove) | Remove a cutting tool from a project (refuses in-use tools unless `--force`) or global library |
@@ -3140,7 +3140,7 @@ chipcutter tools inspect [OPTIONS] <TOOL>
 <a id="cmd-tools-add"></a>
 ##### `chipcutter tools add`
 
-Add a new cutting tool (any of the 10 cutter geometries) to a project or global tool library
+Add a new cutting tool (any of the 11 cutter geometries) to a project or global tool library
 
 ```bash
 chipcutter tools add [OPTIONS]
@@ -3160,7 +3160,7 @@ chipcutter tools add [OPTIONS]
 | `--units <UNITS>` | value | Default: `mm` | Native authoring units (`mm` or `in`) |
 | `--spindle <SPINDLE>` | value | Default: `cw` | Spindle direction (`cw` or `ccw`) |
 | `--coolant <COOLANT>` | value | Default: `flood` | Default coolant mode (`disabled`, `flood`, `mist`, `air-blast`) |
-| `--type <TOOL_TYPE>` | value | Default: `flat` | Cutter geometry kind (`flat`, `bull-nose`, `ball`, `chamfer`, `drill`, `face-mill`, `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) |
+| `--type <TOOL_TYPE>` | value | Default: `flat` | Cutter geometry kind (`flat`, `bull-nose`, `ball`, `tapered-ball`, `chamfer`, `drill`, `face-mill`, `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) |
 | `--diameter <DIAMETER>` | value | Default: `6` | Cutting diameter (`mm`) |
 | `--flutes <FLUTES>` | value | Default: `3` | Number of cutting flutes (`>= 1`) |
 | `--flute-length <FLUTE_LENGTH>` | value | — | Flute / cutting length (`mm`; defaults to `3 * diameter` or type-appropriate value) |
@@ -3168,8 +3168,9 @@ chipcutter tools add [OPTIONS]
 | `--shank-diameter <SHANK_DIAMETER>` | value | — | Shank diameter (`mm`; defaults to `diameter`) |
 | `--stickout <STICKOUT>` | value | — | Tool stickout / projection below holder (`mm`; defaults to `flute_length + 4.0`) |
 | `--corner-radius <CORNER_RADIUS>` | value | — | Corner fillet radius (`mm`, for `bull-nose`, `face-mill`, `slot-mill`, `dovetail`) |
-| `--tip-diameter <TIP_DIAMETER>` | value | — | Tip flat diameter (`mm`, for `chamfer`) |
+| `--tip-diameter <TIP_DIAMETER>` | value | — | Tip diameter (`mm`, flat tip for `chamfer` or ball tip for `tapered-ball`) |
 | `--included-angle <INCLUDED_ANGLE>` | value | — | Included angle (`deg`, for `chamfer`) |
+| `--taper-angle <TAPER_ANGLE>` | value | — | Per-side taper half-angle (`deg`, for `tapered-ball`; must satisfy `0 < angle < 45`) |
 | `--point-angle <POINT_ANGLE>` | value | — | Drill point angle (`deg`, for `drill`) |
 | `--outside-diameter <OUTSIDE_DIAMETER>` | value | — | Face mill body outside diameter (`mm`, for `face-mill`) |
 | `--neck-diameter <NECK_DIAMETER>` | value | — | Relieved neck diameter (`mm`, for `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) |
@@ -3218,6 +3219,9 @@ chipcutter tools edit [OPTIONS] <TOOL>
 | `--shank-diameter <SHANK_DIAMETER>` | value | — | Update shank diameter (`mm`) |
 | `--stickout <STICKOUT>` | value | — | Update holder stickout / projection length (`mm`) |
 | `--corner-radius <CORNER_RADIUS>` | value | — | Update corner radius (`mm`) |
+| `--tip-diameter <TIP_DIAMETER>` | value | — | Update tip diameter (`mm`, flat tip for `chamfer` or ball tip for `tapered-ball`) |
+| `--included-angle <INCLUDED_ANGLE>` | value | — | Update included angle (`deg`, for `chamfer`) |
+| `--taper-angle <TAPER_ANGLE>` | value | — | Update per-side taper half-angle (`deg`, for `tapered-ball`) |
 | `--tool-json <TOOL_JSON>` | value | — | Optional partial/full `Tool` JSON patch (inline or `@file.json`) |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output path (when `--project` is set, overwrites in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |

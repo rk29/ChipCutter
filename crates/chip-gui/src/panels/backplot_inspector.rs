@@ -370,8 +370,12 @@ pub fn show_backplot_inspector(
                                     shank_diameter_mm: Some(dia),
                                     corner_radius_mm: cr,
                                     is_ball: kind == QuickCutterKind::Ball,
+                                    is_tapered_ball: false,
                                     is_drill: kind == QuickCutterKind::Drill,
                                     is_chamfer: kind == QuickCutterKind::Chamfer,
+                                    tip_diameter_mm: None,
+                                    included_angle_deg: None,
+                                    taper_angle_deg: None,
                                     name: None,
                                 },
                             );

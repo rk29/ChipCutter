@@ -509,8 +509,12 @@ fn given_finite_flute_stickout_cutter(world: &mut BddWorld) -> Result<(), StepEr
             shank_diameter_mm: Some(4.0),
             corner_radius_mm: None,
             is_ball: false,
+            is_tapered_ball: false,
             is_drill: false,
             is_chamfer: false,
+            tip_diameter_mm: None,
+            included_angle_deg: None,
+            taper_angle_deg: None,
             name: Some("T1 4mm Short-Flute Endmill".to_string()),
         },
     );

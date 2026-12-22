@@ -1,6 +1,6 @@
 use chip_cl::{ClEvent, CutterCompMode, RotaryUnwindMode, WorkOffsetSlot};
 use chip_math::{DVec3, DisplayUnit};
-use chip_tools::{CoolantMode, SpindleDirection, Tool};
+use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool};
 
 use crate::{
     cycles_arcs::{
@@ -649,6 +649,49 @@ fn emit_structured_header(
             u_lbl
         );
         writer.push_comment_text(&t_line)?;
+        match tool.geometry {
+            CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+                ..
+            } => {
+                let spec_line = format!(
+                    "  T{} Spec: TaperedBall Tip={}{} Taper={}deg LOC={}{} Shank={}{}",
+                    tool.tool_number,
+                    format_decimal(profile.units.scale_from_mm(tip_diameter_mm), c_dec, true),
+                    u_lbl,
+                    format_decimal(taper_angle_deg, 2, true),
+                    format_decimal(profile.units.scale_from_mm(flute_length_mm), c_dec, true),
+                    u_lbl,
+                    format_decimal(profile.units.scale_from_mm(shank_diameter_mm), c_dec, true),
+                    u_lbl,
+                );
+                writer.push_comment_text(&spec_line)?;
+            }
+            CutterGeometry::ChamferMill {
+                tip_diameter_mm,
+                included_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+                ..
+            } => {
+                let spec_line = format!(
+                    "  T{} Spec: Chamfer Angle={}deg Tip={}{} LOC={}{} Shank={}{}",
+                    tool.tool_number,
+                    format_decimal(included_angle_deg, 2, true),
+                    format_decimal(profile.units.scale_from_mm(tip_diameter_mm), c_dec, true),
+                    u_lbl,
+                    format_decimal(profile.units.scale_from_mm(flute_length_mm), c_dec, true),
+                    u_lbl,
+                    format_decimal(profile.units.scale_from_mm(shank_diameter_mm), c_dec, true),
+                    u_lbl,
+                );
+                writer.push_comment_text(&spec_line)?;
+            }
+            _ => {}
+        }
     }
     writer.push_comment_text(&format!("Est. Cycle:   {hms}"))?;
     writer.push_comment_text(sep)?;

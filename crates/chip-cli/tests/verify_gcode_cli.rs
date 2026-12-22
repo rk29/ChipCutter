@@ -268,3 +268,185 @@ M30
         gouge["source_line"]
     );
 }
+
+#[test]
+fn cli_tools_add_edit_and_verify_gcode_support_tapered_ball_and_chamfer_angles() {
+    let tmp = TempDir::new("tapered_parity");
+    let cfg = tmp.0.join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let proj = tmp.0.join("tapered.chip.toml");
+
+    // 1. Create a fresh project
+    let init = run_from_args([
+        "chipcutter",
+        "project",
+        "new",
+        proj.to_str().unwrap(),
+        "--config-dir",
+        cfg.to_str().unwrap(),
+        "--pure-2d",
+        "--json",
+    ]);
+    assert_eq!(init.exit_code, 0, "stderr: {}", init.stderr);
+
+    // 2. Add a 5deg TaperedBallEndmill via `tools add --type tapered-ball`
+    let add_tb = run_from_args([
+        "chipcutter",
+        "tools",
+        "add",
+        "--project",
+        proj.to_str().unwrap(),
+        "--id",
+        "tb5",
+        "--number",
+        "28",
+        "--type",
+        "tapered-ball",
+        "--diameter",
+        "1.0",
+        "--taper-angle",
+        "5.0",
+        "--shank-diameter",
+        "3.175",
+        "--flute-length",
+        "15.0",
+        "--flutes",
+        "2",
+        "--json",
+    ]);
+    assert_eq!(
+        add_tb.exit_code, 0,
+        "stderr: {}\nstdout: {}",
+        add_tb.stderr, add_tb.stdout
+    );
+    let add_tb_json: Value = serde_json::from_str(&add_tb.stdout).unwrap();
+    assert_eq!(
+        add_tb_json["tool"]["geometry"]["type"],
+        "tapered_ball_endmill"
+    );
+    assert_eq!(add_tb_json["tool"]["geometry"]["tip_diameter_mm"], 1.0);
+    assert_eq!(add_tb_json["tool"]["geometry"]["taper_angle_deg"], 5.0);
+    assert_eq!(add_tb_json["tool"]["geometry"]["shank_diameter_mm"], 3.175);
+
+    // 3. Edit TaperedBallEndmill via `--taper-angle` and `--tip-diameter`
+    let edit_tb = run_from_args([
+        "chipcutter",
+        "tools",
+        "edit",
+        "tb5",
+        "--project",
+        proj.to_str().unwrap(),
+        "--tip-diameter",
+        "0.5",
+        "--taper-angle",
+        "7.5",
+        "--json",
+    ]);
+    assert_eq!(
+        edit_tb.exit_code, 0,
+        "stderr: {}\nstdout: {}",
+        edit_tb.stderr, edit_tb.stdout
+    );
+    let edit_tb_json: Value = serde_json::from_str(&edit_tb.stdout).unwrap();
+    assert_eq!(edit_tb_json["tool"]["geometry"]["tip_diameter_mm"], 0.5);
+    assert_eq!(edit_tb_json["tool"]["geometry"]["taper_angle_deg"], 7.5);
+
+    // 4. Add a 20deg 0.1mm Tip ChamferMill and verify `tools edit` updates BOTH `--included-angle` & `--tip-diameter`
+    let add_ch = run_from_args([
+        "chipcutter",
+        "tools",
+        "add",
+        "--project",
+        proj.to_str().unwrap(),
+        "--id",
+        "v20",
+        "--number",
+        "27",
+        "--type",
+        "chamfer",
+        "--diameter",
+        "3.175",
+        "--tip-diameter",
+        "0.1",
+        "--included-angle",
+        "20.0",
+        "--flutes",
+        "1",
+        "--json",
+    ]);
+    assert_eq!(add_ch.exit_code, 0, "stderr: {}", add_ch.stderr);
+    let edit_ch = run_from_args([
+        "chipcutter",
+        "tools",
+        "edit",
+        "v20",
+        "--project",
+        proj.to_str().unwrap(),
+        "--included-angle",
+        "30.0",
+        "--tip-diameter",
+        "0.15",
+        "--json",
+    ]);
+    assert_eq!(
+        edit_ch.exit_code, 0,
+        "stderr: {}\nstdout: {}",
+        edit_ch.stderr, edit_ch.stdout
+    );
+    let edit_ch_json: Value = serde_json::from_str(&edit_ch.stdout).unwrap();
+    assert_eq!(edit_ch_json["tool"]["geometry"]["included_angle_deg"], 30.0);
+    assert_eq!(edit_ch_json["tool"]["geometry"]["tip_diameter_mm"], 0.15);
+
+    // 5. Verify `verify-gcode --tool` parses tapered-ball and chamfer angle/tip overrides
+    let nc = tmp.0.join("tapered.nc");
+    std::fs::write(
+        &nc,
+        "\
+G90 G21 G17 G54
+T1 M6
+S15000 M3
+G0 X0 Y0 Z10
+G1 Z-1 F200
+G1 X15 F500
+G0 Z10
+T2 M6
+S15000 M3
+G0 X0 Y5 Z10
+G1 Z-0.5 F200
+G1 X15 F500
+G0 Z10
+M5
+M30
+",
+    )
+    .unwrap();
+    let vout = run_from_args([
+        "chipcutter",
+        "verify-gcode",
+        nc.to_str().unwrap(),
+        "--tool",
+        "T1=tapered-ball:1:taper=5:shank=3.175:flute=15:stickout=20",
+        "--tool",
+        "T2=chamfer:3.175:angle=20:tip=0.1:flute=8.75:stickout=16",
+        "--backend",
+        "cpu",
+        "--json",
+    ]);
+    assert_eq!(
+        vout.exit_code, 0,
+        "stderr: {}\nstdout: {}",
+        vout.stderr, vout.stdout
+    );
+    let vjson: Value = serde_json::from_str(&vout.stdout).unwrap();
+    assert_eq!(vjson["passed"], Value::Bool(true));
+    let tools = vjson["resolved_tools"].as_array().unwrap();
+    let t1 = tools.iter().find(|t| t["tool_number"] == 1).unwrap();
+    assert_eq!(t1["kind"], "Tapered Ball Endmill");
+    assert_eq!(t1["tip_diameter_mm"], 1.0);
+    assert_eq!(t1["taper_angle_deg"], 5.0);
+    assert_eq!(t1["shank_diameter_mm"], 3.175);
+    let t2 = tools.iter().find(|t| t["tool_number"] == 2).unwrap();
+    assert_eq!(t2["kind"], "Chamfer / Spot Mill");
+    assert_eq!(t2["included_angle_deg"], 20.0);
+    assert_eq!(t2["tip_diameter_mm"], 0.1);
+}

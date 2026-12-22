@@ -28,7 +28,10 @@ use chip_sim::{
     SimEngineKind, SimOperationInput, SimResolution, SimSourceProvenance, SimVerificationConfig,
     run_setup_simulation,
 };
-use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, ToolLibrary};
+use chip_tools::{
+    AnalyticCutterEnvelope, CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId,
+    ToolLibrary,
+};
 use serde::{Deserialize, Serialize};
 
 /// Explicit per-`T#` tool binding supplied by CLI, MCP, or GUI callers for standalone backplot.
@@ -51,9 +54,17 @@ pub enum BackplotToolBinding {
         #[serde(default)]
         is_ball: bool,
         #[serde(default)]
+        is_tapered_ball: bool,
+        #[serde(default)]
         is_drill: bool,
         #[serde(default)]
         is_chamfer: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tip_diameter_mm: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        included_angle_deg: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taper_angle_deg: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
@@ -76,18 +87,40 @@ impl BackplotToolBinding {
                 shank_diameter_mm,
                 corner_radius_mm,
                 is_ball,
+                is_tapered_ball,
                 is_drill,
                 is_chamfer,
+                tip_diameter_mm,
+                included_angle_deg,
+                taper_angle_deg,
                 name,
             } => {
                 let d = diameter_mm.max(0.1);
                 let flute = flute_length_mm.unwrap_or_else(|| (d * 3.0).clamp(8.0, 40.0));
-                let stickout = stickout_length_mm
+                let mut stickout = stickout_length_mm
                     .unwrap_or_else(|| (flute + 8.0).max(20.0))
                     .max(flute);
                 let overall = (stickout + 20.0).max(flute + 20.0);
                 let shank = shank_diameter_mm.unwrap_or(d).max(0.1);
-                let geometry = if *is_ball {
+                let geometry = if *is_tapered_ball {
+                    let tip = tip_diameter_mm.unwrap_or(d).max(0.05);
+                    let taper = taper_angle_deg.unwrap_or(5.0).clamp(0.5, 44.0);
+                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(tip, taper);
+                    let tb_flute = flute.max(z_tan + 0.1);
+                    stickout = stickout.max(tb_flute);
+                    let tb_overall = overall.max(stickout + 20.0);
+                    let tb_shank = shank_diameter_mm
+                        .unwrap_or_else(|| d.max(tip).max(3.175))
+                        .max(tip);
+                    CutterGeometry::TaperedBallEndmill {
+                        tip_diameter_mm: tip,
+                        taper_angle_deg: taper,
+                        flute_length_mm: tb_flute,
+                        overall_length_mm: tb_overall,
+                        shank_diameter_mm: tb_shank,
+                        flutes: 2,
+                    }
+                } else if *is_ball {
                     CutterGeometry::BallEndmill {
                         diameter_mm: d,
                         flute_length_mm: flute,
@@ -105,10 +138,17 @@ impl BackplotToolBinding {
                         flutes: 2,
                     }
                 } else if *is_chamfer {
+                    let tip = tip_diameter_mm
+                        .unwrap_or(0.0)
+                        .clamp(0.0, (d - 0.01).max(0.0));
+                    let ang = included_angle_deg
+                        .or_else(|| taper_angle_deg.map(|t| t * 2.0))
+                        .unwrap_or(90.0)
+                        .clamp(5.0, 175.0);
                     CutterGeometry::ChamferMill {
                         diameter_mm: d,
-                        tip_diameter_mm: 0.0,
-                        included_angle_deg: 90.0,
+                        tip_diameter_mm: tip,
+                        included_angle_deg: ang,
                         flute_length_mm: flute,
                         overall_length_mm: overall,
                         shank_diameter_mm: shank,
@@ -371,14 +411,49 @@ fn tool_from_header_hint(hint: &HeaderToolHint) -> Tool {
     let flute = hint
         .flute_length_mm
         .unwrap_or_else(|| (d * 3.0).clamp(12.0, 40.0));
-    let stickout = hint
+    let mut stickout = hint
         .stickout_mm
         .unwrap_or_else(|| (flute + 8.0).max(25.0))
         .max(flute);
     let overall = (stickout + 20.0).max(flute + 20.0);
-    let shank = d;
+    let shank = hint.shank_diameter_mm.unwrap_or(d).max(0.1);
 
-    let geometry = match hint.cutter_kind {
+    let effective_kind = match hint.cutter_kind {
+        Some(HeaderCutterKind::BallEndmill) if hint.taper_angle_deg.is_some_and(|t| t > 0.0) => {
+            Some(HeaderCutterKind::TaperedBallEndmill)
+        }
+        other => other,
+    };
+
+    let geometry = match effective_kind {
+        Some(HeaderCutterKind::TaperedBallEndmill) => {
+            let tip = hint.tip_diameter_mm.unwrap_or(d).max(0.05);
+            let taper = hint
+                .taper_angle_deg
+                .or_else(|| hint.included_angle_deg.map(|a| 0.5 * a))
+                .unwrap_or(5.0)
+                .clamp(0.5, 44.0);
+            let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(tip, taper);
+            let tb_flute = flute.max(z_tan + 0.1);
+            stickout = stickout.max(tb_flute);
+            let tb_overall = overall.max(stickout + 20.0);
+            let tb_shank = hint
+                .shank_diameter_mm
+                .unwrap_or_else(|| {
+                    (tip + 2.0 * tb_flute * taper.to_radians().tan())
+                        .max(d)
+                        .max(3.175)
+                })
+                .max(tip);
+            CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm: tip,
+                taper_angle_deg: taper,
+                flute_length_mm: tb_flute,
+                overall_length_mm: tb_overall,
+                shank_diameter_mm: tb_shank,
+                flutes: 2,
+            }
+        }
         Some(HeaderCutterKind::BallEndmill) => CutterGeometry::BallEndmill {
             diameter_mm: d,
             flute_length_mm: flute,
@@ -412,12 +487,17 @@ fn tool_from_header_hint(hint: &HeaderToolHint) -> Tool {
         }
         Some(HeaderCutterKind::ChamferMill) => {
             let ang = hint
-                .taper_angle_deg
-                .map(|t| (t * 2.0).clamp(10.0, 170.0))
-                .unwrap_or(90.0);
+                .included_angle_deg
+                .or_else(|| hint.taper_angle_deg.map(|t| t * 2.0))
+                .unwrap_or(90.0)
+                .clamp(5.0, 175.0);
+            let tip = hint
+                .tip_diameter_mm
+                .unwrap_or(0.0)
+                .clamp(0.0, (d - 0.01).max(0.0));
             CutterGeometry::ChamferMill {
                 diameter_mm: d,
-                tip_diameter_mm: 0.0,
+                tip_diameter_mm: tip,
                 included_angle_deg: ang,
                 flute_length_mm: flute,
                 overall_length_mm: overall,
@@ -529,7 +609,7 @@ pub fn resolve_backplot_stock(
 ) -> BackplotResolvedStock {
     let max_tool_radius = resolved_tools
         .values()
-        .map(|r| 0.5 * r.tool.geometry.cutting_diameter_mm())
+        .map(|r| AnalyticCutterEnvelope::from_geometry(&r.tool.geometry).cutting_radius_mm())
         .fold(3.0_f64, f64::max);
 
     let (cut_bounds, cut_body_max_z, all_bounds) = collect_toolpath_bounds(parsed);

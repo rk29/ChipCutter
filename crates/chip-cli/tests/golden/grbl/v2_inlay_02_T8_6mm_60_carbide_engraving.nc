@@ -7,6 +7,7 @@
 ( Safe Z:       Clearance=10.000  Retract=5.000 mm )
 ( Tools Used: )
 ( T8: 6mm 6mm 60deg Carbide Engraving V-Bit [Stickout: 20mm] )
+( T8 Spec: Chamfer Angle=60deg Tip=0mm LOC=10mm Shank=6mm )
 ( Est. Cycle:   00:01:36 )
 ( ========================================================== )
 G90 G94 G17 G21

@@ -10,7 +10,7 @@ pub enum ToolCommands {
     List(Box<ToolsListArgs>),
     /// Inspect full cutter geometry, stickout, and cutting presets for a tool.
     Inspect(Box<ToolsInspectArgs>),
-    /// Add a new cutting tool (any of the 10 cutter geometries) to a project or global tool library.
+    /// Add a new cutting tool (any of the 11 cutter geometries) to a project or global tool library.
     Add(Box<ToolsAddArgs>),
     /// Edit an existing cutting tool's dimensions, stickout, spindle/coolant, or metadata.
     Edit(Box<ToolsEditArgs>),
@@ -121,7 +121,7 @@ pub struct ToolsAddArgs {
     /// Default coolant mode (`disabled`, `flood`, `mist`, `air-blast`).
     #[arg(long, default_value = "flood")]
     pub coolant: String,
-    /// Cutter geometry kind (`flat`, `bull-nose`, `ball`, `chamfer`, `drill`, `face-mill`, `thread-mill`, `lollipop`, `slot-mill`, `dovetail`).
+    /// Cutter geometry kind (`flat`, `bull-nose`, `ball`, `tapered-ball`, `chamfer`, `drill`, `face-mill`, `thread-mill`, `lollipop`, `slot-mill`, `dovetail`).
     #[arg(long = "type", default_value = "flat")]
     pub tool_type: String,
     /// Cutting diameter (`mm`).
@@ -145,12 +145,15 @@ pub struct ToolsAddArgs {
     /// Corner fillet radius (`mm`, for `bull-nose`, `face-mill`, `slot-mill`, `dovetail`).
     #[arg(long)]
     pub corner_radius: Option<f64>,
-    /// Tip flat diameter (`mm`, for `chamfer`).
+    /// Tip diameter (`mm`, flat tip for `chamfer` or ball tip for `tapered-ball`).
     #[arg(long)]
     pub tip_diameter: Option<f64>,
     /// Included angle (`deg`, for `chamfer`).
     #[arg(long)]
     pub included_angle: Option<f64>,
+    /// Per-side taper half-angle (`deg`, for `tapered-ball`; must satisfy `0 < angle < 45`).
+    #[arg(long)]
+    pub taper_angle: Option<f64>,
     /// Drill point angle (`deg`, for `drill`).
     #[arg(long)]
     pub point_angle: Option<f64>,
@@ -241,6 +244,15 @@ pub struct ToolsEditArgs {
     /// Update corner radius (`mm`).
     #[arg(long)]
     pub corner_radius: Option<f64>,
+    /// Update tip diameter (`mm`, flat tip for `chamfer` or ball tip for `tapered-ball`).
+    #[arg(long)]
+    pub tip_diameter: Option<f64>,
+    /// Update included angle (`deg`, for `chamfer`).
+    #[arg(long)]
+    pub included_angle: Option<f64>,
+    /// Update per-side taper half-angle (`deg`, for `tapered-ball`).
+    #[arg(long)]
+    pub taper_angle: Option<f64>,
     /// Optional partial/full `Tool` JSON patch (inline or `@file.json`).
     #[arg(long)]
     pub tool_json: Option<String>,

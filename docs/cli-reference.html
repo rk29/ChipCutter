@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.48.0 · Auto-Generated from clap · 136 Commands · 1231 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.48.0 · Auto-Generated from clap · 136 Commands · 1235 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -10115,7 +10115,7 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-verify-gcode" data-cmd-slug="cmd-verify-gcode" data-category="pipeline" data-search="chipcutter verify-gcode cmd-verify-gcode pipeline parse and verify standalone external g-code (`.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc`) via tri-dexel volumetric stock simulation and 6-rule crash/gouge detection path to external g-code file (`.nc`, `.ngc`, `.tap`, `.gcode`, `.cnc`) --tool explicit per-tool geometry override `t#=spec` (e.g. `t1=flat:6:flute=18:stickout=28`, `t2=ball:3`, `t1=6.35`; repeatable) --tool-library optional `.tools.toml` or fusion 360 `.json`/`.tools` library used to resolve `t#` numbers --stock-box explicit xy-centered rectangular box stock `x,y,z[,z_top]` in mm (mutually exclusive with other `--stock-*` flags) --stock-bounds explicit wcs axis-aligned stock bounds `minx,miny,minz,maxx,maxy,maxz` in mm --stock-cyl explicit cylindrical bar stock `dia,len[,axis]` in mm (`axis`: `x`, `y`, or `z`, default `x`) --stock-auto explicitly request auto-sized stock from header comments or cutting-move bounds (default) --target optional reference 3d target cad/mesh model (`.step`/`.stp`/`.stl`/`.obj`/`.3mf`) for rule 2 target gouge verification --machine optional target machine definition id or `.machine.toml` path for envelope, spindle rpm, and feed limit checks --engine tri-dexel heightmap tri-dexel volumetric simulation engine (`tri-dexel` true 3d volumetric default, or `heightmap` fast 2.5d) --backend auto gpu cpu auto simulation compute backend (`auto` gpu with cpu fallback, `gpu`, or `cpu`) --resolution standard fine ultra standard simulation voxel/dexel resolution (`standard`, `fine`, `ultra`) --gouge-tol target-part gouge verification tolerance in millimeters (default `0.05` mm) --rapid-tol rapid-into-stock crash tolerance in millimeters (default `0.05` mm) --arc-ijk incremental absolute incremental default ijk arc-center interpretation when neither `g91.1` nor `g90.1` is active (`incremental` or `absolute`) --units-fallback mm in mm fallback units when neither `g20` nor `g21` appears before motion (`mm` or `in`) --export-stock-stl export the final simulated stock mesh as a binary `.stl` file --strict exit non-zero on any warning (parse warnings, fallback tool warnings, machine warnings, or simulation warnings) --json emit structured json backplot &amp; verification report to stdout --report optional path to write the structured json verification report to disk">
+        <article class="cmd-card cmd-depth-0" id="cmd-verify-gcode" data-cmd-slug="cmd-verify-gcode" data-category="pipeline" data-search="chipcutter verify-gcode cmd-verify-gcode pipeline parse and verify standalone external g-code (`.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc`) via tri-dexel volumetric stock simulation and 6-rule crash/gouge detection path to external g-code file (`.nc`, `.ngc`, `.tap`, `.gcode`, `.cnc`) --tool explicit per-tool geometry override `t#=spec` (e.g. `t1=flat:6:flute=18:stickout=28`, `t2=tapered-ball:1:taper=5:shank=3.175`, `t3=chamfer:3.175:angle=20:tip=0.1`; repeatable) --tool-library optional `.tools.toml` or fusion 360 `.json`/`.tools` library used to resolve `t#` numbers --stock-box explicit xy-centered rectangular box stock `x,y,z[,z_top]` in mm (mutually exclusive with other `--stock-*` flags) --stock-bounds explicit wcs axis-aligned stock bounds `minx,miny,minz,maxx,maxy,maxz` in mm --stock-cyl explicit cylindrical bar stock `dia,len[,axis]` in mm (`axis`: `x`, `y`, or `z`, default `x`) --stock-auto explicitly request auto-sized stock from header comments or cutting-move bounds (default) --target optional reference 3d target cad/mesh model (`.step`/`.stp`/`.stl`/`.obj`/`.3mf`) for rule 2 target gouge verification --machine optional target machine definition id or `.machine.toml` path for envelope, spindle rpm, and feed limit checks --engine tri-dexel heightmap tri-dexel volumetric simulation engine (`tri-dexel` true 3d volumetric default, or `heightmap` fast 2.5d) --backend auto gpu cpu auto simulation compute backend (`auto` gpu with cpu fallback, `gpu`, or `cpu`) --resolution standard fine ultra standard simulation voxel/dexel resolution (`standard`, `fine`, `ultra`) --gouge-tol target-part gouge verification tolerance in millimeters (default `0.05` mm) --rapid-tol rapid-into-stock crash tolerance in millimeters (default `0.05` mm) --arc-ijk incremental absolute incremental default ijk arc-center interpretation when neither `g91.1` nor `g90.1` is active (`incremental` or `absolute`) --units-fallback mm in mm fallback units when neither `g20` nor `g21` appears before motion (`mm` or `in`) --export-stock-stl export the final simulated stock mesh as a binary `.stl` file --strict exit non-zero on any warning (parse warnings, fallback tool warnings, machine warnings, or simulation warnings) --json emit structured json backplot &amp; verification report to stdout --report optional path to write the structured json verification report to disk">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
@@ -10156,7 +10156,7 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--tool &lt;T#=SPEC&gt;</code></td>
                       <td class="col-type"><span class="badge badge-sub">repeatable</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Explicit per-tool geometry override <code>T#=SPEC</code> (e.g. <code>T1=flat:6:flute=18:stickout=28</code>, <code>T2=ball:3</code>, <code>T1=6.35</code>; repeatable)</td>
+                      <td class="col-desc">Explicit per-tool geometry override <code>T#=SPEC</code> (e.g. <code>T1=flat:6:flute=18:stickout=28</code>, <code>T2=tapered-ball:1:taper=5:shank=3.175</code>, <code>T3=chamfer:3.175:angle=20:tip=0.1</code>; repeatable)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--tool-library &lt;TOOL_LIBRARY&gt;</code></td>
@@ -10512,12 +10512,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-tools-add" data-cmd-slug="cmd-tools-add" data-category="libraries-profiles" data-search="chipcutter tools add cmd-tools-add libraries &amp; profiles add a new cutting tool (any of the 10 cutter geometries) to a project or global tool library --project target `.chip.toml` project file (edits global user library when omitted) --config-dir override user configuration root directory when editing the global tool library --id optional explicit tool id (auto-generated if omitted) --number optional tool number `t&lt;n&gt;` (defaults to next unused number) --name tool display name --vendor optional vendor label --product-id optional vendor sku / product id --units mm native authoring units (`mm` or `in`) --spindle cw spindle direction (`cw` or `ccw`) --coolant flood default coolant mode (`disabled`, `flood`, `mist`, `air-blast`) --type flat cutter geometry kind (`flat`, `bull-nose`, `ball`, `chamfer`, `drill`, `face-mill`, `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) --diameter 6 cutting diameter (`mm`) --flutes 3 number of cutting flutes (`&gt;= 1`) --flute-length flute / cutting length (`mm`; defaults to `3 * diameter` or type-appropriate value) --overall-length overall tool length (`mm`; defaults to `max(flute_length * 2.5, 50.0)`) --shank-diameter shank diameter (`mm`; defaults to `diameter`) --stickout tool stickout / projection below holder (`mm`; defaults to `flute_length + 4.0`) --corner-radius corner fillet radius (`mm`, for `bull-nose`, `face-mill`, `slot-mill`, `dovetail`) --tip-diameter tip flat diameter (`mm`, for `chamfer`) --included-angle included angle (`deg`, for `chamfer`) --point-angle drill point angle (`deg`, for `drill`) --outside-diameter face mill body outside diameter (`mm`, for `face-mill`) --neck-diameter relieved neck diameter (`mm`, for `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) --neck-length relieved neck reach length (`mm`, for `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) --pitch thread pitch (`mm`, for `thread-mill`) --teeth-count thread tooth count (for `thread-mill`) --thread-angle thread profile included angle (`deg`, for `thread-mill`) --cutting-thickness slot cutter disc thickness (`mm`, for `slot-mill`) --side-angle dovetail side angle (`deg`, for `dovetail`) --cutting-height dovetail cutting height (`mm`, for `dovetail`) --tool-json optional partial/full `tool` json patch (inline or `@file.json`) --output -o optional output path (when `--project` is set, overwrites in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-tools-add" data-cmd-slug="cmd-tools-add" data-category="libraries-profiles" data-search="chipcutter tools add cmd-tools-add libraries &amp; profiles add a new cutting tool (any of the 11 cutter geometries) to a project or global tool library --project target `.chip.toml` project file (edits global user library when omitted) --config-dir override user configuration root directory when editing the global tool library --id optional explicit tool id (auto-generated if omitted) --number optional tool number `t&lt;n&gt;` (defaults to next unused number) --name tool display name --vendor optional vendor label --product-id optional vendor sku / product id --units mm native authoring units (`mm` or `in`) --spindle cw spindle direction (`cw` or `ccw`) --coolant flood default coolant mode (`disabled`, `flood`, `mist`, `air-blast`) --type flat cutter geometry kind (`flat`, `bull-nose`, `ball`, `tapered-ball`, `chamfer`, `drill`, `face-mill`, `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) --diameter 6 cutting diameter (`mm`) --flutes 3 number of cutting flutes (`&gt;= 1`) --flute-length flute / cutting length (`mm`; defaults to `3 * diameter` or type-appropriate value) --overall-length overall tool length (`mm`; defaults to `max(flute_length * 2.5, 50.0)`) --shank-diameter shank diameter (`mm`; defaults to `diameter`) --stickout tool stickout / projection below holder (`mm`; defaults to `flute_length + 4.0`) --corner-radius corner fillet radius (`mm`, for `bull-nose`, `face-mill`, `slot-mill`, `dovetail`) --tip-diameter tip diameter (`mm`, flat tip for `chamfer` or ball tip for `tapered-ball`) --included-angle included angle (`deg`, for `chamfer`) --taper-angle per-side taper half-angle (`deg`, for `tapered-ball`; must satisfy `0 &lt; angle &lt; 45`) --point-angle drill point angle (`deg`, for `drill`) --outside-diameter face mill body outside diameter (`mm`, for `face-mill`) --neck-diameter relieved neck diameter (`mm`, for `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) --neck-length relieved neck reach length (`mm`, for `thread-mill`, `lollipop`, `slot-mill`, `dovetail`) --pitch thread pitch (`mm`, for `thread-mill`) --teeth-count thread tooth count (for `thread-mill`) --thread-angle thread profile included angle (`deg`, for `thread-mill`) --cutting-thickness slot cutter disc thickness (`mm`, for `slot-mill`) --side-angle dovetail side angle (`deg`, for `dovetail`) --cutting-height dovetail cutting height (`mm`, for `dovetail`) --tool-json optional partial/full `tool` json patch (inline or `@file.json`) --output -o optional output path (when `--project` is set, overwrites in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter tools add</code>
-                <span class="badge badge-muted">33 args</span>
+                <span class="badge badge-muted">34 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -10525,7 +10525,7 @@ chipcutter --version</code></pre>
               </div>
             </summary>
             <div class="cmd-body">
-              <p class="cmd-about">Add a new cutting tool (any of the 10 cutter geometries) to a project or global tool library</p>
+              <p class="cmd-about">Add a new cutting tool (any of the 11 cutter geometries) to a project or global tool library</p>
               <div class="cli-code-wrap">
                 <pre><code>chipcutter tools add [OPTIONS]</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter tools add">Copy</button>
@@ -10599,7 +10599,7 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--type &lt;TOOL_TYPE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>flat</code></div></td>
-                      <td class="col-desc">Cutter geometry kind (<code>flat</code>, <code>bull-nose</code>, <code>ball</code>, <code>chamfer</code>, <code>drill</code>, <code>face-mill</code>, <code>thread-mill</code>, <code>lollipop</code>, <code>slot-mill</code>, <code>dovetail</code>)</td>
+                      <td class="col-desc">Cutter geometry kind (<code>flat</code>, <code>bull-nose</code>, <code>ball</code>, <code>tapered-ball</code>, <code>chamfer</code>, <code>drill</code>, <code>face-mill</code>, <code>thread-mill</code>, <code>lollipop</code>, <code>slot-mill</code>, <code>dovetail</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--diameter &lt;DIAMETER&gt;</code></td>
@@ -10647,13 +10647,19 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--tip-diameter &lt;TIP_DIAMETER&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Tip flat diameter (<code>mm</code>, for <code>chamfer</code>)</td>
+                      <td class="col-desc">Tip diameter (<code>mm</code>, flat tip for <code>chamfer</code> or ball tip for <code>tapered-ball</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--included-angle &lt;INCLUDED_ANGLE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Included angle (<code>deg</code>, for <code>chamfer</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--taper-angle &lt;TAPER_ANGLE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Per-side taper half-angle (<code>deg</code>, for <code>tapered-ball</code>; must satisfy <code>0 &lt; angle &lt; 45</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--point-angle &lt;POINT_ANGLE&gt;</code></td>
@@ -10739,12 +10745,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-tools-edit" data-cmd-slug="cmd-tools-edit" data-category="libraries-profiles" data-search="chipcutter tools edit cmd-tools-edit libraries &amp; profiles edit an existing cutting tool&#39;s dimensions, stickout, spindle/coolant, or metadata tool id, tool number (`1` or `t1`), or tool name to edit --project target `.chip.toml` project file (edits global user library when omitted) --config-dir override user configuration root directory when editing the global tool library --name update tool display name --number update tool number `t&lt;n&gt;` (also updates length/diameter offset numbers) --vendor update vendor label --product-id update product id --spindle update spindle direction (`cw` or `ccw`) --coolant update default coolant mode (`disabled`, `flood`, `mist`, `air-blast`) --diameter update cutting diameter (`mm`) --flutes update flute count --flute-length update flute / cutting length (`mm`) --overall-length update overall length (`mm`) --shank-diameter update shank diameter (`mm`) --stickout update holder stickout / projection length (`mm`) --corner-radius update corner radius (`mm`) --tool-json optional partial/full `tool` json patch (inline or `@file.json`) --output -o optional output path (when `--project` is set, overwrites in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-tools-edit" data-cmd-slug="cmd-tools-edit" data-category="libraries-profiles" data-search="chipcutter tools edit cmd-tools-edit libraries &amp; profiles edit an existing cutting tool&#39;s dimensions, stickout, spindle/coolant, or metadata tool id, tool number (`1` or `t1`), or tool name to edit --project target `.chip.toml` project file (edits global user library when omitted) --config-dir override user configuration root directory when editing the global tool library --name update tool display name --number update tool number `t&lt;n&gt;` (also updates length/diameter offset numbers) --vendor update vendor label --product-id update product id --spindle update spindle direction (`cw` or `ccw`) --coolant update default coolant mode (`disabled`, `flood`, `mist`, `air-blast`) --diameter update cutting diameter (`mm`) --flutes update flute count --flute-length update flute / cutting length (`mm`) --overall-length update overall length (`mm`) --shank-diameter update shank diameter (`mm`) --stickout update holder stickout / projection length (`mm`) --corner-radius update corner radius (`mm`) --tip-diameter update tip diameter (`mm`, flat tip for `chamfer` or ball tip for `tapered-ball`) --included-angle update included angle (`deg`, for `chamfer`) --taper-angle update per-side taper half-angle (`deg`, for `tapered-ball`) --tool-json optional partial/full `tool` json patch (inline or `@file.json`) --output -o optional output path (when `--project` is set, overwrites in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter tools edit</code>
-                <span class="badge badge-muted">19 args</span>
+                <span class="badge badge-muted">22 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -10865,6 +10871,24 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Update corner radius (<code>mm</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--tip-diameter &lt;TIP_DIAMETER&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Update tip diameter (<code>mm</code>, flat tip for <code>chamfer</code> or ball tip for <code>tapered-ball</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--included-angle &lt;INCLUDED_ANGLE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Update included angle (<code>deg</code>, for <code>chamfer</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--taper-angle &lt;TAPER_ANGLE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Update per-side taper half-angle (<code>deg</code>, for <code>tapered-ball</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--tool-json &lt;TOOL_JSON&gt;</code></td>

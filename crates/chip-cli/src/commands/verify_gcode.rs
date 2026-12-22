@@ -18,7 +18,7 @@ use chip_sim::{
     SimResolution, SimSeverity, SimStockColorMode, SimVerificationConfig, StockErrorReport,
     format_cycle_time_hms,
 };
-use chip_tools::{ToolLibrary, import_fusion_library_path};
+use chip_tools::{CutterGeometry, ToolLibrary, import_fusion_library_path};
 use clap::Args;
 use serde::Serialize;
 
@@ -31,7 +31,7 @@ use crate::{
 pub struct VerifyGcodeArgs {
     /// Path to external G-code file (`.nc`, `.ngc`, `.tap`, `.gcode`, `.cnc`).
     pub file: PathBuf,
-    /// Explicit per-tool geometry override `T#=SPEC` (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=ball:3`, `T1=6.35`; repeatable).
+    /// Explicit per-tool geometry override `T#=SPEC` (e.g. `T1=flat:6:flute=18:stickout=28`, `T2=tapered-ball:1:taper=5:shank=3.175`, `T3=chamfer:3.175:angle=20:tip=0.1`; repeatable).
     #[arg(long = "tool", value_name = "T#=SPEC")]
     pub tools: Vec<String>,
     /// Optional `.tools.toml` or Fusion 360 `.json`/`.tools` library used to resolve `T#` numbers.
@@ -129,6 +129,12 @@ pub struct BackplotResolvedToolJson {
     pub name: String,
     pub kind: String,
     pub diameter_mm: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tip_diameter_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub included_angle_deg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taper_angle_deg: Option<f64>,
     pub flute_length_mm: f64,
     pub stickout_length_mm: f64,
     pub shank_diameter_mm: f64,
@@ -228,8 +234,12 @@ pub fn parse_tool_override(raw: &str) -> Result<(u32, BackplotToolBinding), Stri
     let mut shank_diameter_mm: Option<f64> = None;
     let mut corner_radius_mm: Option<f64> = None;
     let mut is_ball = false;
+    let mut is_tapered_ball = false;
     let mut is_drill = false;
     let mut is_chamfer = false;
+    let mut tip_diameter_mm: Option<f64> = None;
+    let mut included_angle_deg: Option<f64> = None;
+    let mut taper_angle_deg: Option<f64> = None;
     let mut name: Option<String> = None;
 
     let mut idx = 0usize;
@@ -238,15 +248,18 @@ pub fn parse_tool_override(raw: &str) -> Result<(u32, BackplotToolBinding), Stri
             diameter_mm = Some(d);
             idx = 1;
         } else {
-            match parts[0].to_ascii_lowercase().as_str() {
+            match parts[0].to_ascii_lowercase().replace('_', "-").as_str() {
                 "flat" | "flat-endmill" | "endmill" => {}
                 "ball" | "ball-endmill" => is_ball = true,
+                "tapered-ball" | "tapered-ball-endmill" | "tapered-ball-nose" => {
+                    is_tapered_ball = true;
+                }
                 "bull" | "bullnose" | "bull-nose" => {}
                 "drill" | "twist-drill" => is_drill = true,
                 "chamfer" | "chamfer-mill" | "vbit" => is_chamfer = true,
                 other => {
                     return Err(format!(
-                        "unsupported cutter type '{other}' in --tool '{raw}' (expected flat, ball, bull, drill, or chamfer)"
+                        "unsupported cutter type '{other}' in --tool '{raw}' (expected flat, ball, tapered-ball, bull, drill, or chamfer)"
                     ));
                 }
             }
@@ -271,7 +284,7 @@ pub fn parse_tool_override(raw: &str) -> Result<(u32, BackplotToolBinding), Stri
             "d" | "dia" | "diameter" | "diameter_mm" => {
                 diameter_mm = Some(parse_pos_f64(val, &key, raw)?);
             }
-            "flute" | "flute_length" | "flute_length_mm" | "fl" => {
+            "flute" | "flute_length" | "flute_length_mm" | "fl" | "loc" => {
                 flute_length_mm = Some(parse_pos_f64(val, &key, raw)?);
             }
             "stickout" | "stickout_length" | "stickout_length_mm" | "so" => {
@@ -283,6 +296,29 @@ pub fn parse_tool_override(raw: &str) -> Result<(u32, BackplotToolBinding), Stri
             "cr" | "corner_radius" | "corner_radius_mm" => {
                 corner_radius_mm = Some(parse_pos_f64(val, &key, raw)?);
             }
+            "tip" | "tip_dia" | "tip_diameter" | "tip_diameter_mm" => {
+                let n: f64 = val
+                    .parse()
+                    .map_err(|_| format!("invalid numeric value '{val}' for '{key}' in '{raw}'"))?;
+                if !n.is_finite() || n < 0.0 {
+                    return Err(format!("'{key}' must be >= 0 in '{raw}'"));
+                }
+                tip_diameter_mm = Some(n);
+            }
+            "angle" | "included_angle" | "included_angle_deg" => {
+                let ang = parse_pos_f64(val, &key, raw)?;
+                if ang >= 180.0 {
+                    return Err(format!("'{key}' must be < 180 in '{raw}'"));
+                }
+                included_angle_deg = Some(ang);
+            }
+            "taper" | "taper_angle" | "taper_angle_deg" => {
+                let ang = parse_pos_f64(val, &key, raw)?;
+                if ang >= 45.0 {
+                    return Err(format!("'{key}' must be < 45 in '{raw}'"));
+                }
+                taper_angle_deg = Some(ang);
+            }
             "name" => {
                 if !val.is_empty() {
                     name = Some(val.to_string());
@@ -290,13 +326,14 @@ pub fn parse_tool_override(raw: &str) -> Result<(u32, BackplotToolBinding), Stri
             }
             _ => {
                 return Err(format!(
-                    "unknown attribute '{k}' in --tool '{raw}' (supported: dia, flute, stickout, shank, cr, name)"
+                    "unknown attribute '{k}' in --tool '{raw}' (supported: dia, flute, stickout, shank, cr, tip, angle, taper, name)"
                 ));
             }
         }
     }
 
     let d = diameter_mm
+        .or_else(|| is_tapered_ball.then_some(tip_diameter_mm).flatten())
         .ok_or_else(|| format!("missing cutter diameter in --tool '{raw}' (e.g. `T1=flat:6`)"))?;
     if !d.is_finite() || d <= 0.0 {
         return Err(format!(
@@ -313,8 +350,12 @@ pub fn parse_tool_override(raw: &str) -> Result<(u32, BackplotToolBinding), Stri
             shank_diameter_mm,
             corner_radius_mm,
             is_ball,
+            is_tapered_ball,
             is_drill,
             is_chamfer,
+            tip_diameter_mm,
+            included_angle_deg,
+            taper_angle_deg,
             name,
         },
     ))
@@ -494,16 +535,34 @@ fn build_json_report(
     let resolved_tools: Vec<BackplotResolvedToolJson> = report
         .resolved_tools
         .values()
-        .map(|r| BackplotResolvedToolJson {
-            tool_number: r.tool_number,
-            name: r.tool.name.clone(),
-            kind: r.tool.geometry.kind_label().to_string(),
-            diameter_mm: r.tool.geometry.cutting_diameter_mm(),
-            flute_length_mm: r.tool.geometry.flute_length_mm(),
-            stickout_length_mm: r.tool.stickout_length_mm,
-            shank_diameter_mm: r.tool.geometry.shank_diameter_mm(),
-            source: r.source,
-            warning: r.warning.clone(),
+        .map(|r| {
+            let (tip_diameter_mm, included_angle_deg, taper_angle_deg) = match r.tool.geometry {
+                CutterGeometry::ChamferMill {
+                    tip_diameter_mm,
+                    included_angle_deg,
+                    ..
+                } => (Some(tip_diameter_mm), Some(included_angle_deg), None),
+                CutterGeometry::TaperedBallEndmill {
+                    tip_diameter_mm,
+                    taper_angle_deg,
+                    ..
+                } => (Some(tip_diameter_mm), None, Some(taper_angle_deg)),
+                _ => (None, None, None),
+            };
+            BackplotResolvedToolJson {
+                tool_number: r.tool_number,
+                name: r.tool.name.clone(),
+                kind: r.tool.geometry.kind_label().to_string(),
+                diameter_mm: r.tool.geometry.cutting_diameter_mm(),
+                tip_diameter_mm,
+                included_angle_deg,
+                taper_angle_deg,
+                flute_length_mm: r.tool.geometry.flute_length_mm(),
+                stickout_length_mm: r.tool.stickout_length_mm,
+                shank_diameter_mm: r.tool.geometry.shank_diameter_mm(),
+                source: r.source,
+                warning: r.warning.clone(),
+            }
         })
         .collect();
 

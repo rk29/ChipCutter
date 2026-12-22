@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub enum HeaderCutterKind {
     FlatEndmill,
     BallEndmill,
+    TaperedBallEndmill,
     BullNoseEndmill,
     ChamferMill,
     TwistDrill,
@@ -43,7 +44,13 @@ pub struct HeaderToolHint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub corner_radius_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_diameter_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub included_angle_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taper_angle_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shank_diameter_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stickout_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +146,14 @@ impl ParsedHeaderMetadata {
             return;
         }
 
+        // ChipCutter structured tool geometry continuation line:
+        // `T28 Spec: TaperedBall Tip=1mm Taper=5deg LOC=15mm Shank=3.175mm`
+        // `T27 Spec: Chamfer Angle=20deg Tip=0.1mm LOC=8.75mm Shank=3.175mm`
+        if let Some(spec) = parse_chipcutter_tool_spec_line(c) {
+            merge_chipcutter_tool_spec(&mut self.tool_hints, spec);
+            return;
+        }
+
         // ChipCutter tool table line: `T1: 6mm 6mm Flat Endmill [Stickout: 25mm]`
         if let Some(hint) = parse_chipcutter_tool_line(c) {
             self.tool_hints.entry(hint.tool_number).or_insert(hint);
@@ -174,6 +189,12 @@ impl ParsedHeaderMetadata {
                 hint.diameter_mm *= MM_PER_INCH;
                 if let Some(cr) = &mut hint.corner_radius_mm {
                     *cr *= MM_PER_INCH;
+                }
+                if let Some(tip) = &mut hint.tip_diameter_mm {
+                    *tip *= MM_PER_INCH;
+                }
+                if let Some(shk) = &mut hint.shank_diameter_mm {
+                    *shk *= MM_PER_INCH;
                 }
                 if let Some(fl) = &mut hint.flute_length_mm {
                     *fl *= MM_PER_INCH;
@@ -382,8 +403,240 @@ fn parse_fusion_stock_block(rest: &str) -> Option<HeaderStockHint> {
     })
 }
 
+#[derive(Debug, Default)]
+struct ParsedToolSpecPatch {
+    tool_number: u32,
+    cutter_kind: Option<HeaderCutterKind>,
+    tip_diameter_mm: Option<f64>,
+    included_angle_deg: Option<f64>,
+    taper_angle_deg: Option<f64>,
+    flute_length_mm: Option<f64>,
+    shank_diameter_mm: Option<f64>,
+    stickout_mm: Option<f64>,
+    uses_program_units: bool,
+}
+
+fn parse_angle_token(tok: &str) -> Option<f64> {
+    let t = tok.trim().trim_end_matches([',', ']', ')']);
+    let num_str = strip_suffix_ci(t, "deg")
+        .or_else(|| t.strip_suffix('°'))
+        .unwrap_or(t)
+        .trim();
+    let v = num_str.parse::<f64>().ok()?;
+    (v.is_finite() && v > 0.0 && v < 180.0).then_some(v)
+}
+
+fn parse_structured_kv_block(block: &str, patch: &mut ParsedToolSpecPatch) -> bool {
+    let mut matched_any = false;
+    let tokens: Vec<&str> = block.split_whitespace().collect();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let tok = tokens[i];
+        let lower = tok.to_ascii_lowercase();
+        if lower == "taperedball" || lower == "tapered_ball" || lower == "tapered-ball" {
+            patch.cutter_kind = Some(HeaderCutterKind::TaperedBallEndmill);
+            matched_any = true;
+            i += 1;
+            continue;
+        }
+        if lower == "chamfer" || lower == "chamfermill" || lower == "chamfer_mill" {
+            patch.cutter_kind = Some(HeaderCutterKind::ChamferMill);
+            matched_any = true;
+            i += 1;
+            continue;
+        }
+
+        let (key, val_opt, step) = if let Some((k, v)) = tok.split_once('=') {
+            (k.to_ascii_lowercase(), Some(v), 1usize)
+        } else if let Some(k) = tok.strip_suffix(':') {
+            (k.to_ascii_lowercase(), tokens.get(i + 1).copied(), 2usize)
+        } else {
+            i += 1;
+            continue;
+        };
+
+        let Some(val) = val_opt else {
+            i += 1;
+            continue;
+        };
+
+        match key.as_str() {
+            "angle" | "included_angle" => {
+                if let Some(ang) = parse_angle_token(val) {
+                    patch.included_angle_deg = Some(ang);
+                    matched_any = true;
+                }
+            }
+            "taper" | "taper_angle" => {
+                if let Some(ang) = parse_angle_token(val)
+                    && ang < 90.0
+                {
+                    patch.taper_angle_deg = Some(ang);
+                    matched_any = true;
+                }
+            }
+            "tip" | "tip_dia" | "tip_diameter" => {
+                if let Some((num, unit)) = parse_number_with_optional_unit(val)
+                    && num >= 0.0
+                {
+                    patch.tip_diameter_mm = Some(num);
+                    if unit.is_none() {
+                        patch.uses_program_units = true;
+                    }
+                    matched_any = true;
+                }
+            }
+            "loc" | "flute" | "flute_length" => {
+                if let Some((num, unit)) = parse_number_with_optional_unit(val)
+                    && num > 0.0
+                {
+                    patch.flute_length_mm = Some(num);
+                    if unit.is_none() {
+                        patch.uses_program_units = true;
+                    }
+                    matched_any = true;
+                }
+            }
+            "shank" | "shank_dia" | "shank_diameter" => {
+                if let Some((num, unit)) = parse_number_with_optional_unit(val)
+                    && num > 0.0
+                {
+                    patch.shank_diameter_mm = Some(num);
+                    if unit.is_none() {
+                        patch.uses_program_units = true;
+                    }
+                    matched_any = true;
+                }
+            }
+            "stickout" | "so" => {
+                if let Some((num, unit)) = parse_number_with_optional_unit(val)
+                    && num > 0.0
+                {
+                    patch.stickout_mm = Some(num);
+                    if unit.is_none() {
+                        patch.uses_program_units = true;
+                    }
+                    matched_any = true;
+                }
+            }
+            _ => {}
+        }
+        i += step;
+    }
+    matched_any
+}
+
+fn parse_chipcutter_tool_spec_line(c: &str) -> Option<ParsedToolSpecPatch> {
+    // Format: `T28 Spec: TaperedBall Tip=1mm Taper=5deg LOC=15mm Shank=3.175mm`
+    let rest = strip_prefix_ci(c, "T")?;
+    let mut parts = rest.split_whitespace();
+    let tnum_str = parts.next()?;
+    if tnum_str.is_empty() || !tnum_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let spec_kw = parts.next()?;
+    if !spec_kw.eq_ignore_ascii_case("Spec:") {
+        return None;
+    }
+    let tool_number = tnum_str.parse::<u32>().ok()?;
+    let colon_pos = rest.find(':')?;
+    let body = rest[colon_pos + 1..].trim();
+    let mut patch = ParsedToolSpecPatch {
+        tool_number,
+        ..ParsedToolSpecPatch::default()
+    };
+    if !parse_structured_kv_block(body, &mut patch) {
+        return None;
+    }
+    Some(patch)
+}
+
+fn merge_chipcutter_tool_spec(
+    hints: &mut BTreeMap<u32, HeaderToolHint>,
+    spec: ParsedToolSpecPatch,
+) {
+    if let Some(existing) = hints.get_mut(&spec.tool_number) {
+        if let Some(kind) = spec.cutter_kind {
+            existing.cutter_kind = Some(kind);
+        }
+        if let Some(tip) = spec.tip_diameter_mm {
+            existing.tip_diameter_mm = Some(tip);
+        }
+        if let Some(ang) = spec.included_angle_deg {
+            existing.included_angle_deg = Some(ang);
+        }
+        if let Some(taper) = spec.taper_angle_deg {
+            existing.taper_angle_deg = Some(taper);
+        }
+        if let Some(fl) = spec.flute_length_mm {
+            existing.flute_length_mm = Some(fl);
+        }
+        if let Some(shk) = spec.shank_diameter_mm {
+            existing.shank_diameter_mm = Some(shk);
+        }
+        if let Some(so) = spec.stickout_mm {
+            existing.stickout_mm = Some(so);
+        }
+    } else if let Some(dia) = spec.tip_diameter_mm.or(spec.shank_diameter_mm)
+        && dia > 1e-4
+    {
+        hints.insert(
+            spec.tool_number,
+            HeaderToolHint {
+                tool_number: spec.tool_number,
+                diameter_mm: dia,
+                corner_radius_mm: None,
+                tip_diameter_mm: spec.tip_diameter_mm,
+                included_angle_deg: spec.included_angle_deg,
+                taper_angle_deg: spec.taper_angle_deg,
+                shank_diameter_mm: spec.shank_diameter_mm,
+                stickout_mm: spec.stickout_mm,
+                flute_length_mm: spec.flute_length_mm,
+                cutter_kind: spec.cutter_kind,
+                description: format!("T{}", spec.tool_number),
+                uses_program_units: spec.uses_program_units,
+            },
+        );
+    }
+}
+
+fn extract_descriptor_angle_deg(desc: &str) -> Option<f64> {
+    for raw_tok in desc.split_whitespace() {
+        let tok = raw_tok.trim_matches(['(', ')', '[', ']', ',', ';']);
+        let num_str = strip_suffix_ci(tok, "deg").or_else(|| tok.strip_suffix('°'));
+        if let Some(ns) = num_str
+            && let Ok(ang) = ns.parse::<f64>()
+            && ang.is_finite()
+            && ang > 0.0
+            && ang < 180.0
+        {
+            return Some(ang);
+        }
+    }
+    None
+}
+
+fn extract_descriptor_tip_diameter_mm(desc: &str) -> Option<f64> {
+    let toks: Vec<&str> = desc.split_whitespace().collect();
+    for pair in toks.windows(2) {
+        let next_clean = pair[1].trim_matches(['(', ')', '[', ']', ',', ';']);
+        if next_clean.eq_ignore_ascii_case("tip") {
+            let prev_clean = pair[0].trim_matches(['(', ')', '[', ']', ',', ';']);
+            if let Some((num, Some(_))) = parse_number_with_optional_unit(prev_clean)
+                && num >= 0.0
+            {
+                return Some(num);
+            }
+        }
+    }
+    None
+}
+
 fn parse_chipcutter_tool_line(c: &str) -> Option<HeaderToolHint> {
     // Format: `T1: 6mm 6mm Flat Endmill [Stickout: 25mm]`
+    // Also supports enriched bracket tags:
+    // `T5: 6mm V-Bit [Angle: 20deg Tip: 0.1mm LOC: 8.75mm Shank: 3.175mm Stickout: 16mm]`
+    // `T28: 1mm Tapered Ball [Taper: 5deg Tip: 1mm LOC: 15mm Shank: 3.175mm Stickout: 20mm]`
     let rest = strip_prefix_ci(c, "T")?;
     let colon_pos = rest.find(':')?;
     let tnum_str = rest[..colon_pos].trim();
@@ -399,32 +652,130 @@ fn parse_chipcutter_tool_line(c: &str) -> Option<HeaderToolHint> {
         return None;
     }
 
-    let mut stickout_mm = None;
-    if let Some(bracket_idx) = body.find("[Stickout:") {
-        let after = &body[bracket_idx + "[Stickout:".len()..];
-        let val_tok = after.split(']').next()?.trim();
-        if let Some((st, _)) = parse_number_with_optional_unit(val_tok)
-            && st > 0.0
-        {
-            stickout_mm = Some(st);
+    let mut patch = ParsedToolSpecPatch {
+        tool_number,
+        ..ParsedToolSpecPatch::default()
+    };
+    let mut desc_clean = String::with_capacity(body.len());
+    let mut cursor = 0usize;
+    while let Some(rel_open) = body[cursor..].find('[') {
+        let open = cursor + rel_open;
+        let close = body[open + 1..]
+            .find(']')
+            .map_or(body.len(), |rel| open + 1 + rel);
+        let inside = &body[open + 1..close];
+        let mut probe = ParsedToolSpecPatch {
+            tool_number,
+            ..ParsedToolSpecPatch::default()
+        };
+        if parse_structured_kv_block(inside, &mut probe) {
+            desc_clean.push_str(&body[cursor..open]);
+            if let Some(k) = probe.cutter_kind {
+                patch.cutter_kind = Some(k);
+            }
+            if let Some(v) = probe.tip_diameter_mm {
+                patch.tip_diameter_mm = Some(v);
+            }
+            if let Some(v) = probe.included_angle_deg {
+                patch.included_angle_deg = Some(v);
+            }
+            if let Some(v) = probe.taper_angle_deg {
+                patch.taper_angle_deg = Some(v);
+            }
+            if let Some(v) = probe.flute_length_mm {
+                patch.flute_length_mm = Some(v);
+            }
+            if let Some(v) = probe.shank_diameter_mm {
+                patch.shank_diameter_mm = Some(v);
+            }
+            if let Some(v) = probe.stickout_mm {
+                patch.stickout_mm = Some(v);
+            }
+        } else {
+            let end_incl = (close + 1).min(body.len());
+            desc_clean.push_str(&body[cursor..end_incl]);
+        }
+        cursor = (close + 1).min(body.len());
+    }
+    if cursor < body.len() {
+        desc_clean.push_str(&body[cursor..]);
+    }
+    let desc_part = desc_clean.trim().to_string();
+
+    // Also parse any inline `KEY=VALUE` tokens outside brackets (e.g. `ANGLE=20deg TIP=0.1mm`).
+    let mut inline_probe = ParsedToolSpecPatch {
+        tool_number,
+        ..ParsedToolSpecPatch::default()
+    };
+    if parse_structured_kv_block(&desc_part, &mut inline_probe) {
+        patch.cutter_kind = patch.cutter_kind.or(inline_probe.cutter_kind);
+        patch.tip_diameter_mm = patch.tip_diameter_mm.or(inline_probe.tip_diameter_mm);
+        patch.included_angle_deg = patch.included_angle_deg.or(inline_probe.included_angle_deg);
+        patch.taper_angle_deg = patch.taper_angle_deg.or(inline_probe.taper_angle_deg);
+        patch.flute_length_mm = patch.flute_length_mm.or(inline_probe.flute_length_mm);
+        patch.shank_diameter_mm = patch.shank_diameter_mm.or(inline_probe.shank_diameter_mm);
+        patch.stickout_mm = patch.stickout_mm.or(inline_probe.stickout_mm);
+    }
+
+    let mut cutter_kind = patch.cutter_kind.or_else(|| infer_cutter_kind(&desc_part));
+    if cutter_kind == Some(HeaderCutterKind::BallEndmill)
+        && patch.taper_angle_deg.is_some_and(|t| t > 0.0)
+    {
+        cutter_kind = Some(HeaderCutterKind::TaperedBallEndmill);
+    }
+
+    // Fallback descriptor extraction for legacy tool names without explicit bracket tags.
+    if let Some(desc_ang) = extract_descriptor_angle_deg(&desc_part) {
+        match cutter_kind {
+            Some(HeaderCutterKind::TaperedBallEndmill)
+                if patch.taper_angle_deg.is_none() && desc_ang < 45.0 =>
+            {
+                patch.taper_angle_deg = Some(desc_ang);
+            }
+            Some(HeaderCutterKind::ChamferMill)
+                if patch.included_angle_deg.is_none() && patch.taper_angle_deg.is_none() =>
+            {
+                patch.included_angle_deg = Some(desc_ang);
+            }
+            Some(HeaderCutterKind::TwistDrill)
+                if patch.taper_angle_deg.is_none()
+                    && patch.included_angle_deg.is_none()
+                    && (60.0..=170.0).contains(&desc_ang) =>
+            {
+                patch.taper_angle_deg = Some(desc_ang);
+            }
+            _ => {}
         }
     }
 
-    let desc_part = body
-        .split("[Stickout:")
-        .next()
-        .unwrap_or(body)
-        .trim()
-        .to_string();
-    let cutter_kind = infer_cutter_kind(&desc_part);
+    if patch.tip_diameter_mm.is_none()
+        && let Some(desc_tip) = extract_descriptor_tip_diameter_mm(&desc_part)
+    {
+        match cutter_kind {
+            Some(HeaderCutterKind::ChamferMill) if desc_tip < diameter_mm => {
+                patch.tip_diameter_mm = Some(desc_tip);
+            }
+            Some(HeaderCutterKind::TaperedBallEndmill) if desc_tip > 0.0 => {
+                patch.tip_diameter_mm = Some(desc_tip);
+            }
+            _ => {}
+        }
+    }
+    if cutter_kind == Some(HeaderCutterKind::TaperedBallEndmill) && patch.tip_diameter_mm.is_none()
+    {
+        patch.tip_diameter_mm = Some(diameter_mm);
+    }
 
     Some(HeaderToolHint {
         tool_number,
         diameter_mm,
         corner_radius_mm: None,
-        taper_angle_deg: None,
-        stickout_mm,
-        flute_length_mm: None,
+        tip_diameter_mm: patch.tip_diameter_mm,
+        included_angle_deg: patch.included_angle_deg,
+        taper_angle_deg: patch.taper_angle_deg,
+        shank_diameter_mm: patch.shank_diameter_mm,
+        stickout_mm: patch.stickout_mm,
+        flute_length_mm: patch.flute_length_mm,
         cutter_kind,
         description: desc_part,
         uses_program_units: false,
@@ -433,6 +784,8 @@ fn parse_chipcutter_tool_line(c: &str) -> Option<HeaderToolHint> {
 
 fn parse_fusion_tool_line(c: &str) -> Option<HeaderToolHint> {
     // Format: `T1 D=6. CR=0. - ZMIN=-10. - flat end mill`
+    // Tapered ball: `T2 D=1. CR=0.5 TAPER=5deg - ZMIN=-5. - tapered mill`
+    // Engraving/Chamfer: `T3 D=3.175 CR=0. TAPER=10deg - ZMIN=-1. - chamfer mill`
     let rest = strip_prefix_ci(c, "T")?;
     let mut toks = rest.split_whitespace();
     let tnum_tok = toks.next()?;
@@ -443,7 +796,11 @@ fn parse_fusion_tool_line(c: &str) -> Option<HeaderToolHint> {
 
     let mut diameter_mm = None;
     let mut corner_radius_mm = None;
+    let mut tip_diameter_mm = None;
+    let mut included_angle_deg = None;
     let mut taper_angle_deg = None;
+    let mut flute_length_mm = None;
+    let mut shank_diameter_mm = None;
     let mut explicit_unit = false;
 
     for tok in toks {
@@ -458,15 +815,38 @@ fn parse_fusion_tool_line(c: &str) -> Option<HeaderToolHint> {
             && let Some((num, _)) = parse_number_with_optional_unit(v)
         {
             corner_radius_mm = Some(num);
-        } else if let Some(v) = strip_prefix_ci(tok, "TAPER=") {
-            let trimmed = strip_suffix_ci(v, "deg").unwrap_or(v);
-            if let Ok(ang) = trimmed.parse::<f64>()
-                && ang.is_finite()
-                && ang > 0.0
-                && ang < 180.0
-            {
-                taper_angle_deg = Some(ang);
+        } else if let Some(v) = strip_prefix_ci(tok, "TIP=")
+            && let Some((num, unit)) = parse_number_with_optional_unit(v)
+            && num >= 0.0
+        {
+            tip_diameter_mm = Some(num);
+            if unit.is_some() {
+                explicit_unit = true;
             }
+        } else if let Some(v) = strip_prefix_ci(tok, "LOC=")
+            && let Some((num, unit)) = parse_number_with_optional_unit(v)
+            && num > 0.0
+        {
+            flute_length_mm = Some(num);
+            if unit.is_some() {
+                explicit_unit = true;
+            }
+        } else if let Some(v) = strip_prefix_ci(tok, "SHANK=")
+            && let Some((num, unit)) = parse_number_with_optional_unit(v)
+            && num > 0.0
+        {
+            shank_diameter_mm = Some(num);
+            if unit.is_some() {
+                explicit_unit = true;
+            }
+        } else if let Some(v) = strip_prefix_ci(tok, "ANGLE=")
+            && let Some(ang) = parse_angle_token(v)
+        {
+            included_angle_deg = Some(ang);
+        } else if let Some(v) = strip_prefix_ci(tok, "TAPER=")
+            && let Some(ang) = parse_angle_token(v)
+        {
+            taper_angle_deg = Some(ang);
         }
     }
 
@@ -475,14 +855,39 @@ fn parse_fusion_tool_line(c: &str) -> Option<HeaderToolHint> {
         return None;
     }
 
-    let cutter_kind = infer_cutter_kind(c);
+    let lower = c.to_ascii_lowercase();
+    let mut cutter_kind = infer_cutter_kind(c);
+    if taper_angle_deg.is_some_and(|t| t > 0.0) {
+        match cutter_kind {
+            Some(HeaderCutterKind::BallEndmill) => {
+                cutter_kind = Some(HeaderCutterKind::TaperedBallEndmill);
+            }
+            Some(HeaderCutterKind::TaperedBallEndmill) => {
+                // Fusion `"tapered mill"` with explicit `CR=0.` and no `"ball"` keyword is a flat-tip conical cutter.
+                if corner_radius_mm.is_some_and(|cr| cr <= 1e-4) && !lower.contains("ball") {
+                    cutter_kind = Some(HeaderCutterKind::ChamferMill);
+                }
+            }
+            None if corner_radius_mm.is_some_and(|cr| cr > 1e-4) => {
+                cutter_kind = Some(HeaderCutterKind::TaperedBallEndmill);
+            }
+            _ => {}
+        }
+    }
+    if cutter_kind == Some(HeaderCutterKind::TaperedBallEndmill) && tip_diameter_mm.is_none() {
+        tip_diameter_mm = Some(diameter_mm);
+    }
+
     Some(HeaderToolHint {
         tool_number,
         diameter_mm,
         corner_radius_mm,
+        tip_diameter_mm,
+        included_angle_deg,
         taper_angle_deg,
+        shank_diameter_mm,
         stickout_mm: None,
-        flute_length_mm: None,
+        flute_length_mm,
         cutter_kind,
         description: c.to_string(),
         uses_program_units: !explicit_unit,
@@ -491,11 +896,24 @@ fn parse_fusion_tool_line(c: &str) -> Option<HeaderToolHint> {
 
 fn infer_cutter_kind(desc: &str) -> Option<HeaderCutterKind> {
     let lower = desc.to_ascii_lowercase();
-    if lower.contains("ball") {
+    if lower.contains("tapered ball")
+        || lower.contains("taper ball")
+        || lower.contains("tapered-ball")
+        || lower.contains("tapered_ball")
+        || lower.contains("taperedball")
+        || lower.contains("tapered mill")
+    {
+        Some(HeaderCutterKind::TaperedBallEndmill)
+    } else if lower.contains("ball") {
         Some(HeaderCutterKind::BallEndmill)
     } else if lower.contains("bull") || lower.contains("corner radius") {
         Some(HeaderCutterKind::BullNoseEndmill)
-    } else if lower.contains("chamfer") || lower.contains("v-bit") || lower.contains("engraving") {
+    } else if lower.contains("chamfer")
+        || lower.contains("v-bit")
+        || lower.contains("vbit")
+        || lower.contains("v-engrav")
+        || lower.contains("engraving")
+    {
         Some(HeaderCutterKind::ChamferMill)
     } else if lower.contains("drill") || lower.contains("spot") {
         Some(HeaderCutterKind::TwistDrill)

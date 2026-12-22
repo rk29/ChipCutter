@@ -43,6 +43,7 @@ chipcutter tools edit <tool> [--project <proj>] [--config-dir <dir>] \
   [--spindle cw|ccw] [--coolant disabled|flood|mist|air-blast] \
   [--diameter <mm>] [--flutes <n>] [--flute-length <mm>] [--overall-length <mm>] \
   [--shank-diameter <mm>] [--stickout <mm>] [--corner-radius <mm>] \
+  [--tip-diameter <mm>] [--included-angle <deg>] [--taper-angle <deg>] \
   [--tool-json <json|@file>] [-o <out>] [--json]
 
 chipcutter tools duplicate <tool> [--new-id <id>] [--name <str>] [--number <n>] \
@@ -53,13 +54,14 @@ chipcutter tools prune-unused --project <proj> [-o <out>] [--json]
 chipcutter tools sync-from-machine --project <proj> [--machine <id|path>] [--config-dir <dir>] [--prune-unused] [-o <out>] [--json]
 ```
 
-**All 10 Cutter Geometries (`--type`) & Specialized Flags:**
+**All 11 Cutter Geometries (`--type`) & Specialized Flags:**
 
 | `--type` | Specialized Geometry Flags |
 |---|---|
 | `flat` | `--diameter`, `--flutes`, `--flute-length`, `--overall-length`, `--shank-diameter`, `--stickout` |
 | `bull-nose` | `+ --corner-radius` |
 | `ball` | Standard endmill flags (`corner_radius = diameter / 2`) |
+| `tapered-ball` | `+ --tip-diameter`, `--taper-angle` (per-side half-angle in `(0, 45)` deg), `--shank-diameter` |
 | `chamfer` | `+ --tip-diameter`, `--included-angle` |
 | `drill` | `+ --point-angle` |
 | `face-mill` | `+ --outside-diameter`, `--corner-radius` |

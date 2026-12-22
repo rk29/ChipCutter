@@ -711,14 +711,17 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "tool": { "type": "string", "description": "Tool ID, number ('T1'), or name." },
                 "name": { "type": "string", "description": "Tool display name." },
                 "tool_number": { "type": "integer", "description": "Tool magazine/ATC number (e.g. 1)." },
-                "cutter_type": { "type": "string", "enum": ["flat", "ball", "bull_nose", "chamfer", "drill", "face_mill", "thread_mill", "lollipop", "slot_mill", "dovetail"], "description": "Cutter geometry type for 'add'." },
-                "diameter_mm": { "type": "number", "description": "Cutting diameter in mm." },
-                "flute_length_mm": { "type": "number", "description": "Length of cut (LOC) in mm." },
-                "overall_length_mm": { "type": "number", "description": "Overall tool length in mm." },
-                "stickout_mm": { "type": "number", "description": "Tool stickout below collet in mm." },
-                "flutes": { "type": "integer", "description": "Flute count." },
-                "corner_radius_mm": { "type": "number", "description": "Corner radius in mm (bull_nose)." },
-                "included_angle_deg": { "type": "number", "description": "Included angle in degrees (chamfer/drill/dovetail)." },
+                "cutter_type": { "type": "string", "enum": ["flat", "ball", "tapered_ball", "bull_nose", "chamfer", "drill", "face_mill", "thread_mill", "lollipop", "slot_mill", "dovetail"], "description": "Cutter geometry type for 'add'." },
+                "diameter_mm": { "type": "number", "description": "Cutting diameter in mm (for 'add' or 'edit')." },
+                "tip_diameter_mm": { "type": "number", "description": "Tip diameter in mm: flat tip for chamfer or ball tip for tapered_ball (for 'add' or 'edit')." },
+                "taper_angle_deg": { "type": "number", "description": "Per-side taper half-angle in degrees for tapered_ball (0 < angle < 45; for 'add' or 'edit')." },
+                "shank_diameter_mm": { "type": "number", "description": "Shank diameter in mm (for 'add' or 'edit')." },
+                "flute_length_mm": { "type": "number", "description": "Length of cut (LOC) in mm (for 'add' or 'edit')." },
+                "overall_length_mm": { "type": "number", "description": "Overall tool length in mm (for 'add' or 'edit')." },
+                "stickout_mm": { "type": "number", "description": "Tool stickout below collet in mm (for 'add' or 'edit')." },
+                "flutes": { "type": "integer", "description": "Flute count (for 'add' or 'edit')." },
+                "corner_radius_mm": { "type": "number", "description": "Corner radius in mm (bull_nose/face_mill/slot_mill/dovetail; for 'add' or 'edit')." },
+                "included_angle_deg": { "type": "number", "description": "Included angle in degrees (chamfer/drill; for 'add' or 'edit')." },
                 "fusion_path": { "type": "string", "description": "Path to Fusion 360 .json/.tools file (for 'import_fusion')." },
                 "material_id": { "type": "string", "description": "Material ID for 'add_preset' (derives physics preset)." }
             }),
@@ -1023,7 +1026,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "gcode_path": { "type": "string", "description": "Workspace-scoped path to external G-code file (.nc/.ngc/.tap/.gcode/.cnc); mutually exclusive with gcode_text." },
                 "gcode_text": { "type": "string", "description": "Inline G-code program text; mutually exclusive with gcode_path." },
                 "tools": {
-                    "description": "Optional per-T# cutter geometry overrides (array of {tool_number, diameter_mm, type, flute_length_mm, stickout_length_mm, shank_diameter_mm, corner_radius_mm, name} or map keyed by T#)."
+                    "description": "Optional per-T# cutter geometry overrides (array of {tool_number, diameter_mm, type ('flat'|'ball'|'tapered_ball'|'bull'|'drill'|'chamfer'), is_tapered_ball, tip_diameter_mm, included_angle_deg, taper_angle_deg, flute_length_mm, stickout_length_mm, shank_diameter_mm, corner_radius_mm, name} or map keyed by T#)."
                 },
                 "tool_library_path": {
                     "type": "string",

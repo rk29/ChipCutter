@@ -7,6 +7,7 @@
 ( Safe Z:       Clearance=10.000  Retract=5.000 mm )
 ( Tools Used: )
 ( T5: 6mm 6mm 90deg Carbide Chamfer / Spot Mill [Stickout: 22mm] )
+( T5 Spec: Chamfer Angle=90deg Tip=0.2mm LOC=12mm Shank=6mm )
 ( Est. Cycle:   00:00:11 )
 ( ========================================================== )
 G90 G94 G17 G21
