@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.48.0" date="2026-12-22">
+      <description>
+        <p>Quality &amp; behavioral verification release completing Phase 48 BDD Behavioral Clarity, Scenario Outline Support, Randomized Scenario Variables, &amp; Automated Honesty Guards (p48-m1–p48-m6 + post-m6 single-action current-state splits &amp; distinct variable guards; zero product-crate modifications):</p>
+        <ul>
+          <li>Added pure-Rust compile-time Scenario Outline + Examples expansion (517 expanded outline rows with exact Rust-to-Python step-stats parity) and first-class randomized Scenario Variables ($&lt;name&gt; interpolation, safe arithmetic expressions, and "that is not equal to $&lt;other&gt;" inequality constraints) backed by structured world.value_log execution tracing and unconditional failure dumps alongside CHIP_BDD_SEED.</li>
+          <li>Consolidated behavior/RULES.md into 7 crisp, orthogonal behavior testing rules with zero brittle rule-number citations and enforced all behavioral clarity invariants mechanically via 17 static honesty_guards checks at 0 allowlist entries (including single-action current-state enforcement, compound while-Then prevention, driver fan-out ceilings, and standalone Undo separation).</li>
+          <li>Remediated all 345 audited flagged scenarios across all 9 domains (cad, simulation, post, project, cam, setups, sketches, automation, gui) and split all opposing-action lifecycle round-trips into focused single-action current-state scenarios—expanding the catalog to 1,315 Active BDD scenarios across 131 features (3,600/3,600 4-driver parity per seed / 10,800/10,800 over 3 seeds, 0 @ignore, 0 @disabled, 0 unsupported) with zero product-crate edits and zero new external Rust crate dependencies.</li>
+          <li>Added per-backend PrefixSnapshot step-state caching (crates/chip-bdd/src/prefix_cache.rs) with strict DriverKind isolation and 100% ON-vs-OFF equivalence, and established the honest post-cleanup 4-backend LLVM coverage baseline with zero artificial coverage padding.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.47.0" date="2026-12-20">
       <description>
         <p>Feature release completing Phase 47 2D Sheet Nesting &amp; Patterned Instancing, Tabbed Multi-Project Workspace, &amp; Zero-Warning Built-In Samples (p47-m1–p47-m6 + 4 Showcase Samples &amp; Steady-State Performance Optimization):</p>
