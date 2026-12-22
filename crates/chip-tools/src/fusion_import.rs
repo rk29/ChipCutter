@@ -96,9 +96,12 @@ struct FusionGeomRaw {
     /// Overall length
     #[serde(rename = "OAL", default)]
     oal: Option<f64>,
-    /// Body / stickout length below holder
+    /// Body / stickout length below holder (`LB`)
     #[serde(rename = "LB", default)]
     lb: Option<f64>,
+    /// Explicit shoulder length fallback when `LB` is omitted (`shoulder-length`)
+    #[serde(rename = "shoulder-length", default)]
+    shoulder_length: Option<f64>,
     /// Shaft / shank diameter
     #[serde(rename = "SFDM", default)]
     sfdm: Option<f64>,
@@ -114,8 +117,8 @@ struct FusionGeomRaw {
     /// Point / included angle (degrees) in Fusion 360 drills/spot drills (`SIG`)
     #[serde(rename = "SIG", default)]
     sig: Option<f64>,
-    /// Tip diameter (`TPD`)
-    #[serde(rename = "TPD", default)]
+    /// Tip diameter (`TPD` / `tip-diameter`)
+    #[serde(rename = "TPD", alias = "tip-diameter", default)]
     tpd: Option<f64>,
     /// Outside diameter on face mills (`OD` / `DCON`)
     #[serde(rename = "OD", default)]
@@ -303,14 +306,27 @@ pub fn import_fusion_library_bytes(
         }
 
         let flutes = (g.nof.unwrap_or(2.0).round() as i64).max(1) as u32;
-        let lcf_mm = (g.lcf.map(|v| v * len_scale).unwrap_or(dc_mm * 3.0)).max(0.5);
-        let oal_mm = (g.oal.map(|v| v * len_scale).unwrap_or(dc_mm * 8.0)).max(lcf_mm);
         let sfdm_mm = (g.sfdm.map(|v| v * len_scale).unwrap_or(dc_mm)).max(0.5);
-        let mut stickout_mm =
-            g.lb.map(|v| v * len_scale)
-                .unwrap_or(lcf_mm * 1.25)
-                .max(lcf_mm)
-                .min(oal_mm);
+        let fallback_ref_d = dc_mm.max(sfdm_mm);
+        let lcf_mm = (g
+            .lcf
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .map(|v| v * len_scale)
+            .unwrap_or(dc_mm * 3.0))
+        .max(0.5);
+        let oal_mm = (g
+            .oal
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .map(|v| v * len_scale)
+            .unwrap_or(fallback_ref_d * 8.0))
+        .max(lcf_mm);
+        let raw_lb_mm =
+            g.lb.or(g.shoulder_length)
+                .filter(|&v| v.is_finite() && v > 0.0)
+                .map(|v| v * len_scale);
+        let mut stickout_mm = raw_lb_mm.unwrap_or(lcf_mm * 1.25).max(lcf_mm).min(oal_mm);
+        let sig_pos = g.sig.filter(|&v| v.is_finite() && v > 0.0);
+        let ta_pos = g.ta.filter(|&v| v.is_finite() && v > 0.0);
 
         let geometry = match norm_type.as_str() {
             "flat end mill" => CutterGeometry::FlatEndmill {
@@ -331,33 +347,147 @@ pub fn import_fusion_library_bytes(
                     flutes,
                 }
             }
-            "ball end mill" => CutterGeometry::BallEndmill {
-                diameter_mm: dc_mm,
-                flute_length_mm: lcf_mm,
-                overall_length_mm: oal_mm,
-                shank_diameter_mm: sfdm_mm,
-                flutes,
-            },
+            "ball end mill" => {
+                if let Some(ta_deg) = ta_pos {
+                    let taper_deg = ta_deg.clamp(0.1, 44.5);
+                    let (_, z_tan) =
+                        CutterGeometry::tapered_ball_tangent_point_mm(dc_mm, taper_deg);
+                    let flute_len = lcf_mm.max(z_tan + 0.1);
+                    let adj_oal = oal_mm.max(flute_len);
+                    let shank_dia = if g.sfdm.is_some_and(|v| v.is_finite() && v > 0.0) {
+                        sfdm_mm.max(dc_mm)
+                    } else {
+                        (dc_mm + 2.0 * flute_len * taper_deg.to_radians().tan()).max(dc_mm)
+                    };
+                    stickout_mm = stickout_mm.max(flute_len).min(adj_oal);
+                    CutterGeometry::TaperedBallEndmill {
+                        tip_diameter_mm: dc_mm,
+                        taper_angle_deg: taper_deg,
+                        flute_length_mm: flute_len,
+                        overall_length_mm: adj_oal,
+                        shank_diameter_mm: shank_dia,
+                        flutes,
+                    }
+                } else {
+                    CutterGeometry::BallEndmill {
+                        diameter_mm: dc_mm,
+                        flute_length_mm: lcf_mm,
+                        overall_length_mm: oal_mm,
+                        shank_diameter_mm: sfdm_mm,
+                        flutes,
+                    }
+                }
+            }
+            "tapered ball end mill" => {
+                let taper_deg = ta_pos
+                    .or_else(|| sig_pos.map(|s| 0.5 * s))
+                    .unwrap_or(5.0)
+                    .clamp(0.1, 44.5);
+                let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(dc_mm, taper_deg);
+                let flute_len = lcf_mm.max(z_tan + 0.1);
+                let adj_oal = oal_mm.max(flute_len);
+                let shank_dia = if g.sfdm.is_some_and(|v| v.is_finite() && v > 0.0) {
+                    sfdm_mm.max(dc_mm)
+                } else {
+                    (dc_mm + 2.0 * flute_len * taper_deg.to_radians().tan()).max(dc_mm)
+                };
+                stickout_mm = stickout_mm.max(flute_len).min(adj_oal);
+                CutterGeometry::TaperedBallEndmill {
+                    tip_diameter_mm: dc_mm,
+                    taper_angle_deg: taper_deg,
+                    flute_length_mm: flute_len,
+                    overall_length_mm: adj_oal,
+                    shank_diameter_mm: shank_dia,
+                    flutes,
+                }
+            }
+            "tapered mill" => {
+                let taper_deg = ta_pos
+                    .or_else(|| sig_pos.map(|s| 0.5 * s))
+                    .unwrap_or(5.0)
+                    .clamp(0.1, 44.5);
+                let re_mm =
+                    g.re.filter(|&v| v.is_finite() && v >= 0.0)
+                        .map(|v| v * len_scale)
+                        .unwrap_or(0.0);
+                let shank_dia = if g.sfdm.is_some_and(|v| v.is_finite() && v > 0.0) {
+                    sfdm_mm.max(dc_mm)
+                } else {
+                    (dc_mm + 2.0 * lcf_mm * taper_deg.to_radians().tan()).max(dc_mm)
+                };
+                if re_mm >= 0.45 * dc_mm {
+                    let (_, z_tan) =
+                        CutterGeometry::tapered_ball_tangent_point_mm(dc_mm, taper_deg);
+                    let flute_len = lcf_mm.max(z_tan + 0.1);
+                    let adj_oal = oal_mm.max(flute_len);
+                    stickout_mm = stickout_mm.max(flute_len).min(adj_oal);
+                    CutterGeometry::TaperedBallEndmill {
+                        tip_diameter_mm: dc_mm,
+                        taper_angle_deg: taper_deg,
+                        flute_length_mm: flute_len,
+                        overall_length_mm: adj_oal,
+                        shank_diameter_mm: shank_dia,
+                        flutes,
+                    }
+                } else {
+                    let included_deg = (2.0 * taper_deg).clamp(2.0, 178.0);
+                    let cone_upper = dc_mm + 2.0 * lcf_mm * taper_deg.to_radians().tan();
+                    let upper_dia = cone_upper.min(shank_dia.max(dc_mm + 0.1)).max(dc_mm + 0.1);
+                    CutterGeometry::ChamferMill {
+                        diameter_mm: upper_dia,
+                        tip_diameter_mm: dc_mm,
+                        included_angle_deg: included_deg,
+                        flute_length_mm: lcf_mm,
+                        overall_length_mm: oal_mm,
+                        shank_diameter_mm: shank_dia.max(upper_dia),
+                        flutes,
+                    }
+                }
+            }
             "chamfer mill" | "spot drill" | "engraving" => {
-                // Fusion `SIG` is full included angle; `TA` is taper half-angle
-                let included_deg = g
-                    .sig
-                    .or_else(|| g.ta.map(|half| 2.0 * half))
+                // Fusion `SIG` is full included angle; `TA` is taper half-angle.
+                // Filter `SIG` for positive finite values so `SIG = 0` never suppresses `TA`.
+                let included_deg = sig_pos
+                    .or_else(|| ta_pos.map(|half| 2.0 * half))
                     .unwrap_or(90.0)
-                    .clamp(5.0, 175.0);
-                let tip_mm = (g.tpd.unwrap_or(0.0) * len_scale).clamp(0.0, 0.95 * dc_mm);
+                    .clamp(2.0, 178.0);
+                let raw_tpd_mm = g
+                    .tpd
+                    .filter(|&v| v.is_finite() && v >= 0.0)
+                    .map(|v| v * len_scale);
+                let (upper_dia_mm, tip_mm, eff_lcf_mm, eff_oal_mm) = if norm_type == "engraving"
+                    && sfdm_mm > dc_mm + 1e-4
+                    && raw_tpd_mm.is_none_or(|t| (t - dc_mm).abs() <= 1e-4 || t <= 1e-9)
+                {
+                    let tip = raw_tpd_mm.filter(|&t| t > 1e-9).unwrap_or(dc_mm);
+                    let half_rad = (0.5 * included_deg).to_radians();
+                    let tan_half = half_rad.tan().max(1e-4);
+                    let eff_lcf = g
+                        .lcf
+                        .filter(|&v| v.is_finite() && v > 0.0)
+                        .map(|v| (v * len_scale).max(0.5))
+                        .unwrap_or_else(|| ((sfdm_mm - tip) / (2.0 * tan_half)).clamp(1.0, oal_mm));
+                    let eff_oal = oal_mm.max(eff_lcf);
+                    let cone_upper = tip + 2.0 * eff_lcf * tan_half;
+                    let upper = cone_upper.min(sfdm_mm).max(tip + 0.05);
+                    (upper, tip, eff_lcf, eff_oal)
+                } else {
+                    let tip = raw_tpd_mm.unwrap_or(0.0).clamp(0.0, 0.95 * dc_mm);
+                    (dc_mm, tip, lcf_mm, oal_mm)
+                };
+                stickout_mm = stickout_mm.max(eff_lcf_mm).min(eff_oal_mm);
                 CutterGeometry::ChamferMill {
-                    diameter_mm: dc_mm,
+                    diameter_mm: upper_dia_mm,
                     tip_diameter_mm: tip_mm,
                     included_angle_deg: included_deg,
-                    flute_length_mm: lcf_mm,
-                    overall_length_mm: oal_mm,
+                    flute_length_mm: eff_lcf_mm,
+                    overall_length_mm: eff_oal_mm,
                     shank_diameter_mm: sfdm_mm,
                     flutes,
                 }
             }
             "drill" => {
-                let point_deg = g.sig.unwrap_or(118.0).clamp(30.0, 175.0);
+                let point_deg = sig_pos.unwrap_or(118.0).clamp(30.0, 175.0);
                 CutterGeometry::TwistDrill {
                     diameter_mm: dc_mm,
                     point_angle_deg: point_deg,
@@ -427,8 +557,9 @@ pub fn import_fusion_library_bytes(
                         .min(adj_oal);
                 let thread_angle_deg = g
                     .thread_profile_angle
-                    .or(g.sig)
-                    .or_else(|| g.ta.map(|half| 2.0 * half))
+                    .filter(|&v| v.is_finite() && v > 0.0)
+                    .or(sig_pos)
+                    .or_else(|| ta_pos.map(|half| 2.0 * half))
                     .unwrap_or(60.0)
                     .clamp(29.0, 90.0);
                 CutterGeometry::ThreadMill {
@@ -1053,5 +1184,149 @@ mod tests {
         );
         assert_eq!(presets[3].material_id, None);
         assert_eq!(presets[4].material_id, None);
+    }
+
+    #[test]
+    fn imports_fusion_engraving_sig_zero_tip_diameter_and_tapered_mills() {
+        let json = br#"{
+          "data": [
+            {
+              "type": "engraving",
+              "unit": "millimeters",
+              "description": "Carvera 20deg 0.1mm V-Bit",
+              "geometry": {"DC": 0.1, "SFDM": 3.175, "TA": 10.0, "SIG": 0.0, "LCF": 10.0, "OAL": 38.0, "NOF": 1}
+            },
+            {
+              "type": "tapered mill",
+              "unit": "millimeters",
+              "description": "Carvera 5deg R0.5 Tapered Ball",
+              "geometry": {"DC": 1.0, "RE": 0.5, "TA": 5.0, "SFDM": 3.175, "LCF": 15.0, "OAL": 38.0, "NOF": 2}
+            },
+            {
+              "type": "ball end mill",
+              "unit": "millimeters",
+              "description": "Ball With Taper TA=5",
+              "geometry": {"DC": 0.8, "TA": 5.0, "SFDM": 3.175, "LCF": 12.0, "OAL": 38.0, "NOF": 2}
+            },
+            {
+              "type": "chamfer mill",
+              "unit": "inches",
+              "description": "Imperial Chamfer Alias",
+              "geometry": {"DC": 0.25, "tip-diameter": 0.01, "SIG": 0.0, "TA": 30.0, "LCF": 0.5, "OAL": 2.0, "SFDM": 0.25, "NOF": 2}
+            },
+            {
+              "type": "tapered mill",
+              "unit": "millimeters",
+              "description": "Flat-Tip Tapered Mill",
+              "geometry": {"DC": 1.0, "RE": 0.0, "TA": 7.5, "SFDM": 6.0, "LCF": 14.0, "OAL": 50.0, "NOF": 3}
+            }
+          ]
+        }"#;
+        let report = match import_fusion_library_bytes(json, "Fusion Tapered Suite") {
+            Ok(r) => r,
+            Err(err) => panic!("fusion import failed: {err}"),
+        };
+        assert_eq!(
+            report.imported_tool_count, 5,
+            "warnings: {:?}",
+            report.warnings
+        );
+        assert!(
+            report.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            report.warnings
+        );
+
+        let by_name = |needle: &str| {
+            report
+                .library
+                .tools
+                .iter()
+                .find(|t| t.name.contains(needle))
+                .unwrap_or_else(|| panic!("missing tool '{needle}'"))
+        };
+
+        // 1. Makera Carvera 20° engraving bit (`SIG = 0` must not suppress `TA = 10`, `DC = 0.1` -> tip, upper -> 3.175)
+        match by_name("Carvera 20deg").geometry {
+            CutterGeometry::ChamferMill {
+                diameter_mm,
+                tip_diameter_mm,
+                included_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            } => {
+                assert!((tip_diameter_mm - 0.1).abs() < 1e-9);
+                assert!((included_angle_deg - 20.0).abs() < 1e-9);
+                assert!((diameter_mm - 3.175).abs() < 1e-6);
+                assert!((flute_length_mm - 10.0).abs() < 1e-9);
+                assert!((shank_diameter_mm - 3.175).abs() < 1e-9);
+                assert_eq!(flutes, 1);
+            }
+            ref other => panic!("expected ChamferMill for engraving V-bit, got {other:?}"),
+        }
+
+        // 2. Carvera 5° tapered ball nose from `"tapered mill"` with `RE = 0.5 * DC`
+        match by_name("Carvera 5deg").geometry {
+            CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            } => {
+                assert!((tip_diameter_mm - 1.0).abs() < 1e-9);
+                assert!((taper_angle_deg - 5.0).abs() < 1e-9);
+                assert!((flute_length_mm - 15.0).abs() < 1e-9);
+                assert!((shank_diameter_mm - 3.175).abs() < 1e-9);
+                assert_eq!(flutes, 2);
+            }
+            ref other => panic!("expected TaperedBallEndmill for tapered mill, got {other:?}"),
+        }
+
+        // 3. `"ball end mill"` with positive `TA = 5.0` -> `TaperedBallEndmill`
+        match by_name("Ball With Taper").geometry {
+            CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm,
+                taper_angle_deg,
+                ..
+            } => {
+                assert!((tip_diameter_mm - 0.8).abs() < 1e-9);
+                assert!((taper_angle_deg - 5.0).abs() < 1e-9);
+            }
+            ref other => panic!("expected TaperedBallEndmill for ball+TA, got {other:?}"),
+        }
+
+        // 4. Imperial `"chamfer mill"` with `"tip-diameter"` alias and `"SIG": 0` + `"TA": 30` -> 60°
+        match by_name("Imperial Chamfer").geometry {
+            CutterGeometry::ChamferMill {
+                diameter_mm,
+                tip_diameter_mm,
+                included_angle_deg,
+                ..
+            } => {
+                assert!((diameter_mm - 0.25 * MM_PER_INCH).abs() < 1e-6);
+                assert!((tip_diameter_mm - 0.01 * MM_PER_INCH).abs() < 1e-6);
+                assert!((included_angle_deg - 60.0).abs() < 1e-9);
+            }
+            ref other => panic!("expected ChamferMill for imperial chamfer, got {other:?}"),
+        }
+
+        // 5. Flat-tip `"tapered mill"` (`RE = 0`) -> `ChamferMill` with 15° included angle and 1.0 mm tip
+        match by_name("Flat-Tip Tapered").geometry {
+            CutterGeometry::ChamferMill {
+                diameter_mm,
+                tip_diameter_mm,
+                included_angle_deg,
+                ..
+            } => {
+                assert!((tip_diameter_mm - 1.0).abs() < 1e-9);
+                assert!((included_angle_deg - 15.0).abs() < 1e-9);
+                assert!(diameter_mm > 4.0 && diameter_mm <= 6.0);
+            }
+            ref other => panic!("expected ChamferMill for flat-tip tapered mill, got {other:?}"),
+        }
     }
 }

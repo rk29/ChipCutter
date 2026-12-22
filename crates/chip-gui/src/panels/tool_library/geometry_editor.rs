@@ -347,6 +347,39 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                 24,
             );
         }
+        // TODO(p49-m5): dedicated tapered ball endmill editor with derived upper diameter readout
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+        } => {
+            edit_mm_auto_tip_row(ui, "Tip Diameter", tip_diameter_mm, unit);
+            let ang_tip = "Per-side taper half-angle of the tapered ball-nose cutter (degrees)";
+            grid_row(ui, "Taper Angle", Some(ang_tip), |ui| {
+                drag_angle_deg(
+                    ui,
+                    "tapered_ball_angle",
+                    taper_angle_deg,
+                    0.5,
+                    44.0,
+                    0.25,
+                    TOOL_NUM_W,
+                );
+            });
+            edit_mm_auto_tip_row(ui, "Flute Length", flute_length_mm, unit);
+            edit_mm_auto_tip_row(ui, "Overall Length", overall_length_mm, unit);
+            edit_mm_auto_tip_row(ui, "Shank Diameter", shank_diameter_mm, unit);
+            edit_flutes_row(
+                ui,
+                "Flutes",
+                "Number of cutting flutes on the tapered ball-nose cutter",
+                flutes,
+                24,
+            );
+        }
         CutterGeometry::BullNoseEndmill {
             diameter_mm,
             corner_radius_mm,

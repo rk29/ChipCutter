@@ -127,6 +127,19 @@ impl GpuToolProfile {
                 0.0,
             ),
             CutterEnvelopeShape::Ball { .. } => (SHAPE_BALL, 0, 0.0, 0.0, 0.0, 0.0),
+            // TODO(p49-m3): pack dedicated SHAPE_TAPERED_BALL = 9 with exact tangent sphere-to-cone parameters
+            CutterEnvelopeShape::TaperedBall {
+                flat_radius_mm,
+                ball_radius_mm,
+                ..
+            } => (
+                SHAPE_BULLNOSE,
+                0,
+                flat_radius_mm as f32,
+                ball_radius_mm as f32,
+                0.0,
+                0.0,
+            ),
             CutterEnvelopeShape::Conical {
                 tip_radius_mm,
                 tan_half_angle,

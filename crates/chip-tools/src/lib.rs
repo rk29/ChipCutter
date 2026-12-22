@@ -18,7 +18,8 @@ pub use builtin::{
     starter_tslot_12mm, starter_undercut_tools,
 };
 pub use envelope::{
-    AnalyticCutterEnvelope, CutterEnvelopeShape, ToolAssemblyEnvelope, ToolAssemblyPart,
+    AnalyticCutterEnvelope, CutterEnvelopeShape, ProfileExtent, ProfileStation, ProfileZone,
+    ToolAssemblyEnvelope, ToolAssemblyPart,
 };
 pub use feeds_speeds::{
     ChipThinningHint, CuttingPreset, SurfaceCutFlags, SurfaceFinishEstimate,

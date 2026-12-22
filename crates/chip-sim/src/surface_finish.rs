@@ -393,6 +393,8 @@ fn tip_curvature_radius_for_shape(
 ) -> f64 {
     match shape {
         CutterEnvelopeShape::Ball { radius_mm } => radius_mm.max(0.1),
+        // TODO(p49-m3): full tapered-ball flank vs hemisphere curvature evaluation
+        CutterEnvelopeShape::TaperedBall { ball_radius_mm, .. } => ball_radius_mm.max(0.1),
         CutterEnvelopeShape::Lollipop {
             sphere_radius_mm, ..
         } => sphere_radius_mm.max(0.1),

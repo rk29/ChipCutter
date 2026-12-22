@@ -2471,3 +2471,256 @@ plunge_feed_mm_min = 57.69366687081206
 default_stepdown_mm = 0.8
 default_stepover_mm = 0.75
 coolant_override = "air_blast"
+
+[[tools]]
+id = "carvera_atc_t27_20deg_01mm_engrave"
+tool_number = 27
+length_offset_number = 27
+diameter_offset_number = 27
+name = '20° 0.1mm Tip 1FL V-Engraving Bit (1/8" Shank)'
+vendor = "Makera (Essential Milling Bit Set - Extended)"
+product_id = "MAKERA-ATC-V20-01"
+native_unit = "millimeter"
+spindle_direction = "cw"
+default_coolant = "disabled"
+stickout_length_mm = 16.0
+
+[tools.geometry]
+type = "chamfer_mill"
+diameter_mm = 3.175
+tip_diameter_mm = 0.1
+included_angle_deg = 20.0
+flute_length_mm = 8.75
+overall_length_mm = 38.0
+shank_diameter_mm = 3.175
+flutes = 1
+
+[[tools.presets]]
+id = "carvera_atc_v20_pcb"
+name = "FR4 PCB / G10 Fine Isolation"
+material = "G10 / FR4 / Carbon Fiber"
+material_id = "g10-carbon-fiber"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 338.36090263631297
+chipload_mm_tooth = 0.025
+lead_feed_mm_min = 270.6887221090504
+ramp_feed_mm_min = 169.18045131815649
+plunge_feed_mm_min = 112.78696754543766
+default_stepdown_mm = 0.1
+default_stepover_mm = 0.12
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_v20_al6061"
+name = "Aluminum 6061 - Fine Engraving"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
+spindle_rpm = 12531.885282826406
+surface_speed_m_min = 125.0
+cutting_feed_mm_min = 225.5739350908753
+chipload_mm_tooth = 0.018
+lead_feed_mm_min = 180.45914807270026
+ramp_feed_mm_min = 112.78696754543765
+plunge_feed_mm_min = 75.19131169695844
+default_stepdown_mm = 0.12
+default_stepover_mm = 0.12
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v20_brass"
+name = "Brass C360 - Fine Engraving"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 11529.334460200293
+surface_speed_m_min = 115.0
+cutting_feed_mm_min = 184.46935136320468
+chipload_mm_tooth = 0.016
+lead_feed_mm_min = 147.57548109056376
+ramp_feed_mm_min = 92.23467568160234
+plunge_feed_mm_min = 61.48978378773489
+default_stepdown_mm = 0.1
+default_stepover_mm = 0.12
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v20_wood"
+name = "Hardwood / Baltic Birch - Fine V-Carve"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 13534.436105452518
+surface_speed_m_min = 135.0
+cutting_feed_mm_min = 433.1019553744806
+chipload_mm_tooth = 0.032
+lead_feed_mm_min = 346.48156429958453
+ramp_feed_mm_min = 216.5509776872403
+plunge_feed_mm_min = 144.3673184581602
+default_stepdown_mm = 0.5
+default_stepover_mm = 0.18
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_v20_delrin"
+name = "Acetal / Delrin - Fine Engraving"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13033.160694139462
+surface_speed_m_min = 130.0
+cutting_feed_mm_min = 338.862178047626
+chipload_mm_tooth = 0.026
+lead_feed_mm_min = 271.0897424381008
+ramp_feed_mm_min = 169.431089023813
+plunge_feed_mm_min = 112.95405934920866
+default_stepdown_mm = 0.2
+default_stepover_mm = 0.16
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_v20_acrylic"
+name = "Acrylic (PMMA) - Fine Engraving"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12531.885282826406
+surface_speed_m_min = 125.0
+cutting_feed_mm_min = 300.76524678783375
+chipload_mm_tooth = 0.024
+lead_feed_mm_min = 240.612197430267
+ramp_feed_mm_min = 150.38262339391687
+plunge_feed_mm_min = 100.25508226261125
+default_stepdown_mm = 0.18
+default_stepover_mm = 0.15
+coolant_override = "air_blast"
+
+[[tools]]
+id = "carvera_atc_t28_5deg_r05_tapered_ball"
+tool_number = 28
+length_offset_number = 28
+diameter_offset_number = 28
+name = '5° R0.5mm (1.0mm Tip) 2FL Tapered Ball Nose (1/8" Shank)'
+vendor = "Makera (Essential Milling Bit Set - Extended)"
+product_id = "MAKERA-ATC-TB-R05-5DEG"
+native_unit = "millimeter"
+spindle_direction = "cw"
+default_coolant = "disabled"
+stickout_length_mm = 20.0
+
+[tools.geometry]
+type = "tapered_ball_endmill"
+tip_diameter_mm = 1.0
+taper_angle_deg = 5.0
+flute_length_mm = 15.0
+overall_length_mm = 38.0
+shank_diameter_mm = 3.175
+flutes = 2
+
+[[tools.presets]]
+id = "carvera_atc_tb5_wood"
+name = "Hardwood / Baltic Birch - 3D Relief Carving"
+material = "Hardwood / Baltic Birch Plywood"
+material_id = "hardwood-plywood"
+spindle_rpm = 14005.63499208679
+surface_speed_m_min = 44.0
+cutting_feed_mm_min = 896.3606394935546
+chipload_mm_tooth = 0.032
+lead_feed_mm_min = 717.0885115948437
+ramp_feed_mm_min = 448.1803197467773
+plunge_feed_mm_min = 298.7868798311849
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.12
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_tb5_al6061"
+name = "Aluminum 6061 - 3D Detail Finishing"
+material = "Aluminum 6061-T6"
+material_id = "aluminum-6061-t6"
+spindle_rpm = 13369.01521971921
+surface_speed_m_min = 42.0
+cutting_feed_mm_min = 401.07045659157626
+chipload_mm_tooth = 0.015
+lead_feed_mm_min = 320.856365273261
+ramp_feed_mm_min = 200.53522829578813
+plunge_feed_mm_min = 133.69015219719208
+default_stepdown_mm = 0.25
+default_stepover_mm = 0.1
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_tb5_brass"
+name = "Brass C360 - 3D Detail Finishing"
+material = "Brass C360 (Free-Machining)"
+material_id = "brass-c360"
+spindle_rpm = 12095.775674984046
+surface_speed_m_min = 38.0
+cutting_feed_mm_min = 338.6817188995533
+chipload_mm_tooth = 0.014
+lead_feed_mm_min = 270.9453751196426
+ramp_feed_mm_min = 169.34085944977664
+plunge_feed_mm_min = 112.8939062998511
+default_stepdown_mm = 0.22
+default_stepover_mm = 0.1
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_tb5_delrin"
+name = "Acetal / Delrin - 3D Finishing"
+material = "Acetal / Delrin (POM)"
+material_id = "acetal-delrin"
+spindle_rpm = 13369.01521971921
+surface_speed_m_min = 42.0
+cutting_feed_mm_min = 695.1887914253988
+chipload_mm_tooth = 0.026
+lead_feed_mm_min = 556.1510331403191
+ramp_feed_mm_min = 347.5943957126994
+plunge_feed_mm_min = 231.7295971417996
+default_stepdown_mm = 0.5
+default_stepover_mm = 0.12
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_tb5_acrylic"
+name = "Acrylic (PMMA) - 3D Finishing"
+material = "Acrylic (PMMA)"
+material_id = "acrylic-pmma"
+spindle_rpm = 12732.395447351628
+surface_speed_m_min = 40.0
+cutting_feed_mm_min = 560.2253996834716
+chipload_mm_tooth = 0.022
+lead_feed_mm_min = 448.1803197467773
+ramp_feed_mm_min = 280.1126998417358
+plunge_feed_mm_min = 186.74179989449053
+default_stepdown_mm = 0.4
+default_stepover_mm = 0.12
+coolant_override = "air_blast"
+
+[[tools.presets]]
+id = "carvera_atc_tb5_epoxy"
+name = "Epoxy / Tooling Board - 3D Carving"
+material = "Epoxy / Tooling Board"
+material_id = "epoxy-tooling-board"
+spindle_rpm = 14005.63499208679
+surface_speed_m_min = 44.0
+cutting_feed_mm_min = 840.3380995252074
+chipload_mm_tooth = 0.03
+lead_feed_mm_min = 672.270479620166
+ramp_feed_mm_min = 420.1690497626037
+plunge_feed_mm_min = 280.11269984173583
+default_stepdown_mm = 0.8
+default_stepover_mm = 0.12
+coolant_override = "disabled"
+
+[[tools.presets]]
+id = "carvera_atc_tb5_wax"
+name = "Machinable Wax - 3D / 4-Axis Carving"
+material = "Machinable Wax"
+material_id = "machinable-wax"
+spindle_rpm = 14005.63499208679
+surface_speed_m_min = 44.0
+cutting_feed_mm_min = 1008.4057194302488
+chipload_mm_tooth = 0.036
+lead_feed_mm_min = 806.7245755441991
+ramp_feed_mm_min = 504.2028597151244
+plunge_feed_mm_min = 336.13523981008296
+default_stepdown_mm = 1.2
+default_stepover_mm = 0.15
+coolant_override = "air_blast"

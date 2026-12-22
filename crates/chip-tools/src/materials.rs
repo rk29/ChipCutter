@@ -824,7 +824,8 @@ pub fn derive_preset_for_material(
         flute_len
     };
 
-    // Structural diameter governing bending stiffness (relieved neck when present)
+    // Structural diameter governing bending stiffness (relieved neck when present, or
+    // tapered core average for tapered ball endmills)
     let stiff_d = match tool.geometry {
         CutterGeometry::ThreadMill {
             neck_diameter_mm, ..
@@ -838,6 +839,21 @@ pub fn derive_preset_for_material(
         | CutterGeometry::DovetailCutter {
             neck_diameter_mm, ..
         } if neck_diameter_mm.is_finite() && neck_diameter_mm > 1e-4 => neck_diameter_mm.min(d),
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            flute_length_mm,
+            shank_diameter_mm,
+            ..
+        } => {
+            let top_d = CutterGeometry::tapered_ball_top_diameter_mm(
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+            );
+            (0.5 * (tip_diameter_mm + top_d)).max(d)
+        }
         _ => d,
     };
     let ld_ratio = (stickout / stiff_d).max(1.0);
@@ -859,6 +875,7 @@ pub fn derive_preset_for_material(
         CutterGeometry::FlatEndmill { .. } | CutterGeometry::BullNoseEndmill { .. } => 1.0,
         CutterGeometry::FaceMill { .. } => 1.1,
         CutterGeometry::BallEndmill { .. } => 0.90,
+        CutterGeometry::TaperedBallEndmill { .. } => 0.85,
         CutterGeometry::ChamferMill { .. } => 0.75,
         CutterGeometry::LollipopEndmill { .. }
         | CutterGeometry::SlotMill { .. }
@@ -906,6 +923,13 @@ pub fn derive_preset_for_material(
             let ap_hi = (0.50 * d).min(0.85 * flute_len).max(ap_lo);
             let ap = (0.25 * d * kc_scale * ap_ld_scale).clamp(ap_lo, ap_hi);
             let ae = (0.15 * d * kc_scale.clamp(0.65, 1.35)).clamp(0.08 * d, 0.25 * d);
+            (ap, ae, None)
+        }
+        CutterGeometry::TaperedBallEndmill { .. } => {
+            let ap_lo = (0.05_f64).min(flute_len);
+            let ap_hi = (0.60 * d).min(0.85 * flute_len).max(ap_lo);
+            let ap = (0.30 * d * kc_scale * ap_ld_scale).clamp(ap_lo, ap_hi);
+            let ae = (0.14 * d * kc_scale.clamp(0.65, 1.35)).clamp(0.06 * d, 0.22 * d);
             (ap, ae, None)
         }
         CutterGeometry::ChamferMill { .. } => {
@@ -997,6 +1021,7 @@ pub fn derive_preset_for_material(
         CutterGeometry::FlatEndmill { .. } | CutterGeometry::BullNoseEndmill { .. } => 1.0,
         CutterGeometry::FaceMill { .. } => 0.90,
         CutterGeometry::BallEndmill { .. } => 0.85,
+        CutterGeometry::TaperedBallEndmill { .. } => 0.82,
         CutterGeometry::ChamferMill { .. }
         | CutterGeometry::LollipopEndmill { .. }
         | CutterGeometry::SlotMill { .. }
@@ -1521,7 +1546,24 @@ mod tests {
         assert_eq!(
             representative_tools.len(),
             10,
-            "expected all 10 CutterGeometry variants in test matrix"
+            "expected all 10 starter CutterGeometry variants in test matrix"
+        );
+        let mut tapered_rep = make_test_tool(Vec::new());
+        tapered_rep.name = "5deg 1.0mm Tip Tapered Ball".to_string();
+        tapered_rep.stickout_length_mm = 20.0;
+        tapered_rep.geometry = CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 1.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        };
+        representative_tools.push(tapered_rep);
+        assert_eq!(
+            representative_tools.len(),
+            11,
+            "expected all 11 CutterGeometry variants in test matrix"
         );
 
         let mut materials = builtin_workpiece_materials();
@@ -1627,5 +1669,63 @@ mod tests {
         assert!(p_al.default_stepdown_mm < p_wood.default_stepdown_mm);
         assert!(p_long.default_stepdown_mm < p_al.default_stepdown_mm);
         assert!(p_long.chipload_mm_tooth < p_al.chipload_mm_tooth);
+    }
+
+    #[test]
+    fn derive_preset_for_tapered_ball_endmill_across_materials_and_tip_sizes() {
+        for tip_d in [0.5_f64, 1.0_f64] {
+            let mut tapered = make_test_tool(Vec::new());
+            tapered.name = format!("5deg {tip_d:.1}mm Tapered Ball");
+            tapered.stickout_length_mm = 20.0;
+            tapered.geometry = CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm: tip_d,
+                taper_angle_deg: 5.0,
+                flute_length_mm: 15.0,
+                overall_length_mm: 38.0,
+                shank_diameter_mm: 3.175,
+                flutes: 2,
+            };
+            tapered.validate().unwrap();
+
+            let mut straight_ball = tapered.clone();
+            straight_ball.name = format!("{tip_d:.1}mm Straight Ball");
+            straight_ball.geometry = CutterGeometry::BallEndmill {
+                diameter_mm: tip_d,
+                flute_length_mm: 15.0,
+                overall_length_mm: 38.0,
+                shank_diameter_mm: 3.175,
+                flutes: 2,
+            };
+
+            for mat_id in [
+                ALUMINUM_6061_T6_ID,
+                HARDWOOD_PLYWOOD_ID,
+                BRASS_C360_ID,
+                ACRYLIC_PMMA_ID,
+            ] {
+                let mat = builtin_workpiece_material_by_id(mat_id).unwrap();
+                let p_tb = derive_preset_for_material(&tapered, &mat, Some(15_000.0));
+                let p_ball = derive_preset_for_material(&straight_ball, &mat, Some(15_000.0));
+
+                assert!(p_tb.spindle_rpm.is_finite() && p_tb.spindle_rpm > 0.0);
+                assert!(p_tb.spindle_rpm <= 15_000.0 + 1e-9);
+                assert!(p_tb.cutting_feed_mm_min.is_finite() && p_tb.cutting_feed_mm_min > 0.0);
+                assert!(
+                    p_tb.default_stepdown_mm > 0.0
+                        && p_tb.default_stepdown_mm <= 0.60 * tip_d + 1e-9
+                );
+                assert!(
+                    p_tb.default_stepover_mm > 0.0
+                        && p_tb.default_stepover_mm <= 0.22 * tip_d + 1e-9
+                );
+                // Tapered stiffness bonus allows at least as much axial engagement as an equal-tip straight micro ball
+                assert!(
+                    p_tb.default_stepdown_mm >= p_ball.default_stepdown_mm - 1e-9,
+                    "tapered ball ap ({}) should be >= equal-tip straight ball ap ({}) on {mat_id}",
+                    p_tb.default_stepdown_mm,
+                    p_ball.default_stepdown_mm
+                );
+            }
+        }
     }
 }

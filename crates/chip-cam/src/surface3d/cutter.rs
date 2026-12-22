@@ -189,6 +189,23 @@ impl SurfaceCutterProfile {
         let shape = match envelope.shape() {
             CutterEnvelopeShape::Flat { radius_mm } => SurfaceCutterShape::Flat { radius_mm },
             CutterEnvelopeShape::Ball { radius_mm } => SurfaceCutterShape::Ball { radius_mm },
+            // TODO(p49-m2): exact SurfaceCutterShape::TaperedBall tangent sphere-to-cone contact
+            CutterEnvelopeShape::TaperedBall {
+                flat_radius_mm,
+                ball_radius_mm,
+                ..
+            } => {
+                if flat_radius_mm <= 1e-9 {
+                    SurfaceCutterShape::Ball {
+                        radius_mm: ball_radius_mm,
+                    }
+                } else {
+                    SurfaceCutterShape::BullNose {
+                        flat_radius_mm,
+                        corner_radius_mm: ball_radius_mm,
+                    }
+                }
+            }
             CutterEnvelopeShape::BullNose {
                 flat_radius_mm,
                 corner_radius_mm,

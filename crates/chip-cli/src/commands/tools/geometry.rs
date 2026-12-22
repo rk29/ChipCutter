@@ -210,6 +210,15 @@ pub(super) fn apply_geometry_edits(geom: &mut CutterGeometry, args: &ToolsEditAr
             overall_length_mm,
             shank_diameter_mm,
             flutes,
+        }
+        // TODO(p49-m4): support dedicated --tip-diameter and --taper-angle flags on tapered-ball tools
+        | CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: diameter_mm,
+            flute_length_mm,
+            overall_length_mm,
+            shank_diameter_mm,
+            flutes,
+            ..
         } => {
             if let Some(v) = args.diameter {
                 *diameter_mm = v;

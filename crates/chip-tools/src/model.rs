@@ -84,6 +84,15 @@ pub enum CutterGeometry {
         shank_diameter_mm: f64,
         flutes: u32,
     },
+    #[serde(rename = "tapered_ball_endmill")]
+    TaperedBallEndmill {
+        tip_diameter_mm: f64,
+        taper_angle_deg: f64,
+        flute_length_mm: f64,
+        overall_length_mm: f64,
+        shank_diameter_mm: f64,
+        flutes: u32,
+    },
     ChamferMill {
         diameter_mm: f64,
         tip_diameter_mm: f64,
@@ -159,6 +168,41 @@ pub enum CutterGeometry {
 }
 
 impl CutterGeometry {
+    /// Exact sphere-to-cone tangency point `(r_tan_mm, z_tan_mm)` above the tip `(0, 0)` for a
+    /// tapered ball-nose endmill with tip diameter `tip_diameter_mm` (`R = D_tip / 2`) and
+    /// per-side taper half-angle `taper_angle_deg` (`α`):
+    /// `r_tan = R * cos(α)`, `z_tan = R * (1 - sin(α))`.
+    #[inline]
+    pub fn tapered_ball_tangent_point_mm(tip_diameter_mm: f64, taper_angle_deg: f64) -> (f64, f64) {
+        let r = (0.5 * tip_diameter_mm).max(0.0);
+        let alpha = taper_angle_deg.clamp(0.0, 89.0).to_radians();
+        let (sin_a, cos_a) = alpha.sin_cos();
+        (r * cos_a, r * (1.0 - sin_a))
+    }
+
+    /// Analytic upper cutting diameter (`mm`) at `z = flute_length_mm` for a tapered ball-nose
+    /// endmill, capped by `shank_diameter_mm` (or the hemisphere chord diameter if
+    /// `flute_length_mm <= z_tan`).
+    #[inline]
+    pub fn tapered_ball_top_diameter_mm(
+        tip_diameter_mm: f64,
+        taper_angle_deg: f64,
+        flute_length_mm: f64,
+        shank_diameter_mm: f64,
+    ) -> f64 {
+        let r = (0.5 * tip_diameter_mm).max(0.0);
+        let r_shank = (0.5 * shank_diameter_mm).max(r);
+        let lf = flute_length_mm.max(0.0);
+        let (r_tan, z_tan) = Self::tapered_ball_tangent_point_mm(tip_diameter_mm, taper_angle_deg);
+        let r_top = if lf <= z_tan {
+            (2.0 * r * lf - lf * lf).max(0.0).sqrt().min(r_shank)
+        } else {
+            let tan_a = taper_angle_deg.clamp(0.0, 89.0).to_radians().tan();
+            (r_tan + (lf - z_tan) * tan_a).min(r_shank)
+        };
+        2.0 * r_top
+    }
+
     /// Analytic axial height of a spherical lollipop head up to the relieved neck join:
     /// `R + sqrt(R^2 - r_neck^2)`.
     #[inline]
@@ -204,6 +248,7 @@ impl CutterGeometry {
             Self::FlatEndmill { .. } => "Flat Endmill",
             Self::BullNoseEndmill { .. } => "Bull-Nose Endmill",
             Self::BallEndmill { .. } => "Ball Endmill",
+            Self::TaperedBallEndmill { .. } => "Tapered Ball Endmill",
             Self::ChamferMill { .. } => "Chamfer / Spot Mill",
             Self::TwistDrill { .. } => "Twist Drill",
             Self::FaceMill { .. } => "Face / Fly Cutter",
@@ -225,10 +270,74 @@ impl CutterGeometry {
             | Self::LollipopEndmill { diameter_mm, .. }
             | Self::SlotMill { diameter_mm, .. }
             | Self::DovetailCutter { diameter_mm, .. } => diameter_mm,
+            Self::TaperedBallEndmill {
+                tip_diameter_mm, ..
+            } => tip_diameter_mm,
             Self::FaceMill {
                 cutting_diameter_mm,
                 ..
             } => cutting_diameter_mm,
+        }
+    }
+
+    /// Tip cutting diameter (`mm`) at `z = 0` (`tip_diameter_mm` for chamfer and tapered ball-nose
+    /// cutters, `0.0` for pointed twist drills, and `cutting_diameter_mm()` otherwise).
+    pub fn tip_diameter_mm(&self) -> f64 {
+        match *self {
+            Self::ChamferMill {
+                tip_diameter_mm, ..
+            } => tip_diameter_mm.max(0.0),
+            Self::TaperedBallEndmill {
+                tip_diameter_mm, ..
+            } => tip_diameter_mm,
+            Self::TwistDrill { .. } => 0.0,
+            _ => self.cutting_diameter_mm(),
+        }
+    }
+
+    /// Maximum physical cutting diameter (`mm`) reached across `z in [0, flute_length_mm]`,
+    /// reconciled against `flute_length_mm` and `shank_diameter_mm` for tapered/conical tools.
+    pub fn max_cutting_diameter_mm(&self) -> f64 {
+        match *self {
+            Self::TaperedBallEndmill {
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+                ..
+            } => Self::tapered_ball_top_diameter_mm(
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+            ),
+            Self::ChamferMill {
+                diameter_mm,
+                tip_diameter_mm,
+                included_angle_deg,
+                flute_length_mm,
+                ..
+            } => {
+                let tip = tip_diameter_mm.clamp(0.0, diameter_mm.max(0.0));
+                let half_rad = (0.5 * included_angle_deg).clamp(1.0, 89.5).to_radians();
+                let at_flute = tip + 2.0 * flute_length_mm.max(0.0) * half_rad.tan();
+                diameter_mm.min(at_flute).max(tip)
+            }
+            Self::TwistDrill {
+                diameter_mm,
+                point_angle_deg,
+                flute_length_mm,
+                ..
+            } => {
+                let half_rad = (0.5 * point_angle_deg).clamp(5.0, 89.5).to_radians();
+                let at_flute = 2.0 * flute_length_mm.max(0.0) * half_rad.tan();
+                diameter_mm.min(at_flute).max(0.0)
+            }
+            Self::FaceMill {
+                outside_diameter_mm,
+                ..
+            } => outside_diameter_mm,
+            _ => self.cutting_diameter_mm(),
         }
     }
 
@@ -252,6 +361,9 @@ impl CutterGeometry {
             Self::BallEndmill { diameter_mm, .. } | Self::LollipopEndmill { diameter_mm, .. } => {
                 (0.5 * diameter_mm).max(0.0)
             }
+            Self::TaperedBallEndmill {
+                tip_diameter_mm, ..
+            } => (0.5 * tip_diameter_mm).max(0.0),
             _ => 0.0,
         }
     }
@@ -265,6 +377,9 @@ impl CutterGeometry {
                 flute_length_mm, ..
             }
             | Self::BallEndmill {
+                flute_length_mm, ..
+            }
+            | Self::TaperedBallEndmill {
                 flute_length_mm, ..
             }
             | Self::ChamferMill {
@@ -303,6 +418,9 @@ impl CutterGeometry {
             | Self::BallEndmill {
                 overall_length_mm, ..
             }
+            | Self::TaperedBallEndmill {
+                overall_length_mm, ..
+            }
             | Self::ChamferMill {
                 overall_length_mm, ..
             }
@@ -338,6 +456,9 @@ impl CutterGeometry {
             | Self::BallEndmill {
                 shank_diameter_mm, ..
             }
+            | Self::TaperedBallEndmill {
+                shank_diameter_mm, ..
+            }
             | Self::ChamferMill {
                 shank_diameter_mm, ..
             }
@@ -367,6 +488,7 @@ impl CutterGeometry {
             Self::FlatEndmill { flutes, .. }
             | Self::BullNoseEndmill { flutes, .. }
             | Self::BallEndmill { flutes, .. }
+            | Self::TaperedBallEndmill { flutes, .. }
             | Self::ChamferMill { flutes, .. }
             | Self::TwistDrill { flutes, .. }
             | Self::FaceMill { flutes, .. }
@@ -378,12 +500,15 @@ impl CutterGeometry {
     }
 
     /// Included tip angle in radians (`included_angle` for chamfer mills, `point_angle` for drills,
-    /// `π` for flat-bottomed cutters).
+    /// `2 * taper_angle` for tapered ball endmills, `π` for flat-bottomed cutters).
     pub fn tip_angle_rad(&self) -> f64 {
         match *self {
             Self::ChamferMill {
                 included_angle_deg, ..
             } => included_angle_deg.to_radians(),
+            Self::TaperedBallEndmill {
+                taper_angle_deg, ..
+            } => (2.0 * taper_angle_deg).to_radians(),
             Self::TwistDrill {
                 point_angle_deg, ..
             } => point_angle_deg.to_radians(),
@@ -508,6 +633,20 @@ pub enum ToolValidationError {
         name: String,
         neck_diameter_mm: f64,
         top_diameter_mm: f64,
+    },
+    #[error(
+        "tapered ball endmill '{name}' taper angle ({angle_deg}°) must satisfy 0° < angle < 45°"
+    )]
+    InvalidTaperAngle { name: String, angle_deg: f64 },
+    #[error(
+        "tapered ball endmill '{name}' dimensions invalid: tip ({tip_diameter_mm:.3} mm) must satisfy 0 < tip <= shank ({shank_diameter_mm:.3} mm) and flute length ({flute_length_mm:.3} mm) >= tangent height ({min_flute_length_mm:.3} mm)"
+    )]
+    InvalidTaperedBallDimensions {
+        name: String,
+        tip_diameter_mm: f64,
+        shank_diameter_mm: f64,
+        flute_length_mm: f64,
+        min_flute_length_mm: f64,
     },
 }
 
@@ -844,6 +983,36 @@ impl Tool {
                     });
                 }
             }
+            CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+                ..
+            } => {
+                if !taper_angle_deg.is_finite() || taper_angle_deg <= 0.0 || taper_angle_deg >= 45.0
+                {
+                    return Err(ToolValidationError::InvalidTaperAngle {
+                        name: self.name.clone(),
+                        angle_deg: taper_angle_deg,
+                    });
+                }
+                let (_, z_tan) =
+                    CutterGeometry::tapered_ball_tangent_point_mm(tip_diameter_mm, taper_angle_deg);
+                if !shank_diameter_mm.is_finite()
+                    || shank_diameter_mm <= 0.0
+                    || tip_diameter_mm > shank_diameter_mm + 1e-6
+                    || flute_length_mm + 1e-6 < z_tan
+                {
+                    return Err(ToolValidationError::InvalidTaperedBallDimensions {
+                        name: self.name.clone(),
+                        tip_diameter_mm,
+                        shank_diameter_mm,
+                        flute_length_mm,
+                        min_flute_length_mm: z_tan,
+                    });
+                }
+            }
             CutterGeometry::FlatEndmill { .. } | CutterGeometry::BallEndmill { .. } => {}
         }
 
@@ -916,4 +1085,101 @@ pub fn rank_replacement_tools(reference: &Tool, candidates: &[Tool]) -> Vec<Tool
             .then_with(|| a.id.cmp(&b.id))
     });
     ranked
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn make_tapered_ball(
+        tip_diameter_mm: f64,
+        taper_angle_deg: f64,
+        flute_length_mm: f64,
+        overall_length_mm: f64,
+        shank_diameter_mm: f64,
+        flutes: u32,
+    ) -> Tool {
+        Tool {
+            id: ToolId("tb_test".to_string()),
+            tool_number: 28,
+            length_offset_number: 28,
+            diameter_offset_number: 28,
+            name: "5° R0.5mm Tapered Ball".to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::Disabled,
+            stickout_length_mm: overall_length_mm.min(flute_length_mm.max(1.0) + 5.0),
+            geometry: CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+            },
+            presets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn tapered_ball_validation_and_serde_backward_compatibility() {
+        let valid = make_tapered_ball(1.0, 5.0, 15.0, 38.0, 3.175, 2);
+        valid.validate().unwrap();
+        assert_eq!(valid.geometry.kind_label(), "Tapered Ball Endmill");
+        assert!((valid.geometry.cutting_diameter_mm() - 1.0).abs() < 1e-12);
+        assert!((valid.geometry.tip_diameter_mm() - 1.0).abs() < 1e-12);
+        assert!((valid.geometry.corner_radius_mm() - 0.5).abs() < 1e-12);
+        assert!((valid.geometry.max_cutting_diameter_mm() - 3.175).abs() < 1e-9);
+
+        // Zero tip diameter rejected
+        assert!(matches!(
+            make_tapered_ball(0.0, 5.0, 15.0, 38.0, 3.175, 2).validate(),
+            Err(ToolValidationError::InvalidDiameter { .. })
+        ));
+        // Out-of-range taper angles rejected (0°, negative, >= 45°)
+        for bad_angle in [0.0, -2.0, 45.0, 60.0, f64::NAN] {
+            assert!(matches!(
+                make_tapered_ball(1.0, bad_angle, 15.0, 38.0, 3.175, 2).validate(),
+                Err(ToolValidationError::InvalidTaperAngle { .. })
+            ));
+        }
+        // Tip wider than shank rejected
+        assert!(matches!(
+            make_tapered_ball(4.0, 5.0, 15.0, 38.0, 3.175, 2).validate(),
+            Err(ToolValidationError::InvalidTaperedBallDimensions { .. })
+        ));
+        // Flute shorter than tangent hemisphere height rejected
+        assert!(matches!(
+            make_tapered_ball(2.0, 5.0, 0.2, 38.0, 3.175, 2).validate(),
+            Err(ToolValidationError::InvalidTaperedBallDimensions { .. })
+        ));
+        // Zero flutes rejected
+        assert!(matches!(
+            make_tapered_ball(1.0, 5.0, 15.0, 38.0, 3.175, 0).validate(),
+            Err(ToolValidationError::ZeroFlutes { .. })
+        ));
+
+        // TOML round-trip of TaperedBallEndmill & backward compatibility of legacy BallEndmill
+        let toml_tb = toml::to_string(&valid.geometry).unwrap();
+        assert!(toml_tb.contains("type = \"tapered_ball_endmill\""));
+        let decoded_tb: CutterGeometry = toml::from_str(&toml_tb).unwrap();
+        assert_eq!(decoded_tb, valid.geometry);
+
+        let legacy_ball_toml = r#"
+type = "ball_endmill"
+diameter_mm = 3.175
+flute_length_mm = 10.0
+overall_length_mm = 38.0
+shank_diameter_mm = 3.175
+flutes = 2
+"#;
+        let decoded_ball: CutterGeometry = toml::from_str(legacy_ball_toml).unwrap();
+        assert!(matches!(
+            decoded_ball,
+            CutterGeometry::BallEndmill { diameter_mm, flutes: 2, .. } if (diameter_mm - 3.175).abs() < 1e-12
+        ));
+    }
 }

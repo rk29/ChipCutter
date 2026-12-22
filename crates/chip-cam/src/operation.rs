@@ -76,7 +76,9 @@ pub fn cutter_supports_operation(geom: &CutterGeometry, op_class: ToolOperationC
                 | ToolOperationClass::Rotary2Linear
                 | ToolOperationClass::Rotary4AxisSim
         ),
-        CutterGeometry::BallEndmill { .. } => matches!(
+        CutterGeometry::BallEndmill { .. }
+        // TODO(p49-m2): refine tapered-ball operation compatibility rules
+        | CutterGeometry::TaperedBallEndmill { .. } => matches!(
             op_class,
             ToolOperationClass::Contour2D
                 | ToolOperationClass::Pocket2D

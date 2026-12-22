@@ -174,6 +174,24 @@ pub fn effective_core_diameter_mm(geom: &CutterGeometry) -> f64 {
             flutes,
             ..
         } => diameter_mm * (endmill_core_fraction(flutes) * 0.96),
+        // TODO(p49-m2): full tapered stiffness & cantilever core-diameter model
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            flute_length_mm,
+            shank_diameter_mm,
+            flutes,
+            ..
+        } => {
+            let top_d = CutterGeometry::tapered_ball_top_diameter_mm(
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+            );
+            let mid_d = 0.5 * (tip_diameter_mm + top_d);
+            mid_d * (endmill_core_fraction(flutes) * 0.96)
+        }
         CutterGeometry::ChamferMill {
             diameter_mm,
             tip_diameter_mm,

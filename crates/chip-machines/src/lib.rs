@@ -261,8 +261,8 @@ mod tests {
             machine.validate().unwrap();
             assert_eq!(
                 machine.tools.len(),
-                26,
-                "Makera machine '{}' must include all 26 unique cutters from the Essential Milling Bit Set (Extended)",
+                28,
+                "Makera machine '{}' must include all 28 unique cutters from the Essential Milling Bit Set (Extended + T27/T28 tapered bits)",
                 machine.id
             );
 
@@ -361,8 +361,25 @@ mod tests {
                     (60.0, 0.1, 1),
                     (90.0, 0.1, 2),
                     (30.0, 0.3, 1),
+                    (20.0, 0.1, 1),
                 ]
             );
+
+            let tapered_balls: Vec<(f64, f64, f64, u32)> = machine
+                .tools
+                .iter()
+                .filter_map(|t| match t.geometry {
+                    CutterGeometry::TaperedBallEndmill {
+                        tip_diameter_mm,
+                        taper_angle_deg,
+                        flute_length_mm,
+                        flutes,
+                        ..
+                    } => Some((tip_diameter_mm, taper_angle_deg, flute_length_mm, flutes)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(tapered_balls, vec![(1.0, 5.0, 15.0, 2)]);
 
             let drills: Vec<f64> = machine
                 .tools
