@@ -457,6 +457,49 @@ pub(crate) fn drop_cutter_triangle_contact_shape(
                             consider(zp - h, DVec3::new(p.x, p.y, zp));
                         }
                     }
+                    SurfaceCutterShape::TaperedBall {
+                        flat_radius_mm,
+                        ball_radius_mm,
+                        upper_radius_mm,
+                        tan_taper_angle,
+                        r_tan_mm,
+                        ..
+                    } => {
+                        let cone_slope = 1.0 / tan_taper_angle.max(1e-9);
+                        let r_join = (flat_radius_mm + r_tan_mm).min(upper_radius_mm);
+                        if slope < cone_slope - 1e-9 {
+                            // Surface inclination `φ < π/2 - α`: exact tangent contact on the spherical cap.
+                            let d_star =
+                                (flat_radius_mm + ball_radius_mm * n_xy_len).min(upper_radius_mm);
+                            let p = c_xy + u * d_star;
+                            if point_in_triangle_2d(p, v0_2, v1_2, v2_2)
+                                && let Some(h) = shape.profile_height_at_radius(d_star)
+                            {
+                                let zp = plane_z(p);
+                                consider(zp - h, DVec3::new(p.x, p.y, zp));
+                            }
+                        } else if slope > cone_slope + 1e-9 {
+                            // Surface inclination `φ > π/2 - α`: upper conical rim protects steep walls!
+                            let p = c_xy + u * upper_radius_mm;
+                            if point_in_triangle_2d(p, v0_2, v1_2, v2_2)
+                                && let Some(h) = shape.profile_height_at_radius(upper_radius_mm)
+                            {
+                                let zp = plane_z(p);
+                                consider(zp - h, DVec3::new(p.x, p.y, zp));
+                            }
+                        } else {
+                            // Exact cone-generator line contact (`φ ≈ π/2 - α`): test both tangency join and upper rim.
+                            for d_c in [r_join, upper_radius_mm] {
+                                let p = c_xy + u * d_c;
+                                if point_in_triangle_2d(p, v0_2, v1_2, v2_2)
+                                    && let Some(h) = shape.profile_height_at_radius(d_c)
+                                {
+                                    let zp = plane_z(p);
+                                    consider(zp - h, DVec3::new(p.x, p.y, zp));
+                                }
+                            }
+                        }
+                    }
                     SurfaceCutterShape::BullNose {
                         flat_radius_mm,
                         corner_radius_mm,
@@ -564,6 +607,80 @@ fn drop_cutter_edge_contact_shape(
                 let s_star = (m / (1.0 + m * m).sqrt()) * r_eff_sq.sqrt();
                 let t_star = (s_star - s0) / len2;
                 consider_t(t_star);
+            }
+        }
+        SurfaceCutterShape::TaperedBall {
+            flat_radius_mm,
+            ball_radius_mm,
+            upper_radius_mm,
+            tan_taper_angle,
+            r_tan_mm,
+            ..
+        } => {
+            // 1. Flat-zone transitions `d(t) == flat_radius_mm` (when radially dilated)
+            if flat_radius_mm > 1e-12
+                && let Some((f_lo, f_hi)) = segment_disk_interval(a2, d2, len2_sq, flat_radius_mm)
+            {
+                consider_t(f_lo);
+                consider_t(f_hi);
+            }
+
+            // 2. Sphere-to-cone tangency transitions `d(t) == flat_radius_mm + r_tan_mm`
+            let r_join = (flat_radius_mm + r_tan_mm).min(upper_radius_mm);
+            let sphere_interval = segment_disk_interval(a2, d2, len2_sq, r_join);
+            if let Some((j_lo, j_hi)) = sphere_interval {
+                consider_t(j_lo);
+                consider_t(j_hi);
+            }
+
+            // 3. Exact closed-form conical flank stationary point (`k = m * tan(alpha)`, `|k| < 1`)
+            let k = m * tan_taper_angle;
+            if k.abs() < 1.0 - 1e-12 {
+                let s_star = u_perp.abs() * k / (1.0 - k * k).sqrt();
+                let t_star = (s_star - s0) / len2;
+                consider_t(t_star);
+            }
+
+            // 4. Spherical cap stationary point: closed-form when undilated, safeguarded golden-section
+            //    on the strictly concave unimodal interval `[j_lo, j_hi]` when `flat_radius_mm > 0`.
+            if flat_radius_mm <= 1e-12 {
+                let r_eff_sq = (ball_radius_mm * ball_radius_mm - u_perp * u_perp).max(0.0);
+                if r_eff_sq > 0.0 {
+                    let s_star = (m / (1.0 + m * m).sqrt()) * r_eff_sq.sqrt();
+                    let t_star = (s_star - s0) / len2;
+                    consider_t(t_star);
+                }
+            } else if let Some((j_lo, j_hi)) = sphere_interval {
+                let lo_c = j_lo.max(t_lo);
+                let hi_c = j_hi.min(t_hi);
+                if hi_c > lo_c + 1e-12 {
+                    const INV_PHI: f64 = 0.618_033_988_749_894_9;
+                    let mut lo = lo_c;
+                    let mut hi = hi_c;
+                    let mut c = hi - INV_PHI * (hi - lo);
+                    let mut d = lo + INV_PHI * (hi - lo);
+                    let mut fc = eval(c).map_or(f64::NEG_INFINITY, |(z, _)| z);
+                    let mut fd = eval(d).map_or(f64::NEG_INFINITY, |(z, _)| z);
+                    for _ in 0..48 {
+                        if hi - lo <= 1e-12 {
+                            break;
+                        }
+                        if fc < fd {
+                            lo = c;
+                            c = d;
+                            fc = fd;
+                            d = lo + INV_PHI * (hi - lo);
+                            fd = eval(d).map_or(f64::NEG_INFINITY, |(z, _)| z);
+                        } else {
+                            hi = d;
+                            d = c;
+                            fd = fc;
+                            c = hi - INV_PHI * (hi - lo);
+                            fc = eval(c).map_or(f64::NEG_INFINITY, |(z, _)| z);
+                        }
+                    }
+                    consider_t(0.5 * (lo + hi));
+                }
             }
         }
         SurfaceCutterShape::TaperedVBit {

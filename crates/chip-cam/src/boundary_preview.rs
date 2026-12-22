@@ -344,6 +344,10 @@ fn compute_boundary_preview_signature(input: &BoundaryPreviewInput<'_>) -> u64 {
         .active_tool
         .map_or(0.0, |t| t.geometry.cutting_diameter_mm());
     tool_d.to_bits().hash(&mut h);
+    let tool_max_d = input
+        .active_tool
+        .map_or(0.0, |t| t.geometry.max_cutting_diameter_mm());
+    tool_max_d.to_bits().hash(&mut h);
 
     format!("{:?}", input.op.heights).hash(&mut h);
     format!("{:?}", input.op.rotary).hash(&mut h);

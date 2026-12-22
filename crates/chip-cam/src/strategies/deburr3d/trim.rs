@@ -335,6 +335,10 @@ fn is_station_collision_free(
     let flute_len = envelope.flute_length_mm();
     let neck_reach = envelope.effective_reach_mm();
     let tip_profile_h = envelope.tip_profile_height_mm();
+    let z_tan_crit = match envelope.shape() {
+        CutterEnvelopeShape::TaperedBall { z_tan_mm, .. } => Some(z_tan_mm),
+        _ => None,
+    };
     let max_chord_excl = sol.contact_chord_mm + wall_clearance + 0.25;
 
     for &tri_idx in cand_buf.iter() {
@@ -364,7 +368,13 @@ fn is_station_collision_free(
             z_planes[n_key] = z_hi;
             n_key += 1;
         }
-        for dz_crit in [0.0, tip_profile_h, flute_len, neck_reach] {
+        for dz_crit in [
+            0.0,
+            z_tan_crit.unwrap_or(tip_profile_h),
+            tip_profile_h,
+            flute_len,
+            neck_reach,
+        ] {
             let zc = tip.z + dz_crit;
             if zc > z_lo + 1e-5 && zc < z_hi - 1e-5 && n_key < z_planes.len() {
                 z_planes[n_key] = zc;
@@ -563,8 +573,8 @@ pub(super) fn is_air_position_clear(
 }
 
 /// Evaluates the cutter's revolved radius at height `dz` above `tip_wcs`, inflated outward in 3D by
-/// `wall_clearance` (handling Ball, Lollipop sphere + relieved neck + shank, and Conical flanks).
-fn cutter_inflated_radius_at_dz(
+/// `wall_clearance` (handling Ball, TaperedBall, Lollipop sphere + relieved neck + shank, and Conical flanks).
+pub(super) fn cutter_inflated_radius_at_dz(
     envelope: &AnalyticCutterEnvelope,
     stickout_mm: f64,
     dz: f64,
@@ -584,6 +594,35 @@ fn cutter_inflated_radius_at_dz(
                 if disc <= 0.0 { None } else { Some(disc.sqrt()) }
             } else if dz <= envelope.flute_length_mm() + 1e-6 {
                 Some(radius_mm + wc)
+            } else {
+                Some(envelope.shank_radius_mm() + wc)
+            }
+        }
+        CutterEnvelopeShape::TaperedBall {
+            flat_radius_mm,
+            ball_radius_mm,
+            upper_radius_mm,
+            taper_angle_rad,
+            tan_taper_angle,
+            z_tan_mm,
+            r_tan_mm,
+        } => {
+            let r_inf = ball_radius_mm + wc;
+            let (sin_a, cos_a) = taper_angle_rad.sin_cos();
+            let dz_tan_inf = z_tan_mm - wc * sin_a;
+            if dz <= dz_tan_inf {
+                let dy = dz - ball_radius_mm;
+                let disc = r_inf * r_inf - dy * dy;
+                if disc <= 0.0 {
+                    None
+                } else {
+                    Some(flat_radius_mm + disc.sqrt())
+                }
+            } else if dz <= envelope.flute_length_mm() + 1e-6 {
+                let radial_infl = wc / cos_a.max(0.1);
+                let r_cone =
+                    flat_radius_mm + r_tan_mm + (dz - z_tan_mm) * tan_taper_angle + radial_infl;
+                Some(r_cone.min(upper_radius_mm + wc))
             } else {
                 Some(envelope.shank_radius_mm() + wc)
             }

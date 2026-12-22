@@ -194,7 +194,8 @@ pub fn build_3d_rest_mask(
         return None;
     }
 
-    let cur_d = 2.0 * current_cutter.max_radius_mm();
+    let cur_r = current_cutter.tip_radius_mm();
+    let cur_d = 2.0 * cur_r;
     let (prev_d, prev_stock) = match &rest_cfg.mode {
         RestMachiningMode::Disabled => return None,
         RestMachiningMode::FromPreviousTool {
@@ -266,7 +267,7 @@ pub fn build_3d_rest_mask(
         &z_ref,
         &z_cur,
         0.5 * ref_d_eff + prev_stock,
-        current_cutter.max_radius_mm(),
+        cur_r,
         res,
         nx,
         ny,
@@ -293,8 +294,7 @@ pub fn build_3d_rest_mask(
     }
 
     // Dilate active rest mask by `rest_overlap + 0.25 * cur_r` for smooth lead-in/out overlap
-    let overlap_mm =
-        rest_cfg.rest_overlap.value_mm.max(0.0) + 0.25 * current_cutter.max_radius_mm();
+    let overlap_mm = rest_cfg.rest_overlap.value_mm.max(0.0) + 0.25 * cur_r;
     let dilate_cells = (overlap_mm / res).ceil() as isize;
     let mask = if dilate_cells > 0 {
         let r2 = dilate_cells * dilate_cells;

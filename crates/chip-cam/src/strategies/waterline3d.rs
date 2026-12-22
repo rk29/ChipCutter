@@ -118,6 +118,9 @@ pub fn generate_waterline3d(
     if params.adaptive_stepdown && !z_levels.is_empty() {
         let eff_corner_r = match cutter.shape {
             crate::surface3d::SurfaceCutterShape::Ball { radius_mm } => radius_mm,
+            crate::surface3d::SurfaceCutterShape::TaperedBall { ball_radius_mm, .. } => {
+                ball_radius_mm
+            }
             crate::surface3d::SurfaceCutterShape::BullNose {
                 corner_radius_mm, ..
             } => corner_radius_mm,

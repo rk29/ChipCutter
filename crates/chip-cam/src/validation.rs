@@ -123,11 +123,13 @@ pub fn validate_operation_strategy_and_rotary(
                 diameter_mm,
                 tip_diameter_mm,
                 included_angle_deg,
+                flute_length_mm,
                 ..
             } = tool.geometry
             {
-                let half_a = (0.5 * included_angle_deg).clamp(5.0, 85.0).to_radians();
-                let max_r = 0.5 * (diameter_mm - tip_diameter_mm).max(0.0);
+                let half_a = (0.5 * included_angle_deg).clamp(2.5, 85.0).to_radians();
+                let cone_r_span = flute_length_mm.max(0.1) * half_a.tan();
+                let max_r = (0.5 * (diameter_mm - tip_diameter_mm).max(0.0)).min(cone_r_span);
                 let req_r = p.tip_offset.value_mm.max(0.0) * half_a.tan()
                     + p.chamfer_width.value_mm.max(0.0);
                 if req_r > max_r + 1e-3 {
@@ -559,6 +561,18 @@ pub fn validate_operation_undercut_depth(
             {
                 issues.push(CamValidationIssue::error(format!(
                     "Dovetail cutter relieved neck length ({neck_length_mm:.3} mm) is shorter than total cut depth ({total_depth:.3} mm)."
+                )));
+            }
+            (
+                _,
+                CutterGeometry::TaperedBallEndmill {
+                    flute_length_mm,
+                    taper_angle_deg,
+                    ..
+                },
+            ) if *flute_length_mm + 1e-4 < total_depth => {
+                issues.push(CamValidationIssue::warning(format!(
+                    "Tapered ball endmill ({taper_angle_deg:.2}° taper) flute length ({flute_length_mm:.3} mm) is shallower than total cut depth ({total_depth:.3} mm); upper shank may rub steep walls."
                 )));
             }
             _ => {}

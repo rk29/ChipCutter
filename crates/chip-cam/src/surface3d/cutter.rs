@@ -64,6 +64,7 @@ impl AssemblyClearanceSpec {
 /// Minkowski dilation inside [`AnalyticCutterEnvelope::with_stock_allowance`]:
 /// - `Flat(R)` ⊕ `Disk(s_r)` = `Flat(R + s_r)`
 /// - `Ball(R)` ⊕ `Disk(s_r)` = `BullNose(flat = s_r, corner = R)` (preserves exact `h(0) = 0` on flats!)
+/// - `TaperedBall(r_flat, R, r_top, α)` ⊕ `Disk(s_r)` = `TaperedBall(r_flat + s_r, R, r_top + s_r, α)`
 /// - `BullNose(r0, rc)` ⊕ `Disk(s_r)` = `BullNose(r0 + s_r, rc)`
 /// - `TaperedVBit(r0, r1, α)` ⊕ `Disk(s_r)` = `TaperedVBit(r0 + s_r, r1 + s_r, α)`
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +74,18 @@ pub enum SurfaceCutterShape {
     },
     Ball {
         radius_mm: f64,
+    },
+    /// Tapered ball-nose endmill (`TaperedBallEndmill`) with exact `C^1` tangent sphere-to-cone
+    /// join at `(flat_radius_mm + r_tan_mm, z_tan_mm)` and full upper cutting radius
+    /// `upper_radius_mm` at `flute_length_mm`.
+    TaperedBall {
+        flat_radius_mm: f64,
+        ball_radius_mm: f64,
+        upper_radius_mm: f64,
+        taper_angle_rad: f64,
+        tan_taper_angle: f64,
+        z_tan_mm: f64,
+        r_tan_mm: f64,
     },
     BullNose {
         flat_radius_mm: f64,
@@ -86,11 +99,138 @@ pub enum SurfaceCutterShape {
 }
 
 impl SurfaceCutterShape {
-    /// Maximum horizontal contact radius (`mm`) of this shape.
+    /// Derives the canonical [`SurfaceCutterShape`] directly from [`AnalyticCutterEnvelope`]
+    /// so every dilation/shrink transformation stays single-source-of-truth with `chip-tools`.
+    pub fn from_envelope(envelope: &AnalyticCutterEnvelope) -> Self {
+        match envelope.shape() {
+            CutterEnvelopeShape::Flat { radius_mm } => Self::Flat { radius_mm },
+            CutterEnvelopeShape::Ball { radius_mm } => Self::Ball { radius_mm },
+            CutterEnvelopeShape::TaperedBall {
+                flat_radius_mm,
+                ball_radius_mm,
+                upper_radius_mm,
+                taper_angle_rad,
+                tan_taper_angle,
+                z_tan_mm,
+                r_tan_mm,
+            } => Self::TaperedBall {
+                flat_radius_mm,
+                ball_radius_mm,
+                upper_radius_mm,
+                taper_angle_rad,
+                tan_taper_angle,
+                z_tan_mm,
+                r_tan_mm,
+            },
+            CutterEnvelopeShape::BullNose {
+                flat_radius_mm,
+                corner_radius_mm,
+            } => Self::BullNose {
+                flat_radius_mm,
+                corner_radius_mm,
+            },
+            CutterEnvelopeShape::Conical {
+                tip_radius_mm,
+                upper_radius_mm,
+                half_angle_rad,
+                ..
+            } => {
+                if upper_radius_mm - tip_radius_mm <= 1e-6 {
+                    Self::Flat {
+                        radius_mm: upper_radius_mm,
+                    }
+                } else {
+                    Self::TaperedVBit {
+                        tip_radius_mm,
+                        upper_radius_mm,
+                        half_angle_rad,
+                    }
+                }
+            }
+            CutterEnvelopeShape::Face {
+                flat_radius_mm,
+                corner_radius_mm,
+                ..
+            } => {
+                if corner_radius_mm <= 1e-6 {
+                    Self::Flat {
+                        radius_mm: flat_radius_mm,
+                    }
+                } else {
+                    Self::BullNose {
+                        flat_radius_mm,
+                        corner_radius_mm,
+                    }
+                }
+            }
+            CutterEnvelopeShape::ThreadMill {
+                cutting_radius_mm, ..
+            } => Self::Flat {
+                radius_mm: cutting_radius_mm,
+            },
+            CutterEnvelopeShape::Lollipop {
+                flat_radius_mm,
+                sphere_radius_mm,
+                ..
+            } => {
+                if flat_radius_mm <= 1e-9 {
+                    Self::Ball {
+                        radius_mm: sphere_radius_mm,
+                    }
+                } else {
+                    Self::BullNose {
+                        flat_radius_mm,
+                        corner_radius_mm: sphere_radius_mm,
+                    }
+                }
+            }
+            CutterEnvelopeShape::SlotMill {
+                flat_radius_mm,
+                cutting_radius_mm,
+                corner_radius_mm,
+                ..
+            } => {
+                if corner_radius_mm <= 1e-6 {
+                    Self::Flat {
+                        radius_mm: cutting_radius_mm,
+                    }
+                } else {
+                    Self::BullNose {
+                        flat_radius_mm,
+                        corner_radius_mm,
+                    }
+                }
+            }
+            CutterEnvelopeShape::Dovetail {
+                bottom_radius_mm,
+                corner_radius_mm,
+                ..
+            } => {
+                if corner_radius_mm <= 1e-6 {
+                    Self::Flat {
+                        radius_mm: bottom_radius_mm,
+                    }
+                } else {
+                    Self::BullNose {
+                        flat_radius_mm: (bottom_radius_mm - corner_radius_mm).max(0.0),
+                        corner_radius_mm,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Maximum horizontal contact radius (`mm`) of this shape (full upper cutting radius at
+    /// `flute_length_mm` for tapered cutters so BVH queries and overhang guards protect steep walls).
     #[inline]
     pub fn max_radius_mm(&self) -> f64 {
         match *self {
             Self::Flat { radius_mm } | Self::Ball { radius_mm } => radius_mm,
+            Self::TaperedBall {
+                flat_radius_mm,
+                upper_radius_mm,
+                ..
+            } => upper_radius_mm.max(flat_radius_mm),
             Self::BullNose {
                 flat_radius_mm,
                 corner_radius_mm,
@@ -100,6 +240,23 @@ impl SurfaceCutterShape {
                 upper_radius_mm,
                 ..
             } => upper_radius_mm.max(tip_radius_mm),
+        }
+    }
+
+    /// Effective tip/corner radius (`mm`) governing corner-fillet reach and 3D rest-machining
+    /// morphological erosion (`flat_radius_mm + ball_radius_mm` for `TaperedBall`, `max_radius_mm`
+    /// for cylindrical/ball/bull-nose cutters).
+    #[inline]
+    pub fn tip_radius_mm(&self) -> f64 {
+        match *self {
+            Self::TaperedBall {
+                flat_radius_mm,
+                ball_radius_mm,
+                upper_radius_mm,
+                ..
+            } => (flat_radius_mm + ball_radius_mm).min(upper_radius_mm),
+            Self::TaperedVBit { tip_radius_mm, .. } => tip_radius_mm,
+            _ => self.max_radius_mm(),
         }
     }
 
@@ -119,6 +276,33 @@ impl SurfaceCutterShape {
                 } else {
                     let rc = r.min(radius_mm);
                     Some(radius_mm - (radius_mm * radius_mm - rc * rc).max(0.0).sqrt())
+                }
+            }
+            Self::TaperedBall {
+                flat_radius_mm,
+                ball_radius_mm,
+                upper_radius_mm,
+                tan_taper_angle,
+                z_tan_mm,
+                r_tan_mm,
+                ..
+            } => {
+                if r > upper_radius_mm + 1e-9 {
+                    None
+                } else if r <= flat_radius_mm {
+                    Some(0.0)
+                } else {
+                    let rc = r.min(upper_radius_mm);
+                    let r_join = flat_radius_mm + r_tan_mm;
+                    if rc <= r_join {
+                        let dr = (rc - flat_radius_mm).min(ball_radius_mm);
+                        Some(
+                            ball_radius_mm
+                                - (ball_radius_mm * ball_radius_mm - dr * dr).max(0.0).sqrt(),
+                        )
+                    } else {
+                        Some(z_tan_mm + (rc - r_join) / tan_taper_angle.max(1e-9))
+                    }
                 }
             }
             Self::BullNose {
@@ -151,7 +335,7 @@ impl SurfaceCutterShape {
                     Some(0.0)
                 } else {
                     let tan_a = half_angle_rad.tan().max(1e-9);
-                    Some((r - tip_radius_mm) / tan_a)
+                    Some((r.min(upper_radius_mm) - tip_radius_mm) / tan_a)
                 }
             }
         }
@@ -185,123 +369,8 @@ impl SurfaceCutterProfile {
     ) -> Self {
         let envelope = AnalyticCutterEnvelope::from_geometry(geom)
             .with_stock_allowance(stock_radial_mm, stock_axial_mm);
-        let flute_length_mm = envelope.flute_length_mm().max(1.0);
-        let shape = match envelope.shape() {
-            CutterEnvelopeShape::Flat { radius_mm } => SurfaceCutterShape::Flat { radius_mm },
-            CutterEnvelopeShape::Ball { radius_mm } => SurfaceCutterShape::Ball { radius_mm },
-            // TODO(p49-m2): exact SurfaceCutterShape::TaperedBall tangent sphere-to-cone contact
-            CutterEnvelopeShape::TaperedBall {
-                flat_radius_mm,
-                ball_radius_mm,
-                ..
-            } => {
-                if flat_radius_mm <= 1e-9 {
-                    SurfaceCutterShape::Ball {
-                        radius_mm: ball_radius_mm,
-                    }
-                } else {
-                    SurfaceCutterShape::BullNose {
-                        flat_radius_mm,
-                        corner_radius_mm: ball_radius_mm,
-                    }
-                }
-            }
-            CutterEnvelopeShape::BullNose {
-                flat_radius_mm,
-                corner_radius_mm,
-            } => SurfaceCutterShape::BullNose {
-                flat_radius_mm,
-                corner_radius_mm,
-            },
-            CutterEnvelopeShape::Conical {
-                tip_radius_mm,
-                upper_radius_mm,
-                half_angle_rad,
-                ..
-            } => {
-                if upper_radius_mm - tip_radius_mm <= 1e-6 {
-                    SurfaceCutterShape::Flat {
-                        radius_mm: upper_radius_mm,
-                    }
-                } else {
-                    SurfaceCutterShape::TaperedVBit {
-                        tip_radius_mm,
-                        upper_radius_mm,
-                        half_angle_rad,
-                    }
-                }
-            }
-            CutterEnvelopeShape::Face {
-                flat_radius_mm,
-                corner_radius_mm,
-                ..
-            } => {
-                if corner_radius_mm <= 1e-6 {
-                    SurfaceCutterShape::Flat {
-                        radius_mm: flat_radius_mm,
-                    }
-                } else {
-                    SurfaceCutterShape::BullNose {
-                        flat_radius_mm,
-                        corner_radius_mm,
-                    }
-                }
-            }
-            CutterEnvelopeShape::ThreadMill {
-                cutting_radius_mm, ..
-            } => SurfaceCutterShape::Flat {
-                radius_mm: cutting_radius_mm,
-            },
-            CutterEnvelopeShape::Lollipop {
-                flat_radius_mm,
-                sphere_radius_mm,
-                ..
-            } => {
-                if flat_radius_mm <= 1e-9 {
-                    SurfaceCutterShape::Ball {
-                        radius_mm: sphere_radius_mm,
-                    }
-                } else {
-                    SurfaceCutterShape::BullNose {
-                        flat_radius_mm,
-                        corner_radius_mm: sphere_radius_mm,
-                    }
-                }
-            }
-            CutterEnvelopeShape::SlotMill {
-                flat_radius_mm,
-                cutting_radius_mm,
-                corner_radius_mm,
-                ..
-            } => {
-                if corner_radius_mm <= 1e-6 {
-                    SurfaceCutterShape::Flat {
-                        radius_mm: cutting_radius_mm,
-                    }
-                } else {
-                    SurfaceCutterShape::BullNose {
-                        flat_radius_mm,
-                        corner_radius_mm,
-                    }
-                }
-            }
-            CutterEnvelopeShape::Dovetail {
-                bottom_radius_mm,
-                corner_radius_mm,
-                ..
-            } => {
-                if corner_radius_mm <= 1e-6 {
-                    SurfaceCutterShape::Flat {
-                        radius_mm: bottom_radius_mm,
-                    }
-                } else {
-                    SurfaceCutterShape::BullNose {
-                        flat_radius_mm: (bottom_radius_mm - corner_radius_mm).max(0.0),
-                        corner_radius_mm,
-                    }
-                }
-            }
-        };
+        let flute_length_mm = envelope.flute_length_mm();
+        let shape = SurfaceCutterShape::from_envelope(&envelope);
 
         Self {
             shape,
@@ -349,31 +418,7 @@ impl SurfaceCutterProfile {
             return *self;
         }
         let envelope = self.envelope.with_stock_allowance(sr, 0.0);
-        let shape = match self.shape {
-            SurfaceCutterShape::Flat { radius_mm } => SurfaceCutterShape::Flat {
-                radius_mm: radius_mm + sr,
-            },
-            SurfaceCutterShape::Ball { radius_mm } => SurfaceCutterShape::BullNose {
-                flat_radius_mm: sr,
-                corner_radius_mm: radius_mm,
-            },
-            SurfaceCutterShape::BullNose {
-                flat_radius_mm,
-                corner_radius_mm,
-            } => SurfaceCutterShape::BullNose {
-                flat_radius_mm: flat_radius_mm + sr,
-                corner_radius_mm,
-            },
-            SurfaceCutterShape::TaperedVBit {
-                tip_radius_mm,
-                upper_radius_mm,
-                half_angle_rad,
-            } => SurfaceCutterShape::TaperedVBit {
-                tip_radius_mm: tip_radius_mm + sr,
-                upper_radius_mm: upper_radius_mm + sr,
-                half_angle_rad,
-            },
-        };
+        let shape = SurfaceCutterShape::from_envelope(&envelope);
         let assembly = self.assembly.map(|mut asm| {
             asm.shank_radius_mm += sr;
             asm.holder_nut_radius_mm += sr;
@@ -396,43 +441,8 @@ impl SurfaceCutterProfile {
         if s <= 1e-9 {
             return *self;
         }
-        let shape = match self.shape {
-            SurfaceCutterShape::Flat { radius_mm } => SurfaceCutterShape::Flat {
-                radius_mm: (radius_mm - s).max(0.05),
-            },
-            SurfaceCutterShape::Ball { radius_mm } => SurfaceCutterShape::Ball {
-                radius_mm: (radius_mm - s).max(0.05),
-            },
-            SurfaceCutterShape::BullNose {
-                flat_radius_mm,
-                corner_radius_mm,
-            } => {
-                if flat_radius_mm >= s {
-                    SurfaceCutterShape::BullNose {
-                        flat_radius_mm: flat_radius_mm - s,
-                        corner_radius_mm,
-                    }
-                } else {
-                    let rem = s - flat_radius_mm;
-                    SurfaceCutterShape::Ball {
-                        radius_mm: (corner_radius_mm - rem).max(0.05),
-                    }
-                }
-            }
-            SurfaceCutterShape::TaperedVBit {
-                tip_radius_mm,
-                upper_radius_mm,
-                half_angle_rad,
-            } => {
-                let new_upper = (upper_radius_mm - s).max(0.05);
-                let new_tip = (tip_radius_mm - s).max(0.0).min(new_upper);
-                SurfaceCutterShape::TaperedVBit {
-                    tip_radius_mm: new_tip,
-                    upper_radius_mm: new_upper,
-                    half_angle_rad,
-                }
-            }
-        };
+        let envelope = self.envelope.with_radial_shrink(s);
+        let shape = SurfaceCutterShape::from_envelope(&envelope);
         let assembly = self.assembly.map(|mut asm| {
             asm.shank_radius_mm = (asm.shank_radius_mm - s).max(0.05);
             asm.holder_nut_radius_mm = (asm.holder_nut_radius_mm - s).max(0.05);
@@ -445,7 +455,7 @@ impl SurfaceCutterProfile {
             flute_length_mm: self.flute_length_mm,
             stock_axial_mm: self.stock_axial_mm,
             assembly,
-            envelope: self.envelope.with_radial_shrink(s),
+            envelope,
         }
     }
 
@@ -459,6 +469,13 @@ impl SurfaceCutterProfile {
     #[inline]
     pub fn max_radius_mm(&self) -> f64 {
         self.shape.max_radius_mm()
+    }
+
+    /// Effective tip/corner contact radius (`mm`) governing corner-fillet reach and 3D rest-mask
+    /// morphological erosion.
+    #[inline]
+    pub fn tip_radius_mm(&self) -> f64 {
+        self.shape.tip_radius_mm()
     }
 
     /// Maximum horizontal clearance radius (`mm`) across the full revolved assembly (flutes,
@@ -567,34 +584,62 @@ mod tests {
                 shank_diameter_mm: 8.0,
                 flutes: 2,
             },
+            CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm: 1.0,
+                taper_angle_deg: 5.0,
+                flute_length_mm: 15.0,
+                overall_length_mm: 38.0,
+                shank_diameter_mm: 3.175,
+                flutes: 2,
+            },
         ];
 
         let shrink = 0.25;
         for geom in cases {
             let base = SurfaceCutterProfile::from_tool_geometry(&geom, 0.0, 0.0);
+            let dilated = base.with_extra_radial_margin(0.2);
             let shrunk = base.with_radial_shrink(shrink);
-            assert!(
-                approx_eq(
-                    shrunk.max_radius_mm(),
-                    shrunk.envelope().cutting_radius_mm(),
-                    1e-9
-                ),
-                "shrunk envelope cutting_radius_mm ({}) must match shape max_radius_mm ({}) for {geom:?}",
-                shrunk.envelope().cutting_radius_mm(),
-                shrunk.max_radius_mm(),
-            );
-            // Tip height at shrunk radius must match between shape and envelope
-            let r_test = shrunk.max_radius_mm() * 0.8;
-            let h_shape = shrunk.profile_height_at_radius(r_test).unwrap();
-            let h_env = shrunk.envelope().profile_dz_at_radius(r_test).unwrap();
-            assert!(
-                approx_eq(h_shape, h_env, 1e-9),
-                "profile height mismatch at r={r_test} for {geom:?}: shape={h_shape} env={h_env}"
-            );
-            // Points beyond shrunk radius (inside unshrunk radius) must return None on both
-            let r_outside = shrunk.max_radius_mm() + 0.1;
-            assert!(shrunk.profile_height_at_radius(r_outside).is_none());
-            assert!(shrunk.envelope().profile_dz_at_radius(r_outside).is_none());
+            for prof in [base, dilated, shrunk] {
+                assert!(
+                    approx_eq(
+                        prof.max_radius_mm(),
+                        prof.envelope().cutting_radius_mm(),
+                        1e-9
+                    ),
+                    "envelope cutting_radius_mm ({}) must match shape max_radius_mm ({}) for {geom:?}",
+                    prof.envelope().cutting_radius_mm(),
+                    prof.max_radius_mm(),
+                );
+                for frac in [0.0, 0.25, 0.5, 0.8, 1.0] {
+                    let r_test = prof.max_radius_mm() * frac;
+                    let h_shape = prof.profile_height_at_radius(r_test).unwrap();
+                    let h_env = prof.envelope().profile_dz_at_radius(r_test).unwrap();
+                    assert!(
+                        approx_eq(h_shape, h_env, 1e-9),
+                        "profile height mismatch at r={r_test} for {geom:?}: shape={h_shape} env={h_env}"
+                    );
+                }
+                let r_outside = prof.max_radius_mm() + 0.1;
+                assert!(prof.profile_height_at_radius(r_outside).is_none());
+                assert!(prof.envelope().profile_dz_at_radius(r_outside).is_none());
+            }
         }
+    }
+
+    #[test]
+    fn micro_flute_length_below_1mm_is_preserved_without_clamping() {
+        let micro_v = CutterGeometry::ChamferMill {
+            diameter_mm: 3.175,
+            tip_diameter_mm: 0.1,
+            included_angle_deg: 20.0,
+            flute_length_mm: 0.6,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 1,
+        };
+        let prof = SurfaceCutterProfile::from_tool_geometry(&micro_v, 0.0, 0.0);
+        assert!(approx_eq(prof.flute_length_mm, 0.6, 1e-9));
+        let expected_upper_r = 0.05 + 0.6 * 10.0_f64.to_radians().tan();
+        assert!(approx_eq(prof.max_radius_mm(), expected_upper_r, 1e-9));
     }
 }

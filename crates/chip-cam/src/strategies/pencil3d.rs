@@ -167,7 +167,7 @@ pub fn generate_pencil3d(
         &z_ref,
         &z_cur,
         ref_cutter.max_radius_mm(),
-        cutter.max_radius_mm(),
+        cutter.tip_radius_mm(),
         cell,
         nx,
         ny,

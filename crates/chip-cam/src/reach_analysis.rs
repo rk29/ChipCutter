@@ -14,7 +14,7 @@ use std::{
 use chip_cad::{CadDocument, CurveKind, EdgeId, FaceId, SurfaceKind, expand_coaxial_hole_faces};
 use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DVec3, RigidFrame3};
 use chip_sketch::{SketchEntity, SketchLayer};
-use chip_tools::{CutterGeometry, Tool, ToolAssemblyEnvelope};
+use chip_tools::{AnalyticCutterEnvelope, CutterGeometry, Tool, ToolAssemblyEnvelope};
 
 use crate::setup::{ResolvedSetup, Setup, resolve_sketch_world_frame_with_doc};
 
@@ -165,6 +165,12 @@ pub fn compute_reach_cache_key(
 
     tool.id.0.hash(&mut h);
     tool.geometry.cutting_diameter_mm().to_bits().hash(&mut h);
+    tool.geometry.tip_diameter_mm().to_bits().hash(&mut h);
+    tool.geometry
+        .max_cutting_diameter_mm()
+        .to_bits()
+        .hash(&mut h);
+    tool.geometry.tip_angle_rad().to_bits().hash(&mut h);
     tool.geometry.flute_length_mm().to_bits().hash(&mut h);
     tool.geometry.shank_diameter_mm().to_bits().hash(&mut h);
     effective_non_rubbing_reach_mm(tool).to_bits().hash(&mut h);
@@ -202,8 +208,11 @@ pub fn analyze_machinability_reach(
     resolved_setup: &ResolvedSetup,
     tool: &Tool,
 ) -> ReachAnalysisResult {
+    let envelope = AnalyticCutterEnvelope::from_geometry(&tool.geometry);
     let tool_d = tool.geometry.cutting_diameter_mm().max(1e-6);
     let tool_r = 0.5 * tool_d;
+    let max_cut_d = tool.geometry.max_cutting_diameter_mm().max(tool_d);
+    let is_tapered_ball = matches!(tool.geometry, CutterGeometry::TaperedBallEndmill { .. });
     let flute_len = tool.geometry.flute_length_mm().max(0.0);
     let effective_reach = effective_non_rubbing_reach_mm(tool);
     let stickout = tool.stickout_length_mm.max(flute_len);
@@ -212,6 +221,16 @@ pub fn analyze_machinability_reach(
         (tool_d - CORNER_FIT_TOL_MM).max(0.0)
     } else {
         tool_d + CORNER_FIT_TOL_MM
+    };
+    let clearance_diameter_at_depth = |depth_mm: f64| -> f64 {
+        if !is_tapered_ball {
+            return tool_d;
+        }
+        let dz = depth_mm.max(0.0);
+        let r_at_dz = envelope
+            .assembly_radius_at_dz(dz)
+            .unwrap_or(0.5 * max_cut_d);
+        (2.0 * r_at_dz).max(tool_d)
     };
 
     let frame = &resolved_setup.frame;
@@ -339,15 +358,29 @@ pub fn analyze_machinability_reach(
         let dia_mm = 2.0 * radius_mm;
 
         if is_full_hole {
-            if dia_mm < hole_min_d {
+            let hole_depth = group_z_span_wcs(&group, cad_doc, &tris_by_face, frame);
+            let eff_hole_tool_d = clearance_diameter_at_depth(hole_depth);
+            let eff_hole_min_d = if is_drill {
+                (eff_hole_tool_d - CORNER_FIT_TOL_MM).max(0.0)
+            } else {
+                eff_hole_tool_d + CORNER_FIT_TOL_MM
+            };
+            if dia_mm < eff_hole_min_d {
                 result.narrow_slot_count += 1;
-                let detail = format!("Hole Dia {:.3} mm < cutter Dia {:.3} mm", dia_mm, tool_d);
+                let detail = if is_tapered_ball && eff_hole_tool_d > tool_d + 1e-4 {
+                    format!(
+                        "Hole Dia {:.3} mm < tapered cutter Dia {:.3} mm at {:.2} mm depth",
+                        dia_mm, eff_hole_tool_d, hole_depth
+                    )
+                } else {
+                    format!("Hole Dia {:.3} mm < cutter Dia {:.3} mm", dia_mm, tool_d)
+                };
                 for &gfid in &group {
                     record_face_issue(
                         gfid,
                         ReachIssueKind::NarrowSlotBlocked,
                         dia_mm,
-                        tool_d,
+                        eff_hole_tool_d,
                         detail.clone(),
                     );
                 }
@@ -451,12 +484,13 @@ pub fn analyze_machinability_reach(
                 continue;
             }
             let gap = 0.5 * (gap_ab + gap_ba);
-            if gap >= tool_d + CORNER_FIT_TOL_MM {
-                continue;
-            }
-            // Check Z overlap and lateral overlap along tangent_a
+            // Check Z overlap before comparing against depth-dependent tapered envelope diameter
             let z_ov = a.z_max.min(b.z_max) - a.z_min.max(b.z_min);
             if z_ov < 0.1 {
+                continue;
+            }
+            let slot_tool_d = clearance_diameter_at_depth(z_ov);
+            if gap >= slot_tool_d + CORNER_FIT_TOL_MM {
                 continue;
             }
             // Project b's tangent span onto a.tangent_wcs (opposite orientation since normals oppose)
@@ -497,19 +531,26 @@ pub fn analyze_machinability_reach(
 
             if flagged_slot_pairs.insert((a.face_id, b.face_id)) {
                 result.narrow_slot_count += 1;
-                let detail = format!("Slot width {:.3} mm < cutter Dia {:.3} mm", gap, tool_d);
+                let detail = if is_tapered_ball && slot_tool_d > tool_d + 1e-4 {
+                    format!(
+                        "Slot width {:.3} mm < tapered cutter Dia {:.3} mm at {:.2} mm depth",
+                        gap, slot_tool_d, z_ov
+                    )
+                } else {
+                    format!("Slot width {:.3} mm < cutter Dia {:.3} mm", gap, tool_d)
+                };
                 record_face_issue(
                     a.face_id,
                     ReachIssueKind::NarrowSlotBlocked,
                     gap,
-                    tool_d,
+                    slot_tool_d,
                     detail.clone(),
                 );
                 record_face_issue(
                     b.face_id,
                     ReachIssueKind::NarrowSlotBlocked,
                     gap,
-                    tool_d,
+                    slot_tool_d,
                     detail,
                 );
             }
@@ -746,6 +787,46 @@ pub fn analyze_machinability_reach(
     }
 
     result
+}
+
+fn group_z_span_wcs(
+    group: &[FaceId],
+    cad_doc: &CadDocument,
+    tris_by_face: &[Vec<([DVec3; 3], DVec3)>],
+    frame: &RigidFrame3,
+) -> f64 {
+    let mut z_min = f64::INFINITY;
+    let mut z_max = f64::NEG_INFINITY;
+    for &fid in group {
+        if let Some(tris) = tris_by_face.get(fid.0 as usize)
+            && !tris.is_empty()
+        {
+            for (verts, _) in tris {
+                for &v in verts {
+                    let z = frame.world_to_local_point(v).z;
+                    z_min = z_min.min(z);
+                    z_max = z_max.max(z);
+                }
+            }
+        } else if let Some(face) = cad_doc.face(fid)
+            && face.aabb_mm.is_valid()
+        {
+            for x in [face.aabb_mm.min.x, face.aabb_mm.max.x] {
+                for y in [face.aabb_mm.min.y, face.aabb_mm.max.y] {
+                    for z in [face.aabb_mm.min.z, face.aabb_mm.max.z] {
+                        let lz = frame.world_to_local_point(DVec3::new(x, y, z)).z;
+                        z_min = z_min.min(lz);
+                        z_max = z_max.max(lz);
+                    }
+                }
+            }
+        }
+    }
+    if z_min.is_finite() && z_max.is_finite() {
+        (z_max - z_min).max(0.0)
+    } else {
+        0.0
+    }
 }
 
 fn face_min_z_wcs(

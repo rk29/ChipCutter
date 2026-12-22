@@ -33,18 +33,25 @@ fn generate_edge_chamfer(
     builder: &mut ToolpathBuilder,
 ) -> Result<(), CamError> {
     // Extract chamfer cutter cone geometry (`included_angle = 2θ`, `tip_diameter`, `outer_diameter`)
-    let (outer_dia_mm, tip_dia_mm, included_deg) = match ctx.tool.geometry {
+    let (outer_dia_mm, tip_dia_mm, included_deg, flute_length_mm) = match ctx.tool.geometry {
         CutterGeometry::ChamferMill {
             diameter_mm,
             tip_diameter_mm,
             included_angle_deg,
+            flute_length_mm,
             ..
-        } => (diameter_mm, tip_diameter_mm, included_angle_deg),
+        } => (
+            diameter_mm,
+            tip_diameter_mm,
+            included_angle_deg,
+            flute_length_mm,
+        ),
         CutterGeometry::TwistDrill {
             diameter_mm,
             point_angle_deg,
+            flute_length_mm,
             ..
-        } => (diameter_mm, 0.0, point_angle_deg),
+        } => (diameter_mm, 0.0, point_angle_deg, flute_length_mm),
         _ => {
             return Err(CamError::InvalidChamferGeometry {
                 reason: format!(
@@ -55,7 +62,7 @@ fn generate_edge_chamfer(
         }
     };
 
-    if !(10.0..178.0).contains(&included_deg) {
+    if !(5.0..178.0).contains(&included_deg) {
         return Err(CamError::InvalidChamferGeometry {
             reason: format!("invalid included cutter angle {included_deg:.1}°"),
         });
@@ -69,7 +76,8 @@ fn generate_edge_chamfer(
             reason: "must be >= 0.0 mm",
         });
     }
-    let max_flute_radial = 0.5 * (outer_dia_mm - tip_dia_mm).max(0.0);
+    let max_flute_radial = (0.5 * (outer_dia_mm - tip_dia_mm).max(0.0))
+        .min(flute_length_mm.max(0.1) * theta_rad.tan());
     let retract_z = ctx.safe_retract_z();
 
     // Collect chamfer targets from either `ModeledChamfer` faces or sharp `Contour` / `PlanarFace` edges!

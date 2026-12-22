@@ -39,16 +39,17 @@ pub fn solve_deburr_tool_tip(
             diameter_mm,
             tip_diameter_mm,
             included_angle_deg,
+            flute_length_mm,
             ..
         } => {
             if sample.is_underside || b.z <= 0.05 {
                 return None;
             }
-            let alpha = (0.5 * included_angle_deg).clamp(5.0, 85.0).to_radians();
+            let alpha = (0.5 * included_angle_deg).clamp(2.5, 85.0).to_radians();
             let (sin_a, cos_a) = alpha.sin_cos();
             let tan_a = (sin_a / cos_a).max(1e-6);
-            let r_upper = 0.5 * diameter_mm;
             let r_tip = 0.5 * tip_diameter_mm;
+            let r_upper = (0.5 * diameter_mm).min(r_tip + flute_length_mm.max(0.1) * tan_a);
 
             // Outward material normal of the conical flank facing `out_xy`:
             // n_cone = cos(alpha) * out_xy + sin(alpha) * +Z
@@ -107,6 +108,38 @@ pub fn solve_deburr_tool_tip(
                 return None;
             }
             let r = 0.5 * diameter_mm;
+            let d_bevel = chamfer_width_mm * sin_phi;
+            if d_bevel >= r * 0.85 {
+                return None;
+            }
+            let p_bevel = sample.pos_wcs - b * d_bevel;
+            let p_center = p_bevel + b * r;
+            let tip_wcs = DVec3::new(p_center.x, p_center.y, p_center.z - r);
+            let contact_chord_mm = (2.0 * r * d_bevel).max(0.0).sqrt().max(chamfer_width_mm);
+
+            Some(DeburrContactSolution {
+                tip_wcs,
+                bevel_point_wcs: p_bevel,
+                bevel_normal_wcs: b,
+                outward_xy: out_xy,
+                contact_chord_mm,
+            })
+        }
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            ..
+        } => {
+            if sample.is_underside || b.z <= 0.05 {
+                return None;
+            }
+            let alpha = taper_angle_deg.clamp(0.05, 85.0).to_radians();
+            // Tangent contact sits on the spherical cap iff `b.z >= sin(alpha)` (otherwise the
+            // widening tapered flank would strike the edge above the sphere-to-cone join).
+            if b.z < alpha.sin() {
+                return None;
+            }
+            let r = 0.5 * tip_diameter_mm;
             let d_bevel = chamfer_width_mm * sin_phi;
             if d_bevel >= r * 0.85 {
                 return None;

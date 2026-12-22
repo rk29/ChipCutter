@@ -151,10 +151,44 @@ const fn endmill_core_fraction(flutes: u32) -> f64 {
     }
 }
 
+/// Computes the exact Castigliano stiffness-equivalent uniform core diameter (`mm`) of a
+/// linearly tapered fluted section of length `flute_length_mm` expanding from `d_tip_core` up to
+/// `d_top_core` (reaching `d_top_core` at axial height `z_taper_end <= flute_length_mm`, followed
+/// by a constant-diameter fluted section `d_top_core` over `[z_taper_end, flute_length_mm]`).
+///
+/// Exact cantilever integral:
+/// `∫_0^{z_t} x^2 / d(x)^4 dx = z_t^3 / (3 * d0 * d1^3)` plus
+/// `∫_{z_t}^L x^2 / d1^4 dx = (L^3 - z_t^3) / (3 * d1^4)`.
+#[inline]
+fn tapered_equivalent_core_diameter_mm(
+    d_tip_core: f64,
+    d_top_core: f64,
+    z_taper_end_mm: f64,
+    flute_length_mm: f64,
+) -> f64 {
+    let d0 = d_tip_core.max(1e-3);
+    let d1 = d_top_core.max(d0);
+    let l = flute_length_mm.max(1e-6);
+    if (d1 - d0).abs() <= 1e-9 || z_taper_end_mm <= 1e-6 {
+        return d1;
+    }
+    let zt = z_taper_end_mm.clamp(0.0, l);
+    let l3 = l * l * l;
+    let zt3 = zt * zt * zt;
+    let compliance_factor = zt3 / (d0 * d1.powi(3)) + (l3 - zt3).max(0.0) / d1.powi(4);
+    if compliance_factor > 1e-18 {
+        (l3 / compliance_factor).powf(0.25)
+    } else {
+        d0
+    }
+}
+
 /// Computes the flute-count-aware effective bending core diameter (`mm`) for any [`CutterGeometry`].
 ///
 /// - Endmills use flute-count core fractions (`1FL ≈ 0.54*D`, `2FL ≈ 0.62*D`, `3FL ≈ 0.72*D`,
 ///   `4+FL ≈ 0.78*D`).
+/// - Tapered ball endmills integrate exact linear-taper cantilever stiffness from `tip_diameter_mm`
+///   up to `tapered_ball_top_diameter_mm` along `flute_length_mm`.
 /// - Relieved-neck cutters (`ThreadMill`, `LollipopEndmill`, `SlotMill`, `DovetailCutter`)
 ///   return `neck_diameter_mm`, which governs cantilever compliance and bending stress.
 pub fn effective_core_diameter_mm(geom: &CutterGeometry) -> f64 {
@@ -174,7 +208,6 @@ pub fn effective_core_diameter_mm(geom: &CutterGeometry) -> f64 {
             flutes,
             ..
         } => diameter_mm * (endmill_core_fraction(flutes) * 0.96),
-        // TODO(p49-m2): full tapered stiffness & cantilever core-diameter model
         CutterGeometry::TaperedBallEndmill {
             tip_diameter_mm,
             taper_angle_deg,
@@ -183,14 +216,28 @@ pub fn effective_core_diameter_mm(geom: &CutterGeometry) -> f64 {
             flutes,
             ..
         } => {
+            let core_frac = endmill_core_fraction(flutes) * 0.96;
+            let tip_d = tip_diameter_mm.max(1e-3);
             let top_d = CutterGeometry::tapered_ball_top_diameter_mm(
-                tip_diameter_mm,
+                tip_d,
                 taper_angle_deg,
                 flute_length_mm,
                 shank_diameter_mm,
             );
-            let mid_d = 0.5 * (tip_diameter_mm + top_d);
-            mid_d * (endmill_core_fraction(flutes) * 0.96)
+            let (r_tan, z_tan) =
+                CutterGeometry::tapered_ball_tangent_point_mm(tip_d, taper_angle_deg);
+            let tan_a = taper_angle_deg
+                .clamp(0.05, 85.0)
+                .to_radians()
+                .tan()
+                .max(1e-6);
+            let z_top = (z_tan + (0.5 * top_d - r_tan).max(0.0) / tan_a).min(flute_length_mm);
+            tapered_equivalent_core_diameter_mm(
+                tip_d * core_frac,
+                top_d * core_frac,
+                z_top,
+                flute_length_mm,
+            )
         }
         CutterGeometry::ChamferMill {
             diameter_mm,
@@ -351,6 +398,95 @@ fn build_cantilever_segments(tool: &Tool) -> Vec<BeamSegment> {
             if stickout > neck_end + 1e-6 {
                 segs.push(BeamSegment {
                     z_start_mm: neck_end,
+                    z_end_mm: stickout,
+                    diameter_mm: d_shank,
+                });
+            }
+        }
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            flute_length_mm: geom_loc,
+            shank_diameter_mm,
+            flutes,
+            ..
+        } => {
+            let core_frac = endmill_core_fraction(flutes) * 0.96;
+            let tip_d = tip_diameter_mm.max(1e-3);
+            let top_d = CutterGeometry::tapered_ball_top_diameter_mm(
+                tip_d,
+                taper_angle_deg,
+                geom_loc,
+                shank_diameter_mm,
+            );
+            let (r_tan, z_tan) =
+                CutterGeometry::tapered_ball_tangent_point_mm(tip_d, taper_angle_deg);
+            let tan_a = taper_angle_deg
+                .clamp(0.05, 85.0)
+                .to_radians()
+                .tan()
+                .max(1e-6);
+            if flute_len > 1e-6 {
+                const N_TAPER_SEGS: usize = 24;
+                let dz = flute_len / (N_TAPER_SEGS as f64);
+                for i in 0..N_TAPER_SEGS {
+                    let z0 = (i as f64) * dz;
+                    let z1 = ((i + 1) as f64) * dz;
+                    let zm = 0.5 * (z0 + z1);
+                    let outer_d = if zm <= z_tan {
+                        tip_d
+                    } else {
+                        (2.0 * (r_tan + (zm - z_tan) * tan_a)).clamp(tip_d, top_d)
+                    };
+                    segs.push(BeamSegment {
+                        z_start_mm: z0,
+                        z_end_mm: z1,
+                        diameter_mm: (outer_d * core_frac).clamp(1e-3, d_shank),
+                    });
+                }
+            }
+            if stickout > flute_len + 1e-6 {
+                segs.push(BeamSegment {
+                    z_start_mm: flute_len,
+                    z_end_mm: stickout,
+                    diameter_mm: d_shank,
+                });
+            }
+        }
+        CutterGeometry::ChamferMill {
+            diameter_mm,
+            tip_diameter_mm,
+            included_angle_deg,
+            flutes,
+            ..
+        } => {
+            let core_frac = endmill_core_fraction(flutes).max(0.65);
+            let d_max = diameter_mm.max(1e-3);
+            let d_tip = tip_diameter_mm.max(0.20 * d_max).min(d_max);
+            let tan_half = (0.5 * included_angle_deg)
+                .clamp(1.0, 89.0)
+                .to_radians()
+                .tan()
+                .max(1e-6);
+            if flute_len > 1e-6 {
+                const N_TAPER_SEGS: usize = 24;
+                let dz = flute_len / (N_TAPER_SEGS as f64);
+                for i in 0..N_TAPER_SEGS {
+                    let z0 = (i as f64) * dz;
+                    let z1 = ((i + 1) as f64) * dz;
+                    let zm = 0.5 * (z0 + z1);
+                    let outer_d =
+                        (tip_diameter_mm.max(0.0) + 2.0 * zm * tan_half).clamp(d_tip, d_max);
+                    segs.push(BeamSegment {
+                        z_start_mm: z0,
+                        z_end_mm: z1,
+                        diameter_mm: (outer_d * core_frac).clamp(1e-3, d_shank),
+                    });
+                }
+            }
+            if stickout > flute_len + 1e-6 {
+                segs.push(BeamSegment {
+                    z_start_mm: flute_len,
                     z_end_mm: stickout,
                     diameter_mm: d_shank,
                 });
@@ -932,6 +1068,73 @@ mod tests {
                 geom.kind_label()
             );
         }
+
+        // TaperedBallEndmill integrates exact Castigliano tapered-beam equivalent core diameter
+        // strictly between tip core and top core, and far stiffer than a straight micro ball nose.
+        let tb_geom = CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 1.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        };
+        let straight_ball_geom = CutterGeometry::BallEndmill {
+            diameter_mm: 1.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        };
+        let d_core_tb = effective_core_diameter_mm(&tb_geom);
+        let d_core_sb = effective_core_diameter_mm(&straight_ball_geom);
+        let d_core_shank_ball = 3.175 * 0.62 * 0.96;
+        assert!(
+            d_core_tb > d_core_sb * 2.0 && d_core_tb < d_core_shank_ball,
+            "tapered ball core ({d_core_tb}) must sit well above straight Ø1 ball ({d_core_sb}) and below full shank core ({d_core_shank_ball})"
+        );
+
+        let make_tool = |id: &str, stickout: f64, geometry: CutterGeometry| Tool {
+            id: ToolId(id.to_string()),
+            tool_number: 28,
+            length_offset_number: 28,
+            diameter_offset_number: 28,
+            name: id.to_string(),
+            vendor: None,
+            product_id: None,
+            native_unit: DisplayUnit::Millimeter,
+            spindle_direction: SpindleDirection::Cw,
+            default_coolant: CoolantMode::AirBlast,
+            stickout_length_mm: stickout,
+            geometry,
+            presets: Vec::new(),
+        };
+        let tb_tool = make_tool("t28_tapered", 20.0, tb_geom.clone());
+        let sb_tool = make_tool("straight_1mm_ball", 20.0, straight_ball_geom);
+        let tb_long = make_tool("t28_long", 50.0, tb_geom);
+
+        let r_tb = cantilever_deflection_and_stress(&tb_tool, 5.0, 0.5, false);
+        let r_sb = cantilever_deflection_and_stress(&sb_tool, 5.0, 0.5, false);
+        let r_tb_long = cantilever_deflection_and_stress(&tb_long, 5.0, 0.5, false);
+
+        assert!(
+            r_tb.tip_deflection_mm * 10.0 < r_sb.tip_deflection_mm,
+            "5° tapered ball ({:.5} mm) must be >10x stiffer than straight Ø1 ball ({:.5} mm)",
+            r_tb.tip_deflection_mm,
+            r_sb.tip_deflection_mm
+        );
+        assert!(
+            r_tb.max_bending_stress_mpa < r_sb.max_bending_stress_mpa,
+            "5° tapered ball peak stress ({:.1} MPa) must be lower than straight Ø1 ball ({:.1} MPa)",
+            r_tb.max_bending_stress_mpa,
+            r_sb.max_bending_stress_mpa
+        );
+        assert!(
+            r_tb_long.tip_deflection_mm > r_tb.tip_deflection_mm * 2.0,
+            "excessive stickout must still increase tapered ball deflection (short={:.5}, long={:.5})",
+            r_tb.tip_deflection_mm,
+            r_tb_long.tip_deflection_mm
+        );
     }
 
     #[test]

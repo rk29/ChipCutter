@@ -28,6 +28,21 @@ pub fn stepover_for_cusp_height(
             let h = cusp_mm.clamp(0.0005, 0.9 * r);
             2.0 * (2.0 * r * h - h * h).max(0.0).sqrt()
         }
+        SurfaceCutterShape::TaperedBall {
+            ball_radius_mm,
+            tan_taper_angle,
+            z_tan_mm,
+            r_tan_mm,
+            ..
+        } => {
+            let r = ball_radius_mm.max(1e-4);
+            let h = cusp_mm.max(0.0005);
+            if h <= z_tan_mm {
+                2.0 * (2.0 * r * h - h * h).max(0.0).sqrt()
+            } else {
+                2.0 * (r_tan_mm + (h - z_tan_mm) * tan_taper_angle.max(1e-6))
+            }
+        }
         SurfaceCutterShape::BullNose {
             corner_radius_mm, ..
         } => {
@@ -201,6 +216,7 @@ pub fn simplify_3d_polyline_gouge_safe(
     let convex_dip_tol = tol.min(0.002);
     let r_tip = match cutter.shape {
         SurfaceCutterShape::Ball { radius_mm } => radius_mm,
+        SurfaceCutterShape::TaperedBall { ball_radius_mm, .. } => ball_radius_mm,
         SurfaceCutterShape::BullNose {
             corner_radius_mm, ..
         } => corner_radius_mm,

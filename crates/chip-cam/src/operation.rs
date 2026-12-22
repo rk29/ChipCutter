@@ -76,9 +76,7 @@ pub fn cutter_supports_operation(geom: &CutterGeometry, op_class: ToolOperationC
                 | ToolOperationClass::Rotary2Linear
                 | ToolOperationClass::Rotary4AxisSim
         ),
-        CutterGeometry::BallEndmill { .. }
-        // TODO(p49-m2): refine tapered-ball operation compatibility rules
-        | CutterGeometry::TaperedBallEndmill { .. } => matches!(
+        CutterGeometry::BallEndmill { .. } | CutterGeometry::TaperedBallEndmill { .. } => matches!(
             op_class,
             ToolOperationClass::Contour2D
                 | ToolOperationClass::Pocket2D
@@ -95,7 +93,7 @@ pub fn cutter_supports_operation(geom: &CutterGeometry, op_class: ToolOperationC
         CutterGeometry::ChamferMill {
             included_angle_deg, ..
         } => match op_class {
-            ToolOperationClass::VCarve => (10.0..=160.0).contains(included_angle_deg),
+            ToolOperationClass::VCarve => (5.0..=160.0).contains(included_angle_deg),
             ToolOperationClass::Chamfer
             | ToolOperationClass::Trace
             | ToolOperationClass::Drill

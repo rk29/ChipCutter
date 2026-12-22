@@ -38,13 +38,19 @@ pub fn generate_vcarve(
     params: &VCarveParams,
     builder: &mut ToolpathBuilder,
 ) -> Result<(), CamError> {
-    let (outer_dia_mm, tip_dia_mm, included_deg) = match ctx.tool.geometry {
+    let (outer_dia_mm, tip_dia_mm, included_deg, flute_length_mm) = match ctx.tool.geometry {
         CutterGeometry::ChamferMill {
             diameter_mm,
             tip_diameter_mm,
             included_angle_deg,
+            flute_length_mm,
             ..
-        } => (diameter_mm, tip_diameter_mm, included_angle_deg),
+        } => (
+            diameter_mm,
+            tip_diameter_mm,
+            included_angle_deg,
+            flute_length_mm,
+        ),
         _ => {
             return Err(CamError::IncompatibleTool {
                 op_name: ctx.op.name.clone(),
@@ -55,11 +61,11 @@ pub fn generate_vcarve(
         }
     };
 
-    if !(10.0..=160.0).contains(&included_deg) {
+    if !(5.0..=160.0).contains(&included_deg) {
         return Err(CamError::InvalidParameter {
             param: "vcarve.included_angle_deg",
             value: included_deg,
-            reason: "V-Bit included angle must be between 10° and 160°",
+            reason: "V-Bit included angle must be between 5° and 160°",
         });
     }
 
@@ -67,7 +73,9 @@ pub fn generate_vcarve(
     let tan_theta = theta_rad.tan().max(1e-6);
     let r_tip = (0.5 * tip_dia_mm).max(0.0);
     let r_cutter_max = (0.5 * outer_dia_mm).max(r_tip + 0.05);
-    let max_cone_depth = ((r_cutter_max - r_tip).max(0.05)) / tan_theta;
+    let max_cone_depth = (((r_cutter_max - r_tip).max(0.05)) / tan_theta)
+        .min(flute_length_mm.max(0.1))
+        .max(0.05);
 
     // 1. Collect closed source regions (`PlanarFace` outer+islands and closed `Contour` loops)
     let raw_regions = collect_source_vcarve_regions(ctx)?;

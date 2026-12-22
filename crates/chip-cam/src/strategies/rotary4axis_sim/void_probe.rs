@@ -13,6 +13,7 @@ use super::strip_eval::mesh_max_radius_clear;
 fn cutter_corner_radius_mm(cutter: &SurfaceCutterProfile) -> f64 {
     match cutter.shape {
         SurfaceCutterShape::Ball { radius_mm } => radius_mm,
+        SurfaceCutterShape::TaperedBall { ball_radius_mm, .. } => ball_radius_mm,
         SurfaceCutterShape::BullNose {
             corner_radius_mm, ..
         } => corner_radius_mm,

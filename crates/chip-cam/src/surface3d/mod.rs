@@ -524,4 +524,199 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn tapered_ball_drop_cutter_exact_sphere_cone_steep_wall_edge_and_minkowski() {
+        // Carvera T28 5° tapered ball nose: Ø1.0 mm tip (R=0.5), 5° per-side taper, 15 mm LOC, Ø3.175 shank
+        let tb_geom = CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 1.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        };
+        let tb = SurfaceCutterProfile::from_tool_geometry(&tb_geom, 0.0, 0.0);
+        let r_ball = 0.5_f64;
+        let alpha = 5.0_f64.to_radians();
+        let r_tan = r_ball * alpha.cos();
+        let z_tan = r_ball * (1.0 - alpha.sin());
+        let r_upper = tb.max_radius_mm();
+        assert!(
+            r_upper > 1.5 && r_upper <= 1.5875 + 1e-9,
+            "tapered ball max_radius_mm must reflect full upper cone radius, got {r_upper}"
+        );
+
+        let make_tilted_plane = |angle_deg: f64| -> SurfaceMesh3D {
+            let slope = angle_deg.to_radians().tan();
+            let x0 = -5.0;
+            let x1 = 15.0;
+            let z0 = slope * x0;
+            let z1 = slope * x1;
+            SurfaceMesh3D::from_raw_triangles(&[
+                [
+                    DVec3::new(x0, -10.0, z0),
+                    DVec3::new(x1, -10.0, z1),
+                    DVec3::new(x1, 10.0, z1),
+                ],
+                [
+                    DVec3::new(x0, -10.0, z0),
+                    DVec3::new(x1, 10.0, z1),
+                    DVec3::new(x0, 10.0, z0),
+                ],
+            ])
+        };
+
+        // 1. Flat horizontal plane (`0°`): exact `z_tip == 0.0`
+        let flat = make_tilted_plane(0.0);
+        let z_flat = drop_cutter_z(&flat, &tb, 5.0, 0.0, -100.0).unwrap();
+        assert!(approx_eq(z_flat, 0.0, 1e-9), "flat got {z_flat}");
+
+        // 2. Gentle 30° slope (`< 90° - 5° = 85°`): exact spherical cap contact
+        // `z_tip = z_plane(x) + R * (sec(30°) - 1)`
+        let ramp30 = make_tilted_plane(30.0);
+        let x_q = 5.0;
+        let expected_30 =
+            x_q * 30.0_f64.to_radians().tan() + r_ball * (1.0 / 30.0_f64.to_radians().cos() - 1.0);
+        let z_30 = drop_cutter_z(&ramp30, &tb, x_q, 0.0, -100.0).unwrap();
+        assert!(
+            (z_30 - expected_30).abs() < 1e-9,
+            "30° ramp expected {expected_30}, got {z_30}"
+        );
+
+        // 3. Exact tangent 85° slope (`== 90° - 5°`): line contact along cone generator
+        let ramp85 = make_tilted_plane(85.0);
+        let slope85 = 85.0_f64.to_radians().tan();
+        let expected_85 = (x_q + r_tan) * slope85 - z_tan;
+        let z_85 = drop_cutter_z(&ramp85, &tb, x_q, 0.0, -100.0).unwrap();
+        assert!(
+            (z_85 - expected_85).abs() < 1e-7,
+            "85° tangent ramp expected {expected_85}, got {z_85}"
+        );
+
+        // 4. Steep 88° wall (`> 85°`): upper cone rim `r_upper` governs contact — zero gouge!
+        let ramp88 = make_tilted_plane(88.0);
+        let slope88 = 88.0_f64.to_radians().tan();
+        let h_upper = tb.profile_height_at_radius(r_upper).unwrap();
+        let expected_88 = (x_q + r_upper) * slope88 - h_upper;
+        let z_88 = drop_cutter_z(&ramp88, &tb, x_q, 0.0, -100.0).unwrap();
+        assert!(
+            (z_88 - expected_88).abs() < 1e-7,
+            "88° steep wall expected {expected_88}, got {z_88}"
+        );
+
+        // 5. 90° vertical wall cliff (`x <= 0, z = 10`, vertical face at `x = 0, z ∈ [0..10]`, floor `z = 0`):
+        // Tapered flank MUST stand off so `0` wall points are gouged!
+        let cliff = SurfaceMesh3D::from_raw_triangles(&[
+            // Top plateau `x ∈ [-10..0], z = 10`
+            [
+                DVec3::new(-10.0, -10.0, 10.0),
+                DVec3::new(0.0, -10.0, 10.0),
+                DVec3::new(0.0, 10.0, 10.0),
+            ],
+            [
+                DVec3::new(-10.0, -10.0, 10.0),
+                DVec3::new(0.0, 10.0, 10.0),
+                DVec3::new(-10.0, 10.0, 10.0),
+            ],
+            // Vertical 90° wall at `x = 0, z ∈ [0..10]`
+            [
+                DVec3::new(0.0, -10.0, 0.0),
+                DVec3::new(0.0, 10.0, 0.0),
+                DVec3::new(0.0, 10.0, 10.0),
+            ],
+            [
+                DVec3::new(0.0, -10.0, 0.0),
+                DVec3::new(0.0, 10.0, 10.0),
+                DVec3::new(0.0, -10.0, 10.0),
+            ],
+            // Lower floor `x ∈ [0..10], z = 0`
+            [
+                DVec3::new(0.0, -10.0, 0.0),
+                DVec3::new(10.0, -10.0, 0.0),
+                DVec3::new(10.0, 10.0, 0.0),
+            ],
+            [
+                DVec3::new(0.0, -10.0, 0.0),
+                DVec3::new(10.0, 10.0, 0.0),
+                DVec3::new(0.0, 10.0, 0.0),
+            ],
+        ]);
+        for &x_off in &[0.25_f64, 0.45, 0.6, 0.9, 1.2, 1.5, 2.0] {
+            let z_tip = drop_cutter_z(&cliff, &tb, x_off, 0.0, -100.0).unwrap();
+            let expected_wall = if let Some(h) = tb.profile_height_at_radius(x_off) {
+                (10.0 - h).max(0.0)
+            } else {
+                0.0
+            };
+            assert!(
+                (z_tip - expected_wall).abs() < 1e-9,
+                "90° cliff at x={x_off}: expected {expected_wall:.6}, got {z_tip:.6}"
+            );
+            // Verify ZERO gouge against every sample point along the vertical wall `(0, 0, zw)`
+            for k in 0..=20 {
+                let zw = 0.5 * (k as f64);
+                let dz = zw - z_tip;
+                if dz >= 0.0 && dz <= tb.flute_length_mm {
+                    let r_cutter = tb.envelope().cutting_radius_at_dz(dz).unwrap();
+                    assert!(
+                        x_off >= r_cutter - 1e-8,
+                        "GOUGE on 90° wall at x={x_off}, zw={zw}: cutter radius {r_cutter} > {x_off}"
+                    );
+                }
+            }
+        }
+        // Confirm tapered ball stands off significantly higher at `x = 0.8` than a straight Ø1 ball
+        let straight_ball = SurfaceCutterProfile::from_tool_geometry(&make_ball(1.0), 0.0, 0.0);
+        let z_tb_08 = drop_cutter_z(&cliff, &tb, 0.8, 0.0, -100.0).unwrap();
+        let z_sb_08 = drop_cutter_z(&cliff, &straight_ball, 0.8, 0.0, -100.0).unwrap();
+        assert!(z_tb_08 > 5.0 && z_sb_08 < 1e-9);
+
+        // 6. Sharp convex sloped edge + horizontal Minkowski radial & axial stock-to-leave dilation
+        let ridge = SurfaceMesh3D::from_raw_triangles(&[[
+            DVec3::new(0.0, 0.0, 10.0),
+            DVec3::new(10.0, 0.0, 10.0),
+            DVec3::new(5.0, 0.0, 0.0),
+        ]]);
+        let sr = 0.25;
+        let sz = 0.15;
+        let tb_stock = SurfaceCutterProfile::from_tool_geometry(&tb_geom, sr, sz);
+        // On flat plane at z=0: `z_tip == sz` exact (zero axial shift from radial stock!)
+        let z_flat_stock = drop_cutter_z(&flat, &tb_stock, 5.0, 0.0, -100.0).unwrap();
+        assert!(
+            (z_flat_stock - sz).abs() < 1e-9,
+            "Minkowski flat expected {sz}, got {z_flat_stock}"
+        );
+        // On horizontal ridge at y = 0.5 (inside `sr + r_tan`):
+        let y_s = 0.5;
+        let expected_ridge_sphere = 10.0 - tb_stock.profile_height_at_radius(y_s).unwrap() + sz;
+        let z_ridge_s = drop_cutter_z(&ridge, &tb_stock, 5.0, y_s, -100.0).unwrap();
+        assert!(
+            (z_ridge_s - expected_ridge_sphere).abs() < 1e-8,
+            "Minkowski ridge (sphere zone) expected {expected_ridge_sphere}, got {z_ridge_s}"
+        );
+        // On horizontal ridge at y = 1.1 (on conical flank `> sr + r_tan`):
+        let y_c = 1.1;
+        let expected_ridge_cone = 10.0 - tb_stock.profile_height_at_radius(y_c).unwrap() + sz;
+        let z_ridge_c = drop_cutter_z(&ridge, &tb_stock, 5.0, y_c, -100.0).unwrap();
+        assert!(
+            (z_ridge_c - expected_ridge_cone).abs() < 1e-8,
+            "Minkowski ridge (cone zone) expected {expected_ridge_cone}, got {z_ridge_c}"
+        );
+
+        // 7. Cusp stepover uses `ball_radius_mm` in sphere zone and transitions cleanly to cone flank
+        let step_small = super::stepover_for_cusp_height(&tb, 0.01, 0.5);
+        let expected_step_small = 2.0 * (2.0 * r_ball * 0.01 - 0.01 * 0.01_f64).sqrt();
+        assert!(
+            (step_small - expected_step_small).abs() < 1e-9,
+            "sphere cusp stepover expected {expected_step_small}, got {step_small}"
+        );
+        let cusp_deep = z_tan + 0.5;
+        let step_deep = super::stepover_for_cusp_height(&tb, cusp_deep, 0.5);
+        let expected_step_deep = 2.0 * (r_tan + 0.5 * alpha.tan());
+        assert!(
+            (step_deep - expected_step_deep).abs() < 1e-9,
+            "cone cusp stepover expected {expected_step_deep}, got {step_deep}"
+        );
+    }
 }

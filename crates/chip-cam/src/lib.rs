@@ -144,6 +144,9 @@ pub use workholding::{
 };
 
 #[cfg(test)]
+mod tapered_strategy_tests;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use chip_cad::{CadKernel, MonstertruckKernel, SurfaceKind, find_same_diameter_holes};

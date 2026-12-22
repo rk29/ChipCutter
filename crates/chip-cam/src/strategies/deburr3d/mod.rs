@@ -156,6 +156,7 @@ pub fn generate_deburr3d(
             diameter_mm,
             tip_diameter_mm,
             included_angle_deg,
+            flute_length_mm,
             ..
         } => {
             if params.allow_underside_back_chamfer {
@@ -164,8 +165,10 @@ pub fn generate_deburr3d(
                         .to_string(),
                 });
             }
-            let half_a = (0.5 * included_angle_deg).clamp(5.0, 85.0).to_radians();
-            let max_flute_radial = 0.5 * (diameter_mm - tip_diameter_mm).max(0.0);
+            let half_a = (0.5 * included_angle_deg).clamp(2.5, 85.0).to_radians();
+            let cone_r_span = flute_length_mm.max(0.1) * half_a.tan();
+            let max_flute_radial =
+                (0.5 * (diameter_mm - tip_diameter_mm).max(0.0)).min(cone_r_span);
             if tip_offset * half_a.tan() + chamfer_w > max_flute_radial + 1e-3 {
                 return Err(CamError::InvalidChamferGeometry {
                     reason: format!(
@@ -175,7 +178,7 @@ pub fn generate_deburr3d(
                 });
             }
         }
-        CutterGeometry::BallEndmill { .. } => {
+        CutterGeometry::BallEndmill { .. } | CutterGeometry::TaperedBallEndmill { .. } => {
             if params.allow_underside_back_chamfer {
                 return Err(CamError::InvalidChamferGeometry {
                     reason: "Underside back-chamfering requires a Lollipop Endmill cutter."
@@ -431,5 +434,61 @@ mod tests {
             flutes: 4,
         };
         assert!(solve_deburr_tool_tip(&s_under, &thick_lolli, 0.5, 0.75, 0.15, true).is_none());
+
+        // 4. 5° Tapered Ball Endmill (`tip = 2.0`, `R = 1.0`, `w = 0.25`):
+        //    Accepts top-side 90° edge (`b.z = 0.7071 >= sin(5°)`), rejects underside and near-vertical edges.
+        let tb = CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 2.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 6.0,
+            flutes: 2,
+        };
+        let sol_tb = solve_deburr_tool_tip(&s, &tb, 0.25, 0.0, 0.15, false).unwrap();
+        let d_bevel_tb = 0.25 * std::f64::consts::FRAC_1_SQRT_2;
+        let expected_tb_c = s.pos_wcs + s.bisector_out * (1.0 - d_bevel_tb);
+        assert!(approx_eq(sol_tb.tip_wcs.x, expected_tb_c.x, 1e-6));
+        assert!(approx_eq(sol_tb.tip_wcs.z, expected_tb_c.z - 1.0, 1e-6));
+        assert!(solve_deburr_tool_tip(&s_under, &tb, 0.25, 0.0, 0.15, true).is_none());
+        let steep_sample = DeburrSample3D {
+            bisector_out: DVec3::new(0.999, 0.0, 0.04).normalize(), // b.z = 0.04 < sin(5°) = 0.087
+            ..s
+        };
+        assert!(solve_deburr_tool_tip(&steep_sample, &tb, 0.25, 0.0, 0.15, false).is_none());
+    }
+
+    #[test]
+    fn tapered_ball_deburr_wall_clearance_accounts_for_expanding_tapered_flank() {
+        let tb_geom = CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm: 1.0,
+            taper_angle_deg: 5.0,
+            flute_length_mm: 15.0,
+            overall_length_mm: 38.0,
+            shank_diameter_mm: 3.175,
+            flutes: 2,
+        };
+        let env = AnalyticCutterEnvelope::from_geometry(&tb_geom);
+        let alpha = 5.0_f64.to_radians();
+        let (r_tan, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(1.0, 5.0);
+        let wc = 0.2;
+
+        // Above `z_tan`, inflated radius MUST equal `r_tan + (dz - z_tan)*tan(alpha) + wc/cos(alpha)`!
+        let dz_mid = 8.0;
+        let expected_mid = r_tan + (dz_mid - z_tan) * alpha.tan() + wc / alpha.cos();
+        let actual_mid = trim::cutter_inflated_radius_at_dz(&env, 20.0, dz_mid, wc).unwrap();
+        assert!(
+            approx_eq(actual_mid, expected_mid, 1e-9),
+            "expected {expected_mid}, got {actual_mid}"
+        );
+
+        // Continuity across inflated sphere-to-cone join `dz_tan_inf = z_tan - wc * sin(alpha)`
+        let dz_join = z_tan - wc * alpha.sin();
+        let r_left = trim::cutter_inflated_radius_at_dz(&env, 20.0, dz_join - 1e-7, wc).unwrap();
+        let r_right = trim::cutter_inflated_radius_at_dz(&env, 20.0, dz_join + 1e-7, wc).unwrap();
+        assert!(
+            (r_left - r_right).abs() < 1e-5,
+            "inflated radius must be C^0/C^1 continuous at join: left={r_left}, right={r_right}"
+        );
     }
 }
