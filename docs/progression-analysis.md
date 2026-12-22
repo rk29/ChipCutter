@@ -1,38 +1,38 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → Phase 48 `p48-m1`–`p48-m6`)
+# ChipCutter Project Progression Analysis (`6441f7e` → `v0.48.0` / `9b88053`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All first-parent commits from `6441f7e` through **Phase 48 (`p48-m1`–`p48-m6`)**: BDD Behavioral Clarity, `Scenario Outline` Support, Randomized Scenario Variables, Per-Backend `PrefixSnapshot` Caching, & Automated Honesty Guards (test-layer-only: **`0` product-crate edits**, **`0` new external Rust dependencies**)  
-> **Delivery milestones:** **207 / 207** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6`), **59** tagged releases (`v0.7.0`–`v0.47.0`: `41` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
+> **Scope analyzed:** All `596` first-parent commits from `6441f7e` through **`v0.48.0` (`9b88053`, Phase 48 `p48-m1`–`p48-m6` + single-action current-state splits & distinct variables)**: BDD Behavioral Clarity, `Scenario Outline` Support, Randomized Scenario Variables, Per-Backend `PrefixSnapshot` Caching, & Automated Honesty Guards (test-layer-only: **`0` product-crate edits**, **`0` new external Rust dependencies**)  
+> **Delivery milestones:** **207 / 207** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6`), **60** tagged releases (`v0.7.0`–`v0.48.0`: `42` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
 
 ---
 
-## 0. Phase 48 Convergence Summary (`p48-m1`–`p48-m6` · BDD Behavioral Clarity, Outlines, Variables, Caching, & Honest Coverage Baseline)
+## 0. Latest Tagged Release Summary — `v0.48.0` (`9b88053` · Phase 48 `p48-m1`–`p48-m6` · BDD Behavioral Clarity, Outlines, Variables, Caching, & Honest Coverage Baseline)
 
-| Metric | Phase 48 (`p48-m6`) | `Δ` vs `v0.47.0` (`e9e2036`) | Notes |
+| Metric | `9b88053` (`v0.48.0`) | `Δ` vs `v0.47.0` (`e9e2036`) | Notes |
 |---|---:|---:|---|
-| **Product-Crate Diff (`crates/chip-*` excl. `chip-bdd`)** | **`0` files / `0` lines** | `±0` | Strictly test-layer-only (`0` deferred product-code findings across all Wave 2 tracks) |
+| **Product-Crate Diff (`crates/chip-*` excl. `chip-bdd`)** | **`0` Phase 48 edits** | `+33` SLOC (`288eca9` perf test) | Phase 48 itself is strictly test-layer-only (`0` deferred product-code findings across all Wave 2 tracks) |
 | **Gherkin `.feature` Specs** | **`131` files · `1,315` Active scenarios** | **`+810` scenarios** (`+160.4%`) | **`517`** expanded `Scenario Outline:` rows, **`68`** randomized `$<name>` variable declarations (including distinct `that is not equal to $<other>` axis pairs), **`0` `@ignore`**, **`0` `@disabled`**, **`0` flagged** (`10.04` scen/feature, `4.91` steps/scen) |
-| **4-Driver BDD Parity** | **`3,600 / 3,600`** (`0` NYS · `0` `@ignore`) | **`+1,990` runs/seed** | `1,019/1,019` in-process · `807/807` CLI · `1,050/1,050` GUI · `724/724` MCP |
+| **4-Driver BDD Parity** | **`3,600 / 3,600`** (`0` NYS · `0` `@ignore`) | **`+1,990` runs/seed** | `1,019/1,019` in-process · `807/807` CLI · `1,050/1,050` GUI · `724/724` MCP (`10,800/10,800` over `CHIP_BDD_SEEDS=3`) |
 | **Static Honesty Guards (`honesty_guards/`)** | **`17 / 17` passing** | **`+9` new checks** | **`0` allowlist entries** on all 9 Phase 48 clarity checks (including `no_lifecycle_roundtrip_or_historical_then`); `OpPassModifier <= 92` (from `112`), `fn try_* <= 14` (from `49`), `0` brittle rule-number citations, `0` unused bindings/variants |
 | **BDD Step Reuse (Template-Aware)** | **`555 / 2,100` (`26.43%`)** · `6,452` steps · **`3.07×`** | **`+8.26 pp`** · **`+0.35×`** | **`379`** parameterized templates matching `3,266 / 6,452` invocations (`50.6%`); exact Rust↔Python parity (`--check-step-stats-parity`) |
-| **Per-Backend `PrefixSnapshot` Caching** | **`45.9%` hit · `41.1%` `Given` reused** | New (`prefix_cache.rs`) | **`2.18×–2.35×`** faster `Given` on CLI/MCP (`1.28×` combined); **`100%`** ON vs OFF parity |
-| **Honest BDD Code Coverage (`Core 18` · LLVM)** | **`80.58%` L · `60.33%` B** | `-1.58 pp` L · `-1.82 pp` B | **`156,182 / 193,834` lines** & **`24,765 / 41,050` branches** (`All 20`: **`80.96%` L** [`165,305/204,183`, `-1.50 pp`] / **`60.28%` B** [`25,478/42,266`]); **`16 / 20` crates `>= 80.0%`**, `5/5` exact proofs (`0` double-counting), zero coverage padding |
-| **Modularity & Dependencies** | **`0` prod files `> 2,500` LOC · `0` new deps** | `±0` | `cargo deny check` clean (default & `flatpak-portal`); `63/63` Python tests + `331` `chip-bdd` unit/negative tests passing |
+| **Per-Backend `PrefixSnapshot` Caching** | **`38.4%–55.8%` hit · `33.4%–47.8%` `Given` reused** | New (`prefix_cache.rs`) | **`2.18×–2.35×`** faster `Given` on CLI/MCP (`1.28×` combined); **`100%`** ON vs OFF parity |
+| **Honest BDD Code Coverage (`Core 18` · LLVM)** | **`80.50%` L · `60.21%` B** | `-1.66 pp` L · `-1.94 pp` B | **`156,042 / 193,834` lines** & **`24,717 / 41,050` branches** (`All 20`: **`80.89%` L** [`165,165/204,183`, `-1.57 pp`] / **`60.17%` B** [`25,430/42,266`]); **`16 / 20` crates `>= 80.0%`**, `5/5` exact proofs (`0` double-counting), `9` history entries, zero coverage padding |
+| **Modularity & Dependencies** | **`0` prod files `> 2,500` LOC · `0` new deps** | `avg_fn_cx 4.59 → 4.24` (`-0.35`) | All-time low complexity `4.24`; `cargo deny check` clean (default & `flatpak-portal`); `63/63` Python tests + `331` `chip-bdd` unit/negative tests passing |
 
-### Post-Phase-48 Honest Coverage Gap Table (Crates `< 80.0%` Combined Lines)
+### Post-Phase-48 Honest Coverage Gap Table (`v0.48.0` · Crates `< 80.0%` Combined Lines)
 
-Removing smuggled coverage (`nine_square_holes.step` hidden inside scaling, 25-command `CliR2Action` option-stuffing sweeps, 154-call MCP RPC sweeps) without artificial test padding leaves **`16 / 20`** crates at or above `80.0%` (`chip-gui 80.40%`, `chip-sketch 80.43%`, `chip-post 81.41%`, `chip-cam 81.87%`, `chip-project 82.19%`, `chip-stock 83.42%`, `chip-bvh 83.54%`, `chip-mesh-io 84.64%`, `chip-tools 84.71%`, `chip-geom2d 85.49%`, `chip-cl 85.91%`, `chip-sim 86.32%`, `chip-demos 87.74%`, `chip-math 88.75%`, `chip-fixtures 89.45%`, `chip-machines 97.27%`) and transparently exposes the exact `4` crates below `80.0%` for clean follow-up:
+Removing smuggled coverage (`nine_square_holes.step` hidden inside scaling, 25-command `CliR2Action` option-stuffing sweeps, 154-call MCP RPC sweeps) without artificial test padding leaves **`16 / 20`** crates at or above `80.0%` (`chip-gui 80.27%`, `chip-sketch 80.43%`, `chip-post 81.41%`, `chip-project 81.79%`, `chip-cam 81.88%`, `chip-stock 83.42%`, `chip-bvh 83.54%`, `chip-mesh-io 84.64%`, `chip-tools 84.71%`, `chip-geom2d 85.49%`, `chip-cl 85.91%`, `chip-sim 86.32%`, `chip-demos 87.74%`, `chip-math 88.75%`, `chip-fixtures 89.45%`, `chip-machines 97.27%`) and transparently exposes the exact `4` crates below `80.0%` for clean follow-up:
 
 | Crate | Honest Combined Lines (`Δ` vs `v0.47.0`) | Branches | Primary Uncovered Modules (`missed lines`) | Follow-Up Recommendation |
 | :--- | ---: | ---: | :--- | :--- |
-| `chip-cli` | **`66.56%`** (`9,600/14,424`, `-14.61 pp`) | `52.20%` | `docgen/{render_html,mod,render_md}.rs` (`-1,452`, `0%`), `commands/{sketch,validate_sim_build,op,setup/stock_wcs,author_util}.rs` (`-1,394`) | `docgen/*` & arg-parse errors → `chip-cli` `#[cfg(test)]` unit tests; distinct missing CLI subcommands → single-target BDD scenarios |
+| `chip-cli` | **`66.50%`** (`9,592/14,424`, `-14.67 pp`) | `51.91%` | `docgen/{render_html,mod,render_md}.rs` (`-1,452`, `0%`), `commands/{sketch,validate_sim_build,op,setup/stock_wcs,author_util}.rs` (`-1,394`) | `docgen/*` & arg-parse errors → `chip-cli` `#[cfg(test)]` unit tests; distinct missing CLI subcommands → single-target BDD scenarios |
 | `chip-cad` | **`77.25%`** (`7,028/9,098`, `-2.86 pp`) | `53.82%` | `step_periodic/{planar,unwrap_chart,bounded_surface,periodic_surface,edge_trim}.rs` (`-974`), `compose.rs` (`-342`), `transform.rs` (`-163`) | Low-level periodic UV/trimming & composition edge branches → `chip-cad` unit tests; perforated planar B-Rep import → dedicated honest BDD scenario |
 | `chip-gcode` | **`79.43%`** (`1,834/2,309`, `-1.12 pp`) | `63.85%` | `parser.rs` (`-264`), `lexer.rs` (`-133`), `comments.rs` (`-34`) | Lexer/parser token corners → `chip-gcode` unit tests; controller dialect variants → `Scenario Outline` rows |
-| `chip-mcp` | **`79.76%`** (`8,632/10,823`, `-1.16 pp`) | `58.04%` | `executor/{setups_workholding,project_cad,ops_pipeline,sim_parity,mod,backplot,tools_profiles}.rs` (`-1,899`), `transport/http.rs` (`-187`) | JSON-RPC schema/HTTP transport edge errors → `chip-mcp` unit tests; missing user tool workflows → single-target BDD scenarios |
+| `chip-mcp` | **`79.82%`** (`8,639/10,823`, `-1.10 pp`) | `57.87%` | `executor/{setups_workholding,project_cad,ops_pipeline,sim_parity,mod,backplot,tools_profiles}.rs` (`-1,899`), `transport/http.rs` (`-187`) | JSON-RPC schema/HTTP transport edge errors → `chip-mcp` unit tests; missing user tool workflows → single-target BDD scenarios |
 
 ---
 
-## 0a. Latest Tagged Release Summary — `v0.47.0` (`e9e2036` · Phase 47 `p47-m1`–`p47-m6` + 4 Showcase Samples & Perf)
+## 0a. Prior Tagged Release Summary — `v0.47.0` (`e9e2036` · Phase 47 `p47-m1`–`p47-m6` + 4 Showcase Samples & Perf)
 
 | Metric | `e9e2036` (`v0.47.0`) | `Δ` vs `v0.46.0` (`6efcd71`) | Notes |
 |---|---:|---:|---|

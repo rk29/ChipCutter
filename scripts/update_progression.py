@@ -321,6 +321,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+21,287 Rust SLOC (+54 #[test] + +19 BDD -> 1,784 distinct tests: 1,279 #[test] + 505 Active BDD), "
         "60/60 Python tests, 0 new Rust deps, template-aware reuse 208/1,145 (18.17%, 2.72x across 3,116 inv, 127 templates), avg_fn_cx 4.59 (-0.01), 0 files >2.5k"
     ),
+    "v0.48.0": (
+        "Phase 48 (p48-m1\u2013p48-m6 + Single-Action Current-State Splits & Distinct Variables): BDD Behavioral Clarity, Scenario Outline Support, Randomized Scenario Variables, & Automated Honesty Guards \u2014 "
+        "remediated all 345 flagged scenarios (155 High, 110 Med, 80 Low) across all 9 domains & split all opposing-action lifecycle round-trips into focused single-action current-state scenarios with 0 product-crate edits and 0 new external Rust deps; "
+        "added pure-Rust compile-time Scenario Outline + Examples expansion (517 outline rows, exact Rust<->Python step-stats parity), randomized $<name> Scenario Variables (incl. distinct 'that is not equal to $<other>' inequality constraints & safe arithmetic) with structured world.value_log execution tracing & unconditional failure dumps (p48-m1), "
+        "consolidated behavior/RULES.md into 7 crisp orthogonal rules (0 brittle rule-number citations) enforced by 17/17 static honesty_guards at 0 allowlist entries (OpPassModifier <= 92, try_* <= 14), "
+        "added per-backend PrefixSnapshot step-state caching (crates/chip-bdd/src/prefix_cache.rs, 100% ON-vs-OFF parity, 2.18x\u20132.35x faster Given on CLI/MCP) (p48-m6), "
+        "expanded the honest catalog to 1,315 Active BDD scenarios across 131 features (3,600/3,600 per seed = 10,800/10,800 over 3 seeds: 1,019 IP, 807 CLI, 1,050 GUI, 724 MCP; 0 NYS, 0 @ignore, 0 @disabled), "
+        "and established the honest live 4-backend LLVM 23.1.5 coverage baseline (Core 18: 80.50% L [156,042/193,834] / 60.21% B [24,717/41,050]; All 20: 80.89% L [165,165/204,183] / 60.17% B [25,430/42,266]; 16/20 crates >= 80.0%, 5/5 proofs, 0 double-counting, 0 coverage padding); "
+        "+29,256 Rust SLOC (+51 #[test] + +810 BDD -> 2,645 distinct tests: 1,330 #[test] + 1,315 Active BDD), "
+        "63/63 Python tests, 0 new Rust deps, template-aware reuse 555/2,100 (26.43%, 3.07x across 6,452 inv, 379 templates), all-time low avg_fn_cx 4.24 (-0.35), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -530,6 +541,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1797743783,
         "label": "Phase 47 \u00b7 v0.47.0 Nesting, Instancing, & Tabs",
         "detail": "p47-m1\u2013p47-m6 + 4 Showcase Samples & Perf: Patterned instancing (Rectangular/Polar/Mirror arrays + right-handed mirroring + multi-instance B-Rep binding expansion), 2D true-shape sheet nesting + Contour2D Shared Holding Tabs + PartOuterSilhouettes (Core/CLI/MCP -> 62 MCP tools/GUI), tabbed multi-project workspace + embedded zero-tab Welcome View + per-tab MachinabilityCache (48x\u2013695x steady-state UI speedup), & 55 zero-warning built-in samples; +19 BDD scenarios across +5 .feature files -> 505 Active across 131 features (1,610/1,610 4-driver parity, 0 NYS, 0 @ignore, 8/8 honesty_guards); ALL 20/20 crates >= 80.0% lines (80.11%\u201397.59%, chip-gui 80.52%, chip-cad 80.11%), Core 18 82.16% L / 62.15% B, All 20 82.46% L / 62.05% B (5/5 proofs, 0 double-counting, 7 history); +21,287 SLOC, 1,784 tests + 60 Py, reuse 208/1,145 (18.17%, 2.72x across 3,116 inv, 127 templates), Cx 4.59 (-0.01), 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1797959769,
+        "label": "Phase 48 \u00b7 v0.48.0 BDD Clarity & Guards",
+        "detail": "p48-m1\u2013p48-m6 + Single-Action Splits & Distinct Vars (0 product-crate edits): Native Scenario Outline + Examples expansion (517 rows), randomized $<name> Scenario Variables (incl. distinct inequality constraints) + world.value_log failure dumps, consolidated 7-rule behavior/RULES.md + 17/17 static honesty_guards at 0 allowlists, full remediation of all 345 flagged scenarios + lifecycle round-trip splits -> 1,315 Active BDD scenarios across 131 features (3,600/3,600 per seed = 10,800/10,800 over 3 seeds; 0 NYS, 0 @ignore), & per-backend PrefixSnapshot caching; honest live 4-backend LLVM 23.1.5 baseline: Core 18 80.50% L / 60.21% B, All 20 80.89% L / 60.17% B (16/20 >= 80%, 5/5 proofs, 0 double-counting, 9 history); +29,256 SLOC, 2,645 tests + 63 Py, reuse 555/2,100 (26.43%, 3.07x across 6,452 inv, 379 templates), all-time low Cx 4.24 (-0.35), 0 >2.5k",
         "kind": "milestone",
     },
 ]
