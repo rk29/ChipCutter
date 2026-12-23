@@ -47,10 +47,11 @@ pub use dispatcher::{
 };
 pub use document::{
     MachineToolSwapPlan, MachineToolSwapSummary, ModelEntry, ModelRole, ProjectDocument,
-    ProjectPresetMatchSummary, ToolSwapChoice, compute_sha256_hex, is_flatpak_document_portal_path,
+    ProjectPresetMatchSummary, ToolSwapChoice, compute_sha256_hex,
+    effective_placements_for_setup_parts, is_flatpak_document_portal_path,
     load_model_entry_cad_doc_from_project, load_raw_model_entry_cad_doc_from_project,
     portable_model_path, read_project_asset_bytes, resolve_model_path,
-    setup_requires_volumetric_sim,
+    seed_setup_part_placements_for_parts, setup_requires_volumetric_sim,
 };
 pub use history::UndoHistory;
 pub use mutations::{

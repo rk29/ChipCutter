@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chip_cad::{CadDocument, PartKey};
+use chip_cad::{BodyId, CadDocument, PartKey};
 use chip_cam::{Setup, SetupModelTransform, SetupPartPlacement};
-use chip_math::{Aabb3, DVec3, DisplayUnit};
+use chip_math::{DVec3, DisplayUnit};
 use chip_project::{
-    ArrangePartsOptions, ModelEntry, ModelRole, PartAlignMode, SetupArrangeMode, ZGroundMode,
+    ArrangePartsOptions, ModelEntry, PartAlignMode, SetupArrangeMode, ZGroundMode,
+    effective_placements_for_setup_parts, seed_setup_part_placements_for_parts,
 };
 
 use crate::{
@@ -173,143 +174,33 @@ pub(super) fn should_show_part_placements_card(
         .any(|m| part_cads.get(&m.id).is_some_and(|doc| doc.bodies.len() > 1))
 }
 
-/// Computes effective `SetupPartPlacement` entries for the active Setup without mutating it.
-pub(crate) fn effective_placements_for_setup(
-    setup: &Setup,
+/// Ensures `setup.part_placements` is seeded via [`seed_setup_part_placements_for_parts`] and
+/// returns a mutable reference to the entry matching `key`, materializing a newly imported part's
+/// canonical entry from [`effective_placements_for_setup_parts`] when `setup.part_placements` was
+/// already non-empty.
+fn ensure_placement_entry_mut<'a>(
+    setup: &'a mut Setup,
     part_models: &[ModelEntry],
     part_cads: &BTreeMap<String, Arc<CadDocument>>,
-) -> Vec<SetupPartPlacement> {
-    if !setup.part_placements.is_empty() {
-        let mut out = setup.part_placements.clone();
-        for entry in part_models {
-            if entry.role != ModelRole::Part {
-                continue;
-            }
-            let covered = out.iter().any(|p| p.model_id == entry.id);
-            if !covered {
-                let doc_opt = part_cads.get(&entry.id);
-                let bodies = doc_opt.map_or(0, |d| d.bodies.len());
-                if bodies > 1 {
-                    for body_idx in 0..bodies {
-                        let hint = doc_opt
-                            .and_then(|d| d.bodies.get(body_idx))
-                            .map(|b| b.name.clone())
-                            .filter(|n| !n.trim().is_empty());
-                        out.push(SetupPartPlacement {
-                            model_id: entry.id.clone(),
-                            body_index: Some(body_idx as u32),
-                            body_name_hint: hint,
-                            included: true,
-                            transform: setup.model_transform,
-                            ..SetupPartPlacement::default()
-                        });
-                    }
-                } else {
-                    out.push(SetupPartPlacement {
-                        model_id: entry.id.clone(),
-                        body_index: None,
-                        body_name_hint: None,
-                        included: true,
-                        transform: setup.model_transform,
-                        ..SetupPartPlacement::default()
-                    });
-                }
-            }
-        }
-        return out;
-    }
-
-    let mut out = Vec::new();
-    for entry in part_models {
-        if entry.role != ModelRole::Part {
-            continue;
-        }
-        let doc_opt = part_cads.get(&entry.id);
-        let bodies = doc_opt.map_or(0, |d| d.bodies.len());
-        if bodies > 1 {
-            for body_idx in 0..bodies {
-                let included = if setup.target_bodies.is_empty() {
-                    true
-                } else {
-                    doc_opt
-                        .and_then(|d| d.bodies.get(body_idx))
-                        .is_none_or(|b| setup.target_bodies.contains(&b.id))
-                };
-                let hint = doc_opt
-                    .and_then(|d| d.bodies.get(body_idx))
-                    .map(|b| b.name.clone())
-                    .filter(|n| !n.trim().is_empty());
-                out.push(SetupPartPlacement {
-                    model_id: entry.id.clone(),
-                    body_index: Some(body_idx as u32),
-                    body_name_hint: hint,
-                    included,
-                    transform: setup.model_transform,
-                    ..SetupPartPlacement::default()
-                });
-            }
-        } else {
-            out.push(SetupPartPlacement {
-                model_id: entry.id.clone(),
-                body_index: None,
-                body_name_hint: None,
-                included: true,
-                transform: setup.model_transform,
-                ..SetupPartPlacement::default()
-            });
-        }
-    }
-    out
-}
-
-/// Ensures `setup.part_placements` is populated for all part models/bodies before mutating a
-/// single part placement, transferring any legacy `setup.model_transform` onto each placement.
-fn seed_placements_in_place(
-    setup: &mut Setup,
-    part_models: &[ModelEntry],
-    part_cads: &BTreeMap<String, Arc<CadDocument>>,
-) {
-    let seeded = effective_placements_for_setup(setup, part_models, part_cads);
-    if setup.part_placements.is_empty() {
-        setup.model_transform = SetupModelTransform::IDENTITY;
-    }
-    setup.part_placements = seeded;
-}
-
-/// Returns the unposed local bounding box (`mm`) of a specific `PartKey`.
-pub(crate) fn part_local_aabb(
     key: &PartKey,
-    part_cads: &BTreeMap<String, Arc<CadDocument>>,
-) -> Aabb3 {
-    let Some(doc) = part_cads.get(&key.model_id) else {
-        return Aabb3::EMPTY;
-    };
-    if let Some(body_idx) = key.body_index
-        && let Some(body) = doc.bodies.get(body_idx as usize)
-        && body.aabb_mm.is_valid()
+) -> Option<&'a mut SetupPartPlacement> {
+    seed_setup_part_placements_for_parts(
+        setup,
+        part_models,
+        part_cads,
+        key.body_index.map(|_| key.model_id.as_str()),
+    );
+    if let Some(idx) = setup
+        .part_placements
+        .iter()
+        .position(|p| p.part_key() == *key)
     {
-        return body.aabb_mm;
+        return setup.part_placements.get_mut(idx);
     }
-    doc.aabb_mm
-}
-
-/// Transforms a local `Aabb3` by a rigid `SetupModelTransform`.
-pub(crate) fn transform_aabb(local: &Aabb3, xf: &SetupModelTransform) -> Aabb3 {
-    if !local.is_valid() {
-        return Aabb3::EMPTY;
-    }
-    if xf.is_identity() {
-        return *local;
-    }
-    let mut out = Aabb3::EMPTY;
-    for x in [local.min.x, local.max.x] {
-        for y in [local.min.y, local.max.y] {
-            for z in [local.min.z, local.max.z] {
-                out.extend_point(xf.transform_point(DVec3::new(x, y, z)));
-            }
-        }
-    }
-    out
+    let eff = effective_placements_for_setup_parts(setup, part_models, part_cads);
+    let entry = eff.into_iter().find(|p| p.part_key() == *key)?;
+    setup.part_placements.push(entry);
+    setup.part_placements.last_mut()
 }
 
 /// Computes a row-width threshold that packs `included` parts into `ceil(sqrt(N))` columns
@@ -320,13 +211,12 @@ fn compute_auto_grid_row_width_mm(
     part_cads: &BTreeMap<String, Arc<CadDocument>>,
     gap_mm: f64,
 ) -> f64 {
-    let effective = effective_placements_for_setup(setup, part_models, part_cads);
+    let effective = effective_placements_for_setup_parts(setup, part_models, part_cads);
     let widths: Vec<f64> = effective
         .iter()
         .filter(|pl| pl.included)
         .filter_map(|pl| {
-            let local = part_local_aabb(&pl.part_key(), part_cads);
-            let posed = transform_aabb(&local, &pl.transform);
+            let posed = pl.posed_aabb_in_map(part_cads);
             posed.is_valid().then(|| posed.size().x.max(0.01))
         })
         .collect();
@@ -358,8 +248,8 @@ pub(super) fn part_display_label(
         Some(body_idx) => {
             let body_name = part_cads
                 .get(&key.model_id)
-                .and_then(|d| d.bodies.get(body_idx as usize))
-                .map(|b| b.name.trim())
+                .and_then(|d| d.body_display_name(BodyId(body_idx)))
+                .map(str::trim)
                 .filter(|n| !n.is_empty());
             if let Some(bn) = body_name {
                 format!("{model_name} : {bn} (#{body_idx})")
@@ -374,7 +264,7 @@ pub(super) fn part_display_label(
 pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlacementsCardCtx<'_>) {
     let tok = ThemeTokens::from_ui(ui);
     let setup_idx = ctx.setup_idx;
-    let effective = effective_placements_for_setup(ctx.setup, ctx.part_models, ctx.part_cads);
+    let effective = effective_placements_for_setup_parts(ctx.setup, ctx.part_models, ctx.part_cads);
 
     if effective.is_empty() {
         ui.colored_label(tok.text_muted, "No part models loaded in this project.");
@@ -523,12 +413,8 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
     }
 
     if let Some((key, new_inc)) = toggle_include {
-        seed_placements_in_place(ctx.setup, ctx.part_models, ctx.part_cads);
-        if let Some(pl) = ctx
-            .setup
-            .part_placements
-            .iter_mut()
-            .find(|p| p.part_key() == key)
+        if let Some(pl) =
+            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &key)
         {
             pl.included = new_inc;
             *ctx.mutated_label = Some(if new_inc {
@@ -537,23 +423,18 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
                 "Exclude Part from Setup"
             });
         }
-    } else if let Some((key, new_mx, new_my)) = toggle_mirror {
-        seed_placements_in_place(ctx.setup, ctx.part_models, ctx.part_cads);
-        if let Some(pl) = ctx
-            .setup
-            .part_placements
-            .iter_mut()
-            .find(|p| p.part_key() == key)
-        {
-            let x_changed = pl.mirror_x != new_mx;
-            pl.mirror_x = new_mx;
-            pl.mirror_y = new_my;
-            *ctx.mutated_label = Some(if x_changed {
-                "Toggle Part Mirror X"
-            } else {
-                "Toggle Part Mirror Y"
-            });
-        }
+    } else if let Some((key, new_mx, new_my)) = toggle_mirror
+        && let Some(pl) =
+            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &key)
+    {
+        let x_changed = pl.mirror_x != new_mx;
+        pl.mirror_x = new_mx;
+        pl.mirror_y = new_my;
+        *ctx.mutated_label = Some(if x_changed {
+            "Toggle Part Mirror X"
+        } else {
+            "Toggle Part Mirror Y"
+        });
     }
 
     ui.add_space(4.0);
@@ -757,26 +638,15 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
     let Some(sel_key) = ctx.selected_setup_part.clone() else {
         return;
     };
-    let effective_after = effective_placements_for_setup(ctx.setup, ctx.part_models, ctx.part_cads);
+    let effective_after =
+        effective_placements_for_setup_parts(ctx.setup, ctx.part_models, ctx.part_cads);
     let Some(cur_pl) = effective_after.iter().find(|p| p.part_key() == sel_key) else {
         return;
     };
     let cur_xf = cur_pl.transform;
     let cur_mx = cur_pl.mirror_x;
     let cur_my = cur_pl.mirror_y;
-    let local_aabb = part_local_aabb(&sel_key, ctx.part_cads);
-    let posed_aabb = ctx
-        .part_cads
-        .get(&sel_key.model_id)
-        .map(|doc| {
-            let body_filter: Vec<chip_cad::BodyId> = sel_key
-                .body_index
-                .map(chip_cad::BodyId)
-                .into_iter()
-                .collect();
-            cur_pl.posed_aabb_for_doc(doc, &body_filter)
-        })
-        .unwrap_or_else(|| transform_aabb(&local_aabb, &cur_xf));
+    let posed_aabb = cur_pl.posed_aabb_in_map(ctx.part_cads);
     let pivot = if posed_aabb.is_valid() {
         posed_aabb.center()
     } else {
@@ -829,18 +699,13 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
             mirror_edited = Some("Toggle Part Mirror Y");
         }
     });
-    if let Some(lbl) = mirror_edited {
-        seed_placements_in_place(ctx.setup, ctx.part_models, ctx.part_cads);
-        if let Some(pl) = ctx
-            .setup
-            .part_placements
-            .iter_mut()
-            .find(|p| p.part_key() == sel_key)
-        {
-            pl.mirror_x = next_mx;
-            pl.mirror_y = next_my;
-            *ctx.mutated_label = Some(lbl);
-        }
+    if let Some(lbl) = mirror_edited
+        && let Some(pl) =
+            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &sel_key)
+    {
+        pl.mirror_x = next_mx;
+        pl.mirror_y = next_my;
+        *ctx.mutated_label = Some(lbl);
     }
 
     // 3D Transform Gizmo bar
@@ -959,17 +824,12 @@ pub(super) fn render_part_placements_card(ui: &mut egui::Ui, ctx: &mut PartPlace
         }
     }
 
-    if let Some((next_xf, label)) = updated_xf {
-        seed_placements_in_place(ctx.setup, ctx.part_models, ctx.part_cads);
-        if let Some(pl) = ctx
-            .setup
-            .part_placements
-            .iter_mut()
-            .find(|p| p.part_key() == sel_key)
-        {
-            pl.transform = next_xf;
-            *ctx.mutated_label = Some(label);
-        }
+    if let Some((next_xf, label)) = updated_xf
+        && let Some(pl) =
+            ensure_placement_entry_mut(ctx.setup, ctx.part_models, ctx.part_cads, &sel_key)
+    {
+        pl.transform = next_xf;
+        *ctx.mutated_label = Some(label);
     }
 }
 
@@ -982,8 +842,8 @@ mod tests {
             FixtureSafetySummary, SetupInspectorCtx, SetupMultiPartCtx, show_setup_inspector,
         },
     };
-    use chip_cad::BodyId;
-    use chip_project::{ModelEntry, ProjectDocument, UndoHistory};
+    use chip_math::Aabb3;
+    use chip_project::{ModelEntry, ModelRole, ProjectDocument, UndoHistory};
 
     fn make_box_doc(w: f64, d: f64, h: f64) -> CadDocument {
         use chip_cad::{MeshDiagnostics, MeshFormat, MeshTriangle, MeshUnitKind, TriangleMeshBody};
@@ -1735,7 +1595,8 @@ mod tests {
         for id in ["s1", "s2", "s3"] {
             part_cads.insert(id.to_string(), Arc::new(make_box_doc(30.0, 20.0, 10.0)));
         }
-        setup.part_placements = effective_placements_for_setup(&setup, &part_models, &part_cads);
+        setup.part_placements =
+            effective_placements_for_setup_parts(&setup, &part_models, &part_cads);
 
         let auto_w = compute_auto_grid_row_width_mm(&setup, &part_models, &part_cads, 10.0);
         // 3 parts of width 30, gap 10 -> cols = 2 -> row_w = 30 + 10 + 30 + 0.05 = 70.05 (< 150!)
@@ -1763,7 +1624,8 @@ mod tests {
         for id in ["u1", "u2", "u3"] {
             part_cads.insert(id.to_string(), Arc::new(make_box_doc(0.2, 0.2, 0.1)));
         }
-        setup.part_placements = effective_placements_for_setup(&setup, &part_models, &part_cads);
+        setup.part_placements =
+            effective_placements_for_setup_parts(&setup, &part_models, &part_cads);
 
         let auto_w = compute_auto_grid_row_width_mm(&setup, &part_models, &part_cads, 0.05);
         // 3 sub-mm parts of width 0.2, gap 0.05 -> cols = 2 -> row_w = 0.2 + 0.05 + 0.2 + 0.05 = 0.50 (< 1.0!)
@@ -1872,5 +1734,113 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn adding_second_model_to_explicit_setup_marks_excluded_in_project_and_inspector() {
+        let mut proj = ProjectDocument::new("explicit-exclusion-parity");
+        proj.models.push(ModelEntry {
+            id: "m1".to_string(),
+            path: "first_part.step".to_string(),
+            sha256: String::new(),
+            role: ModelRole::Part,
+            unit_override: None,
+            transform: chip_cad::ModelTransform::default(),
+        });
+        proj.setups[0]
+            .part_placements
+            .push(SetupPartPlacement::new("m1"));
+        proj.models.push(ModelEntry {
+            id: "m2".to_string(),
+            path: "second_part.step".to_string(),
+            sha256: String::new(),
+            role: ModelRole::Part,
+            unit_override: None,
+            transform: chip_cad::ModelTransform::default(),
+        });
+
+        let mut part_cads = BTreeMap::new();
+        part_cads.insert("m1".to_string(), Arc::new(make_box_doc(30.0, 20.0, 10.0)));
+        part_cads.insert("m2".to_string(), Arc::new(make_box_doc(25.0, 15.0, 8.0)));
+
+        let eff_doc = proj.effective_setup_part_placements(0, &part_cads);
+        let eff_inspector =
+            effective_placements_for_setup_parts(&proj.setups[0], &proj.models, &part_cads);
+        assert_eq!(eff_doc, eff_inspector);
+        assert_eq!(eff_doc.len(), 2);
+        assert!(eff_doc[0].included);
+        assert_eq!(eff_doc[1].model_id, "m2");
+        assert!(
+            !eff_doc[1].included,
+            "second model must be excluded when setup already has explicit part_placements"
+        );
+
+        // Render Setup Inspector card and verify it displays "1 of 2 included" and "Excluded".
+        let ctx = egui::Context::default();
+        let mut selected = None;
+        let mut gizmo = PartTransformGizmoState::default();
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+        let mut mutated = None;
+        let mut batch_action = None;
+        let mut rendered_texts = Vec::new();
+
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(380.0, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut card_ctx = PartPlacementsCardCtx {
+                        setup: &mut proj.setups[0],
+                        setup_idx: 0,
+                        part_models: &proj.models,
+                        part_cads: &part_cads,
+                        selected_setup_part: &mut selected,
+                        part_gizmo: &mut gizmo,
+                        display_unit: DisplayUnit::Millimeter,
+                        pick_mode: &mut pick_mode,
+                        mutated_label: &mut mutated,
+                        batch_action: &mut batch_action,
+                    };
+                    render_part_placements_card(ui, &mut card_ctx);
+                });
+            },
+        );
+        out.textures_delta.clear();
+        for clipped in &out.shapes {
+            if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                rendered_texts.push(t.galley.text().to_string());
+            }
+        }
+        assert!(
+            rendered_texts
+                .iter()
+                .any(|s| s.contains("(1 of 2 included)")),
+            "expected Setup Inspector summary '(1 of 2 included)', got: {rendered_texts:?}"
+        );
+        assert!(
+            rendered_texts.iter().any(|s| s == "Excluded"),
+            "expected 'Excluded' badge for newly added model, got: {rendered_texts:?}"
+        );
+
+        // Including the newly added model via ensure_placement_entry_mut materializes it cleanly.
+        let m2_key = PartKey {
+            model_id: "m2".to_string(),
+            body_index: None,
+            instance_id: None,
+        };
+        let Some(entry) =
+            ensure_placement_entry_mut(&mut proj.setups[0], &proj.models, &part_cads, &m2_key)
+        else {
+            panic!("newly added model must materialize on toggle");
+        };
+        assert!(!entry.included);
+        entry.included = true;
+        assert_eq!(proj.setups[0].part_placements.len(), 2);
+        assert!(proj.setups[0].part_placements[1].included);
     }
 }

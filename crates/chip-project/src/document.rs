@@ -1,4 +1,5 @@
 use std::{
+    borrow::Borrow,
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -398,83 +399,15 @@ impl ProjectDocument {
     /// - When `part_placements` is empty, expands every `ModelRole::Part` model (or every STEP solid
     ///   body when a model has `> 1` solid bodies) inheriting `setup.model_transform` and
     ///   `setup.target_bodies`.
-    pub fn effective_setup_part_placements(
+    pub fn effective_setup_part_placements<D: Borrow<CadDocument>>(
         &self,
         setup_idx: usize,
-        part_cads: &BTreeMap<String, CadDocument>,
+        part_cads: &BTreeMap<String, D>,
     ) -> Vec<SetupPartPlacement> {
         let Some(setup) = self.setups.get(setup_idx) else {
             return Vec::new();
         };
-        if !setup.part_placements.is_empty() {
-            let mut out = setup.part_placements.clone();
-            for m in self.models.iter().filter(|m| m.role.is_part()) {
-                if !out.iter().any(|p| p.model_id == m.id) {
-                    if let Some(doc) = part_cads.get(&m.id)
-                        && doc.bodies.len() > 1
-                    {
-                        for body in &doc.bodies {
-                            let mut pl = SetupPartPlacement::for_body(
-                                m.id.clone(),
-                                body.id.0,
-                                if body.name.is_empty() {
-                                    None
-                                } else {
-                                    Some(body.name.clone())
-                                },
-                            );
-                            pl.included = false;
-                            out.push(pl);
-                        }
-                    } else {
-                        let mut pl = SetupPartPlacement::new(m.id.clone());
-                        pl.included = false;
-                        out.push(pl);
-                    }
-                }
-            }
-            return out;
-        }
-
-        let mut out = Vec::new();
-        let part_models: Vec<&ModelEntry> =
-            self.models.iter().filter(|m| m.role.is_part()).collect();
-        let is_single_model = part_models.len() == 1;
-        for m in part_models {
-            if let Some(doc) = part_cads.get(&m.id)
-                && doc.bodies.len() > 1
-            {
-                for body in &doc.bodies {
-                    let included = if is_single_model && !setup.target_bodies.is_empty() {
-                        setup.target_bodies.contains(&body.id)
-                    } else {
-                        true
-                    };
-                    out.push(SetupPartPlacement {
-                        model_id: m.id.clone(),
-                        body_index: Some(body.id.0),
-                        body_name_hint: if body.name.is_empty() {
-                            None
-                        } else {
-                            Some(body.name.clone())
-                        },
-                        included,
-                        transform: setup.model_transform,
-                        ..SetupPartPlacement::default()
-                    });
-                }
-            } else {
-                out.push(SetupPartPlacement {
-                    model_id: m.id.clone(),
-                    body_index: None,
-                    body_name_hint: None,
-                    included: true,
-                    transform: setup.model_transform,
-                    ..SetupPartPlacement::default()
-                });
-            }
-        }
-        out
+        effective_placements_for_setup_parts(setup, &self.models, part_cads)
     }
 
     /// Ensures `self.setups[setup_idx].part_placements` is explicitly populated so mutating one
@@ -488,53 +421,16 @@ impl ProjectDocument {
     ///   whole-model entry (`body_index: None`) for `mid` whose loaded CAD has `> 1` bodies,
     ///   replaces that whole-model entry in place with per-body entries preserving its existing
     ///   `included` flag and `transform`.
-    pub fn seed_setup_part_placements(
+    pub fn seed_setup_part_placements<D: Borrow<CadDocument>>(
         &mut self,
         setup_idx: usize,
-        part_cads: &BTreeMap<String, CadDocument>,
+        part_cads: &BTreeMap<String, D>,
         expand_model_bodies: Option<&str>,
     ) -> bool {
-        if setup_idx >= self.setups.len() {
+        let Some(target) = self.setups.get_mut(setup_idx) else {
             return false;
-        }
-        if self.setups[setup_idx].part_placements.is_empty() {
-            let seeded = self.effective_setup_part_placements(setup_idx, part_cads);
-            let target = &mut self.setups[setup_idx];
-            target.part_placements = seeded;
-            target.model_transform = SetupModelTransform::IDENTITY;
-        }
-        if let Some(target_mid) = expand_model_bodies
-            && let Some(doc) = part_cads.get(target_mid)
-            && doc.bodies.len() > 1
-        {
-            let target = &mut self.setups[setup_idx];
-            if let Some(pos) = target.part_placements.iter().position(|p| {
-                p.model_id == target_mid && p.body_index.is_none() && p.instance_id.is_none()
-            }) {
-                let base = target.part_placements.remove(pos);
-                let mut expanded = Vec::with_capacity(doc.bodies.len());
-                for body in &doc.bodies {
-                    expanded.push(SetupPartPlacement {
-                        model_id: target_mid.to_string(),
-                        body_index: Some(body.id.0),
-                        body_name_hint: if body.name.is_empty() {
-                            None
-                        } else {
-                            Some(body.name.clone())
-                        },
-                        instance_id: base.instance_id.clone(),
-                        pattern_id: base.pattern_id.clone(),
-                        included: base.included,
-                        transform: base.transform,
-                        mirror_x: base.mirror_x,
-                        mirror_y: base.mirror_y,
-                    });
-                }
-                for (offset, item) in expanded.into_iter().enumerate() {
-                    target.part_placements.insert(pos + offset, item);
-                }
-            }
-        }
+        };
+        seed_setup_part_placements_for_parts(target, &self.models, part_cads, expand_model_bodies);
         true
     }
 
@@ -1334,6 +1230,132 @@ fn normalize_slashes(raw: &str) -> String {
     raw.replace('\\', "/")
 }
 
+/// Canonical free helper computing the effective per-part/per-body placements for `setup`
+/// against `models` and `part_cads` without mutating the project.
+///
+/// Shared by [`ProjectDocument::effective_setup_part_placements`] and split-borrow GUI callers.
+pub fn effective_placements_for_setup_parts<D: Borrow<CadDocument>>(
+    setup: &Setup,
+    models: &[ModelEntry],
+    part_cads: &BTreeMap<String, D>,
+) -> Vec<SetupPartPlacement> {
+    if !setup.part_placements.is_empty() {
+        let mut out = setup.part_placements.clone();
+        for m in models.iter().filter(|m| m.role.is_part()) {
+            if !out.iter().any(|p| p.model_id == m.id) {
+                if let Some(doc) = part_cads.get(&m.id).map(Borrow::borrow)
+                    && doc.bodies.len() > 1
+                {
+                    for body in &doc.bodies {
+                        let mut pl = SetupPartPlacement::for_body(
+                            m.id.clone(),
+                            body.id.0,
+                            if body.name.is_empty() {
+                                None
+                            } else {
+                                Some(body.name.clone())
+                            },
+                        );
+                        pl.included = false;
+                        out.push(pl);
+                    }
+                } else {
+                    let mut pl = SetupPartPlacement::new(m.id.clone());
+                    pl.included = false;
+                    out.push(pl);
+                }
+            }
+        }
+        return out;
+    }
+
+    let mut out = Vec::new();
+    let part_models: Vec<&ModelEntry> = models.iter().filter(|m| m.role.is_part()).collect();
+    let is_single_model = part_models.len() == 1;
+    for m in part_models {
+        if let Some(doc) = part_cads.get(&m.id).map(Borrow::borrow)
+            && doc.bodies.len() > 1
+        {
+            for body in &doc.bodies {
+                let included = if is_single_model && !setup.target_bodies.is_empty() {
+                    setup.target_bodies.contains(&body.id)
+                } else {
+                    true
+                };
+                out.push(SetupPartPlacement {
+                    model_id: m.id.clone(),
+                    body_index: Some(body.id.0),
+                    body_name_hint: if body.name.is_empty() {
+                        None
+                    } else {
+                        Some(body.name.clone())
+                    },
+                    included,
+                    transform: setup.model_transform,
+                    ..SetupPartPlacement::default()
+                });
+            }
+        } else {
+            out.push(SetupPartPlacement {
+                model_id: m.id.clone(),
+                body_index: None,
+                body_name_hint: None,
+                included: true,
+                transform: setup.model_transform,
+                ..SetupPartPlacement::default()
+            });
+        }
+    }
+    out
+}
+
+/// Canonical free helper ensuring `setup.part_placements` is explicitly populated before
+/// per-part mutations, delegating directly to [`effective_placements_for_setup_parts`].
+///
+/// Shared by [`ProjectDocument::seed_setup_part_placements`] and split-borrow GUI callers.
+pub fn seed_setup_part_placements_for_parts<D: Borrow<CadDocument>>(
+    setup: &mut Setup,
+    models: &[ModelEntry],
+    part_cads: &BTreeMap<String, D>,
+    expand_model_bodies: Option<&str>,
+) {
+    if setup.part_placements.is_empty() {
+        let seeded = effective_placements_for_setup_parts(setup, models, part_cads);
+        setup.part_placements = seeded;
+        setup.model_transform = SetupModelTransform::IDENTITY;
+    }
+    if let Some(target_mid) = expand_model_bodies
+        && let Some(doc) = part_cads.get(target_mid).map(Borrow::borrow)
+        && doc.bodies.len() > 1
+        && let Some(pos) = setup.part_placements.iter().position(|p| {
+            p.model_id == target_mid && p.body_index.is_none() && p.instance_id.is_none()
+        })
+    {
+        let base = setup.part_placements.remove(pos);
+        let mut expanded = Vec::with_capacity(doc.bodies.len());
+        for body in &doc.bodies {
+            expanded.push(SetupPartPlacement {
+                model_id: target_mid.to_string(),
+                body_index: Some(body.id.0),
+                body_name_hint: if body.name.is_empty() {
+                    None
+                } else {
+                    Some(body.name.clone())
+                },
+                instance_id: base.instance_id.clone(),
+                pattern_id: base.pattern_id.clone(),
+                included: base.included,
+                transform: base.transform,
+                mirror_x: base.mirror_x,
+                mirror_y: base.mirror_y,
+            });
+        }
+        for (offset, item) in expanded.into_iter().enumerate() {
+            setup.part_placements.insert(pos + offset, item);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -1716,6 +1738,101 @@ mod tests {
         assert_eq!(
             reloaded.setups[0].operations[2].preset_id.as_deref(),
             Some("derived_brass-c360_2")
+        );
+    }
+
+    #[test]
+    fn effective_setup_part_placements_new_part_excluded_and_legacy_multibody_rules() {
+        use std::{collections::BTreeMap, sync::Arc};
+
+        use chip_cad::{BodyId, CadDocument, SolidBody};
+        use chip_cam::{SetupModelTransform, SetupPartPlacement};
+        use chip_math::{Aabb3, DVec3};
+
+        use super::{ModelEntry, ProjectDocument, effective_placements_for_setup_parts};
+
+        fn doc_with_body_ids(ids: &[u32]) -> CadDocument {
+            let mut doc = CadDocument::empty();
+            let aabb = Aabb3::new(DVec3::ZERO, DVec3::new(10.0, 10.0, 10.0));
+            doc.aabb_mm = aabb;
+            for &id in ids {
+                doc.bodies.push(SolidBody {
+                    id: BodyId(id),
+                    name: format!("Solid_{id}"),
+                    step_entity_id: None,
+                    occurrence_key: None,
+                    faces: Vec::new(),
+                    edges: Vec::new(),
+                    aabb_mm: aabb,
+                });
+            }
+            doc
+        }
+
+        // 1. Explicit part_placements + newly added second part model:
+        //    new model must be marked `included: false` with identity transform (not setup.model_transform),
+        //    identically across both `CadDocument` and `Arc<CadDocument>` maps.
+        let mut proj = ProjectDocument::new("explicit-new-part");
+        proj.models.push(ModelEntry::new("m1", "m1.step", ""));
+        proj.models.push(ModelEntry::new("m2", "m2.step", ""));
+        proj.setups[0].model_transform =
+            SetupModelTransform::with_euler_deg([0.0, 0.0, 45.0], [20.0, 10.0, 0.0]);
+        proj.setups[0]
+            .part_placements
+            .push(SetupPartPlacement::new("m1"));
+
+        let mut owned_cads = BTreeMap::new();
+        owned_cads.insert("m1".to_string(), doc_with_body_ids(&[0]));
+        owned_cads.insert("m2".to_string(), doc_with_body_ids(&[0]));
+        let mut arc_cads = BTreeMap::new();
+        for (k, v) in &owned_cads {
+            arc_cads.insert(k.clone(), Arc::new(v.clone()));
+        }
+
+        let eff_owned = proj.effective_setup_part_placements(0, &owned_cads);
+        let eff_arc = proj.effective_setup_part_placements(0, &arc_cads);
+        let eff_free =
+            effective_placements_for_setup_parts(&proj.setups[0], &proj.models, &arc_cads);
+        assert_eq!(eff_owned, eff_arc);
+        assert_eq!(eff_owned, eff_free);
+        assert_eq!(eff_owned.len(), 2);
+        assert!(eff_owned[0].included);
+        assert_eq!(eff_owned[1].model_id, "m2");
+        assert!(
+            !eff_owned[1].included,
+            "newly imported part must be excluded when setup already has explicit placements"
+        );
+        assert_eq!(eff_owned[1].transform, SetupModelTransform::IDENTITY);
+
+        // 2. Legacy empty part_placements with single multi-body model & non-contiguous BodyIds:
+        //    must honor target_bodies by BodyId (not loop index!).
+        let mut legacy_single = ProjectDocument::new("legacy-single-mb");
+        legacy_single
+            .models
+            .push(ModelEntry::new("mb", "mb.step", ""));
+        legacy_single.setups[0].target_bodies = vec![BodyId(5)];
+        let mut mb_cads = BTreeMap::new();
+        mb_cads.insert("mb".to_string(), Arc::new(doc_with_body_ids(&[2, 5])));
+
+        let eff_single = legacy_single.effective_setup_part_placements(0, &mb_cads);
+        assert_eq!(eff_single.len(), 2);
+        assert_eq!(eff_single[0].body_index, Some(2));
+        assert!(!eff_single[0].included);
+        assert_eq!(eff_single[1].body_index, Some(5));
+        assert!(eff_single[1].included);
+
+        // 3. Legacy empty part_placements with MULTIPLE models:
+        //    target_bodies filter only applies when `is_single_model`, so all bodies stay included.
+        let mut legacy_multi = legacy_single.clone();
+        legacy_multi
+            .models
+            .push(ModelEntry::new("m2", "m2.step", ""));
+        mb_cads.insert("m2".to_string(), Arc::new(doc_with_body_ids(&[0])));
+        let eff_multi = legacy_multi.effective_setup_part_placements(0, &mb_cads);
+        assert_eq!(eff_multi.len(), 3);
+        assert!(
+            eff_multi.iter().all(|p| p.included),
+            "legacy target_bodies filter must only apply to single-model setups"
         );
     }
 }

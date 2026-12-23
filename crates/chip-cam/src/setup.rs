@@ -511,6 +511,34 @@ impl SetupPartPlacement {
             .posed_aabb_for_doc_mirrored(doc, target_bodies, self.mirror_x, self.mirror_y)
     }
 
+    /// Computes this placement's posed AABB in Setup world coordinates for `doc`, filtering to
+    /// `BodyId(self.body_index)` when `self.body_index` is `Some` and honoring `mirror_x` /
+    /// `mirror_y`.
+    pub fn posed_aabb_for_own_body(&self, doc: &CadDocument) -> Aabb3 {
+        match self.body_index {
+            Some(bi) => self.posed_aabb_for_doc(doc, &[BodyId(bi)]),
+            None => self.posed_aabb_for_doc(doc, &[]),
+        }
+    }
+
+    /// Computes this placement's posed AABB in Setup world coordinates by looking up
+    /// `self.model_id` in `part_cads`, filtering to `BodyId(self.body_index)` when present, and
+    /// honoring `mirror_x` / `mirror_y`.
+    ///
+    /// Returns [`Aabb3::EMPTY`] when `self.model_id` is absent or has no 3D geometry.
+    pub fn posed_aabb_in_map<D: std::borrow::Borrow<CadDocument>>(
+        &self,
+        part_cads: &std::collections::BTreeMap<String, D>,
+    ) -> Aabb3 {
+        let Some(doc) = part_cads
+            .get(&self.model_id)
+            .map(std::borrow::Borrow::borrow)
+        else {
+            return Aabb3::EMPTY;
+        };
+        self.posed_aabb_for_own_body(doc)
+    }
+
     /// Validates that the placement's rigid transform components are finite.
     pub fn validate(&self) -> Result<(), CamError> {
         self.transform.validate()
@@ -1764,5 +1792,170 @@ mod tests {
             sum_ref.inferred_bottom_z_wcs,
             1e-4
         ));
+    }
+
+    #[test]
+    fn setup_part_placement_mirrored_posed_aabb_matches_composed_document() {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+
+        use chip_cad::{
+            ComposedPartInput, MeshDiagnostics, MeshFormat, MeshTriangle, MeshUnitKind, PartKey,
+            SolidBody, TriangleMeshBody,
+        };
+
+        fn make_offset_box_doc(body_id: BodyId, min: DVec3, max: DVec3) -> CadDocument {
+            let vertices_mm = vec![
+                DVec3::new(min.x, min.y, min.z),
+                DVec3::new(max.x, min.y, min.z),
+                DVec3::new(max.x, max.y, min.z),
+                DVec3::new(min.x, max.y, min.z),
+                DVec3::new(min.x, min.y, max.z),
+                DVec3::new(max.x, min.y, max.z),
+                DVec3::new(max.x, max.y, max.z),
+                DVec3::new(min.x, max.y, max.z),
+            ];
+            let tris = [
+                [0, 2, 1],
+                [0, 3, 2],
+                [4, 5, 6],
+                [4, 6, 7],
+                [0, 1, 5],
+                [0, 5, 4],
+                [2, 3, 7],
+                [2, 7, 6],
+                [0, 4, 7],
+                [0, 7, 3],
+                [1, 2, 6],
+                [1, 6, 5],
+            ]
+            .into_iter()
+            .map(|indices| {
+                let a = vertices_mm[indices[0] as usize];
+                let b = vertices_mm[indices[1] as usize];
+                let c = vertices_mm[indices[2] as usize];
+                MeshTriangle {
+                    indices,
+                    normal: (b - a).cross(c - a).normalize_or_zero(),
+                    aabb: Aabb3::from_points([a, b, c]),
+                }
+            })
+            .collect();
+            let aabb = Aabb3::new(min, max);
+            let ext = max - min;
+            let mut doc = CadDocument::empty();
+            doc.aabb_mm = aabb;
+            doc.bodies.push(SolidBody {
+                id: body_id,
+                name: format!("Body_{}", body_id.0),
+                step_entity_id: None,
+                occurrence_key: None,
+                faces: Vec::new(),
+                edges: Vec::new(),
+                aabb_mm: aabb,
+            });
+            doc.meshes.push(TriangleMeshBody {
+                id: body_id,
+                name: format!("Body_{}", body_id.0),
+                format: MeshFormat::StlAscii,
+                detected_unit: Some(MeshUnitKind::Millimeter),
+                applied_unit: MeshUnitKind::Millimeter,
+                vertices_mm,
+                triangles: tris,
+                aabb_mm: aabb,
+                diagnostics: MeshDiagnostics {
+                    raw_triangle_count: 12,
+                    valid_triangle_count: 12,
+                    degenerate_triangles_removed: 0,
+                    welded_vertex_count: 8,
+                    open_boundary_edges: 0,
+                    non_manifold_edges: 0,
+                    is_watertight: true,
+                    signed_volume_mm3: ext.x * ext.y * ext.z,
+                },
+            });
+            doc
+        }
+
+        // Asymmetric box in +X/+Y so mirror_x and mirror_y move the AABB dramatically.
+        let doc = make_offset_box_doc(
+            BodyId(0),
+            DVec3::new(10.0, 5.0, 0.0),
+            DVec3::new(40.0, 25.0, 12.0),
+        );
+        let mut owned_map = BTreeMap::new();
+        owned_map.insert("part_a".to_string(), doc.clone());
+        let mut arc_map = BTreeMap::new();
+        arc_map.insert("part_a".to_string(), Arc::new(doc.clone()));
+
+        let xf = SetupModelTransform::with_euler_deg([0.0, 0.0, 30.0], [25.0, -15.0, 4.0]);
+
+        for (mirror_x, mirror_y) in [(false, false), (true, false), (false, true), (true, true)] {
+            let pl = SetupPartPlacement {
+                model_id: "part_a".to_string(),
+                transform: xf,
+                mirror_x,
+                mirror_y,
+                ..SetupPartPlacement::default()
+            };
+            let aabb_doc = pl.posed_aabb_for_own_body(&doc);
+            let aabb_owned = pl.posed_aabb_in_map(&owned_map);
+            let aabb_arc = pl.posed_aabb_in_map(&arc_map);
+            assert!((aabb_doc.min - aabb_owned.min).length() < 1e-9);
+            assert!((aabb_doc.max - aabb_owned.max).length() < 1e-9);
+            assert!((aabb_doc.min - aabb_arc.min).length() < 1e-9);
+            assert!((aabb_doc.max - aabb_arc.max).length() < 1e-9);
+
+            let composed = CadDocument::compose(&[ComposedPartInput {
+                key: PartKey::whole_model("part_a"),
+                display_name: "part_a".to_string(),
+                doc: &doc,
+                body_filter: None,
+                transform: xf.to_rigid_frame(),
+                mirror_x,
+                mirror_y,
+            }]);
+            assert!(
+                (aabb_doc.min - composed.doc.aabb_mm.min).length() < 1e-6,
+                "min mismatch for mirror=({mirror_x},{mirror_y}): {:?} vs {:?}",
+                aabb_doc.min,
+                composed.doc.aabb_mm.min
+            );
+            assert!(
+                (aabb_doc.max - composed.doc.aabb_mm.max).length() < 1e-6,
+                "max mismatch for mirror=({mirror_x},{mirror_y}): {:?} vs {:?}",
+                aabb_doc.max,
+                composed.doc.aabb_mm.max
+            );
+        }
+
+        // Verify non-contiguous BodyId lookup via `body_index: Some(7)`
+        let mut multi_doc = make_offset_box_doc(
+            BodyId(2),
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(10.0, 10.0, 10.0),
+        );
+        let second = make_offset_box_doc(
+            BodyId(7),
+            DVec3::new(50.0, 10.0, 0.0),
+            DVec3::new(70.0, 20.0, 5.0),
+        );
+        multi_doc.bodies.extend(second.bodies);
+        multi_doc.meshes.extend(second.meshes);
+        multi_doc.aabb_mm = Aabb3::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(70.0, 20.0, 10.0));
+
+        let body7_pl = SetupPartPlacement {
+            model_id: "multi".to_string(),
+            body_index: Some(7),
+            mirror_x: true,
+            transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [100.0, 0.0, 0.0]),
+            ..SetupPartPlacement::default()
+        };
+        let b7_aabb = body7_pl.posed_aabb_for_own_body(&multi_doc);
+        // Body 7 X in [50, 70] -> mirror_x -> [-70, -50] -> +100 -> [30, 50]
+        assert!(approx_eq(b7_aabb.min.x, 30.0, 1e-9));
+        assert!(approx_eq(b7_aabb.max.x, 50.0, 1e-9));
+        assert!(approx_eq(b7_aabb.min.y, 10.0, 1e-9));
+        assert!(approx_eq(b7_aabb.max.y, 20.0, 1e-9));
     }
 }

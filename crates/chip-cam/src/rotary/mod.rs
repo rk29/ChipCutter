@@ -10,6 +10,7 @@ use chip_math::{Aabb3, DVec3, EvalContext, ParamLength};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    heights::HeightReference,
     stock::{ResolvedStockGeometry, StockAxis},
     workholding::{FixtureBody, FixtureKind},
 };
@@ -479,6 +480,35 @@ impl ResolvedRotaryConfig {
     #[inline]
     pub fn cylindrical_to_wcs(&self, u_axial: f64, theta_rad: f64, radius_mm: f64) -> DVec3 {
         cylindrical_to_wcs(u_axial, theta_rad, radius_mm, self)
+    }
+
+    /// Resolves canonical `(r_max, r_min)` radial bounds (`mm` from rotary centerline) for a
+    /// native 4th-axis rotary operation.
+    ///
+    /// When `top_height_ref == HeightReference::StockTop`, `r_max` starts from the circumscribed
+    /// stock outer radius (`self.stock_outer_radius_mm + top_offset_mm`, e.g., `half * sqrt(2)`
+    /// for square box stock) rather than the flat Z-top height (`half`), clamped cleanly to
+    /// `[r_min, self.stock_outer_radius_mm.max(r_min)]`.
+    #[inline]
+    pub fn resolve_radial_bounds(
+        &self,
+        top_height_ref: HeightReference,
+        top_offset_mm: f64,
+        top_z_wcs: f64,
+        bottom_z_wcs: f64,
+    ) -> (f64, f64) {
+        let r_floor = (bottom_z_wcs - self.center_wcs.z).max(0.0);
+        let r_top_requested = if top_height_ref == HeightReference::StockTop {
+            self.stock_outer_radius_mm + top_offset_mm
+        } else {
+            top_z_wcs - self.center_wcs.z
+        };
+        let r_ceiling = if r_top_requested < self.stock_outer_radius_mm - 1e-6 {
+            r_top_requested.clamp(r_floor, self.stock_outer_radius_mm.max(r_floor))
+        } else {
+            self.stock_outer_radius_mm.max(r_floor)
+        };
+        (r_ceiling, r_floor)
     }
 }
 
@@ -2024,5 +2054,96 @@ mod tests {
         );
         assert!(frac > 0.05 && frac < 0.30, "frac={frac}");
         assert_eq!(bands.len(), 4, "bands={bands:?}");
+    }
+
+    #[test]
+    fn resolve_radial_bounds_uses_circumscribed_radius_on_square_stock_and_matches_window() {
+        use crate::{
+            HeightSpec, Operation, OperationKind, ResolvedSetup,
+            boundary_preview::resolve_preview_heights, resolve_rotary_window_for_preview,
+        };
+        use chip_math::{DVec2, DisplayUnit, RigidFrame3};
+
+        // 20 x 20 mm square bar centered on X rotary axis at center_wcs.z = 0:
+        // flat top is Z = +10 mm, circumscribed corner radius is 10 * sqrt(2) ~= 14.1421 mm.
+        let box_stock = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-40.0, -10.0, -10.0),
+            DVec3::new(40.0, 10.0, 10.0),
+        ));
+        let cfg = RotaryConfig {
+            mode: RotaryDriveMode::Simultaneous4Axis,
+            axis: RotaryAxisKind::XAxis,
+            ..RotaryConfig::default()
+        };
+        let eval_ctx = EvalContext::default();
+        let rot = cfg
+            .resolve(&box_stock, &eval_ctx)
+            .expect("rotary config resolves on square box stock");
+        let expected_corner_r = 10.0 * std::f64::consts::SQRT_2;
+        assert!(approx_eq(
+            rot.stock_outer_radius_mm,
+            expected_corner_r,
+            1e-9
+        ));
+
+        // StockTop + 0 offset -> R_max = 10 * sqrt(2), NOT flat half = 10.0
+        let (r_max_zero, r_min_zero) =
+            rot.resolve_radial_bounds(HeightReference::StockTop, 0.0, 10.0, 3.0);
+        assert!(approx_eq(r_max_zero, expected_corner_r, 1e-9));
+        assert!(approx_eq(r_min_zero, 3.0, 1e-9));
+
+        // Positive StockTop offset (+2 mm) stays clamped to circumscribed stock_outer_radius_mm
+        let (r_max_pos, r_min_pos) =
+            rot.resolve_radial_bounds(HeightReference::StockTop, 2.0, 12.0, 3.0);
+        assert!(approx_eq(r_max_pos, expected_corner_r, 1e-9));
+        assert!(approx_eq(r_min_pos, 3.0, 1e-9));
+
+        // Negative StockTop offset (-2 mm) reduces R_max from circumscribed corner radius
+        let (r_max_neg, r_min_neg) =
+            rot.resolve_radial_bounds(HeightReference::StockTop, -2.0, 8.0, 3.0);
+        assert!(approx_eq(r_max_neg, expected_corner_r - 2.0, 1e-9));
+        assert!(approx_eq(r_min_neg, 3.0, 1e-9));
+
+        // ModelTop / WcsOrigin use explicit top_z_wcs - center_wcs.z
+        let (r_max_model, r_min_model) =
+            rot.resolve_radial_bounds(HeightReference::ModelTop, 0.0, 9.0, 2.5);
+        assert!(approx_eq(r_max_model, 9.0, 1e-9));
+        assert!(approx_eq(r_min_model, 2.5, 1e-9));
+
+        let (r_max_wcs, r_min_wcs) =
+            rot.resolve_radial_bounds(HeightReference::WcsOrigin, 0.0, 11.5, -2.0);
+        assert!(approx_eq(r_max_wcs, 11.5, 1e-9));
+        assert!(approx_eq(r_min_wcs, 0.0, 1e-9));
+
+        // Exact parity with resolve_rotary_window_for_preview
+        let rs = ResolvedSetup {
+            frame: RigidFrame3::IDENTITY,
+            model_pose: RigidFrame3::IDENTITY,
+            model_aabb_wcs: Aabb3::new(DVec3::new(-30.0, -8.0, -8.0), DVec3::new(30.0, 8.0, 8.0)),
+            stock: box_stock,
+            clearance_z_wcs: rot.clearance_radius_mm + 5.0,
+            retract_z_wcs: rot.clearance_radius_mm,
+            fixture_plate_wcs_shift_xy_mm: DVec2::ZERO,
+            probed_pin_datum: None,
+            rotary: Some(rot),
+        };
+        let mut op = Operation::new("rot_sq", "Rotary Square Bar", OperationKind::Rotary4AxisSim);
+        op.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
+        op.heights.bottom = HeightSpec::new(HeightReference::WcsOrigin, 3.0);
+        let rh = resolve_preview_heights(&op, &rs, None, None, DisplayUnit::Millimeter).unwrap();
+        let win = resolve_rotary_window_for_preview(
+            &op,
+            &rs,
+            None,
+            None,
+            None,
+            None,
+            Some(&rh),
+            &eval_ctx,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(approx_eq(win.r_ceiling, r_max_zero, 1e-12));
+        assert!(approx_eq(win.r_floor, r_min_zero, 1e-12));
     }
 }

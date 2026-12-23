@@ -17,9 +17,7 @@ use crate::{
     },
 };
 
-use super::part_placements_card::{
-    PartPlacementBatchAction, effective_placements_for_setup, part_display_label,
-};
+use super::part_placements_card::{PartPlacementBatchAction, part_display_label};
 
 /// Active sub-section inside the Setup Inspector's **Patterns & 2D Sheet Nesting** card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -306,7 +304,8 @@ fn collect_base_source_parts(
     part_models: &[ModelEntry],
     part_cads: &BTreeMap<String, Arc<CadDocument>>,
 ) -> Vec<(PartSelector, String)> {
-    let effective = effective_placements_for_setup(setup, part_models, part_cads);
+    let effective =
+        chip_project::effective_placements_for_setup_parts(setup, part_models, part_cads);
     let mut base: Vec<&SetupPartPlacement> = effective
         .iter()
         .filter(|p| p.pattern_id.is_none() && p.instance_id.is_none())

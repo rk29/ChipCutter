@@ -19,6 +19,13 @@ use crate::{
     },
 };
 
+/// Active gizmo target placement paired with its backing CAD document for canonical mirrored
+/// posed-AABB evaluation.
+pub(crate) struct ActiveGizmoPartCtx {
+    pub(crate) placement: chip_cam::SetupPartPlacement,
+    pub(crate) doc: std::sync::Arc<chip_cad::CadDocument>,
+}
+
 fn extend_aabb_corners(bounds: &mut Aabb3, src: &Aabb3, xf: impl Fn(DVec3) -> DVec3) {
     if !src.is_valid() {
         return;
@@ -748,8 +755,10 @@ impl ChipCutterApp {
             };
 
             if tab.selection.part_gizmo.enabled
-                && let Some((sel_key, cur_pose, local_aabb)) = gizmo_ctx
+                && let Some(gizmo) = gizmo_ctx
             {
+                let sel_key = gizmo.placement.part_key();
+                let cur_pose = gizmo.placement.transform;
                 let active_drag_for_sel = tab
                     .selection
                     .part_gizmo
@@ -762,11 +771,11 @@ impl ChipCutterApp {
                 {
                     drag.pivot_world
                 } else {
-                    let posed_aabb =
-                        crate::panels::setup_inspector::part_placements_card::transform_aabb(
-                            &local_aabb,
-                            &pose,
-                        );
+                    let active_pl = chip_cam::SetupPartPlacement {
+                        transform: pose,
+                        ..gizmo.placement.clone()
+                    };
+                    let posed_aabb = active_pl.posed_aabb_for_own_body(&gizmo.doc);
                     crate::viewport::gizmos::compute_gizmo_pivot_world(
                         tab.selection.part_gizmo.pivot_mode,
                         &posed_aabb,
@@ -786,8 +795,16 @@ impl ChipCutterApp {
                             .as_ref()
                             .map(|d| d.handle),
                     });
-                if tab.selection.part_gizmo.active_drag.is_some() && local_aabb.is_valid() {
-                    tab.highlight.part_gizmo_preview_box = Some((local_aabb, pose.to_dmat4()));
+                if tab.selection.part_gizmo.active_drag.is_some() {
+                    let local_mirrored = chip_cam::SetupPartPlacement {
+                        transform: chip_cam::SetupModelTransform::IDENTITY,
+                        ..gizmo.placement.clone()
+                    }
+                    .posed_aabb_for_own_body(&gizmo.doc);
+                    if local_mirrored.is_valid() {
+                        tab.highlight.part_gizmo_preview_box =
+                            Some((local_mirrored, pose.to_dmat4()));
+                    }
                 }
             }
 
@@ -865,28 +882,19 @@ impl ChipCutterApp {
         if tab.selection.selected_setup_part.is_some() {
             return true;
         }
-        let Some(setup) = tab.project.setups.get(tab.selection.active_setup_idx) else {
+        let setup_idx = tab.selection.active_setup_idx;
+        if setup_idx >= tab.project.setups.len() {
             return false;
-        };
+        }
         let part_docs: std::collections::BTreeMap<String, std::sync::Arc<chip_cad::CadDocument>> =
             tab.assets
                 .part_cads
                 .iter()
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
-        let part_models: Vec<chip_project::ModelEntry> = tab
+        let effective = tab
             .project
-            .models
-            .iter()
-            .filter(|m| m.role == chip_project::ModelRole::Part)
-            .cloned()
-            .collect();
-        let effective =
-            crate::panels::setup_inspector::part_placements_card::effective_placements_for_setup(
-                setup,
-                &part_models,
-                &part_docs,
-            );
+            .effective_setup_part_placements(setup_idx, &part_docs);
         let chosen = if effective.len() == 1 {
             effective.first()
         } else {
@@ -903,13 +911,15 @@ impl ChipCutterApp {
         }
     }
 
-    /// Resolves `(PartKey, current SetupModelTransform, local_aabb)` for the active gizmo target.
-    pub(crate) fn active_gizmo_part_context(
-        &self,
-    ) -> Option<(chip_cad::PartKey, chip_cam::SetupModelTransform, Aabb3)> {
+    /// Resolves the canonical [`chip_cam::SetupPartPlacement`] and backing [`chip_cad::CadDocument`]
+    /// for the active gizmo target so gizmo pivots and previews honor `mirror_x` / `mirror_y` and
+    /// `body_index` identically to `SetupPartPlacement::posed_aabb_for_doc`.
+    pub(crate) fn active_gizmo_part_context(&self) -> Option<ActiveGizmoPartCtx> {
         let tab = self.tab_manager.active_tab()?;
         let setup_idx = tab.selection.active_setup_idx;
-        let setup = tab.project.setups.get(setup_idx)?;
+        if setup_idx >= tab.project.setups.len() {
+            return None;
+        }
         let sel_key = tab.selection.selected_setup_part.clone()?;
         let part_docs: std::collections::BTreeMap<String, std::sync::Arc<chip_cad::CadDocument>> =
             tab.assets
@@ -917,24 +927,15 @@ impl ChipCutterApp {
                 .iter()
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
-        let part_models: Vec<chip_project::ModelEntry> = tab
+        let effective = tab
             .project
-            .models
-            .iter()
-            .filter(|m| m.role == chip_project::ModelRole::Part)
+            .effective_setup_part_placements(setup_idx, &part_docs);
+        let placement = effective.into_iter().find(|p| p.part_key() == sel_key)?;
+        let doc = part_docs
+            .get(&placement.model_id)
             .cloned()
-            .collect();
-        let effective =
-            crate::panels::setup_inspector::part_placements_card::effective_placements_for_setup(
-                setup,
-                &part_models,
-                &part_docs,
-            );
-        let pl = effective.iter().find(|p| p.part_key() == sel_key)?;
-        let local_aabb = crate::panels::setup_inspector::part_placements_card::part_local_aabb(
-            &sel_key, &part_docs,
-        );
-        Some((sel_key, pl.transform, local_aabb))
+            .unwrap_or_else(|| std::sync::Arc::new(chip_cad::CadDocument::empty()));
+        Some(ActiveGizmoPartCtx { placement, doc })
     }
 
     /// Processes pointer hover, press, drag, and release against the 3D Part Transform Gizmo.
@@ -955,13 +956,15 @@ impl ChipCutterApp {
             }
             return false;
         }
-        let Some((sel_key, cur_pose, local_aabb)) = self.active_gizmo_part_context() else {
+        let Some(gizmo) = self.active_gizmo_part_context() else {
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 tab.selection.part_gizmo.hovered_handle = None;
                 tab.selection.part_gizmo.active_drag = None;
             }
             return false;
         };
+        let sel_key = gizmo.placement.part_key();
+        let cur_pose = gizmo.placement.transform;
 
         let pointer_pos = response
             .interact_pointer_pos()
@@ -1015,17 +1018,20 @@ impl ChipCutterApp {
                 && final_pose.validate().is_ok()
                 && drag.setup_idx < tab.project.setups.len()
             {
-                let part_docs_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> =
-                    tab.assets
-                        .part_cads
-                        .iter()
-                        .map(|(k, v)| (k.clone(), (*v.doc).clone()))
-                        .collect();
+                let part_docs: std::collections::BTreeMap<
+                    String,
+                    std::sync::Arc<chip_cad::CadDocument>,
+                > = tab
+                    .assets
+                    .part_cads
+                    .iter()
+                    .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
+                    .collect();
                 tab.history
                     .record_before_edit("Transform Setup Part (Gizmo)", None, &tab.project);
                 tab.project.seed_setup_part_placements(
                     drag.setup_idx,
-                    &part_docs_owned,
+                    &part_docs,
                     drag.part_key
                         .body_index
                         .map(|_| drag.part_key.model_id.as_str()),
@@ -1036,6 +1042,14 @@ impl ChipCutterApp {
                     .find(|p| p.part_key() == drag.part_key)
                 {
                     pl.transform = final_pose;
+                } else {
+                    let eff = tab
+                        .project
+                        .effective_setup_part_placements(drag.setup_idx, &part_docs);
+                    if let Some(mut pl) = eff.into_iter().find(|p| p.part_key() == drag.part_key) {
+                        pl.transform = final_pose;
+                        tab.project.setups[drag.setup_idx].part_placements.push(pl);
+                    }
                 }
                 tab.project
                     .mark_setup_and_carryover_dependents_dirty(drag.setup_idx);
@@ -1049,10 +1063,7 @@ impl ChipCutterApp {
         }
 
         // Hover / drag start check
-        let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
-            &local_aabb,
-            &cur_pose,
-        );
+        let posed_aabb = gizmo.placement.posed_aabb_for_own_body(&gizmo.doc);
         let pivot_world = crate::viewport::gizmos::compute_gizmo_pivot_world(
             tab.selection.part_gizmo.pivot_mode,
             &posed_aabb,

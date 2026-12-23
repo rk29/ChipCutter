@@ -509,17 +509,12 @@ pub fn resolve_rotary_window(
         });
     }
 
-    let r_floor = (input.bottom_z_wcs - rot.center_wcs.z).max(0.0);
-    let r_top_requested = if input.top_height_ref == HeightReference::StockTop {
-        rot.stock_outer_radius_mm + input.top_offset_mm
-    } else {
-        input.top_z_wcs - rot.center_wcs.z
-    };
-    let r_ceiling = if r_top_requested < rot.stock_outer_radius_mm - 1e-6 {
-        r_top_requested.clamp(r_floor, rot.stock_outer_radius_mm.max(r_floor))
-    } else {
-        rot.stock_outer_radius_mm.max(r_floor)
-    };
+    let (r_ceiling, r_floor) = rot.resolve_radial_bounds(
+        input.top_height_ref,
+        input.top_offset_mm,
+        input.top_z_wcs,
+        input.bottom_z_wcs,
+    );
 
     Ok(ResolvedRotaryWindow {
         nominal_u_min,

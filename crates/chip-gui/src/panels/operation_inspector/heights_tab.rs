@@ -1,6 +1,6 @@
 use chip_cam::{
-    ChamferTraceMode, HeightReference, Operation, OperationKind, ResolvedHeights,
-    ResolvedRotaryConfig, ResolvedSetup, StrategyParams,
+    ChamferTraceMode, HeightReference, Operation, OperationKind, ResolvedHeights, ResolvedSetup,
+    StrategyParams,
 };
 use chip_math::{DisplayUnit, EvalContext};
 
@@ -41,23 +41,6 @@ pub fn heights_contextual_notice(op: &Operation) -> Option<&'static str> {
     }
 }
 
-/// Computes the live equivalent `(R_max, R_min)` radii (`mm` from rotary centerline) matching
-/// `chip_cam::resolve_rotary_window` for native 4th-axis rotary operations.
-pub fn rotary_equivalent_radii_mm(
-    rot: &ResolvedRotaryConfig,
-    top_z_wcs: f64,
-    bottom_z_wcs: f64,
-) -> (f64, f64) {
-    let stock_top_z = rot.center_wcs.z + rot.stock_outer_radius_mm;
-    let r_min = (bottom_z_wcs - rot.center_wcs.z).max(0.0);
-    let r_max = if top_z_wcs < stock_top_z - 1e-6 {
-        (top_z_wcs - rot.center_wcs.z).clamp(r_min, rot.stock_outer_radius_mm.max(r_min))
-    } else {
-        rot.stock_outer_radius_mm.max(r_min)
-    };
-    (r_max, r_min)
-}
-
 pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
     let HeightsTabCtx {
         op,
@@ -80,7 +63,9 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
     let resolved_heights_preview = resolved_setup.map(|rs| {
         let mut h_eval = op.heights.clone();
         h_eval.reevaluate(eval_ctx);
-        ResolvedHeights::resolve(
+        let top_ref = h_eval.top.reference;
+        let top_offset_mm = h_eval.top.offset.value_mm;
+        let res = ResolvedHeights::resolve(
             &h_eval,
             &rs.model_aabb_wcs,
             &rs.stock.aabb_wcs(),
@@ -88,18 +73,15 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
             rs.retract_z_wcs,
             inf_top,
             inf_bot,
-        )
+        );
+        (top_ref, top_offset_mm, res)
     });
 
     let rotary_radii: Option<(f64, f64)> = if op.kind.is_rotary_native()
         && let Some(rot) = resolved_setup.and_then(|rs| rs.rotary)
-        && let Some(Ok(rh)) = &resolved_heights_preview
+        && let Some((top_ref, top_offset_mm, Ok(rh))) = &resolved_heights_preview
     {
-        Some(rotary_equivalent_radii_mm(
-            &rot,
-            rh.top_z_wcs,
-            rh.bottom_z_wcs,
-        ))
+        Some(rot.resolve_radial_bounds(*top_ref, *top_offset_mm, rh.top_z_wcs, rh.bottom_z_wcs))
     } else {
         None
     };
@@ -199,7 +181,7 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
         },
     );
 
-    if let Some(res) = resolved_heights_preview {
+    if let Some((_, _, res)) = resolved_heights_preview {
         static_card(ui, Some("Resolved WCS Z Hierarchy"), |ui| match res {
             Ok(rh) => {
                 inline_banner(
@@ -253,10 +235,101 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use chip_cam::{RotaryAxisKind, RotaryDirection, RotaryDriveMode, RotaryUnwindMode};
-    use chip_math::DVec3;
+    use chip_cam::{
+        ResolvedStockGeometry, RotaryAxisKind, RotaryConfig, RotaryDriveMode,
+        resolve_rotary_window_for_preview,
+    };
+    use chip_math::{Aabb3, DVec2, DVec3, ParamLength, RigidFrame3};
 
     use super::*;
+
+    fn make_square_bar_resolved_setup(bar_width_mm: f64) -> ResolvedSetup {
+        let half = 0.5 * bar_width_mm;
+        let box_stock = ResolvedStockGeometry::axis_aligned_box(Aabb3::new(
+            DVec3::new(-40.0, -half, -half),
+            DVec3::new(40.0, half, half),
+        ));
+        let cfg = RotaryConfig {
+            mode: RotaryDriveMode::Simultaneous4Axis,
+            axis: RotaryAxisKind::XAxis,
+            ..RotaryConfig::default()
+        };
+        let rot = cfg
+            .resolve(&box_stock, &EvalContext::default())
+            .expect("square bar rotary config resolves");
+        ResolvedSetup {
+            frame: RigidFrame3::IDENTITY,
+            model_pose: RigidFrame3::IDENTITY,
+            model_aabb_wcs: Aabb3::new(
+                DVec3::new(-30.0, -(half - 2.0), -(half - 2.0)),
+                DVec3::new(30.0, half - 2.0, half - 2.0),
+            ),
+            stock: box_stock,
+            clearance_z_wcs: rot.clearance_radius_mm + 5.0,
+            retract_z_wcs: rot.clearance_radius_mm,
+            fixture_plate_wcs_shift_xy_mm: DVec2::ZERO,
+            probed_pin_datum: None,
+            rotary: Some(rot),
+        }
+    }
+
+    fn collect_heights_tab_texts(
+        op: &mut Operation,
+        rs: &ResolvedSetup,
+        frames: usize,
+    ) -> (Vec<String>, Vec<Vec<(String, egui::Rect)>>) {
+        let ctx = egui::Context::default();
+        let eval_ctx = EvalContext::default();
+        let mut show_z_planes = false;
+        let mut mutated = None;
+        let mut all_frames = Vec::new();
+        let mut last_texts = Vec::new();
+        for frame_idx in 0..frames {
+            let mut rects = Vec::new();
+            let mut texts = Vec::new();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(420.0, 900.0),
+                    )),
+                    time: Some(frame_idx as f64 * 0.016),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        show_heights_tab(
+                            ui,
+                            HeightsTabCtx {
+                                op,
+                                setup_idx: 0,
+                                op_idx: 0,
+                                display_unit: DisplayUnit::Millimeter,
+                                eval_ctx: &eval_ctx,
+                                resolved_setup: Some(rs),
+                                inf_top: rs.model_aabb_wcs.max.z,
+                                inf_bot: rs.model_aabb_wcs.min.z,
+                                show_z_planes: &mut show_z_planes,
+                                mutated_label: &mut mutated,
+                            },
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            for clipped in &out.shapes {
+                if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                    let text = t.galley.text().to_string();
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    texts.push(text.clone());
+                    rects.push((text, rect));
+                }
+            }
+            last_texts = texts;
+            all_frames.push(rects);
+        }
+        (last_texts, all_frames)
+    }
 
     #[test]
     fn heights_contextual_notices_cover_vcarve_edge_chamfer_and_rotary() {
@@ -288,33 +361,117 @@ mod tests {
     }
 
     #[test]
-    fn rotary_equivalent_radii_matches_rotary_window_semantics() {
-        let rot = ResolvedRotaryConfig {
-            mode: RotaryDriveMode::default(),
-            axis: RotaryAxisKind::XAxis,
-            direction: RotaryDirection::default(),
-            axis_letter: 'A',
-            center_wcs: DVec3::new(0.0, 0.0, 10.0),
-            stock_outer_radius_mm: 22.0,
-            clearance_radius_mm: 28.0,
-            stock_u_min: 0.0,
-            stock_u_max: 80.0,
-            chuck_end_positive: false,
-            chuck_u_min: -10.0,
-            chuck_u_max: 5.0,
-            chuck_radius_mm: 40.0,
-            tailstock_tip_u_mm: None,
-            unwind_mode: RotaryUnwindMode::default(),
-        };
+    fn heights_tab_displays_circumscribed_corner_radius_on_square_rotary_bar() {
+        // 20 x 20 mm square bar -> half = 10 mm, circumscribed corner radius = 10 * sqrt(2) ~= 14.142 mm
+        let rs = make_square_bar_resolved_setup(20.0);
+        let expected_r_max = 10.0 * std::f64::consts::SQRT_2;
 
-        // Top Z at stock top (`10 + 22 = 32`) and Bottom Z at `15` -> R_max = 22, R_min = 5
-        let (r_max, r_min) = rotary_equivalent_radii_mm(&rot, 32.0, 15.0);
-        assert!((r_max - 22.0).abs() < 1e-9);
-        assert!((r_min - 5.0).abs() < 1e-9);
+        let mut op = Operation::new("rot_fin", "Rotary Finish", OperationKind::Rotary4AxisSim);
+        op.heights.top.reference = HeightReference::StockTop;
+        op.heights.top.offset = ParamLength::from_mm(0.0);
+        op.heights.bottom.reference = HeightReference::WcsOrigin;
+        op.heights.bottom.offset = ParamLength::from_mm(3.0);
 
-        // Top Z lowered to `26` (`R = 16`) and Bottom Z below centerline (`4` -> clamped to `0`)
-        let (r_max2, r_min2) = rotary_equivalent_radii_mm(&rot, 26.0, 4.0);
-        assert!((r_max2 - 16.0).abs() < 1e-9);
-        assert!((r_min2 - 0.0).abs() < 1e-9);
+        let eval_ctx = EvalContext::default();
+        let rh = ResolvedHeights::resolve(
+            &op.heights,
+            &rs.model_aabb_wcs,
+            &rs.stock.aabb_wcs(),
+            rs.clearance_z_wcs,
+            rs.retract_z_wcs,
+            rs.model_aabb_wcs.max.z,
+            rs.model_aabb_wcs.min.z,
+        )
+        .expect("resolved heights");
+        let win = resolve_rotary_window_for_preview(
+            &op,
+            &rs,
+            None,
+            None,
+            None,
+            None,
+            Some(&rh),
+            &eval_ctx,
+        )
+        .expect("rotary window ok")
+        .expect("rotary window present");
+        assert!((win.r_ceiling - expected_r_max).abs() < 1e-9);
+        assert!((win.r_floor - 3.0).abs() < 1e-9);
+
+        let expected_r_max_str = DisplayUnit::Millimeter.format_length(win.r_ceiling);
+        let (texts, frames) = collect_heights_tab_texts(&mut op, &rs, 10);
+        assert!(
+            texts
+                .iter()
+                .any(|s| s.contains(&format!("R_max = {expected_r_max_str}"))),
+            "Heights tab must display circumscribed R_max = {expected_r_max_str}, got: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|s| s.contains("R_max = 10.00")),
+            "Heights tab must NOT display flat half-width 10.00 mm on 20x20 square stock"
+        );
+
+        // 10-frame layout stability check (<= 1.0 px drift after warm-up frame)
+        let baseline = &frames[1];
+        for (f_idx, rects) in frames.iter().enumerate().skip(2) {
+            assert_eq!(
+                rects.len(),
+                baseline.len(),
+                "frame {f_idx} label count drifted"
+            );
+            for ((l0, r0), (l1, r1)) in baseline.iter().zip(rects.iter()) {
+                assert_eq!(l0, l1);
+                let dx = (r0.min.x - r1.min.x).abs();
+                let dy = (r0.min.y - r1.min.y).abs();
+                assert!(
+                    dx <= 1.0 && dy <= 1.0,
+                    "label '{l0}' drifted by ({dx}, {dy}) px on frame {f_idx}"
+                );
+            }
+        }
+
+        // Positive StockTop offset (+2.0 mm) stays clamped to circumscribed outer radius
+        op.heights.top.offset = ParamLength::from_mm(2.0);
+        let (pos_texts, _) = collect_heights_tab_texts(&mut op, &rs, 2);
+        assert!(
+            pos_texts
+                .iter()
+                .any(|s| s.contains(&format!("R_max = {expected_r_max_str}"))),
+            "positive StockTop offset must clamp R_max to {expected_r_max_str}, got: {pos_texts:?}"
+        );
+
+        // Negative StockTop offset (-2.0 mm) reduces from circumscribed radius (14.142 - 2.0 = 12.142)
+        op.heights.top.offset = ParamLength::from_mm(-2.0);
+        let neg_str = DisplayUnit::Millimeter.format_length(expected_r_max - 2.0);
+        let (neg_texts, _) = collect_heights_tab_texts(&mut op, &rs, 2);
+        assert!(
+            neg_texts
+                .iter()
+                .any(|s| s.contains(&format!("R_max = {neg_str}"))),
+            "negative StockTop offset must display R_max = {neg_str}, got: {neg_texts:?}"
+        );
+
+        // ModelTop / Absolute height references use explicit Z - center_z
+        op.heights.top.reference = HeightReference::ModelTop;
+        op.heights.top.offset = ParamLength::from_mm(0.0);
+        let model_str = DisplayUnit::Millimeter.format_length(rs.model_aabb_wcs.max.z);
+        let (model_texts, _) = collect_heights_tab_texts(&mut op, &rs, 2);
+        assert!(
+            model_texts
+                .iter()
+                .any(|s| s.contains(&format!("R_max = {model_str}"))),
+            "ModelTop must display R_max = {model_str}, got: {model_texts:?}"
+        );
+
+        op.heights.top.reference = HeightReference::WcsOrigin;
+        op.heights.top.offset = ParamLength::from_mm(11.5);
+        let abs_str = DisplayUnit::Millimeter.format_length(11.5);
+        let (abs_texts, _) = collect_heights_tab_texts(&mut op, &rs, 2);
+        assert!(
+            abs_texts
+                .iter()
+                .any(|s| s.contains(&format!("R_max = {abs_str}"))),
+            "WcsOrigin top height must display R_max = {abs_str}, got: {abs_texts:?}"
+        );
     }
 }

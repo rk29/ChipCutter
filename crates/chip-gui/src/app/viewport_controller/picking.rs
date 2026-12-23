@@ -3,9 +3,9 @@ use chip_cad::{
     SurfaceKind, rotation_matrix_to_xyz_euler_deg,
 };
 use chip_cam::{
-    GeometrySelectionItem, OperationStatus, SetupModelTransform, StockTransform, WcsAxisRef,
-    WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode, cad_binding_to_sketch_face,
-    resolve_sketch_world_frame, resolve_sketch_world_frame_with_doc,
+    GeometrySelectionItem, OperationStatus, StockTransform, WcsAxisRef, WcsFeaturePointRef,
+    WcsOrientationMode, WcsOriginMode, cad_binding_to_sketch_face, resolve_sketch_world_frame,
+    resolve_sketch_world_frame_with_doc,
 };
 use chip_math::{DMat3, DMat4, DQuat, DVec2, DVec3, ParamLength, Ray3};
 use chip_sketch::{
@@ -23,7 +23,7 @@ use crate::{
 };
 
 #[derive(Default)]
-struct PickPostAction {
+pub(super) struct PickPostAction {
     sync_viewport: bool,
     fit_scene: bool,
     align_sketch: Option<usize>,
@@ -1046,7 +1046,7 @@ impl ProjectTab {
         }
     }
 
-    fn apply_setup_lay_flat_face_normal(
+    pub(super) fn apply_setup_lay_flat_face_normal(
         &mut self,
         setup_idx: usize,
         normal_cad: DVec3,
@@ -1078,44 +1078,48 @@ impl ProjectTab {
                 .iter()
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
-            let part_docs_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> = self
-                .assets
-                .part_cads
-                .iter()
-                .map(|(k, v)| (k.clone(), (*v.doc).clone()))
-                .collect();
             let effective = self
                 .project
-                .effective_setup_part_placements(setup_idx, &part_docs_owned);
-            let old_pose = effective
+                .effective_setup_part_placements(setup_idx, &part_docs);
+            let cur_pl = effective
                 .iter()
                 .find(|p| p.part_key() == sel_key)
-                .map_or(SetupModelTransform::IDENTITY, |p| p.transform);
+                .cloned()
+                .unwrap_or_else(|| chip_cam::SetupPartPlacement {
+                    model_id: sel_key.model_id.clone(),
+                    body_index: sel_key.body_index,
+                    instance_id: sel_key.instance_id.clone(),
+                    ..chip_cam::SetupPartPlacement::default()
+                });
+            let old_pose = cur_pl.transform;
             let normal_posed = if is_composed {
                 normal_cad.normalize_or_zero()
             } else {
-                old_pose.transform_dir(normal_cad).normalize_or_zero()
+                let sx = if cur_pl.mirror_x { -1.0 } else { 1.0 };
+                let sy = if cur_pl.mirror_y { -1.0 } else { 1.0 };
+                old_pose
+                    .transform_dir(DVec3::new(
+                        normal_cad.x * sx,
+                        normal_cad.y * sy,
+                        normal_cad.z,
+                    ))
+                    .normalize_or_zero()
             };
             if normal_posed.length_squared() <= 1e-12 {
                 return post;
             }
-            let local_aabb = crate::panels::setup_inspector::part_placements_card::part_local_aabb(
-                &sel_key, &part_docs,
-            );
-            let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
-                &local_aabb,
-                &old_pose,
-            );
+            let posed_aabb = cur_pl.posed_aabb_in_map(&part_docs);
             let pivot = if posed_aabb.is_valid() {
                 posed_aabb.center()
             } else {
                 DVec3::ZERO
             };
             let laid = old_pose.laid_flat_normal_to_neg_z(normal_posed, pivot);
-            let laid_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
-                &local_aabb,
-                &laid,
-            );
+            let laid_pl = chip_cam::SetupPartPlacement {
+                transform: laid,
+                ..cur_pl
+            };
+            let laid_aabb = laid_pl.posed_aabb_in_map(&part_docs);
             let final_pose = if laid_aabb.is_valid() {
                 laid.dropped_bottom_to_z0_for_aabb(laid_aabb)
             } else {
@@ -1128,7 +1132,7 @@ impl ProjectTab {
                 .record_before_edit("Lay Setup Part Flat on Face", None, &self.project);
             self.project.seed_setup_part_placements(
                 setup_idx,
-                &part_docs_owned,
+                &part_docs,
                 sel_key.body_index.map(|_| sel_key.model_id.as_str()),
             );
             if let Some(pl) = self.project.setups[setup_idx]
@@ -1137,6 +1141,9 @@ impl ProjectTab {
                 .find(|p| p.part_key() == sel_key)
             {
                 pl.transform = final_pose;
+            } else if let Some(mut pl) = effective.into_iter().find(|p| p.part_key() == sel_key) {
+                pl.transform = final_pose;
+                self.project.setups[setup_idx].part_placements.push(pl);
             }
             for op in &mut self.project.setups[setup_idx].operations {
                 op.mark_dirty();
@@ -1190,7 +1197,7 @@ impl ProjectTab {
         post
     }
 
-    fn apply_setup_align_edge_dir(
+    pub(super) fn apply_setup_align_edge_dir(
         &mut self,
         setup_idx: usize,
         edge_dir_cad: DVec3,
@@ -1223,31 +1230,34 @@ impl ProjectTab {
                 .iter()
                 .map(|(k, v)| (k.clone(), std::sync::Arc::clone(&v.doc)))
                 .collect();
-            let part_docs_owned: std::collections::BTreeMap<String, chip_cad::CadDocument> = self
-                .assets
-                .part_cads
-                .iter()
-                .map(|(k, v)| (k.clone(), (*v.doc).clone()))
-                .collect();
             let effective = self
                 .project
-                .effective_setup_part_placements(setup_idx, &part_docs_owned);
-            let old_pose = effective
+                .effective_setup_part_placements(setup_idx, &part_docs);
+            let cur_pl = effective
                 .iter()
                 .find(|p| p.part_key() == sel_key)
-                .map_or(SetupModelTransform::IDENTITY, |p| p.transform);
+                .cloned()
+                .unwrap_or_else(|| chip_cam::SetupPartPlacement {
+                    model_id: sel_key.model_id.clone(),
+                    body_index: sel_key.body_index,
+                    instance_id: sel_key.instance_id.clone(),
+                    ..chip_cam::SetupPartPlacement::default()
+                });
+            let old_pose = cur_pl.transform;
             let edge_dir_posed = if is_composed {
                 edge_dir_cad.normalize_or_zero()
             } else {
-                old_pose.transform_dir(edge_dir_cad).normalize_or_zero()
+                let sx = if cur_pl.mirror_x { -1.0 } else { 1.0 };
+                let sy = if cur_pl.mirror_y { -1.0 } else { 1.0 };
+                old_pose
+                    .transform_dir(DVec3::new(
+                        edge_dir_cad.x * sx,
+                        edge_dir_cad.y * sy,
+                        edge_dir_cad.z,
+                    ))
+                    .normalize_or_zero()
             };
-            let local_aabb = crate::panels::setup_inspector::part_placements_card::part_local_aabb(
-                &sel_key, &part_docs,
-            );
-            let posed_aabb = crate::panels::setup_inspector::part_placements_card::transform_aabb(
-                &local_aabb,
-                &old_pose,
-            );
+            let posed_aabb = cur_pl.posed_aabb_in_map(&part_docs);
             let pivot = if posed_aabb.is_valid() {
                 posed_aabb.center()
             } else {
@@ -1259,7 +1269,7 @@ impl ProjectTab {
                         .record_before_edit("Align Setup Part Edge", None, &self.project);
                     self.project.seed_setup_part_placements(
                         setup_idx,
-                        &part_docs_owned,
+                        &part_docs,
                         sel_key.body_index.map(|_| sel_key.model_id.as_str()),
                     );
                     if let Some(pl) = self.project.setups[setup_idx]
@@ -1268,6 +1278,11 @@ impl ProjectTab {
                         .find(|p| p.part_key() == sel_key)
                     {
                         pl.transform = next_pose;
+                    } else if let Some(mut pl) =
+                        effective.into_iter().find(|p| p.part_key() == sel_key)
+                    {
+                        pl.transform = next_pose;
+                        self.project.setups[setup_idx].part_placements.push(pl);
                     }
                     for op in &mut self.project.setups[setup_idx].operations {
                         op.mark_dirty();

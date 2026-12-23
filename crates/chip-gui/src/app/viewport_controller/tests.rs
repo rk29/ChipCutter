@@ -509,7 +509,9 @@ fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
     app.part_gizmo_state_mut().enabled = true;
     app.part_gizmo_state_mut().mode = PartGizmoMode::Translate;
     assert!(app.ensure_gizmo_part_selected());
-    let (sel_key, start_pose, _) = app.active_gizmo_part_context().expect("gizmo part ctx");
+    let gizmo = app.active_gizmo_part_context().expect("gizmo part ctx");
+    let sel_key = gizmo.placement.part_key();
+    let start_pose = gizmo.placement.transform;
     let moved_pose = SetupModelTransform::with_euler_deg(
         start_pose.rotate_deg,
         [
@@ -594,7 +596,6 @@ fn gizmo_rotation_drag_keeps_bottom_center_visual_pivot_anchored() {
 
     use crate::{
         GizmoHandle,
-        panels::setup_inspector::part_placements_card::transform_aabb,
         viewport::gizmos::{
             PartGizmoDrag, PartGizmoMode, PartGizmoPivotMode, compute_gizmo_pivot_world,
         },
@@ -620,13 +621,19 @@ fn gizmo_rotation_drag_keeps_bottom_center_visual_pivot_anchored() {
         .as_ref()
         .expect("gizmo visual must be active")
         .pivot_world;
-    let (sel_key, start_pose, local_aabb) = app.active_gizmo_part_context().expect("gizmo ctx");
+    let gizmo = app.active_gizmo_part_context().expect("gizmo ctx");
+    let sel_key = gizmo.placement.part_key();
+    let start_pose = gizmo.placement.transform;
     let rot_pose = start_pose
         .rotated_axis_angle_deg(DVec3::X, 45.0, pivot0)
         .expect("rotate around bottom-center pivot");
 
     // Sanity check: recomputing BottomCenter from the rotated AABB would jump away from pivot0.
-    let rotated_aabb = transform_aabb(&local_aabb, &rot_pose);
+    let rotated_pl = chip_cam::SetupPartPlacement {
+        transform: rot_pose,
+        ..gizmo.placement.clone()
+    };
+    let rotated_aabb = rotated_pl.posed_aabb_for_own_body(&gizmo.doc);
     let recomputed_bottom =
         compute_gizmo_pivot_world(PartGizmoPivotMode::BottomCenter, &rotated_aabb, &rot_pose);
     assert!(
@@ -658,5 +665,149 @@ fn gizmo_rotation_drag_keeps_bottom_center_visual_pivot_anchored() {
     assert!(
         (visual_pivot - pivot0).length() < 1e-9,
         "visual gizmo must stay anchored at drag.pivot_world ({pivot0:?}) during rotation, got {visual_pivot:?}"
+    );
+}
+
+#[test]
+fn mirrored_patterned_part_gizmo_pivot_and_picker_bounds_match_canonical_posed_aabb() {
+    use chip_cam::{SetupModelTransform, SetupPartPlacement};
+    use chip_fixtures::sample_machined_plate_step;
+    use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
+
+    use crate::{
+        panels::AlignEdgeTarget,
+        viewport::gizmos::{PartGizmoMode, PartGizmoPivotMode},
+    };
+
+    let ctx = egui::Context::default();
+    let mut app = crate::app::ChipCutterApp::new_headless_for_test(&ctx);
+    let tmp = create_private_temp_extract_dir("mirrored_gizmo_picker").unwrap();
+    let _guard = TempExtractGuard::new(tmp.clone());
+    let step_path = tmp.join("plate.step");
+    std::fs::write(&step_path, sample_machined_plate_step().unwrap()).unwrap();
+    app.import_step_headless(&step_path).unwrap();
+
+    // Base model ID from the imported STEP
+    let base_model_id = app.project().models[0].id.clone();
+    let offset_x = 27.5_f64;
+
+    // Seed explicit base placement + patterned mirrored instance offset along +X
+    let base_pl = SetupPartPlacement::new(base_model_id.clone());
+    let mut mirrored_pl = SetupPartPlacement {
+        model_id: base_model_id.clone(),
+        body_index: None,
+        body_name_hint: None,
+        instance_id: Some("pat_1".to_string()),
+        pattern_id: Some("pattern_1".to_string()),
+        included: true,
+        transform: SetupModelTransform::with_euler_deg([0.0, 0.0, 0.0], [offset_x, 12.0, 5.0]),
+        mirror_x: true,
+        mirror_y: false,
+    };
+    let mirrored_key = mirrored_pl.part_key();
+    app.project_mut().setups[0].part_placements = vec![base_pl, mirrored_pl.clone()];
+    if let Some(tab) = app.tab_manager.active_tab_mut() {
+        tab.assets.invalidate_composed_cache();
+        tab.assets.sync_active_setup_composed_model(&tab.project, 0);
+        tab.selection.selected_setup_part = Some(mirrored_key.clone());
+    }
+    app.part_gizmo_state_mut().enabled = true;
+    app.part_gizmo_state_mut().mode = PartGizmoMode::Translate;
+    app.part_gizmo_state_mut().pivot_mode = PartGizmoPivotMode::PartCenter;
+    app.sync_viewport_scene_state();
+
+    let gizmo_ctx = app.active_gizmo_part_context().expect("mirrored gizmo ctx");
+    let canonical_aabb = mirrored_pl.posed_aabb_for_own_body(&gizmo_ctx.doc);
+    assert!(canonical_aabb.is_valid());
+
+    // Confirm the test part is asymmetric enough in X that mirror_x meaningfully shifts center.x
+    let unmirrored_pl = SetupPartPlacement {
+        mirror_x: false,
+        ..mirrored_pl.clone()
+    };
+    let unmirrored_aabb = unmirrored_pl.posed_aabb_for_own_body(&gizmo_ctx.doc);
+    assert!(
+        (canonical_aabb.center().x - unmirrored_aabb.center().x).abs() > 1.0,
+        "test plate must have non-zero local X centroid so mirror_x shifts center.x"
+    );
+
+    // 1. 3D gizmo pivot matches canonical mirrored posed AABB center within 1e-6 mm
+    let visual_pivot = app
+        .highlight()
+        .part_transform_gizmo
+        .as_ref()
+        .expect("gizmo visual active")
+        .pivot_world;
+    assert!(
+        (visual_pivot - canonical_aabb.center()).length() < 1e-6,
+        "mirrored gizmo pivot {visual_pivot:?} must match canonical posed_aabb center {:?}",
+        canonical_aabb.center()
+    );
+
+    // 2. Composed viewport picker geometry bounds for the mirrored instance match canonical_aabb
+    let composed_doc = app
+        .tab_manager
+        .active_tab()
+        .and_then(|t| t.assets.model.as_ref())
+        .map(|m| std::sync::Arc::clone(&m.doc))
+        .expect("composed viewport model must exist");
+    let prov = composed_doc
+        .composed_provenance
+        .as_ref()
+        .expect("multi-instance setup must have composed provenance");
+    let mut picker_aabb = chip_math::Aabb3::EMPTY;
+    for tri in &composed_doc.render_mesh.pick_triangles {
+        if let Some((pk, _)) = prov.face_to_local.get(&tri.face_id)
+            && *pk == mirrored_key
+        {
+            picker_aabb.extend_point(tri.v0_mm);
+            picker_aabb.extend_point(tri.v1_mm);
+            picker_aabb.extend_point(tri.v2_mm);
+        }
+    }
+    assert!(
+        picker_aabb.is_valid(),
+        "picker triangles for mirrored instance must exist"
+    );
+    assert!(
+        (picker_aabb.min - canonical_aabb.min).length() < 1e-5
+            && (picker_aabb.max - canonical_aabb.max).length() < 1e-5,
+        "picker bounds {picker_aabb:?} must match canonical posed_aabb {canonical_aabb:?}"
+    );
+
+    // 3. Lay-Flat and Align-Edge pickers on the mirrored instance preserve mirrored AABB & drop bottom to Z=0
+    let before_align_center = canonical_aabb.center();
+    app.tab_manager
+        .active_tab_mut()
+        .expect("active tab")
+        .apply_setup_align_edge_dir(0, DVec3::Y, AlignEdgeTarget::PosX);
+    mirrored_pl = app.project().setups[0]
+        .part_placements
+        .iter()
+        .find(|p| p.part_key() == mirrored_key)
+        .cloned()
+        .expect("mirrored placement after align-edge");
+    let after_align_aabb = mirrored_pl.posed_aabb_for_own_body(&gizmo_ctx.doc);
+    assert!(
+        (after_align_aabb.center() - before_align_center).length() < 1e-5,
+        "Align-Edge rotation must pivot around mirrored part center ({before_align_center:?}), got {:?}",
+        after_align_aabb.center()
+    );
+
+    app.tab_manager
+        .active_tab_mut()
+        .expect("active tab")
+        .apply_setup_lay_flat_face_normal(0, DVec3::Z);
+    mirrored_pl = app.project().setups[0]
+        .part_placements
+        .iter()
+        .find(|p| p.part_key() == mirrored_key)
+        .cloned()
+        .expect("mirrored placement after lay-flat");
+    let after_lay_flat_aabb = mirrored_pl.posed_aabb_for_own_body(&gizmo_ctx.doc);
+    assert!(
+        after_lay_flat_aabb.min.z.abs() < 1e-5,
+        "Lay-Flat must drop mirrored part bottom to Z=0, got min.z={}",
+        after_lay_flat_aabb.min.z
     );
 }

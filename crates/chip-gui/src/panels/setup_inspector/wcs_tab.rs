@@ -22,8 +22,8 @@ use super::{
     SetupMultiPartCtx,
     nesting_patterns_card::{NestingPatternsCardCtx, render_nesting_patterns_card},
     part_placements_card::{
-        PartPlacementBatchAction, PartPlacementsCardCtx, effective_placements_for_setup,
-        render_part_gizmo_toolbar, render_part_placements_card, should_show_part_placements_card,
+        PartPlacementBatchAction, PartPlacementsCardCtx, render_part_gizmo_toolbar,
+        render_part_placements_card, should_show_part_placements_card,
     },
     render_post_body, render_work_offset_row, show_27pt_xy_matrix,
 };
@@ -355,8 +355,11 @@ fn render_setup_model_pose_body(ui: &mut egui::Ui, ctx: &mut WcsTabCtx<'_, '_>) 
         let part_models = ctx.part_models;
         render_part_gizmo_toolbar(ui, setup_idx, mp.part_gizmo, ctx.display_unit, || {
             if mp.selected_setup_part.is_none() {
-                let effective =
-                    effective_placements_for_setup(setup_ref, part_models, mp.part_cads);
+                let effective = chip_project::effective_placements_for_setup_parts(
+                    setup_ref,
+                    part_models,
+                    mp.part_cads,
+                );
                 let chosen = if effective.len() == 1 {
                     effective.first()
                 } else {

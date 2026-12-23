@@ -709,7 +709,7 @@ fn given_mesh_project_with_fixture_and_svg_asset(world: &mut BddWorld) -> Result
         compute_sha256_hex(&fix_stl),
     ));
     project.apply_model_transform(0, ModelTransform::y_up_to_z_up());
-    let empty_parts = BTreeMap::new();
+    let empty_parts: BTreeMap<String, chip_cad::CadDocument> = BTreeMap::new();
     let placement_count_before = project
         .effective_setup_part_placements(0, &empty_parts)
         .len();
