@@ -431,6 +431,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "0d8d502": [210],  # p49-m3
     "35e3648": [211],  # p49-m4
     "5173fc6": [212],  # p49-m5
+    "6cf9fc9": [213],  # p49-m6
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [

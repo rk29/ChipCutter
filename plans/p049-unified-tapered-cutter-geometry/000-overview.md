@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 49 — Unified Tapered Cutting Tool Geometry (Completed — p49-m1–p49-m6)
+# Phase 49 — Unified Tapered Cutting Tool Geometry (Shipped — v0.49.0, p49-m1–p49-m6)
 
 Establishes a **single canonical geometric source of truth** in `chip-tools` (`AnalyticCutterEnvelope`) for all cutting tool profiles — introducing first-class **`CutterGeometry::TaperedBallEndmill`** (exact tangent sphere-to-cone mathematics), reconciling **`CutterEnvelopeShape::Conical`** (`ChamferMill` / `TwistDrill`) upper radius against `flute_length_mm`, and adding **`AnalyticCutterEnvelope::revolved_profile()`** so path generation (`chip-cam`), all 6 CPU/GPU simulation backends (`chip-stock` / `chip-sim`), 2D Tool Library schematics (`chip-gui`), 3D viewport cutter meshes (`chip-gui`), importers (`fusion_import`), G-code post headers & standalone backplot (`chip-post` / `chip-gcode` / `chip-project`), CLI (`chip-cli`), and MCP (`chip-mcp`) all consume the exact same physical cutter profile with **zero new external Rust crates**. Eliminates duplicated profile geometry math, `.max(1.0)` / `.max(0.1)` schematic distortions, missed `(r_tip, 0)` corners, conical mushroom flanges, Fusion 360 engraving/`SIG = 0`/tapered-mill import defects, and hardcoded `90°` / straight-ball backplot fallbacks, while adding Makera Carvera's real **`20°` 0.1 mm-tip V-engraving bit** (`T27`) and **`5°` tapered ball-nose endmill** (`T28`) to the built-in Carvera starter catalog.
 
