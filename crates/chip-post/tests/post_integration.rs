@@ -884,6 +884,11 @@ fn milestone_107_fixture_datum_header_probe_macro_line_limits_and_control_char_r
     let g_txt = &grbl_probe[0].content;
     assert!(g_txt.contains("Datum Pin:    Pin A grid [2,-1] dia 0.25in"));
     assert!(g_txt.contains("WCS Zero:     At Datum Pin | Z0: Plate Top"));
+    assert_eq!(
+        g_txt.lines().filter(|l| l.contains("WCS Zero:")).count(),
+        1,
+        "anchored datum-pin header must emit exactly 1 WCS Zero line:\n{g_txt}"
+    );
     assert!(g_txt.contains("Part Center from Pin: X1.0000 Y-0.5000 in"));
     assert!(g_txt.contains("PROBE DATUM SETUP [GRBL/grblHAL]"));
     assert!(g_txt.contains("G38.2"));

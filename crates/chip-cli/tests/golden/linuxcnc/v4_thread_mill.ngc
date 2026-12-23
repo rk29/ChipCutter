@@ -7,10 +7,13 @@
 ( Safe Z:       Clearance=10.0000  Retract=5.0000 mm )
 ( Tools Used: )
 ( T7: 38mm 38mm 3-Insert APKT Face Mill [Stickout: 35mm] )
+( T7 Spec: FaceMill CR=0.8mm LOC=10mm Shank=19.05mm )
 ( T1: 6mm 6mm 3FL Carbide Flat Endmill [Stickout: 24mm] )
 ( T3: 3.175mm 1/8 in 2FL Carbide Flat [Stickout: 16mm] )
 ( T9: 4.75mm 4.75mm 3FL 60deg Single-Point Thread Mill [M6-M12] [Stickout: 22mm] )
+( T9 Spec: ThreadMill Pitch=1mm Teeth=1 ThreadAngle=60deg Neck=2.85mm NeckLen=16mm LOC=1.2mm Shank=6mm )
 ( T11: 8mm 8.0mm 3FL 60deg Single-Point Thread Mill [M10-M24 / Ext] [Stickout: 26mm] )
+( T11 Spec: ThreadMill Pitch=1.75mm Teeth=1 ThreadAngle=60deg Neck=4.8mm NeckLen=18mm LOC=2mm Shank=8mm )
 ( Est. Cycle:   00:23:27 )
 ( ========================================================== )
 %

@@ -7,6 +7,8 @@
 ( Safe Z:       Clearance=10.000  Retract=5.000 mm )
 ( Tools Used: )
 ( T11: 8mm 8.0mm 3FL 60deg Single-Point Thread Mill [M10-M24 / Ext] [Stickout: )
+( T11 Spec: ThreadMill Pitch=1.75mm Teeth=1 ThreadAngle=60deg Neck=4.8mm )
+( T11 Spec: ThreadMill NeckLen=18mm LOC=2mm Shank=8mm )
 ( Est. Cycle:   00:00:58 )
 ( ========================================================== )
 G90 G94 G17 G21

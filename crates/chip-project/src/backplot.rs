@@ -506,7 +506,11 @@ fn tool_from_header_hint(hint: &HeaderToolHint) -> Tool {
             }
         }
         Some(HeaderCutterKind::TwistDrill) => {
-            let point_ang = hint.taper_angle_deg.unwrap_or(118.0).clamp(60.0, 170.0);
+            let point_ang = hint
+                .point_angle_deg
+                .or(hint.taper_angle_deg)
+                .unwrap_or(118.0)
+                .clamp(60.0, 170.0);
             CutterGeometry::TwistDrill {
                 diameter_mm: d,
                 point_angle_deg: point_ang,
@@ -516,16 +520,149 @@ fn tool_from_header_hint(hint: &HeaderToolHint) -> Tool {
                 flutes: 2,
             }
         }
-        Some(HeaderCutterKind::FaceMill) => CutterGeometry::FaceMill {
-            cutting_diameter_mm: d,
-            outside_diameter_mm: d,
-            corner_radius_mm: hint.corner_radius_mm.unwrap_or(0.4).min(0.25 * d),
-            flute_length_mm: flute.min(12.0),
-            overall_length_mm: overall,
-            shank_diameter_mm: (d * 0.5).clamp(6.0, 20.0),
-            flutes: 4,
-        },
-        _ => {
+        Some(HeaderCutterKind::FaceMill) => {
+            let fm_flute = hint
+                .flute_length_mm
+                .unwrap_or_else(|| flute.min(12.0))
+                .max(0.1);
+            stickout = stickout.max(fm_flute);
+            let fm_overall = overall.max(stickout + 20.0);
+            CutterGeometry::FaceMill {
+                cutting_diameter_mm: d,
+                outside_diameter_mm: d,
+                corner_radius_mm: hint.corner_radius_mm.unwrap_or(0.4).clamp(0.0, 0.25 * d),
+                flute_length_mm: fm_flute,
+                overall_length_mm: fm_overall,
+                shank_diameter_mm: hint
+                    .shank_diameter_mm
+                    .unwrap_or_else(|| (d * 0.5).clamp(6.0, 20.0))
+                    .max(0.1),
+                flutes: 4,
+            }
+        }
+        Some(HeaderCutterKind::ThreadMill) => {
+            let max_neck = (d - 0.01).max(0.05 * d);
+            let neck_d = hint
+                .neck_diameter_mm
+                .unwrap_or(0.6 * d)
+                .clamp(0.05_f64.min(0.5 * max_neck), max_neck);
+            let pitch = hint.pitch_mm.unwrap_or(1.25).max(0.1);
+            let teeth = hint.teeth_count.unwrap_or(1).max(1);
+            let thread_ang = hint.thread_angle_deg.unwrap_or(60.0).clamp(29.0, 90.0);
+            let tm_flute = hint
+                .flute_length_mm
+                .unwrap_or(pitch * f64::from(teeth))
+                .max(0.1);
+            let neck_len = hint
+                .neck_length_mm
+                .unwrap_or_else(|| (tm_flute + 10.0).max(d * 2.5))
+                .max(tm_flute);
+            stickout = stickout.max(neck_len).max(tm_flute);
+            let tm_overall = overall.max(stickout + 20.0).max(neck_len + 10.0);
+            let tm_shank = hint.shank_diameter_mm.unwrap_or(d.max(6.0)).max(0.1);
+            CutterGeometry::ThreadMill {
+                diameter_mm: d,
+                neck_diameter_mm: neck_d,
+                neck_length_mm: neck_len,
+                pitch_mm: pitch,
+                teeth_count: teeth,
+                thread_angle_deg: thread_ang,
+                flute_length_mm: tm_flute,
+                overall_length_mm: tm_overall,
+                shank_diameter_mm: tm_shank,
+                flutes: 3,
+            }
+        }
+        Some(HeaderCutterKind::LollipopEndmill) => {
+            let max_neck = (d - 0.01).max(0.05 * d);
+            let neck_d = hint
+                .neck_diameter_mm
+                .unwrap_or(0.5 * d)
+                .clamp(0.05_f64.min(0.5 * max_neck), max_neck);
+            let sphere_h = CutterGeometry::lollipop_sphere_height_mm(d, neck_d).min(d);
+            let lol_flute = hint
+                .flute_length_mm
+                .unwrap_or(sphere_h)
+                .clamp(0.05_f64.min(0.5 * d), d);
+            let neck_len = hint
+                .neck_length_mm
+                .unwrap_or_else(|| (d * 2.5).max(lol_flute + 6.0))
+                .max(lol_flute);
+            stickout = stickout.max(neck_len).max(lol_flute);
+            let lol_overall = overall.max(stickout + 20.0).max(neck_len + 10.0);
+            CutterGeometry::LollipopEndmill {
+                diameter_mm: d,
+                neck_diameter_mm: neck_d,
+                neck_length_mm: neck_len,
+                flute_length_mm: lol_flute,
+                overall_length_mm: lol_overall,
+                shank_diameter_mm: shank,
+                flutes: 2,
+            }
+        }
+        Some(HeaderCutterKind::SlotMill) => {
+            let thickness = hint
+                .flute_length_mm
+                .unwrap_or_else(|| (0.35 * d).max(1.0))
+                .max(0.1);
+            let max_neck = (d - 0.01).max(0.05 * d);
+            let neck_d = hint
+                .neck_diameter_mm
+                .unwrap_or(0.45 * d)
+                .clamp(0.05_f64.min(0.5 * max_neck), max_neck);
+            let max_rc = (0.5 * thickness).min(0.5 * d - 1e-3).max(0.0);
+            let cr = hint.corner_radius_mm.unwrap_or(0.0).clamp(0.0, max_rc);
+            let neck_len = hint
+                .neck_length_mm
+                .unwrap_or_else(|| (thickness + 12.0).max(d * 1.5))
+                .max(thickness);
+            stickout = stickout.max(neck_len).max(thickness);
+            let slot_overall = overall.max(stickout + 20.0).max(neck_len + 10.0);
+            CutterGeometry::SlotMill {
+                diameter_mm: d,
+                cutting_thickness_mm: thickness,
+                corner_radius_mm: cr,
+                neck_diameter_mm: neck_d,
+                neck_length_mm: neck_len,
+                overall_length_mm: slot_overall,
+                shank_diameter_mm: shank,
+                flutes: 4,
+            }
+        }
+        Some(HeaderCutterKind::DovetailCutter) => {
+            let side_ang = hint.side_angle_deg.unwrap_or(60.0).clamp(16.0, 84.0);
+            let max_h = (0.45 * d * side_ang.to_radians().tan()).max(0.1);
+            let cut_h = hint
+                .flute_length_mm
+                .unwrap_or_else(|| (0.5 * d).min(max_h))
+                .clamp(0.1, max_h);
+            let max_rc = (0.5 * cut_h).min(0.5 * d - 1e-3).max(0.0);
+            let cr = hint.corner_radius_mm.unwrap_or(0.0).clamp(0.0, max_rc);
+            let top_d = CutterGeometry::dovetail_top_diameter_mm(d, side_ang, cut_h, cr);
+            let max_neck = top_d.min(d - 0.01).max(0.05 * d);
+            let neck_d = hint
+                .neck_diameter_mm
+                .unwrap_or(0.8 * max_neck)
+                .clamp(0.05_f64.min(0.5 * max_neck), max_neck);
+            let neck_len = hint
+                .neck_length_mm
+                .unwrap_or_else(|| (cut_h + 10.0).max(d * 1.5))
+                .max(cut_h);
+            stickout = stickout.max(neck_len).max(cut_h);
+            let dove_overall = overall.max(stickout + 20.0).max(neck_len + 10.0);
+            CutterGeometry::DovetailCutter {
+                diameter_mm: d,
+                side_angle_deg: side_ang,
+                cutting_height_mm: cut_h,
+                corner_radius_mm: cr,
+                neck_diameter_mm: neck_d,
+                neck_length_mm: neck_len,
+                overall_length_mm: dove_overall,
+                shank_diameter_mm: shank,
+                flutes: 4,
+            }
+        }
+        Some(HeaderCutterKind::FlatEndmill) | None => {
             if let Some(cr) = hint.corner_radius_mm
                 && cr > 1e-4
                 && cr < 0.5 * d - 1e-4

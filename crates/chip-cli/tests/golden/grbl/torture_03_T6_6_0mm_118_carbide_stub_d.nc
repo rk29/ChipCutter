@@ -7,6 +7,7 @@
 ( Safe Z:       Clearance=10.000  Retract=5.000 mm )
 ( Tools Used: )
 ( T6: 6mm 6.0mm 118deg Carbide Stub Drill [Stickout: 32mm] )
+( T6 Spec: Drill Point=118deg LOC=28mm Shank=6mm )
 ( Est. Cycle:   00:00:34 )
 ( ========================================================== )
 G90 G94 G17 G21

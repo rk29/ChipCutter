@@ -7,6 +7,7 @@
 ( Safe Z:       Clearance=10.0000  Retract=5.0000 mm )
 ( Tools Used: )
 ( T7: 38mm 38mm 3-Insert APKT Face Mill [Stickout: 35mm] )
+( T7 Spec: FaceMill CR=0.8mm LOC=10mm Shank=19.05mm )
 ( T10: 10mm 10mm 3FL Carbide Adaptive Rougher [Stickout: 30mm] )
 ( T8: 3mm 3mm 3FL Carbide Rest Endmill [Stickout: 18mm] )
 ( Est. Cycle:   00:08:21 )

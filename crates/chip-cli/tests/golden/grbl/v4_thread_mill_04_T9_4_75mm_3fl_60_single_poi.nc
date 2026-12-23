@@ -7,6 +7,8 @@
 ( Safe Z:       Clearance=10.000  Retract=5.000 mm )
 ( Tools Used: )
 ( T9: 4.75mm 4.75mm 3FL 60deg Single-Point Thread Mill [M6-M12] [Stickout: 22m )
+( T9 Spec: ThreadMill Pitch=1mm Teeth=1 ThreadAngle=60deg Neck=2.85mm )
+( T9 Spec: ThreadMill NeckLen=16mm LOC=1.2mm Shank=6mm )
 ( Est. Cycle:   00:03:43 )
 ( ========================================================== )
 G90 G94 G17 G21

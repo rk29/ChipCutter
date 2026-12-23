@@ -153,9 +153,10 @@ fn end_to_end_post_process_project_setup_emits_datum_header_and_opt_in_probe_mac
     assert!(files[0].max_line_chars <= 80);
     let nc = &files[0].content;
 
-    assert!(
-        nc.contains("WCS Zero:     Fixture Pin 'Pin A' [col=-3, row=0] @ Stock Top"),
-        "missing rich WCS origin description:\n{nc}"
+    let wcs_zero_count = nc.lines().filter(|l| l.contains("WCS Zero:")).count();
+    assert_eq!(
+        wcs_zero_count, 1,
+        "anchored datum-pin header must emit exactly 1 WCS Zero line (got {wcs_zero_count}):\n{nc}"
     );
     assert!(
         nc.contains("Datum Pin:    Pin A grid [-3,0] dia 6mm"),

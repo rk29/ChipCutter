@@ -7,6 +7,7 @@
 ( Safe Z:       Clearance=10.000  Retract=5.000 mm )
 ( Tools Used: )
 ( T7: 38mm 38mm 3-Insert APKT Face Mill [Stickout: 35mm] )
+( T7 Spec: FaceMill CR=0.8mm LOC=10mm Shank=19.05mm )
 ( Est. Cycle:   00:01:56 )
 ( ========================================================== )
 G90 G94 G17 G21

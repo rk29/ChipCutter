@@ -1234,3 +1234,521 @@ M30
         ref other => panic!("expected TaperedBallEndmill for Fusion T2, got {other:?}"),
     }
 }
+
+#[test]
+fn canonical_header_roundtrip_all_eleven_cutters_inch_headers_and_single_wcs_zero() {
+    use chip_cam::{ClEvent, MotionRole, ToolpathBuilder, WorkOffsetSlot};
+    use chip_gcode::HeaderCutterKind;
+    use chip_math::{DVec3, DisplayUnit};
+    use chip_post::{
+        OperationPostInput, PostFixtureDatumSummary, PostRotarySetup, PostStockSummary, PostUnits,
+        SetupPostInput, builtin_post_profiles, post_process_setup,
+    };
+    use chip_tools::{CoolantMode, SpindleDirection, ToolId};
+
+    let make_tool = |num: u32, name: &str, stickout_mm: f64, geometry: CutterGeometry| Tool {
+        id: ToolId(format!("rt_t{num}")),
+        tool_number: num,
+        length_offset_number: num,
+        diameter_offset_number: num,
+        name: name.to_string(),
+        vendor: None,
+        product_id: None,
+        native_unit: DisplayUnit::Millimeter,
+        spindle_direction: SpindleDirection::Cw,
+        default_coolant: CoolantMode::Disabled,
+        stickout_length_mm: stickout_mm,
+        geometry,
+        presets: Vec::new(),
+    };
+
+    let all_tools = vec![
+        make_tool(
+            1,
+            "6mm Flat Endmill",
+            24.0,
+            CutterGeometry::FlatEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+        ),
+        make_tool(
+            2,
+            "Custom Finishing Cutter", // deliberately omits "Ball" to test canonical Spec tag!
+            24.0,
+            CutterGeometry::BallEndmill {
+                diameter_mm: 6.0,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 2,
+            },
+        ),
+        make_tool(
+            3,
+            "1mm 5deg Tapered Ball",
+            20.0,
+            CutterGeometry::TaperedBallEndmill {
+                tip_diameter_mm: 1.0,
+                taper_angle_deg: 5.0,
+                flute_length_mm: 15.0,
+                overall_length_mm: 50.0,
+                shank_diameter_mm: 3.175,
+                flutes: 2,
+            },
+        ),
+        make_tool(
+            4,
+            "6mm R0.5 Bull Nose",
+            24.0,
+            CutterGeometry::BullNoseEndmill {
+                diameter_mm: 6.0,
+                corner_radius_mm: 0.5,
+                flute_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+        ),
+        make_tool(
+            5,
+            "3.175mm 20deg V-Bit",
+            16.0,
+            CutterGeometry::ChamferMill {
+                diameter_mm: 3.175,
+                tip_diameter_mm: 0.1,
+                included_angle_deg: 20.0,
+                flute_length_mm: 8.75,
+                overall_length_mm: 38.0,
+                shank_diameter_mm: 3.175,
+                flutes: 1,
+            },
+        ),
+        make_tool(
+            6,
+            "6mm 118deg Drill",
+            32.0,
+            CutterGeometry::TwistDrill {
+                diameter_mm: 6.0,
+                point_angle_deg: 118.0,
+                flute_length_mm: 28.0,
+                overall_length_mm: 65.0,
+                shank_diameter_mm: 6.0,
+                flutes: 2,
+            },
+        ),
+        make_tool(
+            7,
+            "38mm APKT Face Mill",
+            35.0,
+            CutterGeometry::FaceMill {
+                cutting_diameter_mm: 38.0,
+                outside_diameter_mm: 38.0,
+                corner_radius_mm: 0.4,
+                flute_length_mm: 10.0,
+                overall_length_mm: 60.0,
+                shank_diameter_mm: 12.0,
+                flutes: 3,
+            },
+        ),
+        make_tool(
+            8,
+            "4.75mm Single-Point Thread Mill",
+            22.0,
+            CutterGeometry::ThreadMill {
+                diameter_mm: 4.75,
+                neck_diameter_mm: 3.1,
+                neck_length_mm: 16.0,
+                pitch_mm: 1.25,
+                teeth_count: 1,
+                thread_angle_deg: 60.0,
+                flute_length_mm: 1.25,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 3,
+            },
+        ),
+        make_tool(
+            9,
+            "6mm Lollipop Endmill",
+            25.0,
+            CutterGeometry::LollipopEndmill {
+                diameter_mm: 6.0,
+                neck_diameter_mm: 3.0,
+                neck_length_mm: 18.0,
+                flute_length_mm: 5.5,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 2,
+            },
+        ),
+        make_tool(
+            10,
+            "12mm T-Slot Mill",
+            25.0,
+            CutterGeometry::SlotMill {
+                diameter_mm: 12.0,
+                cutting_thickness_mm: 4.0,
+                corner_radius_mm: 0.2,
+                neck_diameter_mm: 5.0,
+                neck_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 4,
+            },
+        ),
+        make_tool(
+            11,
+            "10mm 60deg Dovetail Cutter",
+            25.0,
+            CutterGeometry::DovetailCutter {
+                diameter_mm: 10.0,
+                side_angle_deg: 60.0,
+                cutting_height_mm: 5.0,
+                corner_radius_mm: 0.2,
+                neck_diameter_mm: 3.5,
+                neck_length_mm: 18.0,
+                overall_length_mm: 55.0,
+                shank_diameter_mm: 6.0,
+                flutes: 4,
+            },
+        ),
+    ];
+
+    for t in &all_tools {
+        t.validate().unwrap();
+    }
+
+    let make_tp = |op_name: &str, tool: &Tool, y: f64| {
+        let mut b = ToolpathBuilder::new(op_name);
+        b.push_event(ClEvent::OperationStart {
+            op_id: op_name.to_string(),
+            op_name: op_name.to_string(),
+            strategy_name: "Trace".to_string(),
+            est_time_sec: 10.0,
+        });
+        b.push_event(ClEvent::ToolChange {
+            tool_number: tool.tool_number,
+            length_offset: tool.length_offset_number,
+            diameter_offset: tool.diameter_offset_number,
+            tool_desc: tool.name.clone(),
+            is_first_tool: tool.tool_number == 1,
+        });
+        b.push_event(ClEvent::SpindleStart {
+            rpm: 12000.0,
+            direction: SpindleDirection::Cw,
+        });
+        b.rapid_to(DVec3::new(-5.0, y, 10.0));
+        b.linear_to(DVec3::new(-5.0, y, -0.5), 250.0, MotionRole::Plunge);
+        b.linear_to(DVec3::new(5.0, y, -0.5), 500.0, MotionRole::Cut);
+        b.rapid_to(DVec3::new(5.0, y, 10.0));
+        b.push_event(ClEvent::OperationEnd);
+        b.finish()
+    };
+
+    let tps: Vec<_> = all_tools
+        .iter()
+        .enumerate()
+        .map(|(i, t)| make_tp(&format!("op_{}", i + 1), t, (i as f64) * 2.0 - 10.0))
+        .collect();
+
+    // 1. Test BOTH Carvera (strict 80-char line limit, metric) AND LinuxCNC Inch (G20)
+    let carvera = builtin_post_profiles()
+        .into_iter()
+        .find(|p| p.id == "carvera")
+        .expect("carvera profile");
+    let mut linuxcnc_inch = builtin_post_profiles()
+        .into_iter()
+        .find(|p| p.id == "linuxcnc")
+        .expect("linuxcnc profile");
+    linuxcnc_inch.units = PostUnits::Inch;
+    linuxcnc_inch.coord_decimals = 4;
+
+    for (label, profile) in [("carvera_mm", &carvera), ("linuxcnc_in", &linuxcnc_inch)] {
+        let ops: Vec<_> = all_tools
+            .iter()
+            .zip(tps.iter())
+            .enumerate()
+            .map(|(i, (tool, tp))| OperationPostInput {
+                op_name: match i {
+                    0 => "op1",
+                    1 => "op2",
+                    2 => "op3",
+                    3 => "op4",
+                    4 => "op5",
+                    5 => "op6",
+                    6 => "op7",
+                    7 => "op8",
+                    8 => "op9",
+                    9 => "op10",
+                    _ => "op11",
+                },
+                tool,
+                toolpath: tp,
+            })
+            .collect();
+
+        let setup_in = SetupPostInput {
+            project_name: "All 11 Cutters Roundtrip",
+            setup_name: "Setup 1",
+            wcs_slot: WorkOffsetSlot::G54,
+            wcs_origin_description: "Stock Top Center".to_string(),
+            stock: PostStockSummary::Box {
+                size_mm: DVec3::new(3.0 * 25.4, 2.5 * 25.4, 1.0 * 25.4),
+            },
+            rotary: None,
+            fixture_datum: Some(PostFixtureDatumSummary {
+                fixture_name: "SMW 20mm Plate".to_string(),
+                pin_name: "Pin A".to_string(),
+                grid_col: -3,
+                grid_row: 0,
+                pin_diameter_mm: 6.0,
+                z_datum_label: "Stock Top".to_string(),
+                wcs_anchored_to_pin: true,
+                wcs_offset_from_pin_xy_mm: [0.0, 0.0],
+                part_center_from_pin_xy_mm: [60.0, 0.0],
+                display_units: DisplayUnit::Millimeter,
+                emit_probe_macro: false,
+            }),
+            clearance_z_wcs: 0.5 * 25.4,
+            retract_z_wcs: 0.2 * 25.4,
+            operations: ops,
+        };
+
+        let posted = post_process_setup(&setup_in, profile, label).unwrap();
+        assert_eq!(posted.len(), 1);
+        let gcode = &posted[0].content;
+
+        if let Some(max_len) = profile.max_line_length {
+            assert!(
+                posted[0].max_line_chars <= max_len,
+                "{label}: line length {} > {max_len}",
+                posted[0].max_line_chars
+            );
+        }
+
+        // Exactly 1 WCS Zero comment line for anchored datum pin setup!
+        let wcs_zero_lines = gcode.lines().filter(|l| l.contains("WCS Zero:")).count();
+        assert_eq!(
+            wcs_zero_lines, 1,
+            "{label}: expected exactly 1 WCS Zero line, found {wcs_zero_lines}:\n{gcode}"
+        );
+
+        let mut req = BackplotRequest::new(gcode.clone());
+        req.backend_choice = SimComputeBackendChoice::Cpu;
+        req.resolution = SimResolution::Standard;
+        let rep = run_gcode_backplot(&req).unwrap();
+
+        // Datum-pin WCS Zero header preserved by backplot
+        assert_eq!(
+            rep.parsed.header.wcs_origin_hint.as_deref(),
+            Some("At Datum Pin | Z0: Stock Top"),
+            "{label}: WCS Zero hint mismatch"
+        );
+
+        // Box stock dimensions & Safe Z preserved without double-scaling
+        let stock_size = rep.resolved_stock.geometry.aabb_wcs().size();
+        assert!(
+            approx_eq(stock_size.x, 3.0 * 25.4, 0.01),
+            "{label}: stock X mismatch: {}",
+            stock_size.x
+        );
+        assert!(
+            approx_eq(stock_size.y, 2.5 * 25.4, 0.01),
+            "{label}: stock Y mismatch: {}",
+            stock_size.y
+        );
+        assert!(
+            approx_eq(stock_size.z, 1.0 * 25.4, 0.01),
+            "{label}: stock Z mismatch: {}",
+            stock_size.z
+        );
+        assert!(approx_eq(
+            rep.parsed.header.safe_clearance_z_mm.unwrap(),
+            0.5 * 25.4,
+            0.01
+        ));
+        assert!(approx_eq(
+            rep.parsed.header.safe_retract_z_mm.unwrap(),
+            0.2 * 25.4,
+            0.01
+        ));
+
+        // Verify ALL 11 cutters reconstructed with exact variant, diameter <= 0.01 mm, and Tool::validate() == Ok(())
+        for expected in &all_tools {
+            let resolved = rep
+                .resolved_tools
+                .get(&expected.tool_number)
+                .unwrap_or_else(|| panic!("{label}: missing resolved T{}", expected.tool_number));
+            assert_eq!(resolved.source, BackplotToolSource::HeaderComment);
+            resolved.tool.validate().unwrap_or_else(|e| {
+                panic!(
+                    "{label}: T{} failed Tool::validate(): {e} ({:?})",
+                    expected.tool_number, resolved.tool.geometry
+                )
+            });
+            assert_eq!(
+                HeaderCutterKind::from_geometry(&resolved.tool.geometry),
+                HeaderCutterKind::from_geometry(&expected.geometry),
+                "{label}: T{} cutter kind mismatch",
+                expected.tool_number
+            );
+            assert!(
+                approx_eq(
+                    resolved.tool.geometry.cutting_diameter_mm(),
+                    expected.geometry.cutting_diameter_mm(),
+                    0.01
+                ),
+                "{label}: T{} diameter mismatch: got {}, expected {}",
+                expected.tool_number,
+                resolved.tool.geometry.cutting_diameter_mm(),
+                expected.geometry.cutting_diameter_mm()
+            );
+        }
+
+        // Spot-check specialty undercut parameters on T8 (ThreadMill), T9 (Lollipop), T10 (SlotMill), T11 (Dovetail)
+        match rep.resolved_tools.get(&8).unwrap().tool.geometry {
+            CutterGeometry::ThreadMill {
+                neck_diameter_mm,
+                neck_length_mm,
+                pitch_mm,
+                teeth_count,
+                thread_angle_deg,
+                ..
+            } => {
+                assert!(approx_eq(neck_diameter_mm, 3.1, 0.01));
+                assert!(approx_eq(neck_length_mm, 16.0, 0.01));
+                assert!(approx_eq(pitch_mm, 1.25, 0.01));
+                assert_eq!(teeth_count, 1);
+                assert!(approx_eq(thread_angle_deg, 60.0, 0.05));
+            }
+            ref other => panic!("{label}: expected ThreadMill for T8, got {other:?}"),
+        }
+        match rep.resolved_tools.get(&9).unwrap().tool.geometry {
+            CutterGeometry::LollipopEndmill {
+                neck_diameter_mm,
+                neck_length_mm,
+                flute_length_mm,
+                ..
+            } => {
+                assert!(approx_eq(neck_diameter_mm, 3.0, 0.01));
+                assert!(approx_eq(neck_length_mm, 18.0, 0.01));
+                assert!(approx_eq(flute_length_mm, 5.5, 0.01));
+            }
+            ref other => panic!("{label}: expected LollipopEndmill for T9, got {other:?}"),
+        }
+        match rep.resolved_tools.get(&10).unwrap().tool.geometry {
+            CutterGeometry::SlotMill {
+                cutting_thickness_mm,
+                corner_radius_mm,
+                neck_diameter_mm,
+                neck_length_mm,
+                ..
+            } => {
+                assert!(approx_eq(cutting_thickness_mm, 4.0, 0.01));
+                assert!(approx_eq(corner_radius_mm, 0.2, 0.01));
+                assert!(approx_eq(neck_diameter_mm, 5.0, 0.01));
+                assert!(approx_eq(neck_length_mm, 18.0, 0.01));
+            }
+            ref other => panic!("{label}: expected SlotMill for T10, got {other:?}"),
+        }
+        match rep.resolved_tools.get(&11).unwrap().tool.geometry {
+            CutterGeometry::DovetailCutter {
+                side_angle_deg,
+                cutting_height_mm,
+                corner_radius_mm,
+                neck_diameter_mm,
+                neck_length_mm,
+                ..
+            } => {
+                assert!(approx_eq(side_angle_deg, 60.0, 0.05));
+                assert!(approx_eq(cutting_height_mm, 5.0, 0.01));
+                assert!(approx_eq(corner_radius_mm, 0.2, 0.01));
+                assert!(approx_eq(neck_diameter_mm, 3.5, 0.01));
+                assert!(approx_eq(neck_length_mm, 18.0, 0.01));
+            }
+            ref other => panic!("{label}: expected DovetailCutter for T11, got {other:?}"),
+        }
+    }
+
+    // 2. Inch (G20) cylindrical rotary stock header + rotary clearance radius round-trip
+    let mut rotary_inch = builtin_post_profiles()
+        .into_iter()
+        .find(|p| p.id == "linuxcnc_4axis")
+        .expect("linuxcnc_4axis profile");
+    rotary_inch.units = PostUnits::Inch;
+    rotary_inch.coord_decimals = 4;
+
+    let cyl_setup = SetupPostInput {
+        project_name: "Inch Rotary Cylinder",
+        setup_name: "Setup 1",
+        wcs_slot: WorkOffsetSlot::G54,
+        wcs_origin_description: "Stock Mid-Z Center".to_string(),
+        stock: PostStockSummary::Cylinder {
+            axis_label: 'X',
+            diameter_mm: 2.0 * 25.4,
+            length_mm: 4.0 * 25.4,
+        },
+        rotary: Some(PostRotarySetup {
+            axis_letter: 'A',
+            axis_label: "X",
+            mode_label: "Continuous",
+            stock_outer_radius_mm: 25.4,
+            clearance_radius_mm: 1.5 * 25.4,
+            unwind_mode: RotaryUnwindMode::ContinuousMultiTurn,
+        }),
+        fixture_datum: None,
+        clearance_z_wcs: 1.5 * 25.4,
+        retract_z_wcs: 1.2 * 25.4,
+        operations: vec![OperationPostInput {
+            op_name: "rot_op",
+            tool: &all_tools[0],
+            toolpath: &tps[0],
+        }],
+    };
+    let posted_cyl = post_process_setup(&cyl_setup, &rotary_inch, "cyl_inch").unwrap();
+    let mut cyl_req = BackplotRequest::new(posted_cyl[0].content.clone());
+    cyl_req.backend_choice = SimComputeBackendChoice::Cpu;
+    cyl_req.resolution = SimResolution::Standard;
+    let cyl_rep = run_gcode_backplot(&cyl_req).unwrap();
+    match cyl_rep.resolved_stock.geometry {
+        chip_cam::ResolvedStockGeometry::Cylinder {
+            radius_mm,
+            min_axial_mm,
+            max_axial_mm,
+            ..
+        } => {
+            assert!(approx_eq(radius_mm, 25.4, 0.01), "radius={radius_mm}");
+            assert!(
+                approx_eq(max_axial_mm - min_axial_mm, 4.0 * 25.4, 0.01),
+                "length={}",
+                max_axial_mm - min_axial_mm
+            );
+        }
+        ref other => panic!("expected Cylinder stock, got {other:?}"),
+    }
+    assert!(approx_eq(
+        cyl_rep.parsed.header.safe_clearance_z_mm.unwrap(),
+        1.5 * 25.4,
+        0.01
+    ));
+    assert!(approx_eq(
+        cyl_rep.parsed.header.safe_retract_z_mm.unwrap(),
+        1.2 * 25.4,
+        0.01
+    ));
+    assert!(approx_eq(
+        cyl_rep
+            .parsed
+            .header
+            .rotary_hint
+            .as_ref()
+            .and_then(|r| r.clearance_radius_mm)
+            .unwrap(),
+        1.5 * 25.4,
+        0.01
+    ));
+}
