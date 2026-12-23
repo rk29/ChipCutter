@@ -18,6 +18,7 @@ pub(crate) mod mcp_shared;
 pub mod p46_types;
 pub mod p47_types;
 pub mod p49_types;
+pub mod p50_types;
 pub mod remediation_r1_types;
 pub mod remediation_r2_types;
 pub mod remediation_r3_types;
@@ -1720,6 +1721,22 @@ pub trait BddDriver {
         _req: p49_types::P49GuiRequest,
     ) -> Result<p49_types::P49GuiOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 49 GUI workflow"))
+    }
+    fn p50_execute(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+        _req: p50_types::P50CoreRequest,
+    ) -> Result<p50_types::P50CoreOutcome, StepError> {
+        Err(not_applicable(self.kind(), "Phase 50 core workflow"))
+    }
+    fn p50_gui_execute(
+        &mut self,
+        _app: &mut chip_gui::app::ChipCutterApp,
+        _ctx: &egui::Context,
+        _req: p50_types::P50GuiRequest,
+    ) -> Result<p50_types::P50GuiOutcome, StepError> {
+        Err(not_applicable(self.kind(), "Phase 50 GUI workflow"))
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

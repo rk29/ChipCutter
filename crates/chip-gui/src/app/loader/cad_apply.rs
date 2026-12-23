@@ -354,11 +354,9 @@ impl ChipCutterApp {
                         transform: init_xf,
                     });
                     for setup in &mut tab.project.setups {
-                        if !setup.part_placements.is_empty() {
-                            setup
-                                .part_placements
-                                .push(chip_cam::SetupPartPlacement::new(new_id.clone()));
-                        }
+                        // Setups with explicit `part_placements` intentionally leave newly
+                        // imported models excluded (matching `ProjectDocument::effective_setup_part_placements`
+                        // and CLI/MCP `add-model` parity).
                         for op in &mut setup.operations {
                             op.mark_dirty();
                         }

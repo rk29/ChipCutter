@@ -4,7 +4,6 @@ Feature: Unified Tool Holder Envelope Parity Across CAM, Stock Simulation, and V
   I want upper tool holder cones, collet nuts, and stickout lengths to share one exact physical envelope across CAM clearance checks, all CPU and GPU stock simulation engines, 3D viewport cutter meshes, and 2D Tool Library schematics
   So that upper holder collisions are caught consistently in simulation and visual cutter previews never show false clearance
 
-  @ignore
   Scenario Outline: CPU and GPU <sim_mode> stock simulation detect upper holder cone collisions matching CAM clearance
     Given a variable "wall_height" with an arbitrary value between 22.0 and 26.0
     And a tall-walled-pocket 3D model with surrounding wall height $wall_height mm above stickout
@@ -22,7 +21,6 @@ Feature: Unified Tool Holder Envelope Parity Across CAM, Stock Simulation, and V
       | volumetric-3d      |
       | rotary-cylindrical |
 
-  @ignore
   Scenario: Oriented indexed stock simulation detects upper holder collisions beyond 40 mm above stickout
     Given a variable "extra_height" with an arbitrary value between 45.0 and 65.0
     And a 4th-axis indexed setup with an overhead obstruction $extra_height mm above cutter stickout
@@ -33,7 +31,7 @@ Feature: Unified Tool Holder Envelope Parity Across CAM, Stock Simulation, and V
     Then volumetric-3d stock simulation reports a critical holder-collision diagnostic
     And gpu-volumetric-3d stock simulation reports a critical holder-collision diagnostic
 
-  @ignore @gui
+  @gui
   Scenario: 3D cutter preview and 2D Tool Library schematic match the canonical tool holder and stickout envelope
     Given an open desktop workspace
     And a variable "stickout" with an arbitrary value between 18.0 and 32.0

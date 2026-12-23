@@ -642,6 +642,9 @@ pub fn verify_tool_library_profiles(cap: &ToolLibraryProfilesCapture) -> Result<
 }
 
 fn then_verify_tool_library_modal_stability(world: &mut BddWorld) -> Result<(), StepError> {
+    if let Some(obs) = world.p50.gui_tool_holder_parity.as_ref() {
+        return crate::steps::gui::p50_ssot_ui::verify_tool_library_holder_stability(obs);
+    }
     if let Some(obs) = world.p49.gui_tool_lib_taper.as_ref() {
         return crate::steps::gui::p49_tapered_ui::verify_tool_library_stability(obs);
     }

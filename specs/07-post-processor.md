@@ -167,3 +167,13 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
 3. **Safety-First Unsupported-Code & DoS Policy (`diagnostics.rs`, `parser.rs`):**
    - Never silently drops geometry-altering or hazardous codes: unsupported codes that alter toolpath geometry or machine state (such as cutter compensation `G41`/`G42`, probing `G38.2`, subprogram calls `M98`/`O-call`, or macro expressions) emit explicit `ParseSeverity::Error` (`ParseDiagnosticKind::UnsupportedCode`) diagnostics naming the 1-based line, offending code, and raw block text; non-hazardous unknown codes emit explicit `Warning` diagnostics; safe simulation assumptions (`G53`/`G28`, `G43`) emit `Info` diagnostics.
    - Enforces hard DoS safety caps (`DEFAULT_MAX_INPUT_BYTES = 64 MiB`, `DEFAULT_MAX_LINES = 2_000_000`, `DEFAULT_MAX_SEGMENTS = 2_000_000`, `DEFAULT_MAX_PECKS_PER_HOLE = 2_000`), returning `GCodeError::LimitExceeded` rather than exhausting memory.
+
+---
+
+## Phase 50 (Completed — p50-m2) — Canonical Structured G-Code Header Schema (`chip-cl::header_schema`)
+
+1. **Single Shared Header Schema Across `chip-post` & `chip-gcode` (`crates/chip-cl/src/header_schema.rs`):**
+   - Centralizes structured G-code header field keys, the complete **11-variant `HeaderCutterKind`** enum (`FlatEndmill`, `BullNoseEndmill`, `BallEndmill`, `TaperedBallEndmill`, `ChamferMill`, `TwistDrill`, `FaceMill`, `ThreadMill`, `LollipopEndmill`, `SlotMill`, `DovetailCutter`), `HeaderToolSpec` formatter/parser helpers, and unit-safe dimension/safe-Z parsing inside `chip-cl` so `chip-post::emitter` and `chip-gcode::comments` never diverge.
+2. **All-11 Cutter Round-Trip, Inch Unit Fidelity, & Deduplicated Datum-Pin Headers:**
+   - `chip-post::emitter` emits canonical `T<n>` `Spec:` header lines for all specialty cutters (wrapping cleanly within `max_line_length`, e.g., `<= 80` chars on GRBL/Carvera) and deduplicates `"WCS Zero:"` to a single header line on datum-pin setups (`WcsOriginMode::FixtureDatumPin`).
+   - `chip-gcode::comments` matches undercut/specialty cutter keywords (`lollipop`, `dovetail`, `slot`, `thread`) ahead of generic endmill fallbacks and preserves exact inch-profile stock/safe-Z header values in `f64` millimeters without `25.4×` double-scaling when `G20` is active.

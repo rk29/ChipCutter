@@ -19,6 +19,7 @@ mod p46_ops;
 mod p47_ops;
 mod p47_tabs_ui;
 mod p49_ops;
+mod p50_ops;
 pub(crate) mod remediation_r3;
 pub(crate) mod remediation_r4;
 mod sim_post_bundle;
@@ -1424,6 +1425,26 @@ impl BddDriver for GuiDriver {
     ) -> Result<crate::driver::p49_types::P49GuiOutcome, StepError> {
         self.dirty_live_gui_state = true;
         self.p49_gui_execute_impl(app, ctx, req)
+    }
+
+    fn p50_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        req: crate::driver::p50_types::P50CoreRequest,
+    ) -> Result<crate::driver::p50_types::P50CoreOutcome, StepError> {
+        self.dirty_live_gui_state = true;
+        self.p50_execute_impl(project, model_files, req)
+    }
+
+    fn p50_gui_execute(
+        &mut self,
+        app: &mut chip_gui::app::ChipCutterApp,
+        ctx: &egui::Context,
+        req: crate::driver::p50_types::P50GuiRequest,
+    ) -> Result<crate::driver::p50_types::P50GuiOutcome, StepError> {
+        self.dirty_live_gui_state = true;
+        self.p50_gui_execute_impl(app, ctx, req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

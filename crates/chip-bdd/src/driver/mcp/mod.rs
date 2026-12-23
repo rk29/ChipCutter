@@ -15,6 +15,7 @@ mod p45_m3_ops;
 mod p46_ops;
 mod p47_ops;
 mod p49_ops;
+mod p50_ops;
 mod remediation_r1;
 mod sim_post_bundle;
 mod workholding;
@@ -1406,6 +1407,15 @@ impl BddDriver for McpDriver {
         req: crate::driver::p49_types::P49CoreRequest,
     ) -> Result<crate::driver::p49_types::P49CoreOutcome, StepError> {
         self.p49_execute_impl(project, model_files, req)
+    }
+
+    fn p50_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        req: crate::driver::p50_types::P50CoreRequest,
+    ) -> Result<crate::driver::p50_types::P50CoreOutcome, StepError> {
+        self.p50_execute_impl(project, model_files, req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

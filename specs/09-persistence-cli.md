@@ -257,3 +257,14 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - Extends `chipcutter tools add` and `chipcutter tools edit` with `--type tapered-ball`, `--tip-diameter <mm>`, `--taper-angle <deg>`, and `--included-angle <deg>` (alongside `tools list --machine <id> --preferred-only --json` and `tools inspect --machine <id> --json`).
    - Extends `chipcutter verify-gcode --tool T#:spec` to parse tapered-ball (`tapered-ball:tip=<mm>:taper=<deg>:shank=<mm>:flute=<mm>`) and angled chamfer specs (`chamfer:dia=<mm>:angle=<deg>:tip=<mm>`) and emit full `tip_diameter_mm`, `taper_angle_deg`, and `included_angle_deg` fields in `--json` resolved tool tables.
    - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`), preserving `size_of::<Cli>() <= 64` and the Windows `768 KiB` stack guard.
+
+---
+
+## Phase 50 (Completed — p50-m2–p50-m6) — Canonical Placement Resolution, Shared Domain Parsers, Unified Sample Catalog, & Backplot Header JSON Parity
+
+1. **Generalized Multi-Part Placement Resolution & Unified Limit/Workholding Validation (`chip-project`, `p50-m3`, `p50-m5`):**
+   - Generalizes `ProjectDocument::effective_setup_part_placements` and `seed_setup_part_placements` over `BTreeMap<String, impl Borrow<CadDocument>>` (plus split-borrow helpers `effective_placements_for_setup_parts` and `seed_setup_part_placements_for_parts`), ensuring newly added models remain excluded on setups with explicit `part_placements` across GUI, CLI, and MCP.
+   - Consolidates `chip-project/src/validation.rs` and `backplot.rs` onto shared `MachineDefinition` travel/spindle/feed checks and `chip-cam::workholding` fixture parameter/duplicate-offset rules.
+2. **Canonical CLI Parsers, Dynamic Sample Catalog, & `verify-gcode --json` Header Metadata (`chip-cli`, `chip-demos`, `p50-m4`–`p50-m6`):**
+   - Routes `chip-cli` tool/op/setup/sketch/vector commands through canonical domain builders and parsers (`CutterKind::from_slug`, `CutterGeometry::default_for_kind`, `OperationKind::parse_slug`, `StrategyParams::set_stepover`, `BoxAnchor27::parse`, `HeightSpec::parse`, `WorkOffsetSlot::parse`, `DisplayUnit::parse`, `VectorImportUnits::parse`), achieving 100% parsing and error-rejection parity with `chip-mcp`.
+   - Drives CLI built-in sample generation and tutorial listings dynamically from `chip_demos::SampleId` / `SAMPLE_CATALOG` (eliminating hardcoded lists and gallery slug drift), and extends `chipcutter verify-gcode --json` `parse_summary` with optional `wcs_origin_hint`, `safe_clearance_z_mm`, and `safe_retract_z_mm` fields while preserving `size_of::<Cli>() <= 64` and `cli_docs_parity` / `cli_skill_parity`.

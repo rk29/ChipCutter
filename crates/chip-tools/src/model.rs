@@ -662,13 +662,22 @@ impl CutterGeometry {
                 shank_diameter_mm,
                 flutes,
             } => {
+                let shk = if prev_shk.is_finite() && prev_shk > 0.0 {
+                    prev_shk.max(3.175)
+                } else {
+                    shank_diameter_mm.max(3.175)
+                };
+                let tip = if d_pos < shk - 0.1 {
+                    d_pos.max(0.1)
+                } else {
+                    (shk / 3.0).clamp(0.5, 2.0)
+                };
+                *tip_diameter_mm = tip;
+                *shank_diameter_mm = shk.max(tip);
                 let (_, z_tan) =
                     Self::tapered_ball_tangent_point_mm(*tip_diameter_mm, *taper_angle_deg);
-                if prev_shk.is_finite() && prev_shk > 0.0 {
-                    *shank_diameter_mm = prev_shk.max(*tip_diameter_mm).max(3.175);
-                }
                 if prev_fl.is_finite() && prev_fl > 0.0 {
-                    *flute_length_mm = prev_fl.max(z_tan + 0.5);
+                    *flute_length_mm = prev_fl.max(z_tan + 2.0);
                 }
                 if prev_oal.is_finite() {
                     *overall_length_mm = prev_oal.max(*flute_length_mm + 15.0);
@@ -1809,6 +1818,36 @@ flutes = 2
                     _ => {}
                 }
             }
+        }
+
+        // Switching a standard 6 mm flat endmill to TaperedBallEndmill keeps a tapered tip < shank
+        let std_flat = CutterGeometry::default_for_kind(CutterKind::FlatEndmill, 6.0);
+        let switched_tb =
+            CutterGeometry::default_for_kind_preserving(CutterKind::TaperedBallEndmill, &std_flat);
+        if let CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm,
+            taper_angle_deg,
+            flute_length_mm,
+            shank_diameter_mm,
+            ..
+        } = switched_tb
+        {
+            assert!(
+                tip_diameter_mm < shank_diameter_mm,
+                "switched TaperedBallEndmill must taper from a smaller tip to shank"
+            );
+            let upper = CutterGeometry::tapered_ball_top_diameter_mm(
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                shank_diameter_mm,
+            );
+            assert!(
+                upper > tip_diameter_mm,
+                "switched TaperedBallEndmill derived upper diameter ({upper}) must exceed tip ({tip_diameter_mm})"
+            );
+        } else {
+            panic!("expected TaperedBallEndmill");
         }
 
         // Switching a micro 0.15 mm flat endmill to bull-nose preserves validity

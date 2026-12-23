@@ -135,12 +135,16 @@ fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .get(world.active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
 
-    let profile = resolve_post_profile(&setup.post_profile, None).map_err(|e| {
-        StepError::Execution(format!(
-            "resolve post profile '{}': {e}",
-            setup.post_profile
-        ))
-    })?;
+    let profile = if let Some(custom) = world.p50.inch_post_profile.as_ref() {
+        custom.clone()
+    } else {
+        resolve_post_profile(&setup.post_profile, None).map_err(|e| {
+            StepError::Execution(format!(
+                "resolve post profile '{}': {e}",
+                setup.post_profile
+            ))
+        })?
+    };
 
     let files = world
         .driver

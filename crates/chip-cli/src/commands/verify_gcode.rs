@@ -121,6 +121,12 @@ pub struct BackplotParseSummaryJson {
     pub parse_error_count: usize,
     pub parse_warning_count: usize,
     pub program_ended: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wcs_origin_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safe_clearance_z_mm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safe_retract_z_mm: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -654,6 +660,9 @@ fn build_json_report(
             parse_error_count: report.parsed.error_count(),
             parse_warning_count: parse_warnings,
             program_ended: report.parsed.program_ended,
+            wcs_origin_hint: report.parsed.header.wcs_origin_hint.clone(),
+            safe_clearance_z_mm: report.parsed.header.safe_clearance_z_mm,
+            safe_retract_z_mm: report.parsed.header.safe_retract_z_mm,
         },
         parse_diagnostics: report.parse_diagnostics.clone(),
         resolved_tools,

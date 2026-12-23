@@ -1,12 +1,25 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `v0.49.0`)
+# ChipCutter Project Progression Analysis (`6441f7e` → Phase 50 `p50-m6`)
 
 > **Companion interactive dashboards:** [progression.html](./progression.html) · [bdd-step-graph.html](./bdd-step-graph.html)  
-> **Scope analyzed:** First-parent commits from `6441f7e` through **`v0.49.0` (`04181f3`, Phase 49 `p49-m1`–`p49-m6` + Interactive BDD Step Graph)**: Unified Tapered Cutting Tool Geometry (`AnalyticCutterEnvelope` SSOT, `CutterGeometry::TaperedBallEndmill`, reconciled `Conical`, canonical `revolved_profile()` 2D/3D visuals, 6-backend CPU/GPU `SHAPE_TAPERED_BALL = 9`, Fusion 360 & Carvera `T27`/`T28`, post/backplot/CLI/MCP parity, 4-driver BDD promotion of all `17` scenarios, and Rust-backed interactive BDD Step Graph explorer with **`0` new external Rust dependencies**)  
-> **Delivery milestones:** **213 / 213** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6` + `p49-m1`–`p49-m6`), **61** tagged releases (`v0.7.0`–`v0.49.0`: `43` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
+> **Scope analyzed:** First-parent commits from `6441f7e` through **Phase 50 (`p50-m1`–`p50-m6`)**: Single-Source-of-Truth Consolidation & Regression Guards (unified `HolderProfile` & full-assembly `revolved_assembly_profile()` across CAM/6-backend CPU+GPU stock sim/3D mesh/2D schematic, canonical `chip-cl::header_schema` for all 11 cutter kinds + inch unit safety + deduplicated `"WCS Zero:"`, canonical multi-part placements/mirrored AABBs/circumscribed rotary bounds, unified `CutterKind`/`CutterGeometry::default_for_kind` & shared CLI/MCP domain parsers, unified `chip_demos::SampleId`/machine limits/workholding validation, and 4-driver BDD promotion of all `36` regression scenarios with **`0` new external Rust dependencies**)  
+> **Delivery milestones:** **219 / 219** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6` + `p49-m1`–`p49-m6` + `p50-m1`–`p50-m6`), **61** tagged releases (`v0.7.0`–`v0.49.0`: `43` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
 
 ---
 
-## 0. Latest Tagged Release Summary — `v0.49.0` (`04181f3` · Phase 49 `p49-m1`–`p49-m6` · Unified Tapered Cutting Tool Geometry & Interactive BDD Step Graph)
+## 0. Latest Phase Convergence Summary — Phase 50 (`p50-m1`–`p50-m6` · Single-Source-of-Truth Consolidation & Regression Guards)
+
+| Metric | Phase 50 (`p50-m6`) | `Δ` vs `v0.49.0` (`04181f3`) | Notes |
+|---|---:|---:|---|
+| **Gherkin `.feature` Specs** | **`139` files · `1,368` Active scenarios** | **`+5` files · `+36` scenarios** | **`550`** expanded `Scenario Outline:` rows (`+24`), **`0` `@ignore`**, **`0` `@disabled`**, **`0` edits** to all `134` pre-existing `.feature` files |
+| **4-Driver BDD Parity** | **`3,788 / 3,788`** (`0` NYS · `0` `@ignore`) | **`+129` runs/seed** | `1,066/1,066` in-process · `853/853` CLI · `1,099/1,099` GUI · `770/770` MCP (`11,364/11,364` over `CHIP_BDD_SEEDS=3`) |
+| **Static Honesty Guards (`honesty_guards/`)** | **`17 / 17` passing** | `±0` (`0` allowlists) | Zero allowlist entries, `0` brittle rule-number citations, `0` unused bindings/variants, `6/6` `p50_negative_tests` passing |
+| **BDD Step Reuse & Step Graph** | **`585 / 2,201` (`26.58%`)** · `6,757` steps · **`3.07×`** | **`+0.14 pp`** · `+23` templates (`424`) | `424` parameterized templates matching `3,416 / 6,757` invocations (`50.6%`); exact Rust↔Python parity (`--check-step-stats-parity`) + refreshed [`bdd-step-graph.html`](./bdd-step-graph.html) (`generate_bdd_step_graph.py --check`) |
+| **Live 4-Backend BDD Coverage (`Core 18` · LLVM)** | **`80.68%` L · `60.16%` B** | **`+0.37 pp` L · `+0.32 pp` B** | **`158,868 / 196,920` lines** & **`25,406 / 42,232` branches** (`All 20`: **`81.04%` L** [`168,019/207,321`, `+0.33 pp`] / **`60.11%` B** [`26,120/43,452`, `+0.30 pp`]); **`16 / 20` crates `>= 80.0%`**, `5/5` exact proofs (`0` double-counting), `12` history entries |
+| **Modularity & Dependencies** | **`4.25`** avg/fn · **`0` files `> 2,500` LOC** | `±0.00` Cx · **`0` new deps** | `setups_workholding.rs` (`2,451 → 2,035`), `validation.rs`, `part_placements_card.rs`, `welcome_gallery.rs`, and `geometry_editor.rs` all shrunk via SSOT consolidation; `cargo deny check` clean (default & `flatpak-portal`); `69/69` Python tests passing |
+
+---
+
+## 0a. Prior Tagged Release Summary — `v0.49.0` (`04181f3` · Phase 49 `p49-m1`–`p49-m6` · Unified Tapered Cutting Tool Geometry & Interactive BDD Step Graph)
 
 | Metric | `04181f3` (`v0.49.0`) | `Δ` vs `v0.48.0` (`9b88053`) | Notes |
 |---|---:|---:|---|

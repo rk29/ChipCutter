@@ -85,22 +85,21 @@ impl CliDriver {
         let p = proj_path.to_string_lossy().into_owned();
         let (strategy, op_id, _edit_flags) = op_family_spec(family);
 
-        let h_add = run_cli_ok(
-            &[
-                "op",
-                "add",
-                &p,
-                "--setup",
-                "0",
-                "--strategy",
-                strategy,
-                "--id",
-                op_id,
-                "--stepover",
-                "1.5",
-            ],
-            "op add strategy family",
-        )?;
+        let mut args = vec![
+            "op",
+            "add",
+            &p,
+            "--setup",
+            "0",
+            "--strategy",
+            strategy,
+            "--id",
+            op_id,
+        ];
+        if !matches!(family, CliOpStrategyFamily::SpecialtyCutting) {
+            args.extend_from_slice(&["--stepover", "1.5"]);
+        }
+        let h_add = run_cli_ok(&args, "op add strategy family")?;
         let after = reload_project(&proj_path, "after r2 op add strategy family")?;
         let present = after.setups[0].operations.iter().any(|o| o.id == op_id);
         *project = after;

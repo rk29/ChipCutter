@@ -4,7 +4,6 @@ Feature: Canonical G-Code Structured Header Schema and Lossless Backplot Round-T
   I want posted G-code headers to encode every cutter kind, inch dimension, and fixture datum pin using one shared format parsed identically by standalone G-code backplot
   So that specialty undercut cutters, inch programs, and fixture-plate setups round-trip without misclassification or double-scaling
 
-  @ignore
   Scenario Outline: Posting and backplotting a <cutter> program preserves exact cutter kind and diameter
     Given a variable "dia" with an arbitrary value between 6.0 and 12.0
     And a 3-axis setup with a <cutter> cutter of diameter $dia mm
@@ -21,7 +20,6 @@ Feature: Canonical G-Code Structured Header Schema and Lossless Backplot Round-T
       | slot-mill       |
       | dovetail-cutter |
 
-  @ignore
   Scenario: Posting and backplotting an inch program preserves stock dimensions and safe Z heights
     Given a variable "stock_x_in" with an arbitrary value between 2.0 and 4.0
     And a variable "stock_y_in" with an arbitrary value between 2.0 and 4.0 that is not equal to $stock_x_in
@@ -32,7 +30,6 @@ Feature: Canonical G-Code Structured Header Schema and Lossless Backplot Round-T
     Then standalone backplot extracts stock width $stock_x_in inches and depth $stock_y_in inches within 0.01 mm
     And standalone backplot extracts safe clearance and retract Z heights matching the posted inch header within 0.01 mm
 
-  @ignore
   Scenario: Posting a fixture-plate datum-pin setup emits a single WCS Zero header preserved by backplot
     Given a 3-axis setup with a modular fixture plate and an anchored dowel datum pin
     And a 2d-pocket operation with generated toolpaths

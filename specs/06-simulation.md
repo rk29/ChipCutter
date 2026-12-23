@@ -152,3 +152,13 @@ During simulation (and automatically during `chipcutter simulate` / `chipcutter 
    - Verified by deterministic CPU-vs-GPU parity and theoretical groove-top-width metrology tests on both narrow `20°` V-engraving bits and `5°` tapered ball-nose endmills across top-down 2.5D, volumetric 3D, and 4th-axis rotary stock simulation.
 2. **Lossless Standalone Backplot Tapered Tool Resolution (`chip-gcode`, `chip-project::backplot`, `p49-m4`):**
    - `BackplotToolBinding::Spec` and `HeaderToolHint` carry `tip_diameter_mm`, `taper_angle_deg`, `included_angle_deg`, and `HeaderCutterKind::TaperedBallEndmill`, eliminating legacy hardcoded `90°` chamfer and straight-ball fallbacks when resolving ChipCutter or Fusion 360 G-code tool headers, CLI `--tool` specs, MCP `verify_gcode` tool entries, or GUI Backplot Inspector overrides.
+
+---
+
+## Phase 50 (Completed — p50-m1–p50-m2, p50-m5) — Full-Assembly `HolderProfile` 6-Backend Parity & Canonical Backplot Consolidation
+
+1. **Unified `HolderProfile` Across All 6 CPU/GPU Stock Simulation Kernels (`chip-tools`, `chip-stock`, `p50-m1`):**
+   - Extends `GpuToolProfile` cleanly from `64` bytes to `80` bytes (`5 × 16 B` `Pod` layout) carrying `holder_body_radius_mm`, `holder_cone_z0_mm`, and `holder_cone_z1_mm` from `chip-tools::HolderProfile` across all 3 WGSL shaders (`heightfield_sweep.wgsl`, `tridexel_sweep.wgsl`, `cylindrical_sweep.wgsl`) and all 3 CPU sweep engines (`HeightfieldStock`, cardinal & oriented `TriDexelStock`, `CylindricalStock`).
+   - Replaces the legacy flattened `holder_nut_radius_mm` approximation and removes the oriented Tri-Dexel `stickout + 40 mm` height cap with exact 3-zone collet-nut / `1.25×` upper cone / semi-infinite upper holder body clearance checks and full `max_assembly_radius_mm()` bounding, verified by CPU-vs-GPU upper-holder parity integration tests (`crates/chip-stock/tests/holder_envelope_parity.rs`) and 4-driver BDD scenarios.
+2. **All-11-Variant Backplot Header Reconstruction & Unified Machine Limit Checks (`chip-cl`, `chip-gcode`, `chip-project::backplot`, `p50-m2`, `p50-m4`, `p50-m5`):**
+   - Reconstructs all **11** `CutterGeometry` variants (including `ThreadMill`, `LollipopEndmill`, `SlotMill`, and `DovetailCutter`) from `chip-cl::header_schema` comments without Lollipop-as-FlatEndmill misclassification or inch `25.4×` double-scaling, delegates `BackplotToolBinding::Spec::into_tool` to `CutterGeometry::default_for_kind`, and delegates machine travel/spindle/feed limit checks to `chip-machines::MachineDefinition`.

@@ -317,3 +317,14 @@ Phase 18 adds four specialized machining strategies built on exact `f64` B-Rep t
 - **Shared Holding Tabs (`HoldingTabsConfig.{shared_tabs, shared_tab_max_gap_mm}`, `crates/chip-cam/src/strategies/shared_tabs.rs`, `TabMarker3D.is_shared_bridge`):**
   - Pairs opposing perimeter segments across adjacent nested parts/instances whose inter-contour clearance lies within `shared_tab_max_gap_mm` (defaulting to tool-diameter-derived bridge clearance when unset), places aligned opposing holding tabs (`TabMarker3D.is_shared_bridge = true`) on both contours so neither adjacent cut severs the shared bridge, and rotates contour entry/exit seams away from shared-tab spans.
   - Verified in `chip-sim` (`verify_tabs`) across CPU and GPU volumetric `TriDexel` simulation confirming intact shared bridge material, zero `G0` rapid-into-stock collisions, and zero target B-Rep gouges.
+
+---
+
+## Single-Source-of-Truth Domain Consolidation *(Phase 50 — p50-m3–p50-m5)*
+- **Canonical Multi-Part Posed AABBs & Rotary Radial Bounds (`crates/chip-cam/src/{setup.rs, rotary/mod.rs, rotary/window.rs}`, `p50-m3`):**
+  - `SetupPartPlacement::posed_aabb_for_own_body` and `posed_aabb_in_map` evaluate exact posed bounding boxes honoring `mirror_x`, `mirror_y`, and `BodyId(body_index)` across Setup Inspector, 3D transform gizmo pivots, Lay-Flat / Align-Edge pickers, and auto-grid layouts.
+  - `ResolvedRotaryConfig::resolve_radial_bounds` is the sole rotary radial envelope resolver consumed identically by `resolve_rotary_window` and the GUI Operation Inspector `[Heights]` tab, reporting exact circumscribed corner radius (`half * √2`) on square/rectangular rotary stock.
+- **Shared Domain Parameter Parsers & Unified Stepover Dispatch (`crates/chip-cam/src/{operation.rs, params/mod.rs, heights.rs, wcs.rs}`, `p50-m4`):**
+  - `OperationKind::parse_slug` / `parse_with_adaptive_flag`, `StrategyParams::set_stepover` (covering all 11 stepover strategies including `Pocket2D::Adaptive` `optimal_load` and explicitly rejecting non-stepover strategies such as `DrillBore`), `BoxAnchor27::parse` (strictly rejecting invalid anchor tokens without silent fallback), and `HeightSpec::parse` eliminate CLI-vs-MCP parameter parsing divergence.
+- **Canonical Workholding Validation, Clamp Footprints, & Duplicate Offsets (`crates/chip-cam/src/workholding/`, `p50-m5`):**
+  - Consolidates fixture dimension validation (`FixtureBody::validate_params`, `VBlockSpec::validate_params`), shared clamp nose-overhang margin (`CLAMP_NOSE_OVERHANG_MARGIN_MM`), `FixturePlateClamp::default_for_pitch` / `footprint_2d`, and yaw-projected `FixtureBody::offset_for_duplicate` (for `SetupBlock123` and other fixtures) into `chip-cam::workholding`, eliminating duplicate rules in `chip-project` and `chip-gui`.

@@ -4,14 +4,13 @@ Feature: Canonical Multi-Part Placement Resolution, Mirrored Part Bounds, and Ro
   I want multi-model inclusion rules, mirrored part bounds in the 3D transform gizmo, and square-stock rotary outer radius readouts to come from one canonical calculation
   So that new models are not unexpectedly included, mirrored gizmo pivots sit on the actual part, and rotary Heights displays match the real cutting envelope
 
-  @ignore
   Scenario: Importing a new part model into a setup with explicit placements keeps it excluded consistently
     Given a multi-model project whose active setup has explicit part placements for the first model
     When I import a second part model into the project
     Then effective setup part resolution marks the second part model as excluded
     And the setup part placement list shows the second part model as excluded
 
-  @ignore @gui
+  @gui
   Scenario: Mirroring a patterned part aligns the 3D transform gizmo pivot and picker bounds
     Given an open desktop workspace with a multi-part setup
     And a variable "offset_x" with an arbitrary value between 15.0 and 40.0
@@ -20,7 +19,7 @@ Feature: Canonical Multi-Part Placement Resolution, Mirrored Part Bounds, and Ro
     Then the 3D transform gizmo pivot matches the mirrored part bounds center within 0.01 mm
     And the mirrored part viewport picker bounds match the canonical posed part bounds within 0.01 mm
 
-  @ignore @gui
+  @gui
   Scenario: Rotary Heights inspector displays circumscribed corner radius for square box stock
     Given an open desktop workspace
     And a variable "bar_width" with an arbitrary value between 16.0 and 32.0

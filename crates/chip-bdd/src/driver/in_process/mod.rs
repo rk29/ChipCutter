@@ -10,6 +10,7 @@ pub(crate) mod p45_m3_ops;
 pub(crate) mod p46_ops;
 pub(crate) mod p47_ops;
 pub(crate) mod p49_ops;
+pub(crate) mod p50_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -1273,6 +1274,15 @@ impl BddDriver for InProcessDriver {
         req: crate::driver::p49_types::P49CoreRequest,
     ) -> Result<crate::driver::p49_types::P49CoreOutcome, StepError> {
         self.p49_execute_impl(project, model_files, req)
+    }
+
+    fn p50_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        req: crate::driver::p50_types::P50CoreRequest,
+    ) -> Result<crate::driver::p50_types::P50CoreOutcome, StepError> {
+        self.p50_execute_impl(project, model_files, req)
     }
 
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {

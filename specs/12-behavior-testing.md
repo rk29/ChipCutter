@@ -16,7 +16,7 @@ The system is governed by seven crisp, orthogonal behavior testing rules in [beh
 
 ## Directory Layout
 
-The behavioral catalog comprises **1,332 Active scenarios** (**526** expanded `Scenario Outline:` rows, **0 `@ignore`**, **0 `@disabled`**) across **134 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **1,368 Active scenarios** (**550** expanded `Scenario Outline:` rows, **0 `@ignore`**, **0 `@disabled`**) across **139 `.feature` files** organized into 9 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -350,6 +350,16 @@ To quantify how much of ChipCutter's production codebase is exercised strictly b
 - **Monotonic Coverage Ledger (`docs/bdd-coverage.json`, `schema_version = 2`):** Persists the verified N-backend `latest` snapshot (`drivers_executed = ["in-process", "cli", "gui", "mcp"]`, `backends` map, `overlap.unique_by_backend` + `overlap.shared_by_count` + `shared_partial`/`shared_all`, 20-crate breakdown, and all 5 `verification` invariant flags) while monotonically preserving historical `schema_version = 1` 3-backend entries (such as `v0.43.0`) inside `history` with zero absolute local paths.
 - **Offline Verification, Interactive Step Graph, & Progression Dashboard:** `python3 scripts/bdd_coverage.py --check-invariants --ledger docs/bdd-coverage.json`, `python3 scripts/update_progression.py --check-coverage-ledger`, and `python3 scripts/generate_bdd_step_graph.py --check` validate both `schema_version = 1` and `2`, crate classification, all non-double-counting set-union/bounds/overlap/weighted-inclusion-exclusion invariants, and deterministic `bdd-report --catalog-json` step-graph parity offline with zero working-tree mutations. `scripts/update_progression.py --update-html` embeds `DATA.bdd_code_coverage` into [`docs/progression.html`](../docs/progression.html) and automatically refreshes the interactive Behavior Test Step Graph at [`docs/bdd-step-graph.html`](../docs/bdd-step-graph.html) (specified in [14-bdd-step-graph.md](14-bdd-step-graph.md)), linking bidirectionally between both dashboards.
 - **CI Verification (`.github/workflows/ci.yml`):** Live 4-backend LLVM coverage collection (`python3 scripts/bdd_coverage.py --update-ledger`) runs locally during phase/release verification rather than as a combined CI build job (which would exceed the 60-minute runner limit while duplicating the 4 individual `bdd-suite` matrix jobs). Instead, `lint-and-audit` runs the fast offline Python unit test suite (`scripts/tests/`) and validates the committed `docs/bdd-coverage.json` ledger invariants (`--check-invariants` and `--check-coverage-ledger`) on every push and pull request.
+
+### Verified Phase 50 Live 4-Backend Snapshot (`p50-m6`, `docs/bdd-coverage.json`, `schema_version = 2`, `rustc 1.100.1` / `LLVM 23.1.5`)
+Measured across all **`1,368` Active scenarios** (`p50-m6`, `139` `.feature` files, `3,788 / 3,788` 4-driver executions per seed: `1,066` `in-process`, `853` `cli`, `1,099` `gui`, `770` `mcp`; `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`; `17/17` `honesty_guards` at `0` allowlists; `16 / 20` crates `>= 80.0%`; `5/5` exact deduplication proofs, `0` double-counting, `12` monotonic history entries):
+
+| Scope | Metric | `in-process` | `cli` | `gui` | `mcp` | Deduplicated `combined` (vs. `v0.49.0`) | Unique (`IP` / `CLI` / `GUI` / `MCP`) | Shared (`2` / `3` / `All 4`) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Core Production (`18` crates)** | **Lines** (`196,920`) | `140,026` (`71.11%`) | `92,625` (`47.04%`) | `143,044` (`72.64%`) | `89,311` (`45.35%`) | **`158,868` (`80.68%`, `+0.37 pp`)** | `135` / `9,769` / `3,663` / `5,056` | `55,920` / `2,757` / `81,568` |
+| **Core Production (`18` crates)** | **Branches** (`42,232`) | `22,501` (`53.28%`) | `16,572` (`39.24%`) | `22,916` (`54.26%`) | `15,811` (`37.44%`) | **`25,406` (`60.16%`, `+0.32 pp`)** | `27` / `1,569` / `489` / `785` | `7,497` / `220` / `14,819` |
+| **All Libraries (`20` crates)** | **Lines** (`207,321`) | `149,129` (`71.93%`) | `101,703` (`49.06%`) | `152,176` (`73.40%`) | `98,393` (`47.46%`) | **`168,019` (`81.04%`, `+0.33 pp`)** | `135` / `9,772` / `3,663` / `5,058` | `56,001` / `2,789` / `90,601` |
+| **All Libraries (`20` crates)** | **Branches** (`43,452`) | `23,198` (`53.39%`) | `17,268` (`39.74%`) | `23,612` (`54.34%`) | `16,522` (`38.02%`) | **`26,120` (`60.11%`, `+0.30 pp`)** | `27` / `1,569` / `489` / `802` | `7,499` / `221` / `15,513` |
 
 ### Verified Phase 49 Live 4-Backend Snapshot (`v0.49.0`, `docs/bdd-coverage.json`, `schema_version = 2`, `rustc 1.100.1` / `LLVM 23.1.5`)
 Measured across all **`1,332` Active scenarios** (`v0.49.0` / `04181f36`, `134` `.feature` files, `3,659 / 3,659` 4-driver executions per seed: `1,033` `in-process`, `821` `cli`, `1,067` `gui`, `738` `mcp`; `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`; `17/17` `honesty_guards` at `0` allowlists; `16 / 20` crates `>= 80.0%`; `5/5` exact deduplication proofs, `0` double-counting, `11` monotonic history entries):

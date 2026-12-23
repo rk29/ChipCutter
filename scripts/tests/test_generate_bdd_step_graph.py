@@ -604,7 +604,7 @@ class TestRepositoryIntegrationAndDeepLinks(unittest.TestCase):
         scenarios = gen.fetch_catalog_from_bdd_report(REPO_ROOT)
         active = [sc for sc in scenarios if sc.execution_mode == "active"]
         ignored = [sc for sc in scenarios if sc.execution_mode == "ignored"]
-        self.assertEqual(len(active), 1332)
+        self.assertEqual(len(active), 1368)
         self.assertEqual(len(ignored), 0)
 
         # Verify conservation & other-scenario invariants in both Exact and Template modes

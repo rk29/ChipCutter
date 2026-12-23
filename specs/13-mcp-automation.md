@@ -1,6 +1,6 @@
 # 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
 
-> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**, **Phase 44 — Milestone p44-m1**, **Phase 46 — Milestones p46-m1–p46-m2**, **Phase 47 — Milestones p47-m1, p47-m3–p47-m4**, and **Phase 49 — Milestone p49-m4**). Ships `53` core CAM tools (`62` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts, verified end-to-end as `chip-bdd`'s fourth behavioral driver (`DriverKind::Mcp`).
+> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**, **Phase 44 — Milestone p44-m1**, **Phase 46 — Milestones p46-m1–p46-m2**, **Phase 47 — Milestones p47-m1, p47-m3–p47-m4**, **Phase 49 — Milestone p49-m4**, and **Phase 50 — Milestones p50-m4, p50-m6**). Ships `53` core CAM tools (`62` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts, verified end-to-end as `chip-bdd`'s fourth behavioral driver (`DriverKind::Mcp`).
 
 ---
 
@@ -264,3 +264,14 @@ sequenceDiagram
   - Supports optional `machine` scoping on `tools_manage(action: "inspect", scope: "global")` and `tools_list(scope: "global", machine: "<id>")` so Makera Carvera's built-in `T27` (`20°` V-engraving) and `T28` (`5°` tapered ball nose) are directly inspectable via MCP.
 - **`verify_gcode` (`crates/chip-mcp/src/executor/backplot.rs`):**
   - Accepts `tapered_ball` and exact `tip_diameter_mm`, `taper_angle_deg`, and `included_angle_deg` in explicit `tools[]` bindings and preserves parsed header tapered-ball / narrow-chamfer metadata in structured `resolved_tools[]` JSON responses.
+
+---
+
+## 15. Phase 50 Extensions — Canonical Cutter/Parser Parity & Backplot Header Observability (`53` Core / `62` GUI Tools, `p50-m4`, `p50-m6`)
+
+- **Canonical Cutter Defaults & Shared Domain Parsers (`crates/chip-mcp/src/executor/{tools_profiles.rs, ops_pipeline.rs, setups_workholding.rs, workholding_helpers.rs, mod.rs}`):**
+  - Routes `tools_manage` through `CutterKind::from_slug` and `CutterGeometry::default_for_kind` across all 11 cutter types (eliminating silent `FlatEndmill` fallback on `ThreadMill`, `LollipopEndmill`, `SlotMill`, and `DovetailCutter`) with strict non-positive RPM/feed rejection parity.
+  - Routes `op_create` / `op_configure` through `OperationKind::parse_slug` and `StrategyParams::set_stepover` across all 11 stepover strategies (including `Pocket2D::Adaptive` `optimal_load` and explicit error rejection on non-stepover strategies like `DrillBore`).
+  - Routes `setup_set_wcs`, `setup_set_stock`, and workholding tools through `BoxAnchor27::parse`, `HeightSpec::parse`, `WorkOffsetSlot::parse`, and `DisplayUnit::parse` (rejecting invalid anchor/slot/height/unit tokens cleanly without silent defaults), extracting `workholding_helpers.rs` to keep `setups_workholding.rs` cleanly below `2,500` LOC.
+- **Backplot Header Metadata in `verify_gcode` (`crates/chip-mcp/src/executor/backplot.rs`):**
+  - Exposes optional parsed header fields `wcs_origin_hint`, `safe_clearance_z_mm`, and `safe_retract_z_mm` inside `parse_summary` alongside all-11-variant `resolved_tools[]` reconstruction.
