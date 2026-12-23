@@ -143,38 +143,9 @@ impl ChipCutterApp {
         egui_ctx.request_repaint();
     }
 
-    pub(crate) fn spawn_sculpted_mesh_dome_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::SculptedMeshDome, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_relief_wave_mesh_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::ReliefWaveMesh, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_rotary_shaft_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::RotaryIndexedShaft, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_rotary_helical_flute_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::RotaryHelicalFlute, true, egui_ctx);
-    }
-
+    #[cfg(test)]
     pub(crate) fn spawn_sample_plate_load(&mut self, egui_ctx: egui::Context) {
         self.spawn_catalog_sample_load(SampleId::MachinedPlate, false, egui_ctx);
-    }
-
-    pub(crate) fn spawn_multi_feature_sample_load(
-        &mut self,
-        tilted: bool,
-        seed_demo_ops: bool,
-        egui_ctx: egui::Context,
-    ) {
-        let id = if tilted {
-            SampleId::MultiFeatureBracketTilted
-        } else {
-            SampleId::MultiFeatureBracket
-        };
-        self.spawn_catalog_sample_load(id, seed_demo_ops, egui_ctx);
     }
 
     pub(crate) fn spawn_cam_torture_sample_load(
@@ -185,100 +156,12 @@ impl ChipCutterApp {
         self.spawn_catalog_sample_load(SampleId::CamTortureBlock, seed_demo_ops, egui_ctx);
     }
 
-    pub(crate) fn spawn_adaptive_rest_demo_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::AdaptiveRestDemo, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_two_sided_vise_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::TwoSidedViseWorkholding, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_undercut_deburr_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::UndercutAndDeburrBlock, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_feed_opt_pocket_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::FeedOptPocket, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_flip_jig_softjaws_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::FlipJigSoftJaws, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_curved_deburr_3d_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::CurvedDeburr3D, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_dovetail_rail_keyway_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::DovetailRailKeyway, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_mesh_3mf_bracket_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::Mesh3mfBracket, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_keepout_clamps_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::KeepOutClamps, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_indexed_model_bounds_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::IndexedModelBounds, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_fixture_plate_dowel_flip_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::FixturePlateDowelFlip, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_rotary_crankshaft_fixture_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::RotaryCrankshaftFixture, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_rotary_b_axis_fixture_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::RotaryBAxisFixture, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_multi_setup_oriented_stock_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::MultiSetupOrientedStock, true, egui_ctx);
-    }
-
     pub fn load_aluminum_6063_deep_bore_demo(&mut self, egui_ctx: &egui::Context) {
         self.load_catalog_pure2d_demo(SampleId::Aluminum6063DeepBore, egui_ctx);
     }
 
-    pub(crate) fn spawn_triple_helix_overhang_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::TripleHelixOverhang, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_reach_measure_bosses_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::ReachMeasureBosses, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_yup_stl_rescue_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::YupStlRescue, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_sheet_nesting_shared_tabs_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::SheetNestingSharedTabs, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_mirrored_pair_brackets_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::MirroredPairBrackets, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_batch_rectangular_array_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::BatchRectangularArray, true, egui_ctx);
-    }
-
-    pub(crate) fn spawn_polar_radial_array_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::PolarRadialArray, true, egui_ctx);
-    }
-
     pub fn load_svg_badge_sign_demo(&mut self, egui_ctx: &egui::Context) {
         self.load_catalog_pure2d_demo(SampleId::SvgBadgeSign, egui_ctx);
-    }
-
-    pub(crate) fn spawn_thread_mill_manifold_load(&mut self, egui_ctx: egui::Context) {
-        self.spawn_catalog_sample_load(SampleId::ThreadMillManifold, true, egui_ctx);
     }
 
     pub fn load_rotary_wrapped_engraving_demo(&mut self, egui_ctx: &egui::Context) {

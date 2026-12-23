@@ -11,9 +11,8 @@ use std::{
     fmt,
 };
 
+use chip_demos::SampleId;
 use egui::{ColorImage, TextureHandle, TextureOptions};
-
-use crate::panels::welcome_gallery::SampleProjectId;
 
 /// Canonical embedded sample thumbnail width in pixels.
 pub const SAMPLE_THUMB_WIDTH: u32 = 320;
@@ -23,122 +22,120 @@ pub const SAMPLE_THUMB_HEIGHT: u32 = 198;
 pub const SAMPLE_THUMB_ASPECT_H_OVER_W: f32 =
     SAMPLE_THUMB_HEIGHT as f32 / SAMPLE_THUMB_WIDTH as f32;
 
-/// Returns the static embedded baseline JPEG bytes for `id`, or `None` for non-catalog reload IDs.
+/// Returns the static embedded baseline JPEG bytes for `id`, or `None` for non-catalog/tutorial IDs.
 #[must_use]
-pub const fn embedded_sample_thumb_jpeg(id: SampleProjectId) -> Option<&'static [u8]> {
+pub const fn embedded_sample_thumb_jpeg(id: SampleId) -> Option<&'static [u8]> {
     match id {
-        SampleProjectId::CamTortureBlock => {
+        SampleId::CamTortureBlock => {
             Some(include_bytes!("../../assets/sample_thumbs/cam-torture.jpg"))
         }
-        SampleProjectId::AdaptiveRest => Some(include_bytes!(
+        SampleId::AdaptiveRestDemo => Some(include_bytes!(
             "../../assets/sample_thumbs/adaptive-rest.jpg"
         )),
-        SampleProjectId::Pure2dPanel => {
+        SampleId::Pure2dRouterPanel => {
             Some(include_bytes!("../../assets/sample_thumbs/pure-2d.jpg"))
         }
-        SampleProjectId::EngravedNameplate => {
+        SampleId::EngravedNameplate => {
             Some(include_bytes!("../../assets/sample_thumbs/nameplate.jpg"))
         }
-        SampleProjectId::VCarveSignInlay => {
+        SampleId::VCarveSignAndInlay => {
             Some(include_bytes!("../../assets/sample_thumbs/vcarve.jpg"))
         }
-        SampleProjectId::MultiFeatureBracket => Some(include_bytes!(
+        SampleId::MultiFeatureBracket => Some(include_bytes!(
             "../../assets/sample_thumbs/multi-feature.jpg"
         )),
-        SampleProjectId::Tilted30Bracket => Some(include_bytes!(
+        SampleId::MultiFeatureBracketTilted => Some(include_bytes!(
             "../../assets/sample_thumbs/tilted-bracket.jpg"
         )),
-        SampleProjectId::CadRevisionV1 => {
+        SampleId::RevisionDemoV1 => {
             Some(include_bytes!("../../assets/sample_thumbs/revision-v1.jpg"))
         }
-        SampleProjectId::CadRevisionV2Reload => None,
-        SampleProjectId::SamplePlate => Some(include_bytes!(
+        SampleId::MachinedPlate => Some(include_bytes!(
             "../../assets/sample_thumbs/sample-plate.jpg"
         )),
-        SampleProjectId::SculptedMeshDome => {
+        SampleId::SculptedMeshDome => {
             Some(include_bytes!("../../assets/sample_thumbs/mesh-dome.jpg"))
         }
-        SampleProjectId::ReliefWaveMesh => {
+        SampleId::ReliefWaveMesh => {
             Some(include_bytes!("../../assets/sample_thumbs/mesh-wave.jpg"))
         }
-        SampleProjectId::RotaryIndexedShaft => Some(include_bytes!(
+        SampleId::RotaryIndexedShaft => Some(include_bytes!(
             "../../assets/sample_thumbs/rotary-shaft.jpg"
         )),
-        SampleProjectId::RotaryWrappedEngraving => {
+        SampleId::RotaryWrappedEngraving => {
             Some(include_bytes!("../../assets/sample_thumbs/rotary-wrap.jpg"))
         }
-        SampleProjectId::RotaryHelicalFlute => Some(include_bytes!(
+        SampleId::RotaryHelicalFlute => Some(include_bytes!(
             "../../assets/sample_thumbs/rotary-4axis.jpg"
         )),
-        SampleProjectId::ThreadMillManifold => {
+        SampleId::ThreadMillManifold => {
             Some(include_bytes!("../../assets/sample_thumbs/thread-mill.jpg"))
         }
-        SampleProjectId::TwoSidedViseWorkholding => Some(include_bytes!(
+        SampleId::TwoSidedViseWorkholding => Some(include_bytes!(
             "../../assets/sample_thumbs/two-sided-vise.jpg"
         )),
-        SampleProjectId::UndercutAndDeburrBlock => Some(include_bytes!(
+        SampleId::UndercutAndDeburrBlock => Some(include_bytes!(
             "../../assets/sample_thumbs/undercut-deburr.jpg"
         )),
-        SampleProjectId::FeedOptPocket => Some(include_bytes!(
+        SampleId::FeedOptPocket => Some(include_bytes!(
             "../../assets/sample_thumbs/feed-opt-pocket.jpg"
         )),
-        SampleProjectId::FlipJigSoftJaws => Some(include_bytes!(
+        SampleId::FlipJigSoftJaws => Some(include_bytes!(
             "../../assets/sample_thumbs/flip-jig-softjaws.jpg"
         )),
-        SampleProjectId::CurvedDeburr3D => Some(include_bytes!(
+        SampleId::CurvedDeburr3D => Some(include_bytes!(
             "../../assets/sample_thumbs/curved-deburr-3d.jpg"
         )),
-        SampleProjectId::DovetailRailKeyway => Some(include_bytes!(
+        SampleId::DovetailRailKeyway => Some(include_bytes!(
             "../../assets/sample_thumbs/dovetail-rail-keyway.jpg"
         )),
-        SampleProjectId::SvgBadgeSign => {
-            Some(include_bytes!("../../assets/sample_thumbs/svg-badge.jpg"))
-        }
-        SampleProjectId::Mesh3mfBracket => Some(include_bytes!(
+        SampleId::SvgBadgeSign => Some(include_bytes!("../../assets/sample_thumbs/svg-badge.jpg")),
+        SampleId::Mesh3mfBracket => Some(include_bytes!(
             "../../assets/sample_thumbs/mesh-3mf-bracket.jpg"
         )),
-        SampleProjectId::KeepOutClamps => Some(include_bytes!(
+        SampleId::KeepOutClamps => Some(include_bytes!(
             "../../assets/sample_thumbs/keepout-clamps.jpg"
         )),
-        SampleProjectId::IndexedModelBounds => Some(include_bytes!(
+        SampleId::IndexedModelBounds => Some(include_bytes!(
             "../../assets/sample_thumbs/indexed-model-bounds.jpg"
         )),
-        SampleProjectId::FixturePlateDowelFlip => Some(include_bytes!(
+        SampleId::FixturePlateDowelFlip => Some(include_bytes!(
             "../../assets/sample_thumbs/fixture-plate-dowel-flip.jpg"
         )),
-        SampleProjectId::RotaryCrankshaftFixture => Some(include_bytes!(
+        SampleId::RotaryCrankshaftFixture => Some(include_bytes!(
             "../../assets/sample_thumbs/rotary-crankshaft-fixture.jpg"
         )),
-        SampleProjectId::RotaryBAxisFixture => Some(include_bytes!(
+        SampleId::RotaryBAxisFixture => Some(include_bytes!(
             "../../assets/sample_thumbs/rotary-b-axis-fixture.jpg"
         )),
-        SampleProjectId::MultiSetupOrientedStock => Some(include_bytes!(
+        SampleId::MultiSetupOrientedStock => Some(include_bytes!(
             "../../assets/sample_thumbs/multi-setup-oriented-stock.jpg"
         )),
-        SampleProjectId::Aluminum6063DeepBore => Some(include_bytes!(
+        SampleId::Aluminum6063DeepBore => Some(include_bytes!(
             "../../assets/sample_thumbs/aluminum-6063-deep-bore.jpg"
         )),
-        SampleProjectId::TripleHelixOverhang => Some(include_bytes!(
+        SampleId::TripleHelixOverhang => Some(include_bytes!(
             "../../assets/sample_thumbs/triple-helix-overhang.jpg"
         )),
-        SampleProjectId::ReachMeasureBosses => Some(include_bytes!(
+        SampleId::ReachMeasureBosses => Some(include_bytes!(
             "../../assets/sample_thumbs/reach-measure-bosses.jpg"
         )),
-        SampleProjectId::YupStlRescue => Some(include_bytes!(
+        SampleId::YupStlRescue => Some(include_bytes!(
             "../../assets/sample_thumbs/yup-stl-rescue.jpg"
         )),
-        SampleProjectId::SheetNestingSharedTabs => Some(include_bytes!(
+        SampleId::SheetNestingSharedTabs => Some(include_bytes!(
             "../../assets/sample_thumbs/sheet-nesting-shared-tabs.jpg"
         )),
-        SampleProjectId::MirroredPairBrackets => Some(include_bytes!(
+        SampleId::MirroredPairBrackets => Some(include_bytes!(
             "../../assets/sample_thumbs/mirrored-pair-brackets.jpg"
         )),
-        SampleProjectId::BatchRectangularArray => Some(include_bytes!(
+        SampleId::BatchRectangularArray => Some(include_bytes!(
             "../../assets/sample_thumbs/batch-rectangular-array.jpg"
         )),
-        SampleProjectId::PolarRadialArray => Some(include_bytes!(
+        SampleId::PolarRadialArray => Some(include_bytes!(
             "../../assets/sample_thumbs/polar-radial-array.jpg"
         )),
+        _ => None,
     }
 }
 
@@ -146,7 +143,7 @@ pub const fn embedded_sample_thumb_jpeg(id: SampleProjectId) -> Option<&'static 
 ///
 /// Returns `None` gracefully if no thumbnail is embedded or JPEG decoding fails (zero panics).
 #[must_use]
-pub fn decode_sample_thumb_rgba(id: SampleProjectId) -> Option<(u32, u32, Vec<u8>)> {
+pub fn decode_sample_thumb_rgba(id: SampleId) -> Option<(u32, u32, Vec<u8>)> {
     let bytes = embedded_sample_thumb_jpeg(id)?;
     let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).ok()?;
     let rgba = img.to_rgba8();
@@ -163,7 +160,7 @@ pub fn decode_sample_thumb_rgba(id: SampleProjectId) -> Option<(u32, u32, Vec<u8
 /// budget so opening or scrolling the gallery stays responsive at 60 FPS with zero layout jump.
 #[derive(Default)]
 pub struct SampleThumbCache {
-    textures: HashMap<SampleProjectId, Option<TextureHandle>>,
+    textures: HashMap<SampleId, Option<TextureHandle>>,
 }
 
 impl fmt::Debug for SampleThumbCache {
@@ -184,7 +181,7 @@ impl SampleThumbCache {
 
     /// Returns `true` if `id` already has a decoded `TextureHandle` cached.
     #[must_use]
-    pub fn has_decoded(&self, id: SampleProjectId) -> bool {
+    pub fn has_decoded(&self, id: SampleId) -> bool {
         self.textures.get(&id).is_some_and(Option::is_some)
     }
 
@@ -197,7 +194,7 @@ impl SampleThumbCache {
     pub fn texture_for(
         &mut self,
         ctx: &egui::Context,
-        id: SampleProjectId,
+        id: SampleId,
         decode_budget: &mut usize,
     ) -> Option<&TextureHandle> {
         if let Entry::Vacant(entry) = self.textures.entry(id) {
@@ -209,7 +206,7 @@ impl SampleThumbCache {
             let loaded = decode_sample_thumb_rgba(id).map(|(w, h, rgba)| {
                 let color_img = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                 ctx.load_texture(
-                    format!("sample_thumb_{}", id.cli_slug()),
+                    format!("sample_thumb_{}", id.gallery_slug()),
                     color_img,
                     TextureOptions::LINEAR,
                 )
@@ -220,11 +217,7 @@ impl SampleThumbCache {
     }
 
     /// Unconditionally decodes and caches the thumbnail for `id` (used by tests & verification).
-    pub fn ensure_decoded(
-        &mut self,
-        ctx: &egui::Context,
-        id: SampleProjectId,
-    ) -> Option<&TextureHandle> {
+    pub fn ensure_decoded(&mut self, ctx: &egui::Context, id: SampleId) -> Option<&TextureHandle> {
         let mut budget = 1usize;
         self.texture_for(ctx, id, &mut budget)
     }

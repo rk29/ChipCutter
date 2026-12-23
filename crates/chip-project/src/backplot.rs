@@ -849,8 +849,8 @@ pub fn resolve_backplot_stock(
 }
 
 /// Validates axis travel envelope, rotary capacity, max spindle RPM, and XY/Z cutting feedrates
-/// of a parsed G-code program against `machine` using the same criteria as
-/// [`crate::validation::validate_setup_machine_limits`].
+/// of a parsed G-code program against `machine` using [`MachineDefinition`] limit checks shared
+/// with [`crate::validation::validate_project`] and [`crate::validation::validate_setup_machine_limits`].
 #[must_use]
 pub fn validate_backplot_machine_limits(
     parsed: &ParsedGCodeProgram,
@@ -858,18 +858,8 @@ pub fn validate_backplot_machine_limits(
     machine: &MachineDefinition,
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    let sb = resolved_stock.geometry.aabb_wcs();
-    if sb.is_valid() {
-        let sx = sb.max.x - sb.min.x;
-        let sy = sb.max.y - sb.min.y;
-        let sz = sb.max.z - sb.min.z;
-        let tr = &machine.travel_mm;
-        if sx > tr.x_mm + 0.01 || sy > tr.y_mm + 0.01 || sz > tr.z_mm + 0.01 {
-            warnings.push(format!(
-                "Stock ({sx:.1} x {sy:.1} x {sz:.1} mm) exceeds '{}' travel envelope ({:.0} x {:.0} x {:.0} mm).",
-                machine.name, tr.x_mm, tr.y_mm, tr.z_mm
-            ));
-        }
+    for v in machine.check_travel_bounds_mm(&resolved_stock.geometry.aabb_wcs()) {
+        warnings.push(format!("Stock {}", v.message));
     }
 
     // Check total programmed toolpath travel span as well
@@ -879,41 +869,18 @@ pub fn validate_backplot_machine_limits(
             extend_aabb(&mut tp_bounds, &sec.toolpath.stats.bounds_wcs);
         }
     }
-    if tp_bounds.is_valid() {
-        let dx = tp_bounds.max.x - tp_bounds.min.x;
-        let dy = tp_bounds.max.y - tp_bounds.min.y;
-        let dz = tp_bounds.max.z - tp_bounds.min.z;
-        let tr = &machine.travel_mm;
-        if dx > tr.x_mm + 0.01 || dy > tr.y_mm + 0.01 || dz > tr.z_mm + 0.01 {
-            warnings.push(format!(
-                "Programmed toolpath travel ({dx:.1} x {dy:.1} x {dz:.1} mm) exceeds '{}' axis travel ({:.0} x {:.0} x {:.0} mm).",
-                machine.name, tr.x_mm, tr.y_mm, tr.z_mm
-            ));
-        }
+    for v in machine.check_travel_bounds_mm(&tp_bounds) {
+        warnings.push(format!("Programmed toolpath {}", v.message));
     }
 
     if let Some(rot) = resolved_stock.rotary {
-        match &machine.rotary {
-            None => warnings.push(format!(
-                "4th-axis rotary is active ({}-Axis), but '{}' is 3-axis only.",
-                rot.axis_letter, machine.name
-            )),
-            Some(mrot) => {
-                let dia = rot.stock_outer_radius_mm * 2.0;
-                let len = (rot.stock_u_max - rot.stock_u_min).abs();
-                if dia > mrot.max_stock_diameter_mm + 0.01 || len > mrot.max_stock_length_mm + 0.01
-                {
-                    warnings.push(format!(
-                        "Rotary stock (D={dia:.1} x L={len:.1} mm) exceeds '{}' capacity (D={:.1} x L={:.1} mm).",
-                        machine.name, mrot.max_stock_diameter_mm, mrot.max_stock_length_mm
-                    ));
-                }
-            }
+        let dia = rot.stock_outer_radius_mm * 2.0;
+        let len = (rot.stock_u_max - rot.stock_u_min).abs();
+        if let Some(v) = machine.check_rotary_stock_capacity_mm(rot.axis_letter, dia, len) {
+            warnings.push(v.message);
         }
     }
 
-    let sp = &machine.spindle;
-    let kin = &machine.kinematics;
     for sec in &parsed.sections {
         let sec_label = format!("Section {} (T{})", sec.section_index + 1, sec.tool_number);
         let mut max_rpm = 0.0_f64;
@@ -926,17 +893,14 @@ pub fn validate_backplot_machine_limits(
                 min_nonzero_rpm = min_nonzero_rpm.min(rpm);
             }
         }
-        if max_rpm > sp.max_rpm + 0.5 {
-            warnings.push(format!(
-                "{sec_label}: spindle speed {max_rpm:.0} RPM exceeds '{}' max ({:.0} RPM).",
-                machine.name, sp.max_rpm
-            ));
+        if let Some(v) = machine.check_spindle_rpm(max_rpm) {
+            warnings.push(format!("{sec_label}: {}", v.message));
         }
-        if min_nonzero_rpm.is_finite() && min_nonzero_rpm < sp.min_rpm - 0.5 {
-            warnings.push(format!(
-                "{sec_label}: spindle speed {min_nonzero_rpm:.0} RPM is below '{}' min ({:.0} RPM).",
-                machine.name, sp.min_rpm
-            ));
+        if min_nonzero_rpm.is_finite()
+            && (min_nonzero_rpm - max_rpm).abs() > 1e-6
+            && let Some(v) = machine.check_spindle_rpm(min_nonzero_rpm)
+        {
+            warnings.push(format!("{sec_label}: {}", v.message));
         }
 
         let mut max_xy_feed = 0.0_f64;
@@ -954,17 +918,11 @@ pub fn validate_backplot_machine_limits(
                 }
             }
         }
-        if max_xy_feed > kin.max_cut_feed_xy_mm_min + 0.5 {
-            warnings.push(format!(
-                "{sec_label}: feed {max_xy_feed:.0} mm/min exceeds '{}' XY limit ({:.0} mm/min).",
-                machine.name, kin.max_cut_feed_xy_mm_min
-            ));
+        if let Some(v) = machine.check_feed_rate_mm_min(max_xy_feed) {
+            warnings.push(format!("{sec_label}: {}", v.message));
         }
-        if max_plunge_feed > kin.max_cut_feed_z_mm_min + 0.5 {
-            warnings.push(format!(
-                "{sec_label}: plunge feed {max_plunge_feed:.0} mm/min exceeds '{}' Z limit ({:.0} mm/min).",
-                machine.name, kin.max_cut_feed_z_mm_min
-            ));
+        if let Some(v) = machine.check_plunge_feed_rate_mm_min(max_plunge_feed) {
+            warnings.push(format!("{sec_label}: {}", v.message));
         }
     }
 
@@ -1590,6 +1548,122 @@ fn stock_rotary_envelope(
                 ),
             };
             (u_min, u_max, r1.hypot(r2))
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod machine_limit_parity_tests {
+    use chip_cam::{
+        FacingParams, FixedBoxXyAlign, FixedBoxZAlign, Operation, OperationKind, Setup,
+        StockConfig, StrategyParams, WorkOffsetSlot,
+    };
+    use chip_machines::builtin_generic_machine;
+    use chip_math::ParamLength;
+    use chip_tools::default_starter_tool_library;
+
+    use super::*;
+    use crate::{
+        ProjectDocument,
+        validation::{
+            DiagnosticSeverity, validate_project_with_machine, validate_setup_machine_limits,
+        },
+    };
+
+    #[test]
+    fn oversized_travel_and_overspeed_rpm_report_identical_core_diagnostics_across_validation_and_backplot()
+     {
+        let mut compact = builtin_generic_machine();
+        compact.name = "Compact Travel Mill".to_string();
+        compact.travel_mm.x_mm = 120.0;
+        compact.travel_mm.y_mm = 120.0;
+        compact.travel_mm.z_mm = 80.0;
+        compact.spindle.min_rpm = 2_000.0;
+        compact.spindle.max_rpm = 12_000.0;
+        compact.kinematics.max_cut_feed_xy_mm_min = 2_000.0;
+        compact.kinematics.max_cut_feed_z_mm_min = 500.0;
+
+        let starter = default_starter_tool_library();
+        let tool = starter.tools[0].clone();
+
+        let mut proj = ProjectDocument::new("Limit Parity");
+        proj.tools = vec![tool.clone()];
+        let mut setup = Setup::new("s1", "Setup 1", WorkOffsetSlot::G54);
+        setup.stock = StockConfig::FixedBox {
+            width_x: ParamLength::from_mm(180.0),
+            depth_y: ParamLength::from_mm(80.0),
+            height_z: ParamLength::from_mm(20.0),
+            xy_align: FixedBoxXyAlign::CenterXy,
+            z_align: FixedBoxZAlign::default(),
+        };
+        let mut op = Operation::new("op1", "Face", OperationKind::Facing);
+        op.tool_id = Some(tool.id.clone());
+        op.strategy = Some(StrategyParams::Facing(FacingParams::default()));
+        op.feed_overrides.spindle_rpm = Some(18_000.0);
+        op.feed_overrides.cutting_feed_mm_min = Some(3_000.0);
+        op.feed_overrides.plunge_feed_mm_min = Some(700.0);
+        setup.operations.push(op);
+        proj.setups = vec![setup];
+
+        let val_report = validate_project_with_machine(&proj, None, None, Some(&compact));
+        let val_warnings: Vec<&str> = val_report
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == DiagnosticSeverity::Warning)
+            .map(|d| d.message.as_str())
+            .collect();
+        let fast_warnings = validate_setup_machine_limits(&proj, &proj.setups[0], &compact, None);
+
+        let gcode = "\
+G90 G21 G17
+T1 M6
+S18000 M3
+G0 X-90.0 Y-40.0 Z10.0
+G1 Z-2.0 F700
+G1 X90.0 Y40.0 F3000
+G0 Z10.0
+M5
+M30
+";
+        let parsed = parse_gcode(gcode, &ParseOptions::default()).unwrap();
+        let resolved_stock = BackplotResolvedStock {
+            geometry: ResolvedStockGeometry::axis_aligned_box(Aabb3 {
+                min: DVec3::new(-90.0, -40.0, -20.0),
+                max: DVec3::new(90.0, 40.0, 0.0),
+            }),
+            source: BackplotStockSource::ExplicitSpec,
+            rotary: None,
+            warning: None,
+        };
+        let bp_warnings = validate_backplot_machine_limits(&parsed, &resolved_stock, &compact);
+
+        let expected_travel = compact
+            .check_travel_bounds_mm(&resolved_stock.geometry.aabb_wcs())
+            .into_iter()
+            .next()
+            .unwrap()
+            .message;
+        let expected_rpm = compact.check_spindle_rpm(18_000.0).unwrap().message;
+        let expected_xy = compact.check_feed_rate_mm_min(3_000.0).unwrap().message;
+        let expected_z = compact
+            .check_plunge_feed_rate_mm_min(700.0)
+            .unwrap()
+            .message;
+
+        for expected in [&expected_travel, &expected_rpm, &expected_xy, &expected_z] {
+            assert!(
+                val_warnings.iter().any(|w| w.contains(expected.as_str())),
+                "validate_project missing '{expected}' in {val_warnings:?}"
+            );
+            assert!(
+                fast_warnings.iter().any(|w| w.contains(expected.as_str())),
+                "validate_setup_machine_limits missing '{expected}' in {fast_warnings:?}"
+            );
+            assert!(
+                bp_warnings.iter().any(|w| w.contains(expected.as_str())),
+                "validate_backplot_machine_limits missing '{expected}' in {bp_warnings:?}"
+            );
         }
     }
 }

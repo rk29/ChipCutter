@@ -150,12 +150,25 @@ pub struct CuttingPreset {
 }
 
 impl CuttingPreset {
+    /// Derives canonical secondary feedrates `(lead_mm_min, ramp_mm_min, plunge_mm_min)` from a
+    /// primary `cutting_feed_mm_min` (`lead = 0.8 * vf`, `ramp = 0.5 * vf`, `plunge = max(vf / 3, 10)`).
+    #[inline]
+    pub fn default_secondary_feeds(cutting_feed_mm_min: f64) -> (f64, f64, f64) {
+        (
+            0.8 * cutting_feed_mm_min,
+            0.5 * cutting_feed_mm_min,
+            (cutting_feed_mm_min / 3.0).max(10.0),
+        )
+    }
+
     /// Creates a consistent preset from surface speed (`m/min`) and chipload (`mm/tooth`),
-    /// deriving `lead = 0.8 * feed`, `ramp = 0.5 * feed`, and `plunge = 0.33 * feed` per `04-tool-library.md`.
+    /// deriving `lead = 0.8 * feed`, `ramp = 0.5 * feed`, and `plunge = max(feed / 3, 10)` per `04-tool-library.md`.
     pub fn from_surface_speed(spec: SurfaceSpeedPresetSpec<'_>) -> Self {
         let rpm =
             rpm_from_surface_speed(spec.surface_speed_m_min, spec.diameter_mm).unwrap_or(10_000.0);
         let feed = feed_from_chipload(rpm, spec.flutes, spec.chipload_mm_tooth);
+        let (lead_feed_mm_min, ramp_feed_mm_min, plunge_feed_mm_min) =
+            Self::default_secondary_feeds(feed);
         Self {
             id: spec.id.to_string(),
             name: spec.name.to_string(),
@@ -165,9 +178,9 @@ impl CuttingPreset {
             surface_speed_m_min: spec.surface_speed_m_min,
             cutting_feed_mm_min: feed,
             chipload_mm_tooth: spec.chipload_mm_tooth,
-            lead_feed_mm_min: 0.8 * feed,
-            ramp_feed_mm_min: 0.5 * feed,
-            plunge_feed_mm_min: (feed / 3.0).max(10.0),
+            lead_feed_mm_min,
+            ramp_feed_mm_min,
+            plunge_feed_mm_min,
             default_stepdown_mm: spec.default_stepdown_mm,
             default_stepover_mm: spec.default_stepover_mm,
             optimal_load_mm: None,

@@ -2,14 +2,14 @@ use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
 use chip_cad::{CadDocument, PartKey};
 use chip_cam::{
-    Block123Layout, CamError, CamValidationIssue, CamValidationSeverity, FixtureKind,
-    MachinabilitySeverity, OperationMachinabilityContext, OperationMachinabilityReport,
-    OperationRotaryMode, ResolvedHeights, ResolvedSetup, RestMachiningMode, Setup,
-    SetupMachinabilityReport, ViseClampAxis, WcsOriginMode, analyze_operation_machinability,
-    analyze_setup_machinability, build_indexed_virtual_setup, extract_rotary_selection_features,
+    CamError, CamValidationIssue, CamValidationSeverity, FixtureKind, MachinabilitySeverity,
+    OperationMachinabilityContext, OperationMachinabilityReport, OperationRotaryMode,
+    ResolvedHeights, ResolvedSetup, RestMachiningMode, Setup, SetupMachinabilityReport,
+    WcsOriginMode, analyze_operation_machinability, analyze_setup_machinability,
+    build_indexed_virtual_setup, extract_rotary_selection_features,
     extract_selection_features_with_sketches, resolve_fixture_body_for_stock,
-    validate_fixture_plate_slots, validate_operation_extracted_geometry,
-    validate_operation_strategy_and_rotary, validate_operation_undercut_depth,
+    validate_operation_extracted_geometry, validate_operation_strategy_and_rotary,
+    validate_operation_undercut_depth,
 };
 use chip_machines::{MachineDefinition, builtin_generic_machine, resolve_machine_definition};
 use chip_tools::{Tool, ToolLibrary};
@@ -505,25 +505,10 @@ fn validate_project_inner(
             };
 
             // Validate stock bounds against active machine XYZ travel envelope
-            let stock_size = resolved_setup.stock.aabb_wcs().size();
+            let stock_aabb = resolved_setup.stock.aabb_wcs();
             let travel = &resolved_machine.travel_mm;
-            if stock_size.x > travel.x_mm + 0.01
-                || stock_size.y > travel.y_mm + 0.01
-                || stock_size.z > travel.z_mm + 0.01
-            {
-                report.push_warning(
-                    &setup_scope,
-                    format!(
-                        "stock dimensions ({:.1} × {:.1} × {:.1} mm) exceed machine '{}' travel envelope ({:.1} × {:.1} × {:.1} mm).",
-                        stock_size.x,
-                        stock_size.y,
-                        stock_size.z,
-                        resolved_machine.name,
-                        travel.x_mm,
-                        travel.y_mm,
-                        travel.z_mm,
-                    ),
-                );
+            for v in resolved_machine.check_travel_bounds_mm(&stock_aabb) {
+                report.push_warning(&setup_scope, format!("stock {}", v.message));
             }
 
             // Validate 4th-axis rotary kinematics, machine rotary capability, & post compatibility
@@ -537,35 +522,14 @@ fn validate_project_inner(
                         ),
                     );
                 }
-                match &resolved_machine.rotary {
-                    None => {
-                        report.push_warning(
-                            &setup_scope,
-                            format!(
-                                "4th-axis rotary is active ({}-Axis), but machine '{}' is configured as 3-axis only.",
-                                rot.axis_letter, resolved_machine.name
-                            ),
-                        );
-                    }
-                    Some(mrot) => {
-                        let stock_dia = rot.stock_outer_radius_mm * 2.0;
-                        let stock_len = (rot.stock_u_max - rot.stock_u_min).abs();
-                        if stock_dia > mrot.max_stock_diameter_mm + 0.01
-                            || stock_len > mrot.max_stock_length_mm + 0.01
-                        {
-                            report.push_warning(
-                                &setup_scope,
-                                format!(
-                                    "rotary stock (Ø{:.1} × {:.1} mm) exceeds machine '{}' 4th-axis capacity (max Ø{:.1} × {:.1} mm).",
-                                    stock_dia,
-                                    stock_len,
-                                    resolved_machine.name,
-                                    mrot.max_stock_diameter_mm,
-                                    mrot.max_stock_length_mm,
-                                ),
-                            );
-                        }
-                    }
+                let stock_dia = rot.stock_outer_radius_mm * 2.0;
+                let stock_len = (rot.stock_u_max - rot.stock_u_min).abs();
+                if let Some(v) = resolved_machine.check_rotary_stock_capacity_mm(
+                    rot.axis_letter,
+                    stock_dia,
+                    stock_len,
+                ) {
+                    report.push_warning(&setup_scope, v.message);
                 }
                 if let Ok(prof) = chip_post::resolve_post_profile(&setup.post_profile, project_dir)
                     && !prof.rotary.enabled
@@ -582,299 +546,49 @@ fn validate_project_inner(
 
             // Validate 3D Workholding fixtures (missing imported models, negative margins, vise grip depth, invalid dims)
             if !setup.fixtures.is_empty() {
-                let stock_aabb = resolved_setup.stock.aabb_wcs();
                 let fix_ctx = resolved_setup.eval_context(project.display_units);
                 for fix in &setup.fixtures {
                     let fix_scope = format!("{setup_scope} -> Fixture '{}'", fix.name);
                     let mut eval_fix = fix.clone();
                     eval_fix.reevaluate(&fix_ctx);
 
-                    if !eval_fix.clearance_margin.value_mm.is_finite()
-                        || eval_fix.clearance_margin.value_mm < -1e-9
-                    {
-                        report.push_error(
-                            &fix_scope,
-                            format!(
-                                "fixture clearance_margin ({:.3} mm) must be finite and >= 0",
-                                eval_fix.clearance_margin.value_mm
-                            ),
-                        );
-                    }
-                    if !eval_fix.allowed_overcut.value_mm.is_finite()
-                        || eval_fix.allowed_overcut.value_mm < -1e-9
-                    {
-                        report.push_error(
-                            &fix_scope,
-                            format!(
-                                "fixture allowed_overcut ({:.3} mm) must be finite and >= 0",
-                                eval_fix.allowed_overcut.value_mm
-                            ),
-                        );
+                    let mut skip_mesh_resolve = false;
+                    for issue in eval_fix.validate_params(Some(&stock_aabb)) {
+                        if issue.is_error() {
+                            report.push_error(&fix_scope, issue.message);
+                        } else {
+                            report.push_warning(&fix_scope, issue.message);
+                        }
+                        if issue.blocks_mesh_resolution {
+                            skip_mesh_resolve = true;
+                        }
                     }
 
-                    let mut skip_mesh_resolve = false;
-                    match &eval_fix.kind {
-                        FixtureKind::ViseJaws {
-                            clamp_axis,
-                            jaw_height,
-                            grip_depth,
-                            include_vise_body,
-                            body_height,
-                            max_jaw_opening,
-                            ..
-                        } => {
-                            if grip_depth.value_mm > stock_size.z + 1e-4 {
-                                report.push_warning(
-                                    &fix_scope,
-                                    format!(
-                                        "vise grip_depth ({:.2} mm) exceeds stock height ({:.2} mm); jaws rise above stock top.",
-                                        grip_depth.value_mm, stock_size.z
-                                    ),
-                                );
-                            }
-                            if max_jaw_opening.value_mm.is_finite()
-                                && max_jaw_opening.value_mm > 1e-4
-                            {
-                                let stock_clamp_span = match clamp_axis {
-                                    ViseClampAxis::Y => stock_size.y,
-                                    ViseClampAxis::X => stock_size.x,
-                                };
-                                if stock_clamp_span > max_jaw_opening.value_mm + 1e-4 {
-                                    report.push_error(
-                                        &fix_scope,
-                                        format!(
-                                            "stock span along clamp axis ({stock_clamp_span:.2} mm) exceeds vise max jaw opening ({:.2} mm).",
-                                            max_jaw_opening.value_mm
-                                        ),
-                                    );
-                                }
-                            }
-                            if *include_vise_body
-                                && body_height.value_mm > 1e-4
-                                && body_height.value_mm <= jaw_height.value_mm + 1e-4
-                            {
+                    if let FixtureKind::ImportedModel { model_id, .. } = &eval_fix.kind {
+                        match project.model_by_id(model_id) {
+                            None => {
                                 report.push_error(
                                     &fix_scope,
                                     format!(
-                                        "vise body_height ({:.2} mm) must exceed jaw_height ({:.2} mm) when vise body is enabled.",
-                                        body_height.value_mm, jaw_height.value_mm
+                                        "referenced fixture model_id '{model_id}' does not exist in project models"
                                     ),
                                 );
-                                skip_mesh_resolve = true;
-                            }
-                        }
-                        FixtureKind::VBlock(spec) => {
-                            if !spec.v_angle_deg.is_finite()
-                                || !(30.0..=150.0).contains(&spec.v_angle_deg)
-                            {
-                                report.push_error(
-                                    &fix_scope,
-                                    format!(
-                                        "V-block v_angle_deg ({:.2} deg) must lie within [30.0, 150.0] degrees.",
-                                        spec.v_angle_deg
-                                    ),
-                                );
-                                skip_mesh_resolve = true;
-                            }
-                            let bw = spec.block_width.value_mm;
-                            let bl = spec.block_length.value_mm;
-                            let bh = spec.block_height.value_mm;
-                            let gd = spec.groove_depth.value_mm;
-                            if !bw.is_finite()
-                                || bw <= 1e-6
-                                || !bl.is_finite()
-                                || bl <= 1e-6
-                                || !bh.is_finite()
-                                || bh <= 1e-6
-                                || !gd.is_finite()
-                                || gd <= 1e-6
-                            {
-                                report.push_error(
-                                    &fix_scope,
-                                    "V-block dimensions (block_width, block_length, block_height, groove_depth) must be finite and > 0.",
-                                );
-                                skip_mesh_resolve = true;
-                            } else {
-                                if gd >= bh - 1.0 {
-                                    report.push_error(
-                                        &fix_scope,
-                                        format!(
-                                            "V-block groove_depth ({gd:.2} mm) must be strictly less than block_height - 1.0 mm ({:.2} mm).",
-                                            bh - 1.0
-                                        ),
-                                    );
-                                    skip_mesh_resolve = true;
-                                }
-                                if spec.v_angle_deg.is_finite()
-                                    && (30.0..=150.0).contains(&spec.v_angle_deg)
-                                {
-                                    let mouth =
-                                        2.0 * gd * (0.5 * spec.v_angle_deg.to_radians()).tan();
-                                    if mouth >= bw - 0.5 {
-                                        report.push_error(
-                                            &fix_scope,
-                                            format!(
-                                                "V-block V-groove mouth width ({mouth:.2} mm) exceeds usable block_width ({bw:.2} mm)."
-                                            ),
-                                        );
-                                        skip_mesh_resolve = true;
-                                    }
-                                }
-                            }
-                            if spec.pair_count == 0 || spec.pair_count > 2 {
-                                report.push_error(
-                                    &fix_scope,
-                                    format!(
-                                        "V-block pair_count ({}) must be 1 or 2.",
-                                        spec.pair_count
-                                    ),
-                                );
-                                skip_mesh_resolve = true;
-                            } else if spec.pair_count == 2
-                                && spec.pair_spacing.value_mm > 1e-4
-                                && spec.pair_spacing.value_mm < bl - 1e-4
-                            {
-                                report.push_warning(
-                                    &fix_scope,
-                                    format!(
-                                        "V-block pair_spacing ({:.2} mm) is smaller than block_length ({bl:.2} mm); twin V-blocks overlap.",
-                                        spec.pair_spacing.value_mm
-                                    ),
-                                );
-                            }
-                        }
-                        FixtureKind::ParallelsPair(spec) => {
-                            let pw = spec.parallel_width.value_mm;
-                            let ph = spec.parallel_height.value_mm;
-                            let pl = spec.parallel_length.value_mm;
-                            if !pw.is_finite()
-                                || pw <= 1e-6
-                                || !ph.is_finite()
-                                || ph <= 1e-6
-                                || !pl.is_finite()
-                                || pl <= 1e-6
-                            {
-                                report.push_error(
-                                    &fix_scope,
-                                    "parallels dimensions (parallel_width, parallel_height, parallel_length) must be finite and > 0.",
-                                );
-                                skip_mesh_resolve = true;
-                            } else if !spec.auto_space_to_stock
-                                && (!spec.explicit_spacing.value_mm.is_finite()
-                                    || spec.explicit_spacing.value_mm <= 1e-4)
-                            {
-                                report.push_error(
-                                    &fix_scope,
-                                    "parallels explicit_spacing must be finite and > 0 when auto_space_to_stock is disabled.",
-                                );
-                                skip_mesh_resolve = true;
-                            } else {
-                                let sum = spec.resolved_elevation_summary(&resolved_setup.stock);
-                                if sum.clear_channel_width_mm <= 0.0 {
-                                    report.push_warning(
-                                        &fix_scope,
-                                        format!(
-                                            "twin parallel bars overlap (2 x {pw:.2} mm >= span {:.2} mm), blocking the central through-cut channel.",
-                                            sum.outer_span_mm
-                                        ),
-                                    );
-                                }
-                            }
-                        }
-                        FixtureKind::SetupBlock123(spec) => {
-                            if !spec.yaw_deg.is_finite() {
-                                report.push_error(
-                                    &fix_scope,
-                                    "1-2-3 setup block yaw_deg must be finite.",
-                                );
-                                skip_mesh_resolve = true;
-                            }
-                            if spec.layout == Block123Layout::RiserPair {
-                                let sp = spec.pair_spacing.value_mm;
-                                if !sp.is_finite() || sp <= 1e-4 {
-                                    report.push_error(
-                                        &fix_scope,
-                                        "1-2-3 setup block pair_spacing must be finite and > 0 when layout is RiserPair.",
-                                    );
-                                    skip_mesh_resolve = true;
-                                } else {
-                                    let [_, dy, _] = spec.block_dimensions_mm();
-                                    if sp < dy - 1e-4 {
-                                        report.push_warning(
-                                            &fix_scope,
-                                            format!(
-                                                "1-2-3 setup block pair_spacing ({sp:.2} mm) is less than block depth ({dy:.2} mm); riser blocks overlap."
-                                            ),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        FixtureKind::ImportedModel { model_id, .. } => {
-                            match project.model_by_id(model_id) {
-                                None => {
-                                    report.push_error(
-                                        &fix_scope,
-                                        format!(
-                                            "referenced fixture model_id '{model_id}' does not exist in project models"
-                                        ),
-                                    );
-                                    continue;
-                                }
-                                Some(entry) if entry.role != ModelRole::Fixture => {
-                                    report.push_warning(
-                                        &fix_scope,
-                                        format!(
-                                            "model '{model_id}' is referenced as an imported fixture but has role 'part' (mark role = \"fixture\" to avoid polluting stock bounds)."
-                                        ),
-                                    );
-                                }
-                                Some(_) => {}
-                            }
-                            if project_dir.is_none() {
-                                // Skip disk mesh read when validating purely in-memory project without project_dir
                                 continue;
                             }
-                        }
-                        FixtureKind::FixturePlate {
-                            hole_pattern,
-                            grid_pitch,
-                            plate_width_x,
-                            plate_depth_y,
-                            threaded_hole_dia,
-                            dowel_hole_dia,
-                            pins,
-                            clamps,
-                            ..
-                        } => {
-                            let issues = validate_fixture_plate_slots(
-                                grid_pitch.value_mm,
-                                *hole_pattern,
-                                plate_width_x.value_mm,
-                                plate_depth_y.value_mm,
-                                threaded_hole_dia.value_mm,
-                                dowel_hole_dia.value_mm,
-                                pins,
-                                clamps,
-                            );
-                            for issue in issues {
-                                if issue.is_error() {
-                                    report.push_error(&fix_scope, issue.message);
-                                } else {
-                                    report.push_warning(&fix_scope, issue.message);
-                                }
-                            }
-                            let datum_count = pins.iter().filter(|p| p.is_reference_datum).count();
-                            if datum_count > 1 {
+                            Some(entry) if entry.role != ModelRole::Fixture => {
                                 report.push_warning(
                                     &fix_scope,
                                     format!(
-                                        "fixture plate marks {datum_count} dowel pins as reference datum (at most 1 should be marked)."
+                                        "model '{model_id}' is referenced as an imported fixture but has role 'part' (mark role = \"fixture\" to avoid polluting stock bounds)."
                                     ),
                                 );
                             }
+                            Some(_) => {}
                         }
-                        _ => {}
+                        if project_dir.is_none() {
+                            // Skip disk mesh read when validating purely in-memory project without project_dir
+                            continue;
+                        }
                     }
 
                     if eval_fix.enabled && !skip_mesh_resolve {
@@ -1038,7 +752,6 @@ fn validate_project_inner(
                                 &project.effective_workpiece_material(),
                                 Some(resolved_machine.spindle.max_rpm),
                             );
-                            let sp = &resolved_machine.spindle;
                             if !eff.spindle_rpm.is_finite() || eff.spindle_rpm <= 0.0 {
                                 report.push_error(
                                     &op_scope,
@@ -1047,42 +760,20 @@ fn validate_project_inner(
                                         eff.spindle_rpm
                                     ),
                                 );
-                            } else if eff.spindle_rpm < sp.min_rpm - 0.5
-                                || eff.spindle_rpm > sp.max_rpm + 0.5
+                            } else if let Some(v) =
+                                resolved_machine.check_spindle_rpm(eff.spindle_rpm)
                             {
-                                report.push_warning(
-                                    &op_scope,
-                                    format!(
-                                        "spindle speed {:.0} RPM is outside machine '{}' spindle range ({:.0}–{:.0} RPM).",
-                                        eff.spindle_rpm,
-                                        resolved_machine.name,
-                                        sp.min_rpm,
-                                        sp.max_rpm,
-                                    ),
-                                );
+                                report.push_warning(&op_scope, v.message);
                             }
-                            let kin = &resolved_machine.kinematics;
-                            if eff.cutting_feed_mm_min > kin.max_cut_feed_xy_mm_min + 0.5 {
-                                report.push_warning(
-                                    &op_scope,
-                                    format!(
-                                        "cutting feedrate {:.0} mm/min exceeds machine '{}' XY limit ({:.0} mm/min).",
-                                        eff.cutting_feed_mm_min,
-                                        resolved_machine.name,
-                                        kin.max_cut_feed_xy_mm_min,
-                                    ),
-                                );
+                            if let Some(v) =
+                                resolved_machine.check_feed_rate_mm_min(eff.cutting_feed_mm_min)
+                            {
+                                report.push_warning(&op_scope, v.message);
                             }
-                            if eff.plunge_feed_mm_min > kin.max_cut_feed_z_mm_min + 0.5 {
-                                report.push_warning(
-                                    &op_scope,
-                                    format!(
-                                        "plunge feedrate {:.0} mm/min exceeds machine '{}' Z limit ({:.0} mm/min).",
-                                        eff.plunge_feed_mm_min,
-                                        resolved_machine.name,
-                                        kin.max_cut_feed_z_mm_min,
-                                    ),
-                                );
+                            if let Some(v) = resolved_machine
+                                .check_plunge_feed_rate_mm_min(eff.plunge_feed_mm_min)
+                            {
+                                report.push_warning(&op_scope, v.message);
                             }
                         }
                         None => {
@@ -1420,40 +1111,17 @@ pub fn validate_setup_machine_limits(
     let cad = loaded_cad.unwrap_or(&empty_cad);
     if let Ok(resolved) = setup.resolve_with_sketches(cad, &project.sketches, project.display_units)
     {
-        let sb = resolved.stock.aabb_wcs();
-        let sx = sb.max.x - sb.min.x;
-        let sy = sb.max.y - sb.min.y;
-        let sz = sb.max.z - sb.min.z;
-        let tr = &machine.travel_mm;
-        if sx > tr.x_mm + 0.01 || sy > tr.y_mm + 0.01 || sz > tr.z_mm + 0.01 {
-            warnings.push(format!(
-                "Stock ({sx:.1} × {sy:.1} × {sz:.1} mm) exceeds '{}' travel envelope ({:.0} × {:.0} × {:.0} mm).",
-                machine.name, tr.x_mm, tr.y_mm, tr.z_mm
-            ));
+        for v in machine.check_travel_bounds_mm(&resolved.stock.aabb_wcs()) {
+            warnings.push(format!("Stock {}", v.message));
         }
         if let Some(rot) = resolved.rotary {
-            match &machine.rotary {
-                None => warnings.push(format!(
-                    "4th-axis rotary is active ({}-Axis), but '{}' is 3-axis only.",
-                    rot.axis_letter, machine.name
-                )),
-                Some(mrot) => {
-                    let dia = rot.stock_outer_radius_mm * 2.0;
-                    let len = (rot.stock_u_max - rot.stock_u_min).abs();
-                    if dia > mrot.max_stock_diameter_mm + 0.01
-                        || len > mrot.max_stock_length_mm + 0.01
-                    {
-                        warnings.push(format!(
-                            "Rotary stock (Ø{dia:.1} × {len:.1} mm) exceeds '{}' capacity (Ø{:.1} × {:.1} mm).",
-                            machine.name, mrot.max_stock_diameter_mm, mrot.max_stock_length_mm
-                        ));
-                    }
-                }
+            let dia = rot.stock_outer_radius_mm * 2.0;
+            let len = (rot.stock_u_max - rot.stock_u_min).abs();
+            if let Some(v) = machine.check_rotary_stock_capacity_mm(rot.axis_letter, dia, len) {
+                warnings.push(v.message);
             }
         }
     }
-    let sp = &machine.spindle;
-    let kin = &machine.kinematics;
     let effective_material = project.effective_workpiece_material();
     for op in &setup.operations {
         if op.suppressed {
@@ -1470,23 +1138,14 @@ pub fn validate_setup_machine_limits(
             &effective_material,
             Some(machine.spindle.max_rpm),
         );
-        if eff.spindle_rpm < sp.min_rpm - 0.5 || eff.spindle_rpm > sp.max_rpm + 0.5 {
-            warnings.push(format!(
-                "{}: {:.0} RPM outside '{}' range ({:.0}–{:.0} RPM).",
-                op.name, eff.spindle_rpm, machine.name, sp.min_rpm, sp.max_rpm
-            ));
+        if let Some(v) = machine.check_spindle_rpm(eff.spindle_rpm) {
+            warnings.push(format!("{}: {}", op.name, v.message));
         }
-        if eff.cutting_feed_mm_min > kin.max_cut_feed_xy_mm_min + 0.5 {
-            warnings.push(format!(
-                "{}: feed {:.0} mm/min exceeds '{}' XY limit ({:.0} mm/min).",
-                op.name, eff.cutting_feed_mm_min, machine.name, kin.max_cut_feed_xy_mm_min
-            ));
+        if let Some(v) = machine.check_feed_rate_mm_min(eff.cutting_feed_mm_min) {
+            warnings.push(format!("{}: {}", op.name, v.message));
         }
-        if eff.plunge_feed_mm_min > kin.max_cut_feed_z_mm_min + 0.5 {
-            warnings.push(format!(
-                "{}: plunge {:.0} mm/min exceeds '{}' Z limit ({:.0} mm/min).",
-                op.name, eff.plunge_feed_mm_min, machine.name, kin.max_cut_feed_z_mm_min
-            ));
+        if let Some(v) = machine.check_plunge_feed_rate_mm_min(eff.plunge_feed_mm_min) {
+            warnings.push(format!("{}: {}", op.name, v.message));
         }
     }
     warnings

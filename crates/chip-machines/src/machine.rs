@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use chip_math::Aabb3;
 use chip_tools::{
     Tool, ToolId, ToolLibrary, ToolValidationError,
     preset_store::{
@@ -230,6 +231,31 @@ fn default_schema_version() -> u32 {
     MachineDefinition::CURRENT_SCHEMA_VERSION
 }
 
+/// Category of physical machine-envelope or capability violation returned by [`MachineDefinition`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineLimitViolationKind {
+    /// XYZ bounding span exceeds machine axis travel envelope (`travel_mm`).
+    TravelExceeded,
+    /// Spindle speed falls below `spindle.min_rpm` or exceeds `spindle.max_rpm`.
+    SpindleRpmOutOfRange,
+    /// Horizontal cutting feedrate exceeds `kinematics.max_cut_feed_xy_mm_min`.
+    FeedXyExceeded,
+    /// Vertical plunge feedrate exceeds `kinematics.max_cut_feed_z_mm_min`.
+    FeedZExceeded,
+    /// 4th-axis rotary motion requested on a 3-axis-only machine.
+    RotaryUnsupported,
+    /// Rotary workpiece diameter or axial length exceeds machine 4th-axis capacity.
+    RotaryCapacityExceeded,
+}
+
+/// Structured machine-limit diagnostic produced by [`MachineDefinition`] limit-check methods.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineLimitViolation {
+    pub kind: MachineLimitViolationKind,
+    pub message: String,
+}
+
 /// Complete, self-contained `.machine.toml` CNC machine definition including its dedicated tool set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MachineDefinition {
@@ -289,6 +315,128 @@ impl MachineDefinition {
                 .cmp(&b.tool_number)
                 .then_with(|| a.id.cmp(&b.id))
         });
+    }
+
+    /// Validates a 3D bounding box (`mm`) against this machine's physical XYZ axis travel envelope.
+    pub fn check_travel_bounds_mm(&self, bounds_mm: &Aabb3) -> Vec<MachineLimitViolation> {
+        if !bounds_mm.is_valid() {
+            return Vec::new();
+        }
+        let size = bounds_mm.size();
+        let tr = &self.travel_mm;
+        if size.x > tr.x_mm + 0.01 || size.y > tr.y_mm + 0.01 || size.z > tr.z_mm + 0.01 {
+            vec![MachineLimitViolation {
+                kind: MachineLimitViolationKind::TravelExceeded,
+                message: format!(
+                    "travel span ({:.1} x {:.1} x {:.1} mm) exceeds machine '{}' travel envelope ({:.1} x {:.1} x {:.1} mm).",
+                    size.x, size.y, size.z, self.name, tr.x_mm, tr.y_mm, tr.z_mm,
+                ),
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Validates a finite positive spindle speed (`RPM`) against `[spindle.min_rpm, spindle.max_rpm]`.
+    pub fn check_spindle_rpm(&self, rpm: f64) -> Option<MachineLimitViolation> {
+        if !rpm.is_finite() || rpm <= 0.0 {
+            return None;
+        }
+        let sp = &self.spindle;
+        if rpm < sp.min_rpm - 0.5 || rpm > sp.max_rpm + 0.5 {
+            Some(MachineLimitViolation {
+                kind: MachineLimitViolationKind::SpindleRpmOutOfRange,
+                message: format!(
+                    "spindle speed {rpm:.0} RPM is outside machine '{}' spindle range ({:.0}-{:.0} RPM).",
+                    self.name, sp.min_rpm, sp.max_rpm,
+                ),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Validates a horizontal cutting feedrate (`mm/min`) against `kinematics.max_cut_feed_xy_mm_min`.
+    pub fn check_feed_rate_mm_min(&self, feed_mm_min: f64) -> Option<MachineLimitViolation> {
+        if !feed_mm_min.is_finite() || feed_mm_min <= 0.0 {
+            return None;
+        }
+        let max_xy = self.kinematics.max_cut_feed_xy_mm_min;
+        if feed_mm_min > max_xy + 0.5 {
+            Some(MachineLimitViolation {
+                kind: MachineLimitViolationKind::FeedXyExceeded,
+                message: format!(
+                    "cutting feedrate {feed_mm_min:.0} mm/min exceeds machine '{}' XY limit ({max_xy:.0} mm/min).",
+                    self.name,
+                ),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Validates a vertical plunge feedrate (`mm/min`) against `kinematics.max_cut_feed_z_mm_min`.
+    pub fn check_plunge_feed_rate_mm_min(&self, feed_mm_min: f64) -> Option<MachineLimitViolation> {
+        if !feed_mm_min.is_finite() || feed_mm_min <= 0.0 {
+            return None;
+        }
+        let max_z = self.kinematics.max_cut_feed_z_mm_min;
+        if feed_mm_min > max_z + 0.5 {
+            Some(MachineLimitViolation {
+                kind: MachineLimitViolationKind::FeedZExceeded,
+                message: format!(
+                    "plunge feedrate {feed_mm_min:.0} mm/min exceeds machine '{}' Z limit ({max_z:.0} mm/min).",
+                    self.name,
+                ),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Checks whether this machine supports a requested 4th-axis rotary axis letter (`'A'` or `'B'`).
+    pub fn check_rotary_capability(
+        &self,
+        required_axis: Option<char>,
+    ) -> Option<MachineLimitViolation> {
+        let axis_letter = required_axis?;
+        if self.rotary.is_none() {
+            Some(MachineLimitViolation {
+                kind: MachineLimitViolationKind::RotaryUnsupported,
+                message: format!(
+                    "4th-axis rotary is active ({axis_letter}-Axis), but machine '{}' is configured as 3-axis only.",
+                    self.name,
+                ),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Validates 4th-axis rotary capability and rotary stock diameter/length capacity (`mm`).
+    pub fn check_rotary_stock_capacity_mm(
+        &self,
+        axis_letter: char,
+        stock_diameter_mm: f64,
+        stock_length_mm: f64,
+    ) -> Option<MachineLimitViolation> {
+        if let Some(unsupported) = self.check_rotary_capability(Some(axis_letter)) {
+            return Some(unsupported);
+        }
+        let mrot = self.rotary.as_ref()?;
+        if stock_diameter_mm > mrot.max_stock_diameter_mm + 0.01
+            || stock_length_mm > mrot.max_stock_length_mm + 0.01
+        {
+            Some(MachineLimitViolation {
+                kind: MachineLimitViolationKind::RotaryCapacityExceeded,
+                message: format!(
+                    "rotary stock (D={stock_diameter_mm:.1} x L={stock_length_mm:.1} mm) exceeds machine '{}' 4th-axis capacity (max D={:.1} x L={:.1} mm).",
+                    self.name, mrot.max_stock_diameter_mm, mrot.max_stock_length_mm,
+                ),
+            })
+        } else {
+            None
+        }
     }
 
     pub fn validate(&self) -> Result<(), MachineStorageError> {

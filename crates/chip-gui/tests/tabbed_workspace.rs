@@ -25,7 +25,7 @@ use chip_gui::{
     panels::{
         InspectorFocus,
         command_palette::CommandId,
-        welcome_gallery::{SampleProjectId, WelcomeGalleryAction},
+        welcome_gallery::{SampleId, WelcomeGalleryAction},
     },
     prefs::UserPreferences,
     theme::{AppTheme, apply_theme},
@@ -467,7 +467,7 @@ fn background_jobs_poll_inactive_tabs_without_stealing_focus() {
 
     // Tab A: Pure-2D sample project ready for generation.
     app.trigger_welcome_action_headless(
-        WelcomeGalleryAction::LoadSample(SampleProjectId::Pure2dPanel),
+        WelcomeGalleryAction::LoadSample(SampleId::Pure2dRouterPanel),
         &ctx,
     );
     let tab_a = app.active_tab_id().expect("Tab A open");

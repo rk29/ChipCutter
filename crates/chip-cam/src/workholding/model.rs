@@ -7,10 +7,57 @@ use crate::{rotary::RotaryAxisKind, stock::ResolvedStockGeometry};
 
 use super::{
     catalog_model::{
-        InceptionJawMode, ParallelsPreset, ParallelsSpec, SetupBlock123Spec, VBlockSpec, VisePreset,
+        Block123Layout, InceptionJawMode, ParallelsPreset, ParallelsSpec, SetupBlock123Spec,
+        VBlockSpec, VisePreset,
     },
-    plate_grid::FixturePlateGridHole,
+    plate_grid::{
+        FixturePlateClampFootprint2D, FixturePlateGridHole, validate_fixture_plate_slots,
+    },
 };
+
+/// Canonical minimum strap-tail margin (`mm`) required behind the bolt/anchor center on both
+/// toe clamps and modular fixture-plate clamps (`nose_overhang < strap_length - margin`).
+pub const CLAMP_NOSE_OVERHANG_MARGIN_MM: f64 = 1e-4;
+
+/// Severity of a parameter validation issue produced by [`FixtureBody::validate_params`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkholdingValidationSeverity {
+    Warning,
+    Error,
+}
+
+/// Structured parameter validation diagnostic produced by [`FixtureBody::validate_params`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkholdingValidationIssue {
+    pub severity: WorkholdingValidationSeverity,
+    pub message: String,
+    /// When `true`, downstream mesh resolution should be skipped to avoid duplicate error reports.
+    pub blocks_mesh_resolution: bool,
+}
+
+impl WorkholdingValidationIssue {
+    #[inline]
+    pub const fn is_error(&self) -> bool {
+        matches!(self.severity, WorkholdingValidationSeverity::Error)
+    }
+
+    pub(super) fn error(message: impl Into<String>, blocks_mesh_resolution: bool) -> Self {
+        Self {
+            severity: WorkholdingValidationSeverity::Error,
+            message: message.into(),
+            blocks_mesh_resolution,
+        }
+    }
+
+    pub(super) fn warning(message: impl Into<String>) -> Self {
+        Self {
+            severity: WorkholdingValidationSeverity::Warning,
+            message: message.into(),
+            blocks_mesh_resolution: false,
+        }
+    }
+}
 
 pub(super) fn default_true() -> bool {
     true
@@ -586,7 +633,26 @@ impl FixturePlateClamp {
         yaw_deg: f64,
         bolt_diameter_mm: f64,
     ) -> Self {
-        let head_dia = (bolt_diameter_mm * 1.5).max(4.0);
+        Self::default_for_pitch(id, name, bolt_grid, yaw_deg, bolt_diameter_mm, 20.0)
+    }
+
+    /// Creates a bolt-down plate clamp with canonical strap & bolt-head proportions for `pitch_mm`
+    /// (compact hardware for `pitch_mm <= 12.0 mm`, standard M6/SMW hardware above `12.0 mm`).
+    pub fn default_for_pitch(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        bolt_grid: GridCoord,
+        yaw_deg: f64,
+        threaded_hole_dia_mm: f64,
+        pitch_mm: f64,
+    ) -> Self {
+        let head_dia = (threaded_hole_dia_mm * 1.5).max(4.0);
+        let (strap_length, strap_width, strap_height, nose_overhang, bolt_head_height) =
+            if pitch_mm <= 12.0 {
+                (20.0, 10.0, 6.0, 11.0, 4.0)
+            } else {
+                (32.0, 16.0, 10.0, 18.0, 6.0)
+            };
         Self {
             id: id.into(),
             name: name.into(),
@@ -594,13 +660,26 @@ impl FixturePlateClamp {
             z_reference: FixtureZRef::StockTop,
             bolt_grid,
             z_offset: ParamLength::from_mm(0.0),
-            strap_length: ParamLength::from_mm(32.0),
-            strap_width: ParamLength::from_mm(16.0),
-            strap_height: ParamLength::from_mm(10.0),
-            nose_overhang: ParamLength::from_mm(18.0),
+            strap_length: ParamLength::from_mm(strap_length),
+            strap_width: ParamLength::from_mm(strap_width),
+            strap_height: ParamLength::from_mm(strap_height),
+            nose_overhang: ParamLength::from_mm(nose_overhang),
             bolt_diameter: ParamLength::from_mm(head_dia),
-            bolt_head_height: ParamLength::from_mm(6.0),
+            bolt_head_height: ParamLength::from_mm(bolt_head_height),
         }
+    }
+
+    /// Computes this clamp's resolved 2D XY strap and bolt footprint anchored at `bolt_xy`.
+    #[inline]
+    pub fn footprint_2d(&self, bolt_xy: DVec2) -> FixturePlateClampFootprint2D {
+        FixturePlateClampFootprint2D::from_params(
+            bolt_xy,
+            self.yaw_deg,
+            self.strap_length.value_mm,
+            self.strap_width.value_mm,
+            self.nose_overhang.value_mm,
+            self.bolt_diameter.value_mm,
+        )
     }
 
     pub fn reevaluate(&mut self, ctx: &EvalContext) {
@@ -1756,6 +1835,257 @@ impl FixtureBody {
         let _ = self.clearance_margin.reevaluate(ctx);
         let _ = self.allowed_overcut.reevaluate(ctx);
         self.kind.reevaluate(ctx);
+    }
+
+    /// Offsets a duplicated fixture clear of the original body so copies never overlap directly
+    /// on top of each other (including yaw-projected X clearance for 1-2-3 setup blocks).
+    pub fn offset_for_duplicate(&mut self) {
+        match &mut self.kind {
+            FixtureKind::ToeClamp { anchor_xy, .. } => {
+                anchor_xy[1] = ParamLength::from_mm(anchor_xy[1].value_mm + 20.0);
+            }
+            FixtureKind::BoxKeepOut { center_wcs, .. } => {
+                center_wcs[1] = ParamLength::from_mm(center_wcs[1].value_mm + 20.0);
+            }
+            FixtureKind::CylinderKeepOut { center_xy_wcs, .. } => {
+                center_xy_wcs[1] = ParamLength::from_mm(center_xy_wcs[1].value_mm + 20.0);
+            }
+            FixtureKind::SetupBlock123(spec) => {
+                let [dx, dy, _] = spec.block_dimensions_mm();
+                let (s, c) = spec.yaw_deg.to_radians().sin_cos();
+                let span_x = dx * c.abs() + dy * s.abs();
+                spec.anchor_xy[0] =
+                    ParamLength::from_mm(spec.anchor_xy[0].value_mm + span_x + 10.0);
+            }
+            _ => {}
+        }
+    }
+
+    /// Validates all physical parameters of this fixture body (margins, vise jaw capacity, V-block
+    /// geometry, parallels channel overlap, 1-2-3 block layout, clamp `nose_overhang` margin, and
+    /// fixture-plate grid slots) against optional evaluated `stock_aabb`.
+    pub fn validate_params(&self, stock_aabb: Option<&Aabb3>) -> Vec<WorkholdingValidationIssue> {
+        let mut issues = Vec::new();
+        let valid_stock_size = stock_aabb.filter(|b| b.is_valid()).map(Aabb3::size);
+
+        if !self.clearance_margin.value_mm.is_finite() || self.clearance_margin.value_mm < -1e-9 {
+            issues.push(WorkholdingValidationIssue::error(
+                format!(
+                    "fixture clearance_margin ({:.3} mm) must be finite and >= 0",
+                    self.clearance_margin.value_mm
+                ),
+                false,
+            ));
+        }
+        if !self.allowed_overcut.value_mm.is_finite() || self.allowed_overcut.value_mm < -1e-9 {
+            issues.push(WorkholdingValidationIssue::error(
+                format!(
+                    "fixture allowed_overcut ({:.3} mm) must be finite and >= 0",
+                    self.allowed_overcut.value_mm
+                ),
+                false,
+            ));
+        }
+
+        match &self.kind {
+            FixtureKind::ViseJaws {
+                clamp_axis,
+                jaw_height,
+                grip_depth,
+                include_vise_body,
+                body_height,
+                max_jaw_opening,
+                ..
+            } => {
+                if let Some(stock_size) = valid_stock_size {
+                    if grip_depth.value_mm > stock_size.z + 1e-4 {
+                        issues.push(WorkholdingValidationIssue::warning(format!(
+                            "vise grip_depth ({:.2} mm) exceeds stock height ({:.2} mm); jaws rise above stock top.",
+                            grip_depth.value_mm, stock_size.z
+                        )));
+                    }
+                    if max_jaw_opening.value_mm.is_finite() && max_jaw_opening.value_mm > 1e-4 {
+                        let stock_clamp_span = match clamp_axis {
+                            ViseClampAxis::Y => stock_size.y,
+                            ViseClampAxis::X => stock_size.x,
+                        };
+                        if stock_clamp_span > max_jaw_opening.value_mm + 1e-4 {
+                            issues.push(WorkholdingValidationIssue::error(
+                                format!(
+                                    "stock span along clamp axis ({stock_clamp_span:.2} mm) exceeds vise max jaw opening ({:.2} mm).",
+                                    max_jaw_opening.value_mm
+                                ),
+                                false,
+                            ));
+                        }
+                    }
+                }
+                if *include_vise_body
+                    && body_height.value_mm > 1e-4
+                    && body_height.value_mm <= jaw_height.value_mm + 1e-4
+                {
+                    issues.push(WorkholdingValidationIssue::error(
+                        format!(
+                            "vise body_height ({:.2} mm) must exceed jaw_height ({:.2} mm) when vise body is enabled.",
+                            body_height.value_mm, jaw_height.value_mm
+                        ),
+                        true,
+                    ));
+                }
+            }
+            FixtureKind::ToeClamp {
+                strap_length,
+                nose_overhang,
+                ..
+            } => {
+                let sl = strap_length.value_mm;
+                let no = nose_overhang.value_mm;
+                if !sl.is_finite() || sl <= 1e-6 {
+                    issues.push(WorkholdingValidationIssue::error(
+                        format!("toe clamp strap_length ({sl:.2} mm) must be finite and > 0."),
+                        true,
+                    ));
+                } else if !no.is_finite() || no < -1e-9 {
+                    issues.push(WorkholdingValidationIssue::error(
+                        format!("toe clamp nose_overhang ({no:.2} mm) must be finite and >= 0."),
+                        true,
+                    ));
+                } else if no >= sl - CLAMP_NOSE_OVERHANG_MARGIN_MM {
+                    issues.push(WorkholdingValidationIssue::error(
+                        format!(
+                            "toe clamp nose_overhang ({no:.2} mm) must be smaller than strap_length ({sl:.2} mm)."
+                        ),
+                        true,
+                    ));
+                }
+            }
+            FixtureKind::VBlock(spec) => {
+                issues.extend(spec.validate_params());
+            }
+            FixtureKind::ParallelsPair(spec) => {
+                let pw = spec.parallel_width.value_mm;
+                let ph = spec.parallel_height.value_mm;
+                let pl = spec.parallel_length.value_mm;
+                if !pw.is_finite()
+                    || pw <= 1e-6
+                    || !ph.is_finite()
+                    || ph <= 1e-6
+                    || !pl.is_finite()
+                    || pl <= 1e-6
+                {
+                    issues.push(WorkholdingValidationIssue::error(
+                        "parallels dimensions (parallel_width, parallel_height, parallel_length) must be finite and > 0.",
+                        true,
+                    ));
+                } else if !spec.auto_space_to_stock
+                    && (!spec.explicit_spacing.value_mm.is_finite()
+                        || spec.explicit_spacing.value_mm <= 1e-4)
+                {
+                    issues.push(WorkholdingValidationIssue::error(
+                        "parallels explicit_spacing must be finite and > 0 when auto_space_to_stock is disabled.",
+                        true,
+                    ));
+                } else {
+                    let sum = spec.resolved_elevation_summary_for_aabb(stock_aabb);
+                    if sum.clear_channel_width_mm <= 0.0 {
+                        issues.push(WorkholdingValidationIssue::warning(format!(
+                            "twin parallel bars overlap (2 x {pw:.2} mm >= span {:.2} mm), blocking the central through-cut channel.",
+                            sum.outer_span_mm
+                        )));
+                    }
+                }
+            }
+            FixtureKind::SetupBlock123(spec) => {
+                if !spec.yaw_deg.is_finite() {
+                    issues.push(WorkholdingValidationIssue::error(
+                        "1-2-3 setup block yaw_deg must be finite.",
+                        true,
+                    ));
+                }
+                if spec.layout == Block123Layout::RiserPair {
+                    let sp = spec.pair_spacing.value_mm;
+                    if !sp.is_finite() || sp <= 1e-4 {
+                        issues.push(WorkholdingValidationIssue::error(
+                            "1-2-3 setup block pair_spacing must be finite and > 0 when layout is RiserPair.",
+                            true,
+                        ));
+                    } else {
+                        let [_, dy, _] = spec.block_dimensions_mm();
+                        if sp < dy - 1e-4 {
+                            issues.push(WorkholdingValidationIssue::warning(format!(
+                                "1-2-3 setup block pair_spacing ({sp:.2} mm) is less than block depth ({dy:.2} mm); riser blocks overlap."
+                            )));
+                        }
+                    }
+                }
+            }
+            FixtureKind::FixturePlate {
+                hole_pattern,
+                grid_pitch,
+                plate_width_x,
+                plate_depth_y,
+                threaded_hole_dia,
+                dowel_hole_dia,
+                pins,
+                clamps,
+                ..
+            } => {
+                for issue in validate_fixture_plate_slots(
+                    grid_pitch.value_mm,
+                    *hole_pattern,
+                    plate_width_x.value_mm,
+                    plate_depth_y.value_mm,
+                    threaded_hole_dia.value_mm,
+                    dowel_hole_dia.value_mm,
+                    pins,
+                    clamps,
+                ) {
+                    if issue.is_error() {
+                        issues.push(WorkholdingValidationIssue::error(issue.message, false));
+                    } else {
+                        issues.push(WorkholdingValidationIssue::warning(issue.message));
+                    }
+                }
+                let datum_count = pins.iter().filter(|p| p.is_reference_datum).count();
+                if datum_count > 1 {
+                    issues.push(WorkholdingValidationIssue::warning(format!(
+                        "fixture plate marks {datum_count} dowel pins as reference datum (at most 1 should be marked)."
+                    )));
+                }
+                for clamp in clamps {
+                    let sl = clamp.strap_length.value_mm;
+                    let no = clamp.nose_overhang.value_mm;
+                    if !sl.is_finite() || sl <= 1e-6 {
+                        issues.push(WorkholdingValidationIssue::error(
+                            format!(
+                                "clamp '{}' strap_length ({sl:.2} mm) must be finite and > 0.",
+                                clamp.name
+                            ),
+                            true,
+                        ));
+                    } else if !no.is_finite() || no < -1e-9 {
+                        issues.push(WorkholdingValidationIssue::error(
+                            format!(
+                                "clamp '{}' nose_overhang ({no:.2} mm) must be finite and >= 0.",
+                                clamp.name
+                            ),
+                            true,
+                        ));
+                    } else if no >= sl - CLAMP_NOSE_OVERHANG_MARGIN_MM {
+                        issues.push(WorkholdingValidationIssue::error(
+                            format!(
+                                "clamp '{}' nose_overhang ({no:.2} mm) must be smaller than strap_length ({sl:.2} mm).",
+                                clamp.name
+                            ),
+                            true,
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        issues
     }
 }
 

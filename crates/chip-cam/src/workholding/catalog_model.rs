@@ -1,11 +1,12 @@
-use chip_math::{EvalContext, ParamLength};
+use chip_math::{Aabb3, EvalContext, ParamLength};
 use serde::{Deserialize, Serialize};
 
 use crate::stock::{ResolvedStockGeometry, StockAxis};
 
 use super::model::{
-    FixtureZRef, ViseClampAxis, default_true, default_z_ref_stock_bottom, default_zero_length,
-    default_zero_xy, is_zero_angle, is_zero_param_length, is_zero_xy,
+    FixtureZRef, ViseClampAxis, WorkholdingValidationIssue, default_true,
+    default_z_ref_stock_bottom, default_zero_length, default_zero_xy, is_zero_angle,
+    is_zero_param_length, is_zero_xy,
 };
 
 // ============================================================================
@@ -460,6 +461,75 @@ impl VBlockSpec {
         }
     }
 
+    /// Validates V-block dimensional and cradle-angle constraints shared by project validation and
+    /// 3D mesh generation.
+    pub fn validate_params(&self) -> Vec<WorkholdingValidationIssue> {
+        let mut issues = Vec::new();
+        if !self.v_angle_deg.is_finite() || !(30.0..=150.0).contains(&self.v_angle_deg) {
+            issues.push(WorkholdingValidationIssue::error(
+                format!(
+                    "V-block v_angle_deg ({:.2} deg) must lie within [30.0, 150.0] degrees.",
+                    self.v_angle_deg
+                ),
+                true,
+            ));
+        }
+        let bw = self.block_width.value_mm;
+        let bl = self.block_length.value_mm;
+        let bh = self.block_height.value_mm;
+        let gd = self.groove_depth.value_mm;
+        if !bw.is_finite()
+            || bw <= 1e-6
+            || !bl.is_finite()
+            || bl <= 1e-6
+            || !bh.is_finite()
+            || bh <= 1e-6
+            || !gd.is_finite()
+            || gd <= 1e-6
+        {
+            issues.push(WorkholdingValidationIssue::error(
+                "V-block dimensions (block_width, block_length, block_height, groove_depth) must be finite and > 0.",
+                true,
+            ));
+        } else {
+            if gd >= bh - 1.0 {
+                issues.push(WorkholdingValidationIssue::error(
+                    format!(
+                        "V-block groove_depth ({gd:.2} mm) must be strictly less than block_height - 1.0 mm ({:.2} mm).",
+                        bh - 1.0
+                    ),
+                    true,
+                ));
+            }
+            if self.v_angle_deg.is_finite() && (30.0..=150.0).contains(&self.v_angle_deg) {
+                let mouth = 2.0 * gd * (0.5 * self.v_angle_deg.to_radians()).tan();
+                if mouth >= bw - 0.5 {
+                    issues.push(WorkholdingValidationIssue::error(
+                        format!(
+                            "V-block V-groove mouth width ({mouth:.2} mm) exceeds usable block_width ({bw:.2} mm)."
+                        ),
+                        true,
+                    ));
+                }
+            }
+        }
+        if self.pair_count == 0 || self.pair_count > 2 {
+            issues.push(WorkholdingValidationIssue::error(
+                format!("V-block pair_count ({}) must be 1 or 2.", self.pair_count),
+                true,
+            ));
+        } else if self.pair_count == 2
+            && self.pair_spacing.value_mm > 1e-4
+            && self.pair_spacing.value_mm < bl - 1e-4
+        {
+            issues.push(WorkholdingValidationIssue::warning(format!(
+                "V-block pair_spacing ({:.2} mm) is smaller than block_length ({bl:.2} mm); twin V-blocks overlap.",
+                self.pair_spacing.value_mm
+            )));
+        }
+        issues
+    }
+
     pub fn reevaluate(&mut self, ctx: &EvalContext) {
         let _ = self.block_width.reevaluate(ctx);
         let _ = self.block_length.reevaluate(ctx);
@@ -631,13 +701,23 @@ impl ParallelsSpec {
         stock: &ResolvedStockGeometry,
     ) -> ParallelsElevationSummary {
         let stock_aabb = stock.aabb_wcs();
-        let z_top = self.z_top_ref.resolve_z_wcs(&stock_aabb) + self.z_offset.value_mm;
+        self.resolved_elevation_summary_for_aabb(stock_aabb.is_valid().then_some(&stock_aabb))
+    }
+
+    /// Resolves stock Z-elevation, bed Z, and central through-cut channel width against an
+    /// optional evaluated stock [`Aabb3`].
+    pub fn resolved_elevation_summary_for_aabb(
+        &self,
+        stock_aabb: Option<&Aabb3>,
+    ) -> ParallelsElevationSummary {
+        let aabb = stock_aabb.copied().unwrap_or(Aabb3::EMPTY);
+        let z_top = self.z_top_ref.resolve_z_wcs(&aabb) + self.z_offset.value_mm;
         let h = self.parallel_height.value_mm.max(0.0);
         let w = self.parallel_width.value_mm.max(0.0);
-        let outer_span = if self.auto_space_to_stock && stock_aabb.is_valid() {
+        let outer_span = if self.auto_space_to_stock && aabb.is_valid() {
             match self.clamp_axis {
-                ViseClampAxis::Y => (stock_aabb.max.y - stock_aabb.min.y).max(0.0),
-                ViseClampAxis::X => (stock_aabb.max.x - stock_aabb.min.x).max(0.0),
+                ViseClampAxis::Y => (aabb.max.y - aabb.min.y).max(0.0),
+                ViseClampAxis::X => (aabb.max.x - aabb.min.x).max(0.0),
             }
         } else {
             self.explicit_spacing.value_mm.max(0.0)

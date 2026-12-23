@@ -755,7 +755,7 @@ fn build_toe_clamp_geometry(
     stock_aabb: &Aabb3,
     p: ToeClampBuildParams,
 ) -> Result<(TriMesh3D, RegionSet2D), CamError> {
-    if p.nose_overhang >= p.strap_length - 1e-4 {
+    if p.nose_overhang >= p.strap_length - super::model::CLAMP_NOSE_OVERHANG_MARGIN_MM {
         return Err(CamError::InvalidFixture {
             fixture_name: fixture_name.to_string(),
             reason: format!(
@@ -927,11 +927,11 @@ fn build_fixture_plate_geometry(
             "clamp.nose_overhang",
             clamp.nose_overhang.value_mm,
         )?;
-        if nose_overhang > strap_length + 1e-4 {
+        if nose_overhang >= strap_length - super::model::CLAMP_NOSE_OVERHANG_MARGIN_MM {
             return Err(CamError::InvalidFixture {
                 fixture_name: fixture_name.to_string(),
                 reason: format!(
-                    "clamp '{}' nose_overhang ({nose_overhang:.2} mm) cannot exceed strap_length ({strap_length:.2} mm)",
+                    "clamp '{}' nose_overhang ({nose_overhang:.2} mm) must be smaller than strap_length ({strap_length:.2} mm)",
                     clamp.name
                 ),
             });
@@ -951,13 +951,8 @@ fn build_fixture_plate_geometry(
 
         let bolt_xy =
             grid_coord_to_xy_mm(p.origin_xy, p.grid_pitch, p.hole_pattern, clamp.bolt_grid);
-        let (sin_y, cos_y) = yaw_rad.sin_cos();
-        let u_dir = DVec2::new(cos_y, sin_y);
-
-        // Strap spans `u in [-(strap_length - nose_overhang), +nose_overhang]` so bolt at `u = 0`
-        // is always contained within the strap body, seated flush on `z_contact`.
-        let strap_center_u = nose_overhang - 0.5 * strap_length;
-        let strap_center_xy = bolt_xy + u_dir * strap_center_u;
+        let fp = clamp.footprint_2d(bolt_xy);
+        let strap_center_xy = fp.strap_center;
         mb.push_oriented_box(
             DVec3::new(
                 strap_center_xy.x,

@@ -2129,3 +2129,111 @@ fn phase34_rotary_module_auto_opening_jaws_sync_and_axial_toolpath_guard() {
     assert!(approx_eq(rot_legacy.chuck_u_max, -12.5, 1e-6));
     assert_eq!(rot_legacy.tailstock_tip_u_mm, None);
 }
+
+#[test]
+fn validate_params_and_mesh_gen_share_clamp_nose_overhang_tolerance() {
+    use super::CLAMP_NOSE_OVERHANG_MARGIN_MM;
+    use crate::stock::ResolvedStockGeometry;
+    use chip_math::{Aabb3, EvalContext};
+
+    let stock_aabb = Aabb3 {
+        min: DVec3::new(-50.0, -40.0, -20.0),
+        max: DVec3::new(50.0, 40.0, 0.0),
+    };
+    let stock = ResolvedStockGeometry::axis_aligned_box(stock_aabb);
+    let eval_ctx = EvalContext::default();
+
+    // 1. ToeClamp right at the shared boundary `strap_length - CLAMP_NOSE_OVERHANG_MARGIN_MM`
+    let mut toe = FixtureBody::default_toe_clamp("toe_1", "Toe Clamp", DVec2::new(50.0, 0.0), 0.0);
+    if let FixtureKind::ToeClamp {
+        strap_length,
+        nose_overhang,
+        ..
+    } = &mut toe.kind
+    {
+        *strap_length = ParamLength::from_mm(30.0);
+        *nose_overhang = ParamLength::from_mm(30.0 - CLAMP_NOSE_OVERHANG_MARGIN_MM);
+    }
+    let toe_issues = toe.validate_params(Some(&stock_aabb));
+    assert!(
+        toe_issues
+            .iter()
+            .any(|i| i.is_error() && i.message.contains("nose_overhang")),
+        "expected toe clamp overhang error, got {toe_issues:?}"
+    );
+    assert!(
+        resolve_fixture_body_for_stock(&toe, &stock, &eval_ctx, DVec2::ZERO, &mut |_| None)
+            .is_err(),
+        "mesh_gen must reject ToeClamp at the exact same nose_overhang boundary"
+    );
+
+    // 2. FixturePlate clamp at the exact same boundary AND exceeding strap_length
+    for bad_overhang in [32.0 - CLAMP_NOSE_OVERHANG_MARGIN_MM, 35.0] {
+        let mut plate = FixtureBody::default_fixture_plate(
+            "plate_1",
+            "SMW 20mm",
+            FixturePlatePreset::SmwMetric20mm,
+        );
+        if let FixtureKind::FixturePlate { clamps, .. } = &mut plate.kind {
+            let mut clamp = FixturePlateClamp::default_for_pitch(
+                "clamp_bad",
+                "Clamp 1",
+                GridCoord::new(0, -2),
+                90.0,
+                6.0,
+                20.0,
+            );
+            clamp.nose_overhang = ParamLength::from_mm(bad_overhang);
+            clamps.push(clamp);
+        }
+        let plate_issues = plate.validate_params(Some(&stock_aabb));
+        assert!(
+            plate_issues
+                .iter()
+                .any(|i| i.is_error() && i.message.contains("nose_overhang")),
+            "expected plate clamp overhang error for {bad_overhang}, got {plate_issues:?}"
+        );
+        assert!(
+            resolve_fixture_body_for_stock(&plate, &stock, &eval_ctx, DVec2::ZERO, &mut |_| None)
+                .is_err(),
+            "mesh_gen must reject FixturePlateClamp at nose_overhang={bad_overhang}"
+        );
+    }
+}
+
+#[test]
+fn fixture_plate_clamp_default_for_pitch_and_footprint_2d_are_exact() {
+    let compact =
+        FixturePlateClamp::default_for_pitch("c1", "Compact", GridCoord::new(0, 0), 0.0, 4.0, 10.0);
+    assert!(approx_eq(compact.strap_length.value_mm, 20.0, 1e-6));
+    assert!(approx_eq(compact.strap_width.value_mm, 10.0, 1e-6));
+    assert!(approx_eq(compact.nose_overhang.value_mm, 11.0, 1e-6));
+    assert!(approx_eq(compact.bolt_diameter.value_mm, 6.0, 1e-6));
+
+    let standard = FixturePlateClamp::default_for_pitch(
+        "c2",
+        "Standard",
+        GridCoord::new(0, 0),
+        90.0,
+        6.0,
+        20.0,
+    );
+    assert!(approx_eq(standard.strap_length.value_mm, 32.0, 1e-6));
+    assert!(approx_eq(standard.strap_width.value_mm, 16.0, 1e-6));
+    assert!(approx_eq(standard.nose_overhang.value_mm, 18.0, 1e-6));
+    assert!(approx_eq(standard.bolt_diameter.value_mm, 9.0, 1e-6));
+
+    let fp = standard.footprint_2d(DVec2::new(10.0, 20.0));
+    // At yaw=90 deg, +u points along +Y, strap spans u in [-14, +18], v in [-8, +8] -> center at (10, 22)
+    assert!(approx_eq(fp.u_back, -14.0, 1e-6));
+    assert!(approx_eq(fp.u_front, 18.0, 1e-6));
+    assert!(approx_eq(fp.strap_center.x, 10.0, 1e-6));
+    assert!(approx_eq(fp.strap_center.y, 22.0, 1e-6));
+    let aabb = fp.aabb();
+    assert!(approx_eq(aabb.min.x, 2.0, 1e-6));
+    assert!(approx_eq(aabb.max.x, 18.0, 1e-6));
+    assert!(approx_eq(aabb.min.y, 6.0, 1e-6));
+    assert!(approx_eq(aabb.max.y, 38.0, 1e-6));
+    let reg = fp.to_region_set();
+    assert!(reg.contains_point(DVec2::new(10.0, 22.0)));
+}

@@ -14,7 +14,8 @@ mod two_sided_vise;
 mod undercut_deburr;
 
 pub use catalog::{
-    SAMPLE_CATALOG, SampleAssetKind, SampleBuildContext, SampleCatalog, SampleFocusHint, SampleId,
+    GALLERY_CATALOG, SAMPLE_CATALOG, SampleAssetKind, SampleBuildContext, SampleCatalog,
+    SampleCategory, SampleFocusHint, SampleGalleryMeta, SampleId, SampleSpec,
 };
 pub use feature_samples::*;
 pub use fixture_plate_flip::*;

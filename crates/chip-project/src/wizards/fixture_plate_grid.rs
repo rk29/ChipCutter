@@ -2,8 +2,8 @@
 //! facing window geometry for the Milestone 108 Fixture-Plate Dowel Flip Wizard.
 
 use chip_cam::{
-    FixtureGridHoleKind, FixtureGridPattern, FixturePlatePreset, GridCoord, StockConfig,
-    grid_coord_to_xy_mm, hole_kind_at,
+    FixtureGridHoleKind, FixtureGridPattern, FixturePlateClamp, FixturePlateClampFootprint2D,
+    FixturePlatePreset, GridCoord, StockConfig, grid_coord_to_xy_mm, hole_kind_at,
 };
 use chip_geom2d::RegionSet2D;
 use chip_math::{Aabb2, Aabb3, DVec2, ParamLength};
@@ -98,25 +98,21 @@ pub const fn is_valid_dowel_hole(pattern: FixtureGridPattern, coord: GridCoord) 
 }
 
 pub(super) fn clamp_dimensions_for_plate(plate: &PlateSpec) -> ClampDims {
-    let bolt_dia = (plate.threaded_hole_dia_mm * 1.5).max(4.0);
-    if plate.pitch_mm <= 12.0 {
-        ClampDims {
-            strap_length: 20.0,
-            strap_width: 10.0,
-            strap_height: 6.0,
-            nose_overhang: 11.0,
-            bolt_diameter: bolt_dia,
-            bolt_head_height: 4.0,
-        }
-    } else {
-        ClampDims {
-            strap_length: 32.0,
-            strap_width: 16.0,
-            strap_height: 10.0,
-            nose_overhang: 18.0,
-            bolt_diameter: bolt_dia,
-            bolt_head_height: 6.0,
-        }
+    let default_clamp = FixturePlateClamp::default_for_pitch(
+        "clamp_proto",
+        "Plate Clamp",
+        GridCoord::new(0, 0),
+        0.0,
+        plate.threaded_hole_dia_mm,
+        plate.pitch_mm,
+    );
+    ClampDims {
+        strap_length: default_clamp.strap_length.value_mm,
+        strap_width: default_clamp.strap_width.value_mm,
+        strap_height: default_clamp.strap_height.value_mm,
+        nose_overhang: default_clamp.nose_overhang.value_mm,
+        bolt_diameter: default_clamp.bolt_diameter.value_mm,
+        bolt_head_height: default_clamp.bolt_head_height.value_mm,
     }
 }
 
@@ -444,47 +440,29 @@ fn evaluate_clamp_clearance(
     pin_xys: &[DVec2],
     pin_keepout_r: f64,
 ) -> Option<f64> {
-    let yaw_rad = yaw_deg.to_radians();
-    let (s, c) = yaw_rad.sin_cos();
-    let u_dir = DVec2::new(c, s);
-    let v_dir = DVec2::new(-s, c);
-
-    let u_back = -(dims.strap_length - dims.nose_overhang);
-    let u_front = dims.nose_overhang;
-    let half_w = 0.5 * dims.strap_width;
-    let strap_center_u = 0.5 * (u_back + u_front);
-    let strap_center = bolt_raw + u_dir * strap_center_u;
-    let half_l = 0.5 * dims.strap_length;
-    let bolt_r = 0.5 * dims.bolt_diameter;
+    let fp = FixturePlateClampFootprint2D::from_params(
+        bolt_raw,
+        yaw_deg,
+        dims.strap_length,
+        dims.strap_width,
+        dims.nose_overhang,
+        dims.bolt_diameter,
+    );
 
     for &pin_xy in pin_xys {
-        if bolt_raw.distance(pin_xy) < bolt_r + pin_keepout_r {
+        if bolt_raw.distance(pin_xy) < fp.bolt_radius + pin_keepout_r {
             return None;
         }
-        let rel = pin_xy - strap_center;
-        let du = (rel.dot(u_dir).abs() - half_l).max(0.0);
-        let dv = (rel.dot(v_dir).abs() - half_w).max(0.0);
+        let rel = pin_xy - fp.strap_center;
+        let du = (rel.dot(fp.u_dir).abs() - fp.half_length).max(0.0);
+        let dv = (rel.dot(fp.v_dir).abs() - fp.half_width).max(0.0);
         if (du * du + dv * dv).sqrt() < pin_keepout_r {
             return None;
         }
     }
 
     let mut min_dist = f64::INFINITY;
-    let sample_uv = [
-        (u_front, 0.0),
-        (u_front, -half_w),
-        (u_front, half_w),
-        (0.5 * u_front, -half_w),
-        (0.5 * u_front, half_w),
-        (0.0, -half_w),
-        (0.0, half_w),
-        (u_back, -half_w),
-        (u_back, half_w),
-        (u_back, 0.0),
-        (strap_center_u, 0.0),
-    ];
-    for (u, v) in sample_uv {
-        let pt = bolt_raw + u_dir * u + v_dir * v;
+    for pt in fp.clearance_sample_points() {
         if part_sil.contains_point(pt) {
             return None;
         }
@@ -497,7 +475,7 @@ fn evaluate_clamp_clearance(
     if part_sil.contains_point(bolt_raw) {
         return None;
     }
-    let bolt_dist = part_sil.min_distance_to_boundary(bolt_raw) - bolt_r;
+    let bolt_dist = part_sil.min_distance_to_boundary(bolt_raw) - fp.bolt_radius;
     if bolt_dist < min_part_clearance - 1e-6 {
         return None;
     }
@@ -761,20 +739,15 @@ pub(super) fn compute_facing_window_raw(
     }
     for cl in clamps {
         let bolt_raw = center_ref + cl.bolt_xy_centered;
-        let yaw_rad = cl.yaw_deg.to_radians();
-        let (s, c) = yaw_rad.sin_cos();
-        let u_dir = DVec2::new(c, s);
-        let v_dir = DVec2::new(-s, c);
-        let u_back = -(dims.strap_length - dims.nose_overhang);
-        let u_front = dims.nose_overhang;
-        let hw = 0.5 * dims.strap_width;
-        let mut obs = Aabb2::EMPTY;
-        for (u, v) in [(u_back, -hw), (u_back, hw), (u_front, -hw), (u_front, hw)] {
-            obs.extend_point(bolt_raw + u_dir * u + v_dir * v);
-        }
-        let br = 0.5 * dims.bolt_diameter;
-        obs.extend_point(bolt_raw - DVec2::splat(br));
-        obs.extend_point(bolt_raw + DVec2::splat(br));
+        let fp = FixturePlateClampFootprint2D::from_params(
+            bolt_raw,
+            cl.yaw_deg,
+            dims.strap_length,
+            dims.strap_width,
+            dims.nose_overhang,
+            dims.bolt_diameter,
+        );
+        let mut obs = fp.aabb();
         obs.min -= DVec2::splat(pad);
         obs.max += DVec2::splat(pad);
         obstacles.push(obs);

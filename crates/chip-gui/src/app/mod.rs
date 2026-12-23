@@ -63,7 +63,7 @@ use crate::{
         GeometryPickTarget, InspectorFocus, OperationTab, SetupTab, ViewportPickMode,
         about::APP_VERSION,
         simulation::SimTriggerArgs,
-        welcome_gallery::{SampleProjectId, show_welcome_view},
+        welcome_gallery::{SampleId, show_welcome_view},
     },
     prefs::{UserPreferences, load_or_default_prefs, save_prefs},
     theme::{AppTheme, ThemeTokens, apply_theme},
@@ -117,7 +117,7 @@ pub enum StartupDemoMode {
     Pure2dPanel,
     EngravedNameplate,
     VCarveSign,
-    Sample(SampleProjectId),
+    Sample(SampleId),
     WelcomeScreen,
 }
 
@@ -1166,122 +1166,30 @@ impl ChipCutterApp {
         }
     }
 
-    pub(crate) fn load_sample_project(&mut self, id: SampleProjectId, ctx: &egui::Context) {
+    pub(crate) fn load_sample_project(&mut self, id: SampleId, ctx: &egui::Context) {
         match id {
-            SampleProjectId::CamTortureBlock => {
-                self.spawn_cam_torture_sample_load(true, ctx.clone());
-            }
-            SampleProjectId::AdaptiveRest => {
-                self.spawn_adaptive_rest_demo_load(ctx.clone());
-            }
-            SampleProjectId::Pure2dPanel => {
-                self.load_pure2d_router_panel_demo(ctx);
-            }
-            SampleProjectId::EngravedNameplate => {
-                self.load_engraved_nameplate_demo(ctx);
-            }
-            SampleProjectId::VCarveSignInlay => {
-                self.load_vcarve_sign_demo(ctx);
-            }
-            SampleProjectId::MultiFeatureBracket => {
-                self.spawn_multi_feature_sample_load(false, true, ctx.clone());
-            }
-            SampleProjectId::Tilted30Bracket => {
-                self.spawn_multi_feature_sample_load(true, false, ctx.clone());
-            }
-            SampleProjectId::CadRevisionV1 => {
+            SampleId::RevisionDemoV1 => {
                 self.spawn_revision_demo_load(false, ctx.clone());
             }
-            SampleProjectId::CadRevisionV2Reload => {
+            SampleId::TutorialReloadV2 => {
                 self.spawn_revision_demo_load(true, ctx.clone());
             }
-            SampleProjectId::SamplePlate => {
-                self.spawn_sample_plate_load(ctx.clone());
+            SampleId::MachinedPlate | SampleId::MultiFeatureBracketTilted => {
+                self.spawn_catalog_sample_load(id, false, ctx.clone());
             }
-            SampleProjectId::SculptedMeshDome => {
-                self.spawn_sculpted_mesh_dome_load(ctx.clone());
-            }
-            SampleProjectId::ReliefWaveMesh => {
-                self.spawn_relief_wave_mesh_load(ctx.clone());
-            }
-            SampleProjectId::RotaryIndexedShaft => {
-                self.spawn_rotary_shaft_load(ctx.clone());
-            }
-            SampleProjectId::RotaryWrappedEngraving => {
-                self.load_rotary_wrapped_engraving_demo(ctx);
-            }
-            SampleProjectId::RotaryHelicalFlute => {
-                self.spawn_rotary_helical_flute_load(ctx.clone());
-            }
-            SampleProjectId::ThreadMillManifold => {
-                self.spawn_thread_mill_manifold_load(ctx.clone());
-            }
-            SampleProjectId::TwoSidedViseWorkholding => {
-                self.spawn_two_sided_vise_load(ctx.clone());
-            }
-            SampleProjectId::UndercutAndDeburrBlock => {
-                self.spawn_undercut_deburr_load(ctx.clone());
-            }
-            SampleProjectId::FeedOptPocket => {
-                self.spawn_feed_opt_pocket_load(ctx.clone());
-            }
-            SampleProjectId::FlipJigSoftJaws => {
-                self.spawn_flip_jig_softjaws_load(ctx.clone());
-            }
-            SampleProjectId::CurvedDeburr3D => {
-                self.spawn_curved_deburr_3d_load(ctx.clone());
-            }
-            SampleProjectId::DovetailRailKeyway => {
-                self.spawn_dovetail_rail_keyway_load(ctx.clone());
-            }
-            SampleProjectId::SvgBadgeSign => {
-                self.load_svg_badge_sign_demo(ctx);
-            }
-            SampleProjectId::Mesh3mfBracket => {
-                self.spawn_mesh_3mf_bracket_load(ctx.clone());
-            }
-            SampleProjectId::KeepOutClamps => {
-                self.spawn_keepout_clamps_load(ctx.clone());
-            }
-            SampleProjectId::IndexedModelBounds => {
-                self.spawn_indexed_model_bounds_load(ctx.clone());
-            }
-            SampleProjectId::FixturePlateDowelFlip => {
-                self.spawn_fixture_plate_dowel_flip_load(ctx.clone());
-            }
-            SampleProjectId::RotaryCrankshaftFixture => {
-                self.spawn_rotary_crankshaft_fixture_load(ctx.clone());
-            }
-            SampleProjectId::RotaryBAxisFixture => {
-                self.spawn_rotary_b_axis_fixture_load(ctx.clone());
-            }
-            SampleProjectId::MultiSetupOrientedStock => {
-                self.spawn_multi_setup_oriented_stock_load(ctx.clone());
-            }
-            SampleProjectId::Aluminum6063DeepBore => {
-                self.load_aluminum_6063_deep_bore_demo(ctx);
-            }
-            SampleProjectId::TripleHelixOverhang => {
-                self.spawn_triple_helix_overhang_load(ctx.clone());
-            }
-            SampleProjectId::ReachMeasureBosses => {
-                self.spawn_reach_measure_bosses_load(ctx.clone());
-            }
-            SampleProjectId::YupStlRescue => {
-                self.spawn_yup_stl_rescue_load(ctx.clone());
-            }
-            SampleProjectId::SheetNestingSharedTabs => {
-                self.spawn_sheet_nesting_shared_tabs_load(ctx.clone());
-            }
-            SampleProjectId::MirroredPairBrackets => {
-                self.spawn_mirrored_pair_brackets_load(ctx.clone());
-            }
-            SampleProjectId::BatchRectangularArray => {
-                self.spawn_batch_rectangular_array_load(ctx.clone());
-            }
-            SampleProjectId::PolarRadialArray => {
-                self.spawn_polar_radial_array_load(ctx.clone());
-            }
+            _ => match id.spec().asset_kind {
+                chip_demos::SampleAssetKind::None
+                | chip_demos::SampleAssetKind::Dxf
+                | chip_demos::SampleAssetKind::Svg => {
+                    self.load_catalog_pure2d_demo(id, ctx);
+                }
+                chip_demos::SampleAssetKind::Step
+                | chip_demos::SampleAssetKind::Stl
+                | chip_demos::SampleAssetKind::Obj
+                | chip_demos::SampleAssetKind::ThreeMf => {
+                    self.spawn_catalog_sample_load(id, true, ctx.clone());
+                }
+            },
         }
     }
 

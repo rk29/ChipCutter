@@ -66,7 +66,8 @@ pub fn run_generate_sample_step(
     let sample_id = if let Some(slug) = args.tutorial.as_deref() {
         SampleCatalog::find_by_slug(slug).ok_or_else(|| {
             format!(
-                "unknown --tutorial '{slug}'; expected one of: 01-facing, 02-contour, 03-pocket, 04-drill-bore, 05-adaptive-rest, 06-chamfer-trace, 07-vcarve-medial, 07-vcarve-inlay, 08-3d-adaptive-waterline, 08-mesh-surfacing, 08-bracket-3mf, 09-3d-surface-finishing, 09-rotary-shaft, 09-rotary-wrap, 10-rotary-wrap, 10-rotary-axial, 10-simultaneous-4axis, 11-indexed-step, 11-indexed-shaft, 12-simultaneous-4axis, 13-pure2d-dxf, 13-pure2d-svg, 14-reload-v1, 14-reload-v2, 16-orient-stl, 16-orient-step, 18-thread-milling, 20-feed-opt, 21-deburr-boss, 21-deburr-flange, 22-undercut-block"
+                "unknown --tutorial '{slug}'; expected one of: {}",
+                SampleCatalog::tutorial_slugs().join(", ")
             )
         })?
     } else if args.revision_v1 {

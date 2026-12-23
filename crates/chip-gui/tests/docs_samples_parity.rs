@@ -17,7 +17,7 @@ use chip_gui::panels::{
         SAMPLE_THUMB_HEIGHT, SAMPLE_THUMB_WIDTH, decode_sample_thumb_rgba,
         embedded_sample_thumb_jpeg,
     },
-    welcome_gallery::{SAMPLE_CATALOG, SampleProjectId},
+    welcome_gallery::{SAMPLE_CATALOG, SampleId},
 };
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -51,9 +51,9 @@ fn all_catalog_samples_have_gallery_pages_images_and_index_links() {
         panic!("failed to read {}: {e}", gallery_index_path.display());
     });
 
-    let mut expected_ids: Vec<SampleProjectId> = SAMPLE_CATALOG.iter().map(|s| s.id).collect();
-    if !expected_ids.contains(&SampleProjectId::CadRevisionV2Reload) {
-        expected_ids.push(SampleProjectId::CadRevisionV2Reload);
+    let mut expected_ids: Vec<SampleId> = SAMPLE_CATALOG.iter().map(|s| s.id).collect();
+    if !expected_ids.contains(&SampleId::TutorialReloadV2) {
+        expected_ids.push(SampleId::TutorialReloadV2);
     }
 
     let mut seen_slugs = BTreeSet::new();
@@ -64,9 +64,9 @@ fn all_catalog_samples_have_gallery_pages_images_and_index_links() {
             "duplicate sample slug '{slug}' in SAMPLE_CATALOG"
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug(slug),
+            SampleId::from_cli_slug(slug),
             Ok(id),
-            "SampleProjectId::from_cli_slug('{slug}') did not roundtrip to {id:?}"
+            "SampleId::from_cli_slug('{slug}') did not roundtrip to {id:?}"
         );
 
         let page_path = samples_dir.join(format!("{slug}.md"));

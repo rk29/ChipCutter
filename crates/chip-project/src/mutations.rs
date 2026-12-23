@@ -9,7 +9,7 @@ use chip_cam::{
     SetupBlock123Spec, SharedAvoidRegion, VBlockSpec, VisePreset, WcsOriginMode, WorkOffsetSlot,
     grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind,
 };
-use chip_math::{DVec2, DVec3, ParamLength};
+use chip_math::{DVec2, DVec3};
 use chip_sketch::create_default_sketch_entity;
 use chip_tools::{CutterGeometry, Tool, ToolId, ToolLibrary};
 
@@ -1232,13 +1232,7 @@ pub fn duplicate_fixture_in_setup(
     let mut copy = setup.fixtures.get(fixture_idx)?.clone();
     copy.id = next_unique_fixture_id(setup, "fixture");
     copy.name = format!("{} (Copy)", copy.name);
-    if let FixtureKind::ToeClamp { anchor_xy, .. } = &mut copy.kind {
-        anchor_xy[1] = ParamLength::from_mm(anchor_xy[1].value_mm + 20.0);
-    } else if let FixtureKind::BoxKeepOut { center_wcs, .. } = &mut copy.kind {
-        center_wcs[1] = ParamLength::from_mm(center_wcs[1].value_mm + 20.0);
-    } else if let FixtureKind::CylinderKeepOut { center_xy_wcs, .. } = &mut copy.kind {
-        center_xy_wcs[1] = ParamLength::from_mm(center_xy_wcs[1].value_mm + 20.0);
-    }
+    copy.offset_for_duplicate();
     let dst = fixture_idx + 1;
     setup.fixtures.insert(dst, copy);
     for op in &mut setup.operations {
@@ -1827,6 +1821,7 @@ pub fn apply_fixture_plate_workflow_plan(
 mod tests {
     use super::*;
     use chip_cam::{RotaryAxisKind, RotaryDriveMode};
+    use chip_math::ParamLength;
 
     #[test]
     fn add_rotary_module_fixture_syncs_chuck_diameter_and_length_onto_setup_rotary() {
@@ -1912,6 +1907,57 @@ mod tests {
             assert!((rot_fix.stock_grip_depth.value_mm - 10.0).abs() < 1e-6);
             assert!((rot_fix.chuck_axial_offset.value_mm).abs() < 1e-6);
             assert!((rot_fix.tailstock_axial_offset.value_mm).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn duplicate_fixture_in_setup_matches_gui_offset_for_yawed_setup_block_123() {
+        let mut proj = ProjectDocument::new("Duplicate 123 Parity");
+        let mut orig = FixtureBody::default_setup_block_123("b123_1", "1-2-3 Block");
+        if let FixtureKind::SetupBlock123(spec) = &mut orig.kind {
+            spec.yaw_deg = 30.0;
+            spec.anchor_xy = [ParamLength::from_mm(5.0), ParamLength::from_mm(-4.0)];
+        }
+        proj.setups[0].fixtures.push(orig.clone());
+
+        let dst_idx = duplicate_fixture_in_setup(&mut proj, 0, 0).expect("duplicate succeeds");
+        assert_eq!(dst_idx, 1);
+        assert_eq!(proj.setups[0].fixtures.len(), 2);
+
+        let mut gui_copy = orig;
+        gui_copy.offset_for_duplicate();
+
+        match (
+            &proj.setups[0].fixtures[1].kind,
+            &gui_copy.kind,
+            &proj.setups[0].fixtures[0].kind,
+        ) {
+            (
+                FixtureKind::SetupBlock123(mut_spec),
+                FixtureKind::SetupBlock123(gui_spec),
+                FixtureKind::SetupBlock123(orig_spec),
+            ) => {
+                assert!(
+                    (mut_spec.anchor_xy[0].value_mm - gui_spec.anchor_xy[0].value_mm).abs() < 1e-9,
+                    "mutations duplicate X ({}) != GUI offset_for_duplicate X ({})",
+                    mut_spec.anchor_xy[0].value_mm,
+                    gui_spec.anchor_xy[0].value_mm
+                );
+                assert!(
+                    (mut_spec.anchor_xy[1].value_mm - gui_spec.anchor_xy[1].value_mm).abs() < 1e-9
+                );
+                let [dx, dy, _] = orig_spec.block_dimensions_mm();
+                let (s, c) = orig_spec.yaw_deg.to_radians().sin_cos();
+                let expected_shift = dx * c.abs() + dy * s.abs() + 10.0;
+                assert!(
+                    (mut_spec.anchor_xy[0].value_mm
+                        - orig_spec.anchor_xy[0].value_mm
+                        - expected_shift)
+                        .abs()
+                        < 1e-6
+                );
+            }
+            _ => panic!("expected SetupBlock123 fixtures"),
         }
     }
 }

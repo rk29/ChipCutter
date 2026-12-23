@@ -12,7 +12,7 @@ use chip_gui::{
         parse_capture_post_profile, parse_capture_sim_backend, parse_capture_sim_engine,
         parse_capture_sim_resolution,
     },
-    panels::welcome_gallery::SampleProjectId,
+    panels::welcome_gallery::SampleId,
     theme::AppTheme,
 };
 use clap::Parser;
@@ -29,8 +29,8 @@ struct GuiArgs {
     step_file: Option<PathBuf>,
 
     /// Launch directly into any built-in sample project (`cam-torture`, `adaptive-rest`, `pure-2d`, `nameplate`, `vcarve`, `multi-feature`, `tilted-bracket`, `revision-v1`, `revision-v2`, `sample-plate`, `mesh-dome`, `mesh-wave`, `rotary-shaft`, `rotary-wrap`, `rotary-4axis`, `thread-mill`, `two-sided-vise`, `undercut-deburr`, `feed-opt-pocket`, `flip-jig-softjaws`, `curved-deburr-3d`, `dovetail-rail-keyway`, `svg-badge`, `mesh-3mf-bracket`, `keepout-clamps`, `indexed-model-bounds`, `fixture-plate-dowel-flip`).
-    #[arg(long, value_parser = SampleProjectId::from_cli_slug)]
-    sample: Option<SampleProjectId>,
+    #[arg(long, value_parser = SampleId::from_cli_slug)]
+    sample: Option<SampleId>,
 
     /// Launch directly into the Phase 5 Sculpted Dome (STL Mesh) sample preview.
     #[arg(long)]
@@ -255,7 +255,7 @@ fn main() -> eframe::Result {
     } else if let Some(sample_id) = args.sample {
         StartupDemoMode::Sample(sample_id)
     } else if args.demo_mesh_dome {
-        StartupDemoMode::Sample(SampleProjectId::SculptedMeshDome)
+        StartupDemoMode::Sample(SampleId::SculptedMeshDome)
     } else if args.demo_vcarve {
         StartupDemoMode::VCarveSign
     } else if args.demo_nameplate {

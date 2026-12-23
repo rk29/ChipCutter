@@ -32,49 +32,20 @@ pub(super) fn build_vblock_geometry(
         });
     }
 
-    let v_angle_deg = validate_finite(fixture_name, "v_angle_deg", spec.v_angle_deg)?;
-    if !(30.0..=150.0).contains(&v_angle_deg) {
+    if let Some(first_err) = spec.validate_params().into_iter().find(|i| i.is_error()) {
         return Err(CamError::InvalidFixture {
             fixture_name: fixture_name.to_string(),
-            reason: format!(
-                "v_angle_deg ({v_angle_deg:.2} deg) must lie within [30.0, 150.0] degrees"
-            ),
+            reason: first_err.message,
         });
     }
 
-    let block_w = validate_positive(fixture_name, "block_width", spec.block_width.value_mm)?;
-    let block_l = validate_positive(fixture_name, "block_length", spec.block_length.value_mm)?;
-    let block_h = validate_positive(fixture_name, "block_height", spec.block_height.value_mm)?;
-    let groove_d = validate_positive(fixture_name, "groove_depth", spec.groove_depth.value_mm)?;
-    if groove_d >= block_h - 1.0 {
-        return Err(CamError::InvalidFixture {
-            fixture_name: fixture_name.to_string(),
-            reason: format!(
-                "groove_depth ({groove_d:.2} mm) must be strictly less than block_height - 1.0 mm ({:.2} mm)",
-                block_h - 1.0
-            ),
-        });
-    }
-
+    let v_angle_deg = spec.v_angle_deg;
+    let block_w = spec.block_width.value_mm;
+    let block_l = spec.block_length.value_mm;
+    let block_h = spec.block_height.value_mm;
+    let groove_d = spec.groove_depth.value_mm;
     let alpha = 0.5 * v_angle_deg.to_radians();
     let v_mouth = groove_d * alpha.tan();
-    if 2.0 * v_mouth >= block_w - 0.5 {
-        return Err(CamError::InvalidFixture {
-            fixture_name: fixture_name.to_string(),
-            reason: format!(
-                "V-groove mouth width ({:.2} mm) exceeds usable block_width ({:.2} mm); widen block_width or reduce groove_depth/v_angle_deg",
-                2.0 * v_mouth,
-                block_w
-            ),
-        });
-    }
-
-    if spec.pair_count == 0 || spec.pair_count > 2 {
-        return Err(CamError::InvalidFixture {
-            fixture_name: fixture_name.to_string(),
-            reason: format!("pair_count ({}) must be 1 or 2", spec.pair_count),
-        });
-    }
     let pair_spacing =
         validate_non_negative(fixture_name, "pair_spacing", spec.pair_spacing.value_mm)?;
     let off_x = validate_finite(

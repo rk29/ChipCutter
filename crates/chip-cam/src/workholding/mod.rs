@@ -27,14 +27,15 @@ pub use mesh_gen::{
     resolve_setup_fixtures_parametric,
 };
 pub use model::{
-    FixtureBody, FixtureGridHoleKind, FixtureGridPattern, FixtureKind, FixturePlateClamp,
-    FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset, FixtureZRef, GridCoord,
-    ResolvedFixtureSolid, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation,
-    RotaryModulePlacement, RotaryModuleSpec, RotaryPresetDims, ViseClampAxis, ViseFixedSide,
+    CLAMP_NOSE_OVERHANG_MARGIN_MM, FixtureBody, FixtureGridHoleKind, FixtureGridPattern,
+    FixtureKind, FixturePlateClamp, FixturePlateGridOverlay, FixturePlatePin, FixturePlatePreset,
+    FixtureZRef, GridCoord, ResolvedFixtureSolid, RotaryChuckKind, RotaryFixturePreset,
+    RotaryJawOrientation, RotaryModulePlacement, RotaryModuleSpec, RotaryPresetDims, ViseClampAxis,
+    ViseFixedSide, WorkholdingValidationIssue, WorkholdingValidationSeverity,
 };
 pub use plate_grid::{
-    FixturePlateSlotIssue, FixturePlateSlotIssueKind, grid_coord_to_xy_mm, hole_kind_at,
-    nearest_grid_coord_of_kind, validate_fixture_plate_slots,
+    FixturePlateClampFootprint2D, FixturePlateSlotIssue, FixturePlateSlotIssueKind,
+    grid_coord_to_xy_mm, hole_kind_at, nearest_grid_coord_of_kind, validate_fixture_plate_slots,
 };
 #[cfg(test)]
 pub use plate_grid::{enumerate_plate_grid_holes, snap_xy_to_grid};

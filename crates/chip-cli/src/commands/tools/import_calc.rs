@@ -1,6 +1,7 @@
 //! Fusion 360 import, speeds/feeds calculator, preset matching, and material catalog commands.
 
 use chip_machines::resolve_machine_definition_in;
+use chip_math::DisplayUnit;
 use chip_tools::{
     CuttingPreset, PresetMatchQuality, ProjectMaterialSelection, Tool, WorkpieceMaterialProfile,
     builtin_workpiece_materials, chipload_from_feed, compute_adaptive_thinning_feed,
@@ -24,8 +25,6 @@ use crate::{
     },
     io::CliExitCode,
 };
-
-const M_MIN_TO_FT_MIN: f64 = 3.280_839_895_013_123;
 
 #[derive(Debug, Serialize)]
 struct RadialThinningJson {
@@ -190,17 +189,19 @@ pub fn run_tools_calc(args: ToolsCalcArgs) -> Result<CliExitCode, Box<dyn std::e
         None
     };
 
+    let (lead_feed_mm_min, ramp_feed_mm_min, plunge_feed_mm_min) =
+        CuttingPreset::default_secondary_feeds(cutting_feed_mm_min);
     let report = ToolsCalcJson {
         diameter_mm: args.diameter,
         flutes: args.flutes,
         surface_speed_m_min,
-        surface_speed_sfm_imperial: surface_speed_m_min * M_MIN_TO_FT_MIN,
+        surface_speed_sfm_imperial: DisplayUnit::Inch.surface_speed_from_m_min(surface_speed_m_min),
         spindle_rpm,
         chipload_mm_tooth,
         cutting_feed_mm_min,
-        lead_feed_mm_min: 0.8 * cutting_feed_mm_min,
-        ramp_feed_mm_min: 0.5 * cutting_feed_mm_min,
-        plunge_feed_mm_min: (cutting_feed_mm_min / 3.0).max(10.0),
+        lead_feed_mm_min,
+        ramp_feed_mm_min,
+        plunge_feed_mm_min,
         radial_thinning,
     };
 

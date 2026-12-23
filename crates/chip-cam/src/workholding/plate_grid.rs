@@ -3,12 +3,132 @@
 
 use std::collections::HashMap;
 
-use chip_math::DVec2;
+use chip_geom2d::RegionSet2D;
+use chip_math::{Aabb2, DVec2};
 use serde::{Deserialize, Serialize};
 
-use super::model::{
-    FixtureGridHoleKind, FixtureGridPattern, FixturePlateClamp, FixturePlatePin, GridCoord,
+use super::{
+    mesh_gen::region_from_oriented_rect,
+    model::{
+        FixtureGridHoleKind, FixtureGridPattern, FixturePlateClamp, FixturePlatePin, GridCoord,
+    },
 };
+
+/// Resolved 2D XY strap and bolt footprint of a [`FixturePlateClamp`] anchored at `bolt_xy`.
+///
+/// Shared by 3D fixture-plate mesh generation, wizard clamp clearance search, and localized
+/// facing window calculation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FixturePlateClampFootprint2D {
+    pub bolt_xy: DVec2,
+    pub yaw_rad: f64,
+    pub u_dir: DVec2,
+    pub v_dir: DVec2,
+    pub u_back: f64,
+    pub u_front: f64,
+    pub strap_center: DVec2,
+    pub half_length: f64,
+    pub half_width: f64,
+    pub bolt_radius: f64,
+}
+
+impl FixturePlateClampFootprint2D {
+    /// Constructs a resolved 2D XY footprint from explicit strap/bolt dimensions (`mm`) and yaw (`deg`).
+    #[inline]
+    pub fn from_params(
+        bolt_xy: DVec2,
+        yaw_deg: f64,
+        strap_length_mm: f64,
+        strap_width_mm: f64,
+        nose_overhang_mm: f64,
+        bolt_diameter_mm: f64,
+    ) -> Self {
+        let yaw_rad = yaw_deg.to_radians();
+        let (s, c) = yaw_rad.sin_cos();
+        let u_dir = DVec2::new(c, s);
+        let v_dir = DVec2::new(-s, c);
+        let u_back = -(strap_length_mm - nose_overhang_mm);
+        let u_front = nose_overhang_mm;
+        let strap_center_u = 0.5 * (u_back + u_front);
+        Self {
+            bolt_xy,
+            yaw_rad,
+            u_dir,
+            v_dir,
+            u_back,
+            u_front,
+            strap_center: bolt_xy + u_dir * strap_center_u,
+            half_length: 0.5 * strap_length_mm,
+            half_width: 0.5 * strap_width_mm,
+            bolt_radius: 0.5 * bolt_diameter_mm.max(0.0),
+        }
+    }
+
+    /// Returns the 4 strap body corner points in Setup XY (`mm`).
+    #[inline]
+    pub fn strap_corners(&self) -> [DVec2; 4] {
+        [
+            self.bolt_xy + self.u_dir * self.u_back - self.v_dir * self.half_width,
+            self.bolt_xy + self.u_dir * self.u_back + self.v_dir * self.half_width,
+            self.bolt_xy + self.u_dir * self.u_front - self.v_dir * self.half_width,
+            self.bolt_xy + self.u_dir * self.u_front + self.v_dir * self.half_width,
+        ]
+    }
+
+    /// Returns the 11 strap perimeter & centerline sample points used for part clearance checks.
+    #[inline]
+    pub fn clearance_sample_points(&self) -> [DVec2; 11] {
+        let hw = self.half_width;
+        let strap_center_u = 0.5 * (self.u_back + self.u_front);
+        let uv = [
+            (self.u_front, 0.0),
+            (self.u_front, -hw),
+            (self.u_front, hw),
+            (0.5 * self.u_front, -hw),
+            (0.5 * self.u_front, hw),
+            (0.0, -hw),
+            (0.0, hw),
+            (self.u_back, -hw),
+            (self.u_back, hw),
+            (self.u_back, 0.0),
+            (strap_center_u, 0.0),
+        ];
+        uv.map(|(u, v)| self.bolt_xy + self.u_dir * u + self.v_dir * v)
+    }
+
+    /// Returns the tight XY [`Aabb2`] enclosing both the oriented strap body and bolt head circle.
+    #[inline]
+    pub fn aabb(&self) -> Aabb2 {
+        let mut aabb = Aabb2::EMPTY;
+        for pt in self.strap_corners() {
+            aabb.extend_point(pt);
+        }
+        if self.bolt_radius > 0.0 {
+            aabb.extend_point(self.bolt_xy - DVec2::splat(self.bolt_radius));
+            aabb.extend_point(self.bolt_xy + DVec2::splat(self.bolt_radius));
+        }
+        aabb
+    }
+
+    /// Returns the exact 2D [`RegionSet2D`] footprint covering the oriented strap and bolt head.
+    pub fn to_region_set(&self) -> RegionSet2D {
+        let strap = region_from_oriented_rect(
+            self.strap_center,
+            2.0 * self.half_length,
+            2.0 * self.half_width,
+            self.yaw_rad,
+        );
+        if self.bolt_radius > 1e-4 {
+            let mut sets = vec![
+                strap,
+                RegionSet2D::from_circle(self.bolt_xy, self.bolt_radius),
+            ];
+            RegionSet2D::union_many(&mut sets)
+        } else {
+            strap
+        }
+    }
+}
 
 /// Defensive upper bound on enumerated grid holes so pathological dimensions never OOM.
 const MAX_ENUMERATED_PLATE_HOLES: usize = 16_384;

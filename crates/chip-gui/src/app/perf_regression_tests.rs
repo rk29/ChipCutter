@@ -18,7 +18,7 @@ use crate::{
     app::ChipCutterApp,
     panels::{
         InspectorFocus,
-        welcome_gallery::{SampleProjectId, WelcomeGalleryAction},
+        welcome_gallery::{SampleId, WelcomeGalleryAction},
     },
     viewport::ViewportRenderer,
 };
@@ -26,7 +26,7 @@ use crate::{
 fn pump_sample_until_ready(
     ctx: &egui::Context,
     app: &mut ChipCutterApp,
-    sample: SampleProjectId,
+    sample: SampleId,
     screen: egui::Rect,
     t: &mut f64,
 ) {
@@ -82,7 +82,7 @@ fn pump_sample_until_ready(
 fn assert_steady_state_zero_rebuilds(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    sample: SampleProjectId,
+    sample: SampleId,
     label: &str,
 ) {
     let ctx = egui::Context::default();
@@ -382,13 +382,13 @@ fn patterned_and_nested_samples_have_zero_steady_state_rebuilds() {
     assert_steady_state_zero_rebuilds(
         &device,
         &queue,
-        SampleProjectId::SheetNestingSharedTabs,
+        SampleId::SheetNestingSharedTabs,
         "sheet-nesting-shared-tabs",
     );
     assert_steady_state_zero_rebuilds(
         &device,
         &queue,
-        SampleProjectId::BatchRectangularArray,
+        SampleId::BatchRectangularArray,
         "batch-rectangular-array",
     );
 }

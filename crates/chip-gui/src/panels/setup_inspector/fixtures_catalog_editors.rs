@@ -789,7 +789,6 @@ mod tests {
 
     #[test]
     fn duplicate_block123_offsets_cleanly_beside_original_without_overlap() {
-        use super::super::fixtures_tab::offset_duplicated_fixture;
         use chip_cam::{Block123Layout, Block123Standard};
 
         let mut b1 = FixtureBody::default_setup_block_123("b123_1", "1-2-3 Setup Block");
@@ -799,7 +798,7 @@ mod tests {
         } else {
             panic!("expected SetupBlock123");
         }
-        offset_duplicated_fixture(&mut b1);
+        b1.offset_for_duplicate();
         if let FixtureKind::SetupBlock123(spec) = &mut b1.kind {
             // Flat imperial 1-2-3 block width along X is 76.2 mm -> offset by 76.2 + 10.0 = 86.2 mm
             assert!(
@@ -810,7 +809,7 @@ mod tests {
             // Rotated 90 deg -> X span is 50.8 mm -> next offset adds 50.8 + 10.0 = 60.8 mm
             spec.yaw_deg = 90.0;
         }
-        offset_duplicated_fixture(&mut b1);
+        b1.offset_for_duplicate();
         if let FixtureKind::SetupBlock123(spec) = &b1.kind {
             assert!(
                 (spec.anchor_xy[0].value_mm - (86.2 + 60.8)).abs() < 1e-6,

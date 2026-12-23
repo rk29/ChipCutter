@@ -20,519 +20,36 @@ pub const SAMPLE_GALLERY_WINDOW_ID: &str = "chipcutter_sample_gallery_modal";
 /// Maximum newly-visible thumbnails decoded per frame to avoid UI hitching while scrolling.
 const MAX_THUMBS_DECODED_PER_FRAME: usize = 12;
 
-/// Identifiers for all built-in showcase and workflow demo projects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SampleProjectId {
-    CamTortureBlock,
-    AdaptiveRest,
-    Pure2dPanel,
-    EngravedNameplate,
-    VCarveSignInlay,
-    MultiFeatureBracket,
-    Tilted30Bracket,
-    CadRevisionV1,
-    CadRevisionV2Reload,
-    SamplePlate,
-    SculptedMeshDome,
-    ReliefWaveMesh,
-    RotaryIndexedShaft,
-    RotaryWrappedEngraving,
-    RotaryHelicalFlute,
-    ThreadMillManifold,
-    TwoSidedViseWorkholding,
-    UndercutAndDeburrBlock,
-    FeedOptPocket,
-    FlipJigSoftJaws,
-    CurvedDeburr3D,
-    DovetailRailKeyway,
-    SvgBadgeSign,
-    Mesh3mfBracket,
-    KeepOutClamps,
-    IndexedModelBounds,
-    FixturePlateDowelFlip,
-    RotaryCrankshaftFixture,
-    RotaryBAxisFixture,
-    MultiSetupOrientedStock,
-    Aluminum6063DeepBore,
-    TripleHelixOverhang,
-    ReachMeasureBosses,
-    YupStlRescue,
-    SheetNestingSharedTabs,
-    MirroredPairBrackets,
-    BatchRectangularArray,
-    PolarRadialArray,
-}
+pub use chip_demos::{GALLERY_CATALOG as SAMPLE_CATALOG, SampleCategory, SampleId, SampleSpec};
 
-impl SampleProjectId {
-    /// Canonical CLI `--sample <SLUG>` and `docs/samples/<slug>.md` identifier.
-    pub const fn cli_slug(self) -> &'static str {
-        match self {
-            Self::CamTortureBlock => "cam-torture",
-            Self::AdaptiveRest => "adaptive-rest",
-            Self::Pure2dPanel => "pure-2d",
-            Self::EngravedNameplate => "nameplate",
-            Self::VCarveSignInlay => "vcarve",
-            Self::MultiFeatureBracket => "multi-feature",
-            Self::Tilted30Bracket => "tilted-bracket",
-            Self::CadRevisionV1 => "revision-v1",
-            Self::CadRevisionV2Reload => "revision-v2",
-            Self::SamplePlate => "sample-plate",
-            Self::SculptedMeshDome => "mesh-dome",
-            Self::ReliefWaveMesh => "mesh-wave",
-            Self::RotaryIndexedShaft => "rotary-shaft",
-            Self::RotaryWrappedEngraving => "rotary-wrap",
-            Self::RotaryHelicalFlute => "rotary-4axis",
-            Self::ThreadMillManifold => "thread-mill",
-            Self::TwoSidedViseWorkholding => "two-sided-vise",
-            Self::UndercutAndDeburrBlock => "undercut-deburr",
-            Self::FeedOptPocket => "feed-opt-pocket",
-            Self::FlipJigSoftJaws => "flip-jig-softjaws",
-            Self::CurvedDeburr3D => "curved-deburr-3d",
-            Self::DovetailRailKeyway => "dovetail-rail-keyway",
-            Self::SvgBadgeSign => "svg-badge",
-            Self::Mesh3mfBracket => "mesh-3mf-bracket",
-            Self::KeepOutClamps => "keepout-clamps",
-            Self::IndexedModelBounds => "indexed-model-bounds",
-            Self::FixturePlateDowelFlip => "fixture-plate-dowel-flip",
-            Self::RotaryCrankshaftFixture => "rotary-crankshaft-fixture",
-            Self::RotaryBAxisFixture => "rotary-b-axis-fixture",
-            Self::MultiSetupOrientedStock => "multi-setup-oriented-stock",
-            Self::Aluminum6063DeepBore => "aluminum-6063-deep-bore",
-            Self::TripleHelixOverhang => "triple-helix-overhang",
-            Self::ReachMeasureBosses => "reach-measure-bosses",
-            Self::YupStlRescue => "yup-stl-rescue",
-            Self::SheetNestingSharedTabs => "sheet-nesting-shared-tabs",
-            Self::MirroredPairBrackets => "mirrored-pair-brackets",
-            Self::BatchRectangularArray => "batch-rectangular-array",
-            Self::PolarRadialArray => "polar-radial-array",
-        }
-    }
-
-    /// Parse a CLI `--sample <SLUG>` identifier into a built-in [`SampleProjectId`].
-    pub fn from_cli_slug(raw: &str) -> Result<Self, String> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "cam-torture" | "torture" => Ok(Self::CamTortureBlock),
-            "adaptive-rest" | "adaptive" => Ok(Self::AdaptiveRest),
-            "pure-2d" | "pure2d" | "panel" => Ok(Self::Pure2dPanel),
-            "nameplate" | "engraved-nameplate" => Ok(Self::EngravedNameplate),
-            "vcarve" | "vcarve-sign" => Ok(Self::VCarveSignInlay),
-            "multi-feature" | "bracket" => Ok(Self::MultiFeatureBracket),
-            "tilted-bracket" | "tilted" => Ok(Self::Tilted30Bracket),
-            "revision-v1" => Ok(Self::CadRevisionV1),
-            "revision-v2" => Ok(Self::CadRevisionV2Reload),
-            "sample-plate" | "plate" => Ok(Self::SamplePlate),
-            "mesh-dome" | "sculpted-dome" | "dome" => Ok(Self::SculptedMeshDome),
-            "mesh-wave" | "relief-wave" | "wave" => Ok(Self::ReliefWaveMesh),
-            "rotary-shaft" | "rotary" | "4th-axis" => Ok(Self::RotaryIndexedShaft),
-            "rotary-wrap" | "wrap-cylinder" | "wrapped-engraving" => {
-                Ok(Self::RotaryWrappedEngraving)
-            }
-            "rotary-4axis" | "helical-flute" | "4axis-sim" => Ok(Self::RotaryHelicalFlute),
-            "thread-mill" | "thread-milling" | "threaded-manifold" => Ok(Self::ThreadMillManifold),
-            "two-sided-vise" | "two-sided" | "workholding" | "soft-jaws" => {
-                Ok(Self::TwoSidedViseWorkholding)
-            }
-            "undercut-deburr" | "undercut-block" | "undercut" | "deburr3d" => {
-                Ok(Self::UndercutAndDeburrBlock)
-            }
-            "feed-opt-pocket" | "feed-opt" => Ok(Self::FeedOptPocket),
-            "flip-jig-softjaws" | "flip-jig" => Ok(Self::FlipJigSoftJaws),
-            "curved-deburr-3d" | "curved-deburr" => Ok(Self::CurvedDeburr3D),
-            "dovetail-rail-keyway" | "dovetail-rail" => Ok(Self::DovetailRailKeyway),
-            "svg-badge" | "svg-badge-sign" => Ok(Self::SvgBadgeSign),
-            "mesh-3mf-bracket" | "mesh-3mf" | "3mf-bracket" => Ok(Self::Mesh3mfBracket),
-            "keepout-clamps" | "keepout" | "avoid-clamps" => Ok(Self::KeepOutClamps),
-            "indexed-model-bounds" | "model-bounds" | "indexed-bar" => Ok(Self::IndexedModelBounds),
-            "fixture-plate-dowel-flip" | "fixture-plate" | "plate-flip" => {
-                Ok(Self::FixturePlateDowelFlip)
-            }
-            "rotary-crankshaft-fixture" | "crankshaft-rotary" | "crankshaft" => {
-                Ok(Self::RotaryCrankshaftFixture)
-            }
-            "rotary-b-axis-fixture" | "rotary-b-axis" | "b-axis-rotary" => {
-                Ok(Self::RotaryBAxisFixture)
-            }
-            "multi-setup-oriented-stock" | "oriented-stock" | "multibody-stock" => {
-                Ok(Self::MultiSetupOrientedStock)
-            }
-            "aluminum-6063-deep-bore" | "6063-deep-bore" | "6063-bore" => {
-                Ok(Self::Aluminum6063DeepBore)
-            }
-            "triple-helix-overhang" | "triple-helix" | "helix-overhang" => {
-                Ok(Self::TripleHelixOverhang)
-            }
-            "reach-measure-bosses" | "reach-bosses" | "measure-bosses" => {
-                Ok(Self::ReachMeasureBosses)
-            }
-            "yup-stl-rescue" | "yup-stl" | "orient-stl-rescue" => Ok(Self::YupStlRescue),
-            "sheet-nesting-shared-tabs" | "sheet-nesting" | "nested-plywood" | "shared-tabs" => {
-                Ok(Self::SheetNestingSharedTabs)
-            }
-            "mirrored-pair-brackets" | "mirrored-brackets" | "lr-brackets" | "mirror-pair" => {
-                Ok(Self::MirroredPairBrackets)
-            }
-            "batch-rectangular-array" | "batch-array" | "rectangular-array" | "multi-up-batch" => {
-                Ok(Self::BatchRectangularArray)
-            }
-            "polar-radial-array" | "polar-array" | "radial-lugs" | "radial-clamp-lugs" => {
-                Ok(Self::PolarRadialArray)
-            }
-            other => Err(format!(
-                "invalid --sample '{other}'; expected one of: cam-torture, adaptive-rest, pure-2d, nameplate, vcarve, multi-feature, tilted-bracket, revision-v1, revision-v2, sample-plate, mesh-dome, mesh-wave, rotary-shaft, rotary-wrap, rotary-4axis, thread-mill, two-sided-vise, undercut-deburr, feed-opt-pocket, flip-jig-softjaws, curved-deburr-3d, dovetail-rail-keyway, svg-badge, mesh-3mf-bracket, keepout-clamps, indexed-model-bounds, fixture-plate-dowel-flip, rotary-crankshaft-fixture, rotary-b-axis-fixture, multi-setup-oriented-stock, aluminum-6063-deep-bore, triple-helix-overhang, reach-measure-bosses, yup-stl-rescue, sheet-nesting-shared-tabs, mirrored-pair-brackets, batch-rectangular-array, polar-radial-array"
-            )),
-        }
+/// Returns the GUI [`IconKind`] representing a built-in [`SampleId`] in the Welcome Gallery.
+const fn sample_icon(id: SampleId) -> IconKind {
+    match id {
+        SampleId::AdaptiveRestDemo | SampleId::FeedOptPocket => IconKind::Adaptive2D,
+        SampleId::VCarveSignAndInlay | SampleId::RotaryWrappedEngraving => IconKind::VCarve,
+        SampleId::EngravedNameplate => IconKind::Sketch2D,
+        SampleId::Pure2dRouterPanel | SampleId::SvgBadgeSign => IconKind::VectorImport,
+        SampleId::MultiFeatureBracket | SampleId::ReachMeasureBosses => IconKind::Pocket2D,
+        SampleId::MultiFeatureBracketTilted
+        | SampleId::RotaryIndexedShaft
+        | SampleId::RotaryHelicalFlute
+        | SampleId::TwoSidedViseWorkholding
+        | SampleId::FlipJigSoftJaws
+        | SampleId::KeepOutClamps
+        | SampleId::IndexedModelBounds
+        | SampleId::FixturePlateDowelFlip
+        | SampleId::RotaryCrankshaftFixture
+        | SampleId::RotaryBAxisFixture
+        | SampleId::TripleHelixOverhang => IconKind::OrthoCube,
+        SampleId::RevisionDemoV1 | SampleId::TutorialReloadV2 => IconKind::Reload,
+        SampleId::ReliefWaveMesh => IconKind::Facing,
+        SampleId::ThreadMillManifold => IconKind::ThreadMill,
+        SampleId::UndercutAndDeburrBlock | SampleId::DovetailRailKeyway => IconKind::Dovetail,
+        SampleId::CurvedDeburr3D => IconKind::Deburr3D,
+        SampleId::Aluminum6063DeepBore => IconKind::DrillBore,
+        _ => IconKind::StepModel,
     }
 }
-
-/// Filter categories in the Sample Projects Gallery modal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SampleCategory {
-    #[default]
-    All,
-    Step3D,
-    Mesh3D,
-    Pure2dSketch,
-    VCarveTypography,
-}
-
-impl SampleCategory {
-    pub const ALL: [Self; 5] = [
-        Self::All,
-        Self::Step3D,
-        Self::Mesh3D,
-        Self::Pure2dSketch,
-        Self::VCarveTypography,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "All Samples",
-            Self::Step3D => "3D STEP Solids",
-            Self::Mesh3D => "3D Meshes",
-            Self::Pure2dSketch => "Pure-2D & DXF",
-            Self::VCarveTypography => "V-Carve & Text",
-        }
-    }
-
-    pub const fn short_tag(self) -> &'static str {
-        match self {
-            Self::All => "Sample",
-            Self::Step3D => "3D STEP",
-            Self::Mesh3D => "3D Mesh",
-            Self::Pure2dSketch => "Pure-2D",
-            Self::VCarveTypography => "V-Carve",
-        }
-    }
-}
-
-/// Rich catalog metadata for a single built-in Sample Project card.
-pub struct SampleCardSpec {
-    pub id: SampleProjectId,
-    pub category: SampleCategory,
-    pub icon: IconKind,
-    pub title: &'static str,
-    pub badge: &'static str,
-    pub summary: &'static str,
-}
-
-pub const SAMPLE_CATALOG: &[SampleCardSpec] = &[
-    SampleCardSpec {
-        id: SampleProjectId::CamTortureBlock,
-        category: SampleCategory::Step3D,
-        icon: IconKind::StepModel,
-        title: "CAM Torture Block (8 Operations)",
-        badge: "3D STEP · G54",
-        summary: "Machined B-Rep block exercising Facing, Pocket + Island, Open Shoulder, Helical Bore, 4x Peck Drills, Profile + Tabs, and 45° Bevel Chamfer.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::AdaptiveRest,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Adaptive2D,
-        title: "2D Adaptive Clearing + Rest Machining",
-        badge: "Trochoidal · Rest DAG",
-        summary: "High-speed constant-engagement Ø10mm Adaptive roughing followed by Ø4mm Rest Pocket & Rest Contour corner cleanup.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::VCarveSignInlay,
-        category: SampleCategory::VCarveTypography,
-        icon: IconKind::VCarve,
-        title: "V-Carve Sign & Mated Male V-Inlay",
-        badge: "Two-Stage T1+T8 · G54/G55",
-        summary: "Hardwood plaque with Ø6mm Flat Endmill Stage 1 pocket clearing + 60° V-Bit Stage 2 bevels/corners and mirrored Male V-Inlay plug.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::EngravedNameplate,
-        category: SampleCategory::VCarveTypography,
-        icon: IconKind::Sketch2D,
-        title: "Engraved Nameplate (TrueType + Hershey)",
-        badge: "Typography · Bolt Circle",
-        summary: "Parametric R10 filleted plate with 6x Bolt Circle, TrueType outline lettering with counter-islands, and 1-pass Hershey serial engraving.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::Pure2dPanel,
-        category: SampleCategory::Pure2dSketch,
-        icon: IconKind::VectorImport,
-        title: "Pure-2D CNC Router Front Panel (.dxf)",
-        badge: "Zero-STEP · DXF",
-        summary: "Sheet-stock front panel imported directly from AutoCAD DXF with connector cutouts, mounting holes, and outer perimeter tabs.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::MultiFeatureBracket,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Pocket2D,
-        title: "Prismatic Multi-Feature Bracket",
-        badge: "3D STEP · G54",
-        summary: "Clean starter 3D STEP bracket demonstrating planar face pocketing, through-hole drilling, and outer contour profiling.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::Tilted30Bracket,
-        category: SampleCategory::Step3D,
-        icon: IconKind::OrthoCube,
-        title: "30°-Tilted WCS Alignment Bracket",
-        badge: "Tilted SE(3) WCS",
-        summary: "Demonstrates aligning Setup WCS +Z/+X directly onto a 30°-tilted STEP solid face with tight rotated 27-point stock bounds.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::CadRevisionV1,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Reload,
-        title: "Associative CAD Revision Reload (v1 -> v2)",
-        badge: "Associative B-Rep",
-        summary: "Loads Revision v1; use 'Reload Rev v2' here or in Command Palette to watch fuzzy feature re-binding and orphan detection.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::SamplePlate,
-        category: SampleCategory::Step3D,
-        icon: IconKind::StepModel,
-        title: "CNC Mounting Plate (Blank STEP Sandbox)",
-        badge: "Unseeded 3D STEP",
-        summary: "Clean unseeded machined STEP mounting plate for practicing interactive 3D face, loop, and hole picking from scratch.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::SculptedMeshDome,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::StepModel,
-        title: "Sculpted Dome (Watertight STL Mesh)",
-        badge: "3D STL · 3 Ops",
-        summary: "R25mm hemisphere seated on a 70×70×8mm pedestal with 3D Adaptive Roughing, 3D Waterline Semi-Finish, and Ø3mm 3D Pencil Fillet Cleanup.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::ReliefWaveMesh,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::Facing,
-        title: "Relief Wave (OBJ Mesh Finishing)",
-        badge: "3D OBJ · 3 Ops",
-        summary: "80×60×15mm sculpted wave relief showcasing 3D Adaptive Roughing, 45° 3D Parallel Raster Finishing, and 3D Constant-Scallop Finishing.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::RotaryIndexedShaft,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::OrthoCube,
-        title: "Rotary Indexed Shaft (4th-Axis A)",
-        badge: "4th-Axis · 5 Ops",
-        summary: "Ø40×80mm shaft with continuous Z+X+A spiral surfacing over a collar & 3-lobe cam plus 4-sided Indexed 3+1 wrenching flats (0°/90°/180°/270°).",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::RotaryWrappedEngraving,
-        category: SampleCategory::VCarveTypography,
-        icon: IconKind::VCarve,
-        title: "Wrapped Rotary Engraving (Z+X+A)",
-        badge: "Wrap 2D · 2 Ops",
-        summary: "Wraps bold TrueType 'CHIP' V-Carving and a rounded circumferential flute onto a Ø40×80mm cylinder for 4-axis G93 or swapped-axis GRBL rotaries.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::RotaryHelicalFlute,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::OrthoCube,
-        title: "Simultaneous 4-Axis Helical Flute",
-        badge: "X+Y+Z+A · 2 Ops",
-        summary: "Ø40×80mm 3-start helical flute shaft machined with simultaneous X+Y+Z+A off-centerline auto-tilted roughing and finishing (G93).",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::ThreadMillManifold,
-        category: SampleCategory::Step3D,
-        icon: IconKind::ThreadMill,
-        title: "Threaded Manifold Block (Helical Thread Milling)",
-        badge: "Thread Mill · 6 Ops",
-        summary: "80×60×20mm aluminum manifold with facing, boss deck clearing, helical pilot boring, internal M8×1.25 & 1/4-20 UNC threads, and external M12×1.75 boss threading.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::TwoSidedViseWorkholding,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::OrthoCube,
-        title: "Two-Sided Vise & Soft-Jaw Bracket (G54 -> G55)",
-        badge: "Workholding · Carryover",
-        summary: "Two-sided aluminum bracket showcasing Setup 1 vise + parallels + toe clamps with automatic rapid-lift avoidance and Setup 2 180° flip Tri-Dexel stock carryover in soft jaws.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::UndercutAndDeburrBlock,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Dovetail,
-        title: "Undercut & 3D Deburr Block (T-Slot, Dovetail, Lollipop)",
-        badge: "Undercut · Tri-Dexel · 6 Ops",
-        summary: "100×80×28mm aluminum block exercising Facing, Pre-Slot Throats, DIN 650 M8 T-Slot, 60° Dovetail guideway, Lollipop 3D overhang undercut, and 3D Edge Deburr & Back-Chamfer.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::FeedOptPocket,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Adaptive2D,
-        title: "Feed-Optimized Adaptive Pocket (Engagement Telemetry)",
-        badge: "Feed-Opt · Corners & Arcs",
-        summary: "Sharp-corner island pocket with Engagement-Aware Feed Optimization (corner lookahead deceleration, internal-arc scaling, and radial chip-thinning boost).",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::FlipJigSoftJaws,
-        category: SampleCategory::Step3D,
-        icon: IconKind::OrthoCube,
-        title: "Flip-Jig Dowel Pins & Auto Soft-Jaw Setup (G54–G56)",
-        badge: "Spoilboard · 3 Setups",
-        summary: "Contour plate on a Spoilboard with Flip-Jig TwoOnAxis registration pins + poka-yoke offset, Setup 2 180° flip carryover, and Setup 3 generated Auto Soft-Jaw machining.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::CurvedDeburr3D,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Deburr3D,
-        title: "3D Curved Arch & Underside Deburring (3 Cutters)",
-        badge: "Deburr3D · Tri-Dexel",
-        summary: "Non-planar curved arch & overhang part exercising Deburr3D across ChamferMill (FlatBvh inside-corner wall trimming), BallEndmill, and Lollipop underside back-chamfering.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::DovetailRailKeyway,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Dovetail,
-        title: "External 60° Dovetail Rail & Blind Entry-Bore Keyway",
-        badge: "ExternalRail · EntryBore",
-        summary: "90×50×22mm slide block sequencing Facing, Ø8mm Entry Bore, blind Keyway via EntryBoreCenter, and dual-flank External 60° Dovetail Rail milling in Tri-Dexel mode.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::SvgBadgeSign,
-        category: SampleCategory::Pure2dSketch,
-        icon: IconKind::VectorImport,
-        title: "Pure-2D SVG Badge Sign (96 DPI Bézier Biarcs)",
-        badge: "Zero-STEP · SVG · G2/G3",
-        summary: "Pure-2D badge imported directly from 96 DPI cubic Bézier SVG with nested counter-islands, annular Pocket, V-Carve accents, and outer Contour + Tabs emitting true G2/G3 arcs.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::Mesh3mfBracket,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::StepModel,
-        title: "Sculpted Mount Bracket (Unit-Aware 3MF Mesh)",
-        badge: "3D 3MF · 2 Ops",
-        summary: "80×56×20mm watertight millimeter .3mf sculpted mounting bracket machined with 3D Adaptive Roughing and 3D Constant-Scallop Finishing.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::KeepOutClamps,
-        category: SampleCategory::Step3D,
-        icon: IconKind::OrthoCube,
-        title: "Clamp & Boss Keep-Out Plate (Avoid / Keep-Out Regions)",
-        badge: "Shared Avoid · 4 Ops",
-        summary: "100×70×18mm filleted plate on MDF spoilboard with two overhanging toe clamps and a sketched central boss bundled into a Shared Keep-Out region across Facing, 3D Adaptive (Model Bounds), 3D Parallel, plus Avoid-All-Fixtures Contour.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::IndexedModelBounds,
-        category: SampleCategory::Step3D,
-        icon: IconKind::OrthoCube,
-        title: "Indexed 4-Sided Bar (Model Bounds & Auto-Rotate 3+1)",
-        badge: "3+1 Indexed · Center-Z",
-        summary: "70×30×30mm 4-sided sculpted STEP bar in Fixed-Box Center-Z stock on the A-axis, showcasing Model Bounds signed per-side offsets and automatic viewport rotation across 0°/90°/180°/270°.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::FixturePlateDowelFlip,
-        category: SampleCategory::Step3D,
-        icon: IconKind::OrthoCube,
-        title: "Modular Fixture Plate & Dowel-Pin Flip (SMW 20mm)",
-        badge: "3 Setups · Probed WCS",
-        summary: "Rough-stock 3-setup dowel flip workflow: Vise Dowel-Prep at exact N×20mm pitch -> SMW 20mm Modular Plate Op 1 (probed Pin 1 WCS @ Plate Top, localized facing, perimeter tabs) -> 180° Flipped Plate Op 2 carryover.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::RotaryCrankshaftFixture,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::OrthoCube,
-        title: "Eccentric Crankshaft & 4th-Axis Rotary Fixture (Carvera Air)",
-        badge: "4-Jaw Rotary · Box Stock",
-        summary: "Off-axis eccentric crankshaft in 80x40x40mm Epoxy Tooling Board box stock with -X holding stub, Carvera Air 4-jaw rotary chuck + tailstock, Auto (Derived) presets, and Tri-Dexel stub metrology.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::RotaryBAxisFixture,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::OrthoCube,
-        title: "4th-Axis B-Axis Rotary Fixture (Makera Z1, Y-Axis)",
-        badge: "B-Axis (Y) · Wax · 5 Ops",
-        summary: "Dedicated Y-axis (B-axis) rotary showcase on Makera Z1 in Machinable Wax using Setup.model_transform (+90° Z), Makera Z1 4-jaw rotary fixture + tailstock, 4-sided indexed wrench flats (B0°/90°/180°/270°), and B-word G-code emission.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::MultiSetupOrientedStock,
-        category: SampleCategory::Step3D,
-        icon: IconKind::StepModel,
-        title: "Multi-Setup Oriented Stock & Body Isolation (Milo v1.5)",
-        badge: "2 Setups · Tilted OBB",
-        summary: "Two-body STEP assembly isolating Body 0 on Milo v1.5 with independent Op 1 / Op 2 Setup.model_transform, 4°-tilted Setup.stock_transform (auto Tri-Dexel + OBB WCS), and G54 -> G55 carryover.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::Aluminum6063DeepBore,
-        category: SampleCategory::Pure2dSketch,
-        icon: IconKind::DrillBore,
-        title: "Aluminum 6063-T5 Deep Helical Bore & Bar Trim (Carvera Air)",
-        badge: "Pure-2D · 0 Critical Alerts",
-        summary: "Pure-2D 20x20x125mm 6063-T5 extrusion bar trim + deep Ø5x20mm helical through-bore with preferred 1FL O-flute, exact + Auto (Derived) presets, inner-arc feed comp, and chip-clear retract.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::TripleHelixOverhang,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::OrthoCube,
-        title: "Triple-Helix Overhang Loft (Indexed 3+1 & Overhang Guard)",
-        badge: "Overhang Guard · Tri-Dexel",
-        summary: "Ø36x56mm 3-blade twisted overhanging loft + axial shroud undercut machined with avoid_model_overhangs, holder/shank clearance, and cross-angle Indexed 3+1 (0°/120°/240°) Tri-Dexel carryover.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::ReachMeasureBosses,
-        category: SampleCategory::Step3D,
-        icon: IconKind::Pocket2D,
-        title: "Reach / Measure Block, Boss Clearing & Imported Stop Fixture",
-        badge: "Reach · PlanarFace · STL Stop",
-        summary: "Acetal STEP inspection block on Makera Z1 with R1.5 tight corners, 3.5mm narrow slot, deep pocket, ClearOutsideSelectedToStock boss clearing, PlanarFace associative sketch, and imported STL stop block.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::YupStlRescue,
-        category: SampleCategory::Mesh3D,
-        icon: IconKind::StepModel,
-        title: "Y-Up STL Orientation & 1.5x Scale Rescue",
-        badge: "Per-Setup Pose · 3D STL",
-        summary: "Promotes the Y-Up STL bracket into a 1-click showcase separating project-level uniform 1.5x scale (ModelEntry.transform) from per-setup rigid Y-Up -> Z-Up placement (Setup.model_transform).",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::SheetNestingSharedTabs,
-        category: SampleCategory::Step3D,
-        icon: IconKind::StepModel,
-        title: "Nested Plywood Gusset & Rib Sheet (Shared Tabs)",
-        badge: "2D Sheet Nest · Shared Tabs",
-        summary: "12mm Baltic Birch plywood sheet nesting 2x asymmetric L-gussets + 3x tapered ribs with 0°/180° grain lock, 52.6% utilization, and 7 cyan shared holding-tab bridges.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::MirroredPairBrackets,
-        category: SampleCategory::Step3D,
-        icon: IconKind::StepModel,
-        title: "Left/Right Mirrored Bracket Pair",
-        badge: "YZ Mirror · Shared Bridge",
-        summary: "Handed 6061-T6 aluminum mounting bracket mirrored across YZ into an opposite-handed L/R pair with batch pocketing, drilling, and a shared holding bridge across the 7mm spine channel.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::BatchRectangularArray,
-        category: SampleCategory::Step3D,
-        icon: IconKind::StepModel,
-        title: "Multi-Up Batch Plate (3×2 Rectangular Array)",
-        badge: "3×2 Array · Shared Bridges",
-        summary: "Six-up 3×2 batch array of 6061-T6 filleted clamp plates spaced at 7mm cutter channels with Facing, 6x pockets, 12x mounting holes, and 7 shared holding bridges linking rows and columns.",
-    },
-    SampleCardSpec {
-        id: SampleProjectId::PolarRadialArray,
-        category: SampleCategory::Step3D,
-        icon: IconKind::StepModel,
-        title: "Radial Clamp Lugs (6× Polar Array)",
-        badge: "6× Polar · Bolt Circle",
-        summary: "Six tapered 6061-T6 radial clamp lugs arrayed at 60° increments with automatic rotation around the center datum, Facing, Ø88mm bolt-circle drilling, and tabbed silhouette profiling.",
-    },
-];
 
 /// Stable `egui::Id` salt for the embedded main-window Welcome View container.
 pub const WELCOME_VIEW_ID: &str = "chipcutter_welcome_view";
@@ -548,7 +65,7 @@ pub enum WelcomeGalleryAction {
     ImportVectorDialog,
     StartPure2dSketchJob,
     OpenSampleGallery,
-    LoadSample(SampleProjectId),
+    LoadSample(SampleId),
     OpenRecentPath(PathBuf),
     ClearRecentFiles,
 }
@@ -778,17 +295,17 @@ pub fn show_welcome_view(
                                         ui.spacing_mut().item_spacing.y = 5.0;
                                         for (id, icon, lbl) in [
                                             (
-                                                SampleProjectId::CamTortureBlock,
+                                                SampleId::CamTortureBlock,
                                                 IconKind::StepModel,
                                                 "CAM Torture Block (3D STEP - 8 Ops)",
                                             ),
                                             (
-                                                SampleProjectId::AdaptiveRest,
+                                                SampleId::AdaptiveRestDemo,
                                                 IconKind::Adaptive2D,
                                                 "2D Adaptive Roughing + Rest Machining",
                                             ),
                                             (
-                                                SampleProjectId::VCarveSignInlay,
+                                                SampleId::VCarveSignAndInlay,
                                                 IconKind::VCarve,
                                                 "V-Carve Sign & Mated Male V-Inlay",
                                             ),
@@ -827,12 +344,12 @@ pub fn show_welcome_view(
 pub fn show_sample_gallery_modal(
     ctx: &egui::Context,
     state: &mut SampleGalleryModalState,
-) -> Option<SampleProjectId> {
+) -> Option<SampleId> {
     if !state.open {
         return None;
     }
 
-    let mut picked: Option<SampleProjectId> = None;
+    let mut picked: Option<SampleId> = None;
     let mut keep_open = state.open;
     let mut close_clicked = false;
     let match_count = std::cell::Cell::new(0usize);
@@ -865,15 +382,21 @@ pub fn show_sample_gallery_modal(
                 ui.separator();
 
                 let q = state.search_query.trim().to_ascii_lowercase();
-                let filtered: Vec<&SampleCardSpec> = SAMPLE_CATALOG
+                let filtered: Vec<&SampleSpec> = SAMPLE_CATALOG
                     .iter()
+                    .copied()
                     .filter(|s| {
-                        (state.category == SampleCategory::All || s.category == state.category)
+                        let Some(meta) = s.gallery_meta() else {
+                            return false;
+                        };
+                        (state.category == SampleCategory::All || meta.category == state.category)
                             && (q.is_empty()
-                                || s.title.to_ascii_lowercase().contains(&q)
-                                || s.summary.to_ascii_lowercase().contains(&q)
-                                || s.badge.to_ascii_lowercase().contains(&q)
-                                || s.id.cli_slug().contains(&q))
+                                || meta.title.to_ascii_lowercase().contains(&q)
+                                || meta.summary.to_ascii_lowercase().contains(&q)
+                                || meta.badge.to_ascii_lowercase().contains(&q)
+                                || s.canonical_slug.contains(&q)
+                                || s.gallery_slug().contains(&q)
+                                || s.aliases.iter().any(|a| a.contains(&q)))
                     })
                     .collect();
                 match_count.set(filtered.len());
@@ -976,11 +499,13 @@ fn render_sample_gallery_card(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     tok: &ThemeTokens,
-    spec: &SampleCardSpec,
+    spec: &SampleSpec,
     thumb_size: egui::Vec2,
     thumbs: &mut SampleThumbCache,
     decode_budget: &mut usize,
-) -> Option<SampleProjectId> {
+) -> Option<SampleId> {
+    let meta = spec.gallery_meta()?;
+    let icon = sample_icon(spec.id);
     let mut picked = None;
     let thumb_w = thumb_size.x;
     let card_hover_id = ui.scope_id().with(("sample_card_hover", spec.id));
@@ -1015,7 +540,7 @@ fn render_sample_gallery_card(
                 } else {
                     let icon_rect =
                         egui::Rect::from_center_size(thumb_rect.center(), egui::vec2(28.0, 28.0));
-                    paint_icon(painter, icon_rect, spec.icon, tok.text_muted);
+                    paint_icon(painter, icon_rect, icon, tok.text_muted);
                 }
 
                 let thumb_border = if thumb_resp.hovered() {
@@ -1026,7 +551,7 @@ fn render_sample_gallery_card(
                 painter.rect_stroke(thumb_rect, thumb_radius, thumb_border, StrokeKind::Inside);
 
                 // Subtle top-right category pill over thumbnail corner
-                let tag_text = spec.category.short_tag();
+                let tag_text = meta.category.short_tag();
                 let galley = painter.layout_no_wrap(
                     tag_text.to_owned(),
                     egui::FontId::proportional(10.0),
@@ -1059,7 +584,7 @@ fn render_sample_gallery_card(
 
             let thumb_resp = thumb_resp
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(format!("Click to open '{}'", spec.title));
+                .on_hover_text(format!("Click to open '{}'", meta.title));
             if thumb_resp.clicked() {
                 picked = Some(spec.id);
             }
@@ -1068,15 +593,15 @@ fn render_sample_gallery_card(
 
             // 2. Single-line truncated title with icon
             ui.horizontal(|ui| {
-                inline_icon(ui, spec.icon, tok.accent, 14.0);
-                ui.add(egui::Label::new(egui::RichText::new(spec.title).strong()).truncate())
-                    .on_hover_text(spec.title);
+                inline_icon(ui, icon, tok.accent, 14.0);
+                ui.add(egui::Label::new(egui::RichText::new(meta.title).strong()).truncate())
+                    .on_hover_text(meta.title);
             });
 
             ui.add_space(3.0);
 
             // 3. Technical metadata badge
-            badge_pill(ui, spec.badge, BadgeTone::Info);
+            badge_pill(ui, meta.badge, BadgeTone::Info);
 
             ui.add_space(4.0);
 
@@ -1093,14 +618,14 @@ fn render_sample_gallery_card(
                 child.set_clip_rect(summary_rect.intersect(ui.clip_rect()));
                 child.add(
                     egui::Label::new(
-                        egui::RichText::new(spec.summary)
+                        egui::RichText::new(meta.summary)
                             .small()
                             .color(tok.text_secondary),
                     )
                     .wrap(),
                 );
             }
-            summary_resp.on_hover_text(spec.summary);
+            summary_resp.on_hover_text(meta.summary);
 
             ui.add_space(6.0);
 
@@ -1116,7 +641,7 @@ fn render_sample_gallery_card(
                 {
                     picked = Some(spec.id);
                 }
-                if spec.id == SampleProjectId::CadRevisionV1
+                if spec.id == SampleId::RevisionDemoV1
                     && ui
                         .button("Reload Rev v2")
                         .on_hover_text(
@@ -1124,7 +649,7 @@ fn render_sample_gallery_card(
                         )
                         .clicked()
                 {
-                    picked = Some(SampleProjectId::CadRevisionV2Reload);
+                    picked = Some(SampleId::TutorialReloadV2);
                 }
             });
         });
@@ -1172,161 +697,76 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_all_sample_cli_slugs() {
+    fn parses_all_sample_cli_slugs_and_canonical_catalog_parity() {
+        use chip_demos::SampleCatalog;
+
+        for spec in SAMPLE_CATALOG {
+            assert_eq!(
+                SampleCatalog::find_by_slug(spec.id.canonical_slug()),
+                Some(spec.id),
+                "canonical slug '{}' did not resolve to {:?}",
+                spec.id.canonical_slug(),
+                spec.id
+            );
+            assert_eq!(
+                SampleCatalog::find_by_slug(spec.id.gallery_slug()),
+                Some(spec.id),
+                "gallery slug '{}' did not resolve to {:?}",
+                spec.id.gallery_slug(),
+                spec.id
+            );
+            assert_eq!(
+                SampleId::from_cli_slug(spec.id.cli_slug()),
+                Ok(spec.id),
+                "from_cli_slug('{}') did not roundtrip to {:?}",
+                spec.id.cli_slug(),
+                spec.id
+            );
+            for alias in spec.aliases {
+                assert_eq!(
+                    SampleCatalog::find_by_slug(alias),
+                    Some(spec.id),
+                    "alias '{alias}' did not resolve to {:?}",
+                    spec.id
+                );
+            }
+        }
+
+        // Legacy and canonical slugs resolve identically with zero drift
         assert_eq!(
-            SampleProjectId::from_cli_slug("cam-torture"),
-            Ok(SampleProjectId::CamTortureBlock)
+            SampleId::from_cli_slug("sample-plate"),
+            Ok(SampleId::MachinedPlate)
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug("adaptive-rest"),
-            Ok(SampleProjectId::AdaptiveRest)
+            SampleId::from_cli_slug("machined-plate"),
+            Ok(SampleId::MachinedPlate)
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug("pure-2d"),
-            Ok(SampleProjectId::Pure2dPanel)
+            SampleId::from_cli_slug("multi-feature"),
+            Ok(SampleId::MultiFeatureBracket)
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug("nameplate"),
-            Ok(SampleProjectId::EngravedNameplate)
+            SampleId::from_cli_slug("multi-feature-bracket"),
+            Ok(SampleId::MultiFeatureBracket)
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug("vcarve"),
-            Ok(SampleProjectId::VCarveSignInlay)
+            SampleId::from_cli_slug("tilted-bracket"),
+            Ok(SampleId::MultiFeatureBracketTilted)
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug("multi-feature"),
-            Ok(SampleProjectId::MultiFeatureBracket)
+            SampleId::from_cli_slug("multi-feature-bracket-tilted"),
+            Ok(SampleId::MultiFeatureBracketTilted)
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug("tilted-bracket"),
-            Ok(SampleProjectId::Tilted30Bracket)
+            SampleId::from_cli_slug("revision-v2"),
+            Ok(SampleId::TutorialReloadV2)
         );
         assert_eq!(
-            SampleProjectId::from_cli_slug("revision-v1"),
-            Ok(SampleProjectId::CadRevisionV1)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("revision-v2"),
-            Ok(SampleProjectId::CadRevisionV2Reload)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("sample-plate"),
-            Ok(SampleProjectId::SamplePlate)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("mesh-dome"),
-            Ok(SampleProjectId::SculptedMeshDome)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("mesh-wave"),
-            Ok(SampleProjectId::ReliefWaveMesh)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("rotary-shaft"),
-            Ok(SampleProjectId::RotaryIndexedShaft)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("rotary-wrap"),
-            Ok(SampleProjectId::RotaryWrappedEngraving)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("rotary-4axis"),
-            Ok(SampleProjectId::RotaryHelicalFlute)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("thread-mill"),
-            Ok(SampleProjectId::ThreadMillManifold)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("two-sided-vise"),
-            Ok(SampleProjectId::TwoSidedViseWorkholding)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("undercut-deburr"),
-            Ok(SampleProjectId::UndercutAndDeburrBlock)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("feed-opt-pocket"),
-            Ok(SampleProjectId::FeedOptPocket)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("flip-jig-softjaws"),
-            Ok(SampleProjectId::FlipJigSoftJaws)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("curved-deburr-3d"),
-            Ok(SampleProjectId::CurvedDeburr3D)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("dovetail-rail-keyway"),
-            Ok(SampleProjectId::DovetailRailKeyway)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("svg-badge"),
-            Ok(SampleProjectId::SvgBadgeSign)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("mesh-3mf-bracket"),
-            Ok(SampleProjectId::Mesh3mfBracket)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("keepout-clamps"),
-            Ok(SampleProjectId::KeepOutClamps)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("indexed-model-bounds"),
-            Ok(SampleProjectId::IndexedModelBounds)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("fixture-plate-dowel-flip"),
-            Ok(SampleProjectId::FixturePlateDowelFlip)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("rotary-crankshaft-fixture"),
-            Ok(SampleProjectId::RotaryCrankshaftFixture)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("rotary-b-axis-fixture"),
-            Ok(SampleProjectId::RotaryBAxisFixture)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("multi-setup-oriented-stock"),
-            Ok(SampleProjectId::MultiSetupOrientedStock)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("aluminum-6063-deep-bore"),
-            Ok(SampleProjectId::Aluminum6063DeepBore)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("triple-helix-overhang"),
-            Ok(SampleProjectId::TripleHelixOverhang)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("reach-measure-bosses"),
-            Ok(SampleProjectId::ReachMeasureBosses)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("yup-stl-rescue"),
-            Ok(SampleProjectId::YupStlRescue)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("sheet-nesting-shared-tabs"),
-            Ok(SampleProjectId::SheetNestingSharedTabs)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("mirrored-pair-brackets"),
-            Ok(SampleProjectId::MirroredPairBrackets)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("batch-rectangular-array"),
-            Ok(SampleProjectId::BatchRectangularArray)
-        );
-        assert_eq!(
-            SampleProjectId::from_cli_slug("polar-radial-array"),
-            Ok(SampleProjectId::PolarRadialArray)
+            SampleId::from_cli_slug("14-reload-v2"),
+            Ok(SampleId::TutorialReloadV2)
         );
         assert_eq!(SAMPLE_CATALOG.len(), 37);
-        assert!(SampleProjectId::from_cli_slug("nonexistent").is_err());
+        assert!(SampleId::from_cli_slug("nonexistent").is_err());
     }
 
     #[test]

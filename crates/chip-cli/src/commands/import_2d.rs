@@ -35,20 +35,6 @@ pub struct Import2dArgs {
     pub sheet_thickness_mm: f64,
 }
 
-fn parse_vector_units(raw: &str) -> VectorImportUnits {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "mm" | "millimeter" | "millimeters" => VectorImportUnits::Millimeters,
-        "in" | "inch" | "inches" => VectorImportUnits::Inches,
-        "cm" | "centimeter" | "centimeters" => VectorImportUnits::Centimeters,
-        "auto_in" => VectorImportUnits::AutoDetect {
-            fallback: DisplayUnit::Inch,
-        },
-        _ => VectorImportUnits::AutoDetect {
-            fallback: DisplayUnit::Millimeter,
-        },
-    }
-}
-
 #[inline(never)]
 pub fn run_import_2d(args: Import2dArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let ext = args
@@ -81,7 +67,7 @@ pub fn run_import_2d(args: Import2dArgs) -> Result<CliExitCode, Box<dyn std::err
         .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
     let next_id = format!("sketch_{}", proj.sketches.len() + 1);
     let rel_vec = portable_model_path(Some(&args.output), &args.input);
-    let v_units = parse_vector_units(&args.units);
+    let v_units = VectorImportUnits::parse(&args.units)?;
 
     let sketch: SketchLayer = match ext.as_str() {
         "dxf" => {
@@ -99,10 +85,6 @@ pub fn run_import_2d(args: Import2dArgs) -> Result<CliExitCode, Box<dyn std::err
             rep.sketch
         }
         "svg" => {
-            let units_override = match args.units.trim().to_ascii_lowercase().as_str() {
-                "mm" | "in" | "cm" => Some(v_units),
-                _ => None,
-            };
             let rep = import_svg_path(
                 &args.input,
                 SvgImportOptions {
@@ -110,7 +92,7 @@ pub fn run_import_2d(args: Import2dArgs) -> Result<CliExitCode, Box<dyn std::err
                     setup_id,
                     source_path: Some(rel_vec),
                     svg_dpi: args.svg_dpi,
-                    units_override,
+                    units_override: v_units.explicit_override(),
                     join_tolerance_mm: args.join_tol,
                     ..SvgImportOptions::default()
                 },

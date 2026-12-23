@@ -12,12 +12,13 @@ pub use builtin_machines::{
 };
 pub use catalog::{GlobalToolCatalog, build_global_tool_catalog, builtin_global_tool_ids};
 pub use machine::{
-    DEFAULT_MACHINE_ID, MachineDefinition, MachineKinematicsSpec, MachineRotaryDefaults,
-    MachineSpindleSpec, MachineStorageError, MachineToolChangeKind,
-    allocate_unique_custom_machine_id, builtin_generic_machine, builtin_machine_definitions,
-    clone_machine_definition, delete_user_machine, delete_user_machine_in, export_machine_to_path,
-    import_machine_from_path, import_machine_from_path_in, is_builtin_machine_id,
-    load_available_machines, load_available_machines_in, resolve_machine_definition,
+    DEFAULT_MACHINE_ID, MachineDefinition, MachineKinematicsSpec, MachineLimitViolation,
+    MachineLimitViolationKind, MachineRotaryDefaults, MachineSpindleSpec, MachineStorageError,
+    MachineToolChangeKind, allocate_unique_custom_machine_id, builtin_generic_machine,
+    builtin_machine_definitions, clone_machine_definition, delete_user_machine,
+    delete_user_machine_in, export_machine_to_path, import_machine_from_path,
+    import_machine_from_path_in, is_builtin_machine_id, load_available_machines,
+    load_available_machines_in, resolve_machine_definition,
     resolve_machine_definition_cli_override, resolve_machine_definition_cli_override_in,
     resolve_machine_definition_in, save_user_machine, save_user_machine_in, user_machines_dir,
 };
@@ -728,5 +729,65 @@ mod tests {
         assert!(resolved_builtin.is_builtin);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn machine_definition_limit_checks_report_structured_violations() {
+        use chip_math::{Aabb3, DVec3};
+
+        let mut compact = builtin_generic_machine();
+        compact.name = "Compact Mill".to_string();
+        compact.travel_mm.x_mm = 100.0;
+        compact.travel_mm.y_mm = 100.0;
+        compact.travel_mm.z_mm = 50.0;
+        compact.spindle.min_rpm = 2_000.0;
+        compact.spindle.max_rpm = 12_000.0;
+        compact.kinematics.max_cut_feed_xy_mm_min = 1_500.0;
+        compact.kinematics.max_cut_feed_z_mm_min = 400.0;
+        compact.rotary = None;
+
+        let ok_box = Aabb3 {
+            min: DVec3::ZERO,
+            max: DVec3::new(80.0, 80.0, 30.0),
+        };
+        assert!(compact.check_travel_bounds_mm(&ok_box).is_empty());
+
+        let big_box = Aabb3 {
+            min: DVec3::ZERO,
+            max: DVec3::new(140.0, 80.0, 30.0),
+        };
+        let travel_v = compact.check_travel_bounds_mm(&big_box);
+        assert_eq!(travel_v.len(), 1);
+        assert_eq!(travel_v[0].kind, MachineLimitViolationKind::TravelExceeded);
+        assert!(travel_v[0].message.contains("travel envelope"));
+
+        assert!(compact.check_spindle_rpm(8_000.0).is_none());
+        let rpm_hi = compact.check_spindle_rpm(18_000.0).unwrap();
+        assert_eq!(rpm_hi.kind, MachineLimitViolationKind::SpindleRpmOutOfRange);
+        assert!(rpm_hi.message.contains("spindle range"));
+        let rpm_lo = compact.check_spindle_rpm(1_000.0).unwrap();
+        assert_eq!(rpm_lo.kind, MachineLimitViolationKind::SpindleRpmOutOfRange);
+
+        assert!(compact.check_feed_rate_mm_min(1_200.0).is_none());
+        let feed_xy = compact.check_feed_rate_mm_min(2_500.0).unwrap();
+        assert_eq!(feed_xy.kind, MachineLimitViolationKind::FeedXyExceeded);
+        assert!(feed_xy.message.contains("XY limit"));
+
+        assert!(compact.check_plunge_feed_rate_mm_min(300.0).is_none());
+        let feed_z = compact.check_plunge_feed_rate_mm_min(600.0).unwrap();
+        assert_eq!(feed_z.kind, MachineLimitViolationKind::FeedZExceeded);
+        assert!(feed_z.message.contains("Z limit"));
+
+        assert!(compact.check_rotary_capability(None).is_none());
+        let rot = compact.check_rotary_capability(Some('A')).unwrap();
+        assert_eq!(rot.kind, MachineLimitViolationKind::RotaryUnsupported);
+        assert!(rot.message.contains("3-axis only"));
+
+        let carvera = builtin_carvera_air_machine();
+        assert!(carvera.check_rotary_capability(Some('A')).is_none());
+        let cap = carvera
+            .check_rotary_stock_capacity_mm('A', 500.0, 80.0)
+            .unwrap();
+        assert_eq!(cap.kind, MachineLimitViolationKind::RotaryCapacityExceeded);
     }
 }

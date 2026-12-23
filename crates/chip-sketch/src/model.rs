@@ -206,6 +206,33 @@ impl Default for VectorImportUnits {
 }
 
 impl VectorImportUnits {
+    /// Parses a CLI/API vector unit slug (`auto`, `auto_in`, `mm`, `in`, `cm`, plus long names).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "mm" | "millimeter" | "millimeters" => Ok(Self::Millimeters),
+            "in" | "inch" | "inches" => Ok(Self::Inches),
+            "cm" | "centimeter" | "centimeters" => Ok(Self::Centimeters),
+            "auto_in" | "auto-in" => Ok(Self::AutoDetect {
+                fallback: DisplayUnit::Inch,
+            }),
+            "auto" | "auto_mm" | "auto-mm" | "" => Ok(Self::AutoDetect {
+                fallback: DisplayUnit::Millimeter,
+            }),
+            other => Err(format!(
+                "unsupported vector units '{other}' (expected auto, auto_in, mm, in, or cm)"
+            )),
+        }
+    }
+
+    /// Returns `Some(self)` when an explicit physical unit override (`mm`, `in`, or `cm`) was
+    /// requested, or `None` for auto-detect modes (used for SVG import `units_override`).
+    pub const fn explicit_override(self) -> Option<Self> {
+        match self {
+            Self::Millimeters | Self::Inches | Self::Centimeters => Some(self),
+            Self::AutoDetect { .. } => None,
+        }
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::AutoDetect {
@@ -909,4 +936,66 @@ pub fn compute_sketch_sha256_hex(bytes: &[u8]) -> String {
         out.push(HEX[(b & 0x0f) as usize] as char);
     }
     out
+}
+
+#[cfg(test)]
+mod vector_units_tests {
+    use super::*;
+
+    #[test]
+    fn vector_import_units_parse_and_explicit_override() {
+        assert_eq!(
+            VectorImportUnits::parse("mm"),
+            Ok(VectorImportUnits::Millimeters)
+        );
+        assert_eq!(
+            VectorImportUnits::parse("MILLIMETERS"),
+            Ok(VectorImportUnits::Millimeters)
+        );
+        assert_eq!(
+            VectorImportUnits::parse("in"),
+            Ok(VectorImportUnits::Inches)
+        );
+        assert_eq!(
+            VectorImportUnits::parse("inches"),
+            Ok(VectorImportUnits::Inches)
+        );
+        assert_eq!(
+            VectorImportUnits::parse("cm"),
+            Ok(VectorImportUnits::Centimeters)
+        );
+        assert_eq!(
+            VectorImportUnits::parse("auto"),
+            Ok(VectorImportUnits::AutoDetect {
+                fallback: DisplayUnit::Millimeter,
+            })
+        );
+        assert_eq!(
+            VectorImportUnits::parse("auto_in"),
+            Ok(VectorImportUnits::AutoDetect {
+                fallback: DisplayUnit::Inch,
+            })
+        );
+        assert!(VectorImportUnits::parse("furlongs").is_err());
+
+        assert_eq!(
+            VectorImportUnits::Millimeters.explicit_override(),
+            Some(VectorImportUnits::Millimeters)
+        );
+        assert_eq!(
+            VectorImportUnits::Inches.explicit_override(),
+            Some(VectorImportUnits::Inches)
+        );
+        assert_eq!(
+            VectorImportUnits::Centimeters.explicit_override(),
+            Some(VectorImportUnits::Centimeters)
+        );
+        assert_eq!(
+            VectorImportUnits::AutoDetect {
+                fallback: DisplayUnit::Millimeter,
+            }
+            .explicit_override(),
+            None
+        );
+    }
 }

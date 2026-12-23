@@ -10,7 +10,7 @@ use chip_cam::{
     CamError, ExtractedFeature25D, GeometrySelectionItem, cad_binding_to_sketch_face,
     extract_selection_features_with_sketches,
 };
-use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, DisplayUnit, EvalContext, ParamLength};
+use chip_math::{ArcPolyline2D, ArcSegment2D, DVec2, EvalContext, ParamLength};
 use chip_project::{
     ProjectDocument, mark_sketch_dependent_ops_dirty, move_sketch_entity_to_slot_in_project,
     portable_model_path,
@@ -2156,20 +2156,6 @@ fn parse_transform_anchor(raw: &str) -> Result<SketchTransformAnchor, String> {
     }
 }
 
-fn parse_import_vector_units(raw: &str) -> VectorImportUnits {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "mm" | "millimeter" | "millimeters" => VectorImportUnits::Millimeters,
-        "in" | "inch" | "inches" => VectorImportUnits::Inches,
-        "cm" | "centimeter" | "centimeters" => VectorImportUnits::Centimeters,
-        "auto_in" => VectorImportUnits::AutoDetect {
-            fallback: DisplayUnit::Inch,
-        },
-        _ => VectorImportUnits::AutoDetect {
-            fallback: DisplayUnit::Millimeter,
-        },
-    }
-}
-
 #[inline(never)]
 pub fn run_sketch_transform(
     args: SketchTransformArgs,
@@ -2261,7 +2247,7 @@ pub fn run_sketch_import_2d(
 
     let dest_ref = args.output.as_deref().unwrap_or(args.project.as_path());
     let rel_vec = portable_model_path(Some(dest_ref), &args.input);
-    let v_units = parse_import_vector_units(&args.units);
+    let v_units = VectorImportUnits::parse(&args.units)?;
     let ext = args
         .input
         .extension()
@@ -2285,10 +2271,6 @@ pub fn run_sketch_import_2d(
             .sketch
         }
         "svg" => {
-            let units_override = match args.units.trim().to_ascii_lowercase().as_str() {
-                "mm" | "in" | "cm" => Some(v_units),
-                _ => None,
-            };
             import_svg_path(
                 &args.input,
                 SvgImportOptions {
@@ -2296,7 +2278,7 @@ pub fn run_sketch_import_2d(
                     setup_id,
                     source_path: Some(rel_vec),
                     svg_dpi: args.svg_dpi,
-                    units_override,
+                    units_override: v_units.explicit_override(),
                     join_tolerance_mm: args.join_tol,
                     ..SvgImportOptions::default()
                 },

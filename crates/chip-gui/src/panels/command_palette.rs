@@ -1,10 +1,10 @@
 //! Fuzzy-searchable `Ctrl+K` Command Palette & `?` / `F1` Keyboard Shortcut Cheat-Sheet modal
 //! (`08-ui-viewport.md` §Discoverability).
 
+use chip_demos::SampleId;
 use egui::{CornerRadius, Key, Margin, Order, Stroke, StrokeKind, Vec2};
 
 use crate::{
-    panels::welcome_gallery::SampleProjectId,
     theme::ThemeTokens,
     widgets::{IconKind, ModalShell, inline_icon, modal_footer, static_card},
 };
@@ -691,21 +691,21 @@ pub const PALETTE_COMMANDS: &[PaletteEntry] = &[
 ];
 
 impl CommandId {
-    pub const fn as_sample(self) -> Option<SampleProjectId> {
+    pub const fn as_sample(self) -> Option<SampleId> {
         match self {
-            Self::SampleCamTorture => Some(SampleProjectId::CamTortureBlock),
-            Self::SampleAdaptiveRest => Some(SampleProjectId::AdaptiveRest),
-            Self::SampleVCarveInlay => Some(SampleProjectId::VCarveSignInlay),
-            Self::SampleEngravedNameplate => Some(SampleProjectId::EngravedNameplate),
-            Self::SamplePure2dPanel => Some(SampleProjectId::Pure2dPanel),
-            Self::SampleSculptedMeshDome => Some(SampleProjectId::SculptedMeshDome),
-            Self::SampleReliefWaveMesh => Some(SampleProjectId::ReliefWaveMesh),
-            Self::SampleRotaryIndexedShaft => Some(SampleProjectId::RotaryIndexedShaft),
-            Self::SampleRotaryWrappedEngraving => Some(SampleProjectId::RotaryWrappedEngraving),
-            Self::SampleRotaryHelicalFlute => Some(SampleProjectId::RotaryHelicalFlute),
-            Self::SampleThreadMillManifold => Some(SampleProjectId::ThreadMillManifold),
-            Self::SampleTwoSidedVise => Some(SampleProjectId::TwoSidedViseWorkholding),
-            Self::SampleRevisionReloadV2 => Some(SampleProjectId::CadRevisionV2Reload),
+            Self::SampleCamTorture => Some(SampleId::CamTortureBlock),
+            Self::SampleAdaptiveRest => Some(SampleId::AdaptiveRestDemo),
+            Self::SampleVCarveInlay => Some(SampleId::VCarveSignAndInlay),
+            Self::SampleEngravedNameplate => Some(SampleId::EngravedNameplate),
+            Self::SamplePure2dPanel => Some(SampleId::Pure2dRouterPanel),
+            Self::SampleSculptedMeshDome => Some(SampleId::SculptedMeshDome),
+            Self::SampleReliefWaveMesh => Some(SampleId::ReliefWaveMesh),
+            Self::SampleRotaryIndexedShaft => Some(SampleId::RotaryIndexedShaft),
+            Self::SampleRotaryWrappedEngraving => Some(SampleId::RotaryWrappedEngraving),
+            Self::SampleRotaryHelicalFlute => Some(SampleId::RotaryHelicalFlute),
+            Self::SampleThreadMillManifold => Some(SampleId::ThreadMillManifold),
+            Self::SampleTwoSidedVise => Some(SampleId::TwoSidedViseWorkholding),
+            Self::SampleRevisionReloadV2 => Some(SampleId::TutorialReloadV2),
             _ => None,
         }
     }
