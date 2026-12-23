@@ -14,7 +14,7 @@ use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromSt
 use chip_bdd::{
     DriverSelection, ScenarioTraceRecord, build_default_registry, catalog::ALL_SCENARIOS,
     configured_driver_selection, configured_prefix_cache_enabled, configured_trace_enabled,
-    run_default_multi_driver_report_with_options,
+    export_scenario_catalog, run_default_multi_driver_report_with_options,
 };
 
 fn main() -> ExitCode {
@@ -26,6 +26,7 @@ fn main() -> ExitCode {
     let mut fail_on_ignored = false;
     let mut no_prefix_cache = false;
     let mut step_stats = false;
+    let mut catalog_json = false;
     let mut json_out = false;
     let mut args = env::args().skip(1);
 
@@ -67,6 +68,9 @@ fn main() -> ExitCode {
             "--step-stats" => {
                 step_stats = true;
             }
+            "--catalog-json" => {
+                catalog_json = true;
+            }
             "--json" => {
                 json_out = true;
             }
@@ -83,7 +87,7 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--no-prefix-cache] [--trace] [--trace-json <path>] [--step-stats [--json]]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--no-prefix-cache] [--trace] [--trace-json <path>] [--step-stats [--json]] [--catalog-json]\n\n\
                      Flags:\n  \
                        --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
@@ -96,6 +100,8 @@ fn main() -> ExitCode {
                        --trace-json <path>     Write structured JSON execution value logs to `<path>`\n  \
                        --step-stats            Validate templates and print instant catalog step reuse statistics\n  \
                                                without executing scenario bodies\n  \
+                       --catalog-json          Validate templates and emit the canonical compiled scenario catalog\n  \
+                                               with resolved Rust step templates as deterministic JSON\n  \
                        --json                  Emit deterministic JSON output (requires `--step-stats`)\n\n\
                      Environment variables:\n  \
                        CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
@@ -124,9 +130,43 @@ fn main() -> ExitCode {
         }
     }
 
+    if catalog_json && step_stats {
+        eprintln!("error: --catalog-json and --step-stats are mutually exclusive");
+        return ExitCode::from(2);
+    }
+
     if json_out && !step_stats {
         eprintln!("error: --json requires --step-stats");
         return ExitCode::from(2);
+    }
+
+    if catalog_json {
+        let registry = build_default_registry();
+        if let Err(errors) = registry.validate_templates() {
+            eprintln!(
+                "error: BDD step template validation failed ({}):\n  - {}",
+                errors.len(),
+                errors.join("\n  - ")
+            );
+            return ExitCode::FAILURE;
+        }
+        let catalog = export_scenario_catalog(ALL_SCENARIOS, &registry);
+        match serde_json::to_string_pretty(&catalog) {
+            Ok(rendered) => {
+                let mut stdout = std::io::stdout().lock();
+                if let Err(e) = writeln!(stdout, "{rendered}")
+                    && e.kind() != std::io::ErrorKind::BrokenPipe
+                {
+                    eprintln!("error: failed to write scenario catalog JSON: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            Err(e) => {
+                eprintln!("error: failed to serialize scenario catalog as JSON: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+        return ExitCode::SUCCESS;
     }
 
     if step_stats {

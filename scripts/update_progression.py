@@ -4056,6 +4056,19 @@ def update_html_data(html_path: Path, data: dict[str, Any]) -> None:
     html_path.write_text(new_txt, encoding="utf-8")
 
 
+def refresh_bdd_step_graph(repo_dir: Path, step_graph_path: Path) -> tuple[dict[str, Any], str]:
+    """Regenerate `docs/bdd-step-graph.html` from `bdd-report --catalog-json`."""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import generate_bdd_step_graph as step_graph_gen
+
+    return step_graph_gen.generate_step_graph(
+        output_html=step_graph_path,
+        repo_root=repo_dir,
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Extract ChipCutter progression telemetry from Git.")
     parser.add_argument("--repo", default=".", help="Path to git repository (default: .)")
@@ -4106,7 +4119,21 @@ def main() -> int:
         help="Optional pre-captured JSON file from `bdd-report --step-stats --json` (used with --check-step-stats-parity)",
     )
     parser.add_argument("--json-out", help="Write full DATA JSON snapshot to this file")
-    parser.add_argument("--update-html", action="store_true", help="Replace `const DATA = ...;` in --html")
+    parser.add_argument(
+        "--update-html",
+        action="store_true",
+        help="Replace `const DATA = ...;` in --html and refresh --step-graph-html",
+    )
+    parser.add_argument(
+        "--step-graph-html",
+        default="docs/bdd-step-graph.html",
+        help="Path to bdd-step-graph.html refreshed alongside --update-html (default: docs/bdd-step-graph.html)",
+    )
+    parser.add_argument(
+        "--no-step-graph",
+        action="store_true",
+        help="Skip refreshing docs/bdd-step-graph.html when --update-html is set",
+    )
     parser.add_argument("--print-summary", action="store_true", help="Print summary tables to stdout")
     args = parser.parse_args()
 
@@ -4230,6 +4257,20 @@ def main() -> int:
     if args.update_html:
         update_html_data(html_path, data)
         print(f"Updated DATA block in {html_path}", file=sys.stderr)
+        if not args.no_step_graph and (repo_dir / "crates" / "chip-bdd").is_dir():
+            step_graph_path = (
+                (repo_dir / args.step_graph_html).resolve()
+                if not os.path.isabs(args.step_graph_html)
+                else Path(args.step_graph_html)
+            )
+            sg_payload, sg_html = refresh_bdd_step_graph(repo_dir, step_graph_path)
+            sg_sum = sg_payload["summary"]
+            print(
+                f"Updated BDD step graph at {step_graph_path} ({len(sg_html.encode('utf-8')):,} bytes, "
+                f"{sg_sum['activeScenarios']} active / {sg_sum['totalScenarios']} total scenarios, "
+                f"{sg_sum['uniqueTemplates']} templates)",
+                file=sys.stderr,
+            )
 
     if args.print_summary or (not args.json_out and not args.update_html and not args.update_ledger):
         print_summary(data, head_details, attribution=attribution)

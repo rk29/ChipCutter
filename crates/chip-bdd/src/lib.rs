@@ -8,6 +8,7 @@
 
 pub(crate) mod builders;
 pub mod catalog;
+pub mod catalog_export;
 pub mod context;
 pub(crate) mod driver;
 #[path = "gen.rs"]
@@ -89,6 +90,10 @@ mod vars_tests;
 
 use std::{collections::BTreeMap, fmt::Write as _, time::Instant};
 
+pub use catalog_export::{
+    CATALOG_EXPORT_SCHEMA_VERSION, CatalogExport, CatalogScenarioRecord, CatalogStepRecord,
+    export_scenario_catalog,
+};
 use driver::DriverKind;
 pub use driver::{DriverSelection, configured_driver_selection};
 use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
