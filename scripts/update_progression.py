@@ -345,6 +345,18 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+11,531 Rust SLOC (+41 #[test] + +17 BDD -> 2,703 distinct tests: 1,371 #[test] + 1,332 Active BDD), "
         "69/69 Python tests, 0 new Rust deps, template-aware reuse 566/2,141 (26.44%, 3.06x across 6,557 inv, 401 templates), avg_fn_cx 4.25 (+0.01), 0 files >2.5k"
     ),
+    "v0.50.0": (
+        "Phase 50 (p50-m1\u2013p50-m6): Single-Source-of-Truth Consolidation & Regression Guards \u2014 "
+        "unified tool holder & full-assembly geometry on canonical HolderProfile + revolved_assembly_profile() across chip-cam, all 6 CPU/GPU stock sim kernels (GpuToolProfile extended to 80 bytes with full 1.25x upper holder cone/body & zero oriented stickout + 40 mm cap), 3D cutter meshes (zero phantom 6 mm chamfer), and 2D Tool Library holder silhouettes & Stickout callouts (<= 0.01 mm parity) (p50-m1), "
+        "consolidated ChipCutter's structured G-code header schema & all-11-variant HeaderCutterKind into chip-cl::header_schema shared by chip-post, chip-gcode, & backplot (preserving ThreadMill/Lollipop/SlotMill/Dovetail round-trips, fixing inch double-scaling, & deduplicating WCS Zero lines) (p50-m2), "
+        "deleted duplicated GUI placement & AABB helpers in favor of ProjectDocument::effective_setup_part_placements, mirror-safe SetupPartPlacement::posed_aabb_for_own_body / posed_aabb_in_map, & ResolvedRotaryConfig::resolve_radial_bounds (circumscribed half*sqrt(2) on square rotary stock) (p50-m3), "
+        "centralized CutterKind::from_slug, CutterGeometry::default_for_kind, canonical angle/RPM clamp constants, & shared domain parsers (OperationKind::parse_slug, StrategyParams::set_stepover, BoxAnchor27::parse, HeightSpec::parse, WorkOffsetSlot::parse, DisplayUnit::parse) across GUI/CLI/MCP/backplot (p50-m4), "
+        "collapsed SampleProjectId into chip_demos::SampleId / GALLERY_CATALOG, unified MachineDefinition travel/RPM/feed limit validation, & consolidated workholding fixture validation/clamp footprints/SetupBlock123 duplicate-offset math in chip-cam::workholding (p50-m5), "
+        "and promoted all 36 incoming Phase 50 regression scenarios across 5 new .feature files (0 edits to 134 existing) to 1,368 Active BDD scenarios across 139 features (3,788/3,788 per seed = 11,364/11,364 over 3 seeds: 1,066 IP, 853 CLI, 1,099 GUI, 770 MCP; 0 NYS, 0 @ignore, 0 @disabled; 17/17 honesty_guards at 0 allowlists; 6/6 p50_negative_tests) (p50-m6); "
+        "verified live 4-backend LLVM 23.1.5 coverage (Core 18: 80.68% L [+0.37pp, 158,868/196,920] / 60.16% B [+0.32pp, 25,406/42,232]; All 20: 81.04% L [+0.33pp, 168,019/207,321] / 60.11% B [+0.30pp, 26,120/43,452]; 16/20 crates >= 80.0%, 5/5 proofs, 0 double-counting, 13 history); "
+        "+10,951 Rust SLOC (+43 #[test] + +36 BDD -> 2,782 distinct tests: 1,414 #[test] + 1,368 Active BDD), "
+        "69/69 Python tests, 0 new Rust deps, template-aware reuse 585/2,201 (26.58%, 3.07x across 6,757 inv, 424 templates), avg_fn_cx 4.24 (-0.01), max prod file 2,420 (-31), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -578,6 +590,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798001996,
         "label": "Phase 49 \u00b7 v0.49.0 Tapered Cutters & Step Graph",
         "detail": "p49-m1\u2013p49-m6 + Interactive BDD Step Graph: AnalyticCutterEnvelope SSOT (TaperedBallEndmill, reconciled Conical, revolved_profile() 2D/3D <= 0.01 mm parity), chip-cam tapered surface/deburr/physics/reach, SHAPE_TAPERED_BALL = 9 across 6 CPU/GPU stock sim backends (+53 WGSL), Fusion 360 import & Carvera T27/T28, post/backplot/CLI/MCP/GUI tapered parity, & Rust-backed docs/bdd-step-graph.html; +17 BDD scenarios across +3 .feature files -> 1,332 Active across 134 features (3,659/3,659 per seed = 10,977/10,977 over 3 seeds; 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5: Core 18 80.31% L / 59.84% B, All 20 80.71% L / 59.81% B (16/20 >= 80%, 5/5 proofs, 0 double-counting, 11 history); +11,531 SLOC, 2,703 tests + 69 Py, reuse 566/2,141 (26.44%, 3.06x across 6,557 inv, 401 templates), Cx 4.25 (+0.01), 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798065982,
+        "label": "Phase 50 \u00b7 v0.50.0 SSOT Consolidation & Guards",
+        "detail": "p50-m1\u2013p50-m6: Canonical HolderProfile & revolved_assembly_profile() (80B GpuToolProfile across 6 CPU/GPU stock sim kernels [+437 WGSL], 3D mesh & 2D schematic <= 0.01 mm parity), chip-cl::header_schema (all 11 HeaderCutterKind variants, unit-safe inch headers, deduplicated WCS Zero), canonical multi-part placements/mirrored AABBs & circumscribed rotary bounds, CutterGeometry::default_for_kind & shared GUI/CLI/MCP domain parsers, unified chip_demos::SampleId/MachineDefinition limits/workholding validation; +36 BDD scenarios across +5 .feature files -> 1,368 Active across 139 features (3,788/3,788 per seed = 11,364/11,364 over 3 seeds; 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5: Core 18 80.68% L (+0.37pp) / 60.16% B (+0.32pp), All 20 81.04% L (+0.33pp) / 60.11% B (+0.30pp) (16/20 >= 80%, 5/5 proofs, 0 double-counting, 13 history); +10,951 SLOC, 2,782 tests + 69 Py, reuse 585/2,201 (26.58%, 3.07x across 6,757 inv, 424 templates), all-time low Cx 4.24 (-0.01), max 2,420 (-31), 0 >2.5k",
         "kind": "milestone",
     },
 ]
