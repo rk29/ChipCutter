@@ -1,21 +1,24 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → Phase 49 `p49-m6`)
+# ChipCutter Project Progression Analysis (`6441f7e` → `v0.49.0`)
 
-> **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** First-parent commits from `6441f7e` through **Phase 49 (`p49-m1`–`p49-m6`)**: Unified Tapered Cutting Tool Geometry (`AnalyticCutterEnvelope` SSOT, `CutterGeometry::TaperedBallEndmill`, reconciled `Conical`, canonical `revolved_profile()` 2D/3D visuals, 6-backend CPU/GPU `SHAPE_TAPERED_BALL = 9`, Fusion 360 & Carvera `T27`/`T28`, post/backplot/CLI/MCP parity, and 4-driver BDD promotion of all `17` scenarios with **`0` new external Rust dependencies**)  
-> **Delivery milestones:** **213 / 213** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6` + `p49-m1`–`p49-m6`), **60** tagged releases (`v0.7.0`–`v0.48.0`: `42` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
+> **Companion interactive dashboards:** [progression.html](./progression.html) · [bdd-step-graph.html](./bdd-step-graph.html)  
+> **Scope analyzed:** First-parent commits from `6441f7e` through **`v0.49.0` (`04181f3`, Phase 49 `p49-m1`–`p49-m6` + Interactive BDD Step Graph)**: Unified Tapered Cutting Tool Geometry (`AnalyticCutterEnvelope` SSOT, `CutterGeometry::TaperedBallEndmill`, reconciled `Conical`, canonical `revolved_profile()` 2D/3D visuals, 6-backend CPU/GPU `SHAPE_TAPERED_BALL = 9`, Fusion 360 & Carvera `T27`/`T28`, post/backplot/CLI/MCP parity, 4-driver BDD promotion of all `17` scenarios, and Rust-backed interactive BDD Step Graph explorer with **`0` new external Rust dependencies**)  
+> **Delivery milestones:** **213 / 213** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6` + `p49-m1`–`p49-m6`), **61** tagged releases (`v0.7.0`–`v0.49.0`: `43` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
 
 ---
 
-## 0. Latest Phase Completion Summary — Phase 49 (`p49-m1`–`p49-m6` · Unified Tapered Cutting Tool Geometry)
+## 0. Latest Tagged Release Summary — `v0.49.0` (`04181f3` · Phase 49 `p49-m1`–`p49-m6` · Unified Tapered Cutting Tool Geometry & Interactive BDD Step Graph)
 
-| Metric | Phase 49 (`p49-m6`) | `Δ` vs `v0.48.0` (`e60a1aa`) | Notes |
+| Metric | `04181f3` (`v0.49.0`) | `Δ` vs `v0.48.0` (`9b88053`) | Notes |
 |---|---:|---:|---|
-| **Gherkin `.feature` Specs** | **`134` files · `1,332` Active scenarios** | **`+3` files · `+17` scenarios** | **`526`** expanded `Scenario Outline:` rows (`+9`), **`0` `@ignore`**, **`0` `@disabled`**, **`0` edits** to all `131` pre-existing `.feature` files |
+| **Total Rust SLOC** | **`581,432`** | `+11,531` (`+2.0%`) | `644,319` physical `.rs` lines (`375,100` shipped 20 crates [`+7,288`: `+2,989` prod + `+4,299` unit/int tests] + `206,332` `chip-bdd` [`+4,243`]); WGSL `7,058` SLOC (`+53` for `SHAPE_TAPERED_BALL = 9`) |
+| **Gherkin `.feature` Specs** | **`134` files · `1,332` Active scenarios** | **`+3` files · `+17` scenarios** | **`526`** expanded `Scenario Outline:` rows (`+9`), **`0` `@ignore`**, **`0` `@disabled`**, **`0` edits** to all `131` pre-existing `.feature` files (`7,489` Gherkin SLOC, `4.93` active scen/kLOC) |
+| **Automated Tests** | **`1,371` `#[test]` + `1,332` BDD + `69` Py** | **`+41`** / **`+17`** / **`+6`** | **`2,703`** distinct Rust/BDD tests (`1,007` shipped + `364` `chip-bdd` meta/honesty/negative tests + `1,332` Active BDD; `2,702` workspace pass, `0` failed) + **`69/69`** Python telemetry/coverage/step-graph tests |
 | **4-Driver BDD Parity** | **`3,659 / 3,659`** (`0` NYS · `0` `@ignore`) | **`+59` runs/seed** | `1,033/1,033` in-process · `821/821` CLI · `1,067/1,067` GUI · `738/738` MCP (`10,977/10,977` over `CHIP_BDD_SEEDS=3`) |
 | **Static Honesty Guards (`honesty_guards/`)** | **`17 / 17` passing** | `±0` (`0` allowlists) | Zero allowlist entries, `0` brittle rule-number citations, `0` unused bindings/variants, `9/9` `p49_negative_tests` passing |
-| **BDD Step Reuse (Template-Aware)** | **`566 / 2,141` (`26.44%`)** · `6,557` steps · **`3.06×`** | `+0.01 pp` · `+22` templates (`401`) | `401` parameterized templates matching `3,322 / 6,557` invocations (`50.7%`); exact Rust↔Python parity (`--check-step-stats-parity`) |
-| **Live 4-Backend BDD Coverage (`Core 18` · LLVM)** | **`80.31%` L · `59.84%` B** | `-0.19 pp` L · `-0.37 pp` B | **`157,350 / 195,923` lines** (`+1,308` covered / `+2,089` new) & **`24,974 / 41,732` branches** (`All 20`: **`80.71%` L** [`166,473/206,272`] / **`59.81%` B** [`25,687/42,948`]); **`16 / 20` crates `>= 80.0%`**, `5/5` exact proofs (`0` double-counting), `10` history entries |
-| **Modularity & Dependencies** | **`0` prod files `> 2,500` LOC · `0` new deps** | `0` violations | `envelope.rs` & `carvera.rs` split cleanly below `2,000` LOC; `cargo deny check` clean (default & `flatpak-portal`) |
+| **BDD Step Reuse & Step Graph** | **`566 / 2,141` (`26.44%`)** · `6,557` steps · **`3.06×`** | `+0.01 pp` · `+22` templates (`401`) | `401` parameterized templates matching `3,322 / 6,557` invocations (`50.7%`); exact Rust↔Python parity (`--check-step-stats-parity`) + new Rust-backed interactive [`bdd-step-graph.html`](./bdd-step-graph.html) (`generate_bdd_step_graph.py --check`) |
+| **Live 4-Backend BDD Coverage (`Core 18` · LLVM)** | **`80.31%` L · `59.84%` B** | `-0.19 pp` L · `-0.37 pp` B | **`157,351 / 195,923` lines** (`+1,309` covered / `+2,089` new) & **`24,974 / 41,732` branches** (`All 20`: **`80.71%` L** [`166,474/206,272`] / **`59.81%` B** [`25,687/42,948`]); **`16 / 20` crates `>= 80.0%`**, `5/5` exact proofs (`0` double-counting), `11` history entries |
+| **Cyclomatic Complexity & Modularity** | **`4.25`** avg/fn · **`0` files `> 2,500` LOC** | `+0.01` Cx · `p95` `1,795 → 1,780` | `envelope.rs` & `carvera.rs` split cleanly below `2,000` LOC (max prod `2,451`, max `chip-bdd` `2,449`); **`0` new deps** (`cargo deny check` clean across default & `flatpak-portal`) |
+| **LLM Token Usage** | **`8.11B`** @HEAD · **`8.11B`** ledger · **`96.0%`** hit | `+154.0M` (`+1.03M` out) | `35,277` calls @HEAD (`50.39M` out); full ledger `8,109,859,011` total / `50.39M` out (`35,279` calls, **`86.7` out tok/SLOC**) across `33` active UTC days |
 
 ---
 

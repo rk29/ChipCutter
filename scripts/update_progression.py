@@ -332,6 +332,19 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+29,256 Rust SLOC (+51 #[test] + +810 BDD -> 2,645 distinct tests: 1,330 #[test] + 1,315 Active BDD), "
         "63/63 Python tests, 0 new Rust deps, template-aware reuse 555/2,100 (26.43%, 3.07x across 6,452 inv, 379 templates), all-time low avg_fn_cx 4.24 (-0.35), 0 files >2.5k"
     ),
+    "v0.49.0": (
+        "Phase 49 (p49-m1\u2013p49-m6 + Rust-Backed Interactive BDD Step Graph): Unified Tapered Cutting Tool Geometry \u2014 "
+        "established AnalyticCutterEnvelope in chip-tools as the single geometric source of truth (adding CutterGeometry::TaperedBallEndmill with exact tangent sphere-to-cone math, reconciling Conical upper radius against flute_length_mm, adding revolved_profile(), fixing Fusion 360 tapered/engraving import, and adding Carvera T27 20 deg V-bit & T28 5 deg tapered ball nose while splitting envelope.rs & carvera.rs below 2,000 LOC) (p49-m1), "
+        "extended chip-cam (SurfaceCutterShape::TaperedBall, tapered cusp stepover, Deburr3D clearance, tapered cantilever stiffness, tip-vs-upper reach_analysis) (p49-m2), "
+        "packed SHAPE_TAPERED_BALL = 9 into the unchanged 64-byte Pod GpuToolProfile across all 6 CPU/GPU stock sim backends (+53 WGSL SLOC) & chip-sim surface finish (p49-m3), "
+        "enriched G-code tool-table headers, backplot resolution, CLI tools add/edit, and MCP tools_manage/verify_gcode (p49-m4), "
+        "drove both 2D schematics & 3D viewport cutter meshes directly from revolved_profile() (<= 0.01 mm parity across all 11 cutter types) with tapered GUI editors (p49-m5), "
+        "promoted all 17 incoming tapered-cutter scenarios across 3 new .feature files (0 edits to 131 existing) to 1,332 Active BDD scenarios across 134 features (3,659/3,659 per seed = 10,977/10,977 over 3 seeds: 1,033 IP, 821 CLI, 1,067 GUI, 738 MCP; 0 NYS, 0 @ignore, 0 @disabled; 17/17 honesty_guards at 0 allowlists; 9/9 p49_negative_tests) (p49-m6), "
+        "and added the Rust-backed interactive BDD Step Graph explorer (docs/bdd-step-graph.html, bdd-report --catalog-json, specs/14-bdd-step-graph.md); "
+        "verified live 4-backend LLVM 23.1.5 coverage (Core 18: 80.31% L [157,351/195,923] / 59.84% B [24,974/41,732]; All 20: 80.71% L [166,474/206,272] / 59.81% B [25,687/42,948]; 16/20 crates >= 80.0%, 5/5 proofs, 0 double-counting, 11 history); "
+        "+11,531 Rust SLOC (+41 #[test] + +17 BDD -> 2,703 distinct tests: 1,371 #[test] + 1,332 Active BDD), "
+        "69/69 Python tests, 0 new Rust deps, template-aware reuse 566/2,141 (26.44%, 3.06x across 6,557 inv, 401 templates), avg_fn_cx 4.25 (+0.01), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -553,6 +566,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1797959769,
         "label": "Phase 48 \u00b7 v0.48.0 BDD Clarity & Guards",
         "detail": "p48-m1\u2013p48-m6 + Single-Action Splits & Distinct Vars (0 product-crate edits): Native Scenario Outline + Examples expansion (517 rows), randomized $<name> Scenario Variables (incl. distinct inequality constraints) + world.value_log failure dumps, consolidated 7-rule behavior/RULES.md + 17/17 static honesty_guards at 0 allowlists, full remediation of all 345 flagged scenarios + lifecycle round-trip splits -> 1,315 Active BDD scenarios across 131 features (3,600/3,600 per seed = 10,800/10,800 over 3 seeds; 0 NYS, 0 @ignore), & per-backend PrefixSnapshot caching; honest live 4-backend LLVM 23.1.5 baseline: Core 18 80.50% L / 60.21% B, All 20 80.89% L / 60.17% B (16/20 >= 80%, 5/5 proofs, 0 double-counting, 9 history); +29,256 SLOC, 2,645 tests + 63 Py, reuse 555/2,100 (26.43%, 3.07x across 6,452 inv, 379 templates), all-time low Cx 4.24 (-0.35), 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798001996,
+        "label": "Phase 49 \u00b7 v0.49.0 Tapered Cutters & Step Graph",
+        "detail": "p49-m1\u2013p49-m6 + Interactive BDD Step Graph: AnalyticCutterEnvelope SSOT (TaperedBallEndmill, reconciled Conical, revolved_profile() 2D/3D <= 0.01 mm parity), chip-cam tapered surface/deburr/physics/reach, SHAPE_TAPERED_BALL = 9 across 6 CPU/GPU stock sim backends (+53 WGSL), Fusion 360 import & Carvera T27/T28, post/backplot/CLI/MCP/GUI tapered parity, & Rust-backed docs/bdd-step-graph.html; +17 BDD scenarios across +3 .feature files -> 1,332 Active across 134 features (3,659/3,659 per seed = 10,977/10,977 over 3 seeds; 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5: Core 18 80.31% L / 59.84% B, All 20 80.71% L / 59.81% B (16/20 >= 80%, 5/5 proofs, 0 double-counting, 11 history); +11,531 SLOC, 2,703 tests + 69 Py, reuse 566/2,141 (26.44%, 3.06x across 6,557 inv, 401 templates), Cx 4.25 (+0.01), 0 >2.5k",
         "kind": "milestone",
     },
 ]
