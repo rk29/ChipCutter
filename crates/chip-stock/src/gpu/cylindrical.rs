@@ -282,7 +282,7 @@ impl GpuCylindricalState {
             };
             let prof = &tool.profile;
             let r_cut = prof.cutting_radius_mm.max(0.05);
-            let r_holder = prof.holder_radius_mm.max(r_cut);
+            let r_holder = prof.holder_max_radius_mm().max(r_cut);
             let stickout = prof.stickout_length_mm.max(prof.flute_length_mm);
             let max_possible_r =
                 self.rotary.stock_outer_radius_mm + if verify { r_holder } else { r_cut } + 2.0;
@@ -347,7 +347,8 @@ impl GpuCylindricalState {
 
                 let u_reach = r_footprint
                     + if holder_can_reach_stock {
-                        (stickout + 10.0) * spindle_part.dot(u_vec).abs()
+                        (self.u_max - self.u_min).max(prof.holder.cone_z1_mm + 20.0)
+                            * spindle_part.dot(u_vec).abs()
                     } else {
                         prof.flute_length_mm * spindle_part.dot(u_vec).abs()
                     }

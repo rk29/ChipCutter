@@ -13,7 +13,8 @@ use crate::types::{
 use super::grid::TriDexelStock;
 
 #[cfg(feature = "gpu-compute")]
-pub(crate) use oriented::oriented_pose_stock_aabb;
+pub(crate) use oriented::oriented_pose_stock_aabb_with_reach;
+pub(crate) use oriented::solve_oriented_holder_intervals;
 #[cfg(feature = "gpu-compute")]
 pub(crate) use replay::replay_single_ray_primitive;
 

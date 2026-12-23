@@ -49,6 +49,10 @@ struct GpuToolProfile {
     param1: f32,
     param2: f32,
     param3: f32,
+    holder_body_radius_mm: f32,
+    holder_cone_z0_mm: f32,
+    holder_cone_z1_mm: f32,
+    _pad1: f32,
 }
 
 struct GpuRotaryPose {
@@ -209,6 +213,203 @@ fn solve_cylinder_ray_interval(
     return RayInterval(true, (-b - sd) / a, (-b + sd) / a);
 }
 
+fn holder_min_dz_for_radius(prof: GpuToolProfile, r_eff: f32) -> f32 {
+    if (r_eff < 0.0 || r_eff > prof.holder_body_radius_mm + 1e-5) {
+        return -1.0;
+    }
+    if (r_eff <= prof.holder_radius_mm + 1e-5) {
+        return prof.stickout_length_mm;
+    }
+    let dr = max(prof.holder_body_radius_mm - prof.holder_radius_mm, 1e-6);
+    let frac = clamp((r_eff - prof.holder_radius_mm) / dr, 0.0, 1.0);
+    return prof.holder_cone_z0_mm + frac * (prof.holder_cone_z1_mm - prof.holder_cone_z0_mm);
+}
+
+fn solve_oriented_holder_cyl(
+    a: f32,
+    b: f32,
+    c: f32,
+    h0: f32,
+    d_dot_s: f32,
+    radius: f32,
+    h_lo: f32,
+    h_hi: f32,
+) -> RayInterval {
+    let miss = RayInterval(false, 0.0, 0.0);
+    if (radius <= 1e-6 || h_hi <= h_lo + 1e-6) {
+        return miss;
+    }
+    var w_lo: f32 = -1e6;
+    var w_hi: f32 = 1e6;
+    let c_eff = c - radius * radius;
+    if (a <= 1e-10) {
+        if (c_eff > 0.0) {
+            return miss;
+        }
+    } else {
+        let disc = b * b - a * c_eff;
+        if (disc < 0.0) {
+            return miss;
+        }
+        let sd = sqrt(disc);
+        w_lo = (-b - sd) / a;
+        w_hi = (-b + sd) / a;
+    }
+    if (abs(d_dot_s) <= 1e-10) {
+        if (h0 < h_lo || (h_hi < 1e8 && h0 > h_hi)) {
+            return miss;
+        }
+    } else if (h_hi >= 1e8) {
+        let t0 = (h_lo - h0) / d_dot_s;
+        if (d_dot_s > 0.0) {
+            w_lo = max(w_lo, t0);
+        } else {
+            w_hi = min(w_hi, t0);
+        }
+    } else {
+        let t0 = (h_lo - h0) / d_dot_s;
+        let t1 = (h_hi - h0) / d_dot_s;
+        w_lo = max(w_lo, min(t0, t1));
+        w_hi = min(w_hi, max(t0, t1));
+    }
+    if (w_hi > w_lo + 1e-5) {
+        return RayInterval(true, w_lo, w_hi);
+    }
+    return miss;
+}
+
+fn solve_oriented_holder_cone(
+    a: f32,
+    b: f32,
+    c: f32,
+    h0: f32,
+    d_dot_s: f32,
+    r0: f32,
+    r1: f32,
+    h_lo: f32,
+    h_hi: f32,
+) -> RayInterval {
+    let miss = RayInterval(false, 0.0, 0.0);
+    if (r0 <= 1e-6 || r1 <= 1e-6 || h_hi <= h_lo + 1e-6) {
+        return miss;
+    }
+    let m = (r1 - r0) / (h_hi - h_lo);
+    if (abs(d_dot_s) <= 1e-10) {
+        if (h0 < h_lo || h0 > h_hi) {
+            return miss;
+        }
+        let r_const = max(r0 + m * (h0 - h_lo), 0.0);
+        return solve_oriented_holder_cyl(a, b, c, h0, d_dot_s, r_const, h_lo, h_hi);
+    }
+    let t0 = (h_lo - h0) / d_dot_s;
+    let t1 = (h_hi - h0) / d_dot_s;
+    let s_lo = min(t0, t1);
+    let s_hi = max(t0, t1);
+    if (s_hi <= s_lo + 1e-6) {
+        return miss;
+    }
+    let r_at_0 = r0 + m * (h0 - h_lo);
+    let dr_dw = m * d_dot_s;
+    let qa = a - dr_dw * dr_dw;
+    let qb = b - r_at_0 * dr_dw;
+    let qc = c - r_at_0 * r_at_0;
+    var w_lo = s_lo;
+    var w_hi = s_hi;
+    if (qa > 1e-10) {
+        let disc = qb * qb - qa * qc;
+        if (disc < 0.0) {
+            return miss;
+        }
+        let sd = sqrt(disc);
+        w_lo = max(s_lo, (-qb - sd) / qa);
+        w_hi = min(s_hi, (-qb + sd) / qa);
+    } else if (qa < -1e-10) {
+        let disc = qb * qb - qa * qc;
+        if (disc > 0.0) {
+            let sd = sqrt(disc);
+            let root_lo = (-qb + sd) / qa;
+            let root_hi = (-qb - sd) / qa;
+            if (dr_dw > 0.0) {
+                w_lo = max(s_lo, root_hi);
+            } else {
+                w_hi = min(s_hi, root_lo);
+            }
+        }
+    } else if (qb > 1e-10) {
+        w_hi = min(s_hi, -qc / (2.0 * qb));
+    } else if (qb < -1e-10) {
+        w_lo = max(s_lo, -qc / (2.0 * qb));
+    } else if (qc > 0.0) {
+        return miss;
+    }
+    if (w_hi > w_lo + 1e-5) {
+        return RayInterval(true, w_lo, w_hi);
+    }
+    return miss;
+}
+
+fn holder_axial_pen_at(
+    r: f32,
+    a: f32,
+    b: f32,
+    c: f32,
+    h0: f32,
+    d_dot_s: f32,
+    prof: GpuToolProfile,
+) -> f32 {
+    let rho = sqrt(max(a * r * r + 2.0 * b * r + c, 0.0));
+    let min_dz = holder_min_dz_for_radius(prof, rho);
+    if (min_dz < 0.0) {
+        return 0.0;
+    }
+    return (h0 + r * d_dot_s) - min_dz;
+}
+
+fn eval_cylindrical_holder_excess(
+    a: f32,
+    b: f32,
+    c: f32,
+    h0: f32,
+    d_dot_s: f32,
+    r_cur: f32,
+    prof: GpuToolProfile,
+) -> f32 {
+    var total_rad_ov: f32 = 0.0;
+    var max_axial_pen: f32 = 0.0;
+    for (var z: u32 = 0u; z < 3u; z = z + 1u) {
+        var iv: RayInterval;
+        if (z == 0u) {
+            iv = solve_oriented_holder_cyl(
+                a, b, c, h0, d_dot_s,
+                prof.holder_radius_mm, prof.stickout_length_mm, prof.holder_cone_z0_mm,
+            );
+        } else if (z == 1u) {
+            iv = solve_oriented_holder_cone(
+                a, b, c, h0, d_dot_s,
+                prof.holder_radius_mm, prof.holder_body_radius_mm,
+                prof.holder_cone_z0_mm, prof.holder_cone_z1_mm,
+            );
+        } else {
+            iv = solve_oriented_holder_cyl(
+                a, b, c, h0, d_dot_s,
+                prof.holder_body_radius_mm, prof.holder_cone_z1_mm, 1e9,
+            );
+        }
+        if (iv.valid) {
+            let lo = max(iv.lo, 0.0);
+            let hi = min(iv.hi, r_cur);
+            if (hi > lo + 1e-5) {
+                total_rad_ov = total_rad_ov + (hi - lo);
+                let mid = 0.5 * (lo + hi);
+                max_axial_pen = max(max_axial_pen, holder_axial_pen_at(lo, a, b, c, h0, d_dot_s, prof));
+                max_axial_pen = max(max_axial_pen, holder_axial_pen_at(mid, a, b, c, h0, d_dot_s, prof));
+                max_axial_pen = max(max_axial_pen, holder_axial_pen_at(hi, a, b, c, h0, d_dot_s, prof));
+            }
+        }
+    }
+    return min(total_rad_ov, max_axial_pen);
+}
+
 fn eval_clearance(
     r: f32,
     v0: vec3<f32>,
@@ -302,21 +503,12 @@ fn main(
         let c = max(dot(v0_perp, v0_perp), 0.0);
 
         let r_cut = max(prof.cutting_radius_mm, 0.05);
-        let r_holder = max(prof.holder_radius_mm, r_cut);
-        let stickout = max(prof.stickout_length_mm, prof.flute_length_mm);
 
-        // Rule 4: Collet / holder collision
+        // Rule 4: Full collet nut + tapered holder cone + 1.25x upper body collision
         if (verify && (flags & POSE_FLAG_CHECK_HOLDER) != 0u) {
-            let h_int = solve_cylinder_ray_interval(a, b, c, r_holder);
-            if (h_int.valid && h_int.hi > 0.0 && h_int.lo < r_cur) {
-                let r_chk = min(r_cur, h_int.hi);
-                let h_chk = h0 + r_chk * d_dot_s;
-                if (h_chk > stickout + 0.05) {
-                    let excess = min(r_cur - max(h_int.lo, 0.0), h_chk - stickout);
-                    if (excess > 0.05) {
-                        record_violation(SLOT_HOLDER, excess, pose_index);
-                    }
-                }
+            let excess = eval_cylindrical_holder_excess(a, b, c, h0, d_dot_s, r_cur, prof);
+            if (excess > 0.05) {
+                record_violation(SLOT_HOLDER, excess, pose_index);
             }
         }
 

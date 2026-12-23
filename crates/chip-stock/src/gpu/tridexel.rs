@@ -18,8 +18,8 @@ use crate::{
         DexelSpan, FlatDexelSpan, INLINE_DEXEL_SLOTS, TriDexelStock, overflow_spilled_spans,
         pack_overflow_inline_slots,
         sweep::{
-            LinearChord3D, SweptPrimitive, decompose_chord_for_tridexel, oriented_pose_stock_aabb,
-            replay_single_ray_primitive,
+            LinearChord3D, SweptPrimitive, decompose_chord_for_tridexel,
+            oriented_pose_stock_aabb_with_reach, replay_single_ray_primitive,
         },
     },
     types::{
@@ -877,8 +877,13 @@ impl GpuTriDexelState {
                         }
                     }
                     SweptPrimitive::OrientedPose(pose) => {
-                        let Some((aabb_min, aabb_max, check_holder)) =
-                            oriented_pose_stock_aabb(pose, &tool.profile, stock_aabb, verify)
+                        let Some((aabb_min, aabb_max, check_holder, h_reach)) =
+                            oriented_pose_stock_aabb_with_reach(
+                                pose,
+                                &tool.profile,
+                                stock_aabb,
+                                verify,
+                            )
                         else {
                             continue;
                         };
@@ -899,7 +904,7 @@ impl GpuTriDexelState {
                                 pose.spindle.x as f32,
                                 pose.spindle.y as f32,
                                 pose.spindle.z as f32,
-                                0.0,
+                                h_reach as f32,
                             ],
                             sweep_and_tols: [
                                 0.0,
@@ -1023,7 +1028,7 @@ impl GpuTriDexelState {
                         let s_ax = spindle.axis();
                         if axis == s_ax {
                             let r_chk = if verify {
-                                r_cut.max(prof.holder_radius_mm)
+                                prof.max_assembly_radius_mm()
                             } else {
                                 r_cut
                             };
@@ -1776,6 +1781,10 @@ pub(crate) fn run_tridexel_pipeline_self_test(ctx: &GpuSimContext) -> Result<(),
         param1: 0.0,
         param2: 0.0,
         param3: 0.0,
+        holder_body_radius_mm: 12.5,
+        holder_cone_z0_mm: 48.0,
+        holder_cone_z1_mm: 58.0,
+        _pad1: 0.0,
     };
     let chord = GpuSweepChord {
         p0_rot: [0.0, 5.0, 5.5, 0.0],

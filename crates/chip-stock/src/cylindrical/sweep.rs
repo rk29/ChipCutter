@@ -79,7 +79,7 @@ impl CylindricalStock {
         let spindle_part = self.rotary.rotate_vector_wcs(DVec3::Z, -rot_deg);
 
         let r_cut = profile.cutting_radius_mm.max(0.05);
-        let r_holder = profile.holder_radius_mm.max(r_cut);
+        let r_holder = profile.holder_max_radius_mm().max(r_cut);
         let stickout = profile.stickout_length_mm.max(profile.flute_length_mm);
         let u_vec = self.rotary.axis_unit();
         let (u_tip, theta_tip, r_tip) = self.rotary.wcs_to_cylindrical(tip_part);
@@ -115,7 +115,8 @@ impl CylindricalStock {
 
         let u_reach = r_footprint
             + if holder_can_reach_stock {
-                (stickout + 10.0) * spindle_part.dot(u_vec).abs()
+                (self.u_max - self.u_min).max(profile.holder.cone_z1_mm + 20.0)
+                    * spindle_part.dot(u_vec).abs()
             } else {
                 profile.flute_length_mm * spindle_part.dot(u_vec).abs()
             }
@@ -190,18 +191,11 @@ impl CylindricalStock {
                 let c = (v0_sq - h0 * h0).max(0.0);
 
                 if let Some(v) = verify.as_deref_mut()
-                    && let Some((hr_lo, hr_hi)) = solve_cylinder_ray_interval(a, b, c, r_holder)
-                    && hr_hi > 0.0
-                    && hr_lo < r_cur
+                    && holder_can_reach_stock
+                    && let Some(excess) =
+                        eval_cylindrical_holder_excess(a, b, c, h0, d_dot_s, r_cur, profile)
                 {
-                    let r_chk = r_cur.min(hr_hi);
-                    let h_chk = h0 + r_chk * d_dot_s;
-                    if h_chk > stickout + 0.05 {
-                        let excess = (r_cur - hr_lo.max(0.0)).min(h_chk - stickout);
-                        if excess > 0.05 {
-                            v.violations.record_holder(excess, tip_wcs);
-                        }
-                    }
+                    v.violations.record_holder(excess, tip_wcs);
                 }
 
                 let Some((cr_lo, cr_hi)) = solve_cylinder_ray_interval(a, b, c, r_cut) else {
@@ -305,4 +299,47 @@ fn solve_cylinder_ray_interval(a: f64, b: f64, c: f64, radius: f64) -> Option<(f
             Some(((-b - sd) / a, (-b + sd) / a))
         }
     }
+}
+
+/// Evaluates exact cylindrical ray `[0, r_cur]` penetration against the full 3-zone
+/// [`chip_tools::HolderProfile`] (collet nut, tapered cone, and `1.25×` upper body to `+∞`).
+#[inline]
+fn eval_cylindrical_holder_excess(
+    a: f64,
+    b: f64,
+    c: f64,
+    h0: f64,
+    d_dot_s: f64,
+    r_cur: f64,
+    profile: &RadialCutterProfile,
+) -> Option<f64> {
+    let holder = &profile.holder;
+    let zones =
+        crate::tridexel::sweep::solve_oriented_holder_intervals(a, b, c, h0, d_dot_s, holder);
+    let mut total_rad_ov = 0.0_f64;
+    let mut max_axial_pen = 0.0_f64;
+
+    let eval_axial_pen = |r: f64| -> f64 {
+        let rho = (a * r * r + 2.0 * b * r + c).max(0.0).sqrt();
+        let h = h0 + r * d_dot_s;
+        holder
+            .min_dz_for_radius(rho)
+            .map_or(0.0, |min_dz| h - min_dz)
+    };
+
+    for (lo_raw, hi_raw) in zones.into_iter().flatten() {
+        let lo = lo_raw.max(0.0);
+        let hi = hi_raw.min(r_cur);
+        if hi > lo + 1e-6 {
+            total_rad_ov += hi - lo;
+            let mid = 0.5 * (lo + hi);
+            max_axial_pen = max_axial_pen
+                .max(eval_axial_pen(lo))
+                .max(eval_axial_pen(mid))
+                .max(eval_axial_pen(hi));
+        }
+    }
+
+    let excess = total_rad_ov.min(max_axial_pen);
+    (excess > 0.05).then_some(excess)
 }

@@ -226,7 +226,7 @@ fn eval_row_cells(py: f64, row: RowCellsMut<'_>, env: &SweepEnv<'_>) -> (bool, S
     let mut out = SpanRuleViolations::default();
     let shank_skin = (env.prof.shank_radius_mm - env.tol.radial_wall_skin_mm).max(0.0);
     let neck_skin = (env.prof.neck_radius_mm - env.tol.radial_wall_skin_mm).max(0.0);
-    let holder_skin = (env.prof.holder_radius_mm - env.tol.radial_wall_skin_mm).max(0.0);
+    let wall_skin = env.tol.radial_wall_skin_mm.max(0.0);
     let reach_mm = env.prof.effective_reach_mm();
     let oz = env.oz;
 
@@ -242,14 +242,11 @@ fn eval_row_cells(py: f64, row: RowCellsMut<'_>, env: &SweepEnv<'_>) -> (bool, S
             continue;
         }
 
-        // Check holder collision when deep enough (`r <= holder_skin`)
+        // Check full holder collision (collet nut + tapered cone + 1.25x upper body to +inf)
         if env.check_holder
             && has_stock
-            && let Some((r_axis, z_tip_min)) =
-                min_tip_z_within_radius(&env.prim, px, py, holder_skin)
-            && r_axis <= holder_skin
+            && let Some(holder_z) = eval_holder_min_z_at_xy(&env.prim, px, py, env.prof, wall_skin)
         {
-            let holder_z = z_tip_min + env.prof.stickout_length_mm;
             let pen = (oz + f64::from(zs_before)) - holder_z;
             if pen > 0.03 {
                 out.record_holder(pen, DVec3::new(px, py, holder_z));
@@ -427,6 +424,106 @@ fn min_tip_z_within_radius(prim: &SweepMotion, px: f64, py: f64, r_max: f64) -> 
                 signed_sweep_rad,
             );
             (r <= r_max).then_some((r, start.z))
+        }
+    }
+}
+
+/// Evaluates the exact minimum WCS Z height of the full revolved [`chip_tools::HolderProfile`]
+/// (collet nut, tapered cone, and `1.25×` upper body) directly above cell `(px, py)` across
+/// `prim`, inset radially by `wall_skin` (`mm`). Returns `None` if `(px, py)` stays outside
+/// `holder.body_radius_mm - wall_skin`.
+fn eval_holder_min_z_at_xy(
+    prim: &SweepMotion,
+    px: f64,
+    py: f64,
+    prof: &RadialCutterProfile,
+    wall_skin: f64,
+) -> Option<f64> {
+    let body_skin = (prof.holder.body_radius_mm - wall_skin).max(0.0);
+    if body_skin <= 0.0 {
+        return None;
+    }
+    match *prim {
+        SweepMotion::Linear { p0, p1, .. } => {
+            let dx = p1.x - p0.x;
+            let dy = p1.y - p0.y;
+            let dz = p1.z - p0.z;
+            let l2 = dx * dx + dy * dy;
+            if l2 <= 1e-12 {
+                let r = (px - p0.x).hypot(py - p0.y);
+                let h_dz = prof.holder_min_dz_for_radius(r + wall_skin)?;
+                return Some(p0.z.min(p1.z) + h_dz);
+            }
+            if dz.abs() <= 1e-8 {
+                let t = (((px - p0.x) * dx + (py - p0.y) * dy) / l2).clamp(0.0, 1.0);
+                let r = (px - (p0.x + t * dx)).hypot(py - (p0.y + t * dy));
+                let h_dz = prof.holder_min_dz_for_radius(r + wall_skin)?;
+                return Some(p0.z + h_dz);
+            }
+            let tc = ((px - p0.x) * dx + (py - p0.y) * dy) / l2;
+            let d_perp_sq = (px - (p0.x + tc * dx)).powi(2) + (py - (p0.y + tc * dy)).powi(2);
+            let r2 = body_skin * body_skin;
+            if d_perp_sq > r2 {
+                return None;
+            }
+            let dt = ((r2 - d_perp_sq) / l2).max(0.0).sqrt();
+            let t_lo = (tc - dt).max(0.0);
+            let t_hi = (tc + dt).min(1.0);
+            if t_lo > t_hi {
+                return None;
+            }
+            let mut best: Option<f64> = None;
+            let mut consider_t = |t_cand: f64| {
+                let t = t_cand.clamp(t_lo, t_hi);
+                let r = (px - (p0.x + t * dx)).hypot(py - (p0.y + t * dy));
+                if let Some(h_dz) = prof.holder_min_dz_for_radius(r + wall_skin) {
+                    let z_h = p0.z + t * dz + h_dz;
+                    best = Some(best.map_or(z_h, |prev| prev.min(z_h)));
+                }
+            };
+            consider_t(t_lo);
+            consider_t(t_hi);
+            consider_t(tc);
+
+            let nut_skin = (prof.holder.nut_radius_mm - wall_skin).max(0.0);
+            let nut_r2 = nut_skin * nut_skin;
+            if d_perp_sq <= nut_r2 {
+                let dt_n = ((nut_r2 - d_perp_sq) / l2).max(0.0).sqrt();
+                consider_t(tc - dt_n);
+                consider_t(tc + dt_n);
+            }
+            let dr_cone = (prof.holder.body_radius_mm - prof.holder.nut_radius_mm).max(1e-9);
+            let k_cot = (prof.holder.cone_z1_mm - prof.holder.cone_z0_mm) / dr_cone;
+            let denom_sq = k_cot * k_cot * l2 - dz * dz;
+            if denom_sq > 1e-12 {
+                let d_perp = d_perp_sq.max(0.0).sqrt();
+                let l_xy = l2.sqrt();
+                let t_star = tc - dz.signum() * dz.abs() * d_perp / (l_xy * denom_sq.sqrt());
+                consider_t(t_star);
+            }
+            best
+        }
+        SweepMotion::PlanarArcXY {
+            start,
+            end,
+            center_xy,
+            radius_mm,
+            a0_rad,
+            signed_sweep_rad,
+            ..
+        } => {
+            let r = planar_arc_xy_distance(
+                px,
+                py,
+                start,
+                end,
+                center_xy,
+                radius_mm,
+                a0_rad,
+                signed_sweep_rad,
+            );
+            let h_dz = prof.holder_min_dz_for_radius(r + wall_skin)?;
+            Some(start.z + h_dz)
         }
     }
 }
@@ -656,7 +753,7 @@ mod tests {
         let tool = test_flat_3175_tool();
 
         // Short sloped helical chord deep enough (`z + stickout < top_z`) to enable `check_holder`
-        // (`sweep_r = holder_radius_mm = 12.0 mm >> cutting_radius_mm = 1.5875 mm`).
+        // (`sweep_r = holder.body_radius_mm = 15.0 mm >> cutting_radius_mm = 1.5875 mm`).
         let chord = SweepChord {
             motion: SweepMotion::Linear {
                 p0: DVec3::new(35.182, 18.0, -20.821),

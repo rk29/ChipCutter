@@ -81,7 +81,7 @@ pub(crate) fn replay_single_ray_primitive(
                 let px = pu;
                 let py = pv;
                 let r_check = if verify {
-                    r_cut.max(prof.holder_radius_mm)
+                    prof.max_assembly_radius_mm()
                 } else {
                     r_cut
                 };
@@ -116,8 +116,8 @@ pub(crate) fn replay_single_ray_primitive(
                         scratch.first().map(|s| -s.min_mm)
                     };
                     if let Some(top_z) = top_cz {
-                        if dist_xy <= prof.holder_radius_mm {
-                            let holder_z = z_tip_here + prof.stickout_length_mm;
+                        if let Some(holder_dz) = prof.holder_min_dz_for_radius(dist_xy) {
+                            let holder_z = z_tip_here + holder_dz;
                             let pen = top_z - holder_z;
                             if pen > 0.05 {
                                 rv.record_holder(

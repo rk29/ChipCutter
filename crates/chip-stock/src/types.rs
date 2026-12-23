@@ -1,5 +1,7 @@
 use chip_math::{Aabb2, Aabb3, ArcPolyline2D, DVec2, DVec3, RigidFrame3};
-use chip_tools::{AnalyticCutterEnvelope, CutterEnvelopeShape, Tool, ToolAssemblyEnvelope};
+use chip_tools::{
+    AnalyticCutterEnvelope, CutterEnvelopeShape, HolderProfile, Tool, ToolAssemblyEnvelope,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -722,7 +724,7 @@ pub struct StockPlaybackCursor {
 pub struct RadialCutterProfile {
     pub cutting_radius_mm: f64,
     pub shank_radius_mm: f64,
-    pub holder_radius_mm: f64,
+    pub holder: HolderProfile,
     pub flute_length_mm: f64,
     pub stickout_length_mm: f64,
     pub overall_length_mm: f64,
@@ -768,7 +770,7 @@ impl RadialCutterProfile {
         Self {
             cutting_radius_mm: assembly.cutting_radius_mm(),
             shank_radius_mm: assembly.shank_radius_mm(),
-            holder_radius_mm: assembly.holder_nut_radius_mm,
+            holder: assembly.holder,
             flute_length_mm: assembly.flute_length_mm(),
             stickout_length_mm: assembly.stickout_length_mm,
             overall_length_mm: assembly.overall_length_mm(),
@@ -885,12 +887,31 @@ impl RadialCutterProfile {
         self.assembly.envelope.radius_at_dz(dz_mm)
     }
 
-    /// Maximum envelope radius among cutting flutes, shank, and collet/holder.
+    /// Evaluates the exact holder radius (`mm`) at axial height `dz` above the cutter tip
+    /// (`None` below `stickout_length_mm`, collet nut, linear cone, and `1.25×` upper body to `+∞`).
+    #[inline]
+    pub fn holder_radius_at_dz(&self, dz: f64) -> Option<f64> {
+        self.assembly.holder.radius_at_dz(dz)
+    }
+
+    /// Exact inverse of [`Self::holder_radius_at_dz`]: returns the lowest axial height
+    /// `dz >= stickout_length_mm` where the holder reaches radial distance `r_eff`, or `None`
+    /// if `r_eff > holder.body_radius_mm`.
+    #[inline]
+    pub fn holder_min_dz_for_radius(&self, r_eff: f64) -> Option<f64> {
+        self.assembly.holder.min_dz_for_radius(r_eff)
+    }
+
+    /// Maximum radial extent of the holder assembly (`1.25×` upper holder body radius, `mm`).
+    #[inline]
+    pub const fn holder_max_radius_mm(&self) -> f64 {
+        self.assembly.holder.body_radius_mm
+    }
+
+    /// Maximum envelope radius among cutting flutes, shank, and full collet/holder body.
     #[inline]
     pub fn max_assembly_radius_mm(&self) -> f64 {
-        self.cutting_radius_mm
-            .max(self.shank_radius_mm)
-            .max(self.holder_radius_mm)
+        self.assembly.max_assembly_radius_mm()
     }
 }
 

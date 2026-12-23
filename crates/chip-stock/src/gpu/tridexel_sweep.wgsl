@@ -104,6 +104,10 @@ struct GpuToolProfile {
     param1: f32,
     param2: f32,
     param3: f32,
+    holder_body_radius_mm: f32,
+    holder_cone_z0_mm: f32,
+    holder_cone_z1_mm: f32,
+    _pad1: f32,
 }
 
 struct GpuSweepChord {
@@ -1443,8 +1447,15 @@ fn solve_oriented_cylinder_interval(
         }
         if (valid) {
             if (abs(d_dot_s) <= 1e-10) {
-                if (h0 < h_lo || h0 > h_hi) {
+                if (h0 < h_lo || (h_hi < 1e8 && h0 > h_hi)) {
                     valid = false;
+                }
+            } else if (h_hi >= 1e8) {
+                let t0 = (h_lo - h0) / d_dot_s;
+                if (d_dot_s > 0.0) {
+                    w_lo = max(w_lo, t0);
+                } else {
+                    w_hi = min(w_hi, t0);
                 }
             } else {
                 let t0 = (h_lo - h0) / d_dot_s;
@@ -1458,6 +1469,88 @@ fn solve_oriented_cylinder_interval(
         }
     }
     return out;
+}
+
+fn holder_min_dz_for_radius(prof: GpuToolProfile, r_eff: f32) -> f32 {
+    if (r_eff < 0.0 || r_eff > prof.holder_body_radius_mm + 1e-5) {
+        return -1.0;
+    }
+    if (r_eff <= prof.holder_radius_mm + 1e-5) {
+        return prof.stickout_length_mm;
+    }
+    let dr = max(prof.holder_body_radius_mm - prof.holder_radius_mm, 1e-6);
+    let frac = clamp((r_eff - prof.holder_radius_mm) / dr, 0.0, 1.0);
+    return prof.holder_cone_z0_mm + frac * (prof.holder_cone_z1_mm - prof.holder_cone_z0_mm);
+}
+
+fn solve_oriented_cone_frustum_interval(
+    a: f32,
+    b: f32,
+    c: f32,
+    h0: f32,
+    d_dot_s: f32,
+    r0: f32,
+    r1: f32,
+    h_lo: f32,
+    h_hi: f32,
+) -> Interval1D {
+    let miss = Interval1D(false, 0.0, 0.0);
+    if (r0 <= 1e-6 || r1 <= 1e-6 || h_hi <= h_lo + 1e-6) {
+        return miss;
+    }
+    let m = (r1 - r0) / (h_hi - h_lo);
+    if (abs(d_dot_s) <= 1e-10) {
+        if (h0 < h_lo || h0 > h_hi) {
+            return miss;
+        }
+        let r_const = max(r0 + m * (h0 - h_lo), 0.0);
+        return solve_oriented_cylinder_interval(a, b, c, h0, d_dot_s, r_const, h_lo, h_hi);
+    }
+    let t0 = (h_lo - h0) / d_dot_s;
+    let t1 = (h_hi - h0) / d_dot_s;
+    let s_lo = min(t0, t1);
+    let s_hi = max(t0, t1);
+    if (s_hi <= s_lo + 1e-6) {
+        return miss;
+    }
+    let r_at_0 = r0 + m * (h0 - h_lo);
+    let dr_dw = m * d_dot_s;
+    let qa = a - dr_dw * dr_dw;
+    let qb = b - r_at_0 * dr_dw;
+    let qc = c - r_at_0 * r_at_0;
+    var w_lo = s_lo;
+    var w_hi = s_hi;
+    if (qa > 1e-10) {
+        let disc = qb * qb - qa * qc;
+        if (disc < 0.0) {
+            return miss;
+        }
+        let sd = sqrt(disc);
+        w_lo = max(s_lo, (-qb - sd) / qa);
+        w_hi = min(s_hi, (-qb + sd) / qa);
+    } else if (qa < -1e-10) {
+        let disc = qb * qb - qa * qc;
+        if (disc > 0.0) {
+            let sd = sqrt(disc);
+            let root_lo = (-qb + sd) / qa;
+            let root_hi = (-qb - sd) / qa;
+            if (dr_dw > 0.0) {
+                w_lo = max(s_lo, root_hi);
+            } else {
+                w_hi = min(s_hi, root_lo);
+            }
+        }
+    } else if (qb > 1e-10) {
+        w_hi = min(s_hi, -qc / (2.0 * qb));
+    } else if (qb < -1e-10) {
+        w_lo = max(s_lo, -qc / (2.0 * qb));
+    } else if (qc > 0.0) {
+        return miss;
+    }
+    if (w_hi > w_lo + 1e-5) {
+        return Interval1D(true, w_lo, w_hi);
+    }
+    return miss;
 }
 
 fn eval_oriented_inside(
@@ -1638,7 +1731,7 @@ fn cardinal_bbox_hits_ray(ch: GpuSweepChord, prof: GpuToolProfile, verify: bool,
     let s_sign = cardinal_sign(cardinal);
     let max_h = horizontal_cut_max_height(prof);
     if (u.axis_id == s_ax) {
-        let r_chk = select(r_cut, max(r_cut, prof.holder_radius_mm), verify) + 1e-3;
+        let r_chk = select(r_cut, max(r_cut, prof.holder_body_radius_mm), verify) + 1e-3;
         let u0 = min(axis_get(p0, u_ax), axis_get(p1, u_ax)) - r_chk;
         let u1 = max(axis_get(p0, u_ax), axis_get(p1, u_ax)) + r_chk;
         let v0 = min(axis_get(p0, v_ax), axis_get(p1, v_ax)) - r_chk;
@@ -1669,14 +1762,15 @@ fn oriented_bbox_hits_ray(ch: GpuSweepChord, prof: GpuToolProfile, verify: bool,
     let check_holder = verify && ((flags & CHORD_FLAG_CHECK_HOLDER) != 0u);
     let r_chk = select(
         select(r_cut, max(r_cut, prof.shank_radius_mm), verify),
-        max(r_cut, prof.holder_radius_mm),
+        max(r_cut, prof.holder_body_radius_mm),
         check_holder,
     ) + 1e-3;
-    let reach = select(
-        select(horizontal_cut_max_height(prof), max(prof.stickout_length_mm, prof.flute_length_mm), verify),
-        max(prof.stickout_length_mm, prof.flute_length_mm) + 40.0,
-        check_holder,
+    let base_reach = select(
+        horizontal_cut_max_height(prof),
+        max(prof.stickout_length_mm, prof.flute_length_mm),
+        verify,
     );
+    let reach = select(base_reach, max(ch.arc_params.w, base_reach), check_holder);
     let top_pt = p0 + spindle * reach;
     let bmin = min(p0, top_pt) - vec3<f32>(r_chk);
     let bmax = max(p0, top_pt) + vec3<f32>(r_chk);
@@ -1714,8 +1808,9 @@ fn verify_axial_holder_flute_neck(
     let top_span = get_local_span(ls, ls.cnt - 1u);
     let top_z = select(-ls.s0.min_local, top_span.max_local, s_sign >= 0.0);
 
-    if (dist_xy <= prof.holder_radius_mm) {
-        let holder_z = z_tip_here + prof.stickout_length_mm;
+    let holder_dz = holder_min_dz_for_radius(prof, dist_xy);
+    if (holder_dz >= 0.0) {
+        let holder_z = z_tip_here + holder_dz;
         let pen = top_z - holder_z;
         if (pen > 0.05) {
             record_violation(SLOT_HOLDER, pen, chord_index, local_ray_idx, s_sign * holder_z);
@@ -1830,7 +1925,7 @@ fn main(
             let mp1 = vec3<f32>(axis_get(p1, u_ax), axis_get(p1, v_ax), s_sign * axis_get(p1, s_ax));
             let px = pu;
             let py = pv;
-            let r_chk = select(r_cut, max(r_cut, prof.holder_radius_mm), verify) + 1e-3;
+            let r_chk = select(r_cut, max(r_cut, prof.holder_body_radius_mm), verify) + 1e-3;
             if (px < min(mp0.x, mp1.x) - r_chk || px > max(mp0.x, mp1.x) + r_chk
                 || py < min(mp0.y, mp1.y) - r_chk || py > max(mp0.y, mp1.y) + r_chk) {
                 continue;
@@ -2006,7 +2101,7 @@ fn main_threadmill(
             let mp1 = vec3<f32>(axis_get(p1, u_ax), axis_get(p1, v_ax), s_sign * axis_get(p1, s_ax));
             let px = pu;
             let py = pv;
-            let r_chk = select(r_cut, max(r_cut, prof.holder_radius_mm), verify) + 1e-3;
+            let r_chk = select(r_cut, max(r_cut, prof.holder_body_radius_mm), verify) + 1e-3;
             if (px < min(mp0.x, mp1.x) - r_chk || px > max(mp0.x, mp1.x) + r_chk
                 || py < min(mp0.y, mp1.y) - r_chk || py > max(mp0.y, mp1.y) + r_chk) {
                 continue;
@@ -2321,14 +2416,50 @@ fn main_oriented(
         if (verify) {
             let stickout = max(prof.stickout_length_mm, prof.flute_length_mm);
             if ((flags & CHORD_FLAG_CHECK_HOLDER) != 0u) {
-                let h_iv = solve_oriented_cylinder_interval(
-                    a, b, c, h0, d_dot_s, prof.holder_radius_mm, stickout, stickout + 40.0,
+                var pen: f32 = 0.0;
+                var hit_w: f32 = 0.0;
+                var has_hit = false;
+                let h_nut = solve_oriented_cylinder_interval(
+                    a, b, c, h0, d_dot_s, prof.holder_radius_mm, prof.stickout_length_mm, prof.holder_cone_z0_mm,
                 );
-                if (h_iv.valid) {
-                    let pen = query_overlap_local(ls, h_iv.lo, h_iv.hi);
-                    if (pen > 0.05) {
-                        record_violation(SLOT_HOLDER, pen, chord_index, local_ray_idx, h_iv.lo);
+                if (h_nut.valid) {
+                    let ov = query_overlap_local(ls, h_nut.lo, h_nut.hi);
+                    if (ov > 0.0) {
+                        pen = pen + ov;
+                        hit_w = h_nut.lo;
+                        has_hit = true;
                     }
+                }
+                let h_cone = solve_oriented_cone_frustum_interval(
+                    a, b, c, h0, d_dot_s,
+                    prof.holder_radius_mm, prof.holder_body_radius_mm,
+                    prof.holder_cone_z0_mm, prof.holder_cone_z1_mm,
+                );
+                if (h_cone.valid) {
+                    let ov = query_overlap_local(ls, h_cone.lo, h_cone.hi);
+                    if (ov > 0.0) {
+                        pen = pen + ov;
+                        if (!has_hit) {
+                            hit_w = h_cone.lo;
+                            has_hit = true;
+                        }
+                    }
+                }
+                let h_body = solve_oriented_cylinder_interval(
+                    a, b, c, h0, d_dot_s, prof.holder_body_radius_mm, prof.holder_cone_z1_mm, 1e9,
+                );
+                if (h_body.valid) {
+                    let ov = query_overlap_local(ls, h_body.lo, h_body.hi);
+                    if (ov > 0.0) {
+                        pen = pen + ov;
+                        if (!has_hit) {
+                            hit_w = h_body.lo;
+                            has_hit = true;
+                        }
+                    }
+                }
+                if (pen > 0.05) {
+                    record_violation(SLOT_HOLDER, pen, chord_index, local_ray_idx, hit_w);
                 }
             }
             if (!is_rapid) {

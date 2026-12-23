@@ -1,7 +1,5 @@
 use chip_math::DisplayUnit;
-use chip_tools::{
-    AnalyticCutterEnvelope, CutterGeometry, ProfileExtent, ProfileStation, ProfileZone, Tool,
-};
+use chip_tools::{CutterGeometry, ProfileStation, ProfileZone, Tool, ToolAssemblyEnvelope};
 
 use crate::widgets::{INPUT_COL_WIDTH, drag_angle_deg, drag_length_mm, grid_row, inspector_grid};
 
@@ -893,15 +891,14 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
     }
 }
 
-/// Returns the canonical revolved half-profile stations `(r_mm, z_mm, zone)` for `tool`
-/// over its full overall length (`ProfileExtent::OverallLength`), shared by the 2D schematic
+/// Returns the canonical full-assembly revolved half-profile stations `(r_mm, z_mm, zone)` for
+/// `tool` (cutting flutes, relieved neck, exposed shank up to `stickout_length_mm`, plus canonical
+/// [`ProfileZone::Holder`] collet nut, tapered cone, and upper body), shared by the 2D schematic
 /// renderer and geometric parity tests.
 #[must_use]
 pub fn canonical_2d_schematic_stations_mm(tool: &Tool) -> Vec<ProfileStation> {
-    AnalyticCutterEnvelope::from_geometry(&tool.geometry).revolved_profile(
-        ProfileExtent::OverallLength,
-        CANONICAL_SCHEMATIC_ARC_SEGMENTS,
-    )
+    ToolAssemblyEnvelope::from_tool(tool)
+        .revolved_assembly_profile(CANONICAL_SCHEMATIC_ARC_SEGMENTS)
 }
 
 /// Groups the canonical 2D revolved profile of `tool` into closed left/right mirrored millimeter
@@ -961,7 +958,8 @@ fn schematic_callout_lines(tool: &Tool) -> Vec<String> {
     let loc = tool.geometry.flute_length_mm();
     let oal = tool.geometry.overall_length_mm();
     let shk = tool.geometry.shank_diameter_mm();
-    let mut lines = Vec::with_capacity(6);
+    let stick = tool.stickout_length_mm;
+    let mut lines = Vec::with_capacity(7);
     match tool.geometry {
         CutterGeometry::TaperedBallEndmill {
             tip_diameter_mm,
@@ -1065,6 +1063,7 @@ fn schematic_callout_lines(tool: &Tool) -> Vec<String> {
             lines.push(format!("Shk:   {}", fmt_schematic_dim(shk, u)));
         }
     }
+    lines.push(format!("Stick: {}", fmt_schematic_dim(stick, u)));
     lines
 }
 
@@ -1127,11 +1126,14 @@ pub(crate) fn draw_cutter_schematic(ui: &mut egui::Ui, tool: &Tool) {
     let neck_edge = egui::Color32::from_rgb(118, 126, 138);
     let shank_fill = egui::Color32::from_rgb(122, 130, 142);
     let shank_edge = egui::Color32::from_rgb(88, 95, 106);
+    let holder_fill = egui::Color32::from_rgb(62, 70, 82);
+    let holder_edge = egui::Color32::from_rgb(40, 46, 56);
 
     let zone_style = |zone: ProfileZone| match zone {
         ProfileZone::Cutting => (flute_fill, flute_edge),
         ProfileZone::Neck => (neck_fill, neck_edge),
         ProfileZone::Shank => (shank_fill, shank_edge),
+        ProfileZone::Holder => (holder_fill, holder_edge),
     };
 
     // Fill each contiguous axial station pair as an exact convex horizontal trapezoid/triangle
@@ -1208,5 +1210,67 @@ pub(crate) fn draw_cutter_schematic(ui: &mut egui::Ui, tool: &Tool) {
             tok.text_secondary,
         );
         text_y += line_h;
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod schematic_holder_tests {
+    use chip_tools::{
+        ProfileZone, ToolAssemblyEnvelope, default_starter_tool_library, starter_undercut_tools,
+    };
+
+    use super::*;
+
+    #[test]
+    fn schematic_holder_silhouette_matches_revolved_assembly_profile_within_0_01_mm() {
+        let mut catalog = default_starter_tool_library().tools;
+        catalog.extend(starter_undercut_tools());
+
+        for tool in &catalog {
+            let asm = ToolAssemblyEnvelope::from_tool(tool);
+            let expected = asm.revolved_assembly_profile(CANONICAL_SCHEMATIC_ARC_SEGMENTS);
+            let actual = canonical_2d_schematic_stations_mm(tool);
+            assert_eq!(actual.len(), expected.len());
+            for (a, e) in actual.iter().zip(expected.iter()) {
+                assert_eq!(a.zone, e.zone);
+                assert!(
+                    (a.r_mm - e.r_mm).abs() <= 0.01 && (a.z_mm - e.z_mm).abs() <= 0.01,
+                    "'{}': schematic station {a:?} diverged from assembly profile {e:?}",
+                    tool.name
+                );
+            }
+
+            let polys = build_schematic_zone_polygons(tool);
+            let holder_poly = polys
+                .iter()
+                .find(|(z, _)| *z == ProfileZone::Holder)
+                .map(|(_, p)| p)
+                .expect("2D schematic must emit a ProfileZone::Holder polygon");
+            let max_x = holder_poly.iter().map(|&(x, _)| x).fold(0.0_f64, f64::max);
+            let min_z = holder_poly
+                .iter()
+                .map(|&(_, z)| z)
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                (max_x - asm.holder.body_radius_mm).abs() <= 0.01,
+                "'{}': 2D holder silhouette max radius {max_x:.4} != body_r {:.4}",
+                tool.name,
+                asm.holder.body_radius_mm
+            );
+            assert!(
+                (min_z - asm.holder.stickout_length_mm).abs() <= 0.01,
+                "'{}': 2D holder silhouette starts at z={min_z:.4} != stickout {:.4}",
+                tool.name,
+                asm.holder.stickout_length_mm
+            );
+
+            let callouts = schematic_callout_lines(tool);
+            assert!(
+                callouts.iter().any(|line| line.starts_with("Stick:")),
+                "'{}': schematic callouts missing Stickout line: {callouts:?}",
+                tool.name
+            );
+        }
     }
 }

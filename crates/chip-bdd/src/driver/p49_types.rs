@@ -5,6 +5,7 @@ use chip_gui::SimToolMesh;
 use chip_math::DVec2;
 use chip_tools::{
     AnalyticCutterEnvelope, CutterGeometry, FusionImportReport, ProfileStation, ProfileZone, Tool,
+    ToolAssemblyEnvelope,
 };
 
 use crate::{
@@ -135,7 +136,8 @@ pub fn measure_2d_schematic_max_deviation_mm(tool: &Tool, stations: &[ProfileSta
     if stations.len() < 2 {
         return f64::INFINITY;
     }
-    let env = AnalyticCutterEnvelope::from_geometry(&tool.geometry);
+    let asm = ToolAssemblyEnvelope::from_tool(tool);
+    let env = asm.envelope;
     let mut max_err = 0.0_f64;
     for st in stations {
         if !st.r_mm.is_finite() || !st.z_mm.is_finite() {
@@ -161,6 +163,19 @@ pub fn measure_2d_schematic_max_deviation_mm(tool: &Tool, stations: &[ProfileSta
                         .unwrap_or(env.shank_radius_mm())
                 } else {
                     env.shank_radius_mm()
+                }
+            }
+            ProfileZone::Holder => {
+                if st.r_mm <= 1e-6 {
+                    0.0
+                } else if (st.z_mm - asm.holder.stickout_length_mm).abs() <= 1e-5
+                    && (st.r_mm - asm.holder.nut_radius_mm).abs() > 1e-5
+                {
+                    // Flat collet step start at z = stickout_length_mm connects seamlessly to shank/cutter top.
+                    env.assembly_radius_at_dz(st.z_mm)
+                        .unwrap_or(env.shank_radius_mm())
+                } else {
+                    asm.holder_radius_at_dz(st.z_mm)
                 }
             }
         };

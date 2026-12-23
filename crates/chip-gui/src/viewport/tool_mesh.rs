@@ -1,5 +1,5 @@
-use chip_stock::{RadialCutterProfile, SimColoredVertex};
-use chip_tools::{ProfileExtent, ProfileZone, Tool};
+use chip_stock::SimColoredVertex;
+use chip_tools::{ProfileZone, Tool, ToolAssemblyEnvelope};
 
 /// Canonical arc subdivision count used when revolving curved cutter profiles into 3D meshes.
 pub const CANONICAL_TOOL_MESH_ARC_SEGMENTS: usize = 24;
@@ -12,19 +12,19 @@ pub struct SimToolMesh {
 }
 
 /// Builds a 3D surface-of-revolution mesh for `tool` (`tip = (0, 0, 0)`, spindle up = `+Z`)
-/// directly from canonical [`chip_tools::AnalyticCutterEnvelope::revolved_profile`].
+/// directly from canonical [`chip_tools::ToolAssemblyEnvelope::revolved_assembly_profile`].
 ///
 /// Distinct colors distinguish:
 /// 1. **Cutting Flutes / V-Tooth Band** (`ProfileZone::Cutting`)
 /// 2. **Relieved Neck** (`ProfileZone::Neck`)
 /// 3. **Non-Cutting Shank** (`ProfileZone::Shank`)
-/// 4. **Collet Nut & Holder Cone** (`> stickout_length`)
+/// 4. **Collet Nut, Holder Cone & Upper Body** (`ProfileZone::Holder`, flat step at `stickout_length_mm`)
 pub fn build_cutter_assembly_mesh(
     tool: &Tool,
     radial_slices: u32,
     crash_highlight: bool,
 ) -> SimToolMesh {
-    let prof = RadialCutterProfile::from_tool(tool);
+    let asm = ToolAssemblyEnvelope::from_tool(tool);
     let slices = radial_slices.clamp(12, 96) as usize;
 
     let (flute_color, neck_color, shank_color, holder_color) = if crash_highlight {
@@ -43,12 +43,7 @@ pub fn build_cutter_assembly_mesh(
         )
     };
 
-    let stations = prof.envelope().revolved_profile(
-        ProfileExtent::Stickout {
-            stickout_length_mm: prof.stickout_length_mm,
-        },
-        CANONICAL_TOOL_MESH_ARC_SEGMENTS,
-    );
+    let stations = asm.revolved_assembly_profile(CANONICAL_TOOL_MESH_ARC_SEGMENTS);
 
     let mut mesh = SimToolMesh::default();
     let mut start = 0usize;
@@ -62,6 +57,7 @@ pub fn build_cutter_assembly_mesh(
             ProfileZone::Cutting => flute_color,
             ProfileZone::Neck => neck_color,
             ProfileZone::Shank => shank_color,
+            ProfileZone::Holder => holder_color,
         };
         let pts: Vec<(f64, f64)> = stations[start..end]
             .iter()
@@ -70,26 +66,6 @@ pub fn build_cutter_assembly_mesh(
         append_revolved_strip(&mut mesh, &pts, slices, color);
         start = end;
     }
-
-    let (top_r, stickout_z) = stations
-        .last()
-        .map_or((prof.shank_radius_mm, prof.stickout_length_mm), |st| {
-            (st.r_mm, st.z_mm)
-        });
-    let asm = prof.assembly();
-    let nut_r = asm.holder_nut_radius_mm;
-    let body_r = asm.holder_body_radius_mm;
-    let cone_z0 = stickout_z + (asm.holder_cone_z0 - asm.stickout_length_mm);
-    let cone_z1 = stickout_z + (asm.holder_cone_z1 - asm.stickout_length_mm);
-    let holder_pts = vec![
-        (top_r, stickout_z),
-        (nut_r, stickout_z + 6.0),
-        (nut_r, cone_z0),
-        (body_r, cone_z1),
-        (body_r, cone_z1 + 14.0),
-        (0.0, cone_z1 + 14.0),
-    ];
-    append_revolved_strip(&mut mesh, &holder_pts, slices, holder_color);
     mesh
 }
 
@@ -151,6 +127,7 @@ fn append_revolved_strip(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use chip_math::{DisplayUnit, approx_eq};
+    use chip_stock::RadialCutterProfile;
     use chip_tools::{
         CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, default_starter_tool_library,
         starter_undercut_tools,
@@ -504,5 +481,99 @@ mod tests {
             }),
             "5 deg tapered ball mesh must contain exact tangent join vertex (r_tan={r_tan:.4}, z_tan={z_tan:.4})"
         );
+    }
+
+    #[test]
+    fn revolved_mesh_holder_has_flat_stickout_step_and_matches_assembly_envelope_within_0_01_mm() {
+        let holder_color = [0.24_f32, 0.27, 0.32, 1.0];
+        let mut catalog = default_starter_tool_library().tools;
+        catalog.extend(starter_undercut_tools());
+
+        for tool in &catalog {
+            let asm = ToolAssemblyEnvelope::from_tool(tool);
+            let mesh = build_cutter_assembly_mesh(tool, 32, false);
+            let stickout_z = asm.holder.stickout_length_mm;
+            let nut_r = asm.holder.nut_radius_mm;
+            let body_r = asm.holder.body_radius_mm;
+            let cone_z0 = asm.holder.cone_z0_mm;
+            let cone_z1 = asm.holder.cone_z1_mm;
+            let top_z = asm.holder.visual_body_top_z_mm;
+
+            // Exact flat step at z = stickout_z: mesh MUST reach full nut_r at stickout_z
+            // with zero phantom 6 mm collet chamfer gap.
+            let max_r_at_stickout = mesh
+                .vertices
+                .iter()
+                .filter(|v| {
+                    v.color_rgba == holder_color
+                        && (f64::from(v.pos_mm[2]) - stickout_z).abs() < 1e-3
+                })
+                .map(|v| f64::from(v.pos_mm[0]).hypot(f64::from(v.pos_mm[1])))
+                .fold(0.0_f64, f64::max);
+            assert!(
+                (max_r_at_stickout - nut_r).abs() <= 0.01,
+                "'{}': at z=stickout ({stickout_z:.2}), 3D mesh holder max r={max_r_at_stickout:.4} != nut_r={nut_r:.4}",
+                tool.name
+            );
+
+            // Sample outer radius along the entire assembly: flutes, neck, shank, nut, cone, upper body
+            let sample_mesh_outer_r = |z: f64| -> Option<f64> {
+                let mut best: Option<f64> = None;
+                for tri in mesh.indices.as_chunks::<3>().0 {
+                    let vs = [
+                        &mesh.vertices[tri[0] as usize],
+                        &mesh.vertices[tri[1] as usize],
+                        &mesh.vertices[tri[2] as usize],
+                    ];
+                    for (ia, ib) in [(0, 1), (1, 2), (2, 0)] {
+                        let a = vs[ia];
+                        let b = vs[ib];
+                        let za = f64::from(a.pos_mm[2]);
+                        let zb = f64::from(b.pos_mm[2]);
+                        if z < za.min(zb) - 1e-4 || z > za.max(zb) + 1e-4 {
+                            continue;
+                        }
+                        let r = if (zb - za).abs() <= 1e-6 {
+                            f64::from(a.pos_mm[0])
+                                .hypot(f64::from(a.pos_mm[1]))
+                                .max(f64::from(b.pos_mm[0]).hypot(f64::from(b.pos_mm[1])))
+                        } else {
+                            let t = ((z - za) / (zb - za)).clamp(0.0, 1.0);
+                            let x = f64::from(a.pos_mm[0])
+                                + t * (f64::from(b.pos_mm[0]) - f64::from(a.pos_mm[0]));
+                            let y = f64::from(a.pos_mm[1])
+                                + t * (f64::from(b.pos_mm[1]) - f64::from(a.pos_mm[1]));
+                            x.hypot(y)
+                        };
+                        best = Some(best.map_or(r, |prev| prev.max(r)));
+                    }
+                }
+                best
+            };
+
+            let holder_probes = [
+                stickout_z + 0.1,
+                stickout_z + 3.0,
+                stickout_z + 9.0,
+                cone_z0,
+                0.5 * (cone_z0 + cone_z1),
+                cone_z1,
+                top_z - 0.5,
+            ];
+            for z in holder_probes {
+                let expected = asm.radius_at_dz(z).unwrap();
+                let actual = sample_mesh_outer_r(z).unwrap();
+                assert!(
+                    (actual - expected).abs() <= 0.01,
+                    "'{}': 3D mesh holder radius at z={z:.2} is {actual:.4}, expected {expected:.4}",
+                    tool.name
+                );
+            }
+            assert!(
+                (sample_mesh_outer_r(cone_z1 + 5.0).unwrap() - body_r).abs() <= 0.01,
+                "'{}': upper holder body must match body_r={body_r:.4}",
+                tool.name
+            );
+        }
     }
 }

@@ -46,8 +46,9 @@ pub const POSE_FLAG_RAPID: u32 = 1 << 0;
 pub const POSE_FLAG_VERIFY: u32 = 1 << 1;
 pub const POSE_FLAG_CHECK_HOLDER: u32 = 1 << 2;
 
-/// Compact 64-byte (`4 × 16B`) GPU encoding of [`crate::types::SweepToolSpec`] /
-/// [`chip_tools::AnalyticCutterEnvelope`] covering all 10 analytic cutter envelope shapes.
+/// Compact 80-byte (`5 × 16B`) GPU encoding of [`crate::types::SweepToolSpec`] /
+/// [`chip_tools::ToolAssemblyEnvelope`] covering all 10 analytic cutter envelope shapes and the
+/// full canonical [`chip_tools::HolderProfile`] (collet nut, tapered cone, and `1.25×` upper body).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuToolProfile {
@@ -58,6 +59,7 @@ pub struct GpuToolProfile {
 
     pub cutting_radius_mm: f32,
     pub shank_radius_mm: f32,
+    /// Collet nut radius (`HolderProfile::nut_radius_mm`).
     pub holder_radius_mm: f32,
     pub flute_length_mm: f32,
 
@@ -99,6 +101,14 @@ pub struct GpuToolProfile {
     /// - `ThreadMill`: `tan_half_thread_angle`
     /// - `Dovetail`: `top_radius_mm`
     pub param3: f32,
+
+    /// Upper holder body radius (`HolderProfile::body_radius_mm`, `1.25×` collet nut).
+    pub holder_body_radius_mm: f32,
+    /// Axial height above tip where the holder cone begins (`HolderProfile::cone_z0_mm`).
+    pub holder_cone_z0_mm: f32,
+    /// Axial height above tip where the holder cone reaches `holder_body_radius_mm` (`HolderProfile::cone_z1_mm`).
+    pub holder_cone_z1_mm: f32,
+    pub _pad1: f32,
 }
 
 impl GpuToolProfile {
@@ -238,7 +248,7 @@ impl GpuToolProfile {
             _pad0: 0,
             cutting_radius_mm: prof.cutting_radius_mm as f32,
             shank_radius_mm: prof.shank_radius_mm as f32,
-            holder_radius_mm: prof.holder_radius_mm as f32,
+            holder_radius_mm: prof.holder.nut_radius_mm as f32,
             flute_length_mm: prof.flute_length_mm as f32,
             effective_reach_mm: prof.effective_reach_mm() as f32,
             stickout_length_mm: prof.stickout_length_mm as f32,
@@ -248,6 +258,10 @@ impl GpuToolProfile {
             param1,
             param2,
             param3,
+            holder_body_radius_mm: prof.holder.body_radius_mm as f32,
+            holder_cone_z0_mm: prof.holder.cone_z0_mm as f32,
+            holder_cone_z1_mm: prof.holder.cone_z1_mm as f32,
+            _pad1: 0.0,
         }
     }
 }
@@ -605,13 +619,14 @@ mod tests {
 
     #[test]
     fn gpu_struct_layouts_are_16_byte_aligned_and_match_wgsl_offsets() {
-        assert_eq!(size_of::<GpuToolProfile>(), 64);
+        assert_eq!(size_of::<GpuToolProfile>(), 80);
         assert_eq!(size_of::<GpuToolProfile>() % 16, 0);
         assert_eq!(align_of::<GpuToolProfile>(), 4);
         assert_eq!(offset_of!(GpuToolProfile, shape_kind), 0);
         assert_eq!(offset_of!(GpuToolProfile, cutting_radius_mm), 16);
         assert_eq!(offset_of!(GpuToolProfile, effective_reach_mm), 32);
         assert_eq!(offset_of!(GpuToolProfile, param0), 48);
+        assert_eq!(offset_of!(GpuToolProfile, holder_body_radius_mm), 64);
 
         assert_eq!(size_of::<GpuSweepChord>(), 80);
         assert_eq!(size_of::<GpuSweepChord>() % 16, 0);
@@ -672,7 +687,7 @@ mod tests {
     }
 
     #[test]
-    fn gpu_tool_profile_packs_tapered_ball_and_reconciled_conical_in_64_bytes() {
+    fn gpu_tool_profile_packs_tapered_ball_reconciled_conical_and_full_holder_in_80_bytes() {
         use chip_math::DisplayUnit;
         use chip_tools::{CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId};
 
@@ -717,6 +732,10 @@ mod tests {
         assert!((f64::from(tb_gpu.param2) - 0.5 * (1.0 - a.sin())).abs() < 1e-6);
         assert!((f64::from(tb_gpu.param3) - 0.5 * a.cos()).abs() < 1e-6);
         assert!((f64::from(tb_gpu.cutting_radius_mm) - 1.5875).abs() < 1e-5);
+        assert!((f64::from(tb_gpu.holder_radius_mm) - 12.0).abs() < 1e-5);
+        assert!((f64::from(tb_gpu.holder_body_radius_mm) - 15.0).abs() < 1e-5);
+        assert!((f64::from(tb_gpu.holder_cone_z0_mm) - 42.0).abs() < 1e-5);
+        assert!((f64::from(tb_gpu.holder_cone_z1_mm) - 52.0).abs() < 1e-5);
 
         // Short-flute 20-deg V-bit whose nominal diameter exceeds tip + 2 * L_f * tan(10 deg)
         let v_spec = make_spec(CutterGeometry::ChamferMill {

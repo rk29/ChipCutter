@@ -857,7 +857,7 @@ impl TriDexelStock {
         let mapped = cardinal_axial_chord(axis, spindle_sign, chord);
         let r_cut = ctx.prof.cutting_radius_mm;
         let r_check = if verify {
-            r_cut.max(ctx.prof.holder_radius_mm)
+            ctx.prof.max_assembly_radius_mm()
         } else {
             r_cut
         };
@@ -947,8 +947,8 @@ impl TriDexelStock {
                             scratch.first().map(|s| -s.min_mm)
                         };
                         if let Some(top_z) = top_cz {
-                            if dist_xy <= ctx.prof.holder_radius_mm {
-                                let holder_z = z_tip_here + ctx.prof.stickout_length_mm;
+                            if let Some(holder_dz) = ctx.prof.holder_min_dz_for_radius(dist_xy) {
+                                let holder_z = z_tip_here + holder_dz;
                                 let pen = top_z - holder_z;
                                 if pen > 0.05 {
                                     let loc = ctx.to_diag_wcs(axis.from_uvw(

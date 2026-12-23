@@ -60,6 +60,10 @@ struct GpuToolProfile {
     param1: f32,
     param2: f32,
     param3: f32,
+    holder_body_radius_mm: f32,
+    holder_cone_z0_mm: f32,
+    holder_cone_z1_mm: f32,
+    _pad1: f32,
 }
 
 struct GpuSweepChord {
@@ -85,6 +89,11 @@ struct TipRadiusHit {
     valid: bool,
     r_axis: f32,
     z_tip_min: f32,
+}
+
+struct HolderHit {
+    valid: bool,
+    z_holder: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: HeightfieldUniforms;
@@ -308,6 +317,127 @@ fn min_tip_z_within_radius(ch: GpuSweepChord, px: f32, py: f32, r_max: f32) -> T
     return TipRadiusHit(true, r_min, z_min);
 }
 
+fn holder_min_dz_for_radius(prof: GpuToolProfile, r_eff: f32) -> f32 {
+    if (r_eff < 0.0 || r_eff > prof.holder_body_radius_mm + 1e-5) {
+        return -1.0;
+    }
+    if (r_eff <= prof.holder_radius_mm + 1e-5) {
+        return prof.stickout_length_mm;
+    }
+    let dr = max(prof.holder_body_radius_mm - prof.holder_radius_mm, 1e-6);
+    let frac = clamp((r_eff - prof.holder_radius_mm) / dr, 0.0, 1.0);
+    return prof.holder_cone_z0_mm + frac * (prof.holder_cone_z1_mm - prof.holder_cone_z0_mm);
+}
+
+fn eval_holder_min_z_at_xy(
+    ch: GpuSweepChord,
+    px: f32,
+    py: f32,
+    prof: GpuToolProfile,
+    wall_skin: f32,
+) -> HolderHit {
+    let miss = HolderHit(false, 0.0);
+    let body_skin = max(prof.holder_body_radius_mm - wall_skin, 0.0);
+    if (body_skin <= 0.0) {
+        return miss;
+    }
+    let is_arc = (ch.info.z & CHORD_FLAG_PLANAR_ARC_XY) != 0u;
+    if (is_arc) {
+        let r = planar_arc_xy_distance(px, py, ch);
+        let h_dz = holder_min_dz_for_radius(prof, r + wall_skin);
+        if (h_dz < 0.0) {
+            return miss;
+        }
+        return HolderHit(true, ch.p0_rot.z + h_dz);
+    }
+
+    let dx = ch.p1_rot.x - ch.p0_rot.x;
+    let dy = ch.p1_rot.y - ch.p0_rot.y;
+    let dz = ch.p1_rot.z - ch.p0_rot.z;
+    let l2 = dx * dx + dy * dy;
+    if (l2 <= 1e-10) {
+        let r = length(vec2<f32>(px - ch.p0_rot.x, py - ch.p0_rot.y));
+        let h_dz = holder_min_dz_for_radius(prof, r + wall_skin);
+        if (h_dz < 0.0) {
+            return miss;
+        }
+        return HolderHit(true, min(ch.p0_rot.z, ch.p1_rot.z) + h_dz);
+    }
+    if (abs(dz) <= 1e-6) {
+        let t = clamp(((px - ch.p0_rot.x) * dx + (py - ch.p0_rot.y) * dy) / l2, 0.0, 1.0);
+        let r = length(vec2<f32>(
+            px - (ch.p0_rot.x + t * dx),
+            py - (ch.p0_rot.y + t * dy),
+        ));
+        let h_dz = holder_min_dz_for_radius(prof, r + wall_skin);
+        if (h_dz < 0.0) {
+            return miss;
+        }
+        return HolderHit(true, ch.p0_rot.z + h_dz);
+    }
+
+    let tc = ((px - ch.p0_rot.x) * dx + (py - ch.p0_rot.y) * dy) / l2;
+    let rx = px - (ch.p0_rot.x + tc * dx);
+    let ry = py - (ch.p0_rot.y + tc * dy);
+    let d_perp_sq = rx * rx + ry * ry;
+    let r2 = body_skin * body_skin;
+    if (d_perp_sq > r2) {
+        return miss;
+    }
+    let dt = sqrt(max((r2 - d_perp_sq) / l2, 0.0));
+    let t_lo = max(tc - dt, 0.0);
+    let t_hi = min(tc + dt, 1.0);
+    if (t_lo > t_hi) {
+        return miss;
+    }
+
+    var best_valid = false;
+    var best_z: f32 = 1e30;
+    let nut_skin = max(prof.holder_radius_mm - wall_skin, 0.0);
+    let nut_r2 = nut_skin * nut_skin;
+    let has_nut = d_perp_sq <= nut_r2;
+    let dt_n = select(0.0, sqrt(max((nut_r2 - d_perp_sq) / l2, 0.0)), has_nut);
+    let dr_cone = max(prof.holder_body_radius_mm - prof.holder_radius_mm, 1e-6);
+    let k_cot = (prof.holder_cone_z1_mm - prof.holder_cone_z0_mm) / dr_cone;
+    let denom_sq = k_cot * k_cot * l2 - dz * dz;
+    var t_star = tc;
+    if (denom_sq > 1e-10) {
+        let d_perp = sqrt(max(d_perp_sq, 0.0));
+        let l_xy = sqrt(l2);
+        let dz_sign = select(-1.0, 1.0, dz >= 0.0);
+        t_star = tc - dz_sign * abs(dz) * d_perp / (l_xy * sqrt(denom_sq));
+    }
+
+    for (var s: u32 = 0u; s < 6u; s = s + 1u) {
+        var t_cand = t_lo;
+        if (s == 1u) {
+            t_cand = t_hi;
+        } else if (s == 2u) {
+            t_cand = tc;
+        } else if (s == 3u) {
+            t_cand = tc - dt_n;
+        } else if (s == 4u) {
+            t_cand = tc + dt_n;
+        } else if (s == 5u) {
+            t_cand = t_star;
+        }
+        let t = clamp(t_cand, t_lo, t_hi);
+        let r = length(vec2<f32>(
+            px - (ch.p0_rot.x + t * dx),
+            py - (ch.p0_rot.y + t * dy),
+        ));
+        let h_dz = holder_min_dz_for_radius(prof, r + wall_skin);
+        if (h_dz >= 0.0) {
+            let z_h = ch.p0_rot.z + t * dz + h_dz;
+            if (!best_valid || z_h < best_z) {
+                best_valid = true;
+                best_z = z_h;
+            }
+        }
+    }
+    return HolderHit(best_valid, best_z);
+}
+
 fn eval_cutter_at_xy(ch: GpuSweepChord, px: f32, py: f32, prof: GpuToolProfile) -> CutterHit {
     var miss = CutterHit(false, 0.0, 0.0, 0.0);
     let is_arc = (ch.info.z & CHORD_FLAG_PLANAR_ARC_XY) != 0u;
@@ -514,18 +644,16 @@ fn main(
         let r_inner_skin = max(prof.cutting_radius_mm - wall_skin, 0.0);
         let shank_skin = max(prof.shank_radius_mm - wall_skin, 0.0);
         let neck_skin = max(prof.neck_radius_mm - wall_skin, 0.0);
-        let holder_skin = max(prof.holder_radius_mm - wall_skin, 0.0);
         let reach_mm = prof.effective_reach_mm;
         let chord_index = ch.info.w;
 
-        // Rule 4: Collet / holder collision
+        // Rule 4: Full collet nut + tapered holder cone + 1.25x upper body collision
         if (check_holder && has_stock) {
-            let h_hit = min_tip_z_within_radius(ch, px, py, holder_skin);
-            if (h_hit.valid && h_hit.r_axis <= holder_skin) {
-                let holder_z = h_hit.z_tip_min + prof.stickout_length_mm;
-                let pen = zs - holder_z;
+            let h_hit = eval_holder_min_z_at_xy(ch, px, py, prof, wall_skin);
+            if (h_hit.valid) {
+                let pen = zs - h_hit.z_holder;
                 if (pen > 0.03) {
-                    record_violation(SLOT_HOLDER, pen, chord_index, idx, holder_z);
+                    record_violation(SLOT_HOLDER, pen, chord_index, idx, h_hit.z_holder);
                 }
             }
         }

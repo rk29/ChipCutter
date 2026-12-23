@@ -3,6 +3,7 @@
 //! (Heightmap, Tri-Dexel, and Cylindrical stock removal & verification), and `chip-gui`
 //! (2D Tool Library schematics & 3D viewport cutter meshes via [`AnalyticCutterEnvelope::revolved_profile`]).
 
+mod holder;
 mod profile;
 #[cfg(test)]
 mod tests;
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{CutterGeometry, Tool};
 
+pub use holder::HolderProfile;
 pub use profile::{ProfileExtent, ProfileStation, ProfileZone};
 
 /// Canonical shape classification of an [`AnalyticCutterEnvelope`] in `f64` millimeters.
@@ -1656,6 +1658,7 @@ impl ToolAssemblyPart {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolAssemblyEnvelope {
     pub envelope: AnalyticCutterEnvelope,
+    pub holder: HolderProfile,
     pub stickout_length_mm: f64,
     pub holder_nut_radius_mm: f64,
     pub holder_body_radius_mm: f64,
@@ -1672,11 +1675,12 @@ impl ToolAssemblyEnvelope {
         let envelope = AnalyticCutterEnvelope::from_geometry(&tool.geometry);
         let flute_length_mm = envelope.flute_length_mm();
         let stickout_length_mm = tool.stickout_length_mm.max(flute_length_mm);
-        let shank_radius_mm = envelope.shank_radius_mm();
-        let holder_nut_radius_mm = (shank_radius_mm * 2.2).max(12.0).max(shank_radius_mm + 4.0);
-        let holder_body_radius_mm = holder_nut_radius_mm * 1.25;
-        let holder_cone_z0 = stickout_length_mm + 18.0;
-        let holder_cone_z1 = stickout_length_mm + 28.0;
+        let holder =
+            HolderProfile::from_shank_and_stickout(envelope.shank_radius_mm(), stickout_length_mm);
+        let holder_nut_radius_mm = holder.nut_radius_mm;
+        let holder_body_radius_mm = holder.body_radius_mm;
+        let holder_cone_z0 = holder.cone_z0_mm;
+        let holder_cone_z1 = holder.cone_z1_mm;
 
         let raw_flute = tool.geometry.flute_length_mm().max(0.0);
         let raw_stickout = tool.stickout_length_mm.max(raw_flute);
@@ -1741,6 +1745,7 @@ impl ToolAssemblyEnvelope {
 
         Self {
             envelope,
+            holder,
             stickout_length_mm,
             holder_nut_radius_mm,
             holder_body_radius_mm,
@@ -1807,15 +1812,31 @@ impl ToolAssemblyEnvelope {
     /// Evaluates the collet nut / tapered holder cone radius at `dz >= stickout_length_mm`.
     #[inline]
     pub fn holder_radius_at_dz(&self, dz: f64) -> f64 {
-        if dz <= self.holder_cone_z0 {
-            self.holder_nut_radius_mm
-        } else if dz < self.holder_cone_z1 {
-            let span = (self.holder_cone_z1 - self.holder_cone_z0).max(1e-6);
-            let u = ((dz - self.holder_cone_z0) / span).clamp(0.0, 1.0);
-            self.holder_nut_radius_mm + (self.holder_body_radius_mm - self.holder_nut_radius_mm) * u
+        self.holder.clamped_radius_at_dz(dz)
+    }
+
+    /// Generates the canonical full-assembly revolved half-profile `(r_mm, z_mm, zone)` combining
+    /// the exposed cutter flutes/neck/shank up to `stickout_length_mm` with the canonical
+    /// [`HolderProfile`] stations (`ProfileZone::Holder`) starting cleanly at `stickout_length_mm`.
+    pub fn revolved_assembly_profile(&self, arc_segments: usize) -> Vec<ProfileStation> {
+        let mut stations = self.envelope.revolved_profile(
+            ProfileExtent::Stickout {
+                stickout_length_mm: self.stickout_length_mm,
+            },
+            arc_segments,
+        );
+        let (top_r, top_z) = stations
+            .last()
+            .map_or((self.shank_radius_mm(), self.stickout_length_mm), |st| {
+                (st.r_mm, st.z_mm)
+            });
+        let holder = if top_z > self.holder.stickout_length_mm + 1e-6 {
+            self.holder.shifted_to_stickout(top_z)
         } else {
-            self.holder_body_radius_mm
-        }
+            self.holder
+        };
+        stations.extend(holder.revolved_stations(top_r));
+        stations
     }
 
     /// Evaluates the full revolved assembly radius at axial height `dz >= 0` above the cutter tip,
@@ -1829,7 +1850,7 @@ impl ToolAssemblyEnvelope {
         if z < self.stickout_length_mm {
             self.envelope.assembly_radius_at_dz(z)
         } else {
-            Some(self.holder_radius_at_dz(z))
+            self.holder.radius_at_dz(z)
         }
     }
 
@@ -1859,15 +1880,8 @@ impl ToolAssemblyEnvelope {
             };
             return Some((shank_z, ToolAssemblyPart::Shank));
         }
-        if r_eff <= self.holder_nut_radius_mm + 1e-9 {
-            return Some((self.stickout_length_mm, ToolAssemblyPart::Holder));
-        }
-        if r_eff <= self.holder_body_radius_mm + 1e-9 {
-            let dr = (self.holder_body_radius_mm - self.holder_nut_radius_mm).max(1e-9);
-            let frac = ((r_eff - self.holder_nut_radius_mm) / dr).clamp(0.0, 1.0);
-            let dz = self.holder_cone_z0 + frac * (self.holder_cone_z1 - self.holder_cone_z0);
-            return Some((dz, ToolAssemblyPart::Holder));
-        }
-        None
+        self.holder
+            .min_dz_for_radius(r_eff)
+            .map(|dz| (dz, ToolAssemblyPart::Holder))
     }
 }

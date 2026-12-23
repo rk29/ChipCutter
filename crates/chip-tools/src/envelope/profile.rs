@@ -14,6 +14,8 @@ pub enum ProfileZone {
     Neck,
     /// Non-cutting shank and shoulder transition above the flutes or relieved neck.
     Shank,
+    /// Collet nut, tapered holder cone, and upper holder body above `stickout_length_mm`.
+    Holder,
 }
 
 /// Single `(r_mm, z_mm)` station along a revolved cutter half-profile (`tip = (0, 0)`, axis = `+Z`).
