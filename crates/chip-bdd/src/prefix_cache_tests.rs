@@ -86,6 +86,7 @@ fn prefix_cache_preserves_vars_and_value_log_on_hits_and_failure_dumps() {
     let sc_a = ScenarioSpec {
         id: "test/prefix::scenario_a",
         file_path: "behavior/test/prefix.feature",
+        scenario_line: 1,
         feature_name: "Prefix Cache Test",
         feature_description: "As a CNC Machinist",
         tags: &[],
@@ -98,6 +99,7 @@ fn prefix_cache_preserves_vars_and_value_log_on_hits_and_failure_dumps() {
     let sc_b = ScenarioSpec {
         id: "test/prefix::scenario_b",
         file_path: "behavior/test/prefix.feature",
+        scenario_line: 1,
         feature_name: "Prefix Cache Test",
         feature_description: "As a CNC Machinist",
         tags: &[],
@@ -110,6 +112,7 @@ fn prefix_cache_preserves_vars_and_value_log_on_hits_and_failure_dumps() {
     let sc_fail = ScenarioSpec {
         id: "test/prefix::scenario_fail",
         file_path: "behavior/test/prefix.feature",
+        scenario_line: 1,
         feature_name: "Prefix Cache Test",
         feature_description: "As a CNC Machinist",
         tags: &[],
@@ -234,6 +237,7 @@ fn prefix_cache_strictly_isolates_backends_and_reseeds_when_tail() {
     let sc1 = ScenarioSpec {
         id: "test/iso::sc1",
         file_path: "behavior/test/iso.feature",
+        scenario_line: 1,
         feature_name: "Isolation",
         feature_description: "As a CNC Machinist",
         tags: &[],
@@ -246,6 +250,7 @@ fn prefix_cache_strictly_isolates_backends_and_reseeds_when_tail() {
     let sc2 = ScenarioSpec {
         id: "test/iso::sc2",
         file_path: "behavior/test/iso.feature",
+        scenario_line: 1,
         feature_name: "Isolation",
         feature_description: "As a CNC Machinist",
         tags: &[],

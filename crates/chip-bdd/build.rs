@@ -38,6 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let feature = Feature::parse_path(path, GherkinEnv::default())
             .map_err(|e| format!("Failed to parse Gherkin file '{rel_path}': {e}"))?;
+        let raw_text = fs::read_to_string(path)
+            .map_err(|e| format!("Failed to read Gherkin file '{rel_path}': {e}"))?;
+        let file_lines: Vec<&str> = raw_text.lines().collect();
 
         if feature.name.trim().is_empty() {
             return Err(format!("Feature in '{rel_path}' has an empty name").into());
@@ -109,6 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     fn_name,
                     scenario_id,
                     file_path: format!("behavior/{rel_path}"),
+                    scenario_line: sc.position.line.max(1),
                     feature_name: feature.name.clone(),
                     feature_description: description.clone(),
                     tags: base_tags,
@@ -148,8 +152,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 merged_tags.extend(ex.tags.iter().cloned());
                 let execution_mode = resolve_execution_mode(&merged_tags, &sc.name, &rel_path)?;
 
-                for data_row in &table.rows[1..] {
+                let data_row_count = table.rows.len() - 1;
+                let table_start_line = if table.position.line > 0 {
+                    table.position.line
+                } else {
+                    ex.position.line.max(sc.position.line)
+                };
+                let data_row_lines = resolve_examples_data_row_lines(
+                    &file_lines,
+                    table_start_line,
+                    data_row_count,
+                    sc.position.line.max(1),
+                );
+
+                for (local_idx, data_row) in table.rows[1..].iter().enumerate() {
                     global_row += 1;
+                    let scenario_line = data_row_lines
+                        .get(local_idx)
+                        .copied()
+                        .unwrap_or_else(|| sc.position.line.max(1));
                     if data_row.len() != headers.len() {
                         return Err(format!(
                             "Scenario Outline '{}' in '{rel_path}' Example #{global_row} has {} cell(s), expected {}",
@@ -213,6 +234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         fn_name,
                         scenario_id,
                         file_path: format!("behavior/{rel_path}"),
+                        scenario_line,
                         feature_name: feature.name.clone(),
                         feature_description: description.clone(),
                         tags: merged_tags.clone(),
@@ -237,6 +259,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(catalog, "    crate::ScenarioSpec {{")?;
         writeln!(catalog, "        id: {:?},", sc.scenario_id)?;
         writeln!(catalog, "        file_path: {:?},", sc.file_path)?;
+        writeln!(catalog, "        scenario_line: {},", sc.scenario_line)?;
         writeln!(catalog, "        feature_name: {:?},", sc.feature_name)?;
         writeln!(
             catalog,
@@ -345,6 +368,7 @@ struct GeneratedScenario {
     fn_name: String,
     scenario_id: String,
     file_path: String,
+    scenario_line: usize,
     feature_name: String,
     feature_description: String,
     tags: Vec<String>,
@@ -353,6 +377,47 @@ struct GeneratedScenario {
     outline_name: Option<String>,
     example_row: Option<usize>,
     steps: Vec<(StepType, String)>,
+}
+
+/// Resolves exact 1-based `.feature` line numbers for every data row in a `Scenario Outline:`
+/// `Examples:` table, skipping the `| header |` row and any intervening `# comment` or blank lines.
+fn resolve_examples_data_row_lines(
+    file_lines: &[&str],
+    header_line_1based: usize,
+    data_row_count: usize,
+    fallback_scenario_line: usize,
+) -> Vec<usize> {
+    let start_idx = header_line_1based.saturating_sub(1);
+    let mut row_lines = Vec::with_capacity(data_row_count);
+    let mut seen_header = false;
+    if start_idx < file_lines.len() {
+        for (offset, line) in file_lines[start_idx..].iter().enumerate() {
+            if line
+                .trim_start_matches('\u{feff}')
+                .trim_start()
+                .starts_with('|')
+            {
+                if !seen_header {
+                    seen_header = true;
+                } else {
+                    row_lines.push(start_idx + offset + 1);
+                    if row_lines.len() == data_row_count {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    while row_lines.len() < data_row_count {
+        let local_row_idx = row_lines.len() + 1;
+        let fallback = if header_line_1based > 0 {
+            header_line_1based + local_row_idx
+        } else {
+            fallback_scenario_line.max(1)
+        };
+        row_lines.push(fallback);
+    }
+    row_lines
 }
 
 fn collect_files_sorted(

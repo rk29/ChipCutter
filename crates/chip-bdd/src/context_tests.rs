@@ -753,6 +753,7 @@ fn dummy_scenario(name: &'static str, steps: &'static [StepSpec]) -> ScenarioSpe
     ScenarioSpec {
         id: name,
         file_path: "behavior/cam/demo_contextual.feature",
+        scenario_line: 1,
         feature_name: "Demo Contextual",
         feature_description: "As a CNC Machinist",
         tags: &[],

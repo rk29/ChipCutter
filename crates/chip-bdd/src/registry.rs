@@ -8,6 +8,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Write as _},
+    panic::Location,
     sync::Arc,
 };
 
@@ -107,6 +108,9 @@ pub fn resolve_execution_mode(tags: &[&str]) -> Result<ExecutionMode, String> {
 pub struct ScenarioSpec {
     pub id: &'static str,
     pub file_path: &'static str,
+    /// 1-based line number in `file_path` (`Scenario:` keyword line for standard scenarios, or
+    /// exact `Examples:` data-row line for expanded `Scenario Outline:` rows).
+    pub scenario_line: usize,
     pub feature_name: &'static str,
     pub feature_description: &'static str,
     pub tags: &'static [&'static str],
@@ -184,10 +188,43 @@ enum StepMatcher {
     VarDeclIntDistinct,
 }
 
+/// Normalizes a Rust compiler `Location::caller().file()` path into a deterministic
+/// repository-relative POSIX path (e.g., `"crates/chip-bdd/src/steps/cam_2d/facing.rs"`).
+///
+/// Strips Windows backslashes, leading `./`, drive prefixes, and absolute or sibling
+/// `git worktree` prefixes so Linux, macOS, and Windows produce identical catalog output.
+#[must_use]
+pub fn normalize_step_source_file(raw: &str) -> String {
+    let replaced = raw.replace('\\', "/");
+    let mut s = replaced.as_str();
+    while let Some(rest) = s.strip_prefix("./") {
+        s = rest;
+    }
+    if let Some(idx) = s.rfind("/crates/chip-bdd/") {
+        return s[idx + 1..].to_string();
+    }
+    if s.starts_with("crates/chip-bdd/") {
+        return s.to_string();
+    }
+    if let Some(idx) = s.rfind("/crates/") {
+        return s[idx + 1..].to_string();
+    }
+    if s.len() >= 3
+        && s.as_bytes()[0].is_ascii_alphabetic()
+        && s.as_bytes()[1] == b':'
+        && s.as_bytes()[2] == b'/'
+    {
+        s = &s[3..];
+    }
+    s.trim_start_matches('/').to_string()
+}
+
 struct StepEntry {
     kind: StepKind,
     canonical: &'static str,
     builtin: bool,
+    source_file: String,
+    source_line: u32,
     matcher: StepMatcher,
     handler: RegisteredHandler,
 }
@@ -264,6 +301,8 @@ impl StepEntry {
 pub struct ResolvedStep<'a> {
     pub canonical: &'static str,
     pub is_template: bool,
+    pub source_file: &'a str,
+    pub source_line: u32,
     pub args: StepArgs,
     var_decl: Option<VarDecl>,
     handler: &'a RegisteredHandler,
@@ -479,11 +518,17 @@ impl StepRegistry {
     ///
     /// Built-in harness primitives are excluded from [`Self::unused_bindings`] so empty or
     /// non-variable catalogs never report false-positive orphaned bindings.
+    #[track_caller]
     pub fn register_builtin_var_steps(&mut self) {
+        let loc = Location::caller();
+        let source_file = normalize_step_source_file(loc.file());
+        let source_line = loc.line();
         self.entries.push(StepEntry {
             kind: StepKind::Given,
             canonical: CANONICAL_FLOAT_VAR_STEP,
             builtin: true,
+            source_file: source_file.clone(),
+            source_line,
             matcher: StepMatcher::VarDeclFloat,
             handler: RegisteredHandler::VarDecl,
         });
@@ -491,6 +536,8 @@ impl StepRegistry {
             kind: StepKind::Given,
             canonical: CANONICAL_INT_VAR_STEP,
             builtin: true,
+            source_file: source_file.clone(),
+            source_line,
             matcher: StepMatcher::VarDeclInt,
             handler: RegisteredHandler::VarDecl,
         });
@@ -498,6 +545,8 @@ impl StepRegistry {
             kind: StepKind::Given,
             canonical: CANONICAL_DISTINCT_FLOAT_VAR_STEP,
             builtin: true,
+            source_file: source_file.clone(),
+            source_line,
             matcher: StepMatcher::VarDeclFloatDistinct,
             handler: RegisteredHandler::VarDecl,
         });
@@ -505,12 +554,15 @@ impl StepRegistry {
             kind: StepKind::Given,
             canonical: CANONICAL_DISTINCT_INT_VAR_STEP,
             builtin: true,
+            source_file,
+            source_line,
             matcher: StepMatcher::VarDeclIntDistinct,
             handler: RegisteredHandler::VarDecl,
         });
     }
 
     /// Registers an exact-literal handler for `(kind, canonical)` with optional `aliases`.
+    #[track_caller]
     pub fn register(
         &mut self,
         kind: StepKind,
@@ -518,26 +570,32 @@ impl StepRegistry {
         aliases: &'static [&'static str],
         handler: StepHandler,
     ) {
+        let loc = Location::caller();
         self.entries.push(StepEntry {
             kind,
             canonical,
             builtin: false,
+            source_file: normalize_step_source_file(loc.file()),
+            source_line: loc.line(),
             matcher: StepMatcher::Literal { aliases },
             handler: RegisteredHandler::Literal(handler),
         });
     }
 
     /// Convenience registration for an exact-literal `Given` step without aliases.
+    #[track_caller]
     pub fn given(&mut self, canonical: &'static str, handler: StepHandler) {
         self.register(StepKind::Given, canonical, &[], handler);
     }
 
     /// Convenience registration for an exact-literal `When` step without aliases.
+    #[track_caller]
     pub fn when(&mut self, canonical: &'static str, handler: StepHandler) {
         self.register(StepKind::When, canonical, &[], handler);
     }
 
     /// Convenience registration for an exact-literal `Then` step without aliases.
+    #[track_caller]
     pub fn then(&mut self, canonical: &'static str, handler: StepHandler) {
         self.register(StepKind::Then, canonical, &[], handler);
     }
@@ -546,12 +604,14 @@ impl StepRegistry {
     ///
     /// Syntax or disallowed-wildcard violations are recorded and reported deterministically by
     /// [`Self::validate_templates`].
+    #[track_caller]
     pub fn register_template(
         &mut self,
         kind: StepKind,
         template: &'static str,
         handler: ParamStepHandler,
     ) {
+        let loc = Location::caller();
         let compiled = match CompiledTemplate::parse(template) {
             Ok(c) => c,
             Err(err) => {
@@ -564,22 +624,27 @@ impl StepRegistry {
             kind,
             canonical: template,
             builtin: false,
+            source_file: normalize_step_source_file(loc.file()),
+            source_line: loc.line(),
             matcher: StepMatcher::Template(compiled),
             handler: RegisteredHandler::Parameterized(boxed),
         });
     }
 
     /// Convenience registration for a parameterized `Given` template.
+    #[track_caller]
     pub fn given_template(&mut self, template: &'static str, handler: ParamStepHandler) {
         self.register_template(StepKind::Given, template, handler);
     }
 
     /// Convenience registration for a parameterized `When` template.
+    #[track_caller]
     pub fn when_template(&mut self, template: &'static str, handler: ParamStepHandler) {
         self.register_template(StepKind::When, template, handler);
     }
 
     /// Convenience registration for a parameterized `Then` template.
+    #[track_caller]
     pub fn then_template(&mut self, template: &'static str, handler: ParamStepHandler) {
         self.register_template(StepKind::Then, template, handler);
     }
@@ -589,12 +654,14 @@ impl StepRegistry {
     /// Automatically registers `E` via [`Self::register_param`] (idempotently), verifies that
     /// `template` contains exactly one placeholder whose type matches `E::TYPE_NAME`, and invokes
     /// `handler(world, parsed_enum)` with zero boilerplate argument extraction.
+    #[track_caller]
     pub fn register_param_step<E: StepParam>(
         &mut self,
         kind: StepKind,
         template: &'static str,
         handler: fn(&mut BddWorld, E) -> Result<(), StepError>,
     ) {
+        let loc = Location::caller();
         self.register_param::<E>();
         let compiled = match CompiledTemplate::parse(template) {
             Ok(c) => c,
@@ -644,12 +711,15 @@ impl StepRegistry {
             kind,
             canonical: template,
             builtin: false,
+            source_file: normalize_step_source_file(loc.file()),
+            source_line: loc.line(),
             matcher: StepMatcher::Template(compiled),
             handler: RegisteredHandler::Parameterized(boxed),
         });
     }
 
     /// Ergonomic single-parameter `Given` template registration for closed-set [`StepParam`] `E`.
+    #[track_caller]
     pub fn given_param<E: StepParam>(
         &mut self,
         template: &'static str,
@@ -659,6 +729,7 @@ impl StepRegistry {
     }
 
     /// Ergonomic single-parameter `When` template registration for closed-set [`StepParam`] `E`.
+    #[track_caller]
     pub fn when_param<E: StepParam>(
         &mut self,
         template: &'static str,
@@ -668,6 +739,7 @@ impl StepRegistry {
     }
 
     /// Ergonomic single-parameter `Then` template registration for closed-set [`StepParam`] `E`.
+    #[track_caller]
     pub fn then_param<E: StepParam>(
         &mut self,
         template: &'static str,
@@ -686,6 +758,8 @@ impl StepRegistry {
                 matched.push(ResolvedStep {
                     canonical: entry.canonical,
                     is_template: entry.is_template(),
+                    source_file: entry.source_file.as_str(),
+                    source_line: entry.source_line,
                     args,
                     var_decl,
                     handler: &entry.handler,

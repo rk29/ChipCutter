@@ -602,6 +602,7 @@ fn ignored_scenario_executes_steps_without_failing_on_error_and_detects_now_pass
     let ignored_failing = ScenarioSpec {
         id: "test/ignored_fail.feature::Known defect",
         file_path: "behavior/test/ignored_fail.feature",
+        scenario_line: 1,
         feature_name: "Ignored Defect Test",
         feature_description: "As a CNC Machinist",
         tags: &["cam", "ignore"],
@@ -639,6 +640,7 @@ fn ignored_scenario_executes_steps_without_failing_on_error_and_detects_now_pass
     let ignored_passing = ScenarioSpec {
         id: "test/ignored_pass.feature::Fixed defect",
         file_path: "behavior/test/ignored_pass.feature",
+        scenario_line: 1,
         feature_name: "Ignored Fixed Test",
         feature_description: "As a CNC Machinist",
         tags: &["cam", "ignore"],
@@ -743,6 +745,7 @@ fn suite_report_aggregates_active_ignored_and_disabled_counts_and_formats_tables
               then_step: &'static str| ScenarioSpec {
         id,
         file_path: "behavior/test/suite.feature",
+        scenario_line: 1,
         feature_name: "Suite Report Test",
         feature_description: "As a CNC Machinist",
         tags,
@@ -863,6 +866,7 @@ fn audit_scenarios_allows_unbound_steps_for_ignored_but_rejects_ambiguous_and_ac
     let ignored_unbound = ScenarioSpec {
         id: "test/planned.feature::Planned scenario",
         file_path: "behavior/test/planned.feature",
+        scenario_line: 1,
         feature_name: "Planned Feature",
         feature_description: "As a CNC Machinist",
         tags: &["setups", "ignore"],
@@ -901,6 +905,7 @@ fn audit_scenarios_allows_unbound_steps_for_ignored_but_rejects_ambiguous_and_ac
     let ignored_ambiguous = ScenarioSpec {
         id: "test/planned.feature::Ignored ambiguous",
         file_path: "behavior/test/planned.feature",
+        scenario_line: 1,
         feature_name: "Planned Feature",
         feature_description: "As a CNC Machinist",
         tags: &["setups", "ignore"],
@@ -922,6 +927,7 @@ fn audit_scenarios_allows_unbound_steps_for_ignored_but_rejects_ambiguous_and_ac
     let active_unbound = ScenarioSpec {
         id: "test/active.feature::Active unbound",
         file_path: "behavior/test/active.feature",
+        scenario_line: 1,
         feature_name: "Active Feature",
         feature_description: "As a CNC Machinist",
         tags: &["setups"],
@@ -949,6 +955,7 @@ fn ignored_scenario_with_unbound_step_reports_ignored_without_failing_suite() {
     let planned_spec = ScenarioSpec {
         id: "test/planned.feature::Unbound planned scenario",
         file_path: "behavior/test/planned.feature",
+        scenario_line: 1,
         feature_name: "Planned Feature",
         feature_description: "As a CNC Machinist",
         tags: &["workholding", "ignore"],
@@ -1110,6 +1117,7 @@ fn multi_driver_suite_report_tracks_unsupported_and_prevents_fake_passes() {
     let mk = |id: &'static str, name: &'static str, steps: &'static [StepSpec]| ScenarioSpec {
         id,
         file_path: "behavior/test/multi_driver.feature",
+        scenario_line: 1,
         feature_name: "Multi-Driver Synthetic",
         feature_description: "",
         scenario_name: name,
@@ -1770,6 +1778,7 @@ fn multi_driver_report_has_unsupported_distinguishes_unsupported_from_not_applic
     let mk = |id: &'static str, name: &'static str, steps: &'static [StepSpec]| ScenarioSpec {
         id,
         file_path: "behavior/test/parity_gate.feature",
+        scenario_line: 1,
         feature_name: "Parity Gate Synthetic",
         feature_description: "",
         scenario_name: name,
@@ -1973,6 +1982,7 @@ fn step_registry_unused_bindings_and_canonical_p38_m4_negative_assertions() {
     let specs = [ScenarioSpec {
         id: "test_unused",
         file_path: "behavior/test.feature",
+        scenario_line: 1,
         feature_name: "Test",
         feature_description: "As a CNC Machinist",
         tags: &[],

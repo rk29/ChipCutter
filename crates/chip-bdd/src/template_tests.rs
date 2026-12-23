@@ -730,6 +730,7 @@ fn execute_scenario_invokes_parameterized_and_single_param_handlers() {
     let spec = ScenarioSpec {
         id: "template_exec::basic",
         file_path: "behavior/test/template_exec.feature",
+        scenario_line: 1,
         feature_name: "Template Execution",
         feature_description: "As a CNC Machinist",
         tags: &[],
@@ -811,6 +812,7 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
         ScenarioSpec {
             id: "stats::sc1",
             file_path: "behavior/test/stats.feature",
+            scenario_line: 1,
             feature_name: "Stats",
             feature_description: "As a CNC Machinist",
             tags: &[],
@@ -823,6 +825,7 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
         ScenarioSpec {
             id: "stats::sc2",
             file_path: "behavior/test/stats.feature",
+            scenario_line: 1,
             feature_name: "Stats",
             feature_description: "As a CNC Machinist",
             tags: &[],
@@ -835,6 +838,7 @@ fn unused_bindings_unused_enum_variants_and_step_reuse_stats() {
         ScenarioSpec {
             id: "stats::sc3",
             file_path: "behavior/test/stats.feature",
+            scenario_line: 1,
             feature_name: "Stats",
             feature_description: "As a CNC Machinist",
             tags: &["@ignore"],
@@ -965,6 +969,7 @@ fn audit_enum_hygiene_rejects_single_variant_and_unallowlisted_single_use_heavy_
     let scenarios = [ScenarioSpec {
         id: "t::heavy",
         file_path: "behavior/t.feature",
+        scenario_line: 1,
         feature_name: "T",
         feature_description: "As a CNC Machinist",
         scenario_name: "Heavy",

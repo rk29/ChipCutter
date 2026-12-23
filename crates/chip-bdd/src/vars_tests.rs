@@ -361,6 +361,7 @@ fn end_to_end_variable_execution_logs_values_and_dumps_on_failure() {
     let pass_spec = ScenarioSpec {
         id: "vars_tests::pass",
         file_path: "behavior/test/vars.feature",
+        scenario_line: 1,
         feature_name: "Variables",
         feature_description: "As a CNC Machinist",
         tags: &[],
@@ -568,6 +569,7 @@ fn distinct_scenario_variables_guarantee_inequality_log_exclusion_and_reject_err
     let spec = ScenarioSpec {
         id: "vars_tests::distinct_e2e",
         file_path: "behavior/test/distinct.feature",
+        scenario_line: 1,
         feature_name: "Distinct Variables",
         feature_description: "As a CNC Machinist",
         tags: &[],
