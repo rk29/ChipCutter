@@ -50,6 +50,18 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.50.0" date="2026-12-23">
+      <description>
+        <p>Architecture &amp; reliability release completing Phase 50 Single-Source-of-Truth Consolidation &amp; Regression Guards (p50-m1–p50-m6):</p>
+        <ul>
+          <li>Unified tool holder and full-assembly geometry on canonical HolderProfile and ToolAssemblyEnvelope::revolved_assembly_profile() across chip-cam, all 6 CPU/GPU stock simulation kernels (GpuToolProfile extended to 80 bytes with full 1.25x upper holder cone/body and no oriented stickout + 40 mm height cap), 3D viewport cutter meshes (eliminating the phantom 6 mm collet chamfer), and 2D Tool Library schematics with holder silhouettes and Stickout callouts (&lt;= 0.01 mm parity).</li>
+          <li>Moved ChipCutter's structured G-code header schema, field keys, and all-11-variant HeaderCutterKind formatter/parser into chip-cl::header_schema shared by chip-post, chip-gcode, and chip-project::backplot—preserving ThreadMill, LollipopEndmill, SlotMill, and DovetailCutter round-trip fidelity, preventing inch-header double-scaling, and emitting a single deduplicated WCS Zero datum-pin header line.</li>
+          <li>Eliminated duplicated GUI placement and AABB helpers in favor of generalized ProjectDocument::effective_setup_part_placements and mirror-safe SetupPartPlacement::posed_aabb_for_own_body / posed_aabb_in_map (fixing explicit-placement new-part inclusion, mirrored 3D gizmo pivots, and layout alignment), and unified square rotary stock circumscribed corner-radius calculation (half * sqrt(2)) on ResolvedRotaryConfig::resolve_radial_bounds across CAM and the GUI Heights tab.</li>
+          <li>Centralized CutterKind::from_slug, CutterGeometry::default_for_kind, canonical angle/RPM clamp constants, and shared domain parsers (OperationKind::parse_slug, StrategyParams::set_stepover, BoxAnchor27::parse, HeightSpec::parse, WorkOffsetSlot::parse, DisplayUnit::parse) across GUI, CLI, MCP, and backplot, and unified chip_demos::SampleId / GALLERY_CATALOG, MachineDefinition travel/RPM/feed limit validation, and chip-cam::workholding fixture validation, clamp footprints, and SetupBlock123 duplicate-offset math.</li>
+          <li>Promoted all 36 incoming Phase 50 regression BDD scenarios across 5 new .feature files and all 4 drivers (1,368 Active scenarios across 139 features; 3,788/3,788 per seed / 11,364/11,364 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 17/17 static honesty_guards at 0 allowlists; 0 new external Rust crate dependencies).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.49.0" date="2026-12-23">
       <description>
         <p>Feature release completing Phase 49 Unified Tapered Cutting Tool Geometry (p49-m1–p49-m6) and introducing the Rust-backed interactive BDD Step Graph explorer:</p>

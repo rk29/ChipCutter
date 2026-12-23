@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 50 — Single-Source-of-Truth Consolidation & Regression Guards (Completed — p50-m1–p50-m6)
+# Phase 50 — Single-Source-of-Truth Consolidation & Regression Guards (Shipped — v0.50.0, p50-m1–p50-m6)
 
 Eliminates all audited cross-crate single-source-of-truth (SSOT) divergences across ChipCutter's 21-crate workspace and locks every consolidated domain behind deterministic unit tests and 4-driver behavioral regression scenarios with **zero new external Rust crates**. Builds directly on `v0.49.0` (`fb59f2c0`) by uniting five scheduled architectural themes moved from `BACKLOG.md`:
 
