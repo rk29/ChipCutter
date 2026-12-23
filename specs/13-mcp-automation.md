@@ -1,6 +1,6 @@
 # 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
 
-> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**, and **Phase 44 — Milestone p44-m1**). Ships `49` core CAM tools (`58` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts, verified end-to-end as `chip-bdd`'s fourth behavioral driver (`DriverKind::Mcp`).
+> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**, **Phase 44 — Milestone p44-m1**, **Phase 46 — Milestones p46-m1–p46-m2**, **Phase 47 — Milestones p47-m1, p47-m3–p47-m4**, and **Phase 49 — Milestone p49-m4**). Ships `53` core CAM tools (`62` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts, verified end-to-end as `chip-bdd`'s fourth behavioral driver (`DriverKind::Mcp`).
 
 ---
 
@@ -254,3 +254,13 @@ sequenceDiagram
 - **Part Pose, Contour2D Shared Tabs, & Tab-Safe GUI Bridge:**
   - Extends `setup_set_part_pose` with `instance_id`, `mirror_x`, and `mirror_y`, and extends `op_configure` with `part_outer_silhouettes`, `shared_tabs`, and `shared_tab_max_gap_mm`.
   - Pins `tab_id` on `PendingMcpJob` in `chip-gui` so background/in-flight live GUI MCP calls never cross-contaminate another workspace tab, and extends `gui_get_session_state` (`chipcutter://gui/state`) with `tabs[]`, `active_tab_id`, and `welcome_view: bool` (reporting `tabs: []` and `welcome_view: true` at `0` open tabs).
+
+---
+
+## 14. Phase 49 Extensions — Tapered Ball & Narrow Engraving Parity in `tools_manage` & `verify_gcode` (`53` Core / `62` GUI Tools, `p49-m4`, `p49-m6`)
+
+- **`tools_manage` (`add`, `edit`, `inspect` — `crates/chip-mcp/src/{catalog/tools_schema.rs, executor/tools_profiles.rs}`):**
+  - Accepts `tool_type: "tapered_ball"` (alongside `"chamfer"` / `"engraving"`), `tip_diameter_mm`, `taper_angle_deg`, and `included_angle_deg` (`5°..=170°`), validating `tip_diameter_mm > 0` without clamping invalid zero tips so `Tool::validate()` rejects defective tapered cutters identically to CLI and GUI.
+  - Supports optional `machine` scoping on `tools_manage(action: "inspect", scope: "global")` and `tools_list(scope: "global", machine: "<id>")` so Makera Carvera's built-in `T27` (`20°` V-engraving) and `T28` (`5°` tapered ball nose) are directly inspectable via MCP.
+- **`verify_gcode` (`crates/chip-mcp/src/executor/backplot.rs`):**
+  - Accepts `tapered_ball` and exact `tip_diameter_mm`, `taper_angle_deg`, and `included_angle_deg` in explicit `tools[]` bindings and preserves parsed header tapered-ball / narrow-chamfer metadata in structured `resolved_tools[]` JSON responses.

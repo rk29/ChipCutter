@@ -599,6 +599,7 @@ fn negative_validation_backplot_binding_pure2d_and_h11_verifiers_reject_defects(
         header_tool_numbers: Vec::new(),
         header_tool_diameters_mm: BTreeMap::new(),
         resolved_tools: bad_tools,
+        resolved_tool_details: BTreeMap::new(),
         total_time_sec: 10.0,
         cutting_distance_mm: 50.0,
         rapid_distance_mm: 20.0,

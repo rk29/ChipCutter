@@ -86,6 +86,7 @@ pub fn build_model_archetype(
         ModelArchetype::ClosedCavityMold => build_closed_cavity_mold(rng),
         ModelArchetype::DualBossPlate => build_dual_boss_plate(rng),
         ModelArchetype::TorusConeFilletHousing => build_torus_cone_fillet_housing(rng),
+        ModelArchetype::CylindricalBoss => build_cylindrical_boss(rng),
     }
 }
 
@@ -1281,6 +1282,75 @@ fn build_lobed_rotary_shaft(rng: &mut GenCtx) -> Result<GeneratedArchetype, Step
         doc.aabb_mm.max,
     );
     features.outer_radius_mm = Some(base_r + lobe_amp);
+    Ok(GeneratedArchetype {
+        doc,
+        bytes,
+        features,
+    })
+}
+
+fn build_cylindrical_boss(rng: &mut GenCtx) -> Result<GeneratedArchetype, StepError> {
+    let shaft_len = rng.f64_step("p49_cyl_boss_len_mm", 44.0, 56.0, 4.0);
+    let shoulder_r = rng.f64_step("p49_cyl_boss_shoulder_r_mm", 9.0, 11.0, 1.0);
+    let boss_step = rng.f64_step("p49_cyl_boss_step_mm", 2.0, 3.5, 0.5);
+    let boss_r = shoulder_r + boss_step;
+    let half_l = 0.5 * shaft_len;
+    let boss_half_l = 0.25 * shaft_len;
+    let nx = 32usize;
+    let nt = 36usize;
+    let mut tris = Vec::new();
+    let radius_at_x = |x: f64| -> f64 {
+        let ax = x.abs();
+        if ax <= boss_half_l {
+            boss_r
+        } else if ax <= boss_half_l + 4.0 {
+            let t = (ax - boss_half_l) / 4.0;
+            boss_r - boss_step * (3.0 * t * t - 2.0 * t * t * t)
+        } else {
+            shoulder_r
+        }
+    };
+    let ring = |x: f64| -> Vec<DVec3> {
+        let r = radius_at_x(x);
+        (0..nt)
+            .map(|k| {
+                let th = std::f64::consts::TAU * (k as f64) / (nt as f64);
+                DVec3::new(x, r * th.cos(), r * th.sin())
+            })
+            .collect()
+    };
+    let xs: Vec<f64> = (0..=nx)
+        .map(|i| -half_l + shaft_len * (i as f64) / (nx as f64))
+        .collect();
+    let rings: Vec<Vec<DVec3>> = xs.iter().map(|&x| ring(x)).collect();
+    for i in 0..nx {
+        let r0 = &rings[i];
+        let r1 = &rings[i + 1];
+        for k in 0..nt {
+            let kn = (k + 1) % nt;
+            tris.push([r0[k], r1[k], r1[kn]]);
+            tris.push([r0[k], r1[kn], r0[kn]]);
+        }
+    }
+    let c0 = DVec3::new(-half_l, 0.0, 0.0);
+    let c1 = DVec3::new(half_l, 0.0, 0.0);
+    for k in 0..nt {
+        let kn = (k + 1) % nt;
+        tris.push([c0, rings[0][kn], rings[0][k]]);
+        tris.push([c1, rings[nx][k], rings[nx][kn]]);
+    }
+    let bytes = encode_binary_stl(&tris);
+    let file_name = ModelArchetype::CylindricalBoss.default_file_name();
+    let doc = load_mesh_cad_document(file_name, &bytes, &MeshImportOptions::default())
+        .map_err(|e| StepError::Execution(format!("load cylindrical boss STL: {e}")))?;
+    let mut features = ModelFeatures::from_bounds(
+        Some(ModelArchetype::CylindricalBoss),
+        file_name,
+        ModelFormat::Stl,
+        doc.aabb_mm.min,
+        doc.aabb_mm.max,
+    );
+    features.outer_radius_mm = Some(boss_r);
     Ok(GeneratedArchetype {
         doc,
         bytes,

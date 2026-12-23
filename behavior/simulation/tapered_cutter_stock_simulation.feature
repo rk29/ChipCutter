@@ -4,7 +4,6 @@ Feature: Tapered Cutter Stock Simulation, Groove-Width Metrology, and Standalone
   I want top-down, volumetric, and 4th-axis rotary stock simulations on both CPU and GPU — as well as standalone G-code backplot — to carve the exact physical taper profile of narrow engraving bits and tapered ball-nose cutters
   So that simulated groove widths, steep-wall clearances, and crash checks match the real cutting tool
 
-  @ignore
   Scenario Outline: CPU and GPU <sim_mode> stock simulation carve matching theoretical groove width for a <cutter> cutter
     Given a variable "cut_depth" with an arbitrary value between 0.6 and 1.8
     And a pure-2d setup with rectangular-box stock
@@ -22,7 +21,6 @@ Feature: Tapered Cutter Stock Simulation, Groove-Width Metrology, and Standalone
       | tapered-ball-nose | top-down-25d  |
       | tapered-ball-nose | volumetric-3d |
 
-  @ignore
   Scenario: Standalone G-code backplot preserves header taper angle and tip diameter for a tapered ball-nose program
     Given a variable "taper_deg" with an arbitrary value between 3.0 and 12.0
     And a variable "tip_dia" with an arbitrary value between 0.4 and 1.2
@@ -32,7 +30,6 @@ Feature: Tapered Cutter Stock Simulation, Groove-Width Metrology, and Standalone
     And the resolved backplot cutter has taper angle $taper_deg degrees
     And standalone G-code backplot reports zero critical crash errors
 
-  @ignore
   Scenario: 4th-axis rotary stock simulation matches between CPU and GPU for a tapered ball-nose cutter
     Given a cylindrical-boss 3D model
     And a 4th-axis rotary setup with cylindrical stock

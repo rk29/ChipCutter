@@ -108,7 +108,8 @@ pub(crate) fn tool_tools_manage(
         "inspect" => {
             let sel = req_str(args, "tool")?;
             let found = if scope == "global" {
-                let cat = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
+                let machine = arg_str(args, "machine").or(project.machine_id.as_deref());
+                let cat = load_global_catalog_for_session(ctx, machine);
                 find_tool_by_filter(&cat.library.tools, sel).cloned()
             } else {
                 find_tool_by_filter(&project.tools, sel).cloned()
@@ -138,11 +139,15 @@ pub(crate) fn tool_tools_manage(
                     flutes,
                 },
                 "tapered_ball" | "tapered-ball" | "tapered_ball_endmill" => {
-                    let tip = tip_opt.unwrap_or(diameter).max(0.05);
+                    let tip =
+                        tip_opt.unwrap_or_else(|| arg_f64(args, "diameter_mm").unwrap_or(6.0));
                     let taper = taper_opt.unwrap_or(5.0);
-                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(tip, taper);
+                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(
+                        tip.max(0.0),
+                        taper.clamp(0.1, 44.5),
+                    );
                     let tb_flute = arg_f64(args, "flute_length_mm")
-                        .unwrap_or_else(|| (tip * 15.0).clamp(12.0, 25.0).max(z_tan + 0.5))
+                        .unwrap_or_else(|| (tip.max(0.5) * 15.0).clamp(12.0, 25.0).max(z_tan + 0.5))
                         .max(0.5);
                     let tb_overall =
                         arg_f64(args, "overall_length_mm").unwrap_or((tb_flute * 2.5).max(38.0));

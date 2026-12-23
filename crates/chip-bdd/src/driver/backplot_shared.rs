@@ -43,6 +43,17 @@ pub struct BackplotSimDiagObs {
     pub message: String,
 }
 
+/// Resolved cutter geometry details captured per `T#` slot during standalone backplot verification.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackplotResolvedToolDetail {
+    pub source: BackplotToolSource,
+    pub kind: String,
+    pub diameter_mm: f64,
+    pub tip_diameter_mm: Option<f64>,
+    pub included_angle_deg: Option<f64>,
+    pub taper_angle_deg: Option<f64>,
+}
+
 /// Unified outcome of running standalone external G-code backplot across any [`crate::driver::DriverKind`].
 #[derive(Debug, Clone)]
 pub struct BackplotRunObservation {
@@ -60,6 +71,7 @@ pub struct BackplotRunObservation {
     pub header_tool_numbers: Vec<u32>,
     pub header_tool_diameters_mm: BTreeMap<u32, f64>,
     pub resolved_tools: BTreeMap<u32, (BackplotToolSource, f64)>,
+    pub resolved_tool_details: BTreeMap<u32, BackplotResolvedToolDetail>,
     pub total_time_sec: f64,
     pub cutting_distance_mm: f64,
     pub rapid_distance_mm: f64,
@@ -207,6 +219,36 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
             )
         })
         .collect();
+    let resolved_tool_details: BTreeMap<u32, BackplotResolvedToolDetail> = rep
+        .resolved_tools
+        .values()
+        .map(|r| {
+            let (tip_diameter_mm, included_angle_deg, taper_angle_deg) = match r.tool.geometry {
+                chip_tools::CutterGeometry::ChamferMill {
+                    tip_diameter_mm,
+                    included_angle_deg,
+                    ..
+                } => (Some(tip_diameter_mm), Some(included_angle_deg), None),
+                chip_tools::CutterGeometry::TaperedBallEndmill {
+                    tip_diameter_mm,
+                    taper_angle_deg,
+                    ..
+                } => (Some(tip_diameter_mm), None, Some(taper_angle_deg)),
+                _ => (None, None, None),
+            };
+            (
+                r.tool_number,
+                BackplotResolvedToolDetail {
+                    source: r.source,
+                    kind: r.tool.geometry.kind_label().to_string(),
+                    diameter_mm: r.tool.geometry.cutting_diameter_mm(),
+                    tip_diameter_mm,
+                    included_angle_deg,
+                    taper_angle_deg,
+                },
+            )
+        })
+        .collect();
     let stock_aabb = rep.resolved_stock.geometry.aabb_wcs();
     let stock_sz = stock_aabb.max - stock_aabb.min;
     let stock_kind = match rep.resolved_stock.geometry {
@@ -230,6 +272,7 @@ pub(crate) fn observe_backplot_report(label: &str, rep: &BackplotReport) -> Back
         header_tool_numbers,
         header_tool_diameters_mm,
         resolved_tools,
+        resolved_tool_details,
         total_time_sec,
         cutting_distance_mm,
         rapid_distance_mm,
@@ -353,6 +396,31 @@ pub(crate) fn parse_cli_json_observation(
                 .collect()
         })
         .unwrap_or_default();
+    let resolved_tool_details: BTreeMap<u32, BackplotResolvedToolDetail> = json["resolved_tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let src: BackplotToolSource =
+                        serde_json::from_value(item["source"].clone()).ok()?;
+                    let tn = item["tool_number"].as_u64()? as u32;
+                    let dia = item["diameter_mm"].as_f64()?;
+                    let kind = item["kind"].as_str().unwrap_or_default().to_string();
+                    Some((
+                        tn,
+                        BackplotResolvedToolDetail {
+                            source: src,
+                            kind,
+                            diameter_mm: dia,
+                            tip_diameter_mm: item["tip_diameter_mm"].as_f64(),
+                            included_angle_deg: item["included_angle_deg"].as_f64(),
+                            taper_angle_deg: item["taper_angle_deg"].as_f64(),
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let total_time_sec = json["timeline"]["total_time_sec"].as_f64().unwrap_or(0.0);
     let cutting_distance_mm = json["timeline"]["cutting_distance_mm"]
         .as_f64()
@@ -420,6 +488,7 @@ pub(crate) fn parse_cli_json_observation(
         header_tool_numbers,
         header_tool_diameters_mm,
         resolved_tools,
+        resolved_tool_details,
         total_time_sec,
         cutting_distance_mm,
         rapid_distance_mm,

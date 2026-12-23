@@ -151,7 +151,7 @@ Every crate in the 21-crate workspace enforces layered automated verification:
    - Expression parser, recursion/token DoS bounds, and mixed-unit round-trip accuracy (`1/4 in == 6.35 mm`).
    - Flat SAH BVH raycast / closest-point / drop-cutter / push-cutter queries (`chip-bvh`), exact 2D arc-preserving offsetting, boolean `RegionSet2D`, and Voronoi medial-axis extraction (`chip-geom2d`), plus flat fixed-`K` Tri-Dexel / Heightfield / Cylindrical stock kernels and crease-preserving mesh skinning (`chip-stock`).
    - DXF bulge/block parsing, SVG DPI/transform flattening, cubic Bézier biarc approximation error $\le \text{tol}$, gap-healing chainer, TrueType island classification, and Hershey stroke metrics (`chip-sketch`).
-   - All 10 cutter `AnalyticCutterEnvelope` geometries (including non-monotonic `ThreadMill`, `LollipopEndmill`, `SlotMill`, `DovetailCutter`), machine definition & Fusion `.tools` ZIP import invariants (`chip-tools`), and post-processor modal/splitting/injection-safety invariants (`chip-post`).
+   - All **11** cutter `AnalyticCutterEnvelope` geometries (including `TaperedBallEndmill`, `flute_length_mm`-reconciled `Conical`, canonical `revolved_profile()`, and non-monotonic `ThreadMill`, `LollipopEndmill`, `SlotMill`, `DovetailCutter`), machine definition (incl. Carvera `T27`/`T28`) & Fusion `.tools` ZIP import invariants (`chip-tools`), and post-processor modal/splitting/injection-safety invariants (`chip-post`).
 2. **Synthetic 3D STEP, Triangle Mesh, Workholding, & 2D Vector Fixture Suites (`chip-cad`, `chip-sketch`, `chip-cam`, `chip-project`):**
    - Prismatic torture block, tilted WCS block, `v1 -> v2` revised STEP pair, watertight STL/OBJ/3MF sculpted & rotary shafts, multi-blade overhanging helical-loft fixtures, undercut/deburr block, threaded manifold, synthetic DXF/SVG vector fixtures, and cutting-area / keep-out / overhang-safety suites (`strategies_invariants`, `surface3d_quality_m57`, `m72_overhang_safety`, `m74_finishing_overhangs`, `m80_machining_boundary`, `m82_cutting_area_25d`, `m85_avoid_keepout_regions`).
 3. **Physical Invariant, CPU-vs-GPU Parity, & Metrology Benchmarks (`chip-stock`, `chip-sim`, `chip-project`):**
@@ -246,3 +246,14 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
    - `chipcutter setup nest-sheet <project> [--setup <sel>] --sheet-width <mm> --sheet-height <mm> [--margin <mm>] [--spacing <mm>] [--tool-diameter <mm>] [--grain locked|grain-parallel|orthogonal|angle-step] [--angle-step <deg>] [--allow-mirror] [--sync-stock] [--qty <part=N>...] [-o <out>] [--json]`
    - `chipcutter op configure <project> ... [--part-outer-silhouettes] [--shared-tabs [true|false]] [--shared-tab-max-gap <mm>]`
    - Preserves Windows `768 KiB` CLI stack boxing (`size_of::<Cli>() <= 64`, `size_of::<Commands>() <= 32`) and full `docs/cli-reference.{html,md}` (`cli_docs_parity`) + `skills/chipcutter-cli/` (`cli_skill_parity`) parity.
+
+---
+
+## Phase 49 (Completed — p49-m1, p49-m4) — `TaperedBallEndmill` Serde Contract & Tapered Cutter CLI Parity
+
+1. **Additive Zero-Migration `CutterGeometry::TaperedBallEndmill` Serde Contract (`p49-m1`):**
+   - Serializes as `type = "tapered_ball_endmill"` (`tip_diameter_mm`, `taper_angle_deg`, `flute_length_mm`, `overall_length_mm`, `shank_diameter_mm`, `flutes`) under existing `.chip.toml` (`schema_version = 3`) and `.tools.toml` (`schema_version = 1`) formats with 100% lossless backward compatibility for all existing `BallEndmill` and `ChamferMill` projects.
+2. **CLI Tool & Backplot Tapered Flags (`crates/chip-cli/src/commands/{tools/geometry.rs, verify_gcode.rs}`, `p49-m4`):**
+   - Extends `chipcutter tools add` and `chipcutter tools edit` with `--type tapered-ball`, `--tip-diameter <mm>`, `--taper-angle <deg>`, and `--included-angle <deg>` (alongside `tools list --machine <id> --preferred-only --json` and `tools inspect --machine <id> --json`).
+   - Extends `chipcutter verify-gcode --tool T#:spec` to parse tapered-ball (`tapered-ball:tip=<mm>:taper=<deg>:shank=<mm>:flute=<mm>`) and angled chamfer specs (`chamfer:dia=<mm>:angle=<deg>:tip=<mm>`) and emit full `tip_diameter_mm`, `taper_angle_deg`, and `included_angle_deg` fields in `--json` resolved tool tables.
+   - Synchronized with `docs/cli-reference.{html,md}` (`cli_docs_parity`) and `skills/chipcutter-cli/` (`cli_skill_parity`), preserving `size_of::<Cli>() <= 64` and the Windows `768 KiB` stack guard.

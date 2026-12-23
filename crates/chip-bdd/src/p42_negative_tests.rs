@@ -261,6 +261,7 @@ fn p42_m5_negative_backplot_verifiers_reject_defective_observations() {
         header_tool_numbers: Vec::new(),
         header_tool_diameters_mm: std::collections::BTreeMap::new(),
         resolved_tools: std::collections::BTreeMap::new(),
+        resolved_tool_details: std::collections::BTreeMap::new(),
         total_time_sec: 12.0,
         cutting_distance_mm: 100.0,
         rapid_distance_mm: 50.0,

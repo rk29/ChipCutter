@@ -214,6 +214,7 @@ pub enum ModelArchetype {
     ClosedCavityMold,
     DualBossPlate,
     TorusConeFilletHousing,
+    CylindricalBoss,
 }
 
 impl ModelArchetype {
@@ -257,6 +258,7 @@ impl ModelArchetype {
         Self::ClosedCavityMold,
         Self::DualBossPlate,
         Self::TorusConeFilletHousing,
+        Self::CylindricalBoss,
     ];
 
     /// Canonical `kebab-case` Gherkin token for this archetype.
@@ -301,6 +303,7 @@ impl ModelArchetype {
             Self::ClosedCavityMold => "closed-cavity-mold",
             Self::DualBossPlate => "dual-boss-plate",
             Self::TorusConeFilletHousing => "torus-cone-fillet-housing",
+            Self::CylindricalBoss => "cylindrical-boss",
         }
     }
 
@@ -346,6 +349,7 @@ impl ModelArchetype {
             "closed-cavity-mold" => Some(Self::ClosedCavityMold),
             "dual-boss-plate" => Some(Self::DualBossPlate),
             "torus-cone-fillet-housing" => Some(Self::TorusConeFilletHousing),
+            "cylindrical-boss" => Some(Self::CylindricalBoss),
             _ => None,
         }
     }
@@ -392,6 +396,7 @@ impl ModelArchetype {
             Self::ClosedCavityMold => "closed_cavity_mold.stl",
             Self::DualBossPlate => "dual_boss_plate.stl",
             Self::TorusConeFilletHousing => "torus_cone_fillet_housing.step",
+            Self::CylindricalBoss => "cylindrical_boss.stl",
         }
     }
 
@@ -436,7 +441,8 @@ impl ModelArchetype {
             | Self::EccentricVoidShaft
             | Self::SteppedSlopedDome
             | Self::ClosedCavityMold
-            | Self::DualBossPlate => ModelFormat::Stl,
+            | Self::DualBossPlate
+            | Self::CylindricalBoss => ModelFormat::Stl,
         }
     }
 }

@@ -22,6 +22,7 @@ pub mod mcp_full_surface;
 pub mod mcp_http_sessions_p45;
 pub mod mcp_remediation_r1_p45;
 pub mod orientation_workholding;
+pub mod p49_tapered_cutters;
 pub mod params;
 pub mod post;
 pub mod project;
@@ -75,5 +76,6 @@ pub fn build_default_registry() -> StepRegistry {
     cli_full_parity::register(&mut reg);
     cli_human_errors_p45::register(&mut reg);
     cli_remediation_r2_p45::register(&mut reg);
+    p49_tapered_cutters::register(&mut reg);
     reg
 }

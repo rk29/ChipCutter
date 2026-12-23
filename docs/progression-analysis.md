@@ -1,12 +1,25 @@
-# ChipCutter Project Progression Analysis (`6441f7e` → `v0.48.0` / `9b88053`)
+# ChipCutter Project Progression Analysis (`6441f7e` → Phase 49 `p49-m6`)
 
 > **Companion interactive dashboard:** [progression.html](./progression.html)  
-> **Scope analyzed:** All `596` first-parent commits from `6441f7e` through **`v0.48.0` (`9b88053`, Phase 48 `p48-m1`–`p48-m6` + single-action current-state splits & distinct variables)**: BDD Behavioral Clarity, `Scenario Outline` Support, Randomized Scenario Variables, Per-Backend `PrefixSnapshot` Caching, & Automated Honesty Guards (test-layer-only: **`0` product-crate edits**, **`0` new external Rust dependencies**)  
-> **Delivery milestones:** **207 / 207** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6`), **60** tagged releases (`v0.7.0`–`v0.48.0`: `42` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
+> **Scope analyzed:** First-parent commits from `6441f7e` through **Phase 49 (`p49-m1`–`p49-m6`)**: Unified Tapered Cutting Tool Geometry (`AnalyticCutterEnvelope` SSOT, `CutterGeometry::TaperedBallEndmill`, reconciled `Conical`, canonical `revolved_profile()` 2D/3D visuals, 6-backend CPU/GPU `SHAPE_TAPERED_BALL = 9`, Fusion 360 & Carvera `T27`/`T28`, post/backplot/CLI/MCP parity, and 4-driver BDD promotion of all `17` scenarios with **`0` new external Rust dependencies**)  
+> **Delivery milestones:** **213 / 213** milestones (`M1`–`M145` + `p38-m1`–`p38-m5` + `p39-m1`–`p39-m5` + `p40-m1`–`p40-m5` + `p41-m1`–`p41-m5` + `p42-m1`–`p42-m6` + `p43-m1`–`p43-m4` + `p44-m1`–`p44-m7` + `p45-m1`–`p45-m8` + `p46-m1`–`p46-m5` + `p47-m1`–`p47-m6` + `p48-m1`–`p48-m6` + `p49-m1`–`p49-m6`), **60** tagged releases (`v0.7.0`–`v0.48.0`: `42` minor, `18` patch), **37** gallery cards (**55** `SAMPLE_CATALOG` entries), **34** illustrated tutorials (`00`–`33`), **62** MCP tools (`53` core headless + `9` live GUI)
 
 ---
 
-## 0. Latest Tagged Release Summary — `v0.48.0` (`9b88053` · Phase 48 `p48-m1`–`p48-m6` · BDD Behavioral Clarity, Outlines, Variables, Caching, & Honest Coverage Baseline)
+## 0. Latest Phase Completion Summary — Phase 49 (`p49-m1`–`p49-m6` · Unified Tapered Cutting Tool Geometry)
+
+| Metric | Phase 49 (`p49-m6`) | `Δ` vs `v0.48.0` (`e60a1aa`) | Notes |
+|---|---:|---:|---|
+| **Gherkin `.feature` Specs** | **`134` files · `1,332` Active scenarios** | **`+3` files · `+17` scenarios** | **`526`** expanded `Scenario Outline:` rows (`+9`), **`0` `@ignore`**, **`0` `@disabled`**, **`0` edits** to all `131` pre-existing `.feature` files |
+| **4-Driver BDD Parity** | **`3,659 / 3,659`** (`0` NYS · `0` `@ignore`) | **`+59` runs/seed** | `1,033/1,033` in-process · `821/821` CLI · `1,067/1,067` GUI · `738/738` MCP (`10,977/10,977` over `CHIP_BDD_SEEDS=3`) |
+| **Static Honesty Guards (`honesty_guards/`)** | **`17 / 17` passing** | `±0` (`0` allowlists) | Zero allowlist entries, `0` brittle rule-number citations, `0` unused bindings/variants, `9/9` `p49_negative_tests` passing |
+| **BDD Step Reuse (Template-Aware)** | **`566 / 2,141` (`26.44%`)** · `6,557` steps · **`3.06×`** | `+0.01 pp` · `+22` templates (`401`) | `401` parameterized templates matching `3,322 / 6,557` invocations (`50.7%`); exact Rust↔Python parity (`--check-step-stats-parity`) |
+| **Live 4-Backend BDD Coverage (`Core 18` · LLVM)** | **`80.31%` L · `59.84%` B** | `-0.19 pp` L · `-0.37 pp` B | **`157,350 / 195,923` lines** (`+1,308` covered / `+2,089` new) & **`24,974 / 41,732` branches** (`All 20`: **`80.71%` L** [`166,473/206,272`] / **`59.81%` B** [`25,687/42,948`]); **`16 / 20` crates `>= 80.0%`**, `5/5` exact proofs (`0` double-counting), `10` history entries |
+| **Modularity & Dependencies** | **`0` prod files `> 2,500` LOC · `0` new deps** | `0` violations | `envelope.rs` & `carvera.rs` split cleanly below `2,000` LOC; `cargo deny check` clean (default & `flatpak-portal`) |
+
+---
+
+## 0a. Prior Tagged Release Summary — `v0.48.0` (`9b88053` · Phase 48 `p48-m1`–`p48-m6` · BDD Behavioral Clarity, Outlines, Variables, Caching, & Honest Coverage Baseline)
 
 | Metric | `9b88053` (`v0.48.0`) | `Δ` vs `v0.47.0` (`e9e2036`) | Notes |
 |---|---:|---:|---|

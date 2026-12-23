@@ -105,7 +105,8 @@ Every exported `.nc`/`.ngc` file begins with a machine-safe comment block genera
 ( Safe Z:       Clearance=25.000  Retract=20.000 mm          )
 ( Tools Used:                                                )
 (   T1: 6mm 3FL Flat Endmill [Stickout: 18mm]                )
-(   T2: 6mm 90deg Chamfer Mill [Stickout: 10mm]              )
+(   T2: 6mm 90deg Chamfer Mill [ANGLE=90 TIP=0.0mm Stickout: 10mm] )
+(   T3: 1mm 5deg Tapered Ball [TIP=1.0mm TAPER=5.0deg Stickout: 25mm] )
 ( Est. Cycle:   00:14:32                                     )
 ( ========================================================== )
 ```
@@ -162,7 +163,7 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
 2. **Supported Dialect Contract (RS274NGC / GRBL / grblHAL / LinuxCNC / Fanuc / Haas):**
    - Case-insensitive, optional-whitespace lexing with leading-zero normalization (`G00` == `G0`, `M03` == `M3`), `%` program markers, `O`-numbers, `N`-block numbers, parentheses `(...)` and semicolon `;` comments, and optional `/` block-delete handling.
    - Modal state tracking across motion (`G0`/`G1`/`G2`/`G3`), planes (`G17`/`G18`/`G19`), units (`G20` inches converted strictly at boundary into `f64` mm / `G21` mm), distance (`G90`/`G91`), arc-center IJK (`G90.1`/`G91.1`), feed modes (`G93` inverse-time / `G94` units/min), work offsets (`G54`–`G59.3`), spindle (`M3`/`M4`/`M5` + `S`), coolant (`M7`/`M8`/`M9`), tool changes (`T#` + `M6` sectioning), safe retracts (`G53`/`G28`/`G30`), rotary axes (`A`/`B`/`C`), helical/planar `IJK` & `R`-word arcs, and canned drilling cycles (`G81`/`G82`/`G83`/`G73`, `G98`/`G99`, `G80` cancel).
-   - **Structured Header Extraction (`ParsedHeaderMetadata`):** Extracts `HeaderStockHint`, `HeaderToolHint` (`HeaderCutterKind`, diameter, flute count, stickout), and `HeaderRotaryHint` from ChipCutter-style and common CAM header comments without affecting motion decoding.
+   - **Structured Header Extraction (`ParsedHeaderMetadata`, extended Phase 49 — `p49-m4`):** Extracts `HeaderStockHint`, `HeaderToolHint` (`HeaderCutterKind` including `TaperedBallEndmill`, diameter, `tip_diameter_mm`, `taper_angle_deg`, `included_angle_deg`, flute count, stickout), and `HeaderRotaryHint` from ChipCutter-style (`TIP=`, `TAPER=`, `ANGLE=`) and Fusion 360 / common CAM header comments without affecting motion decoding. `chip-post/src/emitter.rs` emits these structured tapered/chamfer parameters in `Tools Used:` comments strictly within `max_line_length` (`<= 80` chars on GRBL) while leaving flat/bull/ball/drill header lines byte-identical for golden parity.
 3. **Safety-First Unsupported-Code & DoS Policy (`diagnostics.rs`, `parser.rs`):**
    - Never silently drops geometry-altering or hazardous codes: unsupported codes that alter toolpath geometry or machine state (such as cutter compensation `G41`/`G42`, probing `G38.2`, subprogram calls `M98`/`O-call`, or macro expressions) emit explicit `ParseSeverity::Error` (`ParseDiagnosticKind::UnsupportedCode`) diagnostics naming the 1-based line, offending code, and raw block text; non-hazardous unknown codes emit explicit `Warning` diagnostics; safe simulation assumptions (`G53`/`G28`, `G43`) emit `Info` diagnostics.
    - Enforces hard DoS safety caps (`DEFAULT_MAX_INPUT_BYTES = 64 MiB`, `DEFAULT_MAX_LINES = 2_000_000`, `DEFAULT_MAX_SEGMENTS = 2_000_000`, `DEFAULT_MAX_PECKS_PER_HOLE = 2_000`), returning `GCodeError::LimitExceeded` rather than exhausting memory.

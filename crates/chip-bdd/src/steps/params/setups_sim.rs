@@ -48,12 +48,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StockSimMode {
     Setup,
+    TopDown25d,
     Volumetric3d,
     Rotary4thAxis,
+    RotaryCylindrical,
     MultiSetup,
     MachinedPartVolumetric3d,
     GpuVolumetric3d,
     GpuRotary4Axis,
+    GpuRotaryCylindrical,
     GpuTopDown25d,
 }
 
@@ -61,24 +64,30 @@ impl StepParam for StockSimMode {
     const TYPE_NAME: &'static str = "StockSimMode";
     const VARIANTS: &'static [&'static str] = &[
         "setup",
+        "top-down-25d",
         "volumetric-3d",
         "4th-axis-rotary",
+        "rotary-cylindrical",
         "multi-setup",
         "machined-part-volumetric-3d",
         "gpu-volumetric-3d",
         "gpu-rotary-4-axis",
+        "gpu-rotary-cylindrical",
         "gpu-top-down-25d",
     ];
 
     fn parse(token: &str) -> Option<Self> {
         match token {
             "setup" => Some(Self::Setup),
+            "top-down-25d" => Some(Self::TopDown25d),
             "volumetric-3d" => Some(Self::Volumetric3d),
             "4th-axis-rotary" => Some(Self::Rotary4thAxis),
+            "rotary-cylindrical" => Some(Self::RotaryCylindrical),
             "multi-setup" => Some(Self::MultiSetup),
             "machined-part-volumetric-3d" => Some(Self::MachinedPartVolumetric3d),
             "gpu-volumetric-3d" => Some(Self::GpuVolumetric3d),
             "gpu-rotary-4-axis" => Some(Self::GpuRotary4Axis),
+            "gpu-rotary-cylindrical" => Some(Self::GpuRotaryCylindrical),
             "gpu-top-down-25d" => Some(Self::GpuTopDown25d),
             _ => None,
         }

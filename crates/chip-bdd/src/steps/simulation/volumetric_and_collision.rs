@@ -472,6 +472,9 @@ pub(super) fn when_run_volumetric_stock_simulation(world: &mut BddWorld) -> Resu
 
     let sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
+    if world.p49.groove_cutter.is_some() {
+        world.p49.groove_cpu_sim = Some(sim.clone_summary());
+    }
     world.simulation.p44_m4.cpu_volumetric_sim = Some(sim.clone_summary());
     world.driver_sim_results = vec![sim];
     Ok(())

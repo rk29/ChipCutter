@@ -435,11 +435,15 @@ fn then_stock_sim_zero_fixture_collisions(world: &mut BddWorld) -> Result<(), St
 fn when_run_stock_simulation(world: &mut BddWorld, mode: StockSimMode) -> Result<(), StepError> {
     match mode {
         StockSimMode::Setup => when_run_stock_simulation_for_setup(world),
+        StockSimMode::TopDown25d => super::gpu_and_scrub::when_run_top_down_25d_sim(world),
         StockSimMode::Volumetric3d => {
             super::volumetric_and_collision::when_run_volumetric_stock_simulation(world)
         }
         StockSimMode::Rotary4thAxis => {
             crate::steps::cam_rotary::when_run_rotary_stock_simulation_for_setup(world)
+        }
+        StockSimMode::RotaryCylindrical => {
+            super::gpu_and_scrub::when_run_rotary_cylindrical_sim(world)
         }
         StockSimMode::MultiSetup => {
             crate::steps::setups::when_run_stock_simulation_across_all_setups(world)
@@ -451,6 +455,9 @@ fn when_run_stock_simulation(world: &mut BddWorld, mode: StockSimMode) -> Result
             super::gpu_and_scrub::when_run_gpu_volumetric_3d_sim(world)
         }
         StockSimMode::GpuRotary4Axis => super::gpu_and_scrub::when_run_gpu_rotary_4_axis_sim(world),
+        StockSimMode::GpuRotaryCylindrical => {
+            super::gpu_and_scrub::when_run_gpu_rotary_cylindrical_sim(world)
+        }
         StockSimMode::GpuTopDown25d => super::gpu_and_scrub::when_run_gpu_top_down_25d_sim(world),
     }
 }

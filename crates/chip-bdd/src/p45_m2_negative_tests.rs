@@ -149,6 +149,7 @@ fn base_backplot_obs() -> BackplotRunObservation {
         header_tool_numbers: vec![1],
         header_tool_diameters_mm: BTreeMap::from([(1, 6.0)]),
         resolved_tools: BTreeMap::new(),
+        resolved_tool_details: BTreeMap::new(),
         total_time_sec: 10.0,
         cutting_distance_mm: 100.0,
         rapid_distance_mm: 50.0,

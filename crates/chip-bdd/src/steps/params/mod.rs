@@ -13,6 +13,7 @@ mod gui_bridge_viewport_p45;
 mod gui_mcp;
 mod gui_p48_m5;
 mod p47_params;
+mod p49_params;
 mod remediation_r1_p45;
 mod remediation_r2_p45;
 mod remediation_r3_p45;
@@ -29,6 +30,7 @@ pub use gui_bridge_viewport_p45::*;
 pub use gui_mcp::*;
 pub use gui_p48_m5::*;
 pub use p47_params::*;
+pub use p49_params::*;
 pub use remediation_r1_p45::*;
 pub use remediation_r2_p45::*;
 pub use remediation_r3_p45::*;
@@ -50,4 +52,5 @@ pub fn register_all(reg: &mut StepRegistry) {
     cam_p48::register(reg);
     contextual::register(reg);
     p47_params::register(reg);
+    p49_params::register(reg);
 }

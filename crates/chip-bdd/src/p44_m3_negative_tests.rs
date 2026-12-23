@@ -123,6 +123,7 @@ fn empty_backplot_obs() -> BackplotRunObservation {
         header_tool_numbers: Vec::new(),
         header_tool_diameters_mm: std::collections::BTreeMap::new(),
         resolved_tools: std::collections::BTreeMap::new(),
+        resolved_tool_details: std::collections::BTreeMap::new(),
         total_time_sec: 0.0,
         cutting_distance_mm: 0.0,
         rapid_distance_mm: 0.0,

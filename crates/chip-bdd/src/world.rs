@@ -152,6 +152,7 @@ pub struct BddWorld {
     pub cam_r1: CamRemediationR1State,
     pub p46: crate::driver::p46_types::P46BddState,
     pub p47: crate::driver::p47_types::P47BddState,
+    pub p49: crate::driver::p49_types::P49BddState,
 }
 
 impl BddWorld {
@@ -212,6 +213,7 @@ impl BddWorld {
             cam_r1: CamRemediationR1State::default(),
             p46: Default::default(),
             p47: Default::default(),
+            p49: Default::default(),
         }
     }
 

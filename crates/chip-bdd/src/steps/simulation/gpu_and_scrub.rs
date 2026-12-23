@@ -148,13 +148,58 @@ pub(super) fn when_run_gpu_volumetric_3d_sim(world: &mut BddWorld) -> Result<(),
         SimEngineKind::TriDexel,
         SimVerificationConfig::default(),
     );
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut gpu_req);
+    gpu_req.engine = SimEngineKind::TriDexel;
     gpu_req.backend_choice = SimComputeBackendChoice::Gpu;
     let gpu_sim = world.driver.simulate_setup(gpu_req)?;
     world.mark_driver_exercised();
 
+    if world.p49.groove_cutter.is_some() {
+        world.p49.groove_cpu_sim = Some(cpu_sim.clone_summary());
+        world.p49.groove_gpu_sim = Some(gpu_sim.clone_summary());
+    }
     world.driver_sim_results = vec![gpu_sim.clone_summary()];
     world.simulation.p44_m4.cpu_volumetric_sim = Some(cpu_sim);
     world.simulation.p44_m4.gpu_volumetric_sim = Some(gpu_sim);
+    Ok(())
+}
+
+pub(super) fn when_run_top_down_25d_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        world.active_setup_idx,
+        cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Fine,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut req);
+    req.engine = SimEngineKind::Heightmap;
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    let cpu_sim = world.driver.simulate_setup(req)?;
+    world.mark_driver_exercised();
+
+    if world.p49.groove_cutter.is_some() {
+        world.p49.groove_cpu_sim = Some(cpu_sim.clone_summary());
+    }
+    world.simulation.p44_m4.last_heightmap_setup_sim = Some(cpu_sim.clone_summary());
+    world.driver_sim_results = vec![cpu_sim];
     Ok(())
 }
 
@@ -183,12 +228,97 @@ pub(super) fn when_run_gpu_top_down_25d_sim(world: &mut BddWorld) -> Result<(), 
         SimEngineKind::Heightmap,
         SimVerificationConfig::default(),
     );
+    crate::builders::world_context::apply_sim_plan_to_request(&world.cursor.sim_plan, &mut gpu_req);
+    gpu_req.engine = SimEngineKind::Heightmap;
     gpu_req.backend_choice = SimComputeBackendChoice::Gpu;
     let gpu_sim = world.driver.simulate_setup(gpu_req)?;
     world.mark_driver_exercised();
 
+    if world.p49.groove_cutter.is_some() {
+        world.p49.groove_gpu_sim = Some(gpu_sim.clone_summary());
+    }
     world.simulation.p44_m4.gpu_heightfield_sim = Some(gpu_sim.clone_summary());
     world.driver_sim_results = vec![gpu_sim];
+    Ok(())
+}
+
+pub(super) fn when_run_rotary_cylindrical_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let setup_idx = project
+        .setups
+        .iter()
+        .position(|s| s.rotary.is_enabled())
+        .unwrap_or(world.active_setup_idx);
+
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        setup_idx,
+        cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    req.backend_choice = SimComputeBackendChoice::Cpu;
+    let sim = world.driver.simulate_setup(req)?;
+    world.mark_driver_exercised();
+
+    world.p49.rotary_cpu_sim = Some(sim.clone_summary());
+    world.simulation.p44_m4.cpu_rotary_sim = Some(sim.clone_summary());
+    world.driver_sim_results = vec![sim];
+    Ok(())
+}
+
+pub(super) fn when_run_gpu_rotary_cylindrical_sim(world: &mut BddWorld) -> Result<(), StepError> {
+    let project = world
+        .project
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let cad_doc = world
+        .cad_doc
+        .as_ref()
+        .ok_or_else(|| StepError::MissingState("cad_doc".to_string()))?;
+    let model_bytes = world.primary_model_bytes.clone();
+    let model_ref = model_bytes
+        .as_ref()
+        .map(|(n, b)| (n.as_str(), b.as_slice()));
+    let setup_idx = project
+        .setups
+        .iter()
+        .position(|s| s.rotary.is_enabled())
+        .unwrap_or(world.active_setup_idx);
+
+    let mut req = DriverSimSetupRequest::new(
+        project,
+        setup_idx,
+        cad_doc,
+        world.cad_revision,
+        &world.toolpath_cache,
+        model_ref,
+        SimResolution::Standard,
+        SimEngineKind::Heightmap,
+        SimVerificationConfig::default(),
+    );
+    req.backend_choice = SimComputeBackendChoice::Gpu;
+    let sim = world.driver.simulate_setup(req)?;
+    world.mark_driver_exercised();
+
+    world.p49.rotary_gpu_sim = Some(sim.clone_summary());
+    world.simulation.p44_m4.gpu_rotary_sim = Some(sim.clone_summary());
+    world.driver_sim_results = vec![sim];
     Ok(())
 }
 

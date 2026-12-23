@@ -426,6 +426,11 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "fe2e066": [205],  # p48-m4
     "fa0d73b": [206],  # p48-m5
     "ece7185": [207],  # p48-m6
+    "6d56424": [208],  # p49-m1
+    "10a6d47": [209],  # p49-m2
+    "0d8d502": [210],  # p49-m3
+    "35e3648": [211],  # p49-m4
+    "5173fc6": [212],  # p49-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -2037,6 +2042,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p47-m{m - 195}"
     if 202 <= m <= 207:
         return f"p48-m{m - 201}"
+    if 208 <= m <= 213:
+        return f"p49-m{m - 207}"
     return f"M{m}"
 
 

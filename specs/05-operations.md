@@ -297,7 +297,17 @@ Phase 18 adds four specialized machining strategies built on exact `f64` B-Rep t
 - **Exact `f64` Geometry Measurement (`crates/chip-cam/src/measurement.rs`):**
   - Snaps exact `f64` B-Rep vertices, circular/linear edges, planar faces, cylindrical holes, and 2D sketch entities (falling back to `f64`-promoted mesh hits) in Setup WCS coordinates, returning exact 3D Euclidean distance, `ΔX`/`ΔY`/`ΔZ`, parallel plane gap, dihedral angle, hole diameter/depth, and coaxial center-to-center pitch.
 - **Minimum-Radius & Cutter Reach Analysis (`crates/chip-cam/src/reach_analysis.rs`):**
-  - Background-cached B-Rep/mesh analysis classifying tight internal concave corners (`r < R_tool`, amber), narrow blocked slots (`width < D_tool`, amber), flute-length rub zones (`depth > flute_length`, amber), and stickout/collet reach violations (`depth > stickout_length`, crimson) relative to the active cutter and Setup `+Z` axis.
+  - Background-cached B-Rep/mesh analysis classifying tight internal concave corners (`r < R_tool`, amber), narrow blocked slots (`width < D_tool`, amber), flute-length rub zones (`depth > flute_length`, amber), and stickout/collet reach violations (`depth > stickout_length`, crimson) relative to the active cutter and Setup `+Z` axis. For `TaperedBallEndmill` and `ChamferMill`, distinguishes bottom tip radius (`r_tip` for concave corner fit) from upper tapered cutting diameter (`upper_diameter_mm` for narrow-slot wall clearance).
+
+---
+
+## Unified Tapered Cutter CAM Parity *(Phase 49 — p49-m2)*
+- **Canonical `SurfaceCutterShape::TaperedBall` & Reconciled `Conical` (`crates/chip-cam/src/surface3d/cutter.rs`):**
+  - `SurfaceCutterProfile::from_tool` derives `SurfaceCutterShape` directly from `AnalyticCutterEnvelope::from_geometry` (zero duplicated profile math), supporting exact `SurfaceCutterShape::TaperedBall` drop-cutter face/edge/vertex contact (solving exact tangent sphere-to-cone transitions $z_{\text{tan}} = R(1 - \sin\alpha)$, $r_{\text{tan}} = R\cos\alpha$), horizontal Minkowski disk dilation by `stock_to_leave_radial`, tapered cusp-height stepover, and gouge-safe chord simplification (`<= 0.002 mm`) on `Parallel3D`, `Scallop3D`, `Waterline3D`, `Adaptive3D`, `Pencil3D`, `Rotary2Linear`, and `Rotary4AxisSim`.
+  - Steep walls (`slope > 90° - taper_angle_deg`) contact the tapered conical flank automatically rather than the ball nose alone, preventing wall gouges that a straight-ball approximation would miss.
+- **`Deburr3D`, `VCarve` Narrow Engraving, & Tapered Cantilever Stiffness (`crates/chip-cam/src/{strategies/deburr3d.rs, machinability_physics.rs}`):**
+  - `Deburr3D` evaluates tapered flank clearance along `TaperedBallEndmill` and narrow `ChamferMill` profiles against neighboring vertical walls; `VCarve` supports narrow engraving angles down to `5°` included angle (`5°..=160°`).
+  - `machinability_physics.rs` models tapered-cutter variable cross-section cantilever stiffness (`∫ dz / I(z)` from tip radius to shank radius) instead of assuming a uniform slender tip diameter along the entire stickout, avoiding false `ToolDeflectionSnap` warnings on rigid tapered carving bits.
 
 ---
 

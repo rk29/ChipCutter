@@ -16,7 +16,7 @@ Before exporting G-code to a CNC controller, `chip-sim` (orchestrator, timeline,
   - Play / Pause (`Space`), Step Forward / Step Backward by single motion segment (`←` / `→`), Jump to Next Operation / Tool Change (including two-stage V-Carve Flat Clearance -> V-Bit transitions).
   - Continuous timeline slider parameterized by **cumulative machining time** or **path distance**, with playback speed multiplier (`0.1x` to `50x`, plus "Instant Jump to End").
 - **3D Cutter & Shank Visualization:**
-  - Renders an accurate 3D revolution mesh of all 10 active `CutterGeometry` variants (`FlatEndmill`, `BullNoseEndmill`, `BallEndmill`, `ChamferMill`, `TwistDrill`, `FaceMill`, `ThreadMill`, `LollipopEndmill`, `SlotMill`, and `DovetailCutter`): cutting flutes/spheres/discs/inverted dovetail cones, relieved narrow necks, non-cutting shanks, and simplified collet/holder cones above `stickout_length`.
+  - Renders an accurate 3D revolution mesh of all **11** active `CutterGeometry` variants (`FlatEndmill`, `BullNoseEndmill`, `BallEndmill`, `TaperedBallEndmill`, `ChamferMill`, `TwistDrill`, `FaceMill`, `ThreadMill`, `LollipopEndmill`, `SlotMill`, and `DovetailCutter`) revolved directly from `AnalyticCutterEnvelope::revolved_profile()` (`<= 0.01 mm` parity): cutting flutes/spheres/tapered cones/discs/inverted dovetail cones, relieved narrow necks, non-cutting shanks, and simplified collet/holder cones above `stickout_length`.
   - Live HUD readout at current scrub position: `Operation`, `Tool`, `XYZ` (in WCS), motion type (`G0`/`G1`/`G2`/`G3`), commanded `Feedrate`, `RPM`, and `Elapsed / Total Time` (or `Distance`) with percent complete (`0%`–`100%`).
 
 ---
@@ -34,7 +34,7 @@ Before exporting G-code to a CNC controller, `chip-sim` (orchestrator, timeline,
 ---
 
 ## 3. Volumetric Stock Engines (`chip-stock`)
-All three volumetric stock representations share a unified polymorphic container (`SimulatedStock`), unified periodic checkpoints (`StockCheckpointSnapshot`), a single playback cursor state machine (`StockPlaybackCursor`), shared cutter profile math (`AnalyticCutterEnvelope` across all 10 `CutterGeometry` variants including non-monotonic relieved-neck `ThreadMill`, `LollipopEndmill`, `SlotMill`, and `DovetailCutter`), and stock-local `f32`/`u32` GPU-compatible layouts:
+All three volumetric stock representations share a unified polymorphic container (`SimulatedStock`), unified periodic checkpoints (`StockCheckpointSnapshot`), a single playback cursor state machine (`StockPlaybackCursor`), shared cutter profile math (`AnalyticCutterEnvelope` across all **11** `CutterGeometry` variants including tangent sphere-to-cone `TaperedBallEndmill`, `flute_length_mm`-reconciled `Conical`, and non-monotonic relieved-neck `ThreadMill`, `LollipopEndmill`, `SlotMill`, and `DovetailCutter`), and stock-local `f32`/`u32` GPU-compatible layouts:
 
 ### 3.1 2.5D Heightmap (Z-Dexel) Stock (`HeightfieldStock`)
 - Uniform XY grid aligned with the Setup's stock bounds (`Standard`: `~512`, `Fine`: `~1024`, `Ultra`: `~2048` cells along the longest XY axis).
@@ -58,7 +58,7 @@ All three volumetric stock representations share a unified polymorphic container
 - **`CpuExactBackend` (Always Available, Pure-CPU Default):** Multi-threaded `rayon` exact volumetric kernels with zero `wgpu` dependency in default `chip-stock`/`chip-sim`/`chip-project` builds.
 - **`WgpuComputeBackend` (`#[cfg(feature = "gpu-compute")]`):** Enabled by default in `chip-gui` (including `flatpak-portal`) and `chip-cli` with selectable `SimComputeBackendChoice { Auto, Gpu, Cpu }`:
   - **Shared or Headless `GpuSimContext`:** Shares `eframe`/`ViewportRenderer`'s `(Arc<wgpu::Device>, Arc<wgpu::Queue>)` in the GUI (zero extra device context) and lazily initializes a headless Vulkan/Metal/DX12 adapter in CLI/tests, falling back transparently to `CpuExactBackend` whenever no compute adapter is available.
-  - **Tiled WGSL Compute Sweepers:** `16×16` tiled compute shaders with coarse AABB tile-binning and atomic fixed-point Rule 1–4 violation accumulation across all 10 `CutterGeometry` profiles (`GpuToolProfile` 64-byte `Pod` layout including `SHAPE_LOLLIPOP`, `SHAPE_SLOTMILL`, and `SHAPE_DOVETAIL`):
+  - **Tiled WGSL Compute Sweepers:** `16×16` tiled compute shaders with coarse AABB tile-binning and atomic fixed-point Rule 1–4 violation accumulation across all **11** `CutterGeometry` profiles (`GpuToolProfile` unchanged 64-byte `Pod` layout derived from `AnalyticCutterEnvelope` across `10` shape discriminants `0..=9`, adding `SHAPE_TAPERED_BALL = 9` alongside `SHAPE_LOLLIPOP`, `SHAPE_SLOTMILL`, and `SHAPE_DOVETAIL`):
     - `heightfield_sweep.wgsl` (2.5D heightfield)
     - `cylindrical_sweep.wgsl` (4th-axis polar cylindrical)
     - `tridexel_sweep.wgsl` (axis-generic `X`/`Y`/`Z` flat fixed-`K` pool with exact bounded undercut-head subtraction, relieved-neck/shank verification, and a hybrid per-ray atomic overflow safety valve that seamlessly resolves rare `> K` rays on CPU)
@@ -142,3 +142,13 @@ During simulation (and automatically during `chipcutter simulate` / `chipcutter 
 3. **Standalone G-Code Backplot & 6-Rule Crash Verification (`chip-gcode` + `chip-project::backplot` + `chip-sim`, `p42-m4`–`p42-m5`):**
    - `chip-project::backplot::run_gcode_backplot(&BackplotRequest)` parses any external `.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc` program through `chip-gcode`, resolves cutters deterministically (`BackplotToolBinding` explicit tool specs / tool library lookup / structured header hints / safe fallback with warnings), resolves raw stock (explicit CLI/MCP/GUI box or cylinder spec, parsed header stock hint, or auto-sized from cutting extents), loads optional reference target CAD/mesh solids and optional machine travel/spindle/feed limits, and executes `chip_sim::run_setup_simulation` (defaulting to volumetric `SimEngineKind::TriDexel`) across all **6 physical crash/gouge rules** without creating or mutating any `ProjectDocument`.
    - Emits a structured `BackplotReport` combining parse diagnostics, resolved tool/stock tables, machine limit findings, full `SetupSimulationResult` metrology + 6-rule diagnostics (with `source_line` and `source_gcode`), and cycle-time estimates across GUI (`WorkspaceMode::GCodeBackplot`), CLI (`chipcutter verify-gcode`), and MCP (`verify_gcode` / `gui_open_gcode_backplot`).
+
+---
+
+## Phase 49 (Completed — p49-m3–p49-m4) — 6-Backend CPU/GPU Tapered-Ball & Reconciled-Conical Parity and Tapered Backplot Fidelity
+
+1. **6-Backend CPU/GPU `SHAPE_TAPERED_BALL = 9` & Reconciled `Conical` Parity (`chip-stock`, `chip-sim`, `p49-m3`):**
+   - Packs `SHAPE_TAPERED_BALL = 9` (`tip_radius`, `taper_angle`, `z_tan`, `r_tan`, `upper_radius`) into the existing 64-byte `Pod` `GpuToolProfile` derived directly from `AnalyticCutterEnvelope` and evaluates exact tangent sphere-to-cone and `flute_length_mm`-capped conical profiles across all **6 simulation backends** (CPU+GPU `HeightfieldStock`, CPU+GPU `TriDexelStock`, and CPU+GPU `CylindricalStock`) plus `chip-sim/src/surface_finish.rs` effective contact diameter.
+   - Verified by deterministic CPU-vs-GPU parity and theoretical groove-top-width metrology tests on both narrow `20°` V-engraving bits and `5°` tapered ball-nose endmills across top-down 2.5D, volumetric 3D, and 4th-axis rotary stock simulation.
+2. **Lossless Standalone Backplot Tapered Tool Resolution (`chip-gcode`, `chip-project::backplot`, `p49-m4`):**
+   - `BackplotToolBinding::Spec` and `HeaderToolHint` carry `tip_diameter_mm`, `taper_angle_deg`, `included_angle_deg`, and `HeaderCutterKind::TaperedBallEndmill`, eliminating legacy hardcoded `90°` chamfer and straight-ball fallbacks when resolving ChipCutter or Fusion 360 G-code tool headers, CLI `--tool` specs, MCP `verify_gcode` tool entries, or GUI Backplot Inspector overrides.
