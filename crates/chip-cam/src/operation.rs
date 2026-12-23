@@ -247,6 +247,66 @@ impl OperationKind {
         matches!(self, Self::Rotary2Linear | Self::Rotary4AxisSim)
     }
 
+    /// Parses a strategy slug into `(OperationKind, is_adaptive_2d)` using the canonical unified
+    /// alias table shared across CLI and MCP.
+    pub fn parse_with_adaptive_flag(raw: &str) -> Result<(Self, bool), String> {
+        let norm = raw.trim().to_ascii_lowercase().replace('-', "_");
+        match norm.as_str() {
+            "facing" | "face" => Ok((Self::Facing, false)),
+            "contour_2d" | "contour2d" | "2d_contour" | "2dcontour" | "contour" | "profile" => {
+                Ok((Self::Contour2D, false))
+            }
+            "pocket_2d" | "pocket2d" | "2d_pocket" | "2dpocket" | "pocket" => {
+                Ok((Self::Pocket2D, false))
+            }
+            "adaptive_2d" | "adaptive2d" | "2d_adaptive" | "2dadaptive" | "adaptive" => {
+                Ok((Self::Pocket2D, true))
+            }
+            "drill_bore" | "drill" | "bore" | "helical_bore" => Ok((Self::DrillBore, false)),
+            "chamfer_trace" | "chamfer" | "trace" => Ok((Self::ChamferTrace, false)),
+            "vcarve" | "v_carve" => Ok((Self::VCarve, false)),
+            "waterline_3d" | "waterline3d" | "3d_waterline" | "3dwaterline" | "waterline" => {
+                Ok((Self::Waterline3D, false))
+            }
+            "adaptive_3d" | "adaptive3d" | "3d_adaptive" | "3dadaptive" => {
+                Ok((Self::Adaptive3D, false))
+            }
+            "parallel_3d" | "parallel3d" | "3d_parallel" | "3dparallel" | "parallel" => {
+                Ok((Self::Parallel3D, false))
+            }
+            "scallop_3d" | "scallop3d" | "3d_scallop" | "3dscallop" | "scallop" => {
+                Ok((Self::Scallop3D, false))
+            }
+            "pencil_3d" | "pencil3d" | "3d_pencil" | "3dpencil" | "pencil" => {
+                Ok((Self::Pencil3D, false))
+            }
+            "deburr_3d" | "deburr3d" | "3d_deburr" | "3ddeburr" | "deburr" => {
+                Ok((Self::Deburr3D, false))
+            }
+            "rotary_2linear" | "rotary_2_linear" | "rotary2linear" => {
+                Ok((Self::Rotary2Linear, false))
+            }
+            "rotary_4axis_sim" | "rotary_4_axis_sim" | "rotary_4axis" | "rotary_4_axis"
+            | "rotary4axissim" => Ok((Self::Rotary4AxisSim, false)),
+            "thread_mill" | "threadmill" | "thread" => Ok((Self::ThreadMill, false)),
+            "slot_undercut" | "slot" | "t_slot" | "tslot" | "keyway" => {
+                Ok((Self::SlotUndercut, false))
+            }
+            "dovetail" => Ok((Self::Dovetail, false)),
+            "undercut_3d" | "undercut3d" | "3d_undercut" | "3dundercut" | "lollipop" => {
+                Ok((Self::Undercut3D, false))
+            }
+            other => Err(format!(
+                "unknown strategy '{other}'; expected one of: facing, contour-2d, pocket-2d, adaptive-2d, drill-bore, chamfer-trace, vcarve, waterline-3d, adaptive-3d, parallel-3d, scallop-3d, pencil-3d, deburr-3d, rotary-2linear, rotary-4axis-sim, thread-mill, slot-undercut, dovetail, undercut-3d"
+            )),
+        }
+    }
+
+    /// Parses any canonical operation strategy slug or documented alias into an [`OperationKind`].
+    pub fn parse_slug(raw: &str) -> Result<Self, String> {
+        Self::parse_with_adaptive_flag(raw).map(|(kind, _)| kind)
+    }
+
     pub fn is_compatible_with_tool(self, tool: &Tool) -> bool {
         let g = &tool.geometry;
         match self {
@@ -839,6 +899,51 @@ mod tests {
                 "unexpected rubbing/overload finding for {mat_id}: {:?}",
                 report.findings
             );
+        }
+    }
+
+    #[test]
+    fn operation_kind_parse_slug_unifies_all_strategies_and_rejects_unknown() {
+        let cases = [
+            ("facing", OperationKind::Facing, false),
+            ("face", OperationKind::Facing, false),
+            ("contour-2d", OperationKind::Contour2D, false),
+            ("2d-contour", OperationKind::Contour2D, false),
+            ("pocket_2d", OperationKind::Pocket2D, false),
+            ("2d-pocket", OperationKind::Pocket2D, false),
+            ("adaptive-2d", OperationKind::Pocket2D, true),
+            ("2d-adaptive", OperationKind::Pocket2D, true),
+            ("drill-bore", OperationKind::DrillBore, false),
+            ("chamfer-trace", OperationKind::ChamferTrace, false),
+            ("v-carve", OperationKind::VCarve, false),
+            ("waterline-3d", OperationKind::Waterline3D, false),
+            ("3d-waterline", OperationKind::Waterline3D, false),
+            ("adaptive-3d", OperationKind::Adaptive3D, false),
+            ("3d-adaptive", OperationKind::Adaptive3D, false),
+            ("parallel-3d", OperationKind::Parallel3D, false),
+            ("scallop-3d", OperationKind::Scallop3D, false),
+            ("pencil-3d", OperationKind::Pencil3D, false),
+            ("3d-pencil", OperationKind::Pencil3D, false),
+            ("deburr-3d", OperationKind::Deburr3D, false),
+            ("rotary-2linear", OperationKind::Rotary2Linear, false),
+            ("rotary-2-linear", OperationKind::Rotary2Linear, false),
+            ("rotary-4axis-sim", OperationKind::Rotary4AxisSim, false),
+            ("rotary-4-axis-sim", OperationKind::Rotary4AxisSim, false),
+            ("thread-mill", OperationKind::ThreadMill, false),
+            ("slot-undercut", OperationKind::SlotUndercut, false),
+            ("dovetail", OperationKind::Dovetail, false),
+            ("undercut-3d", OperationKind::Undercut3D, false),
+        ];
+        for (slug, kind, is_adaptive_2d) in cases {
+            assert_eq!(
+                OperationKind::parse_with_adaptive_flag(slug).unwrap(),
+                (kind, is_adaptive_2d),
+                "mismatch for {slug}"
+            );
+            assert_eq!(OperationKind::parse_slug(slug).unwrap(), kind);
+        }
+        for bad in ["", "5axis-swarf", "unknown-op"] {
+            assert!(OperationKind::parse_slug(bad).is_err());
         }
     }
 }

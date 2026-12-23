@@ -29,8 +29,8 @@ use chip_sim::{
     run_setup_simulation,
 };
 use chip_tools::{
-    AnalyticCutterEnvelope, CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId,
-    ToolLibrary,
+    AnalyticCutterEnvelope, CoolantMode, CutterGeometry, CutterKind, SpindleDirection,
+    TAPER_ANGLE_DEG_RANGE, Tool, ToolId, ToolLibrary,
 };
 use serde::{Deserialize, Serialize};
 
@@ -96,85 +96,114 @@ impl BackplotToolBinding {
                 name,
             } => {
                 let d = diameter_mm.max(0.1);
+                let kind = if *is_tapered_ball {
+                    CutterKind::TaperedBallEndmill
+                } else if *is_ball {
+                    CutterKind::BallEndmill
+                } else if *is_drill {
+                    CutterKind::TwistDrill
+                } else if *is_chamfer {
+                    CutterKind::ChamferMill
+                } else if let Some(cr) = corner_radius_mm
+                    && *cr > 1e-4
+                    && *cr < 0.5 * d - 1e-4
+                {
+                    CutterKind::BullNoseEndmill
+                } else {
+                    CutterKind::FlatEndmill
+                };
+                let base_d = if *is_tapered_ball {
+                    tip_diameter_mm.unwrap_or(d).max(0.05)
+                } else {
+                    d
+                };
+                let mut geometry = CutterGeometry::default_for_kind(kind, base_d);
                 let flute = flute_length_mm.unwrap_or_else(|| (d * 3.0).clamp(8.0, 40.0));
                 let mut stickout = stickout_length_mm
                     .unwrap_or_else(|| (flute + 8.0).max(20.0))
                     .max(flute);
                 let overall = (stickout + 20.0).max(flute + 20.0);
                 let shank = shank_diameter_mm.unwrap_or(d).max(0.1);
-                let geometry = if *is_tapered_ball {
-                    let tip = tip_diameter_mm.unwrap_or(d).max(0.05);
-                    let taper = taper_angle_deg.unwrap_or(5.0).clamp(0.5, 44.0);
-                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(tip, taper);
-                    let tb_flute = flute.max(z_tan + 0.1);
-                    stickout = stickout.max(tb_flute);
-                    let tb_overall = overall.max(stickout + 20.0);
-                    let tb_shank = shank_diameter_mm
-                        .unwrap_or_else(|| d.max(tip).max(3.175))
-                        .max(tip);
+                match &mut geometry {
                     CutterGeometry::TaperedBallEndmill {
-                        tip_diameter_mm: tip,
-                        taper_angle_deg: taper,
-                        flute_length_mm: tb_flute,
-                        overall_length_mm: tb_overall,
-                        shank_diameter_mm: tb_shank,
-                        flutes: 2,
+                        tip_diameter_mm: tip_out,
+                        taper_angle_deg: taper_out,
+                        flute_length_mm: fl_out,
+                        overall_length_mm: oal_out,
+                        shank_diameter_mm: shank_out,
+                        ..
+                    } => {
+                        let taper = taper_angle_deg
+                            .unwrap_or(*taper_out)
+                            .clamp(*TAPER_ANGLE_DEG_RANGE.start(), *TAPER_ANGLE_DEG_RANGE.end());
+                        let (_, z_tan) =
+                            CutterGeometry::tapered_ball_tangent_point_mm(*tip_out, taper);
+                        let tb_flute = flute.max(z_tan + 0.1);
+                        stickout = stickout.max(tb_flute);
+                        *taper_out = taper;
+                        *fl_out = tb_flute;
+                        *oal_out = overall.max(stickout + 20.0);
+                        *shank_out = shank_diameter_mm
+                            .unwrap_or_else(|| d.max(*tip_out).max(3.175))
+                            .max(*tip_out);
                     }
-                } else if *is_ball {
-                    CutterGeometry::BallEndmill {
-                        diameter_mm: d,
-                        flute_length_mm: flute,
-                        overall_length_mm: overall,
-                        shank_diameter_mm: shank,
-                        flutes: 2,
-                    }
-                } else if *is_drill {
-                    CutterGeometry::TwistDrill {
-                        diameter_mm: d,
-                        point_angle_deg: 118.0,
-                        flute_length_mm: flute,
-                        overall_length_mm: overall,
-                        shank_diameter_mm: shank,
-                        flutes: 2,
-                    }
-                } else if *is_chamfer {
-                    let tip = tip_diameter_mm
-                        .unwrap_or(0.0)
-                        .clamp(0.0, (d - 0.01).max(0.0));
-                    let ang = included_angle_deg
-                        .or_else(|| taper_angle_deg.map(|t| t * 2.0))
-                        .unwrap_or(90.0)
-                        .clamp(5.0, 175.0);
                     CutterGeometry::ChamferMill {
-                        diameter_mm: d,
-                        tip_diameter_mm: tip,
-                        included_angle_deg: ang,
-                        flute_length_mm: flute,
-                        overall_length_mm: overall,
-                        shank_diameter_mm: shank,
-                        flutes: 2,
+                        tip_diameter_mm: tip_out,
+                        included_angle_deg: ang_out,
+                        flute_length_mm: fl_out,
+                        overall_length_mm: oal_out,
+                        shank_diameter_mm: shank_out,
+                        ..
+                    } => {
+                        *tip_out = tip_diameter_mm
+                            .unwrap_or(0.0)
+                            .clamp(0.0, (d - 0.01).max(0.0));
+                        *ang_out = included_angle_deg
+                            .or_else(|| taper_angle_deg.map(|t| t * 2.0))
+                            .unwrap_or(*ang_out)
+                            .clamp(5.0, 175.0);
+                        *fl_out = flute;
+                        *oal_out = overall;
+                        *shank_out = shank;
                     }
-                } else if let Some(cr) = corner_radius_mm
-                    && *cr > 1e-4
-                    && *cr < 0.5 * d - 1e-4
-                {
                     CutterGeometry::BullNoseEndmill {
-                        diameter_mm: d,
-                        corner_radius_mm: *cr,
-                        flute_length_mm: flute,
-                        overall_length_mm: overall,
-                        shank_diameter_mm: shank,
-                        flutes: 3,
+                        corner_radius_mm: cr_out,
+                        flute_length_mm: fl_out,
+                        overall_length_mm: oal_out,
+                        shank_diameter_mm: shank_out,
+                        ..
+                    } => {
+                        if let Some(cr) = corner_radius_mm {
+                            *cr_out = *cr;
+                        }
+                        *fl_out = flute;
+                        *oal_out = overall;
+                        *shank_out = shank;
                     }
-                } else {
                     CutterGeometry::FlatEndmill {
-                        diameter_mm: d,
-                        flute_length_mm: flute,
-                        overall_length_mm: overall,
-                        shank_diameter_mm: shank,
-                        flutes: 3,
+                        flute_length_mm: fl_out,
+                        overall_length_mm: oal_out,
+                        shank_diameter_mm: shank_out,
+                        ..
                     }
-                };
+                    | CutterGeometry::BallEndmill {
+                        flute_length_mm: fl_out,
+                        overall_length_mm: oal_out,
+                        shank_diameter_mm: shank_out,
+                        ..
+                    }
+                    | CutterGeometry::TwistDrill {
+                        flute_length_mm: fl_out,
+                        overall_length_mm: oal_out,
+                        shank_diameter_mm: shank_out,
+                        ..
+                    } => {
+                        *fl_out = flute;
+                        *oal_out = overall;
+                        *shank_out = shank;
+                    }
+                    _ => {}
+                }
                 let label = name.clone().unwrap_or_else(|| {
                     format!("T{tool_number} {d:.3}mm {}", geometry.kind_label())
                 });

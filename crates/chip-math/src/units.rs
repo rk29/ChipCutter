@@ -36,6 +36,16 @@ pub enum DisplayUnit {
 }
 
 impl DisplayUnit {
+    /// Parses canonical display unit slugs (`mm`, `millimeter`, `millimeters`, `metric`,
+    /// `in`, `inch`, `inches`, `imperial`).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "mm" | "millimeter" | "millimeters" | "metric" => Ok(Self::Millimeter),
+            "in" | "inch" | "inches" | "imperial" => Ok(Self::Inch),
+            other => Err(format!("invalid units '{other}'; expected 'mm' or 'in'")),
+        }
+    }
+
     /// Short suffix label (`"mm"` or `"in"`).
     pub const fn suffix(self) -> &'static str {
         match self {
@@ -198,5 +208,18 @@ mod tests {
         assert!(approx_eq(DisplayUnit::Inch.area_to_mm2(1.0), 645.16, 1e-12));
         assert_eq!(DisplayUnit::Millimeter.format_length(12.5), "12.500 mm");
         assert_eq!(DisplayUnit::Inch.format_length(6.35), "0.2500 in");
+    }
+
+    #[test]
+    fn display_unit_parse_accepts_canonical_aliases_and_rejects_invalid() {
+        for raw in ["mm", "MM", "millimeter", "millimeters", "metric"] {
+            assert_eq!(DisplayUnit::parse(raw), Ok(DisplayUnit::Millimeter));
+        }
+        for raw in ["in", "IN", "inch", "inches", "imperial"] {
+            assert_eq!(DisplayUnit::parse(raw), Ok(DisplayUnit::Inch));
+        }
+        for bad in ["", "cm", "m", "furlongs"] {
+            assert!(DisplayUnit::parse(bad).is_err());
+        }
     }
 }

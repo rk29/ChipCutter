@@ -4,6 +4,7 @@ use chip_cad::{EdgeId, FaceId};
 use chip_cam::{
     BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureKind, PinWcsZDatum, StockAxis,
     StockConfig, StockTransform, WcsAxisRef, WcsFeaturePointRef, WcsOrientationMode, WcsOriginMode,
+    WorkOffsetSlot,
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::ProjectDocument;
@@ -17,8 +18,8 @@ use super::{
 use crate::{
     commands::{
         author_util::{
-            find_setup_index, parse_box_anchor, parse_param_length_deferred, parse_param_vec3,
-            parse_wcs_slot, print_json, save_project_to_dest,
+            find_setup_index, parse_param_length_deferred, parse_param_vec3, print_json,
+            save_project_to_dest,
         },
         load_setup_cad_doc,
         workholding_plate::{find_fixture_plate_index, parse_pin_z_datum},
@@ -455,13 +456,13 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
     let ctx = EvalContext::new(proj.display_units);
 
     if let Some(ref slot) = args.slot {
-        proj.setups[idx].wcs_slot = parse_wcs_slot(slot)?;
+        proj.setups[idx].wcs_slot = WorkOffsetSlot::parse(slot)?;
     }
 
     // 1. Origin mode
     if let Some(ref origin_raw) = args.origin {
         let anchor = match &args.anchor {
-            Some(a) => parse_box_anchor(a)?,
+            Some(a) => BoxAnchor27::parse(a)?,
             None => match proj.setups[idx].wcs.origin {
                 WcsOriginMode::StockBoxPoint { anchor }
                 | WcsOriginMode::ModelBoxPoint { anchor } => anchor,
@@ -519,7 +520,7 @@ pub fn run_setup_set_wcs(args: SetupSetWcsArgs) -> Result<CliExitCode, Box<dyn s
             }
         }
     } else if let Some(ref anchor_raw) = args.anchor {
-        let anchor = parse_box_anchor(anchor_raw)?;
+        let anchor = BoxAnchor27::parse(anchor_raw)?;
         match &mut proj.setups[idx].wcs.origin {
             WcsOriginMode::StockBoxPoint { anchor: a }
             | WcsOriginMode::ModelBoxPoint { anchor: a } => *a = anchor,

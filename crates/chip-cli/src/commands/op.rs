@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 
 use chip_cam::{
-    LinkingParams, MachiningBoundaryMode, Operation, OperationHeights, OperationKind,
-    OperationRotaryMode, PassesParams, PocketStrategyKind, RestMachiningMode, StrategyParams,
-    TabPlacementMode, TabProfileKind, ToolContainmentMode,
+    HeightSpec, LinkingParams, MachiningBoundaryMode, Operation, OperationHeights, OperationKind,
+    OperationRotaryMode, PassesParams, RestMachiningMode, StrategyParams, TabPlacementMode,
+    TabProfileKind, ToolContainmentMode,
 };
 use chip_math::{EvalContext, ParamLength};
 use chip_project::{
@@ -25,8 +25,8 @@ use crate::{
     commands::{
         author_util::{
             GeometrySelectionQuery, build_geometry_selections, dest_index_to_slot, find_op_indices,
-            find_setup_index, load_json_arg, merge_json_value, parse_height_spec,
-            parse_param_length_deferred, print_json, save_project_to_dest, split_csv,
+            find_setup_index, load_json_arg, merge_json_value, parse_param_length_deferred,
+            print_json, save_project_to_dest, split_csv,
         },
         load_project_or_chipz, load_project_part_cads,
         reach::find_tool_by_filter,
@@ -390,86 +390,6 @@ pub struct OpReorderArgs {
     pub json: bool,
 }
 
-enum ParsedStrategyKind {
-    Kind(OperationKind),
-    Adaptive2D,
-}
-
-fn parse_strategy_kind(raw: &str) -> Result<ParsedStrategyKind, String> {
-    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "facing" | "face" => Ok(ParsedStrategyKind::Kind(OperationKind::Facing)),
-        "contour_2d" | "contour2d" | "contour" | "profile" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Contour2D))
-        }
-        "pocket_2d" | "pocket2d" | "pocket" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Pocket2D))
-        }
-        "adaptive_2d" | "adaptive2d" => Ok(ParsedStrategyKind::Adaptive2D),
-        "drill_bore" | "drill" | "bore" | "helical_bore" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::DrillBore))
-        }
-        "chamfer_trace" | "chamfer" | "trace" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::ChamferTrace))
-        }
-        "vcarve" | "v_carve" => Ok(ParsedStrategyKind::Kind(OperationKind::VCarve)),
-        "waterline_3d" | "waterline3d" | "waterline" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Waterline3D))
-        }
-        "adaptive_3d" | "adaptive3d" => Ok(ParsedStrategyKind::Kind(OperationKind::Adaptive3D)),
-        "parallel_3d" | "parallel3d" | "parallel" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Parallel3D))
-        }
-        "scallop_3d" | "scallop3d" | "scallop" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Scallop3D))
-        }
-        "pencil_3d" | "pencil3d" | "pencil" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Pencil3D))
-        }
-        "deburr_3d" | "deburr3d" | "deburr" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Deburr3D))
-        }
-        "rotary_2linear" | "rotary_2_linear" | "rotary2linear" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Rotary2Linear))
-        }
-        "rotary_4axis_sim" | "rotary_4axis" | "rotary4axissim" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Rotary4AxisSim))
-        }
-        "thread_mill" | "threadmill" | "thread" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::ThreadMill))
-        }
-        "slot_undercut" | "slot" | "t_slot" | "tslot" | "keyway" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::SlotUndercut))
-        }
-        "dovetail" => Ok(ParsedStrategyKind::Kind(OperationKind::Dovetail)),
-        "undercut_3d" | "undercut3d" | "lollipop" => {
-            Ok(ParsedStrategyKind::Kind(OperationKind::Undercut3D))
-        }
-        other => Err(format!(
-            "unknown strategy '{other}'; expected one of: facing, contour-2d, pocket-2d, adaptive-2d, drill-bore, chamfer-trace, vcarve, waterline-3d, adaptive-3d, parallel-3d, scallop-3d, pencil-3d, deburr-3d, rotary-2linear, rotary-4axis-sim, thread-mill, slot-undercut, dovetail, undercut-3d"
-        )),
-    }
-}
-
-fn apply_stepover_to_strategy(strategy: &mut StrategyParams, val: ParamLength) {
-    match strategy {
-        StrategyParams::Facing(p) => p.stepover = val,
-        StrategyParams::Contour2D(p) => p.roughing_stepover = val,
-        StrategyParams::Pocket2D(p) => match &mut p.strategy {
-            PocketStrategyKind::Adaptive(a) => a.optimal_load = val,
-            _ => p.stepover = val,
-        },
-        StrategyParams::Adaptive3D(p) => p.adaptive.optimal_load = val,
-        StrategyParams::Parallel3D(p) => p.stepover = val,
-        StrategyParams::Scallop3D(p) => p.max_stepover = val,
-        StrategyParams::Pencil3D(p) => p.offset_stepover = val,
-        StrategyParams::Rotary2Linear(p) => p.stepover = val,
-        StrategyParams::Rotary4AxisSim(p) => p.stepover = val,
-        StrategyParams::SlotUndercut(p) => p.radial_stepover = val,
-        StrategyParams::Dovetail(p) => p.radial_stepover = val,
-        _ => {}
-    }
-}
-
 fn initial_preset_id_for_tool(tool: &Tool, material: &WorkpieceMaterialProfile) -> String {
     match match_best_preset_with_quality(tool, material) {
         Some(best) if best.quality != PresetMatchQuality::Mismatch => best.preset.id.clone(),
@@ -503,19 +423,19 @@ fn apply_op_param_flags(
         op.heights = serde_json::from_value::<OperationHeights>(cur)?;
     }
     if let Some(ref s) = flags.clearance {
-        op.heights.clearance = parse_height_spec(s, ctx)?;
+        op.heights.clearance = HeightSpec::parse(s, ctx)?;
     }
     if let Some(ref s) = flags.retract {
-        op.heights.retract = parse_height_spec(s, ctx)?;
+        op.heights.retract = HeightSpec::parse(s, ctx)?;
     }
     if let Some(ref s) = flags.feed_height {
-        op.heights.feed = parse_height_spec(s, ctx)?;
+        op.heights.feed = HeightSpec::parse(s, ctx)?;
     }
     if let Some(ref s) = flags.top {
-        op.heights.top = parse_height_spec(s, ctx)?;
+        op.heights.top = HeightSpec::parse(s, ctx)?;
     }
     if let Some(ref s) = flags.bottom {
-        op.heights.bottom = parse_height_spec(s, ctx)?;
+        op.heights.bottom = HeightSpec::parse(s, ctx)?;
     }
 
     // Passes JSON patch + ergonomic flags
@@ -701,7 +621,7 @@ fn apply_op_param_flags(
     // Ergonomic strategy flags
     if let Some(ref so) = flags.stepover {
         let val = parse_param_length_deferred(so, ctx)?;
-        apply_stepover_to_strategy(&mut strat, val);
+        strat.set_stepover(val)?;
     }
 
     if (flags.boundary_mode.is_some()
@@ -966,22 +886,19 @@ pub fn run_op_inspect(args: OpInspectArgs) -> Result<CliExitCode, Box<dyn std::e
 pub fn run_op_add(args: OpAddArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let mut proj = ProjectDocument::load_from_path(&args.project)?;
     let si = find_setup_index(&proj, args.setup.as_deref())?;
-    let parsed_kind = parse_strategy_kind(&args.strategy)?;
+    let (kind, adaptive_2d) = OperationKind::parse_with_adaptive_flag(&args.strategy)?;
     let catalog = load_cli_global_tool_catalog(
         args.config_dir.as_deref(),
         Some(proj.effective_machine_id()),
         args.project.parent(),
     );
 
-    let op_idx = match parsed_kind {
-        ParsedStrategyKind::Kind(kind) => {
-            create_default_operation_in_setup(&mut proj, &catalog.library, si, kind)
-                .ok_or("failed to create operation")?
-        }
-        ParsedStrategyKind::Adaptive2D => {
-            create_adaptive_2d_operation_in_setup(&mut proj, &catalog.library, si)
-                .ok_or("failed to create 2D adaptive operation")?
-        }
+    let op_idx = if adaptive_2d {
+        create_adaptive_2d_operation_in_setup(&mut proj, &catalog.library, si)
+            .ok_or("failed to create 2D adaptive operation")?
+    } else {
+        create_default_operation_in_setup(&mut proj, &catalog.library, si, kind)
+            .ok_or("failed to create operation")?
     };
 
     if let Some(ref explicit_id) = args.id {
@@ -1413,4 +1330,101 @@ pub fn run_op_reorder(args: OpReorderArgs) -> Result<CliExitCode, Box<dyn std::e
         );
     }
     Ok(CliExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn empty_flags() -> OpParamFlags {
+        OpParamFlags {
+            preset: None,
+            clearance: None,
+            retract: None,
+            feed_height: None,
+            top: None,
+            bottom: None,
+            heights_json: None,
+            stepdown: None,
+            multiple_depths: None,
+            stepover: None,
+            stock_radial: None,
+            stock_axial: None,
+            rpm: None,
+            feed: None,
+            plunge_feed: None,
+            boundary_mode: None,
+            tool_containment: None,
+            boundary_offset: None,
+            tabs_count: None,
+            tabs_width: None,
+            tabs_height: None,
+            tabs_shape: None,
+            shared_tabs: None,
+            shared_tab_max_gap: None,
+            rest_mode: None,
+            rest_prev_dia: None,
+            rest_prev_stock: None,
+            rest_sources: None,
+            feed_opt: None,
+            feed_opt_min_frac: None,
+            feed_opt_chip_thinning: None,
+            rotary_mode: None,
+            rotary_angle: None,
+            wrap_radius: None,
+            params_json: None,
+            passes_json: None,
+            linking_json: None,
+        }
+    }
+
+    #[test]
+    fn cli_op_param_flags_rejects_non_positive_rpm_feed_and_drill_stepover() {
+        let ctx = EvalContext::new(chip_math::DisplayUnit::Millimeter);
+        let mut op = Operation::new("op_1", "Pocket", OperationKind::Pocket2D);
+
+        for bad_rpm in [0.0, -500.0, f64::NAN, f64::INFINITY] {
+            let mut f = empty_flags();
+            f.rpm = Some(bad_rpm);
+            assert!(apply_op_param_flags(&mut op, &f, &ctx).is_err());
+        }
+        for bad_feed in [0.0, -10.0, f64::NAN] {
+            let mut f = empty_flags();
+            f.feed = Some(bad_feed);
+            assert!(apply_op_param_flags(&mut op, &f, &ctx).is_err());
+        }
+        for bad_plunge in [0.0, -25.0, f64::NEG_INFINITY] {
+            let mut f = empty_flags();
+            f.plunge_feed = Some(bad_plunge);
+            assert!(apply_op_param_flags(&mut op, &f, &ctx).is_err());
+        }
+
+        // 2D Adaptive stepover persists onto optimal_load
+        let mut adapt = Operation::new_adaptive_2d("op_a", "Adaptive");
+        let mut f = empty_flags();
+        f.stepover = Some("0.95".to_string());
+        apply_op_param_flags(&mut adapt, &f, &ctx).unwrap();
+        assert!((adapt.resolved_strategy().stepover().unwrap().value_mm - 0.95).abs() < 1e-12);
+
+        // Drill rejects stepover with explicit error
+        let mut drill = Operation::new("op_d", "Drill", OperationKind::DrillBore);
+        assert!(apply_op_param_flags(&mut drill, &f, &ctx).is_err());
+
+        // Bare numeric height spec and <ref>:<expr> both work via HeightSpec::parse
+        let mut fh = empty_flags();
+        fh.bottom = Some("-4.5".to_string());
+        fh.top = Some("stock_top:-0.5".to_string());
+        apply_op_param_flags(&mut op, &fh, &ctx).unwrap();
+        assert_eq!(
+            op.heights.bottom.reference,
+            chip_cam::HeightReference::WcsOrigin
+        );
+        assert!((op.heights.bottom.offset.value_mm - (-4.5)).abs() < 1e-12);
+        assert_eq!(
+            op.heights.top.reference,
+            chip_cam::HeightReference::StockTop
+        );
+        assert!((op.heights.top.offset.value_mm - (-0.5)).abs() < 1e-12);
+    }
 }

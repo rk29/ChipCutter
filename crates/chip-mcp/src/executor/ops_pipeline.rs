@@ -7,8 +7,8 @@ use std::{
 };
 
 use chip_cam::{
-    MachinabilitySeverity, OperationKind, RestMachiningMode, StrategyParams, TabPlacementMode,
-    TabProfileKind, apply_machinability_fix,
+    HeightReference, HeightSpec, MachinabilitySeverity, OperationKind, RestMachiningMode,
+    StrategyParams, TabPlacementMode, TabProfileKind, apply_machinability_fix,
 };
 use chip_demos::SAMPLE_CATALOG;
 use chip_machines::load_available_machines_in;
@@ -40,36 +40,37 @@ use crate::{
 };
 
 use super::{
-    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_u32, arg_usize,
-    build_cad_selections, build_sketch_selections, find_op_indices, find_setup_index,
-    find_tool_by_filter, load_global_catalog_for_session, merge_json_value, parse_height_spec,
-    parse_param_length, project_summary_json, req_str, resolve_machine_for_session,
+    LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_param_length, arg_str, arg_u32,
+    arg_usize, build_cad_selections, build_sketch_selections, find_op_indices, find_setup_index,
+    find_tool_by_filter, load_global_catalog_for_session, merge_json_value, parse_param_length,
+    project_summary_json, req_str, resolve_machine_for_session,
 };
 
-fn parse_strategy(raw: &str) -> Result<(OperationKind, bool), String> {
-    let norm = raw.trim().to_ascii_lowercase().replace('-', "_");
-    match norm.as_str() {
-        "facing" => Ok((OperationKind::Facing, false)),
-        "contour_2d" | "contour" => Ok((OperationKind::Contour2D, false)),
-        "pocket_2d" | "pocket" => Ok((OperationKind::Pocket2D, false)),
-        "adaptive_2d" | "adaptive" => Ok((OperationKind::Pocket2D, true)),
-        "drill_bore" | "drill" => Ok((OperationKind::DrillBore, false)),
-        "chamfer_trace" | "chamfer" | "trace" => Ok((OperationKind::ChamferTrace, false)),
-        "vcarve" | "v_carve" => Ok((OperationKind::VCarve, false)),
-        "waterline_3d" | "waterline" => Ok((OperationKind::Waterline3D, false)),
-        "adaptive_3d" => Ok((OperationKind::Adaptive3D, false)),
-        "parallel_3d" => Ok((OperationKind::Parallel3D, false)),
-        "scallop_3d" => Ok((OperationKind::Scallop3D, false)),
-        "pencil_3d" => Ok((OperationKind::Pencil3D, false)),
-        "deburr_3d" => Ok((OperationKind::Deburr3D, false)),
-        "rotary_2linear" => Ok((OperationKind::Rotary2Linear, false)),
-        "rotary_4axis_sim" => Ok((OperationKind::Rotary4AxisSim, false)),
-        "thread_mill" => Ok((OperationKind::ThreadMill, false)),
-        "slot_undercut" => Ok((OperationKind::SlotUndercut, false)),
-        "dovetail" => Ok((OperationKind::Dovetail, false)),
-        "undercut_3d" => Ok((OperationKind::Undercut3D, false)),
-        other => Err(format!("unknown CAM strategy '{other}'")),
+fn arg_height_spec(
+    args: &Value,
+    key: &str,
+    eval_ctx: &EvalContext,
+) -> Result<Option<HeightSpec>, String> {
+    let Some(val) = args.get(key) else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(None);
     }
+    if let Some(num) = val.as_f64() {
+        if !num.is_finite() {
+            return Err(format!(
+                "invalid height-expression for '{key}': non-finite number"
+            ));
+        }
+        return Ok(Some(HeightSpec::new(HeightReference::WcsOrigin, num)));
+    }
+    if let Some(s) = val.as_str() {
+        return HeightSpec::parse(s, eval_ctx).map(Some);
+    }
+    Err(format!(
+        "invalid height-expression for '{key}': expected string or finite number"
+    ))
 }
 
 fn apply_op_edits(
@@ -93,8 +94,9 @@ fn apply_op_edits(
         project.setups[si].operations[oi].tool_id = Some(tool.id);
     }
 
+    let display_units = project.display_units;
     let op = &mut project.setups[si].operations[oi];
-    let eval_ctx = EvalContext::default();
+    let eval_ctx = EvalContext::new(display_units);
 
     if let Some(name) = arg_str(args, "name") {
         op.name = name.to_string();
@@ -111,55 +113,57 @@ fn apply_op_edits(
         }
     }
 
-    if let Some(s) = arg_str(args, "clearance") {
-        op.heights.clearance = parse_height_spec(s)?;
+    if let Some(h) = arg_height_spec(args, "clearance", &eval_ctx)? {
+        op.heights.clearance = h;
     }
-    if let Some(s) = arg_str(args, "retract") {
-        op.heights.retract = parse_height_spec(s)?;
+    if let Some(h) = arg_height_spec(args, "retract", &eval_ctx)? {
+        op.heights.retract = h;
     }
-    if let Some(s) = arg_str(args, "feed_height") {
-        op.heights.feed = parse_height_spec(s)?;
+    if let Some(h) = arg_height_spec(args, "feed_height", &eval_ctx)? {
+        op.heights.feed = h;
     }
-    if let Some(s) = arg_str(args, "top") {
-        op.heights.top = parse_height_spec(s)?;
+    if let Some(h) = arg_height_spec(args, "top", &eval_ctx)? {
+        op.heights.top = h;
     }
-    if let Some(s) = arg_str(args, "bottom") {
-        op.heights.bottom = parse_height_spec(s)?;
+    if let Some(h) = arg_height_spec(args, "bottom", &eval_ctx)? {
+        op.heights.bottom = h;
     }
 
-    if let Some(sd) = arg_str(args, "stepdown") {
-        op.passes.max_stepdown = parse_param_length(sd, &eval_ctx)?;
+    if let Some(sd) = arg_param_length(args, "stepdown", &eval_ctx)? {
+        op.passes.max_stepdown = sd;
     }
     if let Some(md) = arg_bool(args, "multiple_depths") {
         op.passes.multiple_depths = md;
     }
-    if let Some(sr) = arg_str(args, "stock_radial") {
-        op.passes.stock_to_leave_radial = parse_param_length(sr, &eval_ctx)?;
+    if let Some(sr) = arg_param_length(args, "stock_radial", &eval_ctx)? {
+        op.passes.stock_to_leave_radial = sr;
     }
-    if let Some(sa) = arg_str(args, "stock_axial") {
-        op.passes.stock_to_leave_axial = parse_param_length(sa, &eval_ctx)?;
+    if let Some(sa) = arg_param_length(args, "stock_axial", &eval_ctx)? {
+        op.passes.stock_to_leave_axial = sa;
     }
-    if let Some(rpm) = arg_f64(args, "rpm") {
-        op.feed_overrides.spindle_rpm = Some(rpm.max(100.0));
+    if let Some(val) = args.get("rpm").filter(|v| !v.is_null()) {
+        let rpm = val
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .ok_or_else(|| "invalid rpm: must be finite and > 0".to_string())?;
+        op.feed_overrides.spindle_rpm = Some(rpm);
     }
-    if let Some(feed) = arg_f64(args, "feed") {
-        op.feed_overrides.cutting_feed_mm_min = Some(feed.max(1.0));
+    if let Some(val) = args.get("feed").filter(|v| !v.is_null()) {
+        let feed = val
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .ok_or_else(|| "invalid feed: must be finite and > 0".to_string())?;
+        op.feed_overrides.cutting_feed_mm_min = Some(feed);
     }
-    if let Some(plunge) = arg_f64(args, "plunge_feed") {
-        op.feed_overrides.plunge_feed_mm_min = Some(plunge.max(1.0));
+    if let Some(val) = args.get("plunge_feed").filter(|v| !v.is_null()) {
+        let plunge = val
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .ok_or_else(|| "invalid plunge_feed: must be finite and > 0".to_string())?;
+        op.feed_overrides.plunge_feed_mm_min = Some(plunge);
     }
-    if let Some(stepover) = arg_str(args, "stepover") {
-        let len = parse_param_length(stepover, &eval_ctx)?;
-        if let Some(strat) = op.strategy.as_mut() {
-            match strat {
-                StrategyParams::Facing(p) => p.stepover = len,
-                StrategyParams::Pocket2D(p) => p.stepover = len,
-                StrategyParams::Adaptive3D(p) => p.adaptive.optimal_load = len,
-                StrategyParams::Parallel3D(p) => p.stepover = len,
-                StrategyParams::Scallop3D(p) => p.max_stepover = len,
-                _ => {}
-            }
-        }
+    if let Some(len) = arg_param_length(args, "stepover", &eval_ctx)? {
+        op.strategy_mut().set_stepover(len)?;
     }
 
     if let Some(StrategyParams::Contour2D(ref mut c)) = op.strategy {
@@ -223,15 +227,29 @@ fn apply_op_edits(
     }
 
     if let Some(rest_mode) = arg_str(args, "rest_mode") {
-        op.passes.rest_machining.mode = match rest_mode {
-            "preceding" => RestMachiningMode::FromPrecedingOperations {
-                source_op_ids: Vec::new(),
-            },
-            "reference_tool" => RestMachiningMode::FromPreviousTool {
-                prev_tool_diameter: ParamLength::from_mm(12.0),
-                prev_stock_to_leave: ParamLength::from_mm(0.0),
-            },
-            _ => RestMachiningMode::Disabled,
+        op.passes.rest_machining.mode = match rest_mode
+            .trim()
+            .to_ascii_lowercase()
+            .replace('-', "_")
+            .as_str()
+        {
+            "disabled" | "off" | "none" => RestMachiningMode::Disabled,
+            "preceding" | "from_preceding_operations" => {
+                RestMachiningMode::FromPrecedingOperations {
+                    source_op_ids: Vec::new(),
+                }
+            }
+            "reference_tool" | "prev_tool" | "from_previous_tool" => {
+                RestMachiningMode::FromPreviousTool {
+                    prev_tool_diameter: ParamLength::from_mm(12.0),
+                    prev_stock_to_leave: ParamLength::from_mm(0.0),
+                }
+            }
+            other => {
+                return Err(format!(
+                    "invalid rest_mode '{other}'; expected 'disabled', 'prev_tool'/'reference_tool', or 'preceding'"
+                ));
+            }
         };
     }
 
@@ -295,7 +313,7 @@ pub(crate) fn tool_op_add(
     args: &Value,
 ) -> Result<Value, String> {
     let setup_idx = find_setup_index(project, arg_str(args, "setup"))?;
-    let (kind, adaptive_2d) = parse_strategy(req_str(args, "strategy")?)?;
+    let (kind, adaptive_2d) = OperationKind::parse_with_adaptive_flag(req_str(args, "strategy")?)?;
 
     let catalog = load_global_catalog_for_session(ctx, project.machine_id.as_deref());
     let oi = if adaptive_2d {
@@ -1308,5 +1326,155 @@ pub(crate) fn read_core_resource(
                 "unknown resource URI '{uri}'"
             )))
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::executor::{McpSessionState, setups_workholding::tool_setup_set_wcs};
+
+    #[test]
+    fn mcp_op_edit_stepover_heights_anchor_and_non_positive_rpm_feed_parity() {
+        let mut state = McpSessionState::new(true, None);
+
+        // 1. All 7 previously-broken MCP stepover strategies persist requested stepover
+        for (idx, strat) in [
+            "2d-adaptive",
+            "2d-contour",
+            "3d-pencil",
+            "rotary-2-linear",
+            "rotary-4-axis-sim",
+            "slot-undercut",
+            "dovetail",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let op_id = format!("op_so_{idx}");
+            tool_op_add(
+                &mut state.project,
+                &state.context,
+                &json!({
+                    "strategy": strat,
+                    "id": op_id,
+                }),
+            )
+            .unwrap_or_else(|e| panic!("op_add {strat} failed: {e}"));
+
+            let requested = 0.65 + (idx as f64) * 0.1;
+            tool_op_edit(
+                &mut state.project,
+                &state.context,
+                &json!({
+                    "op": op_id,
+                    "stepover": format!("{requested:.3}"),
+                }),
+            )
+            .unwrap_or_else(|e| panic!("op_edit stepover on {strat} failed: {e}"));
+
+            let op = state.project.setups[0]
+                .operations
+                .iter()
+                .find(|o| o.id == op_id)
+                .unwrap();
+            let actual = op.resolved_strategy().stepover().unwrap().value_mm;
+            assert!(
+                (actual - requested).abs() < 1e-6,
+                "{strat} expected stepover {requested}, got {actual}"
+            );
+        }
+
+        // 2. Drill rejects stepover explicitly
+        tool_op_add(
+            &mut state.project,
+            &state.context,
+            &json!({ "strategy": "drill-bore", "id": "op_drill" }),
+        )
+        .unwrap();
+        assert!(
+            tool_op_edit(
+                &mut state.project,
+                &state.context,
+                &json!({ "op": "op_drill", "stepover": "1.0" }),
+            )
+            .is_err()
+        );
+
+        // 3. Non-positive RPM, feed, and plunge_feed are rejected (zero silent clamping!)
+        for bad in [0.0, -250.0] {
+            assert!(
+                tool_op_edit(
+                    &mut state.project,
+                    &state.context,
+                    &json!({ "op": "op_so_0", "rpm": bad }),
+                )
+                .is_err()
+            );
+            assert!(
+                tool_op_edit(
+                    &mut state.project,
+                    &state.context,
+                    &json!({ "op": "op_so_0", "feed": bad }),
+                )
+                .is_err()
+            );
+            assert!(
+                tool_op_edit(
+                    &mut state.project,
+                    &state.context,
+                    &json!({ "op": "op_so_0", "plunge_feed": bad }),
+                )
+                .is_err()
+            );
+        }
+
+        // 4. Unified HeightSpec syntax (<ref>:<expr> and bare numeric) & invalid rejection
+        tool_op_edit(
+            &mut state.project,
+            &state.context,
+            &json!({
+                "op": "op_so_0",
+                "top": "stock_top:-0.5",
+                "bottom": "-6.0",
+            }),
+        )
+        .unwrap();
+        let op0 = &state.project.setups[0].operations[0];
+        assert_eq!(op0.heights.top.reference, HeightReference::StockTop);
+        assert!((op0.heights.top.offset.value_mm - (-0.5)).abs() < 1e-12);
+        assert_eq!(op0.heights.bottom.reference, HeightReference::WcsOrigin);
+        assert!((op0.heights.bottom.offset.value_mm - (-6.0)).abs() < 1e-12);
+        assert!(
+            tool_op_edit(
+                &mut state.project,
+                &state.context,
+                &json!({ "op": "op_so_0", "bottom": "not_a_height_expr" }),
+            )
+            .is_err()
+        );
+
+        // 5. setup_set_wcs rejects invalid box anchors & applies canonical Z=Max default
+        assert!(
+            tool_setup_set_wcs(
+                &mut state.project,
+                &state.assets,
+                &json!({ "anchor": "totally_invalid_anchor" }),
+            )
+            .is_err()
+        );
+        tool_setup_set_wcs(
+            &mut state.project,
+            &state.assets,
+            &json!({ "anchor": "front-left" }),
+        )
+        .unwrap();
+        assert_eq!(
+            state.project.setups[0].wcs.origin,
+            chip_cam::WcsOriginMode::StockBoxPoint {
+                anchor: chip_cam::BoxAnchor27::TOP_FRONT_LEFT,
+            }
+        );
     }
 }

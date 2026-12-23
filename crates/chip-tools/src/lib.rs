@@ -45,8 +45,10 @@ pub use materials::{
     resolve_workpiece_material,
 };
 pub use model::{
-    CoolantMode, CutterGeometry, SpindleDirection, Tool, ToolId, ToolValidationError,
-    is_exact_tool_match, rank_replacement_tools,
+    CHAMFER_INCLUDED_ANGLE_DEG_RANGE, CoolantMode, CutterGeometry, CutterKind,
+    DOVETAIL_SIDE_ANGLE_DEG_RANGE, DRILL_POINT_ANGLE_DEG_RANGE, SPINDLE_RPM_RANGE,
+    SpindleDirection, TAPER_ANGLE_DEG_RANGE, THREAD_ANGLE_DEG_RANGE, Tool, ToolId,
+    ToolValidationError, is_exact_tool_match, rank_replacement_tools,
 };
 pub use storage::{
     ToolLibrary, ToolStorageError, load_user_global_tool_library_from,

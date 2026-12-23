@@ -8,6 +8,7 @@ use chip_machines::{
     import_machine_from_path_in, is_builtin_machine_id, load_available_machines_in,
     resolve_machine_definition_in, save_user_machine_in,
 };
+use chip_math::DisplayUnit;
 use chip_post::{
     PostUnits, clone_post_profile, delete_user_post_profile_in, export_post_profile_to_path,
     import_post_profile_from_path_in, is_builtin_post_id, load_available_post_profiles_in,
@@ -15,11 +16,11 @@ use chip_post::{
 };
 use chip_project::ProjectDocument;
 use chip_tools::{
-    CutterGeometry, Tool, ToolId, builtin_workpiece_material_by_id, builtin_workpiece_materials,
-    chipload_from_feed, compute_adaptive_thinning_feed, compute_radial_chip_thinning,
-    derive_preset_for_material, feed_from_chipload, import_fusion_library_path,
-    load_user_global_tool_library_from, match_best_preset_with_quality, rpm_from_surface_speed,
-    save_user_global_tool_library_to, surface_speed_from_rpm,
+    CutterGeometry, CutterKind, Tool, ToolId, builtin_workpiece_material_by_id,
+    builtin_workpiece_materials, chipload_from_feed, compute_adaptive_thinning_feed,
+    compute_radial_chip_thinning, derive_preset_for_material, feed_from_chipload,
+    import_fusion_library_path, load_user_global_tool_library_from, match_best_preset_with_quality,
+    rpm_from_surface_speed, save_user_global_tool_library_to, surface_speed_from_rpm,
 };
 use serde_json::{Value, json};
 
@@ -118,96 +119,395 @@ pub(crate) fn tool_tools_manage(
             Ok(serde_json::to_value(&tool).map_err(|e| e.to_string())?)
         }
         "add" => {
-            let diameter = arg_f64(args, "diameter_mm").unwrap_or(6.0).max(0.1);
-            let flute_len = arg_f64(args, "flute_length_mm")
-                .unwrap_or(diameter * 3.0)
-                .max(0.5);
-            let overall_len =
-                arg_f64(args, "overall_length_mm").unwrap_or((flute_len * 2.5).max(38.0));
-            let flutes = arg_u32(args, "flutes").unwrap_or(3).max(1);
             let cutter_type = arg_str(args, "cutter_type").unwrap_or("flat");
+            let kind = CutterKind::from_slug(cutter_type)?;
+            let diameter_arg = match args.get("diameter_mm").filter(|v| !v.is_null()) {
+                Some(v) => Some(
+                    v.as_f64()
+                        .filter(|x| x.is_finite() && *x > 0.0)
+                        .ok_or_else(|| "diameter_mm must be finite and > 0".to_string())?,
+                ),
+                None => None,
+            };
+            let tip_opt = match args.get("tip_diameter_mm").filter(|v| !v.is_null()) {
+                Some(v) => Some(
+                    v.as_f64()
+                        .filter(|x| x.is_finite() && *x >= 0.0)
+                        .ok_or_else(|| "tip_diameter_mm must be finite and >= 0".to_string())?,
+                ),
+                None => None,
+            };
+            let base_d = if kind == CutterKind::TaperedBallEndmill {
+                tip_opt.or(diameter_arg).unwrap_or(6.0)
+            } else {
+                diameter_arg.unwrap_or(6.0)
+            };
+            let flute_len_opt = arg_f64(args, "flute_length_mm");
+            let overall_len_opt = arg_f64(args, "overall_length_mm");
             let shank_opt = arg_f64(args, "shank_diameter_mm");
-            let tip_opt = arg_f64(args, "tip_diameter_mm");
+            let flutes_opt = arg_u32(args, "flutes");
+            let cr_opt = arg_f64(args, "corner_radius_mm");
+            let inc_ang_opt = arg_f64(args, "included_angle_deg");
             let taper_opt = arg_f64(args, "taper_angle_deg");
+            let point_ang_opt = arg_f64(args, "point_angle_deg").or(inc_ang_opt);
+            let outside_dia_opt = arg_f64(args, "outside_diameter_mm");
+            let neck_dia_opt = arg_f64(args, "neck_diameter_mm");
+            let neck_len_opt = arg_f64(args, "neck_length_mm");
+            let pitch_opt = arg_f64(args, "pitch_mm");
+            let teeth_opt = arg_u32(args, "teeth_count");
+            let thread_ang_opt = arg_f64(args, "thread_angle_deg");
+            let cutting_thick_opt = arg_f64(args, "cutting_thickness_mm").or(flute_len_opt);
+            let side_ang_opt = arg_f64(args, "side_angle_deg");
+            let cutting_h_opt = arg_f64(args, "cutting_height_mm").or(flute_len_opt);
 
-            let geometry = match cutter_type {
-                "ball" => CutterGeometry::BallEndmill {
-                    diameter_mm: diameter,
-                    flute_length_mm: flute_len,
-                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
-                    overall_length_mm: overall_len,
+            let mut geometry = CutterGeometry::default_for_kind(kind, base_d);
+            match &mut geometry {
+                CutterGeometry::FlatEndmill {
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
                     flutes,
-                },
-                "tapered_ball" | "tapered-ball" | "tapered_ball_endmill" => {
-                    let tip =
-                        tip_opt.unwrap_or_else(|| arg_f64(args, "diameter_mm").unwrap_or(6.0));
-                    let taper = taper_opt.unwrap_or(5.0);
-                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(
-                        tip.max(0.0),
-                        taper.clamp(0.1, 44.5),
-                    );
-                    let tb_flute = arg_f64(args, "flute_length_mm")
-                        .unwrap_or_else(|| (tip.max(0.5) * 15.0).clamp(12.0, 25.0).max(z_tan + 0.5))
-                        .max(0.5);
-                    let tb_overall =
-                        arg_f64(args, "overall_length_mm").unwrap_or((tb_flute * 2.5).max(38.0));
-                    let tb_shank = shank_opt.unwrap_or_else(|| tip.max(3.175));
-                    CutterGeometry::TaperedBallEndmill {
-                        tip_diameter_mm: tip,
-                        taper_angle_deg: taper,
-                        flute_length_mm: tb_flute,
-                        overall_length_mm: tb_overall,
-                        shank_diameter_mm: tb_shank,
-                        flutes,
+                    ..
+                }
+                | CutterGeometry::BallEndmill {
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
+                    flutes,
+                    ..
+                } => {
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else if flute_len_opt.is_some() {
+                        *overall_length_mm = (*flute_length_mm * 2.5).max(38.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
                     }
                 }
-                "bull_nose" => CutterGeometry::BullNoseEndmill {
-                    diameter_mm: diameter,
-                    corner_radius_mm: arg_f64(args, "corner_radius_mm")
-                        .unwrap_or((diameter * 0.1).min(1.0)),
-                    flute_length_mm: flute_len,
-                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
-                    overall_length_mm: overall_len,
+                CutterGeometry::TaperedBallEndmill {
+                    tip_diameter_mm,
+                    taper_angle_deg,
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
                     flutes,
-                },
-                "chamfer" => CutterGeometry::ChamferMill {
-                    diameter_mm: diameter,
-                    tip_diameter_mm: tip_opt.unwrap_or(0.2),
-                    included_angle_deg: arg_f64(args, "included_angle_deg").unwrap_or(90.0),
-                    flute_length_mm: flute_len,
-                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
-                    overall_length_mm: overall_len,
+                } => {
+                    if let Some(v) = taper_opt {
+                        *taper_angle_deg = v;
+                    }
+                    let (_, z_tan) = CutterGeometry::tapered_ball_tangent_point_mm(
+                        *tip_diameter_mm,
+                        *taper_angle_deg,
+                    );
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    } else {
+                        *flute_length_mm = flute_length_mm.max(z_tan + 0.5);
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else if flute_len_opt.is_some() {
+                        *overall_length_mm = (*flute_length_mm * 2.5).max(38.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::BullNoseEndmill {
+                    corner_radius_mm,
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
                     flutes,
-                },
-                "drill" => CutterGeometry::TwistDrill {
-                    diameter_mm: diameter,
-                    point_angle_deg: arg_f64(args, "included_angle_deg").unwrap_or(118.0),
-                    flute_length_mm: flute_len,
-                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
-                    overall_length_mm: overall_len,
-                    flutes: flutes.min(2),
-                },
-                "face_mill" => CutterGeometry::FaceMill {
-                    cutting_diameter_mm: diameter,
-                    outside_diameter_mm: diameter,
-                    corner_radius_mm: arg_f64(args, "corner_radius_mm").unwrap_or(0.4),
-                    flute_length_mm: flute_len.min(10.0),
-                    shank_diameter_mm: shank_opt.unwrap_or((diameter * 0.4).max(6.0)),
-                    overall_length_mm: overall_len,
-                    flutes: flutes.max(2),
-                },
-                _ => CutterGeometry::FlatEndmill {
-                    diameter_mm: diameter,
-                    flute_length_mm: flute_len,
-                    shank_diameter_mm: shank_opt.unwrap_or(diameter),
-                    overall_length_mm: overall_len,
+                    ..
+                } => {
+                    if let Some(v) = cr_opt {
+                        *corner_radius_mm = v;
+                    }
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else if flute_len_opt.is_some() {
+                        *overall_length_mm = (*flute_length_mm * 2.5).max(38.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::ChamferMill {
+                    tip_diameter_mm,
+                    included_angle_deg,
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
                     flutes,
-                },
-            };
+                    ..
+                } => {
+                    if let Some(v) = tip_opt {
+                        *tip_diameter_mm = v;
+                    }
+                    if let Some(v) = inc_ang_opt {
+                        *included_angle_deg = v;
+                    }
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else if flute_len_opt.is_some() {
+                        *overall_length_mm = (*flute_length_mm * 2.5).max(38.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::TwistDrill {
+                    point_angle_deg,
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
+                    flutes,
+                    ..
+                } => {
+                    if let Some(v) = point_ang_opt {
+                        *point_angle_deg = v;
+                    }
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else if flute_len_opt.is_some() {
+                        *overall_length_mm = (*flute_length_mm * 1.6).max(60.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::FaceMill {
+                    outside_diameter_mm,
+                    corner_radius_mm,
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
+                    flutes,
+                    ..
+                } => {
+                    if let Some(v) = outside_dia_opt {
+                        *outside_diameter_mm = v;
+                    }
+                    if let Some(v) = cr_opt {
+                        *corner_radius_mm = v;
+                    }
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else {
+                        *overall_length_mm = overall_length_mm.max(*flute_length_mm);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::ThreadMill {
+                    neck_diameter_mm,
+                    neck_length_mm,
+                    pitch_mm,
+                    teeth_count,
+                    thread_angle_deg,
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
+                    flutes,
+                    ..
+                } => {
+                    if let Some(v) = pitch_opt {
+                        *pitch_mm = v;
+                    }
+                    if let Some(v) = teeth_opt {
+                        *teeth_count = v;
+                    }
+                    if let Some(v) = thread_ang_opt {
+                        *thread_angle_deg = v;
+                    }
+                    if let Some(v) = neck_dia_opt {
+                        *neck_diameter_mm = v;
+                    }
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    } else if pitch_opt.is_some() || teeth_opt.is_some() {
+                        *flute_length_mm = *pitch_mm * f64::from(*teeth_count);
+                    }
+                    if let Some(v) = neck_len_opt {
+                        *neck_length_mm = v;
+                    } else {
+                        *neck_length_mm = neck_length_mm.max(*flute_length_mm + 1.0);
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else {
+                        *overall_length_mm = overall_length_mm.max(*neck_length_mm + 4.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::LollipopEndmill {
+                    diameter_mm,
+                    neck_diameter_mm,
+                    neck_length_mm,
+                    flute_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
+                    flutes,
+                } => {
+                    if let Some(v) = neck_dia_opt {
+                        *neck_diameter_mm = v;
+                    }
+                    if let Some(v) = flute_len_opt {
+                        *flute_length_mm = v;
+                    } else if neck_dia_opt.is_some() {
+                        *flute_length_mm = CutterGeometry::lollipop_sphere_height_mm(
+                            *diameter_mm,
+                            *neck_diameter_mm,
+                        );
+                    }
+                    if let Some(v) = neck_len_opt {
+                        *neck_length_mm = v;
+                    } else {
+                        *neck_length_mm = neck_length_mm.max(*flute_length_mm + 1.0);
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else {
+                        *overall_length_mm = overall_length_mm.max(*neck_length_mm + 4.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::SlotMill {
+                    cutting_thickness_mm,
+                    corner_radius_mm,
+                    neck_diameter_mm,
+                    neck_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
+                    flutes,
+                    ..
+                } => {
+                    if let Some(v) = cutting_thick_opt {
+                        *cutting_thickness_mm = v;
+                    }
+                    if let Some(v) = cr_opt {
+                        *corner_radius_mm = v;
+                    }
+                    if let Some(v) = neck_dia_opt {
+                        *neck_diameter_mm = v;
+                    }
+                    if let Some(v) = neck_len_opt {
+                        *neck_length_mm = v;
+                    } else {
+                        *neck_length_mm = neck_length_mm.max(*cutting_thickness_mm + 1.0);
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else {
+                        *overall_length_mm = overall_length_mm.max(*neck_length_mm + 4.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+                CutterGeometry::DovetailCutter {
+                    diameter_mm,
+                    side_angle_deg,
+                    cutting_height_mm,
+                    corner_radius_mm,
+                    neck_diameter_mm,
+                    neck_length_mm,
+                    overall_length_mm,
+                    shank_diameter_mm,
+                    flutes,
+                } => {
+                    if let Some(v) = cutting_h_opt {
+                        *cutting_height_mm = v;
+                    }
+                    if let Some(v) = side_ang_opt {
+                        *side_angle_deg = v;
+                    }
+                    if let Some(v) = cr_opt {
+                        *corner_radius_mm = v;
+                    }
+                    if let Some(v) = neck_dia_opt {
+                        *neck_diameter_mm = v;
+                    } else if cutting_h_opt.is_some() || side_ang_opt.is_some() || cr_opt.is_some()
+                    {
+                        let top_d = CutterGeometry::dovetail_top_diameter_mm(
+                            *diameter_mm,
+                            *side_angle_deg,
+                            *cutting_height_mm,
+                            *corner_radius_mm,
+                        );
+                        *neck_diameter_mm = (0.85 * top_d).max(0.0);
+                    }
+                    if let Some(v) = neck_len_opt {
+                        *neck_length_mm = v;
+                    } else {
+                        *neck_length_mm = neck_length_mm.max(*cutting_height_mm + 1.0);
+                    }
+                    if let Some(v) = overall_len_opt {
+                        *overall_length_mm = v;
+                    } else {
+                        *overall_length_mm = overall_length_mm.max(*neck_length_mm + 4.0);
+                    }
+                    if let Some(v) = shank_opt {
+                        *shank_diameter_mm = v;
+                    }
+                    if let Some(v) = flutes_opt {
+                        *flutes = v;
+                    }
+                }
+            }
 
             let stickout = arg_f64(args, "stickout_mm")
                 .or_else(|| arg_f64(args, "stickout_length_mm"))
-                .unwrap_or((geometry.flute_length_mm() + 6.0).min(geometry.overall_length_mm()));
+                .unwrap_or_else(|| geometry.default_stickout_length_mm());
 
             let next_num = arg_u32(args, "tool_number").unwrap_or_else(|| {
                 project
@@ -711,26 +1011,45 @@ pub(crate) fn tool_tools_calc(args: &Value) -> Result<Value, String> {
         .filter(|&d| d > 0.0)
         .ok_or_else(|| "diameter_mm must be > 0".to_string())?;
     let flutes = arg_u32(args, "flutes").unwrap_or(2).max(1);
-    let rpm = if let Some(r) = arg_f64(args, "rpm").filter(|&v| v > 0.0) {
-        r
-    } else if let Some(vc) = arg_f64(args, "surface_speed_m_min").filter(|&v| v > 0.0) {
+    let rpm = if let Some(val) = args.get("rpm").filter(|v| !v.is_null()) {
+        val.as_f64()
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .ok_or_else(|| "invalid rpm: must be finite and > 0".to_string())?
+    } else if let Some(val) = args.get("surface_speed_m_min").filter(|v| !v.is_null()) {
+        let vc = val
+            .as_f64()
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .ok_or_else(|| "invalid surface_speed_m_min: must be finite and > 0".to_string())?;
         rpm_from_surface_speed(vc, diameter).unwrap_or(12_000.0)
-    } else if let Some(sfm) = arg_f64(args, "sfm").filter(|&v| v > 0.0) {
+    } else if let Some(val) = args.get("sfm").filter(|v| !v.is_null()) {
+        let sfm = val
+            .as_f64()
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .ok_or_else(|| "invalid sfm: must be finite and > 0".to_string())?;
         rpm_from_surface_speed(sfm * 0.3048, diameter).unwrap_or(12_000.0)
     } else {
         12_000.0
     };
     let vc_m_min = surface_speed_from_rpm(rpm, diameter).unwrap_or(0.0);
     let sfm = vc_m_min / 0.3048;
-    let (chipload, base_feed) = if let Some(vf) = arg_f64(args, "feed_mm_min") {
-        if !vf.is_finite() || vf <= 0.0 {
-            return Err("feed_mm_min must be finite and > 0".to_string());
-        }
+    let (chipload, base_feed) = if let Some(val) = args.get("feed_mm_min").filter(|v| !v.is_null())
+    {
+        let vf = val
+            .as_f64()
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .ok_or_else(|| "invalid feed_mm_min: must be finite and > 0".to_string())?;
         let fz = chipload_from_feed(rpm, flutes, vf)
             .ok_or_else(|| "unable to derive chipload from feed_mm_min".to_string())?;
         (fz, vf)
+    } else if let Some(val) = args.get("chipload_mm").filter(|v| !v.is_null()) {
+        let fz = val
+            .as_f64()
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .ok_or_else(|| "invalid chipload_mm: must be finite and > 0".to_string())?;
+        let vf = feed_from_chipload(rpm, flutes, fz);
+        (fz, vf)
     } else {
-        let fz = arg_f64(args, "chipload_mm").unwrap_or(0.03).max(0.001);
+        let fz = 0.03;
         let vf = feed_from_chipload(rpm, flutes, fz);
         (fz, vf)
     };
@@ -1050,9 +1369,9 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
                 p.extension = ext.trim_start_matches('.').to_string();
             }
             if let Some(u) = arg_str(args, "units") {
-                p.units = match u {
-                    "in" => PostUnits::Inch,
-                    _ => PostUnits::Mm,
+                p.units = match DisplayUnit::parse(u)? {
+                    DisplayUnit::Inch => PostUnits::Inch,
+                    DisplayUnit::Millimeter => PostUnits::Mm,
                 };
             }
             if let Some(dec) = arg_usize(args, "coord_decimals") {
@@ -1103,5 +1422,96 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
             Ok(json!({ "imported_post_id": imported.id, "name": imported.name }))
         }
         other => Err(format!("unsupported posts_manage action '{other}'")),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_tools_manage_add_supports_all_specialty_cutters_micro_bull_nose_and_rejects_unknown() {
+        let mut proj = ProjectDocument::new("MCP Cutter Parity");
+        let ctx = McpSessionContext::default();
+
+        let cases = [
+            ("thread-mill", CutterKind::ThreadMill, 8.0),
+            ("lollipop-cutter", CutterKind::LollipopEndmill, 8.0),
+            ("slot-mill", CutterKind::SlotMill, 10.0),
+            ("dovetail-cutter", CutterKind::DovetailCutter, 10.0),
+            ("face-mill", CutterKind::FaceMill, 12.0),
+            ("twist-drill", CutterKind::TwistDrill, 6.0),
+            ("bull-nose", CutterKind::BullNoseEndmill, 0.15),
+        ];
+
+        for (slug, expected_kind, dia) in cases {
+            let tid = format!("mcp_{}", slug.replace('-', "_"));
+            let res = tool_tools_manage(
+                &mut proj,
+                &ctx,
+                &json!({
+                    "action": "add",
+                    "tool": tid,
+                    "cutter_type": slug,
+                    "diameter_mm": dia,
+                }),
+            )
+            .unwrap_or_else(|e| panic!("MCP add failed for {slug}: {e}"));
+            let added_id = res["added_tool_id"].as_str().unwrap();
+            let tool = proj.tools.iter().find(|t| t.id.0 == added_id).unwrap();
+            assert_eq!(tool.geometry.kind(), expected_kind);
+            assert!((tool.geometry.cutting_diameter_mm() - dia).abs() < 1e-12);
+            tool.validate().unwrap();
+            if let CutterGeometry::BullNoseEndmill {
+                diameter_mm,
+                corner_radius_mm,
+                ..
+            } = tool.geometry
+            {
+                assert!(corner_radius_mm > 0.0 && corner_radius_mm < 0.5 * diameter_mm);
+            }
+            if let CutterGeometry::LollipopEndmill {
+                diameter_mm,
+                neck_diameter_mm,
+                flute_length_mm,
+                ..
+            } = tool.geometry
+            {
+                let expected =
+                    CutterGeometry::lollipop_sphere_height_mm(diameter_mm, neck_diameter_mm);
+                assert!((flute_length_mm - expected).abs() < 1e-12);
+            }
+            if let CutterGeometry::FaceMill {
+                cutting_diameter_mm,
+                outside_diameter_mm,
+                ..
+            } = tool.geometry
+            {
+                assert!((outside_diameter_mm - (cutting_diameter_mm + 2.0)).abs() < 1e-12);
+            }
+            if let CutterGeometry::TwistDrill {
+                flutes,
+                point_angle_deg,
+                ..
+            } = tool.geometry
+            {
+                assert_eq!(flutes, 2);
+                assert!((point_angle_deg - 118.0).abs() < 1e-12);
+            }
+        }
+
+        // Unknown cutter type must fail explicitly (never silently fall back to FlatEndmill!)
+        let err = tool_tools_manage(
+            &mut proj,
+            &ctx,
+            &json!({
+                "action": "add",
+                "cutter_type": "plasma_torch",
+                "diameter_mm": 6.0,
+            }),
+        )
+        .unwrap_err();
+        assert!(err.contains("cutter-kind"));
     }
 }

@@ -3,10 +3,10 @@ use chip_machines::MachineDefinition;
 use chip_math::DisplayUnit;
 use chip_project::ProjectDocument;
 use chip_tools::{
-    AUTO_MATERIAL_PRESET_ID, CoolantMode, CutterGeometry, CuttingPreset, PresetMatchQuality, Tool,
-    ToolLibrary, chipload_from_feed, compute_radial_chip_thinning, evaluate_preset_match,
-    feed_from_chipload, is_auto_material_preset_id, match_best_preset_with_quality,
-    rpm_from_surface_speed, surface_speed_from_rpm,
+    AUTO_MATERIAL_PRESET_ID, CoolantMode, CutterGeometry, CuttingPreset, PresetMatchQuality,
+    SPINDLE_RPM_RANGE, Tool, ToolLibrary, chipload_from_feed, compute_radial_chip_thinning,
+    evaluate_preset_match, feed_from_chipload, is_auto_material_preset_id,
+    match_best_preset_with_quality, rpm_from_surface_speed, surface_speed_from_rpm,
 };
 
 use super::machinability_card::{MachinabilityCardCtx, show_machinability_card};
@@ -726,7 +726,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                             .add(
                                 egui::DragValue::new(&mut rpm_val)
                                     .speed(25.0)
-                                    .range(100.0..=60_000.0)
+                                    .range(SPINDLE_RPM_RANGE)
                                     .suffix(" RPM"),
                             )
                             .on_hover_text(format!(

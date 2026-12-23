@@ -1,5 +1,9 @@
 use chip_math::DisplayUnit;
-use chip_tools::{CutterGeometry, ProfileStation, ProfileZone, Tool, ToolAssemblyEnvelope};
+use chip_tools::{
+    CHAMFER_INCLUDED_ANGLE_DEG_RANGE, CutterGeometry, CutterKind, DOVETAIL_SIDE_ANGLE_DEG_RANGE,
+    DRILL_POINT_ANGLE_DEG_RANGE, ProfileStation, ProfileZone, TAPER_ANGLE_DEG_RANGE,
+    THREAD_ANGLE_DEG_RANGE, Tool, ToolAssemblyEnvelope,
+};
 
 use crate::widgets::{INPUT_COL_WIDTH, drag_angle_deg, drag_length_mm, grid_row, inspector_grid};
 
@@ -9,8 +13,37 @@ pub const CANONICAL_SCHEMATIC_ARC_SEGMENTS: usize = 24;
 pub(super) const TOOL_NUM_W: f32 = INPUT_COL_WIDTH + 28.0;
 pub(super) const TOOL_COMBO_W: f32 = INPUT_COL_WIDTH + 96.0;
 
+const fn cutter_kind_tooltip(kind: CutterKind) -> &'static str {
+    match kind {
+        CutterKind::FlatEndmill => "Square-corner flat-bottom milling cutter",
+        CutterKind::BullNoseEndmill => "Flat-bottom endmill with a defined corner fillet radius",
+        CutterKind::BallEndmill => "Hemispherical ball-nose cutter for 3D surface finishing",
+        CutterKind::TaperedBallEndmill => {
+            "Tapered ball-nose endmill with a spherical tip and conical flutes for rigid 3D relief and fine finishing"
+        }
+        CutterKind::ChamferMill => {
+            "Conical V-bit or chamfer cutter for bevels, spot drilling, and V-carving"
+        }
+        CutterKind::TwistDrill => "Pointed twist drill for axial drilling and peck cycles",
+        CutterKind::FaceMill => "Large-diameter indexable face mill or fly cutter for stock facing",
+        CutterKind::ThreadMill => {
+            "Relieved-neck single-point or multi-form helical thread mill cutter"
+        }
+        CutterKind::LollipopEndmill => {
+            "Spherical ball head on a relieved slim neck for 3D underside deburring and concave undercuts"
+        }
+        CutterKind::SlotMill => {
+            "Horizontal Woodruff / keyway / T-slot disc cutter with relieved cylindrical neck"
+        }
+        CutterKind::DovetailCutter => {
+            "Inverted tapered frustum cutter with relieved neck for angled dovetail rails and slots"
+        }
+    }
+}
+
 pub(super) fn show_cutter_geometry_editor(ui: &mut egui::Ui, tool: &mut Tool, unit: DisplayUnit) {
-    let cur_label = tool.geometry.kind_label();
+    let cur_kind = tool.geometry.kind();
+    let cur_label = cur_kind.label();
     inspector_grid(ui, ("tool_geometry_grid", cur_label), |ui| {
         grid_row(
             ui,
@@ -21,269 +54,21 @@ pub(super) fn show_cutter_geometry_editor(ui: &mut egui::Ui, tool: &mut Tool, un
                     .width(TOOL_COMBO_W)
                     .selected_text(cur_label)
                     .show_ui(ui, |ui| {
-                        let d = tool.geometry.cutting_diameter_mm();
-                        let fl = tool.geometry.flute_length_mm();
-                        let oal = tool.geometry.overall_length_mm();
-                        let shk = tool.geometry.shank_diameter_mm();
-                        let n = tool.geometry.flutes();
-
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::FlatEndmill { .. }),
-                                "Flat Endmill",
-                            )
-                            .on_hover_text("Square-corner flat-bottom milling cutter")
-                            .clicked()
-                        {
-                            tool.geometry = CutterGeometry::FlatEndmill {
-                                diameter_mm: d,
-                                flute_length_mm: fl,
-                                overall_length_mm: oal,
-                                shank_diameter_mm: shk,
-                                flutes: n,
-                            };
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::BullNoseEndmill { .. }),
-                                "Bull-Nose Endmill",
-                            )
-                            .on_hover_text(
-                                "Flat-bottom endmill with a defined corner fillet radius",
-                            )
-                            .clicked()
-                        {
-                            tool.geometry = CutterGeometry::BullNoseEndmill {
-                                diameter_mm: d,
-                                corner_radius_mm: (0.1 * d).max(0.2),
-                                flute_length_mm: fl,
-                                overall_length_mm: oal,
-                                shank_diameter_mm: shk,
-                                flutes: n,
-                            };
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::BallEndmill { .. }),
-                                "Ball Endmill",
-                            )
-                            .on_hover_text("Hemispherical ball-nose cutter for 3D surface finishing")
-                            .clicked()
-                        {
-                            tool.geometry = CutterGeometry::BallEndmill {
-                                diameter_mm: d,
-                                flute_length_mm: fl,
-                                overall_length_mm: oal,
-                                shank_diameter_mm: shk,
-                                flutes: n,
-                            };
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::TaperedBallEndmill { .. }),
-                                "Tapered Ball Endmill",
-                            )
-                            .on_hover_text(
-                                "Tapered ball-nose endmill with a spherical tip and conical flutes for rigid 3D relief and fine finishing",
-                            )
-                            .clicked()
-                        {
-                            let tb_shk = shk.max(3.175);
-                            let tb_tip = if d < tb_shk - 0.1 {
-                                d.max(0.1)
-                            } else {
-                                (tb_shk / 3.0).clamp(0.5, 2.0)
-                            };
-                            let tb_taper = 5.0_f64;
-                            let (_, z_tan) =
-                                CutterGeometry::tapered_ball_tangent_point_mm(tb_tip, tb_taper);
-                            let tb_fl = fl.max(z_tan + 2.0);
-                            let tb_oal = oal.max(tb_fl + 15.0);
-                            tool.geometry = CutterGeometry::TaperedBallEndmill {
-                                tip_diameter_mm: tb_tip,
-                                taper_angle_deg: tb_taper,
-                                flute_length_mm: tb_fl,
-                                overall_length_mm: tb_oal,
-                                shank_diameter_mm: tb_shk,
-                                flutes: n.clamp(1, 12),
-                            };
-                            tool.stickout_length_mm = tool.stickout_length_mm.max(tb_fl + 2.0);
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::ChamferMill { .. }),
-                                "Chamfer / Spot Mill",
-                            )
-                            .on_hover_text(
-                                "Conical V-bit or chamfer cutter for bevels, spot drilling, and V-carving",
-                            )
-                            .clicked()
-                        {
-                            tool.geometry = CutterGeometry::ChamferMill {
-                                diameter_mm: d,
-                                tip_diameter_mm: 0.2,
-                                included_angle_deg: 90.0,
-                                flute_length_mm: fl,
-                                overall_length_mm: oal,
-                                shank_diameter_mm: shk,
-                                flutes: n,
-                            };
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::TwistDrill { .. }),
-                                "Twist Drill",
-                            )
-                            .on_hover_text("Pointed twist drill for axial drilling and peck cycles")
-                            .clicked()
-                        {
-                            tool.geometry = CutterGeometry::TwistDrill {
-                                diameter_mm: d,
-                                point_angle_deg: 118.0,
-                                flute_length_mm: fl,
-                                overall_length_mm: oal,
-                                shank_diameter_mm: shk,
-                                flutes: 2,
-                            };
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::FaceMill { .. }),
-                                "Face / Fly Cutter",
-                            )
-                            .on_hover_text(
-                                "Large-diameter indexable face mill or fly cutter for stock facing",
-                            )
-                            .clicked()
-                        {
-                            tool.geometry = CutterGeometry::FaceMill {
-                                cutting_diameter_mm: d,
-                                outside_diameter_mm: d * 1.05,
-                                corner_radius_mm: 0.8,
-                                flute_length_mm: fl,
-                                overall_length_mm: oal,
-                                shank_diameter_mm: shk,
-                                flutes: n,
-                            };
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::ThreadMill { .. }),
-                                "Thread Mill",
-                            )
-                            .on_hover_text(
-                                "Relieved-neck single-point or multi-form helical thread mill cutter",
-                            )
-                            .clicked()
-                        {
-                            let tm_d = d.max(1.0);
-                            let tm_oal = oal.max(25.0);
-                            let tm_fl = 1.25_f64.min(0.25 * tm_oal).max(0.5);
-                            let tm_neck_len =
-                                fl.max(tm_fl + 4.0).min(tm_oal - 4.0).max(tm_fl + 0.5);
-                            let tm_neck_d = (0.60 * tm_d).max(0.4).min(tm_d - 0.1);
-                            tool.geometry = CutterGeometry::ThreadMill {
-                                diameter_mm: tm_d,
-                                neck_diameter_mm: tm_neck_d,
-                                neck_length_mm: tm_neck_len,
-                                pitch_mm: 1.0,
-                                teeth_count: 1,
-                                thread_angle_deg: 60.0,
-                                flute_length_mm: tm_fl,
-                                overall_length_mm: tm_oal,
-                                shank_diameter_mm: shk.max(tm_neck_d),
-                                flutes: n.clamp(1, 12),
-                            };
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::LollipopEndmill { .. }),
-                                "Lollipop Endmill",
-                            )
-                            .on_hover_text(
-                                "Spherical ball head on a relieved slim neck for 3D underside deburring and concave undercuts",
-                            )
-                            .clicked()
-                        {
-                            let lp_d = d.max(2.0);
-                            let lp_neck_d = (0.50 * lp_d).max(0.5).min(lp_d - 0.2);
-                            let lp_fl = CutterGeometry::lollipop_sphere_height_mm(lp_d, lp_neck_d);
-                            let lp_oal = oal.max(lp_fl + 18.0);
-                            let lp_neck_len =
-                                fl.max(lp_fl + 8.0).min(lp_oal - 4.0).max(lp_fl + 0.5);
-                            tool.geometry = CutterGeometry::LollipopEndmill {
-                                diameter_mm: lp_d,
-                                neck_diameter_mm: lp_neck_d,
-                                neck_length_mm: lp_neck_len,
-                                flute_length_mm: lp_fl,
-                                overall_length_mm: lp_oal,
-                                shank_diameter_mm: shk.max(lp_neck_d),
-                                flutes: n.clamp(2, 12),
-                            };
-                            tool.stickout_length_mm = tool.stickout_length_mm.max(lp_neck_len + 2.0);
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::SlotMill { .. }),
-                                "Slot / T-Slot Mill",
-                            )
-                            .on_hover_text(
-                                "Horizontal Woodruff / keyway / T-slot disc cutter with relieved cylindrical neck",
-                            )
-                            .clicked()
-                        {
-                            let sm_d = d.max(6.0);
-                            let sm_thick = (0.33 * sm_d).clamp(1.5, 6.0);
-                            let sm_neck_d = (0.42 * sm_d).max(1.5).min(sm_d - 0.5);
-                            let sm_oal = oal.max(sm_thick + 22.0);
-                            let sm_neck_len =
-                                fl.max(sm_thick + 10.0).min(sm_oal - 4.0).max(sm_thick + 0.5);
-                            tool.geometry = CutterGeometry::SlotMill {
-                                diameter_mm: sm_d,
-                                cutting_thickness_mm: sm_thick,
-                                corner_radius_mm: (0.05 * sm_thick).min(0.25),
-                                neck_diameter_mm: sm_neck_d,
-                                neck_length_mm: sm_neck_len,
-                                overall_length_mm: sm_oal,
-                                shank_diameter_mm: shk.max(sm_neck_d),
-                                flutes: n.clamp(2, 12),
-                            };
-                            tool.stickout_length_mm = tool.stickout_length_mm.max(sm_neck_len + 2.0);
-                        }
-                        if ui
-                            .selectable_label(
-                                matches!(tool.geometry, CutterGeometry::DovetailCutter { .. }),
-                                "Dovetail Cutter",
-                            )
-                            .on_hover_text(
-                                "Inverted tapered frustum cutter with relieved neck for angled dovetail rails and slots",
-                            )
-                            .clicked()
-                        {
-                            let dt_d = d.max(6.0);
-                            let dt_angle = 60.0_f64;
-                            let dt_h = (0.40 * dt_d).clamp(2.0, 8.0);
-                            let dt_rc = (0.04 * dt_h).min(0.2);
-                            let dt_top_d = CutterGeometry::dovetail_top_diameter_mm(
-                                dt_d, dt_angle, dt_h, dt_rc,
-                            )
-                            .max(1.0);
-                            let dt_neck_d = (0.88 * dt_top_d).max(1.0).min(dt_top_d - 0.05);
-                            let dt_oal = oal.max(dt_h + 22.0);
-                            let dt_neck_len =
-                                fl.max(dt_h + 10.0).min(dt_oal - 4.0).max(dt_h + 0.5);
-                            tool.geometry = CutterGeometry::DovetailCutter {
-                                diameter_mm: dt_d,
-                                side_angle_deg: dt_angle,
-                                cutting_height_mm: dt_h,
-                                corner_radius_mm: dt_rc,
-                                neck_diameter_mm: dt_neck_d,
-                                neck_length_mm: dt_neck_len,
-                                overall_length_mm: dt_oal,
-                                shank_diameter_mm: shk.max(dt_neck_d),
-                                flutes: n.clamp(2, 12),
-                            };
-                            tool.stickout_length_mm = tool.stickout_length_mm.max(dt_neck_len + 2.0);
+                        for kind in CutterKind::ALL {
+                            if ui
+                                .selectable_label(cur_kind == kind, kind.label())
+                                .on_hover_text(cutter_kind_tooltip(kind))
+                                .clicked()
+                                && cur_kind != kind
+                            {
+                                tool.geometry = CutterGeometry::default_for_kind_preserving(
+                                    kind,
+                                    &tool.geometry,
+                                );
+                                tool.stickout_length_mm = tool
+                                    .stickout_length_mm
+                                    .max(tool.geometry.default_stickout_length_mm());
+                            }
                         }
                     })
                     .response
@@ -402,8 +187,8 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                     ui,
                     "tapered_ball_angle",
                     taper_angle_deg,
-                    0.5,
-                    44.0,
+                    *TAPER_ANGLE_DEG_RANGE.start(),
+                    *TAPER_ANGLE_DEG_RANGE.end(),
                     0.25,
                     TOOL_NUM_W,
                 );
@@ -485,8 +270,8 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                     ui,
                     "chamfer_included_angle",
                     included_angle_deg,
-                    5.0,
-                    170.0,
+                    *CHAMFER_INCLUDED_ANGLE_DEG_RANGE.start(),
+                    *CHAMFER_INCLUDED_ANGLE_DEG_RANGE.end(),
                     0.5,
                     TOOL_NUM_W,
                 );
@@ -517,8 +302,8 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                     ui,
                     "drill_point_angle",
                     point_angle_deg,
-                    60.0,
-                    160.0,
+                    *DRILL_POINT_ANGLE_DEG_RANGE.start(),
+                    *DRILL_POINT_ANGLE_DEG_RANGE.end(),
                     0.5,
                     TOOL_NUM_W,
                 );
@@ -611,8 +396,8 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                     ui,
                     "thread_flank_angle",
                     thread_angle_deg,
-                    29.0,
-                    90.0,
+                    *THREAD_ANGLE_DEG_RANGE.start(),
+                    *THREAD_ANGLE_DEG_RANGE.end(),
                     0.5,
                     TOOL_NUM_W,
                 );
@@ -811,8 +596,8 @@ fn edit_cutter_geometry_fields(ui: &mut egui::Ui, geom: &mut CutterGeometry, uni
                     ui,
                     "dovetail_side_angle",
                     side_angle_deg,
-                    15.5,
-                    84.5,
+                    *DOVETAIL_SIDE_ANGLE_DEG_RANGE.start(),
+                    *DOVETAIL_SIDE_ANGLE_DEG_RANGE.end(),
                     0.5,
                     TOOL_NUM_W,
                 );

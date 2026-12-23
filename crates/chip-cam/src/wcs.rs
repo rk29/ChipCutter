@@ -262,6 +262,115 @@ impl BoxAnchor27 {
             format!("{z_lbl} {y_lbl}-{x_lbl}")
         }
     }
+
+    /// Parses a 27-point [`BoxAnchor27`] selector consistently across CLI and MCP:
+    /// - Explicit axis tuple: `min,min,max`, `center,center,max`, `left,front,top`
+    /// - Named presets: `top-front-left`, `top-center`, `bottom-front-left`, `bottom-center`,
+    ///   `volumetric-center`, `center`, `mid-center`, `middle-center`
+    /// - Composed tokens (e.g. `front-left`, `top-back-right`, `bottom-right`): defaults Z to
+    ///   [`AxisAnchor::Max`] (`Top`) when only XY corner/edge tokens are given.
+    ///
+    /// Rejects empty or unrecognized strings with an explicit error.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let norm = raw
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['_', ' '], "-")
+            .replace("mid-z", "midz");
+        if norm.is_empty() {
+            return Err("invalid stock-anchor: empty string".to_string());
+        }
+        if norm.contains(',') {
+            let parts: Vec<&str> = norm.split(',').collect();
+            if parts.len() != 3 {
+                return Err(format!(
+                    "invalid stock-anchor '{raw}'; expected 'x,y,z' with min|center|max"
+                ));
+            }
+            let parse_axis = |s: &str| match s.trim().trim_matches('-') {
+                "min" | "left" | "front" | "bottom" | "bot" => Ok(AxisAnchor::Min),
+                "center" | "centre" | "mid" | "middle" | "0" => Ok(AxisAnchor::Center),
+                "max" | "right" | "back" | "rear" | "top" => Ok(AxisAnchor::Max),
+                "" if s.trim() == "-" => Ok(AxisAnchor::Min),
+                "+" => Ok(AxisAnchor::Max),
+                other => Err(format!(
+                    "invalid stock-anchor axis '{other}' in '{raw}'; expected min, center, or max"
+                )),
+            };
+            return Ok(Self {
+                x: parse_axis(parts[0])?,
+                y: parse_axis(parts[1])?,
+                z: parse_axis(parts[2])?,
+            });
+        }
+
+        match norm.as_str() {
+            "top-front-left" | "front-left-top" => return Ok(Self::TOP_FRONT_LEFT),
+            "top-center" | "top-centre" => return Ok(Self::TOP_CENTER),
+            "bottom-front-left" | "front-left-bottom" => return Ok(Self::BOTTOM_FRONT_LEFT),
+            "bottom-center" | "bottom-centre" => {
+                return Ok(Self {
+                    x: AxisAnchor::Center,
+                    y: AxisAnchor::Center,
+                    z: AxisAnchor::Min,
+                });
+            }
+            "volumetric-center" | "volumetric-centre" | "center" | "centre" | "mid-center"
+            | "mid-centre" | "middle-center" | "middle-centre" | "midz-center" | "midz-centre" => {
+                return Ok(Self::VOLUMETRIC_CENTER);
+            }
+            _ => {}
+        }
+
+        let mut x = AxisAnchor::Center;
+        let mut y = AxisAnchor::Center;
+        let mut z = AxisAnchor::Max;
+        let mut matched = false;
+        for tok in norm.split('-').filter(|t| !t.is_empty()) {
+            match tok {
+                "top" => {
+                    z = AxisAnchor::Max;
+                    matched = true;
+                }
+                "mid" | "midz" | "middle" => {
+                    z = AxisAnchor::Center;
+                    matched = true;
+                }
+                "bottom" | "bot" => {
+                    z = AxisAnchor::Min;
+                    matched = true;
+                }
+                "front" => {
+                    y = AxisAnchor::Min;
+                    matched = true;
+                }
+                "back" | "rear" => {
+                    y = AxisAnchor::Max;
+                    matched = true;
+                }
+                "left" => {
+                    x = AxisAnchor::Min;
+                    matched = true;
+                }
+                "right" => {
+                    x = AxisAnchor::Max;
+                    matched = true;
+                }
+                "center" | "centre" => {
+                    matched = true;
+                }
+                other => {
+                    return Err(format!(
+                        "invalid stock-anchor token '{other}' in '{raw}'; expected e.g. top-front-left, top-center, bottom-front-left, volumetric-center, or min,min,max"
+                    ));
+                }
+            }
+        }
+        if !matched {
+            return Err(format!("invalid stock-anchor '{raw}'"));
+        }
+        Ok(Self { x, y, z })
+    }
 }
 
 /// B-Rep entity supplying a WCS axis direction vector.
@@ -840,5 +949,71 @@ mod tests {
         assert!((f_90.x_axis - f_clk.x_axis).length() < 1e-12);
         assert!((f_90.y_axis - f_clk.y_axis).length() < 1e-12);
         assert!((f_90.z_axis - f_clk.z_axis).length() < 1e-12);
+    }
+
+    #[test]
+    fn box_anchor_parse_enforces_z_max_default_and_rejects_invalid() {
+        // Explicit presets & volumetric center
+        assert_eq!(
+            BoxAnchor27::parse("top-front-left").unwrap(),
+            BoxAnchor27::TOP_FRONT_LEFT
+        );
+        assert_eq!(
+            BoxAnchor27::parse("top_center").unwrap(),
+            BoxAnchor27::TOP_CENTER
+        );
+        assert_eq!(
+            BoxAnchor27::parse("center").unwrap(),
+            BoxAnchor27::VOLUMETRIC_CENTER
+        );
+        assert_eq!(
+            BoxAnchor27::parse("volumetric-center").unwrap(),
+            BoxAnchor27::VOLUMETRIC_CENTER
+        );
+        assert_eq!(
+            BoxAnchor27::parse("middle_center").unwrap(),
+            BoxAnchor27::VOLUMETRIC_CENTER
+        );
+
+        // Canonical Z = Max default when only XY corner/edge is given
+        assert_eq!(
+            BoxAnchor27::parse("front-left").unwrap(),
+            BoxAnchor27::TOP_FRONT_LEFT
+        );
+        assert_eq!(
+            BoxAnchor27::parse("back_right").unwrap(),
+            BoxAnchor27 {
+                x: AxisAnchor::Max,
+                y: AxisAnchor::Max,
+                z: AxisAnchor::Max,
+            }
+        );
+
+        // Explicit axis tuple
+        assert_eq!(
+            BoxAnchor27::parse("min,min,min").unwrap(),
+            BoxAnchor27::BOTTOM_FRONT_LEFT
+        );
+
+        // All 27 labels round-trip cleanly
+        for a in BoxAnchor27::all_27() {
+            assert_eq!(BoxAnchor27::parse(&a.label()).unwrap(), a);
+        }
+
+        // Invalid strings must be rejected with explicit errors (zero silent fallback!)
+        for bad in [
+            "",
+            "   ",
+            "bogus-anchor",
+            "top-bogus",
+            "min,max",
+            "min,center,nonsense",
+            "not_a_corner",
+        ] {
+            assert!(
+                BoxAnchor27::parse(bad).is_err(),
+                "expected BoxAnchor27::parse to reject '{bad}'"
+            );
+        }
     }
 }

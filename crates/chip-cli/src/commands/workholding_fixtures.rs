@@ -188,13 +188,11 @@ pub struct AddBlock123Args {
 }
 
 pub(crate) fn parse_vise_preset(raw: &str) -> Result<VisePreset, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
         "generic" | "standard" | "custom" | "kurt" | "4in" => Ok(VisePreset::Generic),
-        "inception-low-profile"
-        | "inception_low_profile"
-        | "inception"
-        | "low-profile"
-        | "low_profile" => Ok(VisePreset::InceptionLowProfile),
+        "inception_low_profile" | "inception" | "low_profile" => {
+            Ok(VisePreset::InceptionLowProfile)
+        }
         other => Err(format!(
             "invalid --preset '{other}'; expected 'generic' or 'inception-low-profile'"
         )),
@@ -202,15 +200,11 @@ pub(crate) fn parse_vise_preset(raw: &str) -> Result<VisePreset, String> {
 }
 
 pub(crate) fn parse_inception_jaw_mode(raw: &str) -> Result<InceptionJawMode, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
         "serrated" | "flush" | "standard" => Ok(InceptionJawMode::Serrated),
-        "step-smooth-3mm"
-        | "step_smooth_3mm"
-        | "step-3mm"
-        | "step_3mm"
-        | "reversible-step-3mm"
-        | "reversible_step_3mm"
-        | "step" => Ok(InceptionJawMode::StepSmooth3mm),
+        "step_smooth_3mm" | "step_3mm" | "reversible_step_3mm" | "step" => {
+            Ok(InceptionJawMode::StepSmooth3mm)
+        }
         other => Err(format!(
             "invalid --jaw-mode '{other}'; expected 'serrated' or 'step-smooth-3mm'"
         )),
@@ -218,17 +212,17 @@ pub(crate) fn parse_inception_jaw_mode(raw: &str) -> Result<InceptionJawMode, St
 }
 
 fn parse_vblock_axis(raw: &str) -> Result<VBlockAxis, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "x" | "x-axis" => Ok(VBlockAxis::X),
-        "y" | "y-axis" => Ok(VBlockAxis::Y),
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "x" | "x_axis" => Ok(VBlockAxis::X),
+        "y" | "y_axis" => Ok(VBlockAxis::Y),
         other => Err(format!("invalid --axis '{other}'; expected 'x' or 'y'")),
     }
 }
 
 fn parse_vblock_stock_profile(raw: &str) -> Result<VBlockStockProfile, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "round" | "round-bar" | "round_bar" | "cylinder" => Ok(VBlockStockProfile::RoundBar),
-        "square-diamond" | "square_on_diamond" | "square-on-diamond" | "square" | "diamond" => {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "round" | "round_bar" | "cylinder" => Ok(VBlockStockProfile::RoundBar),
+        "square_diamond" | "square_on_diamond" | "square" | "diamond" => {
             Ok(VBlockStockProfile::SquareOnDiamond)
         }
         other => Err(format!(
@@ -238,11 +232,9 @@ fn parse_vblock_stock_profile(raw: &str) -> Result<VBlockStockProfile, String> {
 }
 
 fn parse_vblock_seat_mode(raw: &str) -> Result<VBlockSeatMode, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "auto" | "auto-seat" | "auto-seat-stock" | "auto_seat_stock" => {
-            Ok(VBlockSeatMode::AutoSeatStock)
-        }
-        "explicit-z" | "explicit_z" | "explicit" => Ok(VBlockSeatMode::ExplicitZ),
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "auto" | "auto_seat" | "auto_seat_stock" => Ok(VBlockSeatMode::AutoSeatStock),
+        "explicit_z" | "explicit" => Ok(VBlockSeatMode::ExplicitZ),
         other => Err(format!(
             "invalid --seat-mode '{other}'; expected 'auto' or 'explicit-z'"
         )),
@@ -250,17 +242,15 @@ fn parse_vblock_seat_mode(raw: &str) -> Result<VBlockSeatMode, String> {
 }
 
 fn parse_parallels_preset(raw: &str) -> Result<ParallelsPreset, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "thin-eighth" | "thin-eighth-inch" | "thin_eighth_inch" | "eighth" | "1/8" => {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "thin_eighth" | "thin_eighth_inch" | "eighth" | "1/8" => {
             Ok(ParallelsPreset::ThinEighthInch)
         }
-        "thin-3mm" | "thin_3mm" | "3mm" => Ok(ParallelsPreset::Thin3mm),
-        "heavy-quarter" | "heavy-quarter-inch" | "heavy_quarter_inch" | "quarter" | "1/4" => {
+        "thin_3mm" | "3mm" => Ok(ParallelsPreset::Thin3mm),
+        "heavy_quarter" | "heavy_quarter_inch" | "quarter" | "1/4" => {
             Ok(ParallelsPreset::HeavyQuarterInch)
         }
-        "heavy-6mm" | "heavy_6mm" | "metric-6mm" | "metric_6mm" | "6mm" => {
-            Ok(ParallelsPreset::Heavy6mm)
-        }
+        "heavy_6mm" | "metric_6mm" | "6mm" => Ok(ParallelsPreset::Heavy6mm),
         "custom" => Ok(ParallelsPreset::Custom),
         other => Err(format!(
             "invalid --preset '{other}'; expected 'thin-eighth', 'thin-3mm', 'heavy-quarter', 'heavy-6mm', or 'custom'"
@@ -269,11 +259,9 @@ fn parse_parallels_preset(raw: &str) -> Result<ParallelsPreset, String> {
 }
 
 fn parse_block123_standard(raw: &str) -> Result<Block123Standard, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "imperial" | "imperial-123" | "imperial_123" | "1-2-3" | "123" | "inch" => {
-            Ok(Block123Standard::Imperial123)
-        }
-        "metric" | "metric-255075" | "metric_255075" | "25-50-75" | "255075" | "mm" => {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "imperial" | "imperial_123" | "1_2_3" | "123" | "inch" => Ok(Block123Standard::Imperial123),
+        "metric" | "metric_255075" | "25_50_75" | "255075" | "mm" => {
             Ok(Block123Standard::Metric255075)
         }
         other => Err(format!(
@@ -283,13 +271,12 @@ fn parse_block123_standard(raw: &str) -> Result<Block123Standard, String> {
 }
 
 fn parse_block123_orientation(raw: &str) -> Result<Block123Orientation, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "1-up" | "1_up" | "flat" | "flat-1-up" | "flat_1_up" | "1" => {
-            Ok(Block123Orientation::Flat1Up)
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "1_up" | "flat" | "flat_1_up" | "1" => Ok(Block123Orientation::Flat1Up),
+        "2_up" | "on_edge" | "on_edge_2_up" | "edge2_up" | "2" => {
+            Ok(Block123Orientation::OnEdge2Up)
         }
-        "2-up" | "2_up" | "on-edge" | "on_edge" | "on-edge-2-up" | "on_edge_2_up" | "edge2_up"
-        | "2" => Ok(Block123Orientation::OnEdge2Up),
-        "3-up" | "3_up" | "standing" | "standing-3-up" | "standing_3_up" | "upright3_up" | "3" => {
+        "3_up" | "standing" | "standing_3_up" | "upright3_up" | "3" => {
             Ok(Block123Orientation::Standing3Up)
         }
         other => Err(format!(
@@ -299,10 +286,10 @@ fn parse_block123_orientation(raw: &str) -> Result<Block123Orientation, String> 
 }
 
 fn parse_block123_layout(raw: &str) -> Result<Block123Layout, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "riser-pair" | "riser_pair" | "pair" => Ok(Block123Layout::RiserPair),
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "riser_pair" | "pair" => Ok(Block123Layout::RiserPair),
         "single" | "riser" => Ok(Block123Layout::Single),
-        "end-stop" | "end_stop" | "stop" => Ok(Block123Layout::EndStop),
+        "end_stop" | "stop" => Ok(Block123Layout::EndStop),
         other => Err(format!(
             "invalid --layout '{other}'; expected 'riser-pair', 'single', or 'end-stop'"
         )),

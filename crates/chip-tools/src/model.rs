@@ -1,10 +1,143 @@
-use std::fmt;
+use std::{fmt, ops::RangeInclusive};
 
 use chip_math::{DisplayUnit, EvalContext};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::feeds_speeds::CuttingPreset;
+
+/// Canonical UI and validation clamp range (`deg`) for chamfer / V-bit full included angle.
+pub const CHAMFER_INCLUDED_ANGLE_DEG_RANGE: RangeInclusive<f64> = 5.0..=170.0;
+
+/// Canonical UI and validation clamp range (`deg`) for tapered ball-nose per-side half-angle.
+pub const TAPER_ANGLE_DEG_RANGE: RangeInclusive<f64> = 0.5..=44.0;
+
+/// Canonical UI and validation clamp range (`deg`) for twist drill tip point angle.
+pub const DRILL_POINT_ANGLE_DEG_RANGE: RangeInclusive<f64> = 60.0..=160.0;
+
+/// Canonical UI and validation clamp range (`deg`) for dovetail cutter side flank angle.
+pub const DOVETAIL_SIDE_ANGLE_DEG_RANGE: RangeInclusive<f64> = 15.5..=84.5;
+
+/// Canonical UI and validation clamp range (`deg`) for thread mill included flank angle.
+pub const THREAD_ANGLE_DEG_RANGE: RangeInclusive<f64> = 29.0..=90.0;
+
+/// Canonical UI clamp range (`RPM`) for spindle speed editors across tool presets and operations.
+pub const SPINDLE_RPM_RANGE: RangeInclusive<f64> = 100.0..=60_000.0;
+
+/// Canonical discriminant identifying all 11 supported [`CutterGeometry`] variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutterKind {
+    FlatEndmill,
+    BullNoseEndmill,
+    BallEndmill,
+    TaperedBallEndmill,
+    ChamferMill,
+    TwistDrill,
+    FaceMill,
+    ThreadMill,
+    LollipopEndmill,
+    SlotMill,
+    DovetailCutter,
+}
+
+impl CutterKind {
+    /// All 11 supported cutter kinds in canonical UI selector order.
+    pub const ALL: [Self; 11] = [
+        Self::FlatEndmill,
+        Self::BullNoseEndmill,
+        Self::BallEndmill,
+        Self::TaperedBallEndmill,
+        Self::ChamferMill,
+        Self::TwistDrill,
+        Self::FaceMill,
+        Self::ThreadMill,
+        Self::LollipopEndmill,
+        Self::SlotMill,
+        Self::DovetailCutter,
+    ];
+
+    /// Canonical kebab-case slug used by CLI flags and external specifications.
+    pub const fn canonical_slug(self) -> &'static str {
+        match self {
+            Self::FlatEndmill => "flat",
+            Self::BullNoseEndmill => "bull-nose",
+            Self::BallEndmill => "ball",
+            Self::TaperedBallEndmill => "tapered-ball",
+            Self::ChamferMill => "chamfer",
+            Self::TwistDrill => "drill",
+            Self::FaceMill => "face-mill",
+            Self::ThreadMill => "thread-mill",
+            Self::LollipopEndmill => "lollipop",
+            Self::SlotMill => "slot-mill",
+            Self::DovetailCutter => "dovetail",
+        }
+    }
+
+    /// Short identifier prefix used when auto-generating tool IDs.
+    pub const fn id_prefix(self) -> &'static str {
+        match self {
+            Self::FlatEndmill => "flat",
+            Self::BullNoseEndmill => "bull",
+            Self::BallEndmill => "ball",
+            Self::TaperedBallEndmill => "tapered_ball",
+            Self::ChamferMill => "chamfer",
+            Self::TwistDrill => "drill",
+            Self::FaceMill => "face",
+            Self::ThreadMill => "thread",
+            Self::LollipopEndmill => "lollipop",
+            Self::SlotMill => "slot",
+            Self::DovetailCutter => "dovetail",
+        }
+    }
+
+    /// Human-readable display label for UI selectors and summaries.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FlatEndmill => "Flat Endmill",
+            Self::BullNoseEndmill => "Bull-Nose Endmill",
+            Self::BallEndmill => "Ball Endmill",
+            Self::TaperedBallEndmill => "Tapered Ball Endmill",
+            Self::ChamferMill => "Chamfer / Spot Mill",
+            Self::TwistDrill => "Twist Drill",
+            Self::FaceMill => "Face / Fly Cutter",
+            Self::ThreadMill => "Thread Mill",
+            Self::LollipopEndmill => "Lollipop Endmill",
+            Self::SlotMill => "Slot / T-Slot Mill",
+            Self::DovetailCutter => "Dovetail Cutter",
+        }
+    }
+
+    /// Parses any canonical cutter slug or documented alias (hyphen or underscore forms).
+    /// Returns an explicit error on empty or unrecognized slugs.
+    pub fn from_slug(raw: &str) -> Result<Self, String> {
+        let norm = raw.trim().to_ascii_lowercase().replace('_', "-");
+        match norm.as_str() {
+            "flat" | "flat-endmill" | "endmill" => Ok(Self::FlatEndmill),
+            "bull-nose" | "bullnose" | "bull-nose-endmill" | "bullnose-endmill" | "bull" => {
+                Ok(Self::BullNoseEndmill)
+            }
+            "ball" | "ball-endmill" | "ball-nose" | "ballnose" => Ok(Self::BallEndmill),
+            "tapered-ball" | "tapered-ball-endmill" | "tapered-ball-nose" | "taperedball" => {
+                Ok(Self::TaperedBallEndmill)
+            }
+            "chamfer" | "chamfer-mill" | "v-bit" | "vbit" | "spot" | "spot-drill" => {
+                Ok(Self::ChamferMill)
+            }
+            "drill" | "twist-drill" | "twistdrill" => Ok(Self::TwistDrill),
+            "face-mill" | "facemill" | "face" | "fly-cutter" => Ok(Self::FaceMill),
+            "thread-mill" | "threadmill" | "thread" => Ok(Self::ThreadMill),
+            "lollipop" | "lollipop-endmill" | "lollipop-cutter" => Ok(Self::LollipopEndmill),
+            "slot-mill" | "slotmill" | "slot" | "tslot" | "t-slot" | "t-slot-mill" | "keyway" => {
+                Ok(Self::SlotMill)
+            }
+            "dovetail" | "dovetail-cutter" | "dovetail-mill" => Ok(Self::DovetailCutter),
+            other => Err(format!(
+                "unknown cutter-kind '{other}'; expected flat, bull-nose, ball, tapered-ball, chamfer, drill, face-mill, thread-mill, lollipop, slot-mill, or dovetail"
+            )),
+        }
+    }
+}
 
 /// Stable identifier of a [`Tool`] inside a library or `.chip.toml` project.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -243,20 +376,402 @@ impl CutterGeometry {
         2.0 * r_top
     }
 
-    pub const fn kind_label(&self) -> &'static str {
+    /// Returns the canonical [`CutterKind`] discriminant for this geometry.
+    pub const fn kind(&self) -> CutterKind {
         match self {
-            Self::FlatEndmill { .. } => "Flat Endmill",
-            Self::BullNoseEndmill { .. } => "Bull-Nose Endmill",
-            Self::BallEndmill { .. } => "Ball Endmill",
-            Self::TaperedBallEndmill { .. } => "Tapered Ball Endmill",
-            Self::ChamferMill { .. } => "Chamfer / Spot Mill",
-            Self::TwistDrill { .. } => "Twist Drill",
-            Self::FaceMill { .. } => "Face / Fly Cutter",
-            Self::ThreadMill { .. } => "Thread Mill",
-            Self::LollipopEndmill { .. } => "Lollipop Endmill",
-            Self::SlotMill { .. } => "Slot / T-Slot Mill",
-            Self::DovetailCutter { .. } => "Dovetail Cutter",
+            Self::FlatEndmill { .. } => CutterKind::FlatEndmill,
+            Self::BullNoseEndmill { .. } => CutterKind::BullNoseEndmill,
+            Self::BallEndmill { .. } => CutterKind::BallEndmill,
+            Self::TaperedBallEndmill { .. } => CutterKind::TaperedBallEndmill,
+            Self::ChamferMill { .. } => CutterKind::ChamferMill,
+            Self::TwistDrill { .. } => CutterKind::TwistDrill,
+            Self::FaceMill { .. } => CutterKind::FaceMill,
+            Self::ThreadMill { .. } => CutterKind::ThreadMill,
+            Self::LollipopEndmill { .. } => CutterKind::LollipopEndmill,
+            Self::SlotMill { .. } => CutterKind::SlotMill,
+            Self::DovetailCutter { .. } => CutterKind::DovetailCutter,
         }
+    }
+
+    pub const fn kind_label(&self) -> &'static str {
+        self.kind().label()
+    }
+
+    /// Constructs canonical, physically valid default [`CutterGeometry`] for `kind` at
+    /// cutting diameter `diameter_mm`.
+    ///
+    /// Guarantees all [`Tool::validate`] invariants across every finite positive diameter
+    /// (`> 0.0`), including:
+    /// - Micro `BullNoseEndmill`: `corner_radius_mm = (0.1 * d).min(0.45 * d)` strictly `< 0.5 * d`
+    /// - `LollipopEndmill`: `flute_length_mm = CutterGeometry::lollipop_sphere_height_mm(d, nd)`
+    /// - `FaceMill`: canonical `outside_diameter_mm = d + 2.0`
+    /// - `TwistDrill`: canonical `2` flutes and `118°` point angle
+    /// - `DovetailCutter`: derived top diameter strictly `> 0` and `neck_diameter_mm < top_d`
+    #[must_use]
+    pub fn default_for_kind(kind: CutterKind, diameter_mm: f64) -> Self {
+        let d = diameter_mm;
+        let d_pos = if d.is_finite() && d > 0.0 { d } else { 6.0 };
+        match kind {
+            CutterKind::FlatEndmill => {
+                let fl = (d_pos * 3.0).max(8.0);
+                let oal = (fl * 2.5).max(50.0);
+                Self::FlatEndmill {
+                    diameter_mm: d,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: d_pos,
+                    flutes: 3,
+                }
+            }
+            CutterKind::BullNoseEndmill => {
+                let fl = (d_pos * 3.0).max(8.0);
+                let oal = (fl * 2.5).max(50.0);
+                let cr = (0.1 * d_pos).min(0.45 * d_pos);
+                Self::BullNoseEndmill {
+                    diameter_mm: d,
+                    corner_radius_mm: cr,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: d_pos,
+                    flutes: 3,
+                }
+            }
+            CutterKind::BallEndmill => {
+                let fl = (d_pos * 3.0).max(8.0);
+                let oal = (fl * 2.5).max(50.0);
+                Self::BallEndmill {
+                    diameter_mm: d,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: d_pos,
+                    flutes: 2,
+                }
+            }
+            CutterKind::TaperedBallEndmill => {
+                let taper = 5.0_f64;
+                let (_, z_tan) = Self::tapered_ball_tangent_point_mm(d_pos, taper);
+                let fl = (d_pos * 15.0).clamp(12.0, 25.0).max(z_tan + 0.5);
+                let oal = (fl * 2.5).max(38.0);
+                let shank = d_pos.max(3.175);
+                Self::TaperedBallEndmill {
+                    tip_diameter_mm: d,
+                    taper_angle_deg: taper,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: shank,
+                    flutes: 2,
+                }
+            }
+            CutterKind::ChamferMill => {
+                let fl = (d_pos * 1.5).max(6.0);
+                let oal = (fl * 3.0).max(50.0);
+                let tip = 0.2_f64.min(0.2 * d_pos);
+                Self::ChamferMill {
+                    diameter_mm: d,
+                    tip_diameter_mm: tip,
+                    included_angle_deg: 90.0,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: d_pos,
+                    flutes: 2,
+                }
+            }
+            CutterKind::TwistDrill => {
+                let fl = (d_pos * 6.0).max(20.0);
+                let oal = (fl * 1.6).max(60.0);
+                Self::TwistDrill {
+                    diameter_mm: d,
+                    point_angle_deg: 118.0,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: d_pos,
+                    flutes: 2,
+                }
+            }
+            CutterKind::FaceMill => {
+                let fl = 8.0_f64;
+                let oal = 45.0_f64;
+                Self::FaceMill {
+                    cutting_diameter_mm: d,
+                    outside_diameter_mm: d + 2.0,
+                    corner_radius_mm: 0.4_f64.min(0.25 * d_pos),
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: (d_pos * 0.4).max(12.0),
+                    flutes: 4,
+                }
+            }
+            CutterKind::ThreadMill => {
+                let pitch = 1.25_f64.min(0.5 * d_pos);
+                let teeth = 1_u32;
+                let fl = pitch * f64::from(teeth);
+                let nl = (fl * 3.0).max(16.0).max(fl + 1.0);
+                let oal = (nl * 2.5).max(50.0).max(nl + 4.0);
+                let nd = 0.55 * d_pos;
+                Self::ThreadMill {
+                    diameter_mm: d,
+                    neck_diameter_mm: nd,
+                    neck_length_mm: nl,
+                    pitch_mm: pitch,
+                    teeth_count: teeth,
+                    thread_angle_deg: 60.0,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: d_pos,
+                    flutes: 3,
+                }
+            }
+            CutterKind::LollipopEndmill => {
+                let nd = 0.55 * d_pos;
+                let fl = Self::lollipop_sphere_height_mm(d_pos, nd);
+                let nl = (d_pos * 3.0).max(18.0).max(fl + 1.0);
+                let oal = (nl * 2.5).max(55.0).max(nl + 4.0);
+                Self::LollipopEndmill {
+                    diameter_mm: d,
+                    neck_diameter_mm: nd,
+                    neck_length_mm: nl,
+                    flute_length_mm: fl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: d_pos,
+                    flutes: 3,
+                }
+            }
+            CutterKind::SlotMill => {
+                let ct = (0.33 * d_pos).min(6.0);
+                let nd = 0.45 * d_pos;
+                let nl = (ct * 4.0).max(16.0).max(ct + 1.0);
+                let oal = (nl * 2.5).max(55.0).max(nl + 4.0);
+                Self::SlotMill {
+                    diameter_mm: d,
+                    cutting_thickness_mm: ct,
+                    corner_radius_mm: 0.0,
+                    neck_diameter_mm: nd,
+                    neck_length_mm: nl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: nd.max(6.0),
+                    flutes: 4,
+                }
+            }
+            CutterKind::DovetailCutter => {
+                let side = 60.0_f64;
+                let ch = (0.35 * d_pos).min(6.0);
+                let cr = 0.0_f64;
+                let top_d = Self::dovetail_top_diameter_mm(d_pos, side, ch, cr);
+                let nd = 0.85 * top_d;
+                let nl = (ch * 3.0).max(16.0).max(ch + 1.0);
+                let oal = (nl * 2.5).max(55.0).max(nl + 4.0);
+                Self::DovetailCutter {
+                    diameter_mm: d,
+                    side_angle_deg: side,
+                    cutting_height_mm: ch,
+                    corner_radius_mm: cr,
+                    neck_diameter_mm: nd,
+                    neck_length_mm: nl,
+                    overall_length_mm: oal,
+                    shank_diameter_mm: nd.max(6.0),
+                    flutes: 4,
+                }
+            }
+        }
+    }
+
+    /// Constructs canonical [`CutterGeometry`] for `kind` while preserving compatible user-authored
+    /// dimensions (cutting diameter, flute/overall lengths, shank diameter, flute count) from `prev`.
+    /// Used by interactive UI cutter-type switching so switching variants never yields invalid geometry.
+    #[must_use]
+    pub fn default_for_kind_preserving(kind: CutterKind, prev: &Self) -> Self {
+        let d = prev.cutting_diameter_mm();
+        let d_pos = if d.is_finite() && d > 0.0 { d } else { 6.0 };
+        let prev_fl = prev.flute_length_mm();
+        let prev_oal = prev.overall_length_mm();
+        let prev_shk = prev.shank_diameter_mm();
+        let prev_flutes = prev.flutes().max(1);
+        let mut geom = Self::default_for_kind(kind, d_pos);
+        match &mut geom {
+            Self::FlatEndmill {
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            }
+            | Self::BullNoseEndmill {
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            }
+            | Self::BallEndmill {
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            }
+            | Self::ChamferMill {
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            }
+            | Self::FaceMill {
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            } => {
+                if prev_fl.is_finite() && prev_fl > 0.0 {
+                    *flute_length_mm = prev_fl;
+                }
+                if prev_oal.is_finite() && prev_oal >= *flute_length_mm {
+                    *overall_length_mm = prev_oal;
+                } else {
+                    *overall_length_mm = overall_length_mm.max(*flute_length_mm + 10.0);
+                }
+                if prev_shk.is_finite() && prev_shk > 0.0 {
+                    *shank_diameter_mm = prev_shk;
+                }
+                *flutes = prev_flutes;
+            }
+            Self::TwistDrill {
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                ..
+            } => {
+                if prev_fl.is_finite() && prev_fl > 0.0 {
+                    *flute_length_mm = prev_fl;
+                }
+                if prev_oal.is_finite() && prev_oal >= *flute_length_mm {
+                    *overall_length_mm = prev_oal;
+                } else {
+                    *overall_length_mm = overall_length_mm.max(*flute_length_mm + 10.0);
+                }
+                if prev_shk.is_finite() && prev_shk > 0.0 {
+                    *shank_diameter_mm = prev_shk;
+                }
+            }
+            Self::TaperedBallEndmill {
+                tip_diameter_mm,
+                taper_angle_deg,
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+            } => {
+                let (_, z_tan) =
+                    Self::tapered_ball_tangent_point_mm(*tip_diameter_mm, *taper_angle_deg);
+                if prev_shk.is_finite() && prev_shk > 0.0 {
+                    *shank_diameter_mm = prev_shk.max(*tip_diameter_mm).max(3.175);
+                }
+                if prev_fl.is_finite() && prev_fl > 0.0 {
+                    *flute_length_mm = prev_fl.max(z_tan + 0.5);
+                }
+                if prev_oal.is_finite() {
+                    *overall_length_mm = prev_oal.max(*flute_length_mm + 15.0);
+                }
+                *flutes = prev_flutes.clamp(1, 12);
+            }
+            Self::ThreadMill {
+                neck_diameter_mm,
+                neck_length_mm,
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            }
+            | Self::LollipopEndmill {
+                neck_diameter_mm,
+                neck_length_mm,
+                flute_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            } => {
+                if prev_oal.is_finite() {
+                    *overall_length_mm = prev_oal.max(*neck_length_mm + 4.0);
+                }
+                if prev_fl.is_finite() && prev_fl > 0.0 {
+                    *neck_length_mm = prev_fl
+                        .max(*flute_length_mm + 4.0)
+                        .min(*overall_length_mm - 4.0)
+                        .max(*flute_length_mm + 0.5);
+                }
+                if prev_shk.is_finite() && prev_shk > 0.0 {
+                    *shank_diameter_mm = prev_shk.max(*neck_diameter_mm);
+                }
+                *flutes = prev_flutes.clamp(1, 12);
+            }
+            Self::SlotMill {
+                cutting_thickness_mm,
+                neck_diameter_mm,
+                neck_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            } => {
+                if prev_oal.is_finite() {
+                    *overall_length_mm = prev_oal.max(*neck_length_mm + 4.0);
+                }
+                if prev_fl.is_finite() && prev_fl > 0.0 {
+                    *neck_length_mm = prev_fl
+                        .max(*cutting_thickness_mm + 4.0)
+                        .min(*overall_length_mm - 4.0)
+                        .max(*cutting_thickness_mm + 0.5);
+                }
+                if prev_shk.is_finite() && prev_shk > 0.0 {
+                    *shank_diameter_mm = prev_shk.max(*neck_diameter_mm);
+                }
+                *flutes = prev_flutes.clamp(2, 12);
+            }
+            Self::DovetailCutter {
+                cutting_height_mm,
+                neck_diameter_mm,
+                neck_length_mm,
+                overall_length_mm,
+                shank_diameter_mm,
+                flutes,
+                ..
+            } => {
+                if prev_oal.is_finite() {
+                    *overall_length_mm = prev_oal.max(*neck_length_mm + 4.0);
+                }
+                if prev_fl.is_finite() && prev_fl > 0.0 {
+                    *neck_length_mm = prev_fl
+                        .max(*cutting_height_mm + 4.0)
+                        .min(*overall_length_mm - 4.0)
+                        .max(*cutting_height_mm + 0.5);
+                }
+                if prev_shk.is_finite() && prev_shk > 0.0 {
+                    *shank_diameter_mm = prev_shk.max(*neck_diameter_mm);
+                }
+                *flutes = prev_flutes.clamp(2, 12);
+            }
+        }
+        geom
+    }
+
+    /// Canonical valid holder stickout (`mm`) for this cutter geometry: strictly
+    /// `>= flute_length_mm()` (and `>= neck_length + 2.0` for relieved-neck cutters) while
+    /// remaining `<= overall_length_mm()`.
+    #[must_use]
+    pub fn default_stickout_length_mm(&self) -> f64 {
+        let oal = self.overall_length_mm();
+        let fl = self.flute_length_mm();
+        let preferred = match *self {
+            Self::ThreadMill { neck_length_mm, .. }
+            | Self::LollipopEndmill { neck_length_mm, .. }
+            | Self::SlotMill { neck_length_mm, .. }
+            | Self::DovetailCutter { neck_length_mm, .. } => (neck_length_mm + 2.0).max(fl),
+            _ => fl + 4.0,
+        };
+        preferred.min(oal).max(fl)
     }
 
     pub fn cutting_diameter_mm(&self) -> f64 {
@@ -1181,5 +1696,142 @@ flutes = 2
             decoded_ball,
             CutterGeometry::BallEndmill { diameter_mm, flutes: 2, .. } if (diameter_mm - 3.175).abs() < 1e-12
         ));
+    }
+
+    #[test]
+    fn cutter_kind_from_slug_covers_all_11_variants_and_rejects_unknown() {
+        for kind in CutterKind::ALL {
+            assert_eq!(CutterKind::from_slug(kind.canonical_slug()).unwrap(), kind);
+            assert_eq!(
+                CutterKind::from_slug(&kind.canonical_slug().replace('-', "_")).unwrap(),
+                kind
+            );
+        }
+        let aliases = [
+            ("flat_endmill", CutterKind::FlatEndmill),
+            ("endmill", CutterKind::FlatEndmill),
+            ("bull_nose", CutterKind::BullNoseEndmill),
+            ("bullnose", CutterKind::BullNoseEndmill),
+            ("ball-endmill", CutterKind::BallEndmill),
+            ("tapered_ball", CutterKind::TaperedBallEndmill),
+            ("tapered-ball-nose", CutterKind::TaperedBallEndmill),
+            ("v-bit", CutterKind::ChamferMill),
+            ("vbit", CutterKind::ChamferMill),
+            ("twist-drill", CutterKind::TwistDrill),
+            ("face_mill", CutterKind::FaceMill),
+            ("thread_mill", CutterKind::ThreadMill),
+            ("lollipop-cutter", CutterKind::LollipopEndmill),
+            ("lollipop_endmill", CutterKind::LollipopEndmill),
+            ("slot_mill", CutterKind::SlotMill),
+            ("t-slot", CutterKind::SlotMill),
+            ("dovetail-cutter", CutterKind::DovetailCutter),
+        ];
+        for (raw, expected) in aliases {
+            assert_eq!(
+                CutterKind::from_slug(raw).unwrap(),
+                expected,
+                "failed alias {raw}"
+            );
+        }
+        for bad in ["", "   ", "laser-beam", "unknown_cutter", "flat2"] {
+            assert!(
+                CutterKind::from_slug(bad).is_err(),
+                "expected error for unknown cutter slug '{bad}'"
+            );
+        }
+    }
+
+    #[test]
+    fn default_for_kind_is_valid_across_all_11_kinds_including_micro_bull_nose_and_lollipop() {
+        for kind in CutterKind::ALL {
+            for dia in [0.15, 0.35, 1.0, 6.0, 12.0, 50.0] {
+                let geom = CutterGeometry::default_for_kind(kind, dia);
+                assert_eq!(geom.kind(), kind);
+                assert!((geom.cutting_diameter_mm() - dia).abs() < 1e-12);
+                let tool = Tool {
+                    id: ToolId(format!("t_{}_{dia}", kind.id_prefix())),
+                    tool_number: 1,
+                    length_offset_number: 1,
+                    diameter_offset_number: 1,
+                    name: format!("Default {}", kind.label()),
+                    vendor: None,
+                    product_id: None,
+                    native_unit: DisplayUnit::Millimeter,
+                    spindle_direction: SpindleDirection::Cw,
+                    default_coolant: CoolantMode::Flood,
+                    stickout_length_mm: geom.default_stickout_length_mm(),
+                    geometry: geom.clone(),
+                    presets: Vec::new(),
+                };
+                tool.validate()
+                    .unwrap_or_else(|e| panic!("kind={kind:?} dia={dia} invalid: {e}"));
+
+                match geom {
+                    CutterGeometry::BullNoseEndmill {
+                        diameter_mm,
+                        corner_radius_mm,
+                        ..
+                    } => {
+                        assert!(corner_radius_mm > 0.0);
+                        assert!(
+                            corner_radius_mm < 0.5 * diameter_mm,
+                            "micro bull-nose corner_radius {corner_radius_mm} must be < half dia {}",
+                            0.5 * diameter_mm
+                        );
+                    }
+                    CutterGeometry::LollipopEndmill {
+                        diameter_mm,
+                        neck_diameter_mm,
+                        flute_length_mm,
+                        ..
+                    } => {
+                        let expected_h = CutterGeometry::lollipop_sphere_height_mm(
+                            diameter_mm,
+                            neck_diameter_mm,
+                        );
+                        assert!((flute_length_mm - expected_h).abs() < 1e-12);
+                    }
+                    CutterGeometry::FaceMill {
+                        cutting_diameter_mm,
+                        outside_diameter_mm,
+                        ..
+                    } => {
+                        assert!((outside_diameter_mm - (cutting_diameter_mm + 2.0)).abs() < 1e-12);
+                    }
+                    CutterGeometry::TwistDrill {
+                        point_angle_deg,
+                        flutes,
+                        ..
+                    } => {
+                        assert_eq!(flutes, 2);
+                        assert!((point_angle_deg - 118.0).abs() < 1e-12);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Switching a micro 0.15 mm flat endmill to bull-nose preserves validity
+        let micro_flat = CutterGeometry::default_for_kind(CutterKind::FlatEndmill, 0.15);
+        for target in CutterKind::ALL {
+            let switched = CutterGeometry::default_for_kind_preserving(target, &micro_flat);
+            let tool = Tool {
+                id: ToolId("micro_switch".to_string()),
+                tool_number: 2,
+                length_offset_number: 2,
+                diameter_offset_number: 2,
+                name: "Micro Switched".to_string(),
+                vendor: None,
+                product_id: None,
+                native_unit: DisplayUnit::Millimeter,
+                spindle_direction: SpindleDirection::Cw,
+                default_coolant: CoolantMode::Disabled,
+                stickout_length_mm: switched.default_stickout_length_mm(),
+                geometry: switched,
+                presets: Vec::new(),
+            };
+            tool.validate()
+                .unwrap_or_else(|e| panic!("preserving switch to {target:?} invalid: {e}"));
+        }
     }
 }

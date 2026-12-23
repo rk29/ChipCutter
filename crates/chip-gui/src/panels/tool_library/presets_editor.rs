@@ -1,6 +1,6 @@
 use chip_math::DisplayUnit;
 use chip_tools::{
-    CoolantMode, CuttingPreset, MaterialCategory, SurfaceSpeedPresetSpec, Tool,
+    CoolantMode, CuttingPreset, MaterialCategory, SPINDLE_RPM_RANGE, SurfaceSpeedPresetSpec, Tool,
     builtin_workpiece_material_by_id, builtin_workpiece_materials, derive_preset_for_material,
 };
 
@@ -277,7 +277,7 @@ pub(super) fn show_presets_editor(
                         [TOOL_NUM_W, 20.0],
                         egui::DragValue::new(&mut rpm)
                             .speed(25.0)
-                            .range(100.0..=60_000.0)
+                            .range(SPINDLE_RPM_RANGE)
                             .suffix(" RPM"),
                     )
                     .on_hover_text(rpm_tip)

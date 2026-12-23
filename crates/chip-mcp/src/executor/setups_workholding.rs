@@ -3,22 +3,20 @@
 
 use chip_cad::{BodyId, FaceId, SurfaceKind};
 use chip_cam::{
-    Block123Layout, Block123Orientation, Block123Standard, FixedBoxXyAlign, FixedBoxZAlign,
-    FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset, FixtureZRef,
-    GridCoord, InceptionJawMode, ParallelsPreset, ParallelsSpec, PinWcsZDatum,
-    ResolvedStockGeometry, RotaryAxisKind, RotaryChuckKind, RotaryDriveMode, RotaryFixturePreset,
-    RotaryJawOrientation, SetupBlock123Spec, SetupModelTransform, SetupPartPlacement,
-    SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockAxis, VBlockSeatMode,
-    VBlockSpec, VBlockStockProfile, ViseClampAxis, VisePreset, WcsOrientationMode, WcsOriginMode,
-    resolve_setup_fixtures, validate_fixture_plate_slots,
+    BoxAnchor27, FixedBoxXyAlign, FixedBoxZAlign, FixtureBody, FixtureKind, FixturePlateClamp,
+    FixturePlatePin, FixturePlatePreset, GridCoord, ParallelsSpec, PinWcsZDatum,
+    ResolvedStockGeometry, RotaryAxisKind, RotaryDriveMode, SetupBlock123Spec, SetupModelTransform,
+    SetupPartPlacement, SharedAvoidRegion, StockAxis, StockConfig, StockTransform, VBlockSpec,
+    WcsOrientationMode, WcsOriginMode, WorkOffsetSlot, resolve_setup_fixtures,
+    validate_fixture_plate_slots,
 };
 use chip_math::{DVec3, ParamLength};
 use chip_project::{
     ArrangePartsOptions, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig, FlipJigPinCount,
-    PartAlignMode, ProjectDocument, QuickFixturePreset, SetupArrangeMode, SoftJawBoltPattern,
-    SoftJawConfig, UndoHistory, ZGroundMode, add_block123_fixture_in_setup,
-    add_fixture_plate_in_setup, add_fixture_preset_in_setup, add_parallels_fixture_in_setup,
-    add_plate_clamp, add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_setup_in_project,
+    PartAlignMode, ProjectDocument, QuickFixturePreset, SetupArrangeMode, SoftJawConfig,
+    UndoHistory, ZGroundMode, add_block123_fixture_in_setup, add_fixture_plate_in_setup,
+    add_fixture_preset_in_setup, add_parallels_fixture_in_setup, add_plate_clamp,
+    add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_setup_in_project,
     add_vblock_fixture_in_setup, add_vise_preset_in_setup, align_setup_parts,
     apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
     arrange_setup_parts, build_fixture_plate_workflow, build_soft_jaw_plan,
@@ -30,8 +28,15 @@ use serde_json::{Value, json};
 
 use super::{
     LoadedCadAssets, McpSessionContext, arg_bool, arg_f64, arg_str, arg_u32, arg_usize, arg_vec3,
-    build_sketch_selections, find_avoid_index, find_op_indices, find_setup_index, parse_box_anchor,
-    parse_wcs_slot, req_str,
+    build_sketch_selections, find_avoid_index, find_op_indices, find_setup_index, req_str,
+    workholding_helpers::{
+        find_fixture_plate_index, fixture_telemetry_json, parse_block123_layout,
+        parse_block123_orientation, parse_block123_standard, parse_bolt_pattern, parse_chuck_kind,
+        parse_clamp_axis, parse_fixture_z_ref, parse_inception_jaw_mode, parse_jaw_orientation,
+        parse_parallels_preset, parse_pin_z_datum, parse_plate_grid_arg, parse_plate_preset,
+        parse_rotary_preset, parse_vblock_axis, parse_vblock_seat_mode, parse_vblock_stock_profile,
+        parse_vise_preset, require_finite, require_non_negative_mm, require_positive_mm,
+    },
 };
 
 pub(crate) fn tool_setup_list(project: &ProjectDocument) -> Result<Value, String> {
@@ -215,7 +220,7 @@ pub(crate) fn tool_setup_manage(
                 project.setups[new_idx].name = name.to_string();
             }
             if let Some(slot_raw) = arg_str(args, "wcs_slot") {
-                project.setups[new_idx].wcs_slot = parse_wcs_slot(slot_raw)?;
+                project.setups[new_idx].wcs_slot = WorkOffsetSlot::parse(slot_raw)?;
             }
             let s = &project.setups[new_idx];
             Ok(json!({
@@ -388,20 +393,6 @@ pub(crate) fn tool_setup_set_stock(
     }))
 }
 
-fn parse_pin_z_datum(raw: &str) -> Result<PinWcsZDatum, String> {
-    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "stock_top" | "stocktop" | "top_of_part" | "part_top" => Ok(PinWcsZDatum::StockTop),
-        "plate_top" | "platetop" | "top_of_plate" => Ok(PinWcsZDatum::PlateTop),
-        "pin_top" | "pintop" | "top_of_pin" => Ok(PinWcsZDatum::PinTop),
-        "stock_bottom" | "stockbottom" | "bottom_of_part" | "part_bottom" => {
-            Ok(PinWcsZDatum::StockBottom)
-        }
-        other => Err(format!(
-            "invalid z_datum '{other}'; expected 'stock_top', 'plate_top', 'pin_top', 'stock_bottom', 'top_of_plate', 'top_of_part', 'bottom_of_part', or 'top_of_pin'"
-        )),
-    }
-}
-
 pub(crate) fn tool_setup_set_wcs(
     project: &mut ProjectDocument,
     assets: &LoadedCadAssets,
@@ -411,22 +402,22 @@ pub(crate) fn tool_setup_set_wcs(
     let setup = &mut project.setups[idx];
 
     if let Some(slot_raw) = arg_str(args, "wcs_slot") {
-        setup.wcs_slot = parse_wcs_slot(slot_raw)?;
+        setup.wcs_slot = WorkOffsetSlot::parse(slot_raw)?;
     }
 
     if let Some(mode) = arg_str(args, "origin_mode") {
         match mode.trim().to_ascii_lowercase().replace('-', "_").as_str() {
             "stock_box_point" => {
                 let anchor = match arg_str(args, "anchor") {
-                    Some(a) => parse_box_anchor(a)?,
-                    None => chip_cam::BoxAnchor27::TOP_CENTER,
+                    Some(a) => BoxAnchor27::parse(a)?,
+                    None => BoxAnchor27::TOP_CENTER,
                 };
                 setup.wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
             }
             "model_box_point" | "model_origin" | "fixed_point" => {
                 let anchor = match arg_str(args, "anchor") {
-                    Some(a) => parse_box_anchor(a)?,
-                    None => chip_cam::BoxAnchor27::TOP_CENTER,
+                    Some(a) => BoxAnchor27::parse(a)?,
+                    None => BoxAnchor27::TOP_CENTER,
                 };
                 setup.wcs.origin = WcsOriginMode::ModelBoxPoint { anchor };
             }
@@ -471,7 +462,7 @@ pub(crate) fn tool_setup_set_wcs(
             }
         }
     } else if let Some(a) = arg_str(args, "anchor") {
-        let anchor = parse_box_anchor(a)?;
+        let anchor = BoxAnchor27::parse(a)?;
         setup.wcs.origin = WcsOriginMode::StockBoxPoint { anchor };
     }
 
@@ -1061,190 +1052,6 @@ pub(crate) fn tool_workholding_list(
     Ok(json!({ "setups": out }))
 }
 
-fn fixture_telemetry_json(f: &FixtureBody, stock: Option<&ResolvedStockGeometry>) -> Option<Value> {
-    match &f.kind {
-        FixtureKind::ViseJaws {
-            preset,
-            jaw_mode,
-            include_vise_body,
-            max_jaw_opening,
-            clamp_axis,
-            ..
-        } => {
-            let stock_span = stock.map(|s| {
-                let b = s.aabb_wcs();
-                match clamp_axis {
-                    ViseClampAxis::Y => (b.max.y - b.min.y).max(0.0),
-                    ViseClampAxis::X => (b.max.x - b.min.x).max(0.0),
-                }
-            });
-            let within_capacity = if max_jaw_opening.value_mm > 1e-4 {
-                stock_span.map(|span| span <= max_jaw_opening.value_mm + 1e-4)
-            } else {
-                None
-            };
-            let preset_str = match preset {
-                VisePreset::Generic => "generic",
-                VisePreset::InceptionLowProfile => "inception_low_profile",
-            };
-            let jaw_mode_str = match jaw_mode {
-                InceptionJawMode::Serrated => "serrated",
-                InceptionJawMode::StepSmooth3mm => "step_smooth_3mm",
-            };
-            Some(json!({
-                "vise_preset": preset_str,
-                "jaw_mode": jaw_mode_str,
-                "include_vise_body": include_vise_body,
-                "max_jaw_opening_mm": max_jaw_opening.value_mm,
-                "stock_clamp_span_mm": stock_span,
-                "within_jaw_capacity": within_capacity,
-            }))
-        }
-        FixtureKind::VBlock(spec) => {
-            let seating = stock.map(|s| spec.resolve_seating(s));
-            Some(json!({
-                "axis": spec.axis,
-                "v_angle_deg": spec.v_angle_deg,
-                "pair_count": spec.pair_count,
-                "pair_spacing_mm": spec.pair_spacing.value_mm,
-                "stock_profile": spec.stock_profile,
-                "seat_mode": vblock_seat_mode_str(spec.seat_mode),
-                "center_offset_xy_mm": [
-                    spec.center_offset_xy[0].value_mm,
-                    spec.center_offset_xy[1].value_mm,
-                ],
-                "z_ref": fixture_z_ref_str(spec.z_ref),
-                "z_offset_mm": spec.z_offset.value_mm,
-                "include_bridge_clamp": spec.include_bridge_clamp,
-                "v_vertex_z_wcs_mm": seating.map(|s| s.v_vertex_z_wcs_mm),
-                "block_top_z_wcs_mm": seating.map(|s| s.block_top_z_wcs_mm),
-                "contacts_v_walls": seating.map(|s| s.contacts_v_walls),
-            }))
-        }
-        FixtureKind::ParallelsPair(spec) => {
-            let elev = stock.map(|s| spec.resolved_elevation_summary(s));
-            let preset_str = match spec.preset {
-                ParallelsPreset::ThinEighthInch => "thin_eighth_inch",
-                ParallelsPreset::Thin3mm => "thin_3mm",
-                ParallelsPreset::HeavyQuarterInch => "heavy_quarter_inch",
-                ParallelsPreset::Heavy6mm => "heavy_6mm",
-                ParallelsPreset::Custom => "custom",
-            };
-            Some(json!({
-                "preset": preset_str,
-                "clamp_axis": spec.clamp_axis,
-                "parallel_width_mm": spec.parallel_width.value_mm,
-                "parallel_height_mm": spec.parallel_height.value_mm,
-                "parallel_length_mm": spec.parallel_length.value_mm,
-                "auto_space_to_stock": spec.auto_space_to_stock,
-                "z_ref": fixture_z_ref_str(spec.z_top_ref),
-                "z_offset_mm": spec.z_offset.value_mm,
-                "stock_bottom_z_wcs_mm": elev.map(|e| e.stock_bottom_z_wcs_mm),
-                "bed_z_wcs_mm": elev.map(|e| e.bed_z_wcs_mm),
-                "clear_channel_width_mm": elev.map(|e| e.clear_channel_width_mm),
-                "through_cut_clearance_mm": elev.map(|e| e.through_cut_clearance_mm),
-            }))
-        }
-        FixtureKind::SetupBlock123(spec) => {
-            let standard_str = match spec.standard {
-                Block123Standard::Imperial123 => "imperial_123",
-                Block123Standard::Metric255075 => "metric_255075",
-            };
-            let orientation_str = match spec.orientation {
-                Block123Orientation::Flat1Up => "flat_1_up",
-                Block123Orientation::OnEdge2Up => "on_edge_2_up",
-                Block123Orientation::Standing3Up => "standing_3_up",
-            };
-            let layout_str = match spec.layout {
-                Block123Layout::RiserPair => "riser_pair",
-                Block123Layout::Single => "single",
-                Block123Layout::EndStop => "end_stop",
-            };
-            Some(json!({
-                "standard": standard_str,
-                "orientation": orientation_str,
-                "layout": layout_str,
-                "block_dimensions_mm": spec.block_dimensions_mm(),
-                "height_mm": spec.height_mm(),
-                "anchor_xy_mm": [
-                    spec.anchor_xy[0].value_mm,
-                    spec.anchor_xy[1].value_mm,
-                ],
-                "pair_spacing_mm": spec.pair_spacing.value_mm,
-                "z_ref": fixture_z_ref_str(spec.z_ref),
-                "z_offset_mm": spec.z_offset.value_mm,
-                "yaw_deg": spec.yaw_deg,
-            }))
-        }
-        _ => None,
-    }
-}
-
-fn require_positive_mm(field: &str, val: f64) -> Result<f64, String> {
-    if !val.is_finite() || val <= 0.0 {
-        return Err(format!(
-            "invalid {field} '{val}'; expected a finite number > 0"
-        ));
-    }
-    Ok(val)
-}
-
-fn require_non_negative_mm(field: &str, val: f64) -> Result<f64, String> {
-    if !val.is_finite() || val < 0.0 {
-        return Err(format!(
-            "invalid {field} '{val}'; expected a finite number >= 0"
-        ));
-    }
-    Ok(val)
-}
-
-fn require_finite(field: &str, val: f64) -> Result<f64, String> {
-    if !val.is_finite() {
-        return Err(format!("invalid {field} '{val}'; expected a finite number"));
-    }
-    Ok(val)
-}
-
-fn fixture_z_ref_str(z_ref: FixtureZRef) -> &'static str {
-    match z_ref {
-        FixtureZRef::StockTop => "stock_top",
-        FixtureZRef::StockBottom => "stock_bottom",
-        FixtureZRef::WcsOrigin => "wcs_origin",
-    }
-}
-
-fn parse_fixture_z_ref(raw: &str) -> Result<FixtureZRef, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "stock_top" | "stock-top" | "top" => Ok(FixtureZRef::StockTop),
-        "stock_bottom" | "stock-bottom" | "bottom" => Ok(FixtureZRef::StockBottom),
-        "wcs_origin" | "wcs-origin" | "wcs_z0" | "wcs-z0" | "wcs" | "origin" => {
-            Ok(FixtureZRef::WcsOrigin)
-        }
-        other => Err(format!(
-            "invalid z_ref '{other}'; expected 'stock_bottom', 'stock_top', or 'wcs_origin'"
-        )),
-    }
-}
-
-fn vblock_seat_mode_str(mode: VBlockSeatMode) -> &'static str {
-    match mode {
-        VBlockSeatMode::AutoSeatStock => "auto_seat_stock",
-        VBlockSeatMode::ExplicitZ => "explicit_z",
-    }
-}
-
-fn parse_vblock_seat_mode(raw: &str) -> Result<VBlockSeatMode, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "auto" | "auto_seat_stock" | "auto-seat-stock" | "auto_seat" | "auto-seat" => {
-            Ok(VBlockSeatMode::AutoSeatStock)
-        }
-        "explicit_z" | "explicit-z" | "explicit" => Ok(VBlockSeatMode::ExplicitZ),
-        other => Err(format!(
-            "invalid seat_mode '{other}'; expected 'auto_seat_stock' or 'explicit_z'"
-        )),
-    }
-}
-
 pub(crate) fn tool_workholding_add(
     project: &mut ProjectDocument,
     assets: &LoadedCadAssets,
@@ -1259,40 +1066,14 @@ pub(crate) fn tool_workholding_add(
 
     let added_idx = match kind {
         "vise" => {
-            let preset = match arg_str(args, "vise_preset").unwrap_or("generic") {
-                "generic" | "standard" | "custom" => VisePreset::Generic,
-                "inception_low_profile" | "inception-low-profile" | "inception" => {
-                    VisePreset::InceptionLowProfile
-                }
-                other => {
-                    return Err(format!(
-                        "invalid vise_preset '{other}'; expected 'generic' or 'inception_low_profile'"
-                    ));
-                }
-            };
-            let jaw_mode = match arg_str(args, "jaw_mode").unwrap_or("serrated") {
-                "serrated" | "flush" => InceptionJawMode::Serrated,
-                "step_smooth_3mm" | "step-smooth-3mm" | "reversible_step_3mm" => {
-                    InceptionJawMode::StepSmooth3mm
-                }
-                other => {
-                    return Err(format!(
-                        "invalid jaw_mode '{other}'; expected 'serrated' or 'step_smooth_3mm'"
-                    ));
-                }
-            };
-            let clamp_axis_override = match arg_str(args, "clamp_axis")
-                .or_else(|| arg_str(args, "axis"))
-            {
-                Some(ax) => Some(match ax.to_ascii_lowercase().as_str() {
-                    "x" => ViseClampAxis::X,
-                    "y" => ViseClampAxis::Y,
-                    other => {
-                        return Err(format!("invalid clamp_axis '{other}'; expected 'y' or 'x'"));
-                    }
-                }),
-                None => None,
-            };
+            let preset = parse_vise_preset(arg_str(args, "vise_preset").unwrap_or("generic"))?;
+            let jaw_mode =
+                parse_inception_jaw_mode(arg_str(args, "jaw_mode").unwrap_or("serrated"))?;
+            let clamp_axis_override =
+                match arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
+                    Some(ax) => Some(parse_clamp_axis(ax)?),
+                    None => None,
+                };
             let fi = add_vise_preset_in_setup(project, setup_idx, preset, jaw_mode)
                 .ok_or_else(|| "failed to add vise fixture".to_string())?;
             if let FixtureKind::ViseJaws {
@@ -1313,15 +1094,7 @@ pub(crate) fn tool_workholding_add(
         "vblock" => {
             let mut spec = VBlockSpec::default();
             if let Some(ax) = arg_str(args, "axis") {
-                spec.axis = match ax.to_ascii_lowercase().as_str() {
-                    "x" => VBlockAxis::X,
-                    "y" => VBlockAxis::Y,
-                    other => {
-                        return Err(format!(
-                            "invalid vblock axis '{other}'; expected 'x' or 'y'"
-                        ));
-                    }
-                };
+                spec.axis = parse_vblock_axis(ax)?;
             }
             if let Some(angle) = arg_f64(args, "v_angle_deg") {
                 if !angle.is_finite() || !(30.0..=150.0).contains(&angle) {
@@ -1359,17 +1132,7 @@ pub(crate) fn tool_workholding_add(
                     ParamLength::from_mm(require_positive_mm("pair_spacing_mm", ps)?);
             }
             if let Some(sp) = arg_str(args, "stock_profile") {
-                spec.stock_profile = match sp.to_ascii_lowercase().as_str() {
-                    "round_bar" | "round" => VBlockStockProfile::RoundBar,
-                    "square_on_diamond" | "square_diamond" | "square" => {
-                        VBlockStockProfile::SquareOnDiamond
-                    }
-                    other => {
-                        return Err(format!(
-                            "invalid stock_profile '{other}'; expected 'round_bar' or 'square_on_diamond'"
-                        ));
-                    }
-                };
+                spec.stock_profile = parse_vblock_stock_profile(sp)?;
             }
             if let Some(sm) = arg_str(args, "seat_mode") {
                 spec.seat_mode = parse_vblock_seat_mode(sm)?;
@@ -1398,31 +1161,10 @@ pub(crate) fn tool_workholding_add(
             let preset_raw = arg_str(args, "preset")
                 .or_else(|| arg_str(args, "parallels_preset"))
                 .unwrap_or("thin_3mm");
-            let preset = match preset_raw.to_ascii_lowercase().as_str() {
-                "thin_eighth_inch" | "thin-eighth" | "thin_eighth" => {
-                    ParallelsPreset::ThinEighthInch
-                }
-                "thin_3mm" | "thin-3mm" => ParallelsPreset::Thin3mm,
-                "heavy_quarter_inch" | "heavy-quarter" | "heavy_quarter" => {
-                    ParallelsPreset::HeavyQuarterInch
-                }
-                "heavy_6mm" | "heavy-6mm" | "metric_6mm" => ParallelsPreset::Heavy6mm,
-                "custom" => ParallelsPreset::Custom,
-                other => {
-                    return Err(format!(
-                        "invalid parallels preset '{other}'; expected thin_eighth_inch, thin_3mm, heavy_quarter_inch, heavy_6mm, or custom"
-                    ));
-                }
-            };
+            let preset = parse_parallels_preset(preset_raw)?;
             let mut spec = ParallelsSpec::from_preset(preset);
             if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
-                spec.clamp_axis = match ax.to_ascii_lowercase().as_str() {
-                    "x" => ViseClampAxis::X,
-                    "y" => ViseClampAxis::Y,
-                    other => {
-                        return Err(format!("invalid clamp_axis '{other}'; expected 'y' or 'x'"));
-                    }
-                };
+                spec.clamp_axis = parse_clamp_axis(ax)?;
             }
             if let Some(t) =
                 arg_f64(args, "thickness_mm").or_else(|| arg_f64(args, "parallel_width_mm"))
@@ -1471,43 +1213,13 @@ pub(crate) fn tool_workholding_add(
         "block_123" => {
             let mut spec = SetupBlock123Spec::default();
             if let Some(std_raw) = arg_str(args, "standard") {
-                spec.standard = match std_raw.to_ascii_lowercase().as_str() {
-                    "imperial_123" | "imperial" => Block123Standard::Imperial123,
-                    "metric_255075" | "metric" => Block123Standard::Metric255075,
-                    other => {
-                        return Err(format!(
-                            "invalid standard '{other}'; expected 'imperial_123' or 'metric_255075'"
-                        ));
-                    }
-                };
+                spec.standard = parse_block123_standard(std_raw)?;
             }
             if let Some(ori_raw) = arg_str(args, "orientation") {
-                spec.orientation = match ori_raw.to_ascii_lowercase().as_str() {
-                    "flat_1_up" | "1-up" | "flat" => Block123Orientation::Flat1Up,
-                    "on_edge_2_up" | "2-up" | "on_edge" | "edge2_up" => {
-                        Block123Orientation::OnEdge2Up
-                    }
-                    "standing_3_up" | "3-up" | "standing" | "upright3_up" => {
-                        Block123Orientation::Standing3Up
-                    }
-                    other => {
-                        return Err(format!(
-                            "invalid orientation '{other}'; expected 'flat_1_up', 'on_edge_2_up', or 'standing_3_up'"
-                        ));
-                    }
-                };
+                spec.orientation = parse_block123_orientation(ori_raw)?;
             }
             if let Some(lay_raw) = arg_str(args, "layout") {
-                spec.layout = match lay_raw.to_ascii_lowercase().as_str() {
-                    "riser_pair" | "riser-pair" => Block123Layout::RiserPair,
-                    "single" => Block123Layout::Single,
-                    "end_stop" | "end-stop" => Block123Layout::EndStop,
-                    other => {
-                        return Err(format!(
-                            "invalid layout '{other}'; expected 'riser_pair', 'single', or 'end_stop'"
-                        ));
-                    }
-                };
+                spec.layout = parse_block123_layout(lay_raw)?;
             }
             if let Some(x) = arg_f64(args, "x_mm") {
                 spec.anchor_xy[0] = ParamLength::from_mm(require_finite("x_mm", x)?);
@@ -1717,17 +1429,8 @@ pub(crate) fn tool_workholding_add(
             plate_idx
         }
         "rotary" => {
-            let preset = match arg_str(args, "rotary_preset")
-                .unwrap_or("carvera_air")
-                .trim()
-                .to_ascii_lowercase()
-                .replace('-', "_")
-                .as_str()
-            {
-                "makera_z1" | "makera_z1_4th_axis" => RotaryFixturePreset::MakeraZ14thAxis,
-                "generic" | "custom" => RotaryFixturePreset::Custom,
-                _ => RotaryFixturePreset::CarveraAir4thAxis,
-            };
+            let preset =
+                parse_rotary_preset(arg_str(args, "rotary_preset").unwrap_or("carvera_air"))?;
             let fi = add_rotary_module_fixture_in_setup(project, setup_idx, preset)
                 .ok_or_else(|| "failed to add rotary module fixture".to_string())?;
             if let FixtureKind::RotaryModule(ref mut spec) =
@@ -1736,33 +1439,12 @@ pub(crate) fn tool_workholding_add(
                 if let Some(chuck_raw) =
                     arg_str(args, "chuck_kind").or_else(|| arg_str(args, "chuck"))
                 {
-                    spec.chuck_kind = match chuck_raw
-                        .trim()
-                        .to_ascii_lowercase()
-                        .replace('-', "_")
-                        .as_str()
-                    {
-                        "3_jaw" | "three_jaw" | "3jaw" => RotaryChuckKind::ThreeJaw,
-                        "4_jaw" | "four_jaw" | "4jaw" => RotaryChuckKind::FourJaw,
-                        other => {
-                            return Err(format!(
-                                "invalid chuck_kind '{other}'; expected 'three_jaw' or 'four_jaw'"
-                            ));
-                        }
-                    };
+                    spec.chuck_kind = parse_chuck_kind(chuck_raw)?;
                 }
                 if let Some(jaw_raw) =
                     arg_str(args, "jaw_orientation").or_else(|| arg_str(args, "jaws"))
                 {
-                    spec.jaw_orientation = match jaw_raw.trim().to_ascii_lowercase().as_str() {
-                        "forward" => RotaryJawOrientation::Forward,
-                        "reverse" => RotaryJawOrientation::Reverse,
-                        other => {
-                            return Err(format!(
-                                "invalid jaw_orientation '{other}'; expected 'forward' or 'reverse'"
-                            ));
-                        }
-                    };
+                    spec.jaw_orientation = parse_jaw_orientation(jaw_raw)?;
                 }
                 if let Some(tail) =
                     arg_bool(args, "include_tailstock").or_else(|| arg_bool(args, "tailstock"))
@@ -1906,85 +1588,6 @@ pub(crate) fn tool_workholding_add(
         }
     }
     Ok(resp)
-}
-
-fn parse_plate_preset(raw: &str) -> Result<FixturePlatePreset, String> {
-    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "smw_metric" | "smw_20mm" | "smw_metric_20mm" | "20mm" | "metric_20mm" => {
-            Ok(FixturePlatePreset::SmwMetric20mm)
-        }
-        "smw_carvera_air" | "smw_carvera_air_20mm" | "carvera_air" | "carvera_air_20mm" => {
-            Ok(FixturePlatePreset::SmwCarveraAir20mm)
-        }
-        "smw_imperial" | "smw_half_inch" | "smw_imperial_half_inch" | "half_inch" => {
-            Ok(FixturePlatePreset::SmwImperialHalfInch)
-        }
-        "smw_imperial_1in" | "smw_1in" | "smw_one_inch" | "smw_imperial_one_inch" | "1in" => {
-            Ok(FixturePlatePreset::SmwImperialOneInch)
-        }
-        "smw_micro" | "smw_10mm" | "smw_micro_10mm" | "10mm" => {
-            Ok(FixturePlatePreset::SmwMicro10mm)
-        }
-        "custom" => Ok(FixturePlatePreset::Custom),
-        other => Err(format!(
-            "invalid plate_preset '{other}'; expected smw_metric, smw_carvera_air, smw_imperial, smw_imperial_1in, smw_micro, or custom"
-        )),
-    }
-}
-
-fn find_fixture_plate_index(
-    project: &ProjectDocument,
-    setup_idx: usize,
-    args: &Value,
-) -> Result<usize, String> {
-    if let Some(fid) = arg_str(args, "fixture_id").or_else(|| arg_str(args, "fixture")) {
-        project.setups[setup_idx]
-            .fixtures
-            .iter()
-            .position(|f| {
-                matches!(f.kind, FixtureKind::FixturePlate { .. })
-                    && (f.id.eq_ignore_ascii_case(fid) || f.name.eq_ignore_ascii_case(fid))
-            })
-            .ok_or_else(|| format!("fixture plate '{fid}' not found in setup"))
-    } else {
-        project.setups[setup_idx]
-            .fixtures
-            .iter()
-            .position(|f| matches!(f.kind, FixtureKind::FixturePlate { .. }))
-            .ok_or_else(|| {
-                "no modular fixture plate found in setup; add kind='plate' first".to_string()
-            })
-    }
-}
-
-fn parse_plate_grid_arg(args: &Value) -> Result<(i32, i32, bool), String> {
-    if let Some(arr) = args.get("grid").and_then(Value::as_array) {
-        if arr.len() != 2 {
-            return Err("'grid' must be a 2-element integer array [col, row]".to_string());
-        }
-        let col = arr[0]
-            .as_i64()
-            .and_then(|v| i32::try_from(v).ok())
-            .ok_or_else(|| "'grid[0]' must be an integer".to_string())?;
-        let row = arr[1]
-            .as_i64()
-            .and_then(|v| i32::try_from(v).ok())
-            .ok_or_else(|| "'grid[1]' must be an integer".to_string())?;
-        return Ok((col, row, true));
-    }
-    if let (Some(c), Some(r)) = (
-        args.get("col")
-            .and_then(Value::as_i64)
-            .and_then(|v| i32::try_from(v).ok()),
-        args.get("row")
-            .and_then(Value::as_i64)
-            .and_then(|v| i32::try_from(v).ok()),
-    ) {
-        return Ok((c, r, true));
-    }
-    let gx = arg_f64(args, "x_mm").unwrap_or(0.0) as i32;
-    let gy = arg_f64(args, "y_mm").unwrap_or(0.0) as i32;
-    Ok((gx, gy, false))
 }
 
 pub(crate) fn tool_workholding_remove(
@@ -2201,13 +1804,7 @@ pub(crate) fn tool_workholding_wizard(
         "soft_jaws" => {
             let mut cfg = SoftJawConfig::default();
             if let Some(ax) = arg_str(args, "clamp_axis").or_else(|| arg_str(args, "axis")) {
-                cfg.clamp_axis = match ax.trim().to_ascii_lowercase().as_str() {
-                    "x" => ViseClampAxis::X,
-                    "y" => ViseClampAxis::Y,
-                    other => {
-                        return Err(format!("invalid clamp_axis '{other}'; expected 'x' or 'y'"));
-                    }
-                };
+                cfg.clamp_axis = parse_clamp_axis(ax)?;
             }
             if let Some(v) = arg_f64(args, "jaw_width_mm") {
                 cfg.jaw_width_mm = v;
@@ -2240,20 +1837,7 @@ pub(crate) fn tool_workholding_wizard(
                 };
             }
             if let Some(bp) = arg_str(args, "bolt_pattern") {
-                cfg.mounting_bolt_pattern = match bp.to_ascii_lowercase().as_str() {
-                    "none" | "blank" => SoftJawBoltPattern::None,
-                    "kurt6" | "kurt-6" | "kurt" => SoftJawBoltPattern::Kurt6Inch,
-                    "milo4" | "milo-4" | "milo" => SoftJawBoltPattern::Milo4Inch,
-                    "carvera" | "carvera-mod" => SoftJawBoltPattern::CarveraModVise,
-                    "inception_low_profile" | "inception-low-profile" | "inception" => {
-                        SoftJawBoltPattern::InceptionLowProfile
-                    }
-                    other => {
-                        return Err(format!(
-                            "invalid bolt_pattern '{other}'; expected none, kurt6, milo4, carvera, or inception_low_profile"
-                        ));
-                    }
-                };
+                cfg.mounting_bolt_pattern = parse_bolt_pattern(bp)?;
             }
             let plan = build_soft_jaw_plan(
                 &composed_doc,

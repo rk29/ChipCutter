@@ -3,9 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use chip_cad::{CadDocument, EdgeId, FaceId, SurfaceKind};
-use chip_cam::{
-    AxisAnchor, BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec, WorkOffsetSlot,
-};
+use chip_cam::{GeometrySelectionItem, WorkOffsetSlot};
 use chip_math::{DisplayUnit, EvalContext, ParamLength};
 use chip_project::ProjectDocument;
 use serde::Serialize;
@@ -137,32 +135,14 @@ pub(crate) fn find_avoid_index(proj: &ProjectDocument, filter: &str) -> Result<u
     Err(format!("keep-out region '{raw}' not found in project"))
 }
 
-/// Parses `mm` / `in` display unit strings.
+/// Parses `mm` / `in` display unit strings via [`DisplayUnit::parse`].
 pub(crate) fn parse_display_unit(raw: &str) -> Result<DisplayUnit, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "mm" | "millimeter" | "millimeters" | "metric" => Ok(DisplayUnit::Millimeter),
-        "in" | "inch" | "inches" | "imperial" => Ok(DisplayUnit::Inch),
-        other => Err(format!("invalid units '{other}'; expected 'mm' or 'in'")),
-    }
+    DisplayUnit::parse(raw)
 }
 
-/// Parses a `WorkOffsetSlot` (`g54`..`g59`).
+/// Parses a `WorkOffsetSlot` (`default`, `g54`..`g59`, `g59.1`..`g59.3`) via [`WorkOffsetSlot::parse`].
 pub(crate) fn parse_wcs_slot(raw: &str) -> Result<WorkOffsetSlot, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "default" | "0" => Ok(WorkOffsetSlot::Default),
-        "g54" => Ok(WorkOffsetSlot::G54),
-        "g55" => Ok(WorkOffsetSlot::G55),
-        "g56" => Ok(WorkOffsetSlot::G56),
-        "g57" => Ok(WorkOffsetSlot::G57),
-        "g58" => Ok(WorkOffsetSlot::G58),
-        "g59" => Ok(WorkOffsetSlot::G59),
-        "g59.1" | "g59_1" => Ok(WorkOffsetSlot::G59_1),
-        "g59.2" | "g59_2" => Ok(WorkOffsetSlot::G59_2),
-        "g59.3" | "g59_3" => Ok(WorkOffsetSlot::G59_3),
-        other => Err(format!(
-            "invalid WCS slot '{other}'; expected default, g54..g59, or g59.1..g59.3"
-        )),
-    }
+    WorkOffsetSlot::parse(raw)
 }
 
 /// Parses a `ParamLength` expression using a fallback `EvalContext` (when variables like `tool_d`
@@ -257,143 +237,6 @@ pub(crate) fn parse_f64_vec3(raw: &str) -> Result<[f64; 3], String> {
         out[i] = v;
     }
     Ok(out)
-}
-
-/// Parses a 27-point [`BoxAnchor27`] selector.
-///
-/// Accepts:
-/// - Named presets: `top-front-left`, `top-center`, `top-back-right`, `bottom-front-left`,
-///   `bottom-center`, `volumetric-center`, `center`, `mid-center`, etc.
-/// - Explicit axis tuple: `min,min,max` / `center,center,max`.
-pub(crate) fn parse_box_anchor(raw: &str) -> Result<BoxAnchor27, String> {
-    let norm = raw.trim().to_ascii_lowercase().replace('_', "-");
-    if norm.contains(',') {
-        let parts: Vec<&str> = norm.split(',').collect();
-        if parts.len() != 3 {
-            return Err(format!(
-                "invalid box anchor '{raw}'; expected 'x,y,z' with min|center|max"
-            ));
-        }
-        let parse_axis = |s: &str| match s.trim() {
-            "min" | "left" | "front" | "bottom" | "-" => Ok(AxisAnchor::Min),
-            "center" | "mid" | "middle" | "0" => Ok(AxisAnchor::Center),
-            "max" | "right" | "back" | "rear" | "top" | "+" => Ok(AxisAnchor::Max),
-            other => Err(format!(
-                "invalid axis anchor '{other}'; expected min, center, or max"
-            )),
-        };
-        return Ok(BoxAnchor27 {
-            x: parse_axis(parts[0])?,
-            y: parse_axis(parts[1])?,
-            z: parse_axis(parts[2])?,
-        });
-    }
-
-    match norm.as_str() {
-        "top-front-left" | "front-left-top" => return Ok(BoxAnchor27::TOP_FRONT_LEFT),
-        "top-center" | "top-centre" => return Ok(BoxAnchor27::TOP_CENTER),
-        "bottom-front-left" | "front-left-bottom" => return Ok(BoxAnchor27::BOTTOM_FRONT_LEFT),
-        "bottom-center" | "bottom-centre" => {
-            return Ok(BoxAnchor27 {
-                x: AxisAnchor::Center,
-                y: AxisAnchor::Center,
-                z: AxisAnchor::Min,
-            });
-        }
-        "volumetric-center" | "center" | "mid-center" => return Ok(BoxAnchor27::VOLUMETRIC_CENTER),
-        _ => {}
-    }
-
-    let mut x = AxisAnchor::Center;
-    let mut y = AxisAnchor::Center;
-    let mut z = AxisAnchor::Max;
-    let mut matched = false;
-    for tok in norm.split('-').filter(|t| !t.is_empty()) {
-        match tok {
-            "top" => {
-                z = AxisAnchor::Max;
-                matched = true;
-            }
-            "mid" | "midz" | "middle" => {
-                z = AxisAnchor::Center;
-                matched = true;
-            }
-            "bottom" | "bot" => {
-                z = AxisAnchor::Min;
-                matched = true;
-            }
-            "front" => {
-                y = AxisAnchor::Min;
-                matched = true;
-            }
-            "back" | "rear" => {
-                y = AxisAnchor::Max;
-                matched = true;
-            }
-            "left" => {
-                x = AxisAnchor::Min;
-                matched = true;
-            }
-            "right" => {
-                x = AxisAnchor::Max;
-                matched = true;
-            }
-            "center" | "centre" => {
-                matched = true;
-            }
-            other => {
-                return Err(format!(
-                    "unrecognized box anchor token '{other}' in '{raw}' (e.g. top-front-left, top-center, bottom-front-left, volumetric-center, or min,min,max)"
-                ));
-            }
-        }
-    }
-    if !matched {
-        return Err(format!("invalid box anchor '{raw}'"));
-    }
-    Ok(BoxAnchor27 { x, y, z })
-}
-
-/// Parses a [`HeightReference`] slug.
-pub(crate) fn parse_height_reference(raw: &str) -> Result<HeightReference, String> {
-    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-        "from_selection" | "selection" | "sel" => Ok(HeightReference::FromSelection),
-        "stock_top" => Ok(HeightReference::StockTop),
-        "stock_bottom" => Ok(HeightReference::StockBottom),
-        "model_top" => Ok(HeightReference::ModelTop),
-        "model_bottom" => Ok(HeightReference::ModelBottom),
-        "wcs_origin" | "wcs" | "origin" | "z0" => Ok(HeightReference::WcsOrigin),
-        "setup_clearance" | "clearance" => Ok(HeightReference::SetupClearance),
-        "setup_retract" | "retract" => Ok(HeightReference::SetupRetract),
-        "operation_top" | "op_top" | "top" => Ok(HeightReference::OperationTop),
-        other => Err(format!(
-            "invalid height reference '{other}'; expected from_selection, stock_top, stock_bottom, model_top, model_bottom, wcs_origin, setup_clearance, setup_retract, or operation_top"
-        )),
-    }
-}
-
-/// Parses a compact [`HeightSpec`] string:
-/// - `<ref>` (offset = 0)
-/// - `<ref>:<offset_expr>` (e.g. `stock_top:-2.0` or `model_bottom:0.5`)
-/// - `<ref>+<offset_expr>` or `<ref>-<offset_expr>` (e.g. `stock_top+5.0`, `model_top-1.5`)
-pub(crate) fn parse_height_spec(raw: &str, ctx: &EvalContext) -> Result<HeightSpec, String> {
-    let trimmed = raw.trim();
-    if let Some((r, off)) = trimmed.split_once(':') {
-        let reference = parse_height_reference(r)?;
-        let offset = parse_param_length_deferred(off, ctx)?;
-        return Ok(HeightSpec { reference, offset });
-    }
-    if let Some(pos) = trimmed.find(['+', '-'])
-        && pos > 0
-    {
-        let (r, off) = trimmed.split_at(pos);
-        if let Ok(reference) = parse_height_reference(r) {
-            let offset = parse_param_length_deferred(off, ctx)?;
-            return Ok(HeightSpec { reference, offset });
-        }
-    }
-    let reference = parse_height_reference(trimmed)?;
-    Ok(HeightSpec::new(reference, 0.0))
 }
 
 /// Loads a JSON value either directly from an inline JSON string or from `@path/to/file.json`.

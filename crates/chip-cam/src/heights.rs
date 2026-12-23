@@ -52,6 +52,63 @@ impl HeightReference {
             Self::OperationTop => "Top Height",
         }
     }
+
+    /// Parses a [`HeightReference`] slug (accepting underscore or hyphen forms and short aliases).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "from_selection" | "selection" | "sel" => Ok(Self::FromSelection),
+            "stock_top" => Ok(Self::StockTop),
+            "stock_bottom" => Ok(Self::StockBottom),
+            "model_top" => Ok(Self::ModelTop),
+            "model_bottom" => Ok(Self::ModelBottom),
+            "wcs_origin" | "wcs" | "origin" | "z0" => Ok(Self::WcsOrigin),
+            "setup_clearance" | "clearance" => Ok(Self::SetupClearance),
+            "setup_retract" | "retract" => Ok(Self::SetupRetract),
+            "operation_top" | "op_top" | "top" => Ok(Self::OperationTop),
+            other => Err(format!(
+                "invalid height reference '{other}'; expected from_selection, stock_top, stock_bottom, model_top, model_bottom, wcs_origin, setup_clearance, setup_retract, or operation_top"
+            )),
+        }
+    }
+}
+
+/// Evaluates a parametric length expression with standard deferred CAM variable probes so
+/// symbolic offsets (such as `tool_d * 0.5`) parse cleanly before generation.
+fn parse_height_offset_expr(raw: &str, eval_ctx: &EvalContext) -> Result<ParamLength, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("empty height offset expression".to_string());
+    }
+    if let Ok(v) = trimmed.parse::<f64>() {
+        if !v.is_finite() {
+            return Err(format!("non-finite height offset '{trimmed}'"));
+        }
+        return Ok(ParamLength::from_mm(v));
+    }
+    match ParamLength::parse(trimmed, eval_ctx) {
+        Ok(p) => Ok(p),
+        Err(_) => {
+            let mut probe = eval_ctx.clone();
+            for (k, v) in [
+                ("tool_d", 6.0),
+                ("tool_r", 3.0),
+                ("flute_len", 18.0),
+                ("stock_x", 100.0),
+                ("stock_y", 100.0),
+                ("stock_z", 20.0),
+                ("model_top_z", 0.0),
+                ("model_bottom_z", -20.0),
+                ("rotary_radius", 25.0),
+                ("rotary_clearance_r", 35.0),
+            ] {
+                if probe.get_var(k).is_none() {
+                    probe.set_var(k, v);
+                }
+            }
+            ParamLength::parse(trimmed, &probe)
+                .map_err(|e| format!("invalid height-expression offset '{trimmed}': {e}"))
+        }
+    }
 }
 
 /// Parametric Z plane specification (`reference plane + signed offset expression`).
@@ -67,6 +124,54 @@ impl HeightSpec {
             reference,
             offset: ParamLength::from_mm(offset_mm),
         }
+    }
+
+    /// Parses a [`HeightSpec`] expression consistently across CLI and MCP:
+    /// - bare finite numeric Z (e.g. `-5.0`, `10`, `-0.25 in`) -> `WcsOrigin` + value
+    /// - `<ref>` (offset = `0.0`)
+    /// - `<ref>:<offset_expr>` (e.g. `stock_top:-2.0`, `model_bottom:tool_d * 0.25`)
+    /// - `<ref>+<offset_expr>` or `<ref>-<offset_expr>` (e.g. `stock_top+5.0`, `stock-top-3`)
+    pub fn parse(raw: &str, eval_ctx: &EvalContext) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("invalid height-expression: cannot be empty".to_string());
+        }
+        if let Ok(v) = trimmed.parse::<f64>() {
+            if !v.is_finite() {
+                return Err(format!(
+                    "invalid height-expression '{trimmed}': value must be finite"
+                ));
+            }
+            return Ok(Self::new(HeightReference::WcsOrigin, v));
+        }
+        if let Some((r, off)) = trimmed.split_once(':') {
+            let reference = HeightReference::parse(r)?;
+            let offset = parse_height_offset_expr(off, eval_ctx)?;
+            return Ok(Self { reference, offset });
+        }
+        if let Ok(reference) = HeightReference::parse(trimmed) {
+            return Ok(Self::new(reference, 0.0));
+        }
+        for (pos, ch) in trimmed.char_indices() {
+            if pos > 0
+                && (ch == '+' || ch == '-')
+                && let Ok(reference) = HeightReference::parse(&trimmed[..pos])
+            {
+                let offset = parse_height_offset_expr(&trimmed[pos..], eval_ctx)?;
+                return Ok(Self { reference, offset });
+            }
+        }
+        if trimmed.starts_with(|c: char| c.is_ascii_digit() || c == '+' || c == '-' || c == '.')
+            && let Ok(offset) = ParamLength::parse(trimmed, eval_ctx)
+        {
+            return Ok(Self {
+                reference: HeightReference::WcsOrigin,
+                offset,
+            });
+        }
+        Err(format!(
+            "invalid height-expression '{trimmed}'; expected <ref>, <ref>:<expr>, <ref>+/-<expr>, or a finite numeric WCS Z"
+        ))
     }
 
     pub fn reevaluate(&mut self, ctx: &EvalContext) {
@@ -264,5 +369,58 @@ impl ResolvedHeights {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use chip_math::DisplayUnit;
+
+    use super::*;
+
+    #[test]
+    fn height_spec_parse_supports_colon_signed_bare_numeric_and_rejects_invalid() {
+        let ctx = EvalContext::new(DisplayUnit::Millimeter);
+
+        let a = HeightSpec::parse("stock_top:-2.5", &ctx).unwrap();
+        assert_eq!(a.reference, HeightReference::StockTop);
+        assert!((a.offset.value_mm - (-2.5)).abs() < 1e-12);
+
+        let b = HeightSpec::parse("stock-top+5.0", &ctx).unwrap();
+        assert_eq!(b.reference, HeightReference::StockTop);
+        assert!((b.offset.value_mm - 5.0).abs() < 1e-12);
+
+        let c = HeightSpec::parse("stock-top-3", &ctx).unwrap();
+        assert_eq!(c.reference, HeightReference::StockTop);
+        assert!((c.offset.value_mm - (-3.0)).abs() < 1e-12);
+
+        let d = HeightSpec::parse("model_bottom:tool_d * 0.5", &ctx).unwrap();
+        assert_eq!(d.reference, HeightReference::ModelBottom);
+        assert_eq!(d.offset.expr.as_deref(), Some("tool_d * 0.5"));
+
+        let e = HeightSpec::parse("-12.5", &ctx).unwrap();
+        assert_eq!(e.reference, HeightReference::WcsOrigin);
+        assert!((e.offset.value_mm - (-12.5)).abs() < 1e-12);
+
+        let f = HeightSpec::parse("from_selection", &ctx).unwrap();
+        assert_eq!(f.reference, HeightReference::FromSelection);
+        assert!((f.offset.value_mm).abs() < 1e-12);
+
+        for bad in [
+            "",
+            "   ",
+            "bogus_ref",
+            "stock_top:",
+            "stock_top:not_a_var",
+            "stock_top-bogus",
+            "NaN",
+            "inf",
+        ] {
+            assert!(
+                HeightSpec::parse(bad, &ctx).is_err(),
+                "expected HeightSpec::parse to reject '{bad}'"
+            );
+        }
     }
 }

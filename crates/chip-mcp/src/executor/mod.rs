@@ -11,6 +11,7 @@ pub(crate) mod project_cad;
 pub(crate) mod setups_workholding;
 pub(crate) mod sim_parity;
 pub(crate) mod tools_profiles;
+pub(crate) mod workholding_helpers;
 
 use std::{
     collections::BTreeMap,
@@ -18,9 +19,7 @@ use std::{
 };
 
 use chip_cad::{CadDocument, EdgeId, FaceId, MeshUnitKind};
-use chip_cam::{
-    AxisAnchor, BoxAnchor27, GeometrySelectionItem, HeightReference, HeightSpec, WorkOffsetSlot,
-};
+use chip_cam::GeometrySelectionItem;
 use chip_machines::{
     GlobalToolCatalog, MachineDefinition, build_global_tool_catalog, builtin_generic_machine,
     load_available_machines_in, resolve_machine_definition_cli_override_in,
@@ -580,11 +579,7 @@ pub(crate) fn find_tool_by_filter<'a>(tools: &'a [Tool], filter: &str) -> Option
 }
 
 pub(crate) fn parse_display_unit(raw: &str) -> Result<DisplayUnit, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "mm" | "millimeter" | "millimeters" | "metric" => Ok(DisplayUnit::Millimeter),
-        "in" | "inch" | "inches" | "imperial" => Ok(DisplayUnit::Inch),
-        other => Err(format!("invalid units '{other}'; expected 'mm' or 'in'")),
-    }
+    DisplayUnit::parse(raw)
 }
 
 pub(crate) fn parse_mesh_unit(raw: &str) -> Result<MeshUnitKind, String> {
@@ -596,78 +591,6 @@ pub(crate) fn parse_mesh_unit(raw: &str) -> Result<MeshUnitKind, String> {
         other => Err(format!(
             "invalid mesh unit '{other}'; expected 'mm', 'in', 'cm', or 'm'"
         )),
-    }
-}
-
-pub(crate) fn parse_wcs_slot(raw: &str) -> Result<WorkOffsetSlot, String> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "default" | "0" => Ok(WorkOffsetSlot::Default),
-        "g54" => Ok(WorkOffsetSlot::G54),
-        "g55" => Ok(WorkOffsetSlot::G55),
-        "g56" => Ok(WorkOffsetSlot::G56),
-        "g57" => Ok(WorkOffsetSlot::G57),
-        "g58" => Ok(WorkOffsetSlot::G58),
-        "g59" => Ok(WorkOffsetSlot::G59),
-        "g59.1" | "g59_1" => Ok(WorkOffsetSlot::G59_1),
-        "g59.2" | "g59_2" => Ok(WorkOffsetSlot::G59_2),
-        "g59.3" | "g59_3" => Ok(WorkOffsetSlot::G59_3),
-        other => Err(format!(
-            "invalid WCS slot '{other}'; expected default, g54..g59, or g59.1..g59.3"
-        )),
-    }
-}
-
-pub(crate) fn parse_box_anchor(raw: &str) -> Result<BoxAnchor27, String> {
-    let norm = raw.trim().to_ascii_lowercase().replace('-', "_");
-    match norm.as_str() {
-        "top_center" => Ok(BoxAnchor27::TOP_CENTER),
-        "top_front_left" => Ok(BoxAnchor27::TOP_FRONT_LEFT),
-        "top_front_right" => Ok(BoxAnchor27 {
-            x: AxisAnchor::Max,
-            y: AxisAnchor::Min,
-            z: AxisAnchor::Max,
-        }),
-        "top_back_left" => Ok(BoxAnchor27 {
-            x: AxisAnchor::Min,
-            y: AxisAnchor::Max,
-            z: AxisAnchor::Max,
-        }),
-        "top_back_right" => Ok(BoxAnchor27 {
-            x: AxisAnchor::Max,
-            y: AxisAnchor::Max,
-            z: AxisAnchor::Max,
-        }),
-        "bottom_center" => Ok(BoxAnchor27 {
-            x: AxisAnchor::Center,
-            y: AxisAnchor::Center,
-            z: AxisAnchor::Min,
-        }),
-        "bottom_front_left" => Ok(BoxAnchor27::BOTTOM_FRONT_LEFT),
-        "center" | "middle_center" => Ok(BoxAnchor27::VOLUMETRIC_CENTER),
-        _ => {
-            let x = if norm.contains("left") {
-                AxisAnchor::Min
-            } else if norm.contains("right") {
-                AxisAnchor::Max
-            } else {
-                AxisAnchor::Center
-            };
-            let y = if norm.contains("front") {
-                AxisAnchor::Min
-            } else if norm.contains("back") {
-                AxisAnchor::Max
-            } else {
-                AxisAnchor::Center
-            };
-            let z = if norm.contains("bottom") {
-                AxisAnchor::Min
-            } else if norm.contains("top") {
-                AxisAnchor::Max
-            } else {
-                AxisAnchor::Center
-            };
-            Ok(BoxAnchor27 { x, y, z })
-        }
     }
 }
 
@@ -710,55 +633,6 @@ pub(crate) fn parse_param_length(raw: &str, ctx: &EvalContext) -> Result<ParamLe
                 .map_err(|e| format!("invalid length expression '{trimmed}': {e}"))
         }
     }
-}
-
-pub(crate) fn parse_height_spec(raw: &str) -> Result<HeightSpec, String> {
-    let s = raw.trim();
-    if s.is_empty() {
-        return Err("height spec cannot be empty".to_string());
-    }
-    if let Ok(v) = s.parse::<f64>()
-        && v.is_finite()
-    {
-        return Ok(HeightSpec::new(HeightReference::WcsOrigin, v));
-    }
-    let lower = s.to_ascii_lowercase();
-    let refs: &[(&str, HeightReference)] = &[
-        ("setup_clearance", HeightReference::SetupClearance),
-        ("setup-clearance", HeightReference::SetupClearance),
-        ("setup_retract", HeightReference::SetupRetract),
-        ("setup-retract", HeightReference::SetupRetract),
-        ("operation_top", HeightReference::OperationTop),
-        ("operation-top", HeightReference::OperationTop),
-        ("from_selection", HeightReference::FromSelection),
-        ("from-selection", HeightReference::FromSelection),
-        ("stock_top", HeightReference::StockTop),
-        ("stock-top", HeightReference::StockTop),
-        ("stock_bottom", HeightReference::StockBottom),
-        ("stock-bottom", HeightReference::StockBottom),
-        ("model_top", HeightReference::ModelTop),
-        ("model-top", HeightReference::ModelTop),
-        ("model_bottom", HeightReference::ModelBottom),
-        ("model-bottom", HeightReference::ModelBottom),
-        ("wcs_origin", HeightReference::WcsOrigin),
-        ("wcs-origin", HeightReference::WcsOrigin),
-        ("wcs", HeightReference::WcsOrigin),
-    ];
-    for (prefix, href) in refs {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            let rem = rest.trim();
-            if rem.is_empty() {
-                return Ok(HeightSpec::new(*href, 0.0));
-            }
-            let offset: f64 = rem
-                .parse()
-                .map_err(|e| format!("invalid offset '{rem}' in height spec '{s}': {e}"))?;
-            return Ok(HeightSpec::new(*href, offset));
-        }
-    }
-    Err(format!(
-        "unrecognized height spec '{s}'; expected e.g. 'stock_top', 'stock_top-3', 'stock_bottom', 'model_top', 'from_selection', 'setup_clearance', 'setup_retract', 'operation_top+2', or a numeric WCS Z"
-    ))
 }
 
 pub(crate) fn resolve_machine_for_session(

@@ -65,6 +65,25 @@ impl WorkOffsetSlot {
             Self::G59_3 => "G59.3",
         }
     }
+
+    /// Parses a work coordinate offset slot (`default`/`0`, `g54`..`g59`, `g59.1`..`g59.3`).
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "default" | "0" => Ok(Self::Default),
+            "g54" => Ok(Self::G54),
+            "g55" => Ok(Self::G55),
+            "g56" => Ok(Self::G56),
+            "g57" => Ok(Self::G57),
+            "g58" => Ok(Self::G58),
+            "g59" => Ok(Self::G59),
+            "g59.1" | "g59_1" => Ok(Self::G59_1),
+            "g59.2" | "g59_2" => Ok(Self::G59_2),
+            "g59.3" | "g59_3" => Ok(Self::G59_3),
+            other => Err(format!(
+                "invalid WCS slot '{other}'; expected default, g54..g59, or g59.1..g59.3"
+            )),
+        }
+    }
 }
 
 /// Angular unwinding / rollover strategy when commanding rotary target angles.
@@ -255,4 +274,35 @@ pub enum ClEvent {
     Comment(String),
     OperationEnd,
     ProgramEnd,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_offset_slot_parse_covers_all_slots_and_rejects_invalid() {
+        let cases = [
+            ("default", WorkOffsetSlot::Default),
+            ("0", WorkOffsetSlot::Default),
+            ("G54", WorkOffsetSlot::G54),
+            ("g55", WorkOffsetSlot::G55),
+            ("g56", WorkOffsetSlot::G56),
+            ("g57", WorkOffsetSlot::G57),
+            ("g58", WorkOffsetSlot::G58),
+            ("g59", WorkOffsetSlot::G59),
+            ("G59.1", WorkOffsetSlot::G59_1),
+            ("g59_1", WorkOffsetSlot::G59_1),
+            ("g59.2", WorkOffsetSlot::G59_2),
+            ("g59_2", WorkOffsetSlot::G59_2),
+            ("G59.3", WorkOffsetSlot::G59_3),
+            ("g59_3", WorkOffsetSlot::G59_3),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(WorkOffsetSlot::parse(raw), Ok(expected));
+        }
+        for bad in ["", "g53", "g59.4", "g60", "wcs1"] {
+            assert!(WorkOffsetSlot::parse(bad).is_err());
+        }
+    }
 }
