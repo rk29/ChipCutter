@@ -1,4 +1,4 @@
-@ignore @post @vcarve @backplot
+@post @vcarve @backplot
 Feature: V-Carve Arc Integrity and Controller-Safe G-Code Output
   As a CNC Machinist
   I want flat-depth V-Carve programs over curved lettering and artwork to post without unexpected full-circle arcs across controller dialects and units, and standalone backplot to flag unsafe arc geometry

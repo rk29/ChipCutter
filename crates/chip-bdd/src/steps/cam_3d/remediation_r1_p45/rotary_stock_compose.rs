@@ -96,11 +96,21 @@ fn given_rotary_spiral_coverage_mode(
     let (_, op_idx) = world.cursor.require_op_coords()?;
     match mode {
         RotarySpiralCoverageMode::PartialSector => {
+            // Select a face with meaningful axial extent along X (skipping zero-width end-cap
+            // planar faces extracted on STL shafts) so `SelectedGeometry` defines a valid axial window.
             let face_sel = world.cad_doc.as_ref().and_then(|doc| {
-                doc.faces.first().and_then(|f| {
-                    doc.bind_face(f.id)
-                        .map(|binding| (GeometrySelectionItem::PlanarFace { binding }, f.aabb_mm))
-                })
+                doc.faces
+                    .iter()
+                    .filter(|f| f.aabb_mm.max.x - f.aabb_mm.min.x >= 5.0)
+                    .max_by(|a, b| {
+                        (a.aabb_mm.max.x - a.aabb_mm.min.x)
+                            .total_cmp(&(b.aabb_mm.max.x - b.aabb_mm.min.x))
+                    })
+                    .and_then(|f| {
+                        doc.bind_face(f.id).map(|binding| {
+                            (GeometrySelectionItem::PlanarFace { binding }, f.aabb_mm)
+                        })
+                    })
             });
 
             let start_deg = world.rng.f64_step("r1_sector_start_deg", 15.0, 45.0, 15.0);

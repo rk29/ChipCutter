@@ -275,3 +275,10 @@ sequenceDiagram
   - Routes `setup_set_wcs`, `setup_set_stock`, and workholding tools through `BoxAnchor27::parse`, `HeightSpec::parse`, `WorkOffsetSlot::parse`, and `DisplayUnit::parse` (rejecting invalid anchor/slot/height/unit tokens cleanly without silent defaults), extracting `workholding_helpers.rs` to keep `setups_workholding.rs` cleanly below `2,500` LOC.
 - **Backplot Header Metadata in `verify_gcode` (`crates/chip-mcp/src/executor/backplot.rs`):**
   - Exposes optional parsed header fields `wcs_origin_hint`, `safe_clearance_z_mm`, and `safe_retract_z_mm` inside `parse_summary` alongside all-11-variant `resolved_tools[]` reconstruction.
+
+---
+
+## 16. Phase 52 Extensions — Segmented STL/Mesh 2.5D Feature Summaries (`53` Core / `62` GUI Tools, `p52-m4`)
+
+- **Enriched CAD Inspection Parity (`crates/chip-mcp/src/executor/project_cad.rs`):**
+  - Extends `summarize_cad_doc` (returned by `cad_import_mesh` and `cad_inspect`) with `horizontal_planar_face_count`, `vertical_planar_face_count`, `internal_hole_face_count`, `external_cylinder_face_count`, `loop_count`, `line_edge_count`, `arc_edge_count`, `internal_holes[]`, and `external_cylinders[]` (`face_id`, `diameter_mm`, `center_mm`, `axis`) in exact structural parity with `chipcutter inspect --json`, enabling AI agents to import prismatic STLs, inspect detected 2.5D features, measure entities (`measure`), and bind 2.5D or vertical-face open-pocket selections (`op_select`) directly without converting to STEP.

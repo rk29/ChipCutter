@@ -2,9 +2,9 @@
   "schema_version": 2,
   "description": "Behavior-test-only line and branch code coverage measured via chip-bdd bdd-report across in-process, cli, gui, mcp, and deduplicated combined LLVM profiles.",
   "latest": {
-    "generated_utc": "2026-12-24T08:08:53Z",
-    "git_sha": "d0779242",
-    "git_tag": "v0.51.0",
+    "generated_utc": "2026-12-24T23:14:30Z",
+    "git_sha": "299a813e",
+    "git_tag": null,
     "toolchain": "rustc 1.100.1 (LLVM 23.1.5)",
     "profile": "bdd-coverage",
     "drivers_executed": [
@@ -14,12 +14,12 @@
       "mcp"
     ],
     "bdd_scenarios": {
-      "active": 1368,
-      "in_process": "1066/1066",
-      "cli": "853/853",
-      "gui": "1099/1099",
-      "mcp": "770/770",
-      "total_executions": 3788
+      "active": 1392,
+      "in_process": "1090/1090",
+      "cli": "877/877",
+      "gui": "1123/1123",
+      "mcp": "794/794",
+      "total_executions": 3884
     },
     "excluded_binary_wrappers": [
       "crates/chip-cli/src/main.rs",
@@ -30,238 +30,238 @@
       "core_18": {
         "crate_count": 18,
         "lines": {
-          "total": 196920,
+          "total": 201293,
           "backends": {
             "in_process": {
-              "covered": 140026,
-              "pct": 71.11
+              "covered": 143108,
+              "pct": 71.09
             },
             "cli": {
-              "covered": 92625,
-              "pct": 47.04
+              "covered": 95737,
+              "pct": 47.56
             },
             "gui": {
-              "covered": 143044,
-              "pct": 72.64
+              "covered": 146142,
+              "pct": 72.6
             },
             "mcp": {
-              "covered": 89311,
-              "pct": 45.35
+              "covered": 92300,
+              "pct": 45.85
             }
           },
           "in_process": {
-            "covered": 140026,
-            "pct": 71.11
+            "covered": 143108,
+            "pct": 71.09
           },
           "cli": {
-            "covered": 92625,
-            "pct": 47.04
+            "covered": 95737,
+            "pct": 47.56
           },
           "gui": {
-            "covered": 143044,
-            "pct": 72.64
+            "covered": 146142,
+            "pct": 72.6
           },
           "mcp": {
-            "covered": 89311,
-            "pct": 45.35
+            "covered": 92300,
+            "pct": 45.85
           },
           "combined": {
-            "covered": 158868,
-            "pct": 80.68
+            "covered": 162154,
+            "pct": 80.56
           },
           "overlap": {
             "unique_by_backend": {
-              "in_process": 135,
-              "cli": 9769,
-              "gui": 3663,
-              "mcp": 5056
+              "in_process": 137,
+              "cli": 9933,
+              "gui": 3681,
+              "mcp": 5095
             },
             "shared_by_count": {
-              "2": 55920,
-              "3": 2757,
-              "4": 81568
+              "2": 56018,
+              "3": 2755,
+              "4": 84535
             },
-            "shared_partial": 58677,
-            "shared_all": 81568,
-            "total_covered": 158868,
-            "uncovered": 38052
+            "shared_partial": 58773,
+            "shared_all": 84535,
+            "total_covered": 162154,
+            "uncovered": 39139
           }
         },
         "branches": {
-          "total": 42232,
+          "total": 43594,
           "backends": {
             "in_process": {
-              "covered": 22501,
-              "pct": 53.28
+              "covered": 23331,
+              "pct": 53.52
             },
             "cli": {
-              "covered": 16572,
-              "pct": 39.24
+              "covered": 17403,
+              "pct": 39.92
             },
             "gui": {
-              "covered": 22917,
-              "pct": 54.26
+              "covered": 23753,
+              "pct": 54.49
             },
             "mcp": {
-              "covered": 15811,
-              "pct": 37.44
+              "covered": 16635,
+              "pct": 38.16
             }
           },
           "in_process": {
-            "covered": 22501,
-            "pct": 53.28
+            "covered": 23331,
+            "pct": 53.52
           },
           "cli": {
-            "covered": 16572,
-            "pct": 39.24
+            "covered": 17403,
+            "pct": 39.92
           },
           "gui": {
-            "covered": 22917,
-            "pct": 54.26
+            "covered": 23753,
+            "pct": 54.49
           },
           "mcp": {
-            "covered": 15811,
-            "pct": 37.44
+            "covered": 16635,
+            "pct": 38.16
           },
           "combined": {
-            "covered": 25407,
-            "pct": 60.16
+            "covered": 26262,
+            "pct": 60.24
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 27,
-              "cli": 1569,
-              "gui": 490,
-              "mcp": 785
+              "cli": 1583,
+              "gui": 496,
+              "mcp": 791
             },
             "shared_by_count": {
-              "2": 7497,
-              "3": 220,
-              "4": 14819
+              "2": 7508,
+              "3": 219,
+              "4": 15638
             },
-            "shared_partial": 7717,
-            "shared_all": 14819,
-            "total_covered": 25407,
-            "uncovered": 16825
+            "shared_partial": 7727,
+            "shared_all": 15638,
+            "total_covered": 26262,
+            "uncovered": 17332
           }
         }
       },
       "all_20": {
         "crate_count": 20,
         "lines": {
-          "total": 207321,
+          "total": 211694,
           "backends": {
             "in_process": {
-              "covered": 149129,
-              "pct": 71.93
+              "covered": 152211,
+              "pct": 71.9
             },
             "cli": {
-              "covered": 101703,
-              "pct": 49.06
+              "covered": 104815,
+              "pct": 49.51
             },
             "gui": {
-              "covered": 152176,
-              "pct": 73.4
+              "covered": 155274,
+              "pct": 73.35
             },
             "mcp": {
-              "covered": 98393,
-              "pct": 47.46
+              "covered": 101382,
+              "pct": 47.89
             }
           },
           "in_process": {
-            "covered": 149129,
-            "pct": 71.93
+            "covered": 152211,
+            "pct": 71.9
           },
           "cli": {
-            "covered": 101703,
-            "pct": 49.06
+            "covered": 104815,
+            "pct": 49.51
           },
           "gui": {
-            "covered": 152176,
-            "pct": 73.4
+            "covered": 155274,
+            "pct": 73.35
           },
           "mcp": {
-            "covered": 98393,
-            "pct": 47.46
+            "covered": 101382,
+            "pct": 47.89
           },
           "combined": {
-            "covered": 168019,
-            "pct": 81.04
+            "covered": 171305,
+            "pct": 80.92
           },
           "overlap": {
             "unique_by_backend": {
-              "in_process": 135,
-              "cli": 9772,
-              "gui": 3663,
-              "mcp": 5058
+              "in_process": 137,
+              "cli": 9936,
+              "gui": 3681,
+              "mcp": 5097
             },
             "shared_by_count": {
-              "2": 56001,
-              "3": 2789,
-              "4": 90601
+              "2": 56099,
+              "3": 2787,
+              "4": 93568
             },
-            "shared_partial": 58790,
-            "shared_all": 90601,
-            "total_covered": 168019,
-            "uncovered": 39302
+            "shared_partial": 58886,
+            "shared_all": 93568,
+            "total_covered": 171305,
+            "uncovered": 40389
           }
         },
         "branches": {
-          "total": 43452,
+          "total": 44814,
           "backends": {
             "in_process": {
-              "covered": 23198,
-              "pct": 53.39
+              "covered": 24028,
+              "pct": 53.62
             },
             "cli": {
-              "covered": 17268,
-              "pct": 39.74
+              "covered": 18099,
+              "pct": 40.39
             },
             "gui": {
-              "covered": 23613,
-              "pct": 54.34
+              "covered": 24449,
+              "pct": 54.56
             },
             "mcp": {
-              "covered": 16522,
-              "pct": 38.02
+              "covered": 17346,
+              "pct": 38.71
             }
           },
           "in_process": {
-            "covered": 23198,
-            "pct": 53.39
+            "covered": 24028,
+            "pct": 53.62
           },
           "cli": {
-            "covered": 17268,
-            "pct": 39.74
+            "covered": 18099,
+            "pct": 40.39
           },
           "gui": {
-            "covered": 23613,
-            "pct": 54.34
+            "covered": 24449,
+            "pct": 54.56
           },
           "mcp": {
-            "covered": 16522,
-            "pct": 38.02
+            "covered": 17346,
+            "pct": 38.71
           },
           "combined": {
-            "covered": 26121,
-            "pct": 60.11
+            "covered": 26976,
+            "pct": 60.2
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 27,
-              "cli": 1569,
-              "gui": 490,
-              "mcp": 802
+              "cli": 1583,
+              "gui": 496,
+              "mcp": 808
             },
             "shared_by_count": {
-              "2": 7499,
-              "3": 221,
-              "4": 15513
+              "2": 7510,
+              "3": 220,
+              "4": 16332
             },
-            "shared_partial": 7720,
-            "shared_all": 15513,
-            "total_covered": 26121,
-            "uncovered": 17331
+            "shared_partial": 7730,
+            "shared_all": 16332,
+            "total_covered": 26976,
+            "uncovered": 17838
           }
         }
       }
@@ -275,8 +275,8 @@
           "total": 1592,
           "backends": {
             "in_process": {
-              "covered": 1330,
-              "pct": 83.54
+              "covered": 1329,
+              "pct": 83.48
             },
             "cli": {
               "covered": 1156,
@@ -292,8 +292,8 @@
             }
           },
           "in_process": {
-            "covered": 1330,
-            "pct": 83.54
+            "covered": 1329,
+            "pct": 83.48
           },
           "cli": {
             "covered": 1156,
@@ -315,15 +315,15 @@
             "unique_by_backend": {
               "in_process": 0,
               "cli": 0,
-              "gui": 0,
+              "gui": 1,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 174,
+              "2": 173,
               "3": 3,
               "4": 1153
             },
-            "shared_partial": 177,
+            "shared_partial": 176,
             "shared_all": 1153,
             "total_covered": 1330,
             "uncovered": 262
@@ -333,8 +333,8 @@
           "total": 584,
           "backends": {
             "in_process": {
-              "covered": 379,
-              "pct": 64.9
+              "covered": 378,
+              "pct": 64.73
             },
             "cli": {
               "covered": 322,
@@ -350,8 +350,8 @@
             }
           },
           "in_process": {
-            "covered": 379,
-            "pct": 64.9
+            "covered": 378,
+            "pct": 64.73
           },
           "cli": {
             "covered": 322,
@@ -373,15 +373,15 @@
             "unique_by_backend": {
               "in_process": 0,
               "cli": 0,
-              "gui": 0,
+              "gui": 1,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 57,
+              "2": 56,
               "3": 0,
               "4": 322
             },
-            "shared_partial": 57,
+            "shared_partial": 56,
             "shared_all": 322,
             "total_covered": 379,
             "uncovered": 205
@@ -391,225 +391,225 @@
       {
         "name": "chip-cad",
         "group": "core",
-        "files": 20,
+        "files": 23,
         "lines": {
-          "total": 9098,
+          "total": 11067,
           "backends": {
             "in_process": {
-              "covered": 7005,
-              "pct": 76.99
+              "covered": 8743,
+              "pct": 79.0
             },
             "cli": {
-              "covered": 6909,
-              "pct": 75.94
+              "covered": 8714,
+              "pct": 78.74
             },
             "gui": {
-              "covered": 6950,
-              "pct": 76.39
+              "covered": 8688,
+              "pct": 78.5
             },
             "mcp": {
-              "covered": 6864,
-              "pct": 75.45
+              "covered": 8597,
+              "pct": 77.68
             }
           },
           "in_process": {
-            "covered": 7005,
-            "pct": 76.99
+            "covered": 8743,
+            "pct": 79.0
           },
           "cli": {
-            "covered": 6909,
-            "pct": 75.94
+            "covered": 8714,
+            "pct": 78.74
           },
           "gui": {
-            "covered": 6950,
-            "pct": 76.39
+            "covered": 8688,
+            "pct": 78.5
           },
           "mcp": {
-            "covered": 6864,
-            "pct": 75.45
+            "covered": 8597,
+            "pct": 77.68
           },
           "combined": {
-            "covered": 7028,
-            "pct": 77.25
+            "covered": 8832,
+            "pct": 79.8
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 1,
-              "cli": 14,
+              "cli": 86,
               "gui": 0,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 125,
+              "2": 118,
               "3": 89,
-              "4": 6799
+              "4": 8538
             },
-            "shared_partial": 214,
-            "shared_all": 6799,
-            "total_covered": 7028,
-            "uncovered": 2070
+            "shared_partial": 207,
+            "shared_all": 8538,
+            "total_covered": 8832,
+            "uncovered": 2235
           }
         },
         "branches": {
-          "total": 2514,
+          "total": 3044,
           "backends": {
             "in_process": {
-              "covered": 1346,
-              "pct": 53.54
+              "covered": 1747,
+              "pct": 57.39
             },
             "cli": {
-              "covered": 1314,
-              "pct": 52.27
+              "covered": 1722,
+              "pct": 56.57
             },
             "gui": {
-              "covered": 1343,
-              "pct": 53.42
+              "covered": 1744,
+              "pct": 57.29
             },
             "mcp": {
-              "covered": 1306,
-              "pct": 51.95
+              "covered": 1708,
+              "pct": 56.11
             }
           },
           "in_process": {
-            "covered": 1346,
-            "pct": 53.54
+            "covered": 1747,
+            "pct": 57.39
           },
           "cli": {
-            "covered": 1314,
-            "pct": 52.27
+            "covered": 1722,
+            "pct": 56.57
           },
           "gui": {
-            "covered": 1343,
-            "pct": 53.42
+            "covered": 1744,
+            "pct": 57.29
           },
           "mcp": {
-            "covered": 1306,
-            "pct": 51.95
+            "covered": 1708,
+            "pct": 56.11
           },
           "combined": {
-            "covered": 1353,
-            "pct": 53.82
+            "covered": 1759,
+            "pct": 57.79
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 1,
-              "cli": 3,
+              "cli": 9,
               "gui": 1,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 38,
+              "2": 35,
               "3": 12,
-              "4": 1298
+              "4": 1701
             },
-            "shared_partial": 50,
-            "shared_all": 1298,
-            "total_covered": 1353,
-            "uncovered": 1161
+            "shared_partial": 47,
+            "shared_all": 1701,
+            "total_covered": 1759,
+            "uncovered": 1285
           }
         }
       },
       {
         "name": "chip-cam",
         "group": "core",
-        "files": 79,
+        "files": 83,
         "lines": {
-          "total": 39102,
+          "total": 40679,
           "backends": {
             "in_process": {
-              "covered": 31348,
-              "pct": 80.17
+              "covered": 32375,
+              "pct": 79.59
             },
             "cli": {
-              "covered": 29856,
-              "pct": 76.35
+              "covered": 30851,
+              "pct": 75.84
             },
             "gui": {
-              "covered": 31512,
-              "pct": 80.59
+              "covered": 32540,
+              "pct": 79.99
             },
             "mcp": {
-              "covered": 29796,
-              "pct": 76.2
+              "covered": 30793,
+              "pct": 75.7
             }
           },
           "in_process": {
-            "covered": 31348,
-            "pct": 80.17
+            "covered": 32375,
+            "pct": 79.59
           },
           "cli": {
-            "covered": 29856,
-            "pct": 76.35
+            "covered": 30851,
+            "pct": 75.84
           },
           "gui": {
-            "covered": 31512,
-            "pct": 80.59
+            "covered": 32540,
+            "pct": 79.99
           },
           "mcp": {
-            "covered": 29796,
-            "pct": 76.2
+            "covered": 30793,
+            "pct": 75.7
           },
           "combined": {
-            "covered": 31796,
-            "pct": 81.32
+            "covered": 32824,
+            "pct": 80.69
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 0,
               "cli": 91,
-              "gui": 189,
+              "gui": 190,
               "mcp": 18
             },
             "shared_by_count": {
-              "2": 1825,
-              "3": 128,
-              "4": 29545
+              "2": 1857,
+              "3": 126,
+              "4": 30542
             },
-            "shared_partial": 1953,
-            "shared_all": 29545,
-            "total_covered": 31796,
-            "uncovered": 7306
+            "shared_partial": 1983,
+            "shared_all": 30542,
+            "total_covered": 32824,
+            "uncovered": 7855
           }
         },
         "branches": {
-          "total": 10458,
+          "total": 11016,
           "backends": {
             "in_process": {
-              "covered": 6384,
-              "pct": 61.04
+              "covered": 6650,
+              "pct": 60.37
             },
             "cli": {
-              "covered": 6143,
-              "pct": 58.74
+              "covered": 6404,
+              "pct": 58.13
             },
             "gui": {
-              "covered": 6437,
-              "pct": 61.55
+              "covered": 6703,
+              "pct": 60.85
             },
             "mcp": {
-              "covered": 6112,
-              "pct": 58.44
+              "covered": 6373,
+              "pct": 57.85
             }
           },
           "in_process": {
-            "covered": 6384,
-            "pct": 61.04
+            "covered": 6650,
+            "pct": 60.37
           },
           "cli": {
-            "covered": 6143,
-            "pct": 58.74
+            "covered": 6404,
+            "pct": 58.13
           },
           "gui": {
-            "covered": 6437,
-            "pct": 61.55
+            "covered": 6703,
+            "pct": 60.85
           },
           "mcp": {
-            "covered": 6112,
-            "pct": 58.44
+            "covered": 6373,
+            "pct": 57.85
           },
           "combined": {
-            "covered": 6498,
-            "pct": 62.13
+            "covered": 6764,
+            "pct": 61.4
           },
           "overlap": {
             "unique_by_backend": {
@@ -619,14 +619,14 @@
               "mcp": 9
             },
             "shared_by_count": {
-              "2": 288,
+              "2": 293,
               "3": 22,
-              "4": 6082
+              "4": 6343
             },
-            "shared_partial": 310,
-            "shared_all": 6082,
-            "total_covered": 6498,
-            "uncovered": 3960
+            "shared_partial": 315,
+            "shared_all": 6343,
+            "total_covered": 6764,
+            "uncovered": 4252
           }
         }
       },
@@ -635,44 +635,44 @@
         "group": "core",
         "files": 3,
         "lines": {
-          "total": 1271,
+          "total": 1316,
           "backends": {
             "in_process": {
-              "covered": 1059,
-              "pct": 83.32
+              "covered": 1099,
+              "pct": 83.51
             },
             "cli": {
-              "covered": 1038,
-              "pct": 81.67
+              "covered": 1078,
+              "pct": 81.91
             },
             "gui": {
-              "covered": 1053,
-              "pct": 82.85
+              "covered": 1093,
+              "pct": 83.05
             },
             "mcp": {
-              "covered": 1038,
-              "pct": 81.67
+              "covered": 1078,
+              "pct": 81.91
             }
           },
           "in_process": {
-            "covered": 1059,
-            "pct": 83.32
+            "covered": 1099,
+            "pct": 83.51
           },
           "cli": {
-            "covered": 1038,
-            "pct": 81.67
+            "covered": 1078,
+            "pct": 81.91
           },
           "gui": {
-            "covered": 1053,
-            "pct": 82.85
+            "covered": 1093,
+            "pct": 83.05
           },
           "mcp": {
-            "covered": 1038,
-            "pct": 81.67
+            "covered": 1078,
+            "pct": 81.91
           },
           "combined": {
-            "covered": 1070,
-            "pct": 84.19
+            "covered": 1110,
+            "pct": 84.35
           },
           "overlap": {
             "unique_by_backend": {
@@ -684,53 +684,53 @@
             "shared_by_count": {
               "2": 36,
               "3": 8,
-              "4": 1022
+              "4": 1062
             },
             "shared_partial": 44,
-            "shared_all": 1022,
-            "total_covered": 1070,
-            "uncovered": 201
+            "shared_all": 1062,
+            "total_covered": 1110,
+            "uncovered": 206
           }
         },
         "branches": {
-          "total": 380,
+          "total": 404,
           "backends": {
             "in_process": {
-              "covered": 226,
-              "pct": 59.47
+              "covered": 247,
+              "pct": 61.14
             },
             "cli": {
-              "covered": 226,
-              "pct": 59.47
+              "covered": 247,
+              "pct": 61.14
             },
             "gui": {
-              "covered": 226,
-              "pct": 59.47
+              "covered": 247,
+              "pct": 61.14
             },
             "mcp": {
-              "covered": 226,
-              "pct": 59.47
+              "covered": 247,
+              "pct": 61.14
             }
           },
           "in_process": {
-            "covered": 226,
-            "pct": 59.47
+            "covered": 247,
+            "pct": 61.14
           },
           "cli": {
-            "covered": 226,
-            "pct": 59.47
+            "covered": 247,
+            "pct": 61.14
           },
           "gui": {
-            "covered": 226,
-            "pct": 59.47
+            "covered": 247,
+            "pct": 61.14
           },
           "mcp": {
-            "covered": 226,
-            "pct": 59.47
+            "covered": 247,
+            "pct": 61.14
           },
           "combined": {
-            "covered": 226,
-            "pct": 59.47
+            "covered": 247,
+            "pct": 61.14
           },
           "overlap": {
             "unique_by_backend": {
@@ -742,12 +742,12 @@
             "shared_by_count": {
               "2": 0,
               "3": 0,
-              "4": 226
+              "4": 247
             },
             "shared_partial": 0,
-            "shared_all": 226,
-            "total_covered": 226,
-            "uncovered": 154
+            "shared_all": 247,
+            "total_covered": 247,
+            "uncovered": 157
           }
         }
       },
@@ -756,15 +756,15 @@
         "group": "core",
         "files": 41,
         "lines": {
-          "total": 14356,
+          "total": 14460,
           "backends": {
             "in_process": {
               "covered": 121,
               "pct": 0.84
             },
             "cli": {
-              "covered": 9693,
-              "pct": 67.52
+              "covered": 9785,
+              "pct": 67.67
             },
             "gui": {
               "covered": 0,
@@ -780,8 +780,8 @@
             "pct": 0.84
           },
           "cli": {
-            "covered": 9693,
-            "pct": 67.52
+            "covered": 9785,
+            "pct": 67.67
           },
           "gui": {
             "covered": 0,
@@ -792,13 +792,13 @@
             "pct": 0.0
           },
           "combined": {
-            "covered": 9693,
-            "pct": 67.52
+            "covered": 9785,
+            "pct": 67.67
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 0,
-              "cli": 9572,
+              "cli": 9664,
               "gui": 0,
               "mcp": 0
             },
@@ -809,20 +809,20 @@
             },
             "shared_partial": 121,
             "shared_all": 0,
-            "total_covered": 9693,
-            "uncovered": 4663
+            "total_covered": 9785,
+            "uncovered": 4675
           }
         },
         "branches": {
-          "total": 2940,
+          "total": 2948,
           "backends": {
             "in_process": {
               "covered": 14,
-              "pct": 0.48
+              "pct": 0.47
             },
             "cli": {
-              "covered": 1521,
-              "pct": 51.73
+              "covered": 1529,
+              "pct": 51.87
             },
             "gui": {
               "covered": 0,
@@ -835,11 +835,11 @@
           },
           "in_process": {
             "covered": 14,
-            "pct": 0.48
+            "pct": 0.47
           },
           "cli": {
-            "covered": 1521,
-            "pct": 51.73
+            "covered": 1529,
+            "pct": 51.87
           },
           "gui": {
             "covered": 0,
@@ -850,13 +850,13 @@
             "pct": 0.0
           },
           "combined": {
-            "covered": 1521,
-            "pct": 51.73
+            "covered": 1529,
+            "pct": 51.87
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 0,
-              "cli": 1507,
+              "cli": 1515,
               "gui": 0,
               "mcp": 0
             },
@@ -867,7 +867,7 @@
             },
             "shared_partial": 14,
             "shared_all": 0,
-            "total_covered": 1521,
+            "total_covered": 1529,
             "uncovered": 1419
           }
         }
@@ -1119,44 +1119,44 @@
         "group": "core",
         "files": 7,
         "lines": {
-          "total": 2484,
+          "total": 2550,
           "backends": {
             "in_process": {
-              "covered": 1953,
-              "pct": 78.62
+              "covered": 2057,
+              "pct": 80.67
             },
             "cli": {
-              "covered": 1949,
-              "pct": 78.46
+              "covered": 2053,
+              "pct": 80.51
             },
             "gui": {
-              "covered": 1953,
-              "pct": 78.62
+              "covered": 2057,
+              "pct": 80.67
             },
             "mcp": {
-              "covered": 1949,
-              "pct": 78.46
+              "covered": 2053,
+              "pct": 80.51
             }
           },
           "in_process": {
-            "covered": 1953,
-            "pct": 78.62
+            "covered": 2057,
+            "pct": 80.67
           },
           "cli": {
-            "covered": 1949,
-            "pct": 78.46
+            "covered": 2053,
+            "pct": 80.51
           },
           "gui": {
-            "covered": 1953,
-            "pct": 78.62
+            "covered": 2057,
+            "pct": 80.67
           },
           "mcp": {
-            "covered": 1949,
-            "pct": 78.46
+            "covered": 2053,
+            "pct": 80.51
           },
           "combined": {
-            "covered": 1953,
-            "pct": 78.62
+            "covered": 2057,
+            "pct": 80.67
           },
           "overlap": {
             "unique_by_backend": {
@@ -1168,53 +1168,53 @@
             "shared_by_count": {
               "2": 4,
               "3": 0,
-              "4": 1949
+              "4": 2053
             },
             "shared_partial": 4,
-            "shared_all": 1949,
-            "total_covered": 1953,
-            "uncovered": 531
+            "shared_all": 2053,
+            "total_covered": 2057,
+            "uncovered": 493
           }
         },
         "branches": {
-          "total": 798,
+          "total": 820,
           "backends": {
             "in_process": {
-              "covered": 489,
-              "pct": 61.28
+              "covered": 532,
+              "pct": 64.88
             },
             "cli": {
-              "covered": 489,
-              "pct": 61.28
+              "covered": 532,
+              "pct": 64.88
             },
             "gui": {
-              "covered": 489,
-              "pct": 61.28
+              "covered": 532,
+              "pct": 64.88
             },
             "mcp": {
-              "covered": 489,
-              "pct": 61.28
+              "covered": 532,
+              "pct": 64.88
             }
           },
           "in_process": {
-            "covered": 489,
-            "pct": 61.28
+            "covered": 532,
+            "pct": 64.88
           },
           "cli": {
-            "covered": 489,
-            "pct": 61.28
+            "covered": 532,
+            "pct": 64.88
           },
           "gui": {
-            "covered": 489,
-            "pct": 61.28
+            "covered": 532,
+            "pct": 64.88
           },
           "mcp": {
-            "covered": 489,
-            "pct": 61.28
+            "covered": 532,
+            "pct": 64.88
           },
           "combined": {
-            "covered": 489,
-            "pct": 61.28
+            "covered": 532,
+            "pct": 64.88
           },
           "overlap": {
             "unique_by_backend": {
@@ -1226,12 +1226,12 @@
             "shared_by_count": {
               "2": 0,
               "3": 0,
-              "4": 489
+              "4": 532
             },
             "shared_partial": 0,
-            "shared_all": 489,
-            "total_covered": 489,
-            "uncovered": 309
+            "shared_all": 532,
+            "total_covered": 532,
+            "uncovered": 288
           }
         }
       },
@@ -1240,44 +1240,44 @@
         "group": "core",
         "files": 7,
         "lines": {
-          "total": 2405,
+          "total": 2410,
           "backends": {
             "in_process": {
-              "covered": 2054,
-              "pct": 85.41
+              "covered": 2076,
+              "pct": 86.14
             },
             "cli": {
-              "covered": 2054,
-              "pct": 85.41
+              "covered": 2076,
+              "pct": 86.14
             },
             "gui": {
-              "covered": 2056,
-              "pct": 85.49
+              "covered": 2078,
+              "pct": 86.22
             },
             "mcp": {
-              "covered": 2054,
-              "pct": 85.41
+              "covered": 2076,
+              "pct": 86.14
             }
           },
           "in_process": {
-            "covered": 2054,
-            "pct": 85.41
+            "covered": 2076,
+            "pct": 86.14
           },
           "cli": {
-            "covered": 2054,
-            "pct": 85.41
+            "covered": 2076,
+            "pct": 86.14
           },
           "gui": {
-            "covered": 2056,
-            "pct": 85.49
+            "covered": 2078,
+            "pct": 86.22
           },
           "mcp": {
-            "covered": 2054,
-            "pct": 85.41
+            "covered": 2076,
+            "pct": 86.14
           },
           "combined": {
-            "covered": 2056,
-            "pct": 85.49
+            "covered": 2078,
+            "pct": 86.22
           },
           "overlap": {
             "unique_by_backend": {
@@ -1289,53 +1289,53 @@
             "shared_by_count": {
               "2": 0,
               "3": 0,
-              "4": 2054
+              "4": 2076
             },
             "shared_partial": 0,
-            "shared_all": 2054,
-            "total_covered": 2056,
-            "uncovered": 349
+            "shared_all": 2076,
+            "total_covered": 2078,
+            "uncovered": 332
           }
         },
         "branches": {
-          "total": 944,
+          "total": 948,
           "backends": {
             "in_process": {
-              "covered": 603,
-              "pct": 63.88
+              "covered": 614,
+              "pct": 64.77
             },
             "cli": {
-              "covered": 603,
-              "pct": 63.88
+              "covered": 614,
+              "pct": 64.77
             },
             "gui": {
-              "covered": 604,
-              "pct": 63.98
+              "covered": 615,
+              "pct": 64.87
             },
             "mcp": {
-              "covered": 603,
-              "pct": 63.88
+              "covered": 614,
+              "pct": 64.77
             }
           },
           "in_process": {
-            "covered": 603,
-            "pct": 63.88
+            "covered": 614,
+            "pct": 64.77
           },
           "cli": {
-            "covered": 603,
-            "pct": 63.88
+            "covered": 614,
+            "pct": 64.77
           },
           "gui": {
-            "covered": 604,
-            "pct": 63.98
+            "covered": 615,
+            "pct": 64.87
           },
           "mcp": {
-            "covered": 603,
-            "pct": 63.88
+            "covered": 614,
+            "pct": 64.77
           },
           "combined": {
-            "covered": 604,
-            "pct": 63.98
+            "covered": 615,
+            "pct": 64.87
           },
           "overlap": {
             "unique_by_backend": {
@@ -1347,12 +1347,12 @@
             "shared_by_count": {
               "2": 0,
               "3": 0,
-              "4": 603
+              "4": 614
             },
             "shared_partial": 0,
-            "shared_all": 603,
-            "total_covered": 604,
-            "uncovered": 340
+            "shared_all": 614,
+            "total_covered": 615,
+            "uncovered": 333
           }
         }
       },
@@ -1361,18 +1361,18 @@
         "group": "core",
         "files": 138,
         "lines": {
-          "total": 65985,
+          "total": 66118,
           "backends": {
             "in_process": {
-              "covered": 49828,
-              "pct": 75.51
+              "covered": 49921,
+              "pct": 75.5
             },
             "cli": {
               "covered": 0,
               "pct": 0.0
             },
             "gui": {
-              "covered": 53117,
+              "covered": 53226,
               "pct": 80.5
             },
             "mcp": {
@@ -1381,15 +1381,15 @@
             }
           },
           "in_process": {
-            "covered": 49828,
-            "pct": 75.51
+            "covered": 49921,
+            "pct": 75.5
           },
           "cli": {
             "covered": 0,
             "pct": 0.0
           },
           "gui": {
-            "covered": 53117,
+            "covered": 53226,
             "pct": 80.5
           },
           "mcp": {
@@ -1397,41 +1397,41 @@
             "pct": 0.0
           },
           "combined": {
-            "covered": 53117,
+            "covered": 53226,
             "pct": 80.5
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 0,
               "cli": 0,
-              "gui": 3289,
+              "gui": 3305,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 49828,
+              "2": 49921,
               "3": 0,
               "4": 0
             },
-            "shared_partial": 49828,
+            "shared_partial": 49921,
             "shared_all": 0,
-            "total_covered": 53117,
-            "uncovered": 12868
+            "total_covered": 53226,
+            "uncovered": 12892
           }
         },
         "branches": {
-          "total": 11968,
+          "total": 11996,
           "backends": {
             "in_process": {
-              "covered": 6468,
-              "pct": 54.04
+              "covered": 6477,
+              "pct": 53.99
             },
             "cli": {
               "covered": 0,
               "pct": 0.0
             },
             "gui": {
-              "covered": 6854,
-              "pct": 57.27
+              "covered": 6869,
+              "pct": 57.26
             },
             "mcp": {
               "covered": 0,
@@ -1439,41 +1439,41 @@
             }
           },
           "in_process": {
-            "covered": 6468,
-            "pct": 54.04
+            "covered": 6477,
+            "pct": 53.99
           },
           "cli": {
             "covered": 0,
             "pct": 0.0
           },
           "gui": {
-            "covered": 6854,
-            "pct": 57.27
+            "covered": 6869,
+            "pct": 57.26
           },
           "mcp": {
             "covered": 0,
             "pct": 0.0
           },
           "combined": {
-            "covered": 6855,
-            "pct": 57.28
+            "covered": 6869,
+            "pct": 57.26
           },
           "overlap": {
             "unique_by_backend": {
-              "in_process": 1,
+              "in_process": 0,
               "cli": 0,
-              "gui": 387,
+              "gui": 392,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 6467,
+              "2": 6477,
               "3": 0,
               "4": 0
             },
-            "shared_partial": 6467,
+            "shared_partial": 6477,
             "shared_all": 0,
-            "total_covered": 6855,
-            "uncovered": 5113
+            "total_covered": 6869,
+            "uncovered": 5127
           }
         }
       },
@@ -1603,44 +1603,44 @@
         "group": "core",
         "files": 6,
         "lines": {
-          "total": 1553,
+          "total": 1555,
           "backends": {
             "in_process": {
-              "covered": 1377,
-              "pct": 88.67
+              "covered": 1378,
+              "pct": 88.62
             },
             "cli": {
-              "covered": 1041,
-              "pct": 67.03
+              "covered": 1048,
+              "pct": 67.4
             },
             "gui": {
-              "covered": 1377,
-              "pct": 88.67
+              "covered": 1378,
+              "pct": 88.62
             },
             "mcp": {
-              "covered": 1032,
-              "pct": 66.45
+              "covered": 1039,
+              "pct": 66.82
             }
           },
           "in_process": {
-            "covered": 1377,
-            "pct": 88.67
+            "covered": 1378,
+            "pct": 88.62
           },
           "cli": {
-            "covered": 1041,
-            "pct": 67.03
+            "covered": 1048,
+            "pct": 67.4
           },
           "gui": {
-            "covered": 1377,
-            "pct": 88.67
+            "covered": 1378,
+            "pct": 88.62
           },
           "mcp": {
-            "covered": 1032,
-            "pct": 66.45
+            "covered": 1039,
+            "pct": 66.82
           },
           "combined": {
-            "covered": 1378,
-            "pct": 88.73
+            "covered": 1379,
+            "pct": 88.68
           },
           "overlap": {
             "unique_by_backend": {
@@ -1650,55 +1650,55 @@
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 338,
+              "2": 332,
               "3": 9,
-              "4": 1031
+              "4": 1038
             },
-            "shared_partial": 347,
-            "shared_all": 1031,
-            "total_covered": 1378,
-            "uncovered": 175
+            "shared_partial": 341,
+            "shared_all": 1038,
+            "total_covered": 1379,
+            "uncovered": 176
           }
         },
         "branches": {
-          "total": 460,
+          "total": 468,
           "backends": {
             "in_process": {
-              "covered": 327,
-              "pct": 71.09
+              "covered": 329,
+              "pct": 70.3
             },
             "cli": {
-              "covered": 261,
-              "pct": 56.74
+              "covered": 263,
+              "pct": 56.2
             },
             "gui": {
-              "covered": 327,
-              "pct": 71.09
+              "covered": 329,
+              "pct": 70.3
             },
             "mcp": {
-              "covered": 259,
-              "pct": 56.3
+              "covered": 261,
+              "pct": 55.77
             }
           },
           "in_process": {
-            "covered": 327,
-            "pct": 71.09
+            "covered": 329,
+            "pct": 70.3
           },
           "cli": {
-            "covered": 261,
-            "pct": 56.74
+            "covered": 263,
+            "pct": 56.2
           },
           "gui": {
-            "covered": 327,
-            "pct": 71.09
+            "covered": 329,
+            "pct": 70.3
           },
           "mcp": {
-            "covered": 259,
-            "pct": 56.3
+            "covered": 261,
+            "pct": 55.77
           },
           "combined": {
-            "covered": 327,
-            "pct": 71.09
+            "covered": 329,
+            "pct": 70.3
           },
           "overlap": {
             "unique_by_backend": {
@@ -1710,12 +1710,12 @@
             "shared_by_count": {
               "2": 66,
               "3": 2,
-              "4": 259
+              "4": 261
             },
             "shared_partial": 68,
-            "shared_all": 259,
-            "total_covered": 327,
-            "uncovered": 133
+            "shared_all": 261,
+            "total_covered": 329,
+            "uncovered": 139
           }
         }
       },
@@ -1724,51 +1724,51 @@
         "group": "core",
         "files": 22,
         "lines": {
-          "total": 11214,
+          "total": 11243,
           "backends": {
             "in_process": {
               "covered": 3860,
-              "pct": 34.42
+              "pct": 34.33
             },
             "cli": {
               "covered": 1959,
-              "pct": 17.47
+              "pct": 17.42
             },
             "gui": {
               "covered": 3748,
-              "pct": 33.42
+              "pct": 33.34
             },
             "mcp": {
-              "covered": 8711,
-              "pct": 77.68
+              "covered": 8750,
+              "pct": 77.83
             }
           },
           "in_process": {
             "covered": 3860,
-            "pct": 34.42
+            "pct": 34.33
           },
           "cli": {
             "covered": 1959,
-            "pct": 17.47
+            "pct": 17.42
           },
           "gui": {
             "covered": 3748,
-            "pct": 33.42
+            "pct": 33.34
           },
           "mcp": {
-            "covered": 8711,
-            "pct": 77.68
+            "covered": 8750,
+            "pct": 77.83
           },
           "combined": {
-            "covered": 8840,
-            "pct": 78.83
+            "covered": 8879,
+            "pct": 78.97
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 0,
               "cli": 1,
               "gui": 0,
-              "mcp": 4945
+              "mcp": 4984
             },
             "shared_by_count": {
               "2": 162,
@@ -1777,66 +1777,66 @@
             },
             "shared_partial": 2082,
             "shared_all": 1812,
-            "total_covered": 8840,
-            "uncovered": 2374
+            "total_covered": 8879,
+            "uncovered": 2364
           }
         },
         "branches": {
-          "total": 2068,
+          "total": 2072,
           "backends": {
             "in_process": {
               "covered": 386,
-              "pct": 18.67
+              "pct": 18.63
             },
             "cli": {
-              "covered": 290,
-              "pct": 14.02
+              "covered": 289,
+              "pct": 13.95
             },
             "gui": {
               "covered": 371,
-              "pct": 17.94
+              "pct": 17.91
             },
             "mcp": {
-              "covered": 1110,
-              "pct": 53.68
+              "covered": 1116,
+              "pct": 53.86
             }
           },
           "in_process": {
             "covered": 386,
-            "pct": 18.67
+            "pct": 18.63
           },
           "cli": {
-            "covered": 290,
-            "pct": 14.02
+            "covered": 289,
+            "pct": 13.95
           },
           "gui": {
             "covered": 371,
-            "pct": 17.94
+            "pct": 17.91
           },
           "mcp": {
-            "covered": 1110,
-            "pct": 53.68
+            "covered": 1116,
+            "pct": 53.86
           },
           "combined": {
-            "covered": 1142,
-            "pct": 55.22
+            "covered": 1148,
+            "pct": 55.41
           },
           "overlap": {
             "unique_by_backend": {
               "in_process": 0,
               "cli": 1,
               "gui": 0,
-              "mcp": 749
+              "mcp": 755
             },
             "shared_by_count": {
-              "2": 36,
-              "3": 89,
+              "2": 37,
+              "3": 88,
               "4": 267
             },
             "shared_partial": 125,
             "shared_all": 267,
-            "total_covered": 1142,
-            "uncovered": 926
+            "total_covered": 1148,
+            "uncovered": 924
           }
         }
       },
@@ -1966,44 +1966,44 @@
         "group": "core",
         "files": 6,
         "lines": {
-          "total": 1934,
+          "total": 2334,
           "backends": {
             "in_process": {
-              "covered": 1568,
-              "pct": 81.08
+              "covered": 1846,
+              "pct": 79.09
             },
             "cli": {
-              "covered": 1567,
-              "pct": 81.02
+              "covered": 1845,
+              "pct": 79.05
             },
             "gui": {
-              "covered": 1568,
-              "pct": 81.08
+              "covered": 1846,
+              "pct": 79.09
             },
             "mcp": {
-              "covered": 1553,
-              "pct": 80.3
+              "covered": 1831,
+              "pct": 78.45
             }
           },
           "in_process": {
-            "covered": 1568,
-            "pct": 81.08
+            "covered": 1846,
+            "pct": 79.09
           },
           "cli": {
-            "covered": 1567,
-            "pct": 81.02
+            "covered": 1845,
+            "pct": 79.05
           },
           "gui": {
-            "covered": 1568,
-            "pct": 81.08
+            "covered": 1846,
+            "pct": 79.09
           },
           "mcp": {
-            "covered": 1553,
-            "pct": 80.3
+            "covered": 1831,
+            "pct": 78.45
           },
           "combined": {
-            "covered": 1582,
-            "pct": 81.8
+            "covered": 1860,
+            "pct": 79.69
           },
           "overlap": {
             "unique_by_backend": {
@@ -2015,53 +2015,53 @@
             "shared_by_count": {
               "2": 25,
               "3": 13,
-              "4": 1541
+              "4": 1819
             },
             "shared_partial": 38,
-            "shared_all": 1541,
-            "total_covered": 1582,
-            "uncovered": 352
+            "shared_all": 1819,
+            "total_covered": 1860,
+            "uncovered": 474
           }
         },
         "branches": {
-          "total": 390,
+          "total": 532,
           "backends": {
             "in_process": {
-              "covered": 258,
-              "pct": 66.15
+              "covered": 332,
+              "pct": 62.41
             },
             "cli": {
-              "covered": 259,
-              "pct": 66.41
+              "covered": 333,
+              "pct": 62.59
             },
             "gui": {
-              "covered": 258,
-              "pct": 66.15
+              "covered": 332,
+              "pct": 62.41
             },
             "mcp": {
-              "covered": 258,
-              "pct": 66.15
+              "covered": 332,
+              "pct": 62.41
             }
           },
           "in_process": {
-            "covered": 258,
-            "pct": 66.15
+            "covered": 332,
+            "pct": 62.41
           },
           "cli": {
-            "covered": 259,
-            "pct": 66.41
+            "covered": 333,
+            "pct": 62.59
           },
           "gui": {
-            "covered": 258,
-            "pct": 66.15
+            "covered": 332,
+            "pct": 62.41
           },
           "mcp": {
-            "covered": 258,
-            "pct": 66.15
+            "covered": 332,
+            "pct": 62.41
           },
           "combined": {
-            "covered": 260,
-            "pct": 66.67
+            "covered": 334,
+            "pct": 62.78
           },
           "overlap": {
             "unique_by_backend": {
@@ -2073,12 +2073,12 @@
             "shared_by_count": {
               "2": 2,
               "3": 0,
-              "4": 257
+              "4": 331
             },
             "shared_partial": 2,
-            "shared_all": 257,
-            "total_covered": 260,
-            "uncovered": 130
+            "shared_all": 331,
+            "total_covered": 334,
+            "uncovered": 198
           }
         }
       },
@@ -2208,119 +2208,119 @@
         "group": "core",
         "files": 8,
         "lines": {
-          "total": 3103,
+          "total": 3107,
           "backends": {
             "in_process": {
-              "covered": 2657,
-              "pct": 85.63
+              "covered": 2659,
+              "pct": 85.58
             },
             "cli": {
-              "covered": 2413,
-              "pct": 77.76
+              "covered": 2415,
+              "pct": 77.73
             },
             "gui": {
               "covered": 2661,
-              "pct": 85.76
+              "pct": 85.65
             },
             "mcp": {
-              "covered": 2403,
-              "pct": 77.44
+              "covered": 2405,
+              "pct": 77.41
             }
           },
           "in_process": {
-            "covered": 2657,
-            "pct": 85.63
+            "covered": 2659,
+            "pct": 85.58
           },
           "cli": {
-            "covered": 2413,
-            "pct": 77.76
+            "covered": 2415,
+            "pct": 77.73
           },
           "gui": {
             "covered": 2661,
-            "pct": 85.76
+            "pct": 85.65
           },
           "mcp": {
-            "covered": 2403,
-            "pct": 77.44
+            "covered": 2405,
+            "pct": 77.41
           },
           "combined": {
-            "covered": 2673,
-            "pct": 86.14
+            "covered": 2675,
+            "pct": 86.1
           },
           "overlap": {
             "unique_by_backend": {
-              "in_process": 0,
+              "in_process": 2,
               "cli": 1,
               "gui": 15,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 246,
+              "2": 244,
               "3": 18,
-              "4": 2393
+              "4": 2395
             },
-            "shared_partial": 264,
-            "shared_all": 2393,
-            "total_covered": 2673,
-            "uncovered": 430
+            "shared_partial": 262,
+            "shared_all": 2395,
+            "total_covered": 2675,
+            "uncovered": 432
           }
         },
         "branches": {
-          "total": 624,
+          "total": 632,
           "backends": {
             "in_process": {
-              "covered": 462,
-              "pct": 74.04
+              "covered": 465,
+              "pct": 73.58
             },
             "cli": {
-              "covered": 402,
-              "pct": 64.42
+              "covered": 405,
+              "pct": 64.08
             },
             "gui": {
-              "covered": 461,
-              "pct": 73.88
+              "covered": 463,
+              "pct": 73.26
             },
             "mcp": {
-              "covered": 402,
-              "pct": 64.42
+              "covered": 405,
+              "pct": 64.08
             }
           },
           "in_process": {
-            "covered": 462,
-            "pct": 74.04
+            "covered": 465,
+            "pct": 73.58
           },
           "cli": {
-            "covered": 402,
-            "pct": 64.42
+            "covered": 405,
+            "pct": 64.08
           },
           "gui": {
-            "covered": 461,
-            "pct": 73.88
+            "covered": 463,
+            "pct": 73.26
           },
           "mcp": {
-            "covered": 402,
-            "pct": 64.42
+            "covered": 405,
+            "pct": 64.08
           },
           "combined": {
-            "covered": 462,
-            "pct": 74.04
+            "covered": 465,
+            "pct": 73.58
           },
           "overlap": {
             "unique_by_backend": {
-              "in_process": 0,
+              "in_process": 1,
               "cli": 0,
               "gui": 0,
               "mcp": 0
             },
             "shared_by_count": {
-              "2": 60,
+              "2": 59,
               "3": 1,
-              "4": 401
+              "4": 404
             },
-            "shared_partial": 61,
-            "shared_all": 401,
-            "total_covered": 462,
-            "uncovered": 162
+            "shared_partial": 60,
+            "shared_all": 404,
+            "total_covered": 465,
+            "uncovered": 167
           }
         }
       },
@@ -2329,44 +2329,44 @@
         "group": "core",
         "files": 12,
         "lines": {
-          "total": 3663,
+          "total": 3702,
           "backends": {
             "in_process": {
-              "covered": 2879,
-              "pct": 78.6
+              "covered": 2888,
+              "pct": 78.01
             },
             "cli": {
-              "covered": 2668,
-              "pct": 72.84
+              "covered": 2677,
+              "pct": 72.31
             },
             "gui": {
-              "covered": 2903,
-              "pct": 79.25
+              "covered": 2912,
+              "pct": 78.66
             },
             "mcp": {
-              "covered": 2627,
-              "pct": 71.72
+              "covered": 2636,
+              "pct": 71.2
             }
           },
           "in_process": {
-            "covered": 2879,
-            "pct": 78.6
+            "covered": 2888,
+            "pct": 78.01
           },
           "cli": {
-            "covered": 2668,
-            "pct": 72.84
+            "covered": 2677,
+            "pct": 72.31
           },
           "gui": {
-            "covered": 2903,
-            "pct": 79.25
+            "covered": 2912,
+            "pct": 78.66
           },
           "mcp": {
-            "covered": 2627,
-            "pct": 71.72
+            "covered": 2636,
+            "pct": 71.2
           },
           "combined": {
-            "covered": 2942,
-            "pct": 80.32
+            "covered": 2951,
+            "pct": 79.71
           },
           "overlap": {
             "unique_by_backend": {
@@ -2378,53 +2378,53 @@
             "shared_by_count": {
               "2": 254,
               "3": 39,
-              "4": 2601
+              "4": 2610
             },
             "shared_partial": 293,
-            "shared_all": 2601,
-            "total_covered": 2942,
-            "uncovered": 721
+            "shared_all": 2610,
+            "total_covered": 2951,
+            "uncovered": 751
           }
         },
         "branches": {
-          "total": 686,
+          "total": 712,
           "backends": {
             "in_process": {
-              "covered": 371,
-              "pct": 54.08
+              "covered": 376,
+              "pct": 52.81
             },
             "cli": {
-              "covered": 338,
-              "pct": 49.27
+              "covered": 343,
+              "pct": 48.17
             },
             "gui": {
-              "covered": 370,
-              "pct": 53.94
+              "covered": 375,
+              "pct": 52.67
             },
             "mcp": {
-              "covered": 335,
-              "pct": 48.83
+              "covered": 340,
+              "pct": 47.75
             }
           },
           "in_process": {
-            "covered": 371,
-            "pct": 54.08
+            "covered": 376,
+            "pct": 52.81
           },
           "cli": {
-            "covered": 338,
-            "pct": 49.27
+            "covered": 343,
+            "pct": 48.17
           },
           "gui": {
-            "covered": 370,
-            "pct": 53.94
+            "covered": 375,
+            "pct": 52.67
           },
           "mcp": {
-            "covered": 335,
-            "pct": 48.83
+            "covered": 340,
+            "pct": 47.75
           },
           "combined": {
-            "covered": 378,
-            "pct": 55.1
+            "covered": 383,
+            "pct": 53.79
           },
           "overlap": {
             "unique_by_backend": {
@@ -2436,12 +2436,12 @@
             "shared_by_count": {
               "2": 44,
               "3": 4,
-              "4": 328
+              "4": 333
             },
             "shared_partial": 48,
-            "shared_all": 328,
-            "total_covered": 378,
-            "uncovered": 308
+            "shared_all": 333,
+            "total_covered": 383,
+            "uncovered": 329
           }
         }
       },
@@ -2453,41 +2453,41 @@
           "total": 14550,
           "backends": {
             "in_process": {
-              "covered": 12217,
-              "pct": 83.97
+              "covered": 11986,
+              "pct": 82.38
             },
             "cli": {
-              "covered": 11497,
-              "pct": 79.02
+              "covered": 11255,
+              "pct": 77.35
             },
             "gui": {
-              "covered": 12230,
-              "pct": 84.05
+              "covered": 11999,
+              "pct": 82.47
             },
             "mcp": {
-              "covered": 11472,
-              "pct": 78.85
+              "covered": 11230,
+              "pct": 77.18
             }
           },
           "in_process": {
-            "covered": 12217,
-            "pct": 83.97
+            "covered": 11986,
+            "pct": 82.38
           },
           "cli": {
-            "covered": 11497,
-            "pct": 79.02
+            "covered": 11255,
+            "pct": 77.35
           },
           "gui": {
-            "covered": 12230,
-            "pct": 84.05
+            "covered": 11999,
+            "pct": 82.47
           },
           "mcp": {
-            "covered": 11472,
-            "pct": 78.85
+            "covered": 11230,
+            "pct": 77.18
           },
           "combined": {
-            "covered": 12270,
-            "pct": 84.33
+            "covered": 12028,
+            "pct": 82.67
           },
           "overlap": {
             "unique_by_backend": {
@@ -2497,55 +2497,55 @@
               "mcp": 7
             },
             "shared_by_count": {
-              "2": 766,
+              "2": 755,
               "3": 12,
-              "4": 11452
+              "4": 11221
             },
-            "shared_partial": 778,
-            "shared_all": 11452,
-            "total_covered": 12270,
-            "uncovered": 2280
+            "shared_partial": 767,
+            "shared_all": 11221,
+            "total_covered": 12028,
+            "uncovered": 2522
           }
         },
         "branches": {
           "total": 2968,
           "backends": {
             "in_process": {
-              "covered": 2186,
-              "pct": 73.65
+              "covered": 2182,
+              "pct": 73.52
             },
             "cli": {
-              "covered": 2093,
-              "pct": 70.52
+              "covered": 2089,
+              "pct": 70.38
             },
             "gui": {
-              "covered": 2191,
-              "pct": 73.82
+              "covered": 2187,
+              "pct": 73.69
             },
             "mcp": {
-              "covered": 2092,
-              "pct": 70.49
+              "covered": 2088,
+              "pct": 70.35
             }
           },
           "in_process": {
-            "covered": 2186,
-            "pct": 73.65
+            "covered": 2182,
+            "pct": 73.52
           },
           "cli": {
-            "covered": 2093,
-            "pct": 70.52
+            "covered": 2089,
+            "pct": 70.38
           },
           "gui": {
-            "covered": 2191,
-            "pct": 73.82
+            "covered": 2187,
+            "pct": 73.69
           },
           "mcp": {
-            "covered": 2092,
-            "pct": 70.49
+            "covered": 2088,
+            "pct": 70.35
           },
           "combined": {
-            "covered": 2198,
-            "pct": 74.06
+            "covered": 2194,
+            "pct": 73.92
           },
           "overlap": {
             "unique_by_backend": {
@@ -2557,12 +2557,12 @@
             "shared_by_count": {
               "2": 97,
               "3": 3,
-              "4": 2087
+              "4": 2083
             },
             "shared_partial": 100,
-            "shared_all": 2087,
-            "total_covered": 2198,
-            "uncovered": 770
+            "shared_all": 2083,
+            "total_covered": 2194,
+            "uncovered": 774
           }
         }
       },
@@ -3665,6 +3665,73 @@
           "cli": 39.74,
           "gui": 54.34,
           "mcp": 38.02
+        }
+      }
+    },
+    {
+      "label": "299a813e",
+      "git_sha": "299a813e",
+      "generated_utc": "2026-12-24T23:14:30Z",
+      "drivers": [
+        "in-process",
+        "cli",
+        "gui",
+        "mcp"
+      ],
+      "core_18": {
+        "lines_pct": 80.56,
+        "lines_covered": 162154,
+        "lines_total": 201293,
+        "branches_pct": 60.24,
+        "branches_covered": 26262,
+        "branches_total": 43594,
+        "in_process_lines_pct": 71.09,
+        "in_process_branches_pct": 53.52,
+        "cli_lines_pct": 47.56,
+        "cli_branches_pct": 39.92,
+        "gui_lines_pct": 72.6,
+        "gui_branches_pct": 54.49,
+        "mcp_lines_pct": 45.85,
+        "mcp_branches_pct": 38.16,
+        "backends_lines_pct": {
+          "in_process": 71.09,
+          "cli": 47.56,
+          "gui": 72.6,
+          "mcp": 45.85
+        },
+        "backends_branches_pct": {
+          "in_process": 53.52,
+          "cli": 39.92,
+          "gui": 54.49,
+          "mcp": 38.16
+        }
+      },
+      "all_20": {
+        "lines_pct": 80.92,
+        "lines_covered": 171305,
+        "lines_total": 211694,
+        "branches_pct": 60.2,
+        "branches_covered": 26976,
+        "branches_total": 44814,
+        "in_process_lines_pct": 71.9,
+        "in_process_branches_pct": 53.62,
+        "cli_lines_pct": 49.51,
+        "cli_branches_pct": 40.39,
+        "gui_lines_pct": 73.35,
+        "gui_branches_pct": 54.56,
+        "mcp_lines_pct": 47.89,
+        "mcp_branches_pct": 38.71,
+        "backends_lines_pct": {
+          "in_process": 71.9,
+          "cli": 49.51,
+          "gui": 73.35,
+          "mcp": 47.89
+        },
+        "backends_branches_pct": {
+          "in_process": 53.62,
+          "cli": 40.39,
+          "gui": 54.56,
+          "mcp": 38.71
         }
       }
     }

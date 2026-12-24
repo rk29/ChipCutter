@@ -305,3 +305,14 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
 3. **Canonical Cutter Defaults, Unified `SampleId` Gallery, & Shared Fixture Duplicate Offsets (`geometry_editor.rs`, `welcome_gallery.rs`, `sample_thumbs.rs`, `command_palette.rs`, `fixtures_tab.rs`, `p50-m4`–`p50-m5`):**
    - Routes Tool Library cutter type switching and `DragValue` angle/RPM bounds through `CutterGeometry::default_for_kind_preserving` and shared `chip-tools` constants (preventing invalid micro bull-nose radii on `d < 0.4 mm` and matching CLI/MCP defaults across all 11 cutter types).
    - Collapses `SampleProjectId` into `chip_demos::SampleId` / `GALLERY_CATALOG` across Welcome Gallery, thumbnails, and Command Palette, and delegates `SetupBlock123` / fixture duplicate-offset math in `fixtures_tab.rs` to `FixtureBody::offset_for_duplicate`.
+
+---
+
+## Phase 52 Extensions — Vertical-Face Pocket Readout/Preview & Segmented STL 2.5D Entity Inspector (`p52-m2`, `p52-m4`)
+
+1. **Vertical-Face Open Pocket Geometry Tab & Live Preview (`panels/operation_inspector/geometry_tab.rs`, `chip-cam::boundary_preview.rs`, `p52-m2`):**
+   - Updates `Pocket2D` face-selection tooltips and displays dedicated `VerticalWall` readouts (planar, convex cylindrical, concave cylindrical, or vertical NURBS) in the Operation Inspector `[Geometry]` tab.
+   - Renders live 3D viewport `BoundaryPreviewOverlay::Planar2D` clearing regions directly from `resolve_vertical_wall_pocket_regions` so machinists see the exact stock-bounded air-side region and tangent corner overrun before generating toolpaths.
+2. **Segmented STL/Mesh 2.5D Feature Summary in Entity & Model Inspectors (`app/pane_behavior.rs`, `panels/model_inspector.rs`, `p52-m4`):**
+   - Surfaces an ASCII-clean `"Extracted 2.5D Features"` section (`Planar Faces:` horizontal/vertical counts, `Internal Holes:` with fitted diameters, `External Bosses:` with fitted diameters, and `Selectable Edges:` line/arc counts) alongside triangle/watertight mesh stats whenever an imported STL/OBJ/3MF model is inspected, without short-circuiting per-entity `PickTarget::Face`/`Edge`/`Loop` inspection.
+   - Verified with 10-frame headless `egui` layout stability (`<= 1.0 px`) and zero forbidden exotic Unicode glyphs (`crates/chip-gui/tests/mesh_25d_inspector.rs`).

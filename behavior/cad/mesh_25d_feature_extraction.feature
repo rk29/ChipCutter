@@ -1,4 +1,4 @@
-@ignore @cad @mesh @cam
+@cad @mesh @cam
 Feature: STL Triangle Mesh 2.5D Feature Extraction and Machining
   As a CNC Machinist
   I want imported STL triangle meshes of prismatic parts to automatically detect selectable flat Z-planes, internal cylindrical holes, external cylindrical bosses, and outer silhouettes

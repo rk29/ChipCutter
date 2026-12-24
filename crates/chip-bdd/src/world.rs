@@ -154,6 +154,7 @@ pub struct BddWorld {
     pub p47: crate::driver::p47_types::P47BddState,
     pub p49: crate::driver::p49_types::P49BddState,
     pub p50: crate::driver::p50_types::P50BddState,
+    pub p52: crate::driver::p52_types::P52BddState,
 }
 
 impl BddWorld {
@@ -216,6 +217,7 @@ impl BddWorld {
             p47: Default::default(),
             p49: Default::default(),
             p50: Default::default(),
+            p52: Default::default(),
         }
     }
 

@@ -177,3 +177,17 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
 2. **All-11 Cutter Round-Trip, Inch Unit Fidelity, & Deduplicated Datum-Pin Headers:**
    - `chip-post::emitter` emits canonical `T<n>` `Spec:` header lines for all specialty cutters (wrapping cleanly within `max_line_length`, e.g., `<= 80` chars on GRBL/Carvera) and deduplicates `"WCS Zero:"` to a single header line on datum-pin setups (`WcsOriginMode::FixtureDatumPin`).
    - `chip-gcode::comments` matches undercut/specialty cutter keywords (`lollipop`, `dovetail`, `slot`, `thread`) ahead of generic endmill fallbacks and preserves exact inch-profile stock/safe-Z header values in `f64` millimeters without `25.4×` double-scaling when `G20` is active.
+
+---
+
+## Phase 52 (Completed — p52-m1) — Quantization-Exact Arc Safety, Dialect-Aware `G91.1`, & Strict Backplot Arc Diagnostics
+
+1. **Post-Quantization Tracking & Arc Safety Profile Bounds (`crates/chip-post/src/{modal.rs, profile.rs, cycles_arcs.rs, emitter.rs}`, `posts/*.post.toml`):**
+   - `ModalState` tracks `last_emitted_pos_mm` / `last_emitted_pos_units` across every linear, arc, rotary, and canned-cycle block so I/J/K offsets and endpoint collapse checks always compute against the controller's exact post-quantization starting position.
+   - Extends `PostProfile` with backward-compatible arc safety controls (`allow_arcs`, `min_arc_chord_mm`, `min_arc_radius_mm`, `max_arc_radius_mm`, and `emit_arc_ijk_mode_code`).
+   - `cycles_arcs.rs` validates every quantized sub-arc in both `f64` and simulated single-precision `f32` (faithful GRBL 1.1 `mc_arc` / Error 33 radius delta and Smoothieware `atan2f` `5e-7f` wraparound checks), automatically linearizing any collapsed, excessive-radius, wraparound-prone, or helical modal-XY-suppressed sub-arc to safe `G1` chords, capping `R`-mode arcs at `175°` with `q_r >= 0.5 * chord_q`, and fixing `G19` YZ plane fallback.
+   - `emitter.rs` emits dialect-aware `G91.1` / `G90.1` arc-center mode headers strictly on supporting controller dialects (`linuxcnc`, `linuxcnc_4axis`, `grblhal_atc`, `grblhal_4axis`) while omitting `G91.1` on vanilla `grbl` and `carvera` profiles.
+2. **Upstream CL/Geometry Arc Hygiene (`chip-cl`, `chip-math`, `chip-geom2d`, `chip-sketch`):**
+   - Tightens `emit_polyline_2d_z_interp` pre-arc gap to `1e-7 mm` with explicit full-circle promotion guards, guards `ArcSegment2D::signed_sweep_rad` against spurious `TAU` promotion, clamps huge-radius (`> 5,000 mm` offset / `> 2,000 mm` biarc) and micro-chord/micro-sagitta arcs to `Line`, and re-fits arc centers in `heal_chain::snap_segment_end`.
+3. **Strict Standalone Backplot Arc Diagnostics (`crates/chip-gcode/src/arcs.rs`):**
+   - Tightens `RADIUS_WARN_TOL_MM` from `0.05 mm` to `0.005 mm` and emits structured `ParseSeverity::Warning` (`ParseDiagnosticKind::MalformedArc`) diagnostics tagged `arc-radius-mismatch`, `arc-wraparound-risk`, and `implicit-full-circle-arc`, verified by a faithful GRBL 1.1 + Smoothieware `f32` firmware oracle (`crates/chip-post/tests/arc_firmware_oracle.rs`) and curved V-Carve torture matrix across `carvera`, `grbl`, `grblhal_atc`, and `linuxcnc` in both `G21` and `G20`.

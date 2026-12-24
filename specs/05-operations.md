@@ -328,3 +328,15 @@ Phase 18 adds four specialized machining strategies built on exact `f64` B-Rep t
   - `OperationKind::parse_slug` / `parse_with_adaptive_flag`, `StrategyParams::set_stepover` (covering all 11 stepover strategies including `Pocket2D::Adaptive` `optimal_load` and explicitly rejecting non-stepover strategies such as `DrillBore`), `BoxAnchor27::parse` (strictly rejecting invalid anchor tokens without silent fallback), and `HeightSpec::parse` eliminate CLI-vs-MCP parameter parsing divergence.
 - **Canonical Workholding Validation, Clamp Footprints, & Duplicate Offsets (`crates/chip-cam/src/workholding/`, `p50-m5`):**
   - Consolidates fixture dimension validation (`FixtureBody::validate_params`, `VBlockSpec::validate_params`), shared clamp nose-overhang margin (`CLAMP_NOSE_OVERHANG_MARGIN_MM`), `FixturePlateClamp::default_for_pitch` / `footprint_2d`, and yaw-projected `FixtureBody::offset_for_duplicate` (for `SetupBlock123` and other fixtures) into `chip-cam::workholding`, eliminating duplicate rules in `chip-project` and `chip-gui`.
+
+---
+
+## Single Vertical-Face Open Pocketing & V-Carve Start-Point Fidelity *(Phase 52 — p52-m1–p52-m2)*
+
+1. **Open 2D Pocket / 2D Adaptive from Single Vertical Face (`crates/chip-cam/src/strategies/pocket2d/{mod,strategies,leads,vertical_wall,tests}.rs`, `selection/vertical_wall.rs`, `boundary_preview.rs`, `validation.rs`, `p52-m2`):**
+   - Decomposes the former monolithic `pocket2d.rs` into focused `< 1,200`-LOC submodules (`mod.rs`, `strategies.rs`, `leads.rs`, `vertical_wall.rs`, `tests.rs`).
+   - Selecting a single vertical planar face, convex vertical cylindrical face (such as rounding the end of a rectangular bar), concave vertical cylindrical face (open notch), or vertical extruded NURBS face on a 2D Pocket (`ContourParallel`, `ZigZag`) or 2D Adaptive operation automatically infers the stock-bounded air-side half-space clearing region via `resolve_vertical_wall_pocket_regions` (shared identically with live viewport `boundary_preview.rs`).
+   - Applies convex tangent `open_shift` overrun so rectangular bar-end corners clear past arc tangency with zero residual cusps, subtracts the exact part Z-slab footprint for automatic anti-gouge protection, infers `FromSelection` Top/Bottom Z heights directly from the vertical wall bounds, enters strictly from free air outside the stock boundary, and emits an explicit `CamError::UnsupportedPocketFaceOrientation` (and blocking validation error) when a sloped non-vertical/non-horizontal face is selected.
+   - Operates identically on both STEP B-Rep solids and segmented STL/OBJ/3MF meshes (`p52-m3`/`p52-m4` synergy).
+2. **V-Carve Flat-Clamped Start-Point Fidelity & Clipped-Arc Hygiene (`crates/chip-cam/src/{strategies/vcarve.rs, avoid_regions.rs}`, `p52-m1`):**
+   - Plunges directly to the exact first non-degenerate segment start in `emit_constant_z_loop` and degenerates clipped micro-chord / huge-radius (`R > 5,000 mm`) arcs in `avoid_regions.rs` to exact linear segments, eliminating unexpected full-circle arc artifacts during flat-depth V-Carving over curved TrueType/SVG artwork.

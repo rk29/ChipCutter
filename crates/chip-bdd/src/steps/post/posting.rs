@@ -135,7 +135,12 @@ fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
         .get(world.active_setup_idx)
         .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
 
-    let profile = if let Some(custom) = world.p50.inch_post_profile.as_ref() {
+    let profile = if let Some(custom) = world
+        .p52
+        .custom_post_profile
+        .as_ref()
+        .or(world.p50.inch_post_profile.as_ref())
+    {
         custom.clone()
     } else {
         resolve_post_profile(&setup.post_profile, None).map_err(|e| {

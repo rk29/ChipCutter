@@ -24,6 +24,9 @@ pub mod mcp_remediation_r1_p45;
 pub mod orientation_workholding;
 pub mod p49_tapered_cutters;
 pub mod p50_ssot_parity;
+pub mod p52_mesh_features;
+pub mod p52_vcarve_arcs;
+pub mod p52_vertical_pocket;
 pub mod params;
 pub mod post;
 pub mod project;
@@ -79,5 +82,8 @@ pub fn build_default_registry() -> StepRegistry {
     cli_remediation_r2_p45::register(&mut reg);
     p49_tapered_cutters::register(&mut reg);
     p50_ssot_parity::register(&mut reg);
+    p52_vcarve_arcs::register(&mut reg);
+    p52_vertical_pocket::register(&mut reg);
+    p52_mesh_features::register(&mut reg);
     reg
 }

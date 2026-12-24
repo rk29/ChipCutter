@@ -268,3 +268,10 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
 2. **Canonical CLI Parsers, Dynamic Sample Catalog, & `verify-gcode --json` Header Metadata (`chip-cli`, `chip-demos`, `p50-m4`–`p50-m6`):**
    - Routes `chip-cli` tool/op/setup/sketch/vector commands through canonical domain builders and parsers (`CutterKind::from_slug`, `CutterGeometry::default_for_kind`, `OperationKind::parse_slug`, `StrategyParams::set_stepover`, `BoxAnchor27::parse`, `HeightSpec::parse`, `WorkOffsetSlot::parse`, `DisplayUnit::parse`, `VectorImportUnits::parse`), achieving 100% parsing and error-rejection parity with `chip-mcp`.
    - Drives CLI built-in sample generation and tutorial listings dynamically from `chip_demos::SampleId` / `SAMPLE_CATALOG` (eliminating hardcoded lists and gallery slug drift), and extends `chipcutter verify-gcode --json` `parse_summary` with optional `wcs_origin_hint`, `safe_clearance_z_mm`, and `safe_retract_z_mm` fields while preserving `size_of::<Cli>() <= 64` and `cli_docs_parity` / `cli_skill_parity`.
+
+---
+
+## Phase 52 (Completed — p52-m3–p52-m4) — Segmented STL/Mesh 2.5D Feature Inspection in `chipcutter inspect`
+
+- **CLI `inspect` Mesh 2.5D Feature Reporting (`crates/chip-cli/src/commands/inspect.rs`, `p52-m4`):**
+  - Loads `.stl`, `.obj`, and `.3mf` inputs via `chip_cad::load_mesh_cad_document` (with automatic 2.5D feature extraction enabled by default) and extends both human-readable terminal output and `--json` payloads with extracted `face_count`, `planar_faces`, `horizontal_planar_faces`, `vertical_planar_faces`, `internal_hole_faces`, `external_cylinder_faces`, `logical_hole_count`, `loop_count`, `edge_count`, `line_edges`, `arc_edges`, `other_edges`, `internal_holes[]`, and `external_cylinders[]` (each reporting `face_id`, `diameter_mm`, `center_mm`, `axis`, and `is_internal`) while preserving 100% backward compatibility for all existing mesh topology/bounds fields and `schema_version = 3` `.chip.toml` manifests.

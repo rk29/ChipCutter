@@ -1,4 +1,4 @@
-@ignore @cam @pocket
+@cam @pocket
 Feature: Open 2D Pocket from a Single Vertical Face
   As a CNC Machinist
   I want to select a single vertical planar or cylindrical face for a 2D Pocket or 2D Adaptive operation without creating a closed sketch loop

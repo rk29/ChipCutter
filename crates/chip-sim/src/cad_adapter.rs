@@ -1,7 +1,7 @@
 //! Thin CAD/CAM -> `chip-stock` geometric adapter isolating `chip-cad` and `chip-cam` types
 //! from the pure volumetric `chip-stock` kernels.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use chip_bvh::TriMesh3D;
 use chip_cad::{BodyId, CadDocument, SurfaceKind, is_mesh_face_sentinel};
@@ -114,11 +114,12 @@ fn collect_analytic_horiz_faces(
     upward_only: bool,
 ) -> (Vec<AnalyticHorizFace>, Vec<bool>) {
     let include_body = |bid: BodyId| target_bodies.is_empty() || target_bodies.contains(&bid);
+    let mesh_body_ids: HashSet<BodyId> = doc.meshes.iter().map(|m| m.id).collect();
     let mut horiz_faces: Vec<AnalyticHorizFace> = Vec::new();
     let mut handled_horiz_face_ids = vec![false; doc.faces.len()];
 
     for face in &doc.faces {
-        if !include_body(face.body_id) {
+        if !include_body(face.body_id) || mesh_body_ids.contains(&face.body_id) {
             continue;
         }
         if let SurfaceKind::Plane { normal, .. } = face.surface {
@@ -181,13 +182,14 @@ pub fn extract_heightfield_target_from_cad(
     target_bodies: &[BodyId],
 ) -> (Vec<AnalyticHorizFace>, Vec<TargetTriangle>) {
     let include_body = |bid: BodyId| target_bodies.is_empty() || target_bodies.contains(&bid);
+    let mesh_body_ids: HashSet<BodyId> = doc.meshes.iter().map(|m| m.id).collect();
     let (horiz_faces, handled_horiz_face_ids) =
         collect_analytic_horiz_faces(doc, setup, target_bodies, true);
 
     let mut triangles: Vec<TargetTriangle> = Vec::new();
 
     // 1. Sloped / conical / toroidal / freeform STEP B-Rep triangles (strictly filtered by body_id;
-    //    skip all per-mesh pick sentinel FaceIds since `doc.meshes` are iterated below)
+    //    skip mesh sentinel FaceIds AND segmented mesh body faces since `doc.meshes` are iterated below)
     for tri in &doc.render_mesh.pick_triangles {
         if is_mesh_face_sentinel(tri.face_id) {
             continue;
@@ -199,7 +201,7 @@ pub fn extract_heightfield_target_from_cad(
         let Some(face) = doc.face(tri.face_id) else {
             continue;
         };
-        if !include_body(face.body_id) {
+        if !include_body(face.body_id) || mesh_body_ids.contains(&face.body_id) {
             continue;
         }
         let v0 = setup.frame.world_to_local_point(tri.v0_mm);
@@ -261,6 +263,7 @@ pub fn extract_tridexel_target_from_cad(
         return None;
     }
     let include_body = |bid: BodyId| target_bodies.is_empty() || target_bodies.contains(&bid);
+    let mesh_body_ids: HashSet<BodyId> = doc.meshes.iter().map(|m| m.id).collect();
 
     // 1. Collect horizontal B-Rep planar faces (`±Z`) analytically for exact Z-ray hole/island cuts
     let (horiz_faces, handled_horiz_face_ids) =
@@ -269,7 +272,8 @@ pub fn extract_tridexel_target_from_cad(
     let mut tris_wcs_all: Vec<[DVec3; 3]> = Vec::new();
     let mut tris_wcs_z: Vec<[DVec3; 3]> = Vec::new();
 
-    // 2. STEP B-Rep `pick_triangles` (skip all per-mesh pick sentinel IDs so `doc.meshes` are filtered below)
+    // 2. STEP B-Rep `pick_triangles` (skip mesh sentinel IDs AND segmented mesh body faces so
+    //    `doc.meshes` are never double-counted below)
     for tri in &doc.render_mesh.pick_triangles {
         if is_mesh_face_sentinel(tri.face_id) {
             continue;
@@ -277,7 +281,7 @@ pub fn extract_tridexel_target_from_cad(
         let Some(face) = doc.face(tri.face_id) else {
             continue;
         };
-        if !include_body(face.body_id) {
+        if !include_body(face.body_id) || mesh_body_ids.contains(&face.body_id) {
             continue;
         }
         let v0 = setup.frame.world_to_local_point(tri.v0_mm);
@@ -366,10 +370,11 @@ impl TargetPartLocator {
         target_bodies: &[BodyId],
     ) -> Self {
         let include_body = |bid: BodyId| target_bodies.is_empty() || target_bodies.contains(&bid);
+        let mesh_body_ids: HashSet<BodyId> = doc.meshes.iter().map(|m| m.id).collect();
         let mut by_body: BTreeMap<BodyId, TargetPartEntry> = BTreeMap::new();
 
         for body in &doc.bodies {
-            if !include_body(body.id) {
+            if !include_body(body.id) || mesh_body_ids.contains(&body.id) {
                 continue;
             }
             let part_name = doc
@@ -741,5 +746,89 @@ mod tests {
         // 4. TriMesh3D target adapter filters `doc.meshes` identically!
         let cyl_mesh = extract_target_trimesh_from_cad(&doc, &setup, &[BodyId(1)]).unwrap();
         assert_eq!(cyl_mesh.len(), 12);
+    }
+
+    #[test]
+    fn segmented_stl_mesh_with_extracted_faces_skips_analytic_circle_fit_and_avoids_double_counting()
+     {
+        use chip_cad::{MeshImportOptions, load_mesh_cad_document};
+
+        // Build a watertight binary STL of a 20 × 20 × 10 mm prism (12 triangles) and load it
+        // with feature extraction enabled (`extract_features = true`) so `doc.faces` contains real
+        // `FaceId(0..N)` planar patches alongside `doc.meshes[0]`.
+        let box_body = make_box_mesh_body(
+            BodyId(0),
+            "Segmented Box",
+            DVec3::new(0.0, 0.0, -10.0),
+            DVec3::new(20.0, 20.0, 0.0),
+        );
+        let mut stl_bytes = vec![0u8; 80];
+        stl_bytes.extend_from_slice(&(box_body.triangles.len() as u32).to_le_bytes());
+        for tri in &box_body.triangles {
+            for c in [tri.normal.x, tri.normal.y, tri.normal.z] {
+                stl_bytes.extend_from_slice(&(c as f32).to_le_bytes());
+            }
+            for idx in tri.indices {
+                let v = box_body.vertices_mm[idx as usize];
+                for c in [v.x, v.y, v.z] {
+                    stl_bytes.extend_from_slice(&(c as f32).to_le_bytes());
+                }
+            }
+            stl_bytes.extend_from_slice(&0u16.to_le_bytes());
+        }
+
+        let doc = load_mesh_cad_document(
+            "segmented_box.stl",
+            &stl_bytes,
+            &MeshImportOptions {
+                extract_features: true,
+                ..MeshImportOptions::default()
+            },
+        )
+        .expect("segmented STL import succeeds");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(
+            !doc.faces.is_empty(),
+            "segmented STL must populate doc.faces"
+        );
+
+        let aabb = doc.aabb_mm;
+        let setup = ResolvedSetup {
+            frame: RigidFrame3::IDENTITY,
+            model_pose: RigidFrame3::IDENTITY,
+            model_aabb_wcs: aabb,
+            stock: ResolvedStockGeometry::axis_aligned_box(aabb),
+            rotary: None,
+            clearance_z_wcs: 15.0,
+            retract_z_wcs: 5.0,
+            fixture_plate_wcs_shift_xy_mm: chip_math::DVec2::ZERO,
+            probed_pin_datum: None,
+        };
+
+        // Heightfield adapter must NOT promote segmented STL faces into analytic circle-fitted
+        // `horiz_faces`, and must emit exactly the 12 triangles from `doc.meshes[0]` (zero
+        // double-counting against `pick_triangles`).
+        let (hf_horiz, hf_tris) = extract_heightfield_target_from_cad(&doc, &setup, &[]);
+        assert!(
+            hf_horiz.is_empty(),
+            "segmented STL faces must not become analytic B-Rep horiz_faces"
+        );
+        assert_eq!(
+            hf_tris.len(),
+            doc.meshes[0].triangles.len(),
+            "segmented STL triangles must be emitted once, not double-counted"
+        );
+
+        // TriDexel adapter must produce the exact ~4,000 mm³ solid without double-counting parity
+        // cancellation from duplicate triangles.
+        let stock_spec = stock_shape_spec_from_cam(&setup.stock);
+        let td_template =
+            TriDexelStock::from_stock_spec(&stock_spec, SimResolution::Standard).unwrap();
+        let td = extract_tridexel_target_from_cad(&doc, &setup, &[], &td_template).unwrap();
+        assert!(
+            (td.compute_volume_mm3() - 4_000.0).abs() < 120.0,
+            "segmented STL TriDexel target vol expected ~4000, got {:.1}",
+            td.compute_volume_mm3()
+        );
     }
 }
