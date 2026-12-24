@@ -22,10 +22,15 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from typing import Any, Mapping, Sequence
+from urllib.parse import quote, urlsplit
 
 
-CATALOG_SCHEMA_VERSION = 1
+CATALOG_SCHEMA_VERSION = 2
+GRAPH_PAYLOAD_VERSION = 3
+DEFAULT_GITHUB_REPO = "https://github.com/rk29/ChipCutter"
+DEFAULT_GIT_REF = "main"
 
 KIND_TO_INT: dict[str, int] = {"given": 0, "when": 1, "then": 2}
 INT_TO_KIND: tuple[str, ...] = ("given", "when", "then")
@@ -34,6 +39,8 @@ MODE_TO_INT: dict[str, int] = {"active": 0, "ignored": 1, "disabled": 2}
 INT_TO_MODE: tuple[str, ...] = ("active", "ignored", "disabled")
 
 _SCRIPT_TAG_OPEN_RE = re.compile(r"<(script)", re.IGNORECASE)
+_UNSAFE_URL_CHARS = frozenset("'\"<>`\\")
+_GIT_REF_RE = re.compile(r"^[A-Za-z0-9._/@+-]+$")
 
 
 class CatalogLoadError(ValueError):
@@ -42,11 +49,13 @@ class CatalogLoadError(ValueError):
 
 @dataclass(frozen=True)
 class StepRecord:
-    """A single resolved Gherkin step with effective phase, exact text, and Rust template."""
+    """A single resolved Gherkin step with phase, exact text, Rust template, and source location."""
 
     kind: str
     text: str
     template: str
+    source_file: str | None = None
+    source_line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +71,7 @@ class ScenarioRecord:
     execution_mode: str
     tags: tuple[str, ...]
     steps: tuple[StepRecord, ...]
+    scenario_line: int = 1
     outline_name: str | None = None
     example_row: int | None = None
 
@@ -81,6 +91,147 @@ class TrieNode:
             self.children.values(),
             key=lambda n: (-n.count, KIND_TO_INT.get(n.kind, 9), n.text),
         )
+
+
+# ---------------------------------------------------------------------------
+# Deterministic GitHub Repository & Source Blob URL Resolution
+# ---------------------------------------------------------------------------
+
+
+def _has_unsafe_url_chars(value: str) -> bool:
+    for ch in value:
+        if ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F or ch in _UNSAFE_URL_CHARS:
+            return True
+    return False
+
+
+def normalize_and_validate_github_repo(url: str) -> str:
+    """Validate and normalize an outbound GitHub repository URL (`https://` or `http://`)."""
+    if not isinstance(url, str) or not url:
+        raise ValueError("GitHub repository URL must be a non-empty string")
+    if _has_unsafe_url_chars(url):
+        raise ValueError(
+            f"GitHub repository URL contains unsafe or whitespace characters: {url!r}"
+        )
+
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http"):
+        raise ValueError(
+            f"GitHub repository URL must use https:// or http:// scheme, got {url!r}"
+        )
+    if not parsed.netloc:
+        raise ValueError(f"GitHub repository URL is missing host: {url!r}")
+    if parsed.query or parsed.fragment:
+        raise ValueError(
+            f"GitHub repository URL must not include query or fragment: {url!r}"
+        )
+
+    path = parsed.path.rstrip("/")
+    if path.endswith(".git"):
+        path = path[:-4].rstrip("/")
+    if not path or path == "/":
+        raise ValueError(
+            f"GitHub repository URL must include owner/repo path: {url!r}"
+        )
+    if ".." in path.split("/"):
+        raise ValueError(
+            f"GitHub repository URL path must not contain '..': {url!r}"
+        )
+
+    return f"{scheme}://{parsed.netloc}{path}"
+
+
+def validate_git_ref(git_ref: str) -> str:
+    """Validate a git branch, tag, or commit ref embedded in GitHub blob URLs."""
+    if not isinstance(git_ref, str) or not git_ref:
+        raise ValueError("git ref must be a non-empty string")
+    if _has_unsafe_url_chars(git_ref):
+        raise ValueError(f"git ref contains unsafe or whitespace characters: {git_ref!r}")
+    if (
+        not _GIT_REF_RE.fullmatch(git_ref)
+        or ".." in git_ref
+        or git_ref.startswith("/")
+        or git_ref.endswith("/")
+    ):
+        raise ValueError(f"Invalid git ref for GitHub blob URL: {git_ref!r}")
+    return git_ref
+
+
+def resolve_default_github_repo(repo_root: Path) -> str:
+    """Resolve the canonical GitHub repository URL from workspace `Cargo.toml`.
+
+    Never inspects local `git remote` URLs so `--check` remains 100% deterministic across
+    local mirrors, forks, and CI clones.
+    """
+    cargo_toml = repo_root / "Cargo.toml"
+    if cargo_toml.is_file():
+        try:
+            doc = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            doc = {}
+        ws_pkg = doc.get("workspace", {}).get("package", {})
+        if isinstance(ws_pkg, Mapping):
+            raw_repo = ws_pkg.get("repository")
+            if isinstance(raw_repo, str) and raw_repo.strip():
+                try:
+                    return normalize_and_validate_github_repo(raw_repo.strip())
+                except ValueError:
+                    pass
+    return DEFAULT_GITHUB_REPO
+
+
+def build_repo_blob_base(
+    github_repo: str = DEFAULT_GITHUB_REPO,
+    git_ref: str = DEFAULT_GIT_REF,
+) -> str:
+    """Build `<normalized_repo>/blob/<encoded_ref>` deterministically."""
+    repo_url = normalize_and_validate_github_repo(github_repo)
+    ref = validate_git_ref(git_ref)
+    return f"{repo_url}/blob/{quote(ref, safe='/@._+-')}"
+
+
+def _validate_rel_posix_path(raw_path: str, *, field_name: str, context: str) -> str:
+    if not isinstance(raw_path, str) or not raw_path or raw_path.strip() != raw_path:
+        raise CatalogLoadError(
+            f"{context} has missing/invalid `{field_name}`: {raw_path!r}"
+        )
+    if "\\" in raw_path or raw_path.startswith("/"):
+        raise CatalogLoadError(
+            f"{context} `{field_name}` must be a relative POSIX path: {raw_path!r}"
+        )
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_path):
+        raise CatalogLoadError(
+            f"{context} `{field_name}` contains control characters: {raw_path!r}"
+        )
+    segments = raw_path.split("/")
+    if any(seg in ("", ".", "..") for seg in segments):
+        raise CatalogLoadError(
+            f"{context} `{field_name}` contains disallowed path segment: {raw_path!r}"
+        )
+    if ":" in segments[0]:
+        raise CatalogLoadError(
+            f"{context} `{field_name}` must not start with a drive/scheme prefix: {raw_path!r}"
+        )
+    return raw_path
+
+
+def build_github_source_url(
+    repo_blob_base: str,
+    rel_posix_path: str,
+    line: int | None = None,
+) -> str:
+    """Construct a safely encoded GitHub blob URL with optional `#L<line>` anchor."""
+    clean_path = _validate_rel_posix_path(
+        rel_posix_path, field_name="path", context="GitHub source URL"
+    )
+    encoded_path = quote(clean_path, safe="/")
+    url = f"{repo_blob_base.rstrip('/')}/{encoded_path}"
+    if line is not None:
+        if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+            raise ValueError(f"Line number must be a positive integer, got {line!r}")
+        url = f"{url}#L{line}"
+    return url
 
 
 # ---------------------------------------------------------------------------
@@ -147,6 +298,7 @@ def parse_catalog_data(raw: Any) -> list[ScenarioRecord]:
 
         sc_id = entry.get("id")
         file_path = entry.get("file_path")
+        scenario_line = entry.get("scenario_line")
         feature_name = entry.get("feature_name")
         scenario_name = entry.get("scenario_name")
         mode = entry.get("execution_mode")
@@ -159,6 +311,14 @@ def parse_catalog_data(raw: Any) -> list[ScenarioRecord]:
             raise CatalogLoadError(f"Scenario #{idx} has missing/empty `id`")
         if not isinstance(file_path, str) or not file_path.strip():
             raise CatalogLoadError(f"Scenario `{sc_id}` has missing/empty `file_path`")
+        if (
+            isinstance(scenario_line, bool)
+            or not isinstance(scenario_line, int)
+            or scenario_line < 1
+        ):
+            raise CatalogLoadError(
+                f"Scenario `{sc_id}` `scenario_line` must be a positive integer, got {scenario_line!r}"
+            )
         if not isinstance(feature_name, str) or not feature_name.strip():
             raise CatalogLoadError(f"Scenario `{sc_id}` has missing/empty `feature_name`")
         if not isinstance(scenario_name, str) or not scenario_name.strip():
@@ -180,6 +340,12 @@ def parse_catalog_data(raw: Any) -> list[ScenarioRecord]:
                 f"Scenario `{sc_id}` `example_row` must be a positive integer or null"
             )
 
+        file_posix = _validate_rel_posix_path(
+            file_path.replace("\\", "/"),
+            field_name="file_path",
+            context=f"Scenario `{sc_id}`",
+        )
+
         steps: list[StepRecord] = []
         for s_idx, raw_step in enumerate(raw_steps):
             if not isinstance(raw_step, Mapping):
@@ -189,6 +355,8 @@ def parse_catalog_data(raw: Any) -> list[ScenarioRecord]:
             raw_kind = raw_step.get("kind")
             raw_text = raw_step.get("text")
             raw_template = raw_step.get("template")
+            raw_source_file = raw_step.get("source_file")
+            raw_source_line = raw_step.get("source_line")
             if not isinstance(raw_kind, str):
                 raise CatalogLoadError(
                     f"Scenario `{sc_id}` step #{s_idx} has non-string `kind`"
@@ -210,9 +378,40 @@ def parse_catalog_data(raw: Any) -> list[ScenarioRecord]:
                 raise CatalogLoadError(
                     f"Scenario `{sc_id}` step #{s_idx} has invalid `template`: {raw_template!r}"
                 )
-            steps.append(StepRecord(kind=kind, text=raw_text.strip(), template=template))
 
-        file_posix = file_path.replace("\\", "/")
+            if raw_source_file is None:
+                if raw_source_line is not None:
+                    raise CatalogLoadError(
+                        f"Scenario `{sc_id}` step #{s_idx} has `source_line` ({raw_source_line!r}) without `source_file`"
+                    )
+                source_file: str | None = None
+                source_line: int | None = None
+            else:
+                source_file = _validate_rel_posix_path(
+                    raw_source_file,
+                    field_name="source_file",
+                    context=f"Scenario `{sc_id}` step #{s_idx}",
+                )
+                if (
+                    isinstance(raw_source_line, bool)
+                    or not isinstance(raw_source_line, int)
+                    or raw_source_line < 1
+                ):
+                    raise CatalogLoadError(
+                        f"Scenario `{sc_id}` step #{s_idx} has invalid `source_line` for `{source_file}`: {raw_source_line!r}"
+                    )
+                source_line = raw_source_line
+
+            steps.append(
+                StepRecord(
+                    kind=kind,
+                    text=raw_text.strip(),
+                    template=template,
+                    source_file=source_file,
+                    source_line=source_line,
+                )
+            )
+
         rel_path = _normalize_rel_path(file_posix)
         domain = _extract_domain(rel_path)
         tags = _dedupe_tags_preserve_order(raw_tags)
@@ -228,6 +427,7 @@ def parse_catalog_data(raw: Any) -> list[ScenarioRecord]:
                 execution_mode=mode,
                 tags=tags,
                 steps=tuple(steps),
+                scenario_line=scenario_line,
                 outline_name=outline_name,
                 example_row=example_row,
             )
@@ -355,11 +555,11 @@ def fetch_catalog_from_bdd_report(
         if proc.returncode == 0:
             try:
                 raw = json.loads(proc.stdout)
-            except json.JSONDecodeError as exc:
-                raise CatalogLoadError(
-                    f"Invalid JSON from {fresh_bin} --catalog-json: {exc}"
-                ) from exc
-            return parse_catalog_data(raw)
+                return parse_catalog_data(raw)
+            except (json.JSONDecodeError, CatalogLoadError):
+                # Shared CARGO_TARGET_DIR may hold a binary from another worktree/schema;
+                # fall back cleanly to compiling/running from `repo_root`.
+                pass
 
     # Fallback: build/run `bdd-report --catalog-json` via Cargo using the worktree-safe pattern.
     run_env = os.environ.copy()
@@ -543,8 +743,24 @@ def verify_trie_invariants(root: TrieNode, expected_total: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def build_graph_payload(scenarios: Sequence[ScenarioRecord]) -> dict[str, Any]:
-    """Build a compact, deterministic deduplicated JSON payload for the HTML app."""
+def build_graph_payload(
+    scenarios: Sequence[ScenarioRecord],
+    *,
+    github_repo: str = DEFAULT_GITHUB_REPO,
+    git_ref: str = DEFAULT_GIT_REF,
+) -> dict[str, Any]:
+    """Build a compact, deterministic deduplicated JSON payload for the HTML app.
+
+    Payload schema `version = 3`:
+    - `repoBlobBase`: validated `<github_repo>/blob/<git_ref>` prefix for outbound source links
+    - `sourceFiles`: sorted deduplicated repo-relative Rust step implementation paths
+    - `steps`: `[kind_int, text, template_idx, source_file_idx, source_line]`
+      (`-1, 0` for unbound steps without Rust registration provenance)
+    - `scenarios`: `[id, feature_idx, title, mode_int, tag_idxs, step_idxs, scenario_line]`
+      with optional trailing `example_row` (index 7) when expanded from `Scenario Outline:`
+    """
+    repo_blob_base = build_repo_blob_base(github_repo, git_ref)
+
     domains_sorted = sorted({sc.domain for sc in scenarios})
     domain_idx = {d: i for i, d in enumerate(domains_sorted)}
 
@@ -565,14 +781,28 @@ def build_graph_payload(scenarios: Sequence[ScenarioRecord]) -> dict[str, Any]:
     templates_sorted = sorted({st.template for sc in scenarios for st in sc.steps})
     template_idx = {tpl: i for i, tpl in enumerate(templates_sorted)}
 
-    steps_set: set[tuple[int, str, int]] = set()
+    source_files_sorted = sorted(
+        {
+            st.source_file
+            for sc in scenarios
+            for st in sc.steps
+            if st.source_file is not None
+        }
+    )
+    source_file_idx = {sf: i for i, sf in enumerate(source_files_sorted)}
+
+    steps_set: set[tuple[int, str, int, int, int]] = set()
     for sc in scenarios:
         for st in sc.steps:
-            steps_set.add((KIND_TO_INT[st.kind], st.text, template_idx[st.template]))
-    steps_sorted = sorted(steps_set, key=lambda triple: (triple[0], triple[1], triple[2]))
-    step_idx = {triple: i for i, triple in enumerate(steps_sorted)}
+            sf_i = source_file_idx[st.source_file] if st.source_file is not None else -1
+            sl = st.source_line if st.source_line is not None else 0
+            steps_set.add((KIND_TO_INT[st.kind], st.text, template_idx[st.template], sf_i, sl))
+    steps_sorted = sorted(
+        steps_set, key=lambda tup: (tup[0], tup[1], tup[2], tup[3], tup[4])
+    )
+    step_idx = {tup: i for i, tup in enumerate(steps_sorted)}
     steps_table: list[list[Any]] = [
-        [k_int, txt, tpl_i] for (k_int, txt, tpl_i) in steps_sorted
+        [k_int, txt, tpl_i, sf_i, sl] for (k_int, txt, tpl_i, sf_i, sl) in steps_sorted
     ]
 
     scenarios_table: list[list[Any]] = []
@@ -584,9 +814,18 @@ def build_graph_payload(scenarios: Sequence[ScenarioRecord]) -> dict[str, Any]:
             MODE_TO_INT[sc.execution_mode],
             [tag_idx[t] for t in sc.tags],
             [
-                step_idx[(KIND_TO_INT[st.kind], st.text, template_idx[st.template])]
+                step_idx[
+                    (
+                        KIND_TO_INT[st.kind],
+                        st.text,
+                        template_idx[st.template],
+                        source_file_idx[st.source_file] if st.source_file is not None else -1,
+                        st.source_line if st.source_line is not None else 0,
+                    )
+                ]
                 for st in sc.steps
             ],
+            sc.scenario_line,
         ]
         if sc.example_row is not None:
             row.append(sc.example_row)
@@ -603,7 +842,8 @@ def build_graph_payload(scenarios: Sequence[ScenarioRecord]) -> dict[str, Any]:
     }
 
     return {
-        "version": 2,
+        "version": GRAPH_PAYLOAD_VERSION,
+        "repoBlobBase": repo_blob_base,
         "summary": {
             "featureFiles": len(feature_paths_sorted),
             "totalScenarios": len(scenarios),
@@ -613,11 +853,13 @@ def build_graph_payload(scenarios: Sequence[ScenarioRecord]) -> dict[str, Any]:
             "totalStepInstances": total_step_instances,
             "uniqueSteps": len(steps_table),
             "uniqueTemplates": len(unique_template_pairs),
+            "uniqueSourceFiles": len(source_files_sorted),
         },
         "domains": domains_sorted,
         "features": features_table,
         "tags": tags_sorted,
         "templates": templates_sorted,
+        "sourceFiles": source_files_sorted,
         "steps": steps_table,
         "scenarios": scenarios_table,
     }
@@ -1503,6 +1745,19 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 11px;
     color: var(--text-muted);
   }
+  .tooltip-source {
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--given);
+    word-break: break-all;
+  }
+  .tooltip-source.unbound {
+    color: var(--text-dim);
+    font-style: italic;
+  }
 
   /* Right Detail Inspector */
   .inspector {
@@ -1662,6 +1917,172 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .template-hint strong {
     color: var(--given);
     font-weight: 600;
+  }
+
+  .source-link-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 8px;
+    margin-bottom: 10px;
+  }
+
+  .source-link-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-dim);
+    flex-shrink: 0;
+  }
+
+  .ext-link-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-decoration: none;
+    color: var(--given);
+    background: var(--given-bg);
+    border: 1px solid var(--given-border);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    max-width: 100%;
+    min-width: 0;
+    transition: filter 0.12s ease, border-color 0.12s ease;
+  }
+
+  .ext-link-pill:hover {
+    filter: brightness(1.12);
+    border-color: var(--given);
+  }
+
+  .ext-link-pill code {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 210px;
+  }
+
+  .source-unbound-note {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-dim);
+    font-style: italic;
+  }
+
+  .rs-badge-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    text-decoration: none;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-muted);
+    flex-shrink: 0;
+    line-height: 1.3;
+    transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+  }
+
+  .rs-badge-link:hover {
+    border-color: var(--given-border);
+    color: var(--given);
+    background: var(--given-bg);
+  }
+
+  .branch-item-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .ext-link-anchor {
+    text-decoration: none;
+    color: var(--then);
+    border-color: var(--then-border);
+    background: var(--then-bg);
+    font-weight: 600;
+  }
+
+  .ext-link-anchor:hover {
+    filter: brightness(1.12);
+    border-color: var(--then);
+  }
+
+  .scenario-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .ext-link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    text-decoration: none;
+    border: 1px solid var(--then-border);
+    background: var(--then-bg);
+    color: var(--then);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    flex-shrink: 0;
+    white-space: nowrap;
+    transition: filter 0.12s ease, border-color 0.12s ease;
+  }
+
+  .ext-link-btn:hover {
+    filter: brightness(1.14);
+    border-color: var(--then);
+  }
+
+  .feature-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg-input);
+  }
+
+  .feature-row-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .feature-row-path {
+    font-family: var(--mono);
+    font-size: 10.8px;
+    color: var(--text);
+    word-break: break-all;
+  }
+
+  .feature-row-sub {
+    font-size: 10.5px;
+    color: var(--text-dim);
+    margin-top: 1px;
   }
 
   .trail-list, .branch-list, .scenario-list {
@@ -1967,6 +2388,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div class="trace-banner" id="trace-banner">
           <span class="trace-dot"></span>
           <span class="trace-title" id="trace-banner-title"></span>
+          <a class="btn ext-link-anchor" id="link-trace-feature" target="_blank" rel="noopener noreferrer" style="padding: 3px 8px; display: none;" title="Open traced scenario .feature line on GitHub">View .feature ↗</a>
           <button class="btn" id="btn-copy-trace-link" style="padding: 3px 8px;" title="Copy direct shareable URL for this scenario">Copy link</button>
           <button class="btn" id="btn-clear-trace" style="padding: 3px 8px;">Clear trace</button>
         </div>
@@ -2017,6 +2439,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   const KIND_NAMES = ["given", "when", "then"];
   const KIND_LABELS = ["GIVEN", "WHEN", "THEN"];
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const REPO_BLOB_BASE = typeof DATA.repoBlobBase === "string" ? DATA.repoBlobBase : "";
+  const SOURCE_FILES = Array.isArray(DATA.sourceFiles) ? DATA.sourceFiles : [];
 
   // Layout geometry constants
   const NODE_W = 344;
@@ -2029,13 +2453,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   const PAD_X = 36;
   const PAD_Y = 58;
 
-  // Hydrate scenario lookup helpers from compact Rust-backed payload
+  // Hydrate scenario lookup helpers from compact Rust-backed payload (v3):
+  // scenarios[i] = [id, feat_idx, title, mode, tag_idxs, step_idxs, scenario_line, optional_example_row]
   const ALL_SCENARIOS = DATA.scenarios.map((row, idx) => {
     const id = row[0];
     const feat = DATA.features[row[1]];
     const domain = DATA.domains[feat[2]];
     const tags = row[4].map(ti => DATA.tags[ti]);
-    const exampleRow = row.length > 6 ? row[6] : null;
+    const scenarioLine = typeof row[6] === "number" && row[6] >= 1 ? row[6] : 1;
+    const exampleRow = row.length > 7 ? row[7] : null;
     return {
       idx,
       id,
@@ -2047,6 +2473,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       tagIndices: row[4],
       tags,
       stepIndices: row[5],
+      scenarioLine,
       exampleRow,
       searchBlob: (
         id + "\n" + row[2] + "\n" + feat[0] + "\n" + feat[1] + "\n" + tags.join(" ")
@@ -2142,6 +2569,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   const hudHint = document.getElementById("hud-hint");
   const traceBanner = document.getElementById("trace-banner");
   const traceBannerTitle = document.getElementById("trace-banner-title");
+  const linkTraceFeature = document.getElementById("link-trace-feature");
   const btnCopyTraceLink = document.getElementById("btn-copy-trace-link");
   const noticeBanner = document.getElementById("notice-banner");
   const noticeBannerText = document.getElementById("notice-banner-text");
@@ -2156,6 +2584,50 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function encodeRepoPath(relPath) {
+    return String(relPath)
+      .split("/")
+      .map(seg => encodeURIComponent(seg))
+      .join("/");
+  }
+
+  function buildGithubBlobUrl(relPath, line) {
+    if (!REPO_BLOB_BASE || !relPath) return null;
+    const baseUrl = `${REPO_BLOB_BASE}/${encodeRepoPath(relPath)}`;
+    if (typeof line === "number" && Number.isInteger(line) && line >= 1) {
+      return `${baseUrl}#L${line}`;
+    }
+    return baseUrl;
+  }
+
+  function formatShortRustPath(sourceFile, sourceLine) {
+    if (!sourceFile) return "";
+    const stripped = sourceFile.startsWith("crates/chip-bdd/src/")
+      ? sourceFile.slice("crates/chip-bdd/src/".length)
+      : sourceFile;
+    return typeof sourceLine === "number" && sourceLine >= 1
+      ? `${stripped}:${sourceLine}`
+      : stripped;
+  }
+
+  function getNodeSourceLocation(node) {
+    if (!node || node.isEndMarker || node.sourceConflict) return null;
+    if (
+      typeof node.sourceFileIdx !== "number" ||
+      node.sourceFileIdx < 0 ||
+      node.sourceFileIdx >= SOURCE_FILES.length
+    ) {
+      return null;
+    }
+    if (typeof node.sourceLine !== "number" || node.sourceLine < 1) {
+      return null;
+    }
+    return {
+      file: SOURCE_FILES[node.sourceFileIdx],
+      line: node.sourceLine,
+    };
   }
 
   function svgElCreate(tag, attrs) {
@@ -2558,6 +3030,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const st = DATA.steps[sIdx];
         const kind = st[0];
         const tpl = DATA.templates[st[2]];
+        const srcFileIdx = st.length > 3 ? st[3] : -1;
+        const srcLine = st.length > 4 ? st[4] : 0;
         const text = state.groupByTemplate ? tpl : st[1];
         const key = kind + "|" + text;
         let child = node.childrenMap.get(key);
@@ -2570,6 +3044,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
             kind,
             text,
             template: tpl,
+            sourceFileIdx: srcFileIdx,
+            sourceLine: srcLine,
+            sourceConflict: false,
             stepKey: key,
             count: 0,
             globalCount: 0,
@@ -2582,6 +3059,13 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           };
           node.childrenMap.set(key, child);
           nodeById.set(id, child);
+        } else if (srcFileIdx >= 0 && srcLine >= 1) {
+          if (child.sourceFileIdx < 0) {
+            child.sourceFileIdx = srcFileIdx;
+            child.sourceLine = srcLine;
+          } else if (child.sourceFileIdx !== srcFileIdx || child.sourceLine !== srcLine) {
+            child.sourceConflict = true;
+          }
         }
         child.count++;
         child.scenarioIndices.push(sc.idx);
@@ -2838,8 +3322,19 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (state.tracedScenarioIdx !== null) {
       const sc = ALL_SCENARIOS[state.tracedScenarioIdx];
       traceBannerTitle.textContent = `Tracing (${sc.stepIndices.length} steps): ${sc.title}`;
+      const traceFeatureUrl = buildGithubBlobUrl(sc.featurePath, sc.scenarioLine);
+      if (traceFeatureUrl) {
+        linkTraceFeature.href = traceFeatureUrl;
+        linkTraceFeature.title = `Open ${sc.featurePath}:${sc.scenarioLine} on GitHub`;
+        linkTraceFeature.style.display = "inline-flex";
+      } else {
+        linkTraceFeature.removeAttribute("href");
+        linkTraceFeature.style.display = "none";
+      }
       traceBanner.classList.add("visible");
     } else {
+      linkTraceFeature.removeAttribute("href");
+      linkTraceFeature.style.display = "none";
       traceBanner.classList.remove("visible");
     }
 
@@ -3492,6 +3987,16 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     const continuing = node.count - node.terminalScenarios.length;
     const otherCnt = !node.isEndMarker ? (node.otherCount || 0) : 0;
     const globalCnt = !node.isEndMarker ? (node.globalCount || node.count) : node.count;
+    const srcLoc = !node.isEndMarker ? getNodeSourceLocation(node) : null;
+    const implHtml = !node.isEndMarker
+      ? srcLoc
+        ? `<div class="tooltip-source">Impl: ${escapeHtml(srcLoc.file)}:${srcLoc.line}</div>`
+        : `<div class="tooltip-source unbound">${
+            node.sourceConflict
+              ? "Impl: Multiple Rust bindings"
+              : "Impl: Unbound (@ignore)"
+          }</div>`
+      : "";
     tooltipEl.innerHTML =
       `<div class="tooltip-head">` +
         `<span class="step-badge ${kindKey}">${kindLbl}</span>` +
@@ -3509,7 +4014,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         ? `<div class="tooltip-stats" style="margin-top:4px;color:var(--other);">` +
             `<span>Used in +${otherCnt} other scenario${otherCnt === 1 ? "" : "s"} outside this branch (${globalCnt} total across filtered suite)</span>` +
           `</div>`
-        : "");
+        : "") +
+      implHtml;
     tooltipEl.classList.add("visible");
     moveTooltip(ev);
   }
@@ -3627,6 +4133,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     let html = "";
 
     // Selected Step Header Card
+    const selectedSrc = getNodeSourceLocation(selected);
+    const selectedRustUrl = selectedSrc
+      ? buildGithubBlobUrl(selectedSrc.file, selectedSrc.line)
+      : null;
     html += `<div class="panel-card">`;
     html += `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">`;
     html += `<span class="step-badge ${kindKey}">${kindLbl} · STEP ${selected.depth + 1}</span>`;
@@ -3642,6 +4152,27 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     } else if (selected.template && selected.template !== selected.text) {
       html += `<div class="template-hint"><strong>Rust template:</strong> ${escapeHtml(selected.template)}</div>`;
     }
+    if (selectedSrc && selectedRustUrl) {
+      html +=
+        `<div class="source-link-row">` +
+          `<span class="source-link-label">Rust step</span>` +
+          `<a class="ext-link-pill" href="${escapeHtml(selectedRustUrl)}" target="_blank" rel="noopener noreferrer" title="Open ${escapeHtml(selectedSrc.file)}:${selectedSrc.line} on GitHub">` +
+            `<span>View Rust step</span>` +
+            `<code>${escapeHtml(formatShortRustPath(selectedSrc.file, selectedSrc.line))}</code>` +
+            `<span aria-hidden="true">↗</span>` +
+          `</a>` +
+        `</div>`;
+    } else {
+      html +=
+        `<div class="source-link-row">` +
+          `<span class="source-link-label">Rust step</span>` +
+          `<span class="source-unbound-note">${
+            selected.sourceConflict
+              ? "Multiple Rust bindings matched"
+              : "Unbound step (@ignore / @disabled)"
+          }</span>` +
+        `</div>`;
+    }
     html += `<div class="kpi-grid">`;
     html += `<div class="kpi"><div class="kpi-val">${selected.count}</div><div class="kpi-lbl">On this branch (${pct}%)</div></div>`;
     html += `<div class="kpi"><div class="kpi-val" style="color:var(--other);">${otherCount > 0 ? "+" + otherCount : "0"}</div><div class="kpi-lbl">Elsewhere (${globalCount} total)</div></div>`;
@@ -3656,12 +4187,18 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     for (let i = 0; i < path.length; i++) {
       const pNode = path[i];
       const pk = KIND_NAMES[pNode.kind];
+      const pSrc = getNodeSourceLocation(pNode);
+      const pUrl = pSrc ? buildGithubBlobUrl(pSrc.file, pSrc.line) : null;
+      const pRsBadge = pSrc && pUrl
+        ? `<a class="rs-badge-link" href="${escapeHtml(pUrl)}" target="_blank" rel="noopener noreferrer" data-ext-link="1" title="View Rust step: ${escapeHtml(pSrc.file)}:${pSrc.line}">rs ↗</a>`
+        : "";
       html +=
-        `<button type="button" class="trail-item${pNode.id === selected.id ? " current" : ""}" data-focus-id="${escapeHtml(pNode.id)}">` +
+        `<div class="trail-item${pNode.id === selected.id ? " current" : ""}" role="button" tabindex="0" data-focus-id="${escapeHtml(pNode.id)}">` +
           `<span class="step-badge ${pk}">${KIND_LABELS[pNode.kind]}</span>` +
           `<span class="trail-text">${escapeHtml(pNode.text)}</span>` +
+          pRsBadge +
           `<span class="count-mini">${pNode.count}</span>` +
-        `</button>`;
+        `</div>`;
     }
     html += `</div></div>`;
 
@@ -3675,15 +4212,23 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const kid = topKids[i];
         const kk = KIND_NAMES[kid.kind];
         const share = selected.count > 0 ? (kid.count / selected.count) * 100 : 0;
+        const kSrc = getNodeSourceLocation(kid);
+        const kUrl = kSrc ? buildGithubBlobUrl(kSrc.file, kSrc.line) : null;
+        const kRsBadge = kSrc && kUrl
+          ? `<a class="rs-badge-link" href="${escapeHtml(kUrl)}" target="_blank" rel="noopener noreferrer" data-ext-link="1" title="View Rust step: ${escapeHtml(kSrc.file)}:${kSrc.line}">rs ↗</a>`
+          : "";
         html +=
-          `<button type="button" class="branch-item" data-branch-id="${escapeHtml(kid.id)}">` +
+          `<div class="branch-item" role="button" tabindex="0" data-branch-id="${escapeHtml(kid.id)}">` +
             `<div class="branch-item-top">` +
               `<span class="step-badge ${kk}">${KIND_LABELS[kid.kind]}</span>` +
-              `<span class="count-mini">${kid.count} (${share.toFixed(0)}%)${kid.otherCount > 0 ? " · +" + kid.otherCount + " other" : ""}</span>` +
+              `<span class="branch-item-right">` +
+                kRsBadge +
+                `<span class="count-mini">${kid.count} (${share.toFixed(0)}%)${kid.otherCount > 0 ? " · +" + kid.otherCount + " other" : ""}</span>` +
+              `</span>` +
             `</div>` +
             `<div class="trail-text" style="font-size:12px;">${escapeHtml(kid.text)}</div>` +
             `<div class="branch-bar-track"><div class="branch-bar-fill ${kk}" style="width:${Math.max(3, share).toFixed(1)}%;"></div></div>` +
-          `</button>`;
+          `</div>`;
       }
       if (selected.children.length > 25) {
         html += `<div style="font-size:11.5px;color:var(--text-dim);text-align:center;">+ ${selected.children.length - 25} more branches in graph</div>`;
@@ -3691,7 +4236,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       html += `</div></div>`;
     }
 
-    // Matching Scenarios List (clickable to trace full path + one-click Copy link!)
+    // Matching Scenarios List (clickable to trace full path + View .feature + Copy link)
     html += `<div class="panel-card">`;
     html += `<h3>Scenarios <span>Click to trace path</span></h3>`;
     html += `<div class="tab-bar">`;
@@ -3712,13 +4257,20 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const sc = ALL_SCENARIOS[shownScenarios[i]];
         const isTraced = state.tracedScenarioIdx === sc.idx;
         const rowBadge = sc.exampleRow !== null ? ` · Row #${sc.exampleRow}` : "";
+        const featureUrl = buildGithubBlobUrl(sc.featurePath, sc.scenarioLine);
+        const viewFeatureHtml = featureUrl
+          ? `<a class="ext-link-btn" href="${escapeHtml(featureUrl)}" target="_blank" rel="noopener noreferrer" data-ext-link="1" title="Open ${escapeHtml(sc.featurePath)}:${sc.scenarioLine} on GitHub">View .feature ↗</a>`
+          : "";
         html +=
           `<div class="scenario-card${isTraced ? " active-trace" : ""}" role="button" tabindex="0" data-trace-idx="${sc.idx}">` +
             `<div class="scenario-card-head">` +
               `<div class="scenario-title">${escapeHtml(sc.title)}</div>` +
-              `<button type="button" class="copy-link-btn" data-copy-sc-idx="${sc.idx}" title="Copy direct link to this scenario">Copy link</button>` +
+              `<div class="scenario-card-actions">` +
+                viewFeatureHtml +
+                `<button type="button" class="copy-link-btn" data-copy-sc-idx="${sc.idx}" title="Copy direct link to this scenario">Copy link</button>` +
+              `</div>` +
             `</div>` +
-            `<div class="scenario-meta">${escapeHtml(sc.featurePath)}${rowBadge} · ${sc.stepIndices.length} steps</div>` +
+            `<div class="scenario-meta">${escapeHtml(sc.featurePath)}:${sc.scenarioLine}${rowBadge} · ${sc.stepIndices.length} steps</div>` +
             `<div class="scenario-tags">${sc.tags
               .map(t => `<span class="mini-tag${t === "@ignore" ? " ignore-tag" : ""}">${escapeHtml(t)}</span>`)
               .join("")}</div>` +
@@ -3734,6 +4286,14 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     inspectorBody.innerHTML = html;
 
     // Bind Inspector controls
+    for (const el of inspectorBody.querySelectorAll("[data-ext-link]")) {
+      el.addEventListener("click", ev => {
+        ev.stopPropagation();
+      });
+      el.addEventListener("keydown", ev => {
+        ev.stopPropagation();
+      });
+    }
     const btnToggle = document.getElementById("insp-toggle-expand");
     if (btnToggle) {
       btnToggle.addEventListener("click", () => handleNodeClick(selected));
@@ -3743,12 +4303,31 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       btnFocus.addEventListener("click", () => focusNode(selected.id, false));
     }
     for (const el of inspectorBody.querySelectorAll("[data-focus-id]")) {
-      el.addEventListener("click", () => focusNode(el.dataset.focusId, false));
+      el.addEventListener("click", ev => {
+        if (ev.target.closest("a, button")) return;
+        focusNode(el.dataset.focusId, false);
+      });
+      el.addEventListener("keydown", ev => {
+        if (ev.target.closest("a, button")) return;
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          focusNode(el.dataset.focusId, false);
+        }
+      });
     }
     for (const el of inspectorBody.querySelectorAll("[data-branch-id]")) {
-      el.addEventListener("click", () => {
+      el.addEventListener("click", ev => {
+        if (ev.target.closest("a, button")) return;
         state.expanded.add(selected.id);
         focusNode(el.dataset.branchId, true);
+      });
+      el.addEventListener("keydown", ev => {
+        if (ev.target.closest("a, button")) return;
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          state.expanded.add(selected.id);
+          focusNode(el.dataset.branchId, true);
+        }
       });
     }
     for (const el of inspectorBody.querySelectorAll("[data-tab]")) {
@@ -3767,10 +4346,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       });
     }
     for (const el of inspectorBody.querySelectorAll("[data-trace-idx]")) {
-      el.addEventListener("click", () => {
+      el.addEventListener("click", ev => {
+        if (ev.target.closest("a, button")) return;
         traceScenario(Number(el.dataset.traceIdx), { updateUrl: true });
       });
       el.addEventListener("keydown", ev => {
+        if (ev.target.closest("a, button")) return;
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
           traceScenario(Number(el.dataset.traceIdx), { updateUrl: true });
@@ -3840,21 +4421,79 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       const node = topStarts[i];
       const kk = KIND_NAMES[node.kind];
       const barW = (node.count / maxStartCount) * 100;
+      const nSrc = getNodeSourceLocation(node);
+      const nUrl = nSrc ? buildGithubBlobUrl(nSrc.file, nSrc.line) : null;
+      const nRsBadge = nSrc && nUrl
+        ? `<a class="rs-badge-link" href="${escapeHtml(nUrl)}" target="_blank" rel="noopener noreferrer" data-ext-link="1" title="View Rust step: ${escapeHtml(nSrc.file)}:${nSrc.line}">rs ↗</a>`
+        : "";
       html +=
-        `<button type="button" class="branch-item" data-jump-id="${escapeHtml(node.id)}">` +
+        `<div class="branch-item" role="button" tabindex="0" data-jump-id="${escapeHtml(node.id)}">` +
           `<div class="branch-item-top">` +
             `<span class="step-badge ${kk}">${KIND_LABELS[node.kind]}</span>` +
-            `<span class="count-mini">${node.count} scenarios</span>` +
+            `<span class="branch-item-right">` +
+              nRsBadge +
+              `<span class="count-mini">${node.count} scenarios</span>` +
+            `</span>` +
           `</div>` +
           `<div class="trail-text" style="font-size:12px;">${escapeHtml(node.text)}</div>` +
           `<div class="branch-bar-track"><div class="branch-bar-fill ${kk}" style="width:${Math.max(4, barW).toFixed(1)}%;"></div></div>` +
-        `</button>`;
+        `</div>`;
     }
     html += `</div></div>`;
 
+    // Top Feature Files with direct GitHub links
+    const featureCounts = new Map();
+    for (let i = 0; i < scs.length; i++) {
+      const fp = scs[i].featurePath;
+      const rec = featureCounts.get(fp);
+      if (rec) {
+        rec.count++;
+      } else {
+        featureCounts.set(fp, { path: fp, name: scs[i].featureName, count: 1 });
+      }
+    }
+    const topFeatures = [...featureCounts.values()]
+      .sort((a, b) => b.count - a.count || a.path.localeCompare(b.path))
+      .slice(0, 10);
+    if (topFeatures.length > 0) {
+      html += `<div class="panel-card">`;
+      html += `<h3>Top Feature Files <span>${featureCounts.size} matched</span></h3>`;
+      html += `<div class="branch-list">`;
+      for (let i = 0; i < topFeatures.length; i++) {
+        const feat = topFeatures[i];
+        const featUrl = buildGithubBlobUrl(feat.path, null);
+        const featLink = featUrl
+          ? `<a class="ext-link-btn" href="${escapeHtml(featUrl)}" target="_blank" rel="noopener noreferrer" data-ext-link="1" title="Open ${escapeHtml(feat.path)} on GitHub">View .feature ↗</a>`
+          : "";
+        html +=
+          `<div class="feature-row">` +
+            `<div class="feature-row-meta">` +
+              `<div class="feature-row-path">${escapeHtml(feat.path)}</div>` +
+              `<div class="feature-row-sub">${feat.count} scenario${feat.count === 1 ? "" : "s"}</div>` +
+            `</div>` +
+            featLink +
+          `</div>`;
+      }
+      html += `</div></div>`;
+    }
+
     inspectorBody.innerHTML = html;
+    for (const el of inspectorBody.querySelectorAll("[data-ext-link]")) {
+      el.addEventListener("click", ev => ev.stopPropagation());
+      el.addEventListener("keydown", ev => ev.stopPropagation());
+    }
     for (const el of inspectorBody.querySelectorAll("[data-jump-id]")) {
-      el.addEventListener("click", () => focusNode(el.dataset.jumpId, true));
+      el.addEventListener("click", ev => {
+        if (ev.target.closest("a, button")) return;
+        focusNode(el.dataset.jumpId, true);
+      });
+      el.addEventListener("keydown", ev => {
+        if (ev.target.closest("a, button")) return;
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          focusNode(el.dataset.jumpId, true);
+        }
+      });
     }
   }
 
@@ -4165,9 +4804,18 @@ def generate_step_graph(
     bdd_report_bin: Path | None = None,
     json_output: Path | None = None,
     check_only: bool = False,
+    github_repo: str | None = None,
+    git_ref: str = DEFAULT_GIT_REF,
 ) -> tuple[dict[str, Any], str]:
     """Load canonical Rust catalog, verify invariants, render HTML, and write outputs."""
     root = repo_root if repo_root is not None else default_repo_root()
+    resolved_github_repo = (
+        normalize_and_validate_github_repo(github_repo)
+        if github_repo is not None
+        else resolve_default_github_repo(root)
+    )
+    resolved_git_ref = validate_git_ref(git_ref)
+
     if catalog_file is not None:
         scenarios = load_catalog_from_file(catalog_file)
     else:
@@ -4197,7 +4845,11 @@ def generate_step_graph(
         active_tpl_trie, active_scenarios, group_by_template=True
     )
 
-    payload = build_graph_payload(scenarios)
+    payload = build_graph_payload(
+        scenarios,
+        github_repo=resolved_github_repo,
+        git_ref=resolved_git_ref,
+    )
     html = render_html(payload)
 
     if check_only:
@@ -4256,6 +4908,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Optional path to also write the deduplicated JSON graph payload.",
     )
     parser.add_argument(
+        "--github-repo",
+        type=str,
+        default=None,
+        help=(
+            "GitHub repository base URL for outbound source links "
+            "(default: workspace Cargo.toml repository, falling back to "
+            f"{DEFAULT_GITHUB_REPO})."
+        ),
+    )
+    parser.add_argument(
+        "--git-ref",
+        type=str,
+        default=DEFAULT_GIT_REF,
+        help=f"Git ref (branch, tag, or SHA) for GitHub blob links (default: {DEFAULT_GIT_REF}).",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Exit non-zero if --output does not match freshly generated HTML.",
@@ -4269,6 +4937,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         bdd_report_bin=args.bdd_report,
         json_output=args.json_output,
         check_only=args.check,
+        github_repo=args.github_repo,
+        git_ref=args.git_ref,
     )
     summary = payload["summary"]
     action = "Verified" if args.check else "Generated"
@@ -4277,7 +4947,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"{summary['featureFiles']} feature files, "
         f"{summary['activeScenarios']} active + {summary['ignoredScenarios']} @ignore + "
         f"{summary['disabledScenarios']} @disabled = {summary['totalScenarios']} scenarios, "
-        f"{summary['uniqueSteps']} unique steps, {summary['uniqueTemplates']} unique templates "
+        f"{summary['uniqueSteps']} unique steps, {summary['uniqueTemplates']} unique templates, "
+        f"{summary['uniqueSourceFiles']} Rust step files "
         f"({summary['totalStepInstances']} total step instances)."
     )
     return 0

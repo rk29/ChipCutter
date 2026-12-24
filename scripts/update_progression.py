@@ -4102,17 +4102,28 @@ def update_html_data(html_path: Path, data: dict[str, Any]) -> None:
     html_path.write_text(new_txt, encoding="utf-8")
 
 
-def refresh_bdd_step_graph(repo_dir: Path, step_graph_path: Path) -> tuple[dict[str, Any], str]:
+def refresh_bdd_step_graph(
+    repo_dir: Path,
+    step_graph_path: Path,
+    *,
+    github_repo: str | None = None,
+    git_ref: str | None = None,
+) -> tuple[dict[str, Any], str]:
     """Regenerate `docs/bdd-step-graph.html` from `bdd-report --catalog-json`."""
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import generate_bdd_step_graph as step_graph_gen
 
-    return step_graph_gen.generate_step_graph(
-        output_html=step_graph_path,
-        repo_root=repo_dir,
-    )
+    kwargs: dict[str, Any] = {
+        "output_html": step_graph_path,
+        "repo_root": repo_dir,
+    }
+    if github_repo is not None:
+        kwargs["github_repo"] = github_repo
+    if git_ref is not None:
+        kwargs["git_ref"] = git_ref
+    return step_graph_gen.generate_step_graph(**kwargs)
 
 
 def main() -> int:
@@ -4174,6 +4185,16 @@ def main() -> int:
         "--step-graph-html",
         default="docs/bdd-step-graph.html",
         help="Path to bdd-step-graph.html refreshed alongside --update-html (default: docs/bdd-step-graph.html)",
+    )
+    parser.add_argument(
+        "--step-graph-github-repo",
+        default=None,
+        help="Optional GitHub repository base URL override passed to generate_bdd_step_graph.py",
+    )
+    parser.add_argument(
+        "--step-graph-git-ref",
+        default=None,
+        help="Optional git ref override (e.g. main or v0.51.0) passed to generate_bdd_step_graph.py",
     )
     parser.add_argument(
         "--no-step-graph",
@@ -4309,7 +4330,12 @@ def main() -> int:
                 if not os.path.isabs(args.step_graph_html)
                 else Path(args.step_graph_html)
             )
-            sg_payload, sg_html = refresh_bdd_step_graph(repo_dir, step_graph_path)
+            sg_payload, sg_html = refresh_bdd_step_graph(
+                repo_dir,
+                step_graph_path,
+                github_repo=args.step_graph_github_repo,
+                git_ref=args.step_graph_git_ref,
+            )
             sg_sum = sg_payload["summary"]
             print(
                 f"Updated BDD step graph at {step_graph_path} ({len(sg_html.encode('utf-8')):,} bytes, "

@@ -19,22 +19,24 @@ The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHOULD**, **SHO
 To avoid duplicating Gherkin parsing, `Scenario Outline:` expansion, or step-template matching across languages, the Rust BDD crate (`crates/chip-bdd`) is the **single source of truth** for scenario data:
 
 ```text
-behavior/**/*.feature
-        │
-        ▼ (compile-time: crates/chip-bdd/build.rs + outline.rs)
-   chip_bdd::ALL_SCENARIOS  +  StepRegistry (canonical typed step templates)
-        │
-        ▼ (runtime export: bdd-report --catalog-json)
-   Deterministic Catalog JSON
-        │
-        ▼ (assembly & invariant checks: scripts/generate_bdd_step_graph.py)
-   docs/bdd-step-graph.html  (self-contained HTML + embedded compact data)
+behavior/**/*.feature                               crates/chip-bdd/src/{steps/**,vars.rs}
+        │                                                       │
+        ▼ (compile-time: crates/chip-bdd/build.rs + outline.rs) ▼ (#[track_caller] Location::caller())
+   chip_bdd::ALL_SCENARIOS (scenario_line)     +     StepRegistry (templates + source_file / source_line)
+        │                                                       │
+        └──────────────────────────┬────────────────────────────┘
+                                   ▼ (runtime export: bdd-report --catalog-json, schema_version = 2)
+                         Deterministic Catalog JSON
+                                   │
+                                   ▼ (assembly & invariant checks: scripts/generate_bdd_step_graph.py)
+            docs/bdd-step-graph.html  (self-contained HTML + embedded compact data + GitHub source links)
 ```
 
-1. **Zero Duplicate Gherkin Parsing:** The step-graph generator **MUST** consume the canonical JSON catalog emitted by `bdd-report --catalog-json` (or an explicit `--catalog-file <path>` snapshot for deterministic unit tests and offline verification) rather than maintaining a separate Python Gherkin parser.
-2. **Required Catalog Fields:** Each exported scenario record **MUST** include:
+1. **Zero Duplicate Gherkin Parsing:** The step-graph generator **MUST** consume the canonical JSON catalog (`schema_version = 2`) emitted by `bdd-report --catalog-json` (or an explicit `--catalog-file <path>` snapshot for deterministic unit tests and offline verification) rather than maintaining a separate Python Gherkin parser.
+2. **Required Catalog Fields (`schema_version = 2`):** Each exported scenario record **MUST** include:
    - `id`: stable deterministic scenario identifier
    - `file_path`: repository-relative `.feature` path (and derived domain directory, e.g., `cam`, `gui`, `simulation`)
+   - `scenario_line`: 1-based line number in `file_path` pointing to the `Scenario:` keyword line for standard scenarios or the exact `Examples:` data-row line for expanded `Scenario Outline:` rows
    - `feature_name`: `Feature:` title
    - `scenario_name`: expanded scenario title (including outline row disambiguation when expanded from `Scenario Outline:` / `Examples:`)
    - `outline_name` & `example_row`: optional outline provenance metadata
@@ -44,8 +46,10 @@ behavior/**/*.feature
      - `kind`: effective Gherkin phase (`given` | `when` | `then`, with `And`/`But`/`*` resolved to their inherited phase)
      - `text`: exact rendered step text
      - `template`: canonical matched Rust step template from `StepRegistry` (e.g., `a variable {name} with an arbitrary value between {min:i64} and {max:i64}`), falling back cleanly to `text` for unbound `@ignore` / `@disabled` steps
-3. **Compact Embedded Representation:** The generated HTML **SHOULD** deduplicate repeated domains, feature paths, tags, exact step texts, and canonical templates into indexed string tables so the single-file artifact loads rapidly and stays compact as the catalog grows.
-4. **Byte-for-Byte Determinism:** Given identical catalog input, `scripts/generate_bdd_step_graph.py` **MUST** produce byte-for-byte identical HTML output, verifiable via `python3 scripts/generate_bdd_step_graph.py --check`.
+     - `source_file`: normalized repository-relative POSIX Rust source file path (e.g., `crates/chip-bdd/src/steps/...`) captured at registration time via `#[track_caller]`, or `null` for unbound `@ignore` / `@disabled` steps
+     - `source_line`: 1-based Rust registration call-site line number in `source_file`, or `null` if and only if `source_file` is `null`
+3. **Compact Embedded Representation:** The generated HTML **SHOULD** deduplicate repeated domains, feature paths, tags, exact step texts, canonical templates, and Rust step `sourceFiles` into indexed string tables alongside `repoBlobBase` so the single-file artifact loads rapidly and stays compact as the catalog grows.
+4. **Byte-for-Byte Determinism:** Given identical catalog input and repository link parameters, `scripts/generate_bdd_step_graph.py` **MUST** produce byte-for-byte identical HTML output, verifiable via `python3 scripts/generate_bdd_step_graph.py --check`.
 
 ---
 
@@ -131,11 +135,31 @@ The page **MUST** support linking directly to a specific scenario so it opens pr
 - **Link Generation from the UI:** Each scenario item in the Detail Inspector **SHOULD** provide a one-click **"Copy link"** action (and tracing a scenario **SHOULD** update the URL hash via `history.replaceState` without creating spurious back-button noise) so users and release notes can share direct links to any scenario.
 - **Missing Scenario Resilience:** If a URL references an unknown or removed scenario ID, the page **MUST** load normally in its default view without throwing an unhandled script error and **SHOULD** display a brief, dismissible notice that the requested scenario was not found.
 
+### 7. GitHub Source Code & `.feature` Navigation
+The step graph **MUST** enable one-click source navigation to both Gherkin `.feature` definitions and Rust step implementations on GitHub:
+- **Deterministic Blob URL Construction:** Outbound source URLs **MUST** follow `<github_repo>/blob/<git_ref>/<posix_path>#L<line>` (or `<github_repo>/blob/<git_ref>/<posix_path>` for file-level feature links):
+  - `--github-repo` **MUST** default deterministically from workspace `Cargo.toml` `[workspace.package].repository` (canonical `https://github.com/rk29/ChipCutter`, stripping any trailing `/` or `.git`, with fallback to `https://github.com/rk29/ChipCutter`) and **MUST NOT** depend on local `git remote` mirror URLs.
+  - `--git-ref` **MUST** default to `main` so `python3 scripts/generate_bdd_step_graph.py --check` remains 100% byte-for-byte deterministic across working trees, local branches, mirrors, and CI, while allowing explicit overrides (e.g., `--git-ref v0.<minor>.0`) when desired.
+  - The generator **MUST** validate `--github-repo` (requiring `https://` or `http://` scheme and rejecting whitespace, quotes, angle brackets, or `javascript:` URLs) and `--git-ref`, and **MUST** URL-encode path segments while preserving `/` separators.
+- **`.feature` Scenario & File Links:**
+  - Every scenario card in the Detail Inspector (**Ending**, **On branch**, and **Other** tabs) **MUST** render a `View .feature` GitHub link to `<repoBlobBase>/<file_path>#L<scenario_line>` alongside `Copy link`.
+  - The traced-scenario banner **MUST** include a `View .feature` link pointing directly to the traced scenario's `#L<scenario_line>` anchor.
+  - Feature file paths surfaced in the Suite Overview Inspector **SHOULD** include clickable GitHub file links.
+- **Rust Step Implementation Links:**
+  - The Detail Inspector selected step header **MUST** surface a prominent `View Rust step` link to `<repoBlobBase>/<source_file>#L<source_line>` (displaying the concise crate-relative path and line) whenever the step has bound provenance.
+  - Breadcrumb trail items and outgoing next-step rows **SHOULD** provide a compact source-link badge (`rs`) opening `<repoBlobBase>/<source_file>#L<source_line>`.
+  - Step node hover tooltips **MUST** show `Impl: <source_file>:<source_line>` for bound steps and clearly indicate unbound steps (`Unbound (@ignore)`) when provenance is `null`.
+  - In **Grouped by canonical template** mode, steps sharing the same registered Rust template **MUST** resolve to their shared `(source_file, source_line)` location; unbound steps or conflicting locations **MUST** omit broken links gracefully.
+- **Safe Anchor & Interaction Semantics:**
+  - Every outbound GitHub anchor **MUST** set `target="_blank" rel="noopener noreferrer"`.
+  - Clicking an outbound anchor inside an interactive scenario card, breadcrumb row, or branch row **MUST** stop event propagation so opening GitHub never mutates graph selection, expansion, or trace state.
+  - Outbound `<a href="...">` links are strictly user-initiated browser navigation; the page **MUST NOT** perform any runtime network fetches, GitHub API calls, or external asset loads.
+
 ---
 
 ## Packaging, Offline Safety, & Navigation
 
-1. **100% Self-Contained Artifact:** `docs/bdd-step-graph.html` **MUST** contain all required HTML, CSS, JavaScript, and embedded catalog data inline, with **zero** external CDN scripts, stylesheets, web fonts, or runtime network fetches, so it works identically over `file://`, local HTTP preview servers, and static hosting (GitHub Pages).
+1. **100% Self-Contained Artifact:** `docs/bdd-step-graph.html` **MUST** contain all required HTML, CSS, JavaScript, and embedded catalog data inline, with **zero** external CDN scripts (`<script src=...>`), external stylesheets (`<link rel="stylesheet" href=...>`, `@import url(...)`), web fonts, or runtime network fetches (`fetch(...)`, `XMLHttpRequest`), so it works identically over `file://`, local HTTP preview servers, and static hosting (GitHub Pages). Outbound GitHub `<a href="https://github.com/..." target="_blank" rel="noopener noreferrer">` source links are strictly static user-initiated navigation anchors.
 2. **Inline JSON Escaping:** Embedded JSON **MUST** escape `</`, `<!--`, `<script`, `\u2028`, and `\u2029` so arbitrary step strings cannot break `<script>` parsing or introduce XSS vectors.
 3. **Bidirectional Progression Navigation:**
    - `docs/progression.html` **MUST** link prominently to `bdd-step-graph.html` (in its top navigation/header and in its Behavior Testing section).
@@ -145,11 +169,11 @@ The page **MUST** support linking directly to a specific scenario so it opens pr
 
 ## Release Documentation Pipeline & Verification
 
-1. **Automatic Release Generation:** Running `python3 scripts/update_progression.py --update-html` during phase convergence and release cuts **MUST** refresh `docs/bdd-step-graph.html` alongside `docs/progression.html` using `bdd-report --catalog-json` + `scripts/generate_bdd_step_graph.py`.
+1. **Automatic Release Generation:** Running `python3 scripts/update_progression.py --update-html` during phase convergence and release cuts **MUST** refresh `docs/bdd-step-graph.html` alongside `docs/progression.html` using `bdd-report --catalog-json` + `scripts/generate_bdd_step_graph.py` (supporting optional `--step-graph-github-repo` and `--step-graph-git-ref` pass-through flags while defaulting deterministically to workspace `Cargo.toml` + `main`).
 2. **Automated Verification Gates:** Every release verification sequence (documented in `AGENTS.md`) **MUST** pass:
    - `python3 scripts/generate_bdd_step_graph.py --check` (deterministic up-to-date HTML parity against the current catalog)
-   - `python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v` (covering catalog loading, flow conservation invariants, distinct-scenario `otherCount` deduplication, safe inline JSON escaping, DOM/ID integrity, and end-to-end HTML generation)
-   - `bdd-report --catalog-json` schema and completeness tests in `crates/chip-bdd`.
+   - `python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v` (covering `schema_version = 2` catalog loading, provenance validation, GitHub URL formatting and escaping, flow conservation invariants, distinct-scenario `otherCount` deduplication, safe inline JSON escaping, DOM/ID integrity, zero external runtime fetches, and end-to-end HTML generation)
+   - `bdd-report --catalog-json` schema and live provenance tests in `crates/chip-bdd`.
 
 ---
 
