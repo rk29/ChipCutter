@@ -24,7 +24,9 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
+    fmt,
+    str::FromStr,
+    sync::{Arc, Mutex, PoisonError, RwLock},
 };
 
 use chip_cad::CadDocument;
@@ -71,6 +73,66 @@ use crate::{
 /// Default maximum cached prefix snapshots stored per backend bucket to bound peak memory.
 pub const DEFAULT_MAX_ENTRIES_PER_BACKEND: usize = 1_024;
 
+/// Default prefix-cache concurrency mode for `bdd-report` (empirically validated in Phase 51).
+pub const DEFAULT_PREFIX_CACHE_MODE: PrefixCacheMode = PrefixCacheMode::PrefixPartitioned;
+
+/// Concurrency strategy for per-backend `Given`-prefix [`PrefixSnapshot`] caching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PrefixCacheMode {
+    /// Disable prefix snapshot caching completely.
+    Off,
+    /// Each worker thread owns an independent local [`PrefixCache`] while pulling
+    /// scenarios dynamically via an atomic index.
+    PerThread,
+    /// Partition scenarios into shared `Given`-prefix buckets (largest-bucket-first) so
+    /// sibling scenarios run sequentially against the same worker's local [`PrefixCache`].
+    PrefixPartitioned,
+    /// Share immutable `Arc<PrefixSnapshot>` entries across workers via a per-driver
+    /// [`SharedPrefixCache`], performing `restore_into_world` clones outside locks.
+    SharedArc,
+}
+
+impl PrefixCacheMode {
+    /// Canonical CLI/report identifier for this cache concurrency mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::PerThread => "per-thread",
+            Self::PrefixPartitioned => "prefix-partitioned",
+            Self::SharedArc => "shared-arc",
+        }
+    }
+
+    /// Returns `true` when prefix snapshot caching is enabled in this mode.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
+impl fmt::Display for PrefixCacheMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for PrefixCacheMode {
+    type Err = String;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "disabled" => Ok(Self::Off),
+            "per-thread" | "per_thread" => Ok(Self::PerThread),
+            "prefix-partitioned" | "prefix_partitioned" => Ok(Self::PrefixPartitioned),
+            "shared-arc" | "shared_arc" => Ok(Self::SharedArc),
+            other => Err(format!(
+                "invalid cache mode `{other}` (expected `off`, `per-thread`, `prefix-partitioned`, or `shared-arc`)"
+            )),
+        }
+    }
+}
+
 /// Returns `true` when per-backend `PrefixSnapshot` caching is enabled (default `true`; set
 /// `CHIP_BDD_PREFIX_CACHE=0` / `false` / `off` / `no` to disable).
 #[must_use]
@@ -81,6 +143,21 @@ pub fn configured_prefix_cache_enabled() -> bool {
             "0" | "false" | "no" | "off"
         ),
         Err(_) => true,
+    }
+}
+
+/// Resolves the configured [`PrefixCacheMode`] from environment variables.
+///
+/// Preserves full backward compatibility: `CHIP_BDD_PREFIX_CACHE=0` (or `false`/`no`/`off`)
+/// always resolves to [`PrefixCacheMode::Off`]. Otherwise `CHIP_BDD_CACHE_MODE` is parsed,
+/// defaulting to [`DEFAULT_PREFIX_CACHE_MODE`].
+pub fn configured_prefix_cache_mode() -> Result<PrefixCacheMode, String> {
+    if !configured_prefix_cache_enabled() {
+        return Ok(PrefixCacheMode::Off);
+    }
+    match std::env::var("CHIP_BDD_CACHE_MODE") {
+        Ok(raw) if !raw.trim().is_empty() => PrefixCacheMode::from_str(&raw),
+        _ => Ok(DEFAULT_PREFIX_CACHE_MODE),
     }
 }
 
@@ -389,6 +466,42 @@ impl PrefixCacheStats {
             (self.given_steps_reused as f64) * 100.0 / (self.given_steps_total as f64)
         }
     }
+
+    /// Accumulates another worker's [`PrefixCacheStats`] into `self`.
+    pub fn merge(&mut self, other: &Self) {
+        self.scenarios_total += other.scenarios_total;
+        self.scenarios_with_hit += other.scenarios_with_hit;
+        self.scenarios_full_given_hit += other.scenarios_full_given_hit;
+        self.given_steps_total += other.given_steps_total;
+        self.given_steps_reused += other.given_steps_reused;
+        self.given_steps_executed += other.given_steps_executed;
+        self.snapshots_stored += other.snapshots_stored;
+        self.snapshots_bypassed_ineligible += other.snapshots_bypassed_ineligible;
+    }
+}
+
+/// Computes the set of `(prefix_hash, prefix_len)` pairs shared by at least two scenarios in
+/// `scenarios` so single-use `Given` prefixes incur zero snapshot capture overhead.
+#[must_use]
+pub fn compute_shared_prefixes(
+    scenarios: &[crate::registry::ScenarioSpec],
+) -> HashSet<(u64, usize)> {
+    let mut counts: HashMap<(u64, usize), usize> = HashMap::new();
+    for spec in scenarios {
+        let given_len = spec
+            .steps
+            .iter()
+            .take_while(|s| s.kind == crate::registry::StepKind::Given)
+            .count();
+        for len in 1..=given_len {
+            let h = hash_given_prefix(&spec.steps[..len]);
+            *counts.entry((h, len)).or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter_map(|(k, c)| (c >= 2).then_some(k))
+        .collect()
 }
 
 #[derive(Default)]
@@ -407,7 +520,7 @@ pub struct PrefixCache {
     max_entries_per_backend: usize,
     /// Optional precomputed set of `(prefix_hash, prefix_len)` pairs shared by `>= 2` scenarios
     /// in the active suite so single-use `Given` prefixes skip snapshot cloning entirely.
-    shared_prefixes: Option<HashSet<(u64, usize)>>,
+    shared_prefixes: Option<Arc<HashSet<(u64, usize)>>>,
 }
 
 impl Default for PrefixCache {
@@ -430,31 +543,28 @@ impl PrefixCache {
         }
     }
 
+    /// Creates a cache backed by a precomputed shared-prefix index (`Arc<HashSet<...>>`) so
+    /// parallel workers avoid redundantly hashing the catalog.
+    #[must_use]
+    pub fn with_shared_prefixes(
+        shared_prefixes: Arc<HashSet<(u64, usize)>>,
+        max_entries_per_backend: usize,
+    ) -> Self {
+        Self {
+            shared_prefixes: Some(shared_prefixes),
+            ..Self::new(max_entries_per_backend)
+        }
+    }
+
     /// Creates a suite-scoped cache pre-indexed with every `(prefix_hash, prefix_len)` shared by
     /// at least two scenarios in `scenarios` so single-use `Given` prefixes incur zero snapshot
     /// capture overhead.
     #[must_use]
     pub fn for_suite(scenarios: &[crate::registry::ScenarioSpec]) -> Self {
-        let mut counts: HashMap<(u64, usize), usize> = HashMap::new();
-        for spec in scenarios {
-            let given_len = spec
-                .steps
-                .iter()
-                .take_while(|s| s.kind == crate::registry::StepKind::Given)
-                .count();
-            for len in 1..=given_len {
-                let h = hash_given_prefix(&spec.steps[..len]);
-                *counts.entry((h, len)).or_insert(0) += 1;
-            }
-        }
-        let shared: HashSet<(u64, usize)> = counts
-            .into_iter()
-            .filter_map(|(k, c)| (c >= 2).then_some(k))
-            .collect();
-        Self {
-            shared_prefixes: Some(shared),
-            ..Self::default()
-        }
+        Self::with_shared_prefixes(
+            Arc::new(compute_shared_prefixes(scenarios)),
+            DEFAULT_MAX_ENTRIES_PER_BACKEND,
+        )
     }
 
     /// Returns `true` iff `(prefix_hash, prefix_len)` should be snapshotted (always `true` when
@@ -578,3 +688,298 @@ impl PrefixCache {
         self.bucket(driver_kind).entries.len()
     }
 }
+
+type RawPrefixKey = (u64, usize, u64, usize);
+
+#[derive(Default)]
+struct SharedBackendBucket {
+    entries: RwLock<HashMap<RawPrefixKey, Arc<PrefixSnapshot>>>,
+    stats: Mutex<PrefixCacheStats>,
+}
+
+/// Thread-safe, per-backend isolated `Arc<PrefixSnapshot>` cache (`shared-arc` mode).
+///
+/// Workers acquire only a brief read lock to clone an `Arc<PrefixSnapshot>` pointer and perform
+/// all `restore_into_world(...)` cloning outside the lock. Per-backend buckets remain strictly
+/// isolated so `in-process`, `cli`, `gui`, and `mcp` never share cached state.
+pub struct SharedPrefixCache {
+    in_process: SharedBackendBucket,
+    cli: SharedBackendBucket,
+    gui: SharedBackendBucket,
+    mcp: SharedBackendBucket,
+    max_entries_per_backend: usize,
+    shared_prefixes: Option<Arc<HashSet<(u64, usize)>>>,
+}
+
+impl Default for SharedPrefixCache {
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_ENTRIES_PER_BACKEND)
+    }
+}
+
+impl SharedPrefixCache {
+    /// Creates an empty thread-safe per-backend cache with a bounded snapshot ceiling per backend.
+    #[must_use]
+    pub fn new(max_entries_per_backend: usize) -> Self {
+        Self {
+            in_process: SharedBackendBucket::default(),
+            cli: SharedBackendBucket::default(),
+            gui: SharedBackendBucket::default(),
+            mcp: SharedBackendBucket::default(),
+            max_entries_per_backend: max_entries_per_backend.max(1),
+            shared_prefixes: None,
+        }
+    }
+
+    /// Creates a thread-safe cache backed by a precomputed shared-prefix index.
+    #[must_use]
+    pub fn with_shared_prefixes(
+        shared_prefixes: Arc<HashSet<(u64, usize)>>,
+        max_entries_per_backend: usize,
+    ) -> Self {
+        Self {
+            shared_prefixes: Some(shared_prefixes),
+            ..Self::new(max_entries_per_backend)
+        }
+    }
+
+    /// Creates a suite-scoped thread-safe cache pre-indexed with every shared `Given` prefix.
+    #[must_use]
+    pub fn for_suite(scenarios: &[crate::registry::ScenarioSpec]) -> Self {
+        Self::with_shared_prefixes(
+            Arc::new(compute_shared_prefixes(scenarios)),
+            DEFAULT_MAX_ENTRIES_PER_BACKEND,
+        )
+    }
+
+    /// Returns `true` iff `(prefix_hash, prefix_len)` should be snapshotted.
+    #[must_use]
+    pub fn should_capture(&self, prefix_hash: u64, prefix_len: usize) -> bool {
+        self.shared_prefixes
+            .as_ref()
+            .is_none_or(|set| set.contains(&(prefix_hash, prefix_len)))
+    }
+
+    fn bucket(&self, driver: DriverKind) -> &SharedBackendBucket {
+        match driver {
+            DriverKind::InProcess => &self.in_process,
+            DriverKind::Cli => &self.cli,
+            DriverKind::Gui => &self.gui,
+            DriverKind::Mcp => &self.mcp,
+        }
+    }
+
+    /// Looks up a shared snapshot strictly inside `key.driver_kind`'s isolated bucket.
+    #[must_use]
+    pub fn get(&self, key: &PrefixCacheKey) -> Option<Arc<PrefixSnapshot>> {
+        let entries = self
+            .bucket(key.driver_kind)
+            .entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        entries
+            .get(&(
+                key.prefix_hash,
+                key.prefix_len,
+                key.base_seed,
+                key.iteration,
+            ))
+            .cloned()
+    }
+
+    /// Inserts a pure-data snapshot into `key.driver_kind`'s isolated bucket, strictly enforcing
+    /// `max_entries_per_backend` under concurrent inserts.
+    pub fn insert(&self, key: PrefixCacheKey, snapshot: Arc<PrefixSnapshot>) {
+        let bucket = self.bucket(key.driver_kind);
+        let raw_key = (
+            key.prefix_hash,
+            key.prefix_len,
+            key.base_seed,
+            key.iteration,
+        );
+        let inserted = {
+            let mut entries = bucket
+                .entries
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            if entries.contains_key(&raw_key) || entries.len() >= self.max_entries_per_backend {
+                false
+            } else {
+                entries.insert(raw_key, snapshot);
+                true
+            }
+        };
+        if inserted {
+            let mut stats = bucket.stats.lock().unwrap_or_else(PoisonError::into_inner);
+            stats.snapshots_stored += 1;
+        }
+    }
+
+    /// Finds the longest cached `Given` prefix (`1..=given_steps.len()`) strictly inside
+    /// `driver_kind`'s isolated bucket using a single read-lock acquisition.
+    #[must_use]
+    pub fn find_longest_prefix(
+        &self,
+        driver_kind: DriverKind,
+        given_steps: &[StepSpec],
+        base_seed: u64,
+        iteration: usize,
+    ) -> Option<(PrefixCacheKey, Arc<PrefixSnapshot>)> {
+        let entries = self
+            .bucket(driver_kind)
+            .entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        for len in (1..=given_steps.len()).rev() {
+            let prefix_hash = hash_given_prefix(&given_steps[..len]);
+            if let Some(snap) = entries.get(&(prefix_hash, len, base_seed, iteration)) {
+                let key = PrefixCacheKey {
+                    driver_kind,
+                    prefix_hash,
+                    prefix_len: len,
+                    base_seed,
+                    iteration,
+                };
+                return Some((key, Arc::clone(snap)));
+            }
+        }
+        None
+    }
+
+    /// Records per-scenario prefix hit/step reuse counters for `driver_kind`.
+    pub fn record_scenario_outcome(
+        &self,
+        driver_kind: DriverKind,
+        given_len: usize,
+        reused_steps: usize,
+        executed_given_steps: usize,
+        bypassed_ineligible: bool,
+    ) {
+        let mut stats = self
+            .bucket(driver_kind)
+            .stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        stats.scenarios_total += 1;
+        stats.given_steps_total += given_len;
+        stats.given_steps_reused += reused_steps;
+        stats.given_steps_executed += executed_given_steps;
+        if reused_steps > 0 {
+            stats.scenarios_with_hit += 1;
+            if reused_steps == given_len {
+                stats.scenarios_full_given_hit += 1;
+            }
+        }
+        if bypassed_ineligible {
+            stats.snapshots_bypassed_ineligible += 1;
+        }
+    }
+
+    /// Returns accumulated [`PrefixCacheStats`] for `driver_kind`.
+    #[must_use]
+    pub fn stats(&self, driver_kind: DriverKind) -> PrefixCacheStats {
+        self.bucket(driver_kind)
+            .stats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Returns the number of cached snapshots stored for `driver_kind`.
+    #[must_use]
+    pub fn len_for_driver(&self, driver_kind: DriverKind) -> usize {
+        self.bucket(driver_kind)
+            .entries
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+}
+
+/// Borrowed or `Arc`-shared handle to a cached [`PrefixSnapshot`].
+pub(crate) enum SnapshotHandle<'a> {
+    Borrowed(&'a PrefixSnapshot),
+    Shared(Arc<PrefixSnapshot>),
+}
+
+impl SnapshotHandle<'_> {
+    pub(crate) fn as_snapshot(&self) -> &PrefixSnapshot {
+        match self {
+            Self::Borrowed(snap) => snap,
+            Self::Shared(snap) => snap.as_ref(),
+        }
+    }
+}
+
+/// Unified per-execution reference to either a thread-local [`PrefixCache`] or a
+/// cross-thread [`SharedPrefixCache`].
+pub(crate) enum ActivePrefixCache<'a> {
+    Local(&'a mut PrefixCache),
+    Shared(&'a SharedPrefixCache),
+}
+
+impl ActivePrefixCache<'_> {
+    pub(crate) fn find_longest_prefix(
+        &self,
+        driver_kind: DriverKind,
+        given_steps: &[StepSpec],
+        base_seed: u64,
+        iteration: usize,
+    ) -> Option<(PrefixCacheKey, SnapshotHandle<'_>)> {
+        match self {
+            Self::Local(cache) => cache
+                .find_longest_prefix(driver_kind, given_steps, base_seed, iteration)
+                .map(|(k, s)| (k, SnapshotHandle::Borrowed(s))),
+            Self::Shared(cache) => cache
+                .find_longest_prefix(driver_kind, given_steps, base_seed, iteration)
+                .map(|(k, s)| (k, SnapshotHandle::Shared(s))),
+        }
+    }
+
+    pub(crate) fn should_capture(&self, prefix_hash: u64, prefix_len: usize) -> bool {
+        match self {
+            Self::Local(cache) => cache.should_capture(prefix_hash, prefix_len),
+            Self::Shared(cache) => cache.should_capture(prefix_hash, prefix_len),
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: PrefixCacheKey, snapshot: Box<PrefixSnapshot>) {
+        match self {
+            Self::Local(cache) => cache.insert(key, snapshot),
+            Self::Shared(cache) => cache.insert(key, Arc::from(snapshot)),
+        }
+    }
+
+    pub(crate) fn record_scenario_outcome(
+        &mut self,
+        driver_kind: DriverKind,
+        given_len: usize,
+        reused_steps: usize,
+        executed_given_steps: usize,
+        bypassed_ineligible: bool,
+    ) {
+        match self {
+            Self::Local(cache) => cache.record_scenario_outcome(
+                driver_kind,
+                given_len,
+                reused_steps,
+                executed_given_steps,
+                bypassed_ineligible,
+            ),
+            Self::Shared(cache) => cache.record_scenario_outcome(
+                driver_kind,
+                given_len,
+                reused_steps,
+                executed_given_steps,
+                bypassed_ineligible,
+            ),
+        }
+    }
+}
+
+const fn assert_send_sync<T: Send + Sync>() {}
+
+const _: () = {
+    assert_send_sync::<PrefixSnapshot>();
+    assert_send_sync::<SharedPrefixCache>();
+};

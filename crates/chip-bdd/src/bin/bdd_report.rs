@@ -12,9 +12,10 @@
 use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromStr as _};
 
 use chip_bdd::{
-    DriverSelection, ScenarioTraceRecord, build_default_registry, catalog::ALL_SCENARIOS,
-    configured_driver_selection, configured_prefix_cache_enabled, configured_trace_enabled,
-    export_scenario_catalog, run_default_multi_driver_report_with_options,
+    DriverSelection, PrefixCacheMode, RunOptions, ScenarioTraceRecord, build_default_registry,
+    catalog::ALL_SCENARIOS, configured_driver_selection, configured_jobs,
+    configured_prefix_cache_mode, configured_trace_enabled, export_scenario_catalog,
+    parse_jobs_str, run_default_multi_driver_report_with_run_options,
 };
 
 fn main() -> ExitCode {
@@ -25,6 +26,8 @@ fn main() -> ExitCode {
     let mut fail_on_unsupported = false;
     let mut fail_on_ignored = false;
     let mut no_prefix_cache = false;
+    let mut jobs_override: Option<usize> = None;
+    let mut cache_mode_override: Option<PrefixCacheMode> = None;
     let mut step_stats = false;
     let mut catalog_json = false;
     let mut json_out = false;
@@ -65,6 +68,36 @@ fn main() -> ExitCode {
             "--no-prefix-cache" => {
                 no_prefix_cache = true;
             }
+            "--jobs" => {
+                if let Some(raw) = args.next() {
+                    match parse_jobs_str(&raw) {
+                        Ok(n) => jobs_override = Some(n),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else {
+                    eprintln!("error: --jobs requires a positive integer argument (>= 1)");
+                    return ExitCode::from(2);
+                }
+            }
+            "--cache-mode" => {
+                if let Some(raw) = args.next() {
+                    match PrefixCacheMode::from_str(&raw) {
+                        Ok(mode) => cache_mode_override = Some(mode),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else {
+                    eprintln!(
+                        "error: --cache-mode requires a value (`off`, `per-thread`, `prefix-partitioned`, or `shared-arc`)"
+                    );
+                    return ExitCode::from(2);
+                }
+            }
             "--step-stats" => {
                 step_stats = true;
             }
@@ -87,15 +120,18 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--no-prefix-cache] [--trace] [--trace-json <path>] [--step-stats [--json]] [--catalog-json]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--jobs <N>] [--cache-mode <off|per-thread|prefix-partitioned|shared-arc>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--no-prefix-cache] [--trace] [--trace-json <path>] [--step-stats [--json]] [--catalog-json]\n\n\
                      Flags:\n  \
                        --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
+                       --jobs <N>              Worker thread count per driver (>= 1; overrides `CHIP_BDD_JOBS`)\n  \
+                       --cache-mode <mode>     Prefix cache concurrency strategy (`off`, `per-thread`,\n                          \
+                                               `prefix-partitioned`, or `shared-arc`; overrides `CHIP_BDD_CACHE_MODE`)\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
                        --fail-on-unsupported   Exit non-zero if any selected driver reports `Not Yet Supported > 0`\n  \
                                                (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n  \
                        --fail-on-ignored       Exit non-zero if any selected driver reports `Ignored (@ignore) > 0`\n  \
                                                (enforces zero remaining `@ignore` scenarios at phase completion / release)\n  \
-                       --no-prefix-cache       Disable per-backend Given-prefix snapshot caching (parity toggle)\n  \
+                       --no-prefix-cache       Disable per-backend Given-prefix snapshot caching (alias for `--cache-mode off`)\n  \
                        --trace                 Print per-scenario variable & execution value logs for all runs\n  \
                        --trace-json <path>     Write structured JSON execution value logs to `<path>`\n  \
                        --step-stats            Validate templates and print instant catalog step reuse statistics\n  \
@@ -105,6 +141,8 @@ fn main() -> ExitCode {
                        --json                  Emit deterministic JSON output (requires `--step-stats`)\n\n\
                      Environment variables:\n  \
                        CHIP_BDD_DRIVER         Default driver (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
+                       CHIP_BDD_JOBS=<N>       Default worker thread count per driver (>= 1)\n  \
+                       CHIP_BDD_CACHE_MODE     Default prefix cache mode (`off`, `per-thread`, `prefix-partitioned`, `shared-arc`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
                        CHIP_BDD_SEEDS=<usize>  Iterations per scenario (default: 1)\n  \
                        CHIP_BDD_PREFIX_CACHE=0 Disable per-backend Given-prefix snapshot caching\n  \
@@ -117,6 +155,22 @@ fn main() -> ExitCode {
                 if let Some(raw) = other.strip_prefix("--driver=") {
                     match DriverSelection::from_str(raw) {
                         Ok(sel) => driver_override = Some(sel),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else if let Some(raw) = other.strip_prefix("--jobs=") {
+                    match parse_jobs_str(raw) {
+                        Ok(n) => jobs_override = Some(n),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else if let Some(raw) = other.strip_prefix("--cache-mode=") {
+                    match PrefixCacheMode::from_str(raw) {
+                        Ok(mode) => cache_mode_override = Some(mode),
                         Err(e) => {
                             eprintln!("error: {e}");
                             return ExitCode::from(2);
@@ -213,10 +267,40 @@ fn main() -> ExitCode {
         },
     };
 
+    let jobs = match jobs_override {
+        Some(n) => n,
+        None => match configured_jobs() {
+            Ok(n) => n,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        },
+    };
+
+    let cache_mode = if no_prefix_cache {
+        PrefixCacheMode::Off
+    } else if let Some(mode) = cache_mode_override {
+        mode
+    } else {
+        match configured_prefix_cache_mode() {
+            Ok(mode) => mode,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    };
+
     let capture_trace = trace_print || trace_json_out.is_some() || configured_trace_enabled();
-    let use_prefix_cache = !no_prefix_cache && configured_prefix_cache_enabled();
-    let report =
-        run_default_multi_driver_report_with_options(selection, capture_trace, use_prefix_cache);
+    let report = run_default_multi_driver_report_with_run_options(
+        selection,
+        RunOptions {
+            capture_trace,
+            jobs,
+            cache_mode,
+        },
+    );
     print!("{}", report.format_terminal());
 
     if trace_print || configured_trace_enabled() {
