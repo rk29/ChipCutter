@@ -1652,3 +1652,204 @@ fn mcp_setup_nest_sheet_and_shared_tabs_e2e_verifies_intact_bridges() {
     );
     assert!(err, "invalid sheet width must be rejected: {bad_res}");
 }
+
+#[test]
+fn mcp_stl_mesh_25d_import_inspect_measure_and_op_select() {
+    use chip_cad::encode_binary_stl;
+    use chip_math::DVec3;
+    use std::f64::consts::TAU;
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("chipcutter_p52_m4_mcp_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let stl_path = tmp_dir.join("prismatic_mcp.stl");
+
+    let push_quad = |tris: &mut Vec<[DVec3; 3]>, a: DVec3, b: DVec3, c: DVec3, d: DVec3| {
+        tris.push([a, b, c]);
+        tris.push([a, c, d]);
+    };
+    let mut tris: Vec<[DVec3; 3]> = Vec::new();
+    let n = 48usize;
+    let q = n / 4;
+    let push_ring = |tris: &mut Vec<[DVec3; 3]>,
+                     x0: f64,
+                     x1: f64,
+                     y0: f64,
+                     y1: f64,
+                     z: f64,
+                     cx: f64,
+                     cy: f64,
+                     r: f64,
+                     up: bool| {
+        let ring: Vec<DVec3> = (0..n)
+            .map(|i| {
+                let th = (i as f64) * TAU / (n as f64);
+                DVec3::new(cx + r * th.cos(), cy + r * th.sin(), z)
+            })
+            .collect();
+        let corners = [
+            DVec3::new(x1, y1, z),
+            DVec3::new(x0, y1, z),
+            DVec3::new(x0, y0, z),
+            DVec3::new(x1, y0, z),
+        ];
+        for qi in 0..4 {
+            let corner = corners[qi];
+            let next_c = corners[(qi + 1) % 4];
+            let s0 = qi * q;
+            for step in 0..q {
+                let (a, b, c) = (corner, ring[(s0 + step + 1) % n], ring[s0 + step]);
+                tris.push(if up { [a, b, c] } else { [a, c, b] });
+            }
+            let (a, b, c) = (corner, next_c, ring[(s0 + q) % n]);
+            tris.push(if up { [a, b, c] } else { [a, c, b] });
+        }
+    };
+    let push_cyl =
+        |tris: &mut Vec<[DVec3; 3]>, cx: f64, cy: f64, r: f64, zb: f64, zt: f64, internal: bool| {
+            for i in 0..n {
+                let t0 = (i as f64) * TAU / (n as f64);
+                let t1 = ((i + 1) % n) as f64 * TAU / (n as f64);
+                let b0 = DVec3::new(cx + r * t0.cos(), cy + r * t0.sin(), zb);
+                let b1 = DVec3::new(cx + r * t1.cos(), cy + r * t1.sin(), zb);
+                let u0 = DVec3::new(cx + r * t0.cos(), cy + r * t0.sin(), zt);
+                let u1 = DVec3::new(cx + r * t1.cos(), cy + r * t1.sin(), zt);
+                if internal {
+                    push_quad(tris, b0, u0, u1, b1);
+                } else {
+                    push_quad(tris, b0, b1, u1, u0);
+                }
+            }
+        };
+    push_ring(&mut tris, 0.0, 40.0, 0.0, 40.0, 16.0, 20.0, 20.0, 4.5, true);
+    push_ring(&mut tris, 0.0, 40.0, 0.0, 40.0, 0.0, 20.0, 20.0, 4.5, false);
+    push_cyl(&mut tris, 20.0, 20.0, 4.5, 0.0, 16.0, true);
+    push_ring(
+        &mut tris, 40.0, 80.0, 0.0, 40.0, 16.0, 60.0, 20.0, 8.0, true,
+    );
+    push_cyl(&mut tris, 60.0, 20.0, 8.0, 16.0, 24.0, false);
+    let cap_c = DVec3::new(60.0, 20.0, 24.0);
+    for i in 0..n {
+        let t0 = (i as f64) * TAU / (n as f64);
+        let t1 = ((i + 1) % n) as f64 * TAU / (n as f64);
+        tris.push([
+            cap_c,
+            DVec3::new(60.0 + 8.0 * t0.cos(), 20.0 + 8.0 * t0.sin(), 24.0),
+            DVec3::new(60.0 + 8.0 * t1.cos(), 20.0 + 8.0 * t1.sin(), 24.0),
+        ]);
+    }
+    push_quad(
+        &mut tris,
+        DVec3::new(40.0, 0.0, 0.0),
+        DVec3::new(40.0, 40.0, 0.0),
+        DVec3::new(80.0, 40.0, 0.0),
+        DVec3::new(80.0, 0.0, 0.0),
+    );
+    for (xa, xb) in [(0.0, 40.0), (40.0, 80.0)] {
+        push_quad(
+            &mut tris,
+            DVec3::new(xa, 0.0, 0.0),
+            DVec3::new(xb, 0.0, 0.0),
+            DVec3::new(xb, 0.0, 16.0),
+            DVec3::new(xa, 0.0, 16.0),
+        );
+    }
+    for (xa, xb) in [(80.0, 40.0), (40.0, 0.0)] {
+        push_quad(
+            &mut tris,
+            DVec3::new(xa, 40.0, 0.0),
+            DVec3::new(xb, 40.0, 0.0),
+            DVec3::new(xb, 40.0, 16.0),
+            DVec3::new(xa, 40.0, 16.0),
+        );
+    }
+    push_quad(
+        &mut tris,
+        DVec3::new(0.0, 40.0, 0.0),
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 0.0, 16.0),
+        DVec3::new(0.0, 40.0, 16.0),
+    );
+    push_quad(
+        &mut tris,
+        DVec3::new(80.0, 0.0, 0.0),
+        DVec3::new(80.0, 40.0, 0.0),
+        DVec3::new(80.0, 40.0, 16.0),
+        DVec3::new(80.0, 0.0, 16.0),
+    );
+    std::fs::write(&stl_path, encode_binary_stl("prismatic_mcp", &tris)).unwrap();
+
+    let mut rw = new_server(true, Some(tmp_dir.clone()));
+    let (err, imp) = call_tool_json(
+        &mut rw,
+        "cad_import_mesh",
+        json!({ "path": stl_path.to_str().unwrap(), "unit_override": "mm" }),
+    );
+    assert!(!err, "cad_import_mesh failed: {imp}");
+    let summary = &imp["imported"];
+    assert!(summary["planar_face_count"].as_u64().unwrap() >= 6);
+    assert!(summary["horizontal_planar_face_count"].as_u64().unwrap() >= 3);
+    assert_eq!(summary["internal_hole_face_count"].as_u64().unwrap(), 1);
+    assert_eq!(summary["external_cylinder_face_count"].as_u64().unwrap(), 1);
+    assert_eq!(summary["logical_hole_count"].as_u64().unwrap(), 1);
+    assert!(summary["arc_edge_count"].as_u64().unwrap() >= 2);
+    let hole_d = summary["internal_holes"][0]["diameter_mm"]
+        .as_f64()
+        .unwrap();
+    assert!((hole_d - 9.0).abs() < 0.05, "hole_d={hole_d}");
+    let boss_d = summary["external_cylinders"][0]["diameter_mm"]
+        .as_f64()
+        .unwrap();
+    assert!((boss_d - 16.0).abs() < 0.05, "boss_d={boss_d}");
+
+    let (err, insp) = call_tool_json(&mut rw, "cad_inspect", json!({}));
+    assert!(!err, "cad_inspect failed: {insp}");
+    assert_eq!(insp["logical_hole_count"], json!(1));
+    assert_eq!(insp["external_cylinder_face_count"], json!(1));
+
+    let (err, meas) = call_tool_json(&mut rw, "measure", json!({ "mode": "entities" }));
+    assert!(!err, "measure(entities) failed: {meas}");
+    assert!(meas["face_count"].as_u64().unwrap() >= 8);
+    assert!(meas["arc_edge_count"].as_u64().unwrap() >= 2);
+    let hole_fid = meas["logical_holes"][0]["representative_face_id"]
+        .as_u64()
+        .unwrap();
+    let top_fid = meas["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "plane" && f["normal_wcs"][2].as_f64().unwrap_or(0.0) > 0.99)
+        .unwrap()["face_id"]
+        .as_u64()
+        .unwrap();
+
+    let (err, add_drill) = call_tool_json(
+        &mut rw,
+        "op_add",
+        json!({ "id": "op_drill_stl", "name": "Drill STL Hole", "strategy": "drill" }),
+    );
+    assert!(!err, "op_add drill failed: {add_drill}");
+    let (err, sel_drill) = call_tool_json(
+        &mut rw,
+        "op_select",
+        json!({ "op": "op_drill_stl", "holes": [hole_fid] }),
+    );
+    assert!(!err, "op_select hole failed: {sel_drill}");
+    assert_eq!(sel_drill["selection_count"], json!(1));
+
+    let (err, add_face) = call_tool_json(
+        &mut rw,
+        "op_add",
+        json!({ "id": "op_face_stl", "name": "Face STL Top", "strategy": "facing" }),
+    );
+    assert!(!err, "op_add facing failed: {add_face}");
+    let (err, sel_face) = call_tool_json(
+        &mut rw,
+        "op_select",
+        json!({ "op": "op_face_stl", "faces": [top_fid] }),
+    );
+    assert!(!err, "op_select face failed: {sel_face}");
+    assert_eq!(sel_face["selection_count"], json!(1));
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

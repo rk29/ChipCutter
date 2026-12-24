@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use crate::io::CliExitCode;
 
 use chip_cad::{
-    CadKernel, CurveKind, MeshImportOptions, MeshUnitKind, MonstertruckKernel, SurfaceKind,
-    group_coaxial_holes, is_mesh_extension, load_mesh_bytes,
+    CadKernel, CurveKind, FaceId, MeshImportOptions, MeshUnitKind, MonstertruckKernel, SurfaceKind,
+    group_coaxial_holes, is_mesh_extension, load_mesh_cad_document,
 };
 use chip_math::{ArcSegment2D, DEFAULT_TESS_CHORD_TOL_MM, DVec3, DisplayUnit};
 use chip_sketch::{
@@ -107,6 +107,15 @@ struct Vector2dInspectJson {
 }
 
 #[derive(Debug, Serialize)]
+struct MeshCylinderFeatureJson {
+    face_id: u32,
+    diameter_mm: f64,
+    center_mm: [f64; 3],
+    axis: [f64; 3],
+    is_internal: bool,
+}
+
+#[derive(Debug, Serialize)]
 struct MeshInspectJson {
     kind: &'static str,
     source: String,
@@ -125,6 +134,20 @@ struct MeshInspectJson {
     open_boundary_edges: usize,
     non_manifold_edges: usize,
     signed_volume_mm3: f64,
+    face_count: usize,
+    planar_faces: usize,
+    horizontal_planar_faces: usize,
+    vertical_planar_faces: usize,
+    internal_hole_faces: usize,
+    external_cylinder_faces: usize,
+    logical_hole_count: usize,
+    loop_count: usize,
+    edge_count: usize,
+    line_edges: usize,
+    arc_edges: usize,
+    other_edges: usize,
+    internal_holes: Vec<MeshCylinderFeatureJson>,
+    external_cylinders: Vec<MeshCylinderFeatureJson>,
 }
 
 #[inline(never)]
@@ -435,7 +458,7 @@ fn inspect_3d_mesh(
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("mesh.stl");
-    let mesh = load_mesh_bytes(
+    let doc = load_mesh_cad_document(
         source_name,
         &bytes,
         &MeshImportOptions {
@@ -443,18 +466,87 @@ fn inspect_3d_mesh(
             ..MeshImportOptions::default()
         },
     )?;
+    let mesh = doc
+        .meshes
+        .first()
+        .ok_or_else(|| "mesh document contained no triangle mesh body".to_string())?;
     let sz = mesh.aabb_mm.size();
     let d = &mesh.diagnostics;
     let detected_str = mesh
         .detected_unit
         .map_or("None (unitless)", MeshUnitKind::label);
 
+    let mut planar_faces = 0usize;
+    let mut horizontal_planar_faces = 0usize;
+    let mut vertical_planar_faces = 0usize;
+    let mut internal_hole_faces = 0usize;
+    let mut external_cylinder_faces = 0usize;
+    let mut hole_face_ids: Vec<FaceId> = Vec::new();
+    let mut internal_holes: Vec<MeshCylinderFeatureJson> = Vec::new();
+    let mut external_cylinders: Vec<MeshCylinderFeatureJson> = Vec::new();
+    for f in &doc.faces {
+        match f.surface {
+            SurfaceKind::Plane { normal, .. } => {
+                planar_faces += 1;
+                if normal.z.abs() >= 0.99 {
+                    horizontal_planar_faces += 1;
+                } else if normal.z.abs() <= 0.01 {
+                    vertical_planar_faces += 1;
+                }
+            }
+            SurfaceKind::Cylinder {
+                axis_origin_mm,
+                axis_dir,
+                radius_mm,
+                is_internal: true,
+            } => {
+                internal_hole_faces += 1;
+                hole_face_ids.push(f.id);
+                internal_holes.push(MeshCylinderFeatureJson {
+                    face_id: f.id.0,
+                    diameter_mm: radius_mm * 2.0,
+                    center_mm: [axis_origin_mm.x, axis_origin_mm.y, axis_origin_mm.z],
+                    axis: [axis_dir.x, axis_dir.y, axis_dir.z],
+                    is_internal: true,
+                });
+            }
+            SurfaceKind::Cylinder {
+                axis_origin_mm,
+                axis_dir,
+                radius_mm,
+                is_internal: false,
+            } => {
+                external_cylinder_faces += 1;
+                external_cylinders.push(MeshCylinderFeatureJson {
+                    face_id: f.id.0,
+                    diameter_mm: radius_mm * 2.0,
+                    center_mm: [axis_origin_mm.x, axis_origin_mm.y, axis_origin_mm.z],
+                    axis: [axis_dir.x, axis_dir.y, axis_dir.z],
+                    is_internal: false,
+                });
+            }
+            _ => {}
+        }
+    }
+    let logical_hole_count = group_coaxial_holes(&doc, &hole_face_ids, DVec3::Z).len();
+
+    let mut line_edges = 0usize;
+    let mut arc_edges = 0usize;
+    let mut other_edges = 0usize;
+    for e in &doc.edges {
+        match e.curve {
+            CurveKind::Line { .. } => line_edges += 1,
+            CurveKind::CircleArc { .. } => arc_edges += 1,
+            CurveKind::EllipseArc | CurveKind::OtherNurbs => other_edges += 1,
+        }
+    }
+
     if json {
         let payload = MeshInspectJson {
             kind: "mesh",
             source: path.display().to_string(),
             format: mesh.format.label().to_string(),
-            mesh_name: mesh.name,
+            mesh_name: mesh.name.clone(),
             detected_unit: mesh.detected_unit.map(|u| u.label().to_string()),
             applied_unit: mesh.applied_unit.label().to_string(),
             display_unit: display_unit.suffix().to_string(),
@@ -473,6 +565,20 @@ fn inspect_3d_mesh(
             open_boundary_edges: d.open_boundary_edges,
             non_manifold_edges: d.non_manifold_edges,
             signed_volume_mm3: d.signed_volume_mm3,
+            face_count: doc.faces.len(),
+            planar_faces,
+            horizontal_planar_faces,
+            vertical_planar_faces,
+            internal_hole_faces,
+            external_cylinder_faces,
+            logical_hole_count,
+            loop_count: doc.loops.len(),
+            edge_count: doc.edges.len(),
+            line_edges,
+            arc_edges,
+            other_edges,
+            internal_holes,
+            external_cylinders,
         };
         crate::cli_println!("{}", serde_json::to_string_pretty(&payload)?);
         return Ok(CliExitCode::SUCCESS);
@@ -511,5 +617,49 @@ fn inspect_3d_mesh(
         d.non_manifold_edges
     );
     crate::cli_println!("Signed Volume:  {:.2} mm³", d.signed_volume_mm3);
+    crate::cli_println!(
+        "2.5D Faces ({:>2}): {} Planar ({} horiz, {} vert), {} Internal Hole Faces ({} logical), {} External Cylinders",
+        doc.faces.len(),
+        planar_faces,
+        horizontal_planar_faces,
+        vertical_planar_faces,
+        internal_hole_faces,
+        logical_hole_count,
+        external_cylinder_faces,
+    );
+    crate::cli_println!(
+        "2.5D Loops:     {} Loops, {} Edges ({} Lines, {} Circular Arcs, {} Other)",
+        doc.loops.len(),
+        doc.edges.len(),
+        line_edges,
+        arc_edges,
+        other_edges,
+    );
+    if !internal_holes.is_empty() {
+        let hole_list: Vec<String> = internal_holes
+            .iter()
+            .map(|h| {
+                format!(
+                    "#{} D={}",
+                    h.face_id,
+                    display_unit.format_length(h.diameter_mm)
+                )
+            })
+            .collect();
+        crate::cli_println!("Internal Holes: {}", hole_list.join(", "));
+    }
+    if !external_cylinders.is_empty() {
+        let boss_list: Vec<String> = external_cylinders
+            .iter()
+            .map(|c| {
+                format!(
+                    "#{} D={}",
+                    c.face_id,
+                    display_unit.format_length(c.diameter_mm)
+                )
+            })
+            .collect();
+        crate::cli_println!("External Bosses: {}", boss_list.join(", "));
+    }
     Ok(CliExitCode::SUCCESS)
 }

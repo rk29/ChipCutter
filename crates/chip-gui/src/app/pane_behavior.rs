@@ -1,7 +1,8 @@
 use std::path::Path;
 
-use chip_cad::{CurveKind, PickFilter, PickTarget, SurfaceKind};
+use chip_cad::{CurveKind, FaceId, PickFilter, PickTarget, SurfaceKind, group_coaxial_holes};
 use chip_cam::{WcsOriginMode, apply_machinability_fix};
+use chip_math::DVec3;
 
 use crate::{
     app::{ChipCutterApp, viewport_controller::SketchAuthorInteractionInput},
@@ -1487,7 +1488,109 @@ impl PaneBehavior<'_> {
                             ui.end_row();
                         });
                 }
-                return;
+
+                if m.doc.faces.is_empty() && m.doc.edges.is_empty() {
+                    return;
+                }
+
+                let mut planar_faces = 0usize;
+                let mut horiz_planar = 0usize;
+                let mut vert_planar = 0usize;
+                let mut hole_face_ids: Vec<FaceId> = Vec::new();
+                let mut ext_cyl_dias: Vec<f64> = Vec::new();
+                for face in &m.doc.faces {
+                    match face.surface {
+                        SurfaceKind::Plane { normal, .. } => {
+                            planar_faces += 1;
+                            if normal.z.abs() >= 0.99 {
+                                horiz_planar += 1;
+                            } else if normal.z.abs() <= 0.01 {
+                                vert_planar += 1;
+                            }
+                        }
+                        SurfaceKind::Cylinder {
+                            is_internal: true, ..
+                        } => hole_face_ids.push(face.id),
+                        SurfaceKind::Cylinder {
+                            radius_mm,
+                            is_internal: false,
+                            ..
+                        } => ext_cyl_dias.push(radius_mm * 2.0),
+                        _ => {}
+                    }
+                }
+                let logical_holes = group_coaxial_holes(&m.doc, &hole_face_ids, DVec3::Z);
+                let mut hole_dias: Vec<f64> =
+                    logical_holes.iter().map(|h| h.radius_mm * 2.0).collect();
+                hole_dias.sort_by(|a, b| a.total_cmp(b));
+                ext_cyl_dias.sort_by(|a, b| a.total_cmp(b));
+                let line_edges = m
+                    .doc
+                    .edges
+                    .iter()
+                    .filter(|e| matches!(e.curve, CurveKind::Line { .. }))
+                    .count();
+                let arc_edges = m
+                    .doc
+                    .edges
+                    .iter()
+                    .filter(|e| matches!(e.curve, CurveKind::CircleArc { .. }))
+                    .count();
+
+                ui.add_space(6.0);
+                ui.strong("Extracted 2.5D Features");
+                ui.add_space(2.0);
+                egui::Grid::new("mesh_extracted_features_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label("Planar Faces:");
+                        ui.monospace(format!(
+                            "{planar_faces} ({horiz_planar} horiz, {vert_planar} vert)"
+                        ));
+                        ui.end_row();
+
+                        ui.label("Internal Holes:");
+                        let hole_text = if hole_dias.is_empty() {
+                            "0".to_string()
+                        } else {
+                            let list = hole_dias
+                                .iter()
+                                .take(4)
+                                .map(|d| u.format_length(*d))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let suffix = if hole_dias.len() > 4 { ", ..." } else { "" };
+                            format!("{} (D: {list}{suffix})", hole_dias.len())
+                        };
+                        ui.monospace(hole_text);
+                        ui.end_row();
+
+                        ui.label("External Bosses:");
+                        let boss_text = if ext_cyl_dias.is_empty() {
+                            "0".to_string()
+                        } else {
+                            let list = ext_cyl_dias
+                                .iter()
+                                .take(4)
+                                .map(|d| u.format_length(*d))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let suffix = if ext_cyl_dias.len() > 4 { ", ..." } else { "" };
+                            format!("{} (D: {list}{suffix})", ext_cyl_dias.len())
+                        };
+                        ui.monospace(boss_text);
+                        ui.end_row();
+
+                        ui.label("Selectable Edges:");
+                        ui.monospace(format!(
+                            "{} ({line_edges} lines, {arc_edges} arcs)",
+                            m.doc.edges.len()
+                        ));
+                        ui.end_row();
+                    });
+                ui.add_space(6.0);
+                ui.separator();
             }
 
             match (&tab.assets.model, &tab.highlight.selected) {

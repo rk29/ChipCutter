@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use chip_cad::PartKey;
+use chip_cad::{PartKey, PickTarget};
 use chip_cam::{
     ReachAnalysisResult, SetupPartPlacement, SheetNestReport, StrategyParams, TabMarker3D,
 };
@@ -188,6 +188,12 @@ impl ChipCutterApp {
     pub fn set_inspector_focus(&mut self, focus: InspectorFocus) {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.selection.inspector_focus = focus;
+        }
+    }
+
+    pub fn set_selected_pick_target_headless(&mut self, target: Option<PickTarget>) {
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            tab.highlight.selected = target;
         }
     }
 

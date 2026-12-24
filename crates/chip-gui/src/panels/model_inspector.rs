@@ -1,7 +1,10 @@
 use std::path::Path;
 
-use chip_cad::{CadDocument, MAX_MODEL_SCALE, MIN_MODEL_SCALE, MeshUnitKind, is_mesh_extension};
-use chip_math::{DisplayUnit, EvalContext};
+use chip_cad::{
+    CadDocument, FaceId, MAX_MODEL_SCALE, MIN_MODEL_SCALE, MeshUnitKind, SurfaceKind,
+    group_coaxial_holes, is_mesh_extension,
+};
+use chip_math::{DVec3, DisplayUnit, EvalContext};
 use chip_project::{ModelRole, ProjectDocument, UndoHistory};
 
 use crate::{
@@ -141,6 +144,51 @@ pub fn show_model_inspector(ui: &mut egui::Ui, ctx: ModelInspectorCtx<'_>) -> Mo
                         unit.from_mm(cur_aabb.max.z),
                     ),
                 );
+            if is_mesh_only && (!doc.faces.is_empty() || !doc.edges.is_empty()) {
+                let planar_faces = doc
+                    .faces
+                    .iter()
+                    .filter(|fc| matches!(fc.surface, SurfaceKind::Plane { .. }))
+                    .count();
+                let hole_ids: Vec<FaceId> = doc
+                    .faces
+                    .iter()
+                    .filter(|fc| {
+                        matches!(
+                            fc.surface,
+                            SurfaceKind::Cylinder {
+                                is_internal: true,
+                                ..
+                            }
+                        )
+                    })
+                    .map(|fc| fc.id)
+                    .collect();
+                let hole_count = group_coaxial_holes(doc, &hole_ids, DVec3::Z).len();
+                let ext_cyl_count = doc
+                    .faces
+                    .iter()
+                    .filter(|fc| {
+                        matches!(
+                            fc.surface,
+                            SurfaceKind::Cylinder {
+                                is_internal: false,
+                                ..
+                            }
+                        )
+                    })
+                    .count();
+                f.set_tip(
+                    "Automatically segmented selectable 2.5D faces, holes, bosses, and edges",
+                )
+                .mono_row(
+                    "2.5D Features",
+                    format!(
+                        "{planar_faces} planar, {hole_count} holes, {ext_cyl_count} bosses, {} edges",
+                        doc.edges.len()
+                    ),
+                );
+            }
         });
     });
 
@@ -921,5 +969,131 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn segmented_stl_model_inspector_shows_25d_features_with_10_frame_stability_and_no_banned_glyphs()
+     {
+        use chip_cad::encode_binary_stl;
+        use chip_math::DVec3;
+
+        const BANNED: [char; 6] = ['✓', '☑', '☐', '▾', '▸', '↳'];
+        // Simple watertight prismatic box [0..60] x [0..40] x [0..15]
+        let v = [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(60.0, 0.0, 0.0),
+            DVec3::new(60.0, 40.0, 0.0),
+            DVec3::new(0.0, 40.0, 0.0),
+            DVec3::new(0.0, 0.0, 15.0),
+            DVec3::new(60.0, 0.0, 15.0),
+            DVec3::new(60.0, 40.0, 15.0),
+            DVec3::new(0.0, 40.0, 15.0),
+        ];
+        let tris = vec![
+            [v[0], v[2], v[1]],
+            [v[0], v[3], v[2]],
+            [v[4], v[5], v[6]],
+            [v[4], v[6], v[7]],
+            [v[0], v[1], v[5]],
+            [v[0], v[5], v[4]],
+            [v[2], v[3], v[7]],
+            [v[2], v[7], v[6]],
+            [v[0], v[4], v[7]],
+            [v[0], v[7], v[3]],
+            [v[1], v[2], v[6]],
+            [v[1], v[6], v[5]],
+        ];
+        let stl = encode_binary_stl("prismatic_box", &tris);
+        let doc = load_mesh_cad_document("box.stl", &stl, &MeshImportOptions::default()).unwrap();
+        assert_eq!(doc.faces.len(), 6);
+
+        let mut project = ProjectDocument::new("Segmented STL Model Inspector");
+        project
+            .models
+            .push(ModelEntry::new("model_1", "box.stl", "0".repeat(64)));
+        let mut history = UndoHistory::default();
+        let mut lock_uniform = true;
+        let mut pick_mode = ViewportPickMode::InspectEntity;
+        let mut focus = InspectorFocus::Model { model_idx: 0 };
+        let ctx = egui::Context::default();
+
+        let mut settled: Option<egui::Vec2> = None;
+        let mut last_joined = String::new();
+        for frame in 0..10 {
+            let mut win_rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(520.0, 960.0),
+                    )),
+                    time: Some(0.1 + frame as f64 * 0.016),
+                    ..Default::default()
+                },
+                |ui| {
+                    if let Some(ir) = egui::Window::new("seg_stl_model_insp")
+                        .default_width(420.0)
+                        .default_height(860.0)
+                        .max_width(440.0)
+                        .max_height(880.0)
+                        .show(ui.ctx(), |ui| {
+                            let _ = show_model_inspector(
+                                ui,
+                                ModelInspectorCtx {
+                                    project: &mut project,
+                                    model_idx: 0,
+                                    history: &mut history,
+                                    cad_doc: Some(&doc),
+                                    lock_uniform_scale: &mut lock_uniform,
+                                    pick_mode: &mut pick_mode,
+                                    focus: &mut focus,
+                                },
+                            );
+                        })
+                    {
+                        win_rect = ir.response.rect;
+                    }
+                },
+            );
+            out.textures_delta.clear();
+            if frame == 9 {
+                fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+                    match shape {
+                        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                        egui::Shape::Vec(v) => {
+                            for s in v {
+                                collect(s, out);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let mut texts = Vec::new();
+                for cs in &out.shapes {
+                    collect(&cs.shape, &mut texts);
+                }
+                for t in &texts {
+                    for &ch in &BANNED {
+                        assert!(!t.contains(ch), "banned glyph '{ch}' in '{t}'");
+                    }
+                }
+                last_joined = texts.join("\n");
+            }
+            if frame >= 2 {
+                let sz = win_rect.size();
+                if let Some(base) = settled {
+                    assert!(
+                        (sz.x - base.x).abs() <= 1.0 && (sz.y - base.y).abs() <= 1.0,
+                        "Segmented STL Model Inspector drifted on frame {frame}: {sz:?} vs {base:?}"
+                    );
+                } else {
+                    settled = Some(sz);
+                }
+            }
+        }
+        assert!(
+            last_joined.contains("2.5D Features") && last_joined.contains("6 planar"),
+            "expected extracted 2.5D Features summary in Model Inspector, got:\n{last_joined}"
+        );
     }
 }

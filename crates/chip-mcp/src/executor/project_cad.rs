@@ -761,30 +761,62 @@ fn summarize_cad_bodies(doc: &CadDocument) -> Vec<Value> {
 
 fn summarize_cad_doc(source: &str, doc: &CadDocument) -> Value {
     let aabb = doc.aabb_mm;
-    let cyl_ids: Vec<FaceId> = doc
-        .faces
-        .iter()
-        .filter(|f| {
-            matches!(
-                f.surface,
-                SurfaceKind::Cylinder {
-                    is_internal: true,
-                    ..
+    let mut cyl_ids: Vec<FaceId> = Vec::new();
+    let mut planar_faces = 0usize;
+    let mut horizontal_planar_faces = 0usize;
+    let mut vertical_planar_faces = 0usize;
+    let mut internal_holes: Vec<Value> = Vec::new();
+    let mut external_cylinders: Vec<Value> = Vec::new();
+    for f in &doc.faces {
+        match f.surface {
+            SurfaceKind::Plane { normal, .. } => {
+                planar_faces += 1;
+                if normal.z.abs() >= 0.99 {
+                    horizontal_planar_faces += 1;
+                } else if normal.z.abs() <= 0.01 {
+                    vertical_planar_faces += 1;
                 }
-            )
-        })
-        .map(|f| f.id)
-        .collect();
+            }
+            SurfaceKind::Cylinder {
+                axis_origin_mm,
+                axis_dir,
+                radius_mm,
+                is_internal: true,
+            } => {
+                cyl_ids.push(f.id);
+                internal_holes.push(json!({
+                    "face_id": f.id.0,
+                    "diameter_mm": radius_mm * 2.0,
+                    "center_mm": [axis_origin_mm.x, axis_origin_mm.y, axis_origin_mm.z],
+                    "axis": [axis_dir.x, axis_dir.y, axis_dir.z],
+                }));
+            }
+            SurfaceKind::Cylinder {
+                axis_origin_mm,
+                axis_dir,
+                radius_mm,
+                is_internal: false,
+            } => {
+                external_cylinders.push(json!({
+                    "face_id": f.id.0,
+                    "diameter_mm": radius_mm * 2.0,
+                    "center_mm": [axis_origin_mm.x, axis_origin_mm.y, axis_origin_mm.z],
+                    "axis": [axis_dir.x, axis_dir.y, axis_dir.z],
+                }));
+            }
+            _ => {}
+        }
+    }
     let holes = group_coaxial_holes(doc, &cyl_ids, chip_math::DVec3::Z);
-    let planar_faces = doc
-        .faces
+    let line_edges = doc
+        .edges
         .iter()
-        .filter(|f| matches!(f.surface, SurfaceKind::Plane { .. }))
+        .filter(|e| matches!(e.curve, CurveKind::Line { .. }))
         .count();
-    let cyl_faces = doc
-        .faces
+    let arc_edges = doc
+        .edges
         .iter()
-        .filter(|f| matches!(f.surface, SurfaceKind::Cylinder { .. }))
+        .filter(|e| matches!(e.curve, CurveKind::CircleArc { .. }))
         .count();
     let tri_count: usize = doc.meshes.iter().map(|m| m.triangles.len()).sum();
     let bodies = summarize_cad_bodies(doc);
@@ -794,10 +826,19 @@ fn summarize_cad_doc(source: &str, doc: &CadDocument) -> Value {
         "body_count": doc.bodies.len(),
         "bodies": bodies,
         "face_count": doc.faces.len(),
+        "loop_count": doc.loops.len(),
         "edge_count": doc.edges.len(),
+        "line_edge_count": line_edges,
+        "arc_edge_count": arc_edges,
         "planar_face_count": planar_faces,
-        "cylindrical_face_count": cyl_faces,
+        "horizontal_planar_face_count": horizontal_planar_faces,
+        "vertical_planar_face_count": vertical_planar_faces,
+        "cylindrical_face_count": internal_holes.len() + external_cylinders.len(),
+        "internal_hole_face_count": internal_holes.len(),
+        "external_cylinder_face_count": external_cylinders.len(),
         "logical_hole_count": holes.len(),
+        "internal_holes": internal_holes,
+        "external_cylinders": external_cylinders,
         "triangle_mesh_count": doc.meshes.len(),
         "triangle_count": tri_count,
         "aabb_min_mm": [aabb.min.x, aabb.min.y, aabb.min.z],

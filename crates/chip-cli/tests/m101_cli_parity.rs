@@ -972,3 +972,189 @@ fn inspect_and_reload_step_emit_structured_json() {
     assert_eq!(rel["needs_repick_count"].as_u64().unwrap(), 0);
     assert!(!rel["operation_outcomes"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn inspect_segmented_stl_exposes_25d_features_text_and_json() {
+    use chip_cad::encode_binary_stl;
+    use chip_math::DVec3;
+    use std::f64::consts::TAU;
+
+    let tmp = TempTestDir::new("inspect_stl_25d");
+    let stl_path = tmp.path().join("prismatic_plate.stl");
+
+    let push_quad = |tris: &mut Vec<[DVec3; 3]>, a: DVec3, b: DVec3, c: DVec3, d: DVec3| {
+        tris.push([a, b, c]);
+        tris.push([a, c, d]);
+    };
+    let mut tris: Vec<[DVec3; 3]> = Vec::new();
+    let n = 48usize;
+    let q = n / 4;
+    let push_ring = |tris: &mut Vec<[DVec3; 3]>,
+                     x0: f64,
+                     x1: f64,
+                     y0: f64,
+                     y1: f64,
+                     z: f64,
+                     cx: f64,
+                     cy: f64,
+                     r: f64,
+                     up: bool| {
+        let ring: Vec<DVec3> = (0..n)
+            .map(|i| {
+                let th = (i as f64) * TAU / (n as f64);
+                DVec3::new(cx + r * th.cos(), cy + r * th.sin(), z)
+            })
+            .collect();
+        let corners = [
+            DVec3::new(x1, y1, z),
+            DVec3::new(x0, y1, z),
+            DVec3::new(x0, y0, z),
+            DVec3::new(x1, y0, z),
+        ];
+        for qi in 0..4 {
+            let corner = corners[qi];
+            let next_c = corners[(qi + 1) % 4];
+            let s0 = qi * q;
+            for step in 0..q {
+                let (a, b, c) = (corner, ring[(s0 + step + 1) % n], ring[s0 + step]);
+                tris.push(if up { [a, b, c] } else { [a, c, b] });
+            }
+            let (a, b, c) = (corner, next_c, ring[(s0 + q) % n]);
+            tris.push(if up { [a, b, c] } else { [a, c, b] });
+        }
+    };
+    let push_cyl =
+        |tris: &mut Vec<[DVec3; 3]>, cx: f64, cy: f64, r: f64, zb: f64, zt: f64, internal: bool| {
+            for i in 0..n {
+                let t0 = (i as f64) * TAU / (n as f64);
+                let t1 = ((i + 1) % n) as f64 * TAU / (n as f64);
+                let b0 = DVec3::new(cx + r * t0.cos(), cy + r * t0.sin(), zb);
+                let b1 = DVec3::new(cx + r * t1.cos(), cy + r * t1.sin(), zb);
+                let u0 = DVec3::new(cx + r * t0.cos(), cy + r * t0.sin(), zt);
+                let u1 = DVec3::new(cx + r * t1.cos(), cy + r * t1.sin(), zt);
+                if internal {
+                    push_quad(tris, b0, u0, u1, b1);
+                } else {
+                    push_quad(tris, b0, b1, u1, u0);
+                }
+            }
+        };
+
+    // Left cell [0..40] x [0..40]: 10mm through hole at (20, 20)
+    push_ring(&mut tris, 0.0, 40.0, 0.0, 40.0, 16.0, 20.0, 20.0, 5.0, true);
+    push_ring(&mut tris, 0.0, 40.0, 0.0, 40.0, 0.0, 20.0, 20.0, 5.0, false);
+    push_cyl(&mut tris, 20.0, 20.0, 5.0, 0.0, 16.0, true);
+
+    // Right cell [40..80] x [0..40]: 18mm external boss at (60, 20) rising to Z=24
+    push_ring(
+        &mut tris, 40.0, 80.0, 0.0, 40.0, 16.0, 60.0, 20.0, 9.0, true,
+    );
+    push_cyl(&mut tris, 60.0, 20.0, 9.0, 16.0, 24.0, false);
+    let cap_c = DVec3::new(60.0, 20.0, 24.0);
+    for i in 0..n {
+        let t0 = (i as f64) * TAU / (n as f64);
+        let t1 = ((i + 1) % n) as f64 * TAU / (n as f64);
+        tris.push([
+            cap_c,
+            DVec3::new(60.0 + 9.0 * t0.cos(), 20.0 + 9.0 * t0.sin(), 24.0),
+            DVec3::new(60.0 + 9.0 * t1.cos(), 20.0 + 9.0 * t1.sin(), 24.0),
+        ]);
+    }
+    push_quad(
+        &mut tris,
+        DVec3::new(40.0, 0.0, 0.0),
+        DVec3::new(40.0, 40.0, 0.0),
+        DVec3::new(80.0, 40.0, 0.0),
+        DVec3::new(80.0, 0.0, 0.0),
+    );
+    for (xa, xb) in [(0.0, 40.0), (40.0, 80.0)] {
+        push_quad(
+            &mut tris,
+            DVec3::new(xa, 0.0, 0.0),
+            DVec3::new(xb, 0.0, 0.0),
+            DVec3::new(xb, 0.0, 16.0),
+            DVec3::new(xa, 0.0, 16.0),
+        );
+    }
+    for (xa, xb) in [(80.0, 40.0), (40.0, 0.0)] {
+        push_quad(
+            &mut tris,
+            DVec3::new(xa, 40.0, 0.0),
+            DVec3::new(xb, 40.0, 0.0),
+            DVec3::new(xb, 40.0, 16.0),
+            DVec3::new(xa, 40.0, 16.0),
+        );
+    }
+    push_quad(
+        &mut tris,
+        DVec3::new(0.0, 40.0, 0.0),
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(0.0, 0.0, 16.0),
+        DVec3::new(0.0, 40.0, 16.0),
+    );
+    push_quad(
+        &mut tris,
+        DVec3::new(80.0, 0.0, 0.0),
+        DVec3::new(80.0, 40.0, 0.0),
+        DVec3::new(80.0, 40.0, 16.0),
+        DVec3::new(80.0, 0.0, 16.0),
+    );
+    std::fs::write(&stl_path, encode_binary_stl("prismatic_plate", &tris)).unwrap();
+
+    // 1. JSON mode
+    let out_json = run_from_args([
+        "chipcutter",
+        "inspect",
+        stl_path.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        out_json.success(),
+        "inspect --json failed: {}",
+        out_json.stderr
+    );
+    let j: Value = serde_json::from_str(&out_json.stdout).unwrap();
+    assert_eq!(j["kind"], "mesh");
+    assert_eq!(j["is_watertight"], Value::Bool(true));
+    assert!(j["face_count"].as_u64().unwrap() >= 8);
+    assert!(j["planar_faces"].as_u64().unwrap() >= 6);
+    assert!(j["horizontal_planar_faces"].as_u64().unwrap() >= 3);
+    assert_eq!(j["internal_hole_faces"].as_u64().unwrap(), 1);
+    assert_eq!(j["logical_hole_count"].as_u64().unwrap(), 1);
+    assert_eq!(j["external_cylinder_faces"].as_u64().unwrap(), 1);
+    assert!(j["edge_count"].as_u64().unwrap() >= 12);
+    assert!(j["arc_edges"].as_u64().unwrap() >= 2);
+    let hole_d = j["internal_holes"][0]["diameter_mm"].as_f64().unwrap();
+    assert!((hole_d - 10.0).abs() < 0.05, "hole_d={hole_d}");
+    let boss_d = j["external_cylinders"][0]["diameter_mm"].as_f64().unwrap();
+    assert!((boss_d - 18.0).abs() < 0.05, "boss_d={boss_d}");
+
+    // 2. Human-readable text mode
+    let out_txt = run_from_args(["chipcutter", "inspect", stl_path.to_str().unwrap()]);
+    assert!(out_txt.success(), "inspect text failed: {}", out_txt.stderr);
+    assert!(
+        out_txt.stdout.contains("2.5D Faces"),
+        "stdout: {}",
+        out_txt.stdout
+    );
+    assert!(
+        out_txt.stdout.contains("Internal Holes:"),
+        "stdout: {}",
+        out_txt.stdout
+    );
+    assert!(
+        out_txt.stdout.contains("External Bosses:"),
+        "stdout: {}",
+        out_txt.stdout
+    );
+    assert!(
+        out_txt.stdout.contains("10.000 mm"),
+        "stdout: {}",
+        out_txt.stdout
+    );
+    assert!(
+        out_txt.stdout.contains("18.000 mm"),
+        "stdout: {}",
+        out_txt.stdout
+    );
+}
