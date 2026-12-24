@@ -50,6 +50,16 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.51.0" date="2026-12-24">
+      <description>
+        <p>Developer tooling &amp; behavioral verification pipeline release completing Phase 51 BDD Step-Graph Source Links, Parallel Runner Benchmark, &amp; Single-Pass Release Pipeline (p51-m1–p51-m4):</p>
+        <ul>
+          <li>Exported exact 1-based .feature scenario and Scenario Outline Examples data-row line numbers (scenario_line) plus #[track_caller] repo-relative Rust step implementation locations (source_file, source_line) in bdd-report --catalog-json (schema_version = 2), surfacing one-click offline-safe GitHub .feature#L&lt;line&gt; and Rust .rs#L&lt;line&gt; provenance links across the interactive BDD Step Graph explorer (docs/bdd-step-graph.html).</li>
+          <li>Added configurable multi-threaded bdd-report execution (--jobs / CHIP_BDD_JOBS) and four prefix-cache concurrency strategies (--cache-mode off|per-thread|prefix-partitioned|shared-arc) backed by a compile-time Send + Sync proof on PrefixSnapshot and an empirical 14-point benchmark, selecting 4t / prefix-partitioned as the default (2.07x–2.18x faster combined 4-driver runtime while retaining 99.7% of sequential Given-step cache reuse under the 4 GB Peak RSS ceiling with 100% pass/trace parity).</li>
+          <li>Unified seed-0 correctness verification and live 4-backend LLVM coverage/timing/cache telemetry into a single pass (scripts/bdd_coverage.py + bdd-report --seed-offset / --report-json), removed redundant debug in-process BDD runs from workspace test sweeps, and introduced mechanical fail-closed non-code version-bump release-diff classification (scripts/check_release_diff.py) with zero modifications to product CAM/CAD/GUI crates or existing .feature scenarios (1,368 Active scenarios across 139 features, 3,788/3,788 4-driver parity, 17/17 honesty_guards at 0 allowlists, 0 new external Rust crates).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.50.0" date="2026-12-23">
       <description>
         <p>Architecture &amp; reliability release completing Phase 50 Single-Source-of-Truth Consolidation &amp; Regression Guards (p50-m1–p50-m6):</p>

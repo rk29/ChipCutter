@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 51 — BDD Step-Graph Source Links, Parallel Runner Benchmark, & Single-Pass Release Pipeline (Completed — p51-m1–p51-m4)
+# Phase 51 — BDD Step-Graph Source Links, Parallel Runner Benchmark, & Single-Pass Release Pipeline (Shipped — v0.51.0, p51-m1–p51-m4)
 
 Delivers ChipCutter's scheduled **Process Improvements** across the `chip-bdd` test harness, interactive BDD Step Graph explorer (`docs/bdd-step-graph.html`), LLVM behavior-test coverage pipeline (`scripts/bdd_coverage.py`), and release verification workflow (`AGENTS.md`) with **zero new external Rust crates** and **zero modifications to product CAM/CAD/GUI crates or existing `.feature` scenarios**. Builds directly on `v0.50.0` (`823bf4ee`) across three cohesive themes moved atomically from `BACKLOG.md`:
 
