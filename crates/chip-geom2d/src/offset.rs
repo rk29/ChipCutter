@@ -102,12 +102,22 @@ pub(crate) fn from_cavalier_polyline(pline: &Polyline<f64>) -> ArcPolyline2D {
             continue;
         }
 
-        if v1.bulge_is_zero() || v1.bulge.abs() <= 1e-6 {
+        const MIN_OFFSET_ARC_CHORD_MM: f64 = 1e-3;
+        const MIN_OFFSET_ARC_SAGITTA_MM: f64 = 1e-6;
+        const MAX_OFFSET_ARC_RADIUS_MM: f64 = 5_000.0;
+
+        if v1.bulge_is_zero() || v1.bulge.abs() <= 1e-6 || chord_len < MIN_OFFSET_ARC_CHORD_MM {
             segments.push(ArcSegment2D::Line { start: p1, end: p2 });
         } else {
+            let sagitta_mm = 0.5 * chord_len * v1.bulge.abs();
             let (radius, c_vec) = seg_arc_radius_and_center(v1, v2);
             let center = DVec2::new(c_vec.x, c_vec.y);
-            if radius.is_finite() && radius > 1e-5 && radius < 1e7 && center.is_finite() {
+            if sagitta_mm >= MIN_OFFSET_ARC_SAGITTA_MM
+                && radius.is_finite()
+                && radius > 1e-4
+                && radius <= MAX_OFFSET_ARC_RADIUS_MM
+                && center.is_finite()
+            {
                 segments.push(ArcSegment2D::Arc {
                     start: p1,
                     end: p2,
@@ -1094,5 +1104,52 @@ mod tests {
             assert_eq!(eroded.len(), 1, "expected 1 eroded loop at offset {d}");
             assert!(eroded[0].signed_area().abs() > 40.0);
         }
+    }
+
+    #[test]
+    fn from_cavalier_polyline_degenerates_huge_radius_micro_chord_and_flat_arcs_to_lines() {
+        // 1. Huge-radius arc (R ~ 20,000 mm, chord = 10 mm => bulge ~ chord / (4*R) = 1.25e-4)
+        let mut pl = Polyline::new();
+        pl.add(0.0, 0.0, 1.25e-4);
+        pl.add(10.0, 0.0, 0.0);
+        let huge_r = from_cavalier_polyline(&pl);
+        assert_eq!(huge_r.segments.len(), 1);
+        assert!(
+            matches!(huge_r.segments[0], ArcSegment2D::Line { .. }),
+            "R > 5000 mm offset arc must degenerate to Line, got {:?}",
+            huge_r.segments[0]
+        );
+
+        // 2. Micro-chord arc (chord = 0.0005 mm < 0.001 mm)
+        let mut pl_micro = Polyline::new();
+        pl_micro.add(0.0, 0.0, 0.25);
+        pl_micro.add(0.0005, 0.0, 0.0);
+        let micro = from_cavalier_polyline(&pl_micro);
+        assert_eq!(micro.segments.len(), 1);
+        assert!(
+            matches!(micro.segments[0], ArcSegment2D::Line { .. }),
+            "micro-chord offset arc must degenerate to Line, got {:?}",
+            micro.segments[0]
+        );
+
+        // 3. Micro-sagitta arc (chord = 0.02 mm, bulge = 5e-5 => sagitta = 5e-7 mm < 1e-6 mm)
+        let mut pl_flat = Polyline::new();
+        pl_flat.add(0.0, 0.0, 5e-5);
+        pl_flat.add(0.02, 0.0, 0.0);
+        let flat = from_cavalier_polyline(&pl_flat);
+        assert_eq!(flat.segments.len(), 1);
+        assert!(
+            matches!(flat.segments[0], ArcSegment2D::Line { .. }),
+            "micro-sagitta offset arc must degenerate to Line, got {:?}",
+            flat.segments[0]
+        );
+
+        // 4. Genuine 90° R=10 mm arc must remain an ArcSegment2D::Arc
+        let mut pl_good = Polyline::new();
+        pl_good.add(10.0, 0.0, (std::f64::consts::FRAC_PI_8).tan());
+        pl_good.add(0.0, 10.0, 0.0);
+        let good = from_cavalier_polyline(&pl_good);
+        assert_eq!(good.segments.len(), 1);
+        assert!(matches!(good.segments[0], ArcSegment2D::Arc { .. }));
     }
 }

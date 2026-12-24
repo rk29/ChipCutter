@@ -399,24 +399,58 @@ fn reverse_segment_vec(segs: &[ArcSegment2D]) -> Vec<ArcSegment2D> {
 }
 
 fn snap_segment_end(seg: ArcSegment2D, new_end: DVec2) -> ArcSegment2D {
+    const MAX_REFIT_ARC_RADIUS_MM: f64 = 5_000.0;
+    const MIN_REFIT_ARC_CHORD_MM: f64 = 1e-3;
+    const MIN_REFIT_ARC_SAGITTA_MM: f64 = 1e-4;
+
     match seg {
         ArcSegment2D::Line { start, .. } => ArcSegment2D::Line {
             start,
             end: new_end,
         },
-        ArcSegment2D::Arc {
-            start,
-            center,
-            radius,
-            ccw,
-            ..
-        } => ArcSegment2D::Arc {
-            start,
-            end: new_end,
-            center,
-            radius,
-            ccw,
-        },
+        ArcSegment2D::Arc { start, ccw, .. } => {
+            if !new_end.is_finite() {
+                return ArcSegment2D::Line {
+                    start,
+                    end: seg.end(),
+                };
+            }
+            let chord_len = start.distance(new_end);
+            if chord_len < MIN_REFIT_ARC_CHORD_MM {
+                return ArcSegment2D::Line {
+                    start,
+                    end: new_end,
+                };
+            }
+            // Re-fit the exact circumcircle through `(start, orig_mid, new_end)` so
+            // `|start - center| == |new_end - center|` always holds after endpoint snapping.
+            if let Some((orig_mid, _)) = seg.eval_at(0.5)
+                && let Some((new_center, new_radius, new_ccw)) =
+                    chip_geom2d::circumcircle_through_three_points(start, orig_mid, new_end)
+                && new_ccw == ccw
+                && new_center.is_finite()
+                && new_radius.is_finite()
+                && new_radius > 1e-4
+                && new_radius <= MAX_REFIT_ARC_RADIUS_MM
+            {
+                let refit = ArcSegment2D::Arc {
+                    start,
+                    end: new_end,
+                    center: new_center,
+                    radius: new_radius,
+                    ccw,
+                };
+                let sweep_abs = refit.signed_sweep_rad().abs();
+                let sagitta_mm = new_radius * (1.0 - (0.5 * sweep_abs).cos());
+                if sweep_abs > 1e-5 && sagitta_mm >= MIN_REFIT_ARC_SAGITTA_MM {
+                    return refit;
+                }
+            }
+            ArcSegment2D::Line {
+                start,
+                end: new_end,
+            }
+        }
     }
 }
 
@@ -489,4 +523,46 @@ pub fn classify_planar_regions_from_candidates(
         }
     }
     regions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snap_segment_end_refits_arc_center_equidistant_from_endpoints() {
+        let orig = ArcSegment2D::Arc {
+            start: DVec2::new(10.0, 0.0),
+            end: DVec2::new(0.0, 10.0),
+            center: DVec2::ZERO,
+            radius: 10.0,
+            ccw: true,
+        };
+        let snapped_end = DVec2::new(0.02, 10.015);
+        let refit = snap_segment_end(orig, snapped_end);
+        match refit {
+            ArcSegment2D::Arc {
+                start,
+                end,
+                center,
+                radius,
+                ccw,
+            } => {
+                assert!(ccw);
+                assert_eq!(start, DVec2::new(10.0, 0.0));
+                assert_eq!(end, snapped_end);
+                let r_s = start.distance(center);
+                let r_e = end.distance(center);
+                assert!(
+                    (r_s - r_e).abs() < 1e-12 && (r_s - radius).abs() < 1e-12,
+                    "refit arc center must be equidistant from start ({r_s}) and end ({r_e})"
+                );
+            }
+            ArcSegment2D::Line { .. } => panic!("expected refit Arc, got Line"),
+        }
+
+        // Tiny chord must linearize instead of emitting a degenerate arc.
+        let tiny = snap_segment_end(orig, DVec2::new(10.0, 1e-4));
+        assert!(matches!(tiny, ArcSegment2D::Line { .. }));
+    }
 }

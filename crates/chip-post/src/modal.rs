@@ -1,7 +1,7 @@
 use chip_cl::{ArcPlane, CutterCompMode};
 use chip_math::DVec3;
 
-use crate::profile::{CommentStyle, PostError, PostProfile};
+use crate::profile::{CommentStyle, PostError, PostProfile, PostUnits};
 
 #[derive(Debug, Clone)]
 pub(crate) struct ModalState {
@@ -12,6 +12,11 @@ pub(crate) struct ModalState {
     pub z_word: Option<String>,
     pub rotary_word: Option<String>,
     pub f_word: Option<String>,
+    /// Exact post-quantization machine position in canonical millimeters after the most recent
+    /// emitted motion/cycle block, used for quantization-exact `I/J/K` and endpoint checks.
+    pub last_emitted_pos_mm: [f64; 3],
+    /// Exact post-quantization machine position in profile output units (`mm` or `in`).
+    pub last_emitted_pos_units: [f64; 3],
     pub feed_mode_g93: bool,
     pub canned_active: bool,
     pub cutter_comp: CutterCompMode,
@@ -28,6 +33,8 @@ impl Default for ModalState {
             z_word: None,
             rotary_word: None,
             f_word: None,
+            last_emitted_pos_mm: [0.0; 3],
+            last_emitted_pos_units: [0.0; 3],
             feed_mode_g93: false,
             canned_active: false,
             cutter_comp: CutterCompMode::Off,
@@ -37,6 +44,15 @@ impl Default for ModalState {
 }
 
 impl ModalState {
+    pub(crate) fn set_initial_pos_mm(&mut self, pos_mm: DVec3, units: PostUnits) {
+        self.last_emitted_pos_mm = [pos_mm.x, pos_mm.y, pos_mm.z];
+        self.last_emitted_pos_units = [
+            units.scale_from_mm(pos_mm.x),
+            units.scale_from_mm(pos_mm.y),
+            units.scale_from_mm(pos_mm.z),
+        ];
+    }
+
     pub(crate) fn force_full_next_move(&mut self) {
         self.motion_code = None;
         self.x_word = None;
@@ -135,6 +151,24 @@ impl<'a> LineWriter<'a> {
     }
 }
 
+/// Formats a millimeter coordinate according to `profile` and returns `(word, quantized_units, quantized_mm)`.
+pub(crate) fn quantize_coord(
+    field: &'static str,
+    val_mm: f64,
+    profile: &PostProfile,
+) -> Result<(String, f64, f64), PostError> {
+    let scaled = profile.units.scale_from_mm(val_mm);
+    let word = format_finite_decimal(
+        field,
+        scaled,
+        profile.coord_decimals,
+        profile.suppress_trailing_zeros,
+    )?;
+    let q_units = word.parse::<f64>().unwrap_or(0.0);
+    let q_mm = profile.units.scale_to_mm(q_units);
+    Ok((word, q_units, q_mm))
+}
+
 pub(crate) fn emit_linear_or_rapid(
     writer: &mut LineWriter<'_>,
     profile: &PostProfile,
@@ -143,12 +177,11 @@ pub(crate) fn emit_linear_or_rapid(
     feed_mm_min: Option<f64>,
 ) -> Result<(), PostError> {
     let g_target = if feed_mm_min.is_some() { "G1" } else { "G0" };
-    let c_dec = profile.coord_decimals;
     let strip = profile.suppress_trailing_zeros;
 
-    let xs = format_finite_decimal("X", profile.units.scale_from_mm(end_wcs_mm.x), c_dec, strip)?;
-    let ys = format_finite_decimal("Y", profile.units.scale_from_mm(end_wcs_mm.y), c_dec, strip)?;
-    let zs = format_finite_decimal("Z", profile.units.scale_from_mm(end_wcs_mm.z), c_dec, strip)?;
+    let (xs, qx_u, qx_mm) = quantize_coord("X", end_wcs_mm.x, profile)?;
+    let (ys, qy_u, qy_mm) = quantize_coord("Y", end_wcs_mm.y, profile)?;
+    let (zs, qz_u, qz_mm) = quantize_coord("Z", end_wcs_mm.z, profile)?;
 
     let x_changed = modal.x_word.as_deref() != Some(xs.as_str());
     let y_changed = modal.y_word.as_deref() != Some(ys.as_str());
@@ -166,14 +199,20 @@ pub(crate) fn emit_linear_or_rapid(
     if x_changed {
         words.push(format!("X{xs}"));
         modal.x_word = Some(xs);
+        modal.last_emitted_pos_units[0] = qx_u;
+        modal.last_emitted_pos_mm[0] = qx_mm;
     }
     if y_changed {
         words.push(format!("Y{ys}"));
         modal.y_word = Some(ys);
+        modal.last_emitted_pos_units[1] = qy_u;
+        modal.last_emitted_pos_mm[1] = qy_mm;
     }
     if z_changed {
         words.push(format!("Z{zs}"));
         modal.z_word = Some(zs);
+        modal.last_emitted_pos_units[2] = qz_u;
+        modal.last_emitted_pos_mm[2] = qz_mm;
     }
     if let Some(f_mm) = feed_mm_min {
         if !f_mm.is_finite() {

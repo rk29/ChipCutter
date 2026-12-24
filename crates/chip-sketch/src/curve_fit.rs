@@ -173,16 +173,25 @@ fn has_inflection_sign_flip(cubic: &CubicBez) -> bool {
     c1 * c2 < -1e-9
 }
 
+/// Maximum circular-arc radius (`mm`) accepted during cubic/quadratic Bézier biarc fitting.
+/// Flatter curves (`R > 2,000 mm`) are emitted as chord-bounded `ArcSegment2D::Line` spans so
+/// single-precision (`f32`) CNC controllers never hit `5e-7f` angular wraparound.
+const MAX_FITTED_ARC_RADIUS_MM: f64 = 2_000.0;
+const MIN_FITTED_ARC_CHORD_MM: f64 = 0.01;
+const MIN_FITTED_ARC_SAGITTA_MM: f64 = 1e-4;
+
 /// Fits the unique circular arc passing through `(c(0), c(0.5), c(1))` and verifies both interior
 /// radial/point error `<= tol_mm` and monotonic angular progression (< 160°).
 fn try_fit_single_circular_arc(cubic: &CubicBez, tol_mm: f64) -> Option<ArcSegment2D> {
     let p0 = to_dvec2(cubic.p0);
     let pm = to_dvec2(cubic.eval(0.5));
     let p1 = to_dvec2(cubic.p3);
+    let chord_len = p0.distance(p1);
 
     let (center, radius, ccw) = circumcircle_through_three_points(p0, pm, p1)?;
-    if !radius.is_finite() || radius <= 1e-4 || radius > 50_000.0 {
-        return None;
+    if !radius.is_finite() || radius <= 1e-3 || radius > MAX_FITTED_ARC_RADIUS_MM {
+        return is_cubic_collinear(cubic, tol_mm)
+            .then_some(ArcSegment2D::Line { start: p0, end: p1 });
     }
 
     let candidate = ArcSegment2D::Arc {
@@ -194,7 +203,13 @@ fn try_fit_single_circular_arc(cubic: &CubicBez, tol_mm: f64) -> Option<ArcSegme
     };
     let sweep_abs = candidate.signed_sweep_rad().abs();
     if sweep_abs <= 1e-4 || sweep_abs > 2.80 {
-        return None;
+        return is_cubic_collinear(cubic, tol_mm)
+            .then_some(ArcSegment2D::Line { start: p0, end: p1 });
+    }
+    let sagitta_mm = radius * (1.0 - (0.5 * sweep_abs).cos());
+    if chord_len < MIN_FITTED_ARC_CHORD_MM || sagitta_mm < MIN_FITTED_ARC_SAGITTA_MM {
+        return is_cubic_collinear(cubic, tol_mm)
+            .then_some(ArcSegment2D::Line { start: p0, end: p1 });
     }
 
     // Check endpoint tangent alignment (within ~8° so G1 continuity is clean)
@@ -231,3 +246,34 @@ fn try_fit_single_circular_arc(cubic: &CubicBez, tol_mm: f64) -> Option<ArcSegme
 }
 
 pub use chip_geom2d::circumcircle_through_three_points;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn curve_fit_never_emits_arc_exceeding_max_radius_or_micro_chord() {
+        // Shallow arc with effective radius ~10,000 mm across a 40 mm span (sagitta ~0.02 mm).
+        let mut path = BezPath::new();
+        path.move_to(Point::new(0.0, 0.0));
+        path.quad_to(Point::new(20.0, 0.04), Point::new(40.0, 0.0));
+        let polys = fit_bezpath_to_arc_polylines(&path, 0.005);
+        assert_eq!(polys.len(), 1);
+        for seg in &polys[0].segments {
+            if let ArcSegment2D::Arc {
+                start, end, radius, ..
+            } = *seg
+            {
+                assert!(
+                    radius <= MAX_FITTED_ARC_RADIUS_MM,
+                    "fitted arc radius {radius} exceeds cap {MAX_FITTED_ARC_RADIUS_MM}"
+                );
+                assert!(
+                    start.distance(end) >= MIN_FITTED_ARC_CHORD_MM,
+                    "fitted arc chord {} below min {MIN_FITTED_ARC_CHORD_MM}",
+                    start.distance(end)
+                );
+            }
+        }
+    }
+}

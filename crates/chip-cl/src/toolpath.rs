@@ -608,45 +608,110 @@ impl ToolpathBuilder {
 
     /// Emits a planar or helical XY arc (`G17` `G2`/`G3`) from `current_pos` to `arc.end_wcs` around `arc.center_xy`.
     pub fn arc_xy_to(&mut self, arc: XyArcMove) {
+        self.arc_xy_to_checked(arc, true);
+    }
+
+    /// Emits an open (non-360°) planar or helical XY arc (`G17` `G2`/`G3`) that is guaranteed never
+    /// to promote near-coincident endpoints into an implicit `360°` full circle.
+    pub fn arc_xy_to_open(&mut self, arc: XyArcMove) {
+        self.arc_xy_to_checked(arc, false);
+    }
+
+    /// Internal XY arc emitter with explicit full-circle promotion control plus micro-arc and
+    /// huge-radius degeneration guards.
+    pub fn arc_xy_to_checked(&mut self, arc: XyArcMove, allow_full_circle: bool) {
+        const MAX_CL_ARC_RADIUS_MM: f64 = 5_000.0;
+        const MIN_CL_ARC_CHORD_MM: f64 = 1e-3;
+        const MIN_CL_ARC_SAGITTA_MM: f64 = 1e-6;
+        const FULL_CIRCLE_ENDPOINT_EPS_MM: f64 = 1e-7;
+
         let Some(prev) = self.current_wcs else {
             return;
         };
         if !is_finite_vec3(arc.end_wcs)
             || !arc.center_xy.is_finite()
             || !arc.radius_mm.is_finite()
-            || arc.radius_mm <= 1e-5
             || !arc.feed_mm_min.is_finite()
             || arc.feed_mm_min <= 1e-6
         {
             return;
         }
+        if arc.radius_mm <= 1e-5 {
+            self.linear_to(arc.end_wcs, arc.feed_mm_min, arc.role);
+            return;
+        }
 
         let start_xy = DVec2::new(prev.x, prev.y);
         let end_xy = DVec2::new(arc.end_wcs.x, arc.end_wcs.y);
+        let r_start = start_xy.distance(arc.center_xy);
+        let r_end = end_xy.distance(arc.center_xy);
+        if r_start <= 1e-5 || r_end <= 1e-5 {
+            self.linear_to(arc.end_wcs, arc.feed_mm_min, arc.role);
+            return;
+        }
+
+        let chord_xy = start_xy.distance(end_xy);
         let a0 = (start_xy.y - arc.center_xy.y).atan2(start_xy.x - arc.center_xy.x);
         let a1 = (end_xy.y - arc.center_xy.y).atan2(end_xy.x - arc.center_xy.x);
 
-        let base_mag = if arc.ccw {
-            let mut s = (a1 - a0).rem_euclid(std::f64::consts::TAU);
-            if s <= 1e-9 {
-                if start_xy.distance(end_xy) <= 1e-5 {
-                    s = std::f64::consts::TAU;
-                } else {
-                    return;
-                }
-            }
-            s
+        let raw_sweep = if arc.ccw {
+            (a1 - a0).rem_euclid(std::f64::consts::TAU)
         } else {
-            let mut s = (a0 - a1).rem_euclid(std::f64::consts::TAU);
-            if s <= 1e-9 {
-                if start_xy.distance(end_xy) <= 1e-5 {
-                    s = std::f64::consts::TAU;
-                } else {
-                    return;
-                }
-            }
-            s
+            (a0 - a1).rem_euclid(std::f64::consts::TAU)
         };
+
+        let base_mag = if raw_sweep <= 1e-9 || raw_sweep >= std::f64::consts::TAU - 1e-9 {
+            if allow_full_circle && chord_xy <= FULL_CIRCLE_ENDPOINT_EPS_MM {
+                std::f64::consts::TAU
+            } else {
+                // Non-360° arc whose angle collapsed near 0/2π: linearize safely rather than
+                // promoting into a full 360° circle or dropping the endpoint move.
+                self.linear_to(arc.end_wcs, arc.feed_mm_min, arc.role);
+                return;
+            }
+        } else {
+            raw_sweep
+        };
+
+        let is_full_or_multi_turn = base_mag >= std::f64::consts::TAU - 1e-6 || arc.turns > 0;
+
+        if !is_full_or_multi_turn {
+            let sagitta_mm = arc.radius_mm * (1.0 - (0.5 * base_mag).cos());
+            if arc.radius_mm > MAX_CL_ARC_RADIUS_MM {
+                if sagitta_mm <= 0.002 {
+                    self.linear_to(arc.end_wcs, arc.feed_mm_min, arc.role);
+                } else {
+                    // Subdivide long huge-radius arc into chord-bounded linear segments (`<= 0.002 mm`).
+                    let cos_arg = (1.0 - (0.002 / arc.radius_mm).clamp(0.0, 0.5)).clamp(-1.0, 1.0);
+                    let step_rad = (2.0 * cos_arg.acos()).max(1e-4);
+                    let n_chords = ((base_mag / step_rad).ceil() as usize).clamp(2, 2048);
+                    let signed = if arc.ccw { base_mag } else { -base_mag };
+                    for k in 1..=n_chords {
+                        let u = (k as f64) / (n_chords as f64);
+                        let pt = if k == n_chords {
+                            arc.end_wcs
+                        } else {
+                            let theta = a0 + signed * u;
+                            let r_u = r_start + (r_end - r_start) * u;
+                            DVec3::new(
+                                arc.center_xy.x + r_u * theta.cos(),
+                                arc.center_xy.y + r_u * theta.sin(),
+                                prev.z + (arc.end_wcs.z - prev.z) * u,
+                            )
+                        };
+                        self.linear_to(pt, arc.feed_mm_min, arc.role);
+                    }
+                }
+                return;
+            }
+            if chord_xy < MIN_CL_ARC_CHORD_MM
+                || sagitta_mm < MIN_CL_ARC_SAGITTA_MM
+                || base_mag <= 1e-5
+            {
+                self.linear_to(arc.end_wcs, arc.feed_mm_min, arc.role);
+                return;
+            }
+        }
 
         // If a full 360° circle has `turns >= 1`, `turns` counts EXTRA 360° revolutions beyond the base sweep
         let total_mag = base_mag + f64::from(arc.turns) * std::f64::consts::TAU;
@@ -757,7 +822,7 @@ impl ToolpathBuilder {
             let z0 = z_start + (z_end - z_start) * (accum / total_len);
             if self
                 .current_wcs
-                .is_none_or(|cur| cur.distance(DVec3::new(s0.x, s0.y, z0)) > 1e-4)
+                .is_none_or(|cur| cur.distance(DVec3::new(s0.x, s0.y, z0)) > 1e-7)
             {
                 self.linear_to(DVec3::new(s0.x, s0.y, z0), feed_mm_min, role);
             }
@@ -768,21 +833,25 @@ impl ToolpathBuilder {
                     self.linear_to(DVec3::new(end.x, end.y, z1), feed_mm_min, role);
                 }
                 ArcSegment2D::Arc {
+                    start,
                     end,
                     center,
                     radius,
                     ccw,
-                    ..
                 } => {
-                    self.arc_xy_to(XyArcMove {
-                        end_wcs: DVec3::new(end.x, end.y, z1),
-                        center_xy: center,
-                        radius_mm: radius,
-                        ccw,
-                        turns: 0,
-                        feed_mm_min,
-                        role,
-                    });
+                    let is_explicit_full_circle = start.distance(end) <= 1e-9 && radius > 1e-4;
+                    self.arc_xy_to_checked(
+                        XyArcMove {
+                            end_wcs: DVec3::new(end.x, end.y, z1),
+                            center_xy: center,
+                            radius_mm: radius,
+                            ccw,
+                            turns: 0,
+                            feed_mm_min,
+                            role,
+                        },
+                        is_explicit_full_circle,
+                    );
                 }
             }
         }
@@ -1201,5 +1270,57 @@ mod tests {
         let tp = tb.finish();
         assert!((tp.stats.cutting_distance_mm - 100.0).abs() < 1e-9);
         assert!((tp.stats.est_cutting_time_sec - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn arc_xy_to_linearizes_micro_and_huge_radius_arcs_and_blocks_accidental_full_circle() {
+        // 1. Open micro-arc near coincident endpoints must linearize, never promote to 360°.
+        let mut tb = ToolpathBuilder::new("micro_arc");
+        tb.rapid_to(DVec3::new(10.0, 0.0, -1.0));
+        tb.arc_xy_to_open(XyArcMove {
+            end_wcs: DVec3::new(10.0, 0.0002, -1.0),
+            center_xy: DVec2::ZERO,
+            radius_mm: 10.0,
+            ccw: true,
+            turns: 0,
+            feed_mm_min: 600.0,
+            role: MotionRole::Cut,
+        });
+        let tp = tb.finish();
+        assert_eq!(tp.stats.arc_move_count, 0);
+        assert!(tp.stats.cutting_distance_mm < 0.001);
+
+        // 2. Huge-radius (> 5000 mm) arc must linearize instead of emitting an ArcMove.
+        let mut tb_huge = ToolpathBuilder::new("huge_arc");
+        let r = 20_000.0_f64;
+        let theta = 5.0 / r;
+        tb_huge.rapid_to(DVec3::new(r, 0.0, -1.0));
+        tb_huge.arc_xy_to_open(XyArcMove {
+            end_wcs: DVec3::new(r * theta.cos(), r * theta.sin(), -1.0),
+            center_xy: DVec2::ZERO,
+            radius_mm: r,
+            ccw: true,
+            turns: 0,
+            feed_mm_min: 600.0,
+            role: MotionRole::Cut,
+        });
+        let tp_huge = tb_huge.finish();
+        assert_eq!(tp_huge.stats.arc_move_count, 0);
+        assert!((tp_huge.stats.cutting_distance_mm - 5.0).abs() < 0.01);
+
+        // 3. Explicit coincident-endpoint full circle in `arc_xy_to` still emits a 2π arc.
+        let mut tb_full = ToolpathBuilder::new("full_arc");
+        tb_full.rapid_to(DVec3::new(5.0, 0.0, -1.0));
+        tb_full.arc_xy_to(XyArcMove {
+            end_wcs: DVec3::new(5.0, 0.0, -2.0),
+            center_xy: DVec2::ZERO,
+            radius_mm: 5.0,
+            ccw: true,
+            turns: 0,
+            feed_mm_min: 600.0,
+            role: MotionRole::Ramp,
+        });
+        let tp_full = tb_full.finish();
+        assert_eq!(tp_full.stats.arc_move_count, 1);
     }
 }

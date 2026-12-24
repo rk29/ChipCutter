@@ -140,32 +140,45 @@ impl ArcSegment2D {
         }
     }
 
-    /// Positive CCW or negative CW sweep angle in radians (`(0, 2π]` magnitude).
+    /// Positive CCW or negative CW sweep angle in radians (`[0, 2π]` magnitude).
+    ///
+    /// Only promotes a near-zero angular delta to a full `2π` circle when `start` and `end`
+    /// genuinely coincide (`start.distance(end) <= 1e-9` and `radius > 1e-9`); tiny open
+    /// chords or huge-radius segments never spuriously blow up into a full `360°` circle.
     pub fn signed_sweep_rad(&self) -> f64 {
+        self.signed_sweep_rad_checked(true)
+    }
+
+    /// Computes signed arc sweep in radians, optionally disallowing full `2π` circle promotion
+    /// when `allow_full_circle` is `false`.
+    pub fn signed_sweep_rad_checked(&self, allow_full_circle: bool) -> f64 {
         match *self {
             Self::Line { .. } => 0.0,
             Self::Arc {
                 start,
                 end,
                 center,
+                radius,
                 ccw,
-                ..
             } => {
                 let a0 = (start.y - center.y).atan2(start.x - center.x);
                 let a1 = (end.y - center.y).atan2(end.x - center.x);
-                if ccw {
-                    let mut s = (a1 - a0).rem_euclid(std::f64::consts::TAU);
-                    if s <= 1e-12 {
-                        s = std::f64::consts::TAU;
-                    }
-                    s
+                let raw = if ccw {
+                    (a1 - a0).rem_euclid(std::f64::consts::TAU)
                 } else {
-                    let mut s = (a0 - a1).rem_euclid(std::f64::consts::TAU);
-                    if s <= 1e-12 {
-                        s = std::f64::consts::TAU;
+                    (a0 - a1).rem_euclid(std::f64::consts::TAU)
+                };
+                let chord = start.distance(end);
+                let mag = if raw <= 1e-12 || raw >= std::f64::consts::TAU - 1e-12 {
+                    if allow_full_circle && chord <= 1e-9 && radius > 1e-9 {
+                        std::f64::consts::TAU
+                    } else {
+                        0.0
                     }
-                    -s
-                }
+                } else {
+                    raw
+                };
+                if ccw { mag } else { -mag }
             }
         }
     }
@@ -1016,5 +1029,51 @@ mod tests {
         assert!(perturbed_cw_hole.contains_point(DVec2::new(15.21, 0.0)));
         assert!(perturbed_cw_hole.contains_point(DVec2::new(15.20, 0.0)));
         assert!(!perturbed_cw_hole.contains_point(DVec2::new(18.0, 0.0)));
+    }
+
+    #[test]
+    fn signed_sweep_rad_does_not_promote_open_chords_to_full_circle() {
+        // Genuine coincident-endpoint full circle must still report TAU when allowed.
+        let full = ArcSegment2D::Arc {
+            start: DVec2::new(5.0, 0.0),
+            end: DVec2::new(5.0, 0.0),
+            center: DVec2::ZERO,
+            radius: 5.0,
+            ccw: true,
+        };
+        assert!(approx_eq(
+            full.signed_sweep_rad(),
+            std::f64::consts::TAU,
+            1e-12
+        ));
+        assert!(approx_eq(full.signed_sweep_rad_checked(false), 0.0, 1e-12));
+
+        // Open radial mismatch with identical polar angle (a0 == a1) must NEVER blow up to TAU.
+        let radial_mismatch = ArcSegment2D::Arc {
+            start: DVec2::new(5.0, 0.0),
+            end: DVec2::new(5.001, 0.0),
+            center: DVec2::ZERO,
+            radius: 5.0,
+            ccw: true,
+        };
+        assert!(
+            radial_mismatch.signed_sweep_rad().abs() < 1e-9,
+            "radially offset open chord must not promote to TAU, got {}",
+            radial_mismatch.signed_sweep_rad()
+        );
+
+        // Huge-radius micro-chord whose angular span is below 1e-12 must not promote to TAU.
+        let huge_r = ArcSegment2D::Arc {
+            start: DVec2::new(1e7, 0.0),
+            end: DVec2::new(1e7, 1e-6),
+            center: DVec2::ZERO,
+            radius: 1e7,
+            ccw: true,
+        };
+        assert!(
+            huge_r.signed_sweep_rad().abs() < 1e-9,
+            "huge-radius micro-chord must not promote to TAU, got {}",
+            huge_r.signed_sweep_rad()
+        );
     }
 }

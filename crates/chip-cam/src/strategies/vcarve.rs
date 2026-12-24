@@ -878,9 +878,10 @@ fn emit_constant_z_loop(
     };
 
     for span in &spans {
-        let Some((s_xy, _)) = span.sample_at_fraction(0.0) else {
+        let Some(first_seg) = span.segments.iter().find(|seg| seg.length() > 1e-7) else {
             continue;
         };
+        let s_xy = first_seg.start();
         builder.pass_count += 1;
         let need_retract = builder.current_pos().is_none_or(|cur| {
             let cur_xy = DVec2::new(cur.x, cur.y);

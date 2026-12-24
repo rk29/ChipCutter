@@ -15,13 +15,13 @@ use crate::{
     },
     modal::{
         LineWriter, ModalState, collapse_spaces, emit_linear_or_rapid, format_decimal,
-        format_finite_decimal, sanitize_comment_ascii, validate_no_control_chars,
+        format_finite_decimal, quantize_coord, sanitize_comment_ascii, validate_no_control_chars,
     },
     partition::{
         PostFixtureDatumSummary, PostOutputFile, PostPartition, PostRotarySetup, PostStockSummary,
         SetupPostInput, partition_operations,
     },
-    profile::{CommentStyle, PostError, PostProfile, PostUnits, SwapAxisTarget},
+    profile::{ArcCenterMode, CommentStyle, PostError, PostProfile, PostUnits, SwapAxisTarget},
     rotary::{
         compute_inverse_time_feed_g93, compute_rotary_angular_feed_deg_min,
         resolve_rotary_target_deg,
@@ -133,21 +133,44 @@ fn emit_partition(
         _ => String::new(),
     };
 
-    // 2. Emit `program_header` template lines
+    // 2. Emit `program_header` template lines + optional dialect-aware `G91.1`/`G90.1` arc-center mode
+    let arc_ijk_mode_code = if profile.emit_arc_ijk_mode_code {
+        match profile.arc_center_mode {
+            ArcCenterMode::IncrementalIjk => "G91.1",
+            ArcCenterMode::AbsoluteIjk => "G90.1",
+            ArcCenterMode::Radius => "",
+        }
+    } else {
+        ""
+    };
+    let mut emitted_arc_ijk_mode = false;
     for tmpl in &profile.program_header {
+        if !arc_ijk_mode_code.is_empty()
+            && (tmpl.contains("{arc_ijk_mode_code}")
+                || tmpl
+                    .split_whitespace()
+                    .any(|w| w == "G91.1" || w == "G90.1"))
+        {
+            emitted_arc_ijk_mode = true;
+        }
         let expanded = tmpl
             .replace("{unit_code}", profile.units.g_code())
             .replace("{wcs_code}", &wcs_code)
-            .replace("{blend_code}", &blend_code);
+            .replace("{blend_code}", &blend_code)
+            .replace("{arc_ijk_mode_code}", arc_ijk_mode_code);
         validate_no_control_chars(&expanded)?;
         let collapsed = collapse_spaces(&expanded);
         if !collapsed.is_empty() {
             writer.push_code_line(&collapsed)?;
         }
     }
+    if !arc_ijk_mode_code.is_empty() && !emitted_arc_ijk_mode {
+        writer.push_code_line(arc_ijk_mode_code)?;
+    }
 
     let mut modal = ModalState::default();
     let mut cur_wcs = DVec3::new(0.0, 0.0, setup_in.clearance_z_wcs);
+    modal.set_initial_pos_mm(cur_wcs, profile.units);
     let mut cur_rotary_deg = 0.0_f64;
     let mut active_tool_num: Option<u32> = None;
     let unwind_mode = effective_unwind_mode(setup_in.rotary.as_ref(), profile);
@@ -1067,11 +1090,10 @@ fn emit_rotary_motion(
         return emit_linear_or_rapid(writer, profile, modal, mapped_wcs, feed_mm_min);
     }
 
-    let c_dec = profile.coord_decimals;
     let strip = profile.suppress_trailing_zeros;
-    let xs = format_finite_decimal("X", profile.units.scale_from_mm(end_wcs.x), c_dec, strip)?;
-    let ys = format_finite_decimal("Y", profile.units.scale_from_mm(end_wcs.y), c_dec, strip)?;
-    let zs = format_finite_decimal("Z", profile.units.scale_from_mm(end_wcs.z), c_dec, strip)?;
+    let (xs, qx_u, qx_mm) = quantize_coord("X", end_wcs.x, profile)?;
+    let (ys, qy_u, qy_mm) = quantize_coord("Y", end_wcs.y, profile)?;
+    let (zs, qz_u, qz_mm) = quantize_coord("Z", end_wcs.z, profile)?;
     let as_ = format_finite_decimal(
         "rotary_angle",
         end_deg,
@@ -1114,14 +1136,20 @@ fn emit_rotary_motion(
     if x_changed {
         words.push(format!("X{xs}"));
         modal.x_word = Some(xs);
+        modal.last_emitted_pos_units[0] = qx_u;
+        modal.last_emitted_pos_mm[0] = qx_mm;
     }
     if y_changed {
         words.push(format!("Y{ys}"));
         modal.y_word = Some(ys);
+        modal.last_emitted_pos_units[1] = qy_u;
+        modal.last_emitted_pos_mm[1] = qy_mm;
     }
     if z_changed {
         words.push(format!("Z{zs}"));
         modal.z_word = Some(zs);
+        modal.last_emitted_pos_units[2] = qz_u;
+        modal.last_emitted_pos_mm[2] = qz_mm;
     }
     if a_changed {
         words.push(format!("{axis_letter}{as_}"));

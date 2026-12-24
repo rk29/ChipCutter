@@ -862,13 +862,29 @@ pub fn clip_polyline_outside_avoid(
             } => {
                 let (p0, _) = seg.eval_at(a)?;
                 let (p1, _) = seg.eval_at(b)?;
-                (p0.distance_squared(p1) > 1e-10).then_some(ArcSegment2D::Arc {
-                    start: p0,
-                    end: p1,
-                    center,
-                    radius,
-                    ccw,
-                })
+                let chord_len = p0.distance(p1);
+                if chord_len <= 1e-5 {
+                    return None;
+                }
+                let sub_sweep = seg.signed_sweep_rad().abs() * (b - a);
+                let sagitta_mm = radius * (1.0 - (0.5 * sub_sweep).cos());
+                if !radius.is_finite()
+                    || radius <= 1e-4
+                    || radius > 5_000.0
+                    || chord_len < 1e-3
+                    || sagitta_mm < 1e-6
+                    || sub_sweep <= 1e-5
+                {
+                    Some(ArcSegment2D::Line { start: p0, end: p1 })
+                } else {
+                    Some(ArcSegment2D::Arc {
+                        start: p0,
+                        end: p1,
+                        center,
+                        radius,
+                        ccw,
+                    })
+                }
             }
         }
     };

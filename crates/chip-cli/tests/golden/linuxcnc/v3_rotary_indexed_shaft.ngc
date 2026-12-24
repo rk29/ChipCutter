@@ -13,6 +13,7 @@
 ( ========================================================== )
 %
 G17 G21 G40 G49 G54 G80 G90 G94 G64 P0.0250
+G91.1
 ( --- Rotary Spiral - Collar & 3-Lobe Cam [4th-Axis Rotary Surfacing] --- )
 ( Tool T4: 6mm 2FL Carbide Ball Endmill [D6.000 mm] )
 M9

@@ -132,6 +132,15 @@ impl PostUnits {
             Self::Inch => val_mm / MM_PER_INCH,
         }
     }
+
+    /// Converts output units (`mm` or `in`) back into canonical `f64` millimeters.
+    #[inline]
+    pub fn scale_to_mm(self, val_units: f64) -> f64 {
+        match self {
+            Self::Mm => val_units,
+            Self::Inch => val_units * MM_PER_INCH,
+        }
+    }
 }
 
 /// Comment syntax style (`( ... )` vs `; ...`).
@@ -225,6 +234,15 @@ fn default_true() -> bool {
 }
 fn default_max_arc_sweep() -> f64 {
     90.0
+}
+fn default_min_arc_chord_mm() -> f64 {
+    0.01
+}
+fn default_min_arc_radius_mm() -> f64 {
+    0.05
+}
+fn default_max_arc_radius_mm() -> f64 {
+    2_000.0
 }
 fn default_helical_tol() -> f64 {
     0.015
@@ -343,8 +361,18 @@ pub struct PostProfile {
 
     #[serde(default)]
     pub arc_center_mode: ArcCenterMode,
+    #[serde(default = "default_true")]
+    pub allow_arcs: bool,
     #[serde(default = "default_max_arc_sweep")]
     pub max_arc_sweep_deg: f64,
+    #[serde(default = "default_min_arc_chord_mm")]
+    pub min_arc_chord_mm: f64,
+    #[serde(default = "default_min_arc_radius_mm")]
+    pub min_arc_radius_mm: f64,
+    #[serde(default = "default_max_arc_radius_mm")]
+    pub max_arc_radius_mm: f64,
+    #[serde(default)]
+    pub emit_arc_ijk_mode_code: bool,
     #[serde(default = "default_true")]
     pub allow_helical_arcs: bool,
     #[serde(default = "default_helical_tol")]

@@ -23,6 +23,7 @@ use_cutter_comp_g41_g42 = true      # G41/G42 = left/right cutter radius compens
 safe_home_z_on_end = true
 
 arc_center_mode = "incremental_ijk"
+emit_arc_ijk_mode_code = true
 max_arc_sweep_deg = 180.0
 allow_helical_arcs = true
 helical_linearize_tol_mm = 0.010

@@ -30,7 +30,8 @@ pub(crate) struct ResolvedArc {
     pub signed_sweep_rad: f64,
     /// Additional full `360°` revolutions beyond the base arc sweep (`0` for standard `<= 360°` arc).
     pub extra_turns: u32,
-    /// Non-fatal radius mismatch warning when `0.05 mm < |r_start - r_end| <= 0.5 mm`.
+    /// Non-fatal arc-geometry safety warning(s) (`arc-radius-mismatch`, `arc-wraparound-risk`,
+    /// or `implicit-full-circle-arc`).
     pub warning: Option<String>,
 }
 
@@ -40,10 +41,14 @@ pub(crate) struct ArcSolveError {
     pub message: String,
 }
 
-const RADIUS_WARN_TOL_MM: f64 = 0.05;
+const RADIUS_WARN_TOL_MM: f64 = 0.005;
+const R_MODE_CLAMP_ERR_TOL_MM: f64 = 0.05;
 const RADIUS_ERR_TOL_MM: f64 = 0.5;
 const MIN_RADIUS_MM: f64 = 1e-6;
+const MAX_SAFE_ARC_RADIUS_MM: f64 = 2_000.0;
 const FULL_CIRCLE_ENDPOINT_TOL_MM: f64 = 1e-4;
+const F32_WRAPAROUND_EPS: f32 = 5e-7;
+const F32_WRAPAROUND_WARN_MARGIN: f32 = 1e-4;
 const MAX_MULTI_TURNS: u32 = 10_000;
 
 /// Resolves a `G2`/`G3` arc move in either `I`/`J`/`K` center mode or `R` radius mode.
@@ -166,16 +171,22 @@ fn solve_ijk_mode(
         });
     }
 
-    let warning = (mismatch > RADIUS_WARN_TOL_MM).then(|| {
-        format!(
-            "arc endpoint radius mismatch of {mismatch:.4} mm (r_start={r_start:.4} mm, r_end={r_end:.4} mm)"
-        )
-    });
-
     let radius_mm = 0.5 * (r_start + r_end);
     let signed_sweep_rad =
         compute_signed_sweep(start_2d, end_2d, center_2d, input.dir, extra_turns);
     let center_wcs = unproject_center(input.plane, center_2d, input.start_wcs);
+
+    let warning = collect_arc_warnings(
+        input,
+        start_2d,
+        end_2d,
+        center_2d,
+        r_start,
+        r_end,
+        radius_mm,
+        signed_sweep_rad,
+        None,
+    );
 
     Ok(ResolvedArc {
         plane: input.plane,
@@ -210,7 +221,7 @@ fn solve_r_mode(
 
     let half_chord = 0.5 * chord;
     let r_abs = r_mm.abs();
-    if r_abs < half_chord - RADIUS_WARN_TOL_MM {
+    if r_abs < half_chord - R_MODE_CLAMP_ERR_TOL_MM {
         return Err(ArcSolveError {
             message: format!(
                 "R-mode arc radius |R|={r_abs:.4} mm is smaller than half chord length ({half_chord:.4} mm)"
@@ -218,9 +229,9 @@ fn solve_r_mode(
         });
     }
 
-    let warning = if r_abs < half_chord - 0.005 {
+    let r_clamp_warning = if r_abs < half_chord - RADIUS_WARN_TOL_MM {
         Some(format!(
-            "R-mode arc radius |R|={r_abs:.4} mm slightly smaller than half chord ({half_chord:.4} mm); clamped to semicircle"
+            "arc-radius-mismatch: R-mode arc radius |R|={r_abs:.4} mm slightly smaller than half chord ({half_chord:.4} mm); clamped to semicircle"
         ))
     } else {
         None
@@ -244,6 +255,17 @@ fn solve_r_mode(
     let signed_sweep_rad =
         compute_signed_sweep(start_2d, end_2d, center_2d, input.dir, extra_turns);
     let center_wcs = unproject_center(input.plane, center_2d, input.start_wcs);
+    let warning = collect_arc_warnings(
+        input,
+        start_2d,
+        end_2d,
+        center_2d,
+        r_eff,
+        r_eff,
+        r_eff,
+        signed_sweep_rad,
+        r_clamp_warning,
+    );
 
     Ok(ResolvedArc {
         plane: input.plane,
@@ -254,6 +276,66 @@ fn solve_r_mode(
         extra_turns,
         warning,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_arc_warnings(
+    input: &ArcBlockInput,
+    start_2d: DVec2,
+    end_2d: DVec2,
+    center_2d: DVec2,
+    r_start: f64,
+    r_end: f64,
+    radius_mm: f64,
+    signed_sweep_rad: f64,
+    extra_warning: Option<String>,
+) -> Option<String> {
+    let mut warnings: Vec<String> = Vec::new();
+    if let Some(w) = extra_warning {
+        warnings.push(w);
+    }
+
+    let mismatch = (r_start - r_end).abs();
+    if mismatch > RADIUS_WARN_TOL_MM {
+        warnings.push(format!(
+            "arc-radius-mismatch: arc endpoint radius mismatch of {mismatch:.4} mm exceeds {RADIUS_WARN_TOL_MM:.3} mm controller tolerance (r_start={r_start:.4} mm, r_end={r_end:.4} mm)"
+        ));
+    }
+
+    let chord = start_2d.distance(end_2d);
+    let is_implicit_full_circle = chord <= FULL_CIRCLE_ENDPOINT_TOL_MM && input.p_turns.is_none();
+    if is_implicit_full_circle {
+        warnings.push(format!(
+            "implicit-full-circle-arc: arc start and end coincide in {} plane (chord={chord:.4} mm) without explicit P turns, executing a full 360-degree circle (R={radius_mm:.4} mm)",
+            plane_label(input.plane)
+        ));
+    } else if chord > FULL_CIRCLE_ENDPOINT_TOL_MM {
+        // Check GRBL 1.1 / Smoothieware single-precision f32 `atan2f` wraparound risk (`<= 5e-7f`)
+        // and excessive arc radius (`> 2000 mm`).
+        let r_u32 = (start_2d.x - center_2d.x) as f32;
+        let r_v32 = (start_2d.y - center_2d.y) as f32;
+        let rt_u32 = (end_2d.x - center_2d.x) as f32;
+        let rt_v32 = (end_2d.y - center_2d.y) as f32;
+        let raw_ang32 = (r_u32 * rt_v32 - r_v32 * rt_u32).atan2(r_u32 * rt_u32 + r_v32 * rt_v32);
+        let grbl_wraps = match input.dir {
+            ArcDir::CW => {
+                raw_ang32 >= -F32_WRAPAROUND_EPS && signed_sweep_rad.abs() < std::f64::consts::PI
+            }
+            ArcDir::CCW => {
+                raw_ang32 <= F32_WRAPAROUND_EPS && signed_sweep_rad.abs() < std::f64::consts::PI
+            }
+        };
+        let near_wrap = grbl_wraps
+            || (raw_ang32.abs() <= F32_WRAPAROUND_WARN_MARGIN
+                && signed_sweep_rad.abs() < std::f64::consts::PI);
+        if near_wrap || radius_mm > MAX_SAFE_ARC_RADIUS_MM {
+            warnings.push(format!(
+                "arc-wraparound-risk: arc (R={radius_mm:.2} mm, chord={chord:.4} mm, f32_ang={raw_ang32:.3e} rad) exceeds safe radius ({MAX_SAFE_ARC_RADIUS_MM:.0} mm) or approaches single-precision 5e-7f wraparound"
+            ));
+        }
+    }
+
+    (!warnings.is_empty()).then(|| warnings.join("; "))
 }
 
 fn compute_signed_sweep(
@@ -311,4 +393,91 @@ const fn plane_label(plane: ArcPlane) -> &'static str {
 #[inline]
 fn is_finite_vec3(v: DVec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn xy_ijk_arc(start: DVec3, end: DVec3, i: f64, j: f64) -> ArcBlockInput {
+        ArcBlockInput {
+            plane: ArcPlane::XY,
+            dir: ArcDir::CCW,
+            start_wcs: start,
+            end_wcs: end,
+            ijk_mode: ArcCenterInputMode::Incremental,
+            i_mm: Some(i),
+            j_mm: Some(j),
+            k_mm: None,
+            r_mm: None,
+            p_turns: None,
+        }
+    }
+
+    #[test]
+    fn solve_arc_flags_tight_radius_mismatch_wraparound_risk_and_implicit_full_circle() {
+        // 1. Radius mismatch of 0.01 mm (> 0.005 mm GRBL Error 33 threshold, < 0.05 mm old threshold)
+        let mismatch = solve_arc(&xy_ijk_arc(
+            DVec3::new(10.0, 0.0, -1.0),
+            DVec3::new(0.0, 10.01, -1.0),
+            -10.0,
+            0.0,
+        ))
+        .unwrap();
+        assert!(
+            mismatch
+                .warning
+                .as_deref()
+                .is_some_and(|w| w.contains("arc-radius-mismatch")),
+            "expected arc-radius-mismatch warning, got {:?}",
+            mismatch.warning
+        );
+
+        // 2. Excessive radius + f32 wraparound risk (R = 5000 mm, chord = 0.002 mm)
+        let wrap = solve_arc(&xy_ijk_arc(
+            DVec3::new(5_000.0, 0.0, -1.0),
+            DVec3::new(5_000.0, 0.002, -1.0),
+            -5_000.0,
+            0.0,
+        ))
+        .unwrap();
+        assert!(
+            wrap.warning
+                .as_deref()
+                .is_some_and(|w| w.contains("arc-wraparound-risk")),
+            "expected arc-wraparound-risk warning, got {:?}",
+            wrap.warning
+        );
+
+        // 3. Collapsed endpoint (start == end in XY without P turns) -> implicit full-circle warning
+        let full = solve_arc(&xy_ijk_arc(
+            DVec3::new(12.345, 6.789, -1.0),
+            DVec3::new(12.345, 6.789, -1.0),
+            -3.536,
+            3.536,
+        ))
+        .unwrap();
+        assert!(
+            full.warning
+                .as_deref()
+                .is_some_and(|w| w.contains("implicit-full-circle-arc")),
+            "expected implicit-full-circle-arc warning, got {:?}",
+            full.warning
+        );
+
+        // 4. Clean 90° R=10 mm arc must produce zero warnings
+        let clean = solve_arc(&xy_ijk_arc(
+            DVec3::new(10.0, 0.0, -1.0),
+            DVec3::new(0.0, 10.0, -1.0),
+            -10.0,
+            0.0,
+        ))
+        .unwrap();
+        assert!(
+            clean.warning.is_none(),
+            "clean 90° arc must have no warnings, got {:?}",
+            clean.warning
+        );
+    }
 }
