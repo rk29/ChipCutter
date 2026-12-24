@@ -1,3 +1,7 @@
+pub(crate) mod cylinder_fit;
+pub(crate) mod features;
+pub(crate) mod loops;
+
 use std::collections::HashMap;
 
 use chip_math::{Aabb3, DVec3};
@@ -11,15 +15,32 @@ use crate::{
 pub use chip_mesh_io::{
     MeshFormat, MeshUnitKind, RawMeshData, encode_binary_stl, is_mesh_extension,
 };
+pub use features::{ExtractedMeshFeatures, extract_mesh_features};
 
-/// Options controlling triangle mesh import normalization and vertex welding.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Maximum triangle count eligible for automatic 2.5D feature extraction on mesh import.
+///
+/// Dense organic sculpts exceeding this threshold bypass segmentation cleanly and remain fast raw
+/// 3D triangle meshes.
+pub const MAX_FEATURE_EXTRACT_TRIANGLES: usize = 250_000;
+
+fn default_true() -> bool {
+    true
+}
+
+/// Options controlling triangle mesh import normalization, vertex welding, and 2.5D feature
+/// extraction.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MeshImportOptions {
     /// Explicit unit override; if `None`, uses file-declared unit (e.g. 3MF `<model unit="...">`)
     /// or defaults to [`MeshUnitKind::Millimeter`].
     pub unit_override: Option<MeshUnitKind>,
     /// Spatial welding distance in millimeters for merging coincident vertices (`1e-4` default).
     pub weld_tolerance_mm: f64,
+    /// When `true` (default), runs pure-Rust 2.5D feature segmentation on meshes up to
+    /// [`MAX_FEATURE_EXTRACT_TRIANGLES`] triangles to expose selectable planar faces, internal
+    /// cylindrical holes, external bosses, topological loops/edges, and exact silhouettes.
+    #[serde(default = "default_true")]
+    pub extract_features: bool,
 }
 
 impl Default for MeshImportOptions {
@@ -27,6 +48,7 @@ impl Default for MeshImportOptions {
         Self {
             unit_override: None,
             weld_tolerance_mm: 1e-4,
+            extract_features: true,
         }
     }
 }
@@ -77,14 +99,23 @@ pub fn load_mesh_bytes(
 }
 
 /// Loads a triangle mesh file into a unified [`CadDocument`] ready for viewport rendering,
-/// Setup stock/WCS resolution, and 3-axis Drop-Cutter / Push-Cutter queries.
+/// Setup stock/WCS resolution, 2.5D feature selection (when `opts.extract_features` is enabled
+/// and the triangle count is within [`MAX_FEATURE_EXTRACT_TRIANGLES`]), and 3-axis Drop-Cutter /
+/// Push-Cutter queries.
 pub fn load_mesh_cad_document(
     source_name: &str,
     bytes: &[u8],
     opts: &MeshImportOptions,
 ) -> Result<CadDocument, CadError> {
     let mesh = load_mesh_bytes(source_name, bytes, opts)?;
-    Ok(CadDocument::from_mesh(source_name.to_string(), mesh))
+    if opts.extract_features && mesh.triangles.len() <= MAX_FEATURE_EXTRACT_TRIANGLES {
+        Ok(CadDocument::from_mesh_with_features(
+            source_name.to_string(),
+            mesh,
+        ))
+    } else {
+        Ok(CadDocument::from_mesh(source_name.to_string(), mesh))
+    }
 }
 
 /// Scales raw triangles into millimeters, welds vertices spatially, filters degenerates,

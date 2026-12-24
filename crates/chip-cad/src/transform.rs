@@ -622,8 +622,8 @@ impl CadDocument {
         // 1. Transform triangle meshes (exact for both uniform and non-uniform scaling)
         let meshes: Vec<TriangleMeshBody> = self.meshes.iter().map(|m| m.transformed(xf)).collect();
 
-        // 2. Transform RenderMesh (or rebuild cleanly from transformed meshes for mesh-only docs)
-        let render_mesh = if self.bodies.is_empty() && !meshes.is_empty() {
+        // 2. Transform RenderMesh (or rebuild cleanly from transformed meshes for unsegmented mesh-only docs)
+        let render_mesh = if self.bodies.is_empty() && self.faces.is_empty() && !meshes.is_empty() {
             let mut combined = RenderMesh::default();
             for (slot, m) in meshes.iter().enumerate() {
                 let sentinel = mesh_face_sentinel_for_slot(slot as u32);

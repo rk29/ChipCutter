@@ -1299,11 +1299,23 @@ fn try_extract_exact_brep_outer_silhouette(
     body_bounds_wcs: Aabb3,
     unique_xy_wcs: &[DVec2],
 ) -> Option<(ArcPolyline2D, Vec<EdgeId>)> {
-    let body = doc.bodies.iter().find(|b| b.id == body_id)?;
+    let candidate_faces: Vec<FaceId> =
+        if let Some(body) = doc.bodies.iter().find(|b| b.id == body_id) {
+            body.faces.clone()
+        } else {
+            doc.faces
+                .iter()
+                .filter(|f| f.body_id == body_id)
+                .map(|f| f.id)
+                .collect()
+        };
+    if candidate_faces.is_empty() {
+        return None;
+    }
     let b = body_bounds_wcs;
     let mut best: Option<(f64, f64, ArcPolyline2D, Vec<EdgeId>)> = None;
 
-    for &fid in &body.faces {
+    for fid in candidate_faces {
         let Some(face) = doc.face(fid) else {
             continue;
         };
@@ -2059,5 +2071,96 @@ mod tests {
             None,
             "highest_adjacent_wall_top must ignore dropping U-shaped end faces when no rising walls exist"
         );
+    }
+
+    #[test]
+    fn exact_outer_silhouette_fast_path_preserves_arcs_on_segmented_stl_without_solid_bodies() {
+        use std::f64::consts::PI;
+
+        use chip_cad::{MeshImportOptions, encode_binary_stl, load_mesh_cad_document};
+        use chip_math::DVec3;
+
+        // Build a watertight rounded-end STL bar (`[0..60] × [0..20] × [0..12]` + `R = 10` end cap)
+        let bar_len = 60.0_f64;
+        let radius = 10.0_f64;
+        let height = 12.0_f64;
+        let n_seg = 32usize;
+        let arc = |z: f64| -> Vec<DVec3> {
+            (0..=n_seg)
+                .map(|i| {
+                    let th = -0.5 * PI + (i as f64) * PI / (n_seg as f64);
+                    DVec3::new(bar_len + radius * th.cos(), radius + radius * th.sin(), z)
+                })
+                .collect()
+        };
+        let bot_arc = arc(0.0);
+        let top_arc = arc(height);
+        let mut tris: Vec<[DVec3; 3]> = Vec::new();
+        let top_c = DVec3::new(bar_len, radius, height);
+        let bot_c = DVec3::new(bar_len, radius, 0.0);
+        let tl = DVec3::new(0.0, 2.0 * radius, height);
+        let bl = DVec3::new(0.0, 0.0, height);
+        let b_tl = DVec3::new(0.0, 2.0 * radius, 0.0);
+        let b_bl = DVec3::new(0.0, 0.0, 0.0);
+        tris.push([bl, top_arc[0], top_c]);
+        tris.push([bl, top_c, tl]);
+        tris.push([tl, top_c, top_arc[n_seg]]);
+        for i in 0..n_seg {
+            tris.push([top_c, top_arc[i], top_arc[i + 1]]);
+        }
+        tris.push([b_bl, bot_c, bot_arc[0]]);
+        tris.push([b_bl, b_tl, bot_c]);
+        tris.push([b_tl, bot_arc[n_seg], bot_c]);
+        for i in 0..n_seg {
+            tris.push([bot_c, bot_arc[i + 1], bot_arc[i]]);
+        }
+        for (a, b, c, d) in [
+            (b_tl, b_bl, bl, tl),
+            (b_bl, bot_arc[0], top_arc[0], bl),
+            (bot_arc[n_seg], b_tl, tl, top_arc[n_seg]),
+        ] {
+            tris.push([a, b, c]);
+            tris.push([a, c, d]);
+        }
+        for i in 0..n_seg {
+            tris.push([bot_arc[i], bot_arc[i + 1], top_arc[i + 1]]);
+            tris.push([bot_arc[i], top_arc[i + 1], top_arc[i]]);
+        }
+
+        let stl = encode_binary_stl("rounded_bar_silhouette", &tris);
+        let doc =
+            load_mesh_cad_document("rounded_bar.stl", &stl, &MeshImportOptions::default()).unwrap();
+        assert!(doc.bodies.is_empty());
+        assert_eq!(doc.meshes.len(), 1);
+
+        let unique_xy: Vec<DVec2> = doc.meshes[0]
+            .vertices_mm
+            .iter()
+            .map(|v| DVec2::new(v.x, v.y))
+            .collect();
+        let (poly_cw, edge_ids) = try_extract_exact_brep_outer_silhouette(
+            &doc,
+            doc.meshes[0].id,
+            &RigidFrame3::IDENTITY,
+            doc.aabb_mm,
+            &unique_xy,
+        )
+        .expect("segmented prismatic STL must hit exact arc-preserving outer-silhouette fast path");
+
+        assert!(poly_cw.closed);
+        assert_eq!(edge_ids.len(), 4, "3 lines + 1 exact 180° arc");
+        let arc_segs: Vec<_> = poly_cw
+            .segments
+            .iter()
+            .filter(|s| matches!(s, ArcSegment2D::Arc { .. }))
+            .collect();
+        assert_eq!(
+            arc_segs.len(),
+            1,
+            "outer silhouette must preserve exact arc"
+        );
+        if let ArcSegment2D::Arc { radius: r, .. } = arc_segs[0] {
+            assert!(approx_eq(*r, 10.0, 0.05));
+        }
     }
 }

@@ -32,9 +32,10 @@ pub use measurement::{
     snap_brep_pick_to_measure_target, snap_mesh_hit_to_measure_target,
 };
 pub use mesh::{
-    MeshDiagnostics, MeshFormat, MeshImportOptions, MeshTriangle, MeshUnitKind, TriangleMeshBody,
-    build_render_mesh_for_triangle_mesh, encode_binary_stl, is_mesh_extension, load_mesh_bytes,
-    load_mesh_cad_document,
+    ExtractedMeshFeatures, MAX_FEATURE_EXTRACT_TRIANGLES, MeshDiagnostics, MeshFormat,
+    MeshImportOptions, MeshTriangle, MeshUnitKind, TriangleMeshBody,
+    build_render_mesh_for_triangle_mesh, encode_binary_stl, extract_mesh_features,
+    is_mesh_extension, load_mesh_bytes, load_mesh_cad_document,
 };
 pub use model::{
     BRepEdge, BRepFace, BodyId, CadDocument, CurveKind, EdgeId, EntitySignatureKind, FaceId,

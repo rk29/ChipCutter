@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use chip_bvh::TriMesh3D;
 use chip_math::{Aabb3, DVec3, RigidFrame3};
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     compose::ComposedCadProvenance,
-    mesh::{TriangleMeshBody, build_render_mesh_for_triangle_mesh},
+    mesh::{TriangleMeshBody, build_render_mesh_for_triangle_mesh, extract_mesh_features},
 };
 
 /// Sentinel [`FaceId`] attached to [`RenderVertex::face_id`] for imported triangle meshes
@@ -408,6 +408,34 @@ impl CadDocument {
         }
     }
 
+    /// Constructs a [`CadDocument`] wrapping an imported [`TriangleMeshBody`] and populates
+    /// canonical selectable 2.5D B-Rep faces, loops, edges, and per-face pick geometry via
+    /// [`extract_mesh_features`]. Falls back cleanly to [`Self::from_mesh`] if no features are
+    /// extracted.
+    pub fn from_mesh_with_features(source_name: String, mesh: TriangleMeshBody) -> Self {
+        let Some(extracted) = extract_mesh_features(&mesh) else {
+            return Self::from_mesh(source_name, mesh);
+        };
+        if extracted.faces.is_empty() {
+            return Self::from_mesh(source_name, mesh);
+        }
+        let detected_unit = StepUnitKind::from(mesh.applied_unit);
+        let aabb_mm = mesh.aabb_mm;
+        Self {
+            source_name,
+            detected_unit,
+            bodies: Vec::new(),
+            meshes: vec![mesh],
+            faces: extracted.faces,
+            loops: extracted.loops,
+            edges: extracted.edges,
+            aabb_mm,
+            render_mesh: extracted.render_mesh,
+            load_diagnostics: None,
+            composed_provenance: None,
+        }
+    }
+
     /// Returns `true` if this document holds at least one 3D B-Rep solid body or imported triangle mesh.
     #[inline]
     pub fn has_3d_geometry(&self) -> bool {
@@ -648,12 +676,14 @@ impl CadDocument {
 
         let mut vertices: Vec<DVec3> = Vec::new();
         let mut indexed_faces: Vec<([u32; 3], u32)> = Vec::new();
+        let mut emitted_mesh_bodies: HashSet<BodyId> = HashSet::with_capacity(self.meshes.len());
 
         // 1. Imported triangle meshes (`STL` / `OBJ` / `3MF`) with distinct per-mesh pick sentinels
         for (mesh_slot, mesh) in self.meshes.iter().enumerate() {
             if !include_body(mesh.id) {
                 continue;
             }
+            emitted_mesh_bodies.insert(mesh.id);
             let sentinel_id = mesh_face_sentinel_for_slot(mesh_slot as u32).0;
             let Ok(base) = u32::try_from(vertices.len()) else {
                 break;
@@ -675,12 +705,14 @@ impl CadDocument {
             }
         }
 
-        // 2. STEP B-Rep `pick_triangles` (exact `f64` surface tessellation)
+        // 2. STEP B-Rep `pick_triangles` (exact `f64` surface tessellation).
+        // Skip segmented mesh `pick_triangles` whose `body_id` was already emitted in step 1 so
+        // 3-axis Drop-Cutter / Push-Cutter and BVH builders never double-count mesh triangles.
         for tri in &self.render_mesh.pick_triangles {
             let Some(face) = self.face(tri.face_id) else {
                 continue;
             };
-            if !include_body(face.body_id) {
+            if !include_body(face.body_id) || emitted_mesh_bodies.contains(&face.body_id) {
                 continue;
             }
             let Ok(base) = u32::try_from(vertices.len()) else {

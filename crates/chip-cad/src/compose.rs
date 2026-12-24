@@ -393,201 +393,15 @@ impl CadDocument {
     /// exact local `f64` geometry, render/pick tessellations, and [`GeometricSignature`]s.
     pub fn extract_body(&self, body_id: BodyId) -> Option<CadDocument> {
         if let Some(body) = self.bodies.iter().find(|b| b.id == body_id) {
-            let mut face_map: HashMap<FaceId, FaceId> = HashMap::with_capacity(body.faces.len());
-            let mut edge_map: HashMap<EdgeId, EdgeId> = HashMap::with_capacity(body.edges.len());
-            let mut loop_map: HashMap<LoopId, LoopId> = HashMap::new();
-
-            let mut new_faces: Vec<BRepFace> = Vec::with_capacity(body.faces.len());
-            let mut new_loops: Vec<BRepLoop> = Vec::new();
-            let mut new_edges: Vec<BRepEdge> = Vec::with_capacity(body.edges.len());
-
-            for &old_fid in &body.faces {
-                if self.face(old_fid).is_some() && !face_map.contains_key(&old_fid) {
-                    let nf = FaceId(face_map.len() as u32);
-                    face_map.insert(old_fid, nf);
-                }
-            }
-            for &old_eid in &body.edges {
-                if self.edge(old_eid).is_some() && !edge_map.contains_key(&old_eid) {
-                    let ne = EdgeId(edge_map.len() as u32);
-                    edge_map.insert(old_eid, ne);
-                }
-            }
-            // Collect loops belonging to any face in this body (and any edges referenced by those loops).
-            for &old_fid in &body.faces {
-                let Some(f) = self.face(old_fid) else {
-                    continue;
-                };
-                for old_lid in f
-                    .outer_loop
-                    .into_iter()
-                    .chain(f.inner_loops.iter().copied())
-                {
-                    if let Some(lp) = self.brep_loop(old_lid) {
-                        if !loop_map.contains_key(&old_lid) {
-                            let nl = LoopId(loop_map.len() as u32);
-                            loop_map.insert(old_lid, nl);
-                        }
-                        for eu in &lp.edges {
-                            if self.edge(eu.edge_id).is_some()
-                                && !edge_map.contains_key(&eu.edge_id)
-                            {
-                                let ne = EdgeId(edge_map.len() as u32);
-                                edge_map.insert(eu.edge_id, ne);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Emit edges in deterministic new EdgeId order
-            let mut sorted_edges: Vec<(EdgeId, EdgeId)> =
-                edge_map.iter().map(|(&old, &new)| (new, old)).collect();
-            sorted_edges.sort_by_key(|(new, _)| new.0);
-            for (new_eid, old_eid) in sorted_edges {
-                let Some(old_e) = self.edge(old_eid) else {
-                    continue;
-                };
-                new_edges.push(BRepEdge {
-                    id: new_eid,
-                    body_id: BodyId(0),
-                    curve: old_e.curve,
-                    length_mm: old_e.length_mm,
-                    aabb_mm: old_e.aabb_mm,
-                    adjacent_faces: old_e
-                        .adjacent_faces
-                        .iter()
-                        .filter_map(|fid| face_map.get(fid).copied())
-                        .collect(),
-                    loops: old_e
-                        .loops
-                        .iter()
-                        .filter_map(|lid| loop_map.get(lid).copied())
-                        .collect(),
-                    signature: old_e.signature.clone(),
-                });
-            }
-
-            // Emit loops in deterministic new LoopId order
-            let mut sorted_loops: Vec<(LoopId, LoopId)> =
-                loop_map.iter().map(|(&old, &new)| (new, old)).collect();
-            sorted_loops.sort_by_key(|(new, _)| new.0);
-            for (new_lid, old_lid) in sorted_loops {
-                let Some(old_lp) = self.brep_loop(old_lid) else {
-                    continue;
-                };
-                let Some(&new_fid) = face_map.get(&old_lp.face_id) else {
-                    continue;
-                };
-                new_loops.push(BRepLoop {
-                    id: new_lid,
-                    face_id: new_fid,
-                    is_outer: old_lp.is_outer,
-                    edges: old_lp
-                        .edges
-                        .iter()
-                        .filter_map(|eu| {
-                            edge_map.get(&eu.edge_id).map(|&new_eid| OrientedEdgeUse {
-                                edge_id: new_eid,
-                                forward: eu.forward,
-                            })
-                        })
-                        .collect(),
-                    signature: old_lp.signature.clone(),
-                });
-            }
-
-            // Emit faces in deterministic new FaceId order
-            let mut sorted_faces: Vec<(FaceId, FaceId)> =
-                face_map.iter().map(|(&old, &new)| (new, old)).collect();
-            sorted_faces.sort_by_key(|(new, _)| new.0);
-            let mut body_aabb = Aabb3::EMPTY;
-            for (new_fid, old_fid) in sorted_faces {
-                let Some(old_f) = self.face(old_fid) else {
-                    continue;
-                };
-                body_aabb = body_aabb.union(&old_f.aabb_mm);
-                new_faces.push(BRepFace {
-                    id: new_fid,
-                    body_id: BodyId(0),
-                    surface: old_f.surface,
-                    area_mm2: old_f.area_mm2,
-                    aabb_mm: old_f.aabb_mm,
-                    outer_loop: old_f.outer_loop.and_then(|l| loop_map.get(&l).copied()),
-                    inner_loops: old_f
-                        .inner_loops
-                        .iter()
-                        .filter_map(|l| loop_map.get(l).copied())
-                        .collect(),
-                    signature: old_f.signature.clone(),
-                });
-            }
-            if !body_aabb.is_valid() {
-                body_aabb = body.aabb_mm;
-            }
-
-            // Filter render triangles, pick triangles, and edge polylines
-            let mut vert_remap: HashMap<u32, u32> = HashMap::new();
-            let mut new_verts: Vec<RenderVertex> = Vec::new();
-            let mut new_indices: Vec<u32> = Vec::new();
-            for tri in self.render_mesh.indices.as_chunks::<3>().0 {
-                let Some(v0) = self.render_mesh.vertices.get(tri[0] as usize) else {
-                    continue;
-                };
-                let Some(&new_fid) = face_map.get(&FaceId(v0.face_id)) else {
-                    continue;
-                };
-                for &old_vi in tri {
-                    let Some(v) = self.render_mesh.vertices.get(old_vi as usize) else {
-                        continue;
-                    };
-                    let new_vi = *vert_remap.entry(old_vi).or_insert_with(|| {
-                        let idx = new_verts.len() as u32;
-                        new_verts.push(RenderVertex {
-                            position_mm: v.position_mm,
-                            normal: v.normal,
-                            face_id: new_fid.0,
-                        });
-                        idx
-                    });
-                    new_indices.push(new_vi);
-                }
-            }
-
-            let pick_triangles: Vec<FaceTriangle> = self
-                .render_mesh
-                .pick_triangles
-                .iter()
-                .filter_map(|t| {
-                    face_map.get(&t.face_id).map(|&new_fid| FaceTriangle {
-                        face_id: new_fid,
-                        v0_mm: t.v0_mm,
-                        v1_mm: t.v1_mm,
-                        v2_mm: t.v2_mm,
-                    })
-                })
-                .collect();
-
-            let edge_polylines: Vec<EdgePolyline> = self
-                .render_mesh
-                .edge_polylines
-                .iter()
-                .filter_map(|ep| {
-                    edge_map.get(&ep.edge_id).map(|&new_eid| EdgePolyline {
-                        edge_id: new_eid,
-                        points_mm: ep.points_mm.clone(),
-                    })
-                })
-                .collect();
-
+            let sub = self.extract_topology_subset(&body.faces, &body.edges, body.aabb_mm);
             let new_body = SolidBody {
                 id: BodyId(0),
                 name: body.name.clone(),
                 step_entity_id: body.step_entity_id,
                 occurrence_key: body.occurrence_key.clone(),
-                faces: (0..new_faces.len()).map(|i| FaceId(i as u32)).collect(),
-                edges: (0..new_edges.len()).map(|i| EdgeId(i as u32)).collect(),
-                aabb_mm: body_aabb,
+                faces: (0..sub.faces.len()).map(|i| FaceId(i as u32)).collect(),
+                edges: (0..sub.edges.len()).map(|i| EdgeId(i as u32)).collect(),
+                aabb_mm: sub.aabb_mm,
             };
 
             return Some(CadDocument {
@@ -595,16 +409,11 @@ impl CadDocument {
                 detected_unit: self.detected_unit,
                 bodies: vec![new_body],
                 meshes: Vec::new(),
-                faces: new_faces,
-                loops: new_loops,
-                edges: new_edges,
-                aabb_mm: body_aabb,
-                render_mesh: RenderMesh {
-                    vertices: new_verts,
-                    indices: new_indices,
-                    pick_triangles,
-                    edge_polylines,
-                },
+                faces: sub.faces,
+                loops: sub.loops,
+                edges: sub.edges,
+                aabb_mm: sub.aabb_mm,
+                render_mesh: sub.render_mesh,
                 load_diagnostics: self.load_diagnostics.clone(),
                 composed_provenance: None,
             });
@@ -613,13 +422,246 @@ impl CadDocument {
         if let Some(mesh) = self.meshes.iter().find(|m| m.id == body_id) {
             let mut cloned = mesh.clone();
             cloned.id = BodyId(0);
-            return Some(CadDocument::from_mesh(
-                format!("{}::{}", self.source_name, mesh.name),
-                cloned,
-            ));
+            let mesh_faces: Vec<FaceId> = self
+                .faces
+                .iter()
+                .filter(|f| f.body_id == body_id)
+                .map(|f| f.id)
+                .collect();
+            if mesh_faces.is_empty() {
+                return Some(CadDocument::from_mesh(
+                    format!("{}::{}", self.source_name, mesh.name),
+                    cloned,
+                ));
+            }
+            let mesh_edges: Vec<EdgeId> = self
+                .edges
+                .iter()
+                .filter(|e| e.body_id == body_id)
+                .map(|e| e.id)
+                .collect();
+            let sub = self.extract_topology_subset(&mesh_faces, &mesh_edges, cloned.aabb_mm);
+            let aabb_mm = if cloned.aabb_mm.is_valid() {
+                cloned.aabb_mm
+            } else {
+                sub.aabb_mm
+            };
+            return Some(CadDocument {
+                source_name: format!("{}::{}", self.source_name, mesh.name),
+                detected_unit: self.detected_unit,
+                bodies: Vec::new(),
+                meshes: vec![cloned],
+                faces: sub.faces,
+                loops: sub.loops,
+                edges: sub.edges,
+                aabb_mm,
+                render_mesh: sub.render_mesh,
+                load_diagnostics: self.load_diagnostics.clone(),
+                composed_provenance: None,
+            });
         }
 
         None
+    }
+
+    fn extract_topology_subset(
+        &self,
+        src_faces: &[FaceId],
+        src_edges: &[EdgeId],
+        fallback_aabb: Aabb3,
+    ) -> ExtractedTopologySubset {
+        let mut face_map: HashMap<FaceId, FaceId> = HashMap::with_capacity(src_faces.len());
+        let mut edge_map: HashMap<EdgeId, EdgeId> = HashMap::with_capacity(src_edges.len());
+        let mut loop_map: HashMap<LoopId, LoopId> = HashMap::new();
+
+        let mut new_faces: Vec<BRepFace> = Vec::with_capacity(src_faces.len());
+        let mut new_loops: Vec<BRepLoop> = Vec::new();
+        let mut new_edges: Vec<BRepEdge> = Vec::with_capacity(src_edges.len());
+
+        for &old_fid in src_faces {
+            if self.face(old_fid).is_some() && !face_map.contains_key(&old_fid) {
+                let nf = FaceId(face_map.len() as u32);
+                face_map.insert(old_fid, nf);
+            }
+        }
+        for &old_eid in src_edges {
+            if self.edge(old_eid).is_some() && !edge_map.contains_key(&old_eid) {
+                let ne = EdgeId(edge_map.len() as u32);
+                edge_map.insert(old_eid, ne);
+            }
+        }
+        for &old_fid in src_faces {
+            let Some(f) = self.face(old_fid) else {
+                continue;
+            };
+            for old_lid in f
+                .outer_loop
+                .into_iter()
+                .chain(f.inner_loops.iter().copied())
+            {
+                if let Some(lp) = self.brep_loop(old_lid) {
+                    if !loop_map.contains_key(&old_lid) {
+                        let nl = LoopId(loop_map.len() as u32);
+                        loop_map.insert(old_lid, nl);
+                    }
+                    for eu in &lp.edges {
+                        if self.edge(eu.edge_id).is_some() && !edge_map.contains_key(&eu.edge_id) {
+                            let ne = EdgeId(edge_map.len() as u32);
+                            edge_map.insert(eu.edge_id, ne);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut sorted_edges: Vec<(EdgeId, EdgeId)> =
+            edge_map.iter().map(|(&old, &new)| (new, old)).collect();
+        sorted_edges.sort_by_key(|(new, _)| new.0);
+        for (new_eid, old_eid) in sorted_edges {
+            let Some(old_e) = self.edge(old_eid) else {
+                continue;
+            };
+            new_edges.push(BRepEdge {
+                id: new_eid,
+                body_id: BodyId(0),
+                curve: old_e.curve,
+                length_mm: old_e.length_mm,
+                aabb_mm: old_e.aabb_mm,
+                adjacent_faces: old_e
+                    .adjacent_faces
+                    .iter()
+                    .filter_map(|fid| face_map.get(fid).copied())
+                    .collect(),
+                loops: old_e
+                    .loops
+                    .iter()
+                    .filter_map(|lid| loop_map.get(lid).copied())
+                    .collect(),
+                signature: old_e.signature.clone(),
+            });
+        }
+
+        let mut sorted_loops: Vec<(LoopId, LoopId)> =
+            loop_map.iter().map(|(&old, &new)| (new, old)).collect();
+        sorted_loops.sort_by_key(|(new, _)| new.0);
+        for (new_lid, old_lid) in sorted_loops {
+            let Some(old_lp) = self.brep_loop(old_lid) else {
+                continue;
+            };
+            let Some(&new_fid) = face_map.get(&old_lp.face_id) else {
+                continue;
+            };
+            new_loops.push(BRepLoop {
+                id: new_lid,
+                face_id: new_fid,
+                is_outer: old_lp.is_outer,
+                edges: old_lp
+                    .edges
+                    .iter()
+                    .filter_map(|eu| {
+                        edge_map.get(&eu.edge_id).map(|&new_eid| OrientedEdgeUse {
+                            edge_id: new_eid,
+                            forward: eu.forward,
+                        })
+                    })
+                    .collect(),
+                signature: old_lp.signature.clone(),
+            });
+        }
+
+        let mut sorted_faces: Vec<(FaceId, FaceId)> =
+            face_map.iter().map(|(&old, &new)| (new, old)).collect();
+        sorted_faces.sort_by_key(|(new, _)| new.0);
+        let mut body_aabb = Aabb3::EMPTY;
+        for (new_fid, old_fid) in sorted_faces {
+            let Some(old_f) = self.face(old_fid) else {
+                continue;
+            };
+            body_aabb = body_aabb.union(&old_f.aabb_mm);
+            new_faces.push(BRepFace {
+                id: new_fid,
+                body_id: BodyId(0),
+                surface: old_f.surface,
+                area_mm2: old_f.area_mm2,
+                aabb_mm: old_f.aabb_mm,
+                outer_loop: old_f.outer_loop.and_then(|l| loop_map.get(&l).copied()),
+                inner_loops: old_f
+                    .inner_loops
+                    .iter()
+                    .filter_map(|l| loop_map.get(l).copied())
+                    .collect(),
+                signature: old_f.signature.clone(),
+            });
+        }
+        if !body_aabb.is_valid() {
+            body_aabb = fallback_aabb;
+        }
+
+        let mut vert_remap: HashMap<u32, u32> = HashMap::new();
+        let mut new_verts: Vec<RenderVertex> = Vec::new();
+        let mut new_indices: Vec<u32> = Vec::new();
+        for tri in self.render_mesh.indices.as_chunks::<3>().0 {
+            let Some(v0) = self.render_mesh.vertices.get(tri[0] as usize) else {
+                continue;
+            };
+            let Some(&new_fid) = face_map.get(&FaceId(v0.face_id)) else {
+                continue;
+            };
+            for &old_vi in tri {
+                let Some(v) = self.render_mesh.vertices.get(old_vi as usize) else {
+                    continue;
+                };
+                let new_vi = *vert_remap.entry(old_vi).or_insert_with(|| {
+                    let idx = new_verts.len() as u32;
+                    new_verts.push(RenderVertex {
+                        position_mm: v.position_mm,
+                        normal: v.normal,
+                        face_id: new_fid.0,
+                    });
+                    idx
+                });
+                new_indices.push(new_vi);
+            }
+        }
+
+        let pick_triangles: Vec<FaceTriangle> = self
+            .render_mesh
+            .pick_triangles
+            .iter()
+            .filter_map(|t| {
+                face_map.get(&t.face_id).map(|&new_fid| FaceTriangle {
+                    face_id: new_fid,
+                    v0_mm: t.v0_mm,
+                    v1_mm: t.v1_mm,
+                    v2_mm: t.v2_mm,
+                })
+            })
+            .collect();
+
+        let edge_polylines: Vec<EdgePolyline> = self
+            .render_mesh
+            .edge_polylines
+            .iter()
+            .filter_map(|ep| {
+                edge_map.get(&ep.edge_id).map(|&new_eid| EdgePolyline {
+                    edge_id: new_eid,
+                    points_mm: ep.points_mm.clone(),
+                })
+            })
+            .collect();
+
+        ExtractedTopologySubset {
+            faces: new_faces,
+            loops: new_loops,
+            edges: new_edges,
+            aabb_mm: body_aabb,
+            render_mesh: RenderMesh {
+                vertices: new_verts,
+                indices: new_indices,
+                pick_triangles,
+                edge_polylines,
+            },
+        }
     }
 
     /// Deterministically composes one or more positioned CAD/mesh parts into a unified
@@ -651,7 +693,6 @@ impl CadDocument {
             let src = part.doc;
             let mxf = MirrorRigidTransform::new(part.transform, part.mirror_x, part.mirror_y);
             let is_id = mxf.is_identity();
-            let is_odd = mxf.is_odd_reflection();
 
             // 1. Compose B-Rep solid bodies from `part.doc` matching `part.body_filter`
             let matching_bodies: Vec<&SolidBody> = src
@@ -661,12 +702,10 @@ impl CadDocument {
                 .collect();
 
             if !matching_bodies.is_empty() {
-                let mut local_face_to_global: HashMap<FaceId, FaceId> = HashMap::new();
-                let mut local_edge_to_global: HashMap<EdgeId, EdgeId> = HashMap::new();
-                let mut local_loop_to_global: HashMap<LoopId, LoopId> = HashMap::new();
                 let mut local_body_to_global: HashMap<BodyId, BodyId> = HashMap::new();
+                let mut body_face_ids: Vec<FaceId> = Vec::new();
+                let mut body_edge_ids: Vec<EdgeId> = Vec::new();
 
-                // Assign globally unique BodyIds, FaceIds, LoopIds, EdgeIds deterministically
                 for src_body in &matching_bodies {
                     let g_bid = BodyId(next_body_id);
                     next_body_id = next_body_id.saturating_add(1);
@@ -686,316 +725,23 @@ impl CadDocument {
                     prov.local_to_body
                         .insert((part.key.clone(), src_body.id), g_bid);
 
-                    for &old_fid in &src_body.faces {
-                        if src.face(old_fid).is_some()
-                            && !local_face_to_global.contains_key(&old_fid)
-                        {
-                            let g_fid =
-                                FaceId(faces.len() as u32 + local_face_to_global.len() as u32);
-                            local_face_to_global.insert(old_fid, g_fid);
-                        }
-                    }
-                    for &old_eid in &src_body.edges {
-                        if src.edge(old_eid).is_some()
-                            && !local_edge_to_global.contains_key(&old_eid)
-                        {
-                            let g_eid =
-                                EdgeId(edges.len() as u32 + local_edge_to_global.len() as u32);
-                            local_edge_to_global.insert(old_eid, g_eid);
-                        }
-                    }
-                    for &old_fid in &src_body.faces {
-                        let Some(f) = src.face(old_fid) else {
-                            continue;
-                        };
-                        for old_lid in f
-                            .outer_loop
-                            .into_iter()
-                            .chain(f.inner_loops.iter().copied())
-                        {
-                            if let Some(lp) = src.brep_loop(old_lid) {
-                                if !local_loop_to_global.contains_key(&old_lid) {
-                                    let g_lid = LoopId(
-                                        loops.len() as u32 + local_loop_to_global.len() as u32,
-                                    );
-                                    local_loop_to_global.insert(old_lid, g_lid);
-                                }
-                                for eu in &lp.edges {
-                                    if src.edge(eu.edge_id).is_some()
-                                        && !local_edge_to_global.contains_key(&eu.edge_id)
-                                    {
-                                        let g_eid = EdgeId(
-                                            edges.len() as u32 + local_edge_to_global.len() as u32,
-                                        );
-                                        local_edge_to_global.insert(eu.edge_id, g_eid);
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    body_face_ids.extend_from_slice(&src_body.faces);
+                    body_edge_ids.extend_from_slice(&src_body.edges);
                 }
 
-                // Append transformed pick_triangles, render vertices/indices, and edge polylines first
-                // so we compute tight transformed per-face & per-edge AABBs in exact `f64` mm!
-                let mut face_aabbs: HashMap<FaceId, Aabb3> = HashMap::new();
-                for t in &src.render_mesh.pick_triangles {
-                    let Some(&g_fid) = local_face_to_global.get(&t.face_id) else {
-                        continue;
-                    };
-                    let v0 = if is_id {
-                        t.v0_mm
-                    } else {
-                        mxf.map_point(t.v0_mm)
-                    };
-                    let v1 = if is_id {
-                        t.v1_mm
-                    } else {
-                        mxf.map_point(t.v1_mm)
-                    };
-                    let v2 = if is_id {
-                        t.v2_mm
-                    } else {
-                        mxf.map_point(t.v2_mm)
-                    };
-                    let (v1_out, v2_out) = if is_odd { (v2, v1) } else { (v1, v2) };
-                    let ent = face_aabbs.entry(g_fid).or_insert(Aabb3::EMPTY);
-                    ent.extend_point(v0);
-                    ent.extend_point(v1_out);
-                    ent.extend_point(v2_out);
-                    render_mesh.pick_triangles.push(FaceTriangle {
-                        face_id: g_fid,
-                        v0_mm: v0,
-                        v1_mm: v1_out,
-                        v2_mm: v2_out,
-                    });
-                }
-
-                let mut vert_remap: HashMap<u32, u32> = HashMap::new();
-                for tri in src.render_mesh.indices.as_chunks::<3>().0 {
-                    let Some(v0) = src.render_mesh.vertices.get(tri[0] as usize) else {
-                        continue;
-                    };
-                    let Some(&g_fid) = local_face_to_global.get(&FaceId(v0.face_id)) else {
-                        continue;
-                    };
-                    let ordered = if is_odd {
-                        [tri[0], tri[2], tri[1]]
-                    } else {
-                        *tri
-                    };
-                    for old_vi in ordered {
-                        let Some(v) = src.render_mesh.vertices.get(old_vi as usize) else {
-                            continue;
-                        };
-                        let new_vi = *vert_remap.entry(old_vi).or_insert_with(|| {
-                            let idx = render_mesh.vertices.len() as u32;
-                            let (pos_mm, norm) = if is_id {
-                                (v.position_mm, v.normal)
-                            } else {
-                                let p = mxf.map_point(DVec3::new(
-                                    f64::from(v.position_mm[0]),
-                                    f64::from(v.position_mm[1]),
-                                    f64::from(v.position_mm[2]),
-                                ));
-                                let n = mxf.map_dir_norm(DVec3::new(
-                                    f64::from(v.normal[0]),
-                                    f64::from(v.normal[1]),
-                                    f64::from(v.normal[2]),
-                                ));
-                                (
-                                    [p.x as f32, p.y as f32, p.z as f32],
-                                    [n.x as f32, n.y as f32, n.z as f32],
-                                )
-                            };
-                            render_mesh.vertices.push(RenderVertex {
-                                position_mm: pos_mm,
-                                normal: norm,
-                                face_id: g_fid.0,
-                            });
-                            idx
-                        });
-                        render_mesh.indices.push(new_vi);
-                    }
-                }
-
-                let mut edge_aabbs: HashMap<EdgeId, Aabb3> = HashMap::new();
-                for ep in &src.render_mesh.edge_polylines {
-                    let Some(&g_eid) = local_edge_to_global.get(&ep.edge_id) else {
-                        continue;
-                    };
-                    let pts: Vec<DVec3> = if is_id {
-                        ep.points_mm.clone()
-                    } else {
-                        ep.points_mm.iter().map(|&p| mxf.map_point(p)).collect()
-                    };
-                    let ent = edge_aabbs.entry(g_eid).or_insert(Aabb3::EMPTY);
-                    for &p in &pts {
-                        ent.extend_point(p);
-                    }
-                    render_mesh.edge_polylines.push(EdgePolyline {
-                        edge_id: g_eid,
-                        points_mm: pts,
-                    });
-                }
-
-                // Append transformed edges in deterministic global EdgeId order
-                let mut sorted_edges: Vec<(EdgeId, EdgeId)> = local_edge_to_global
-                    .iter()
-                    .map(|(&old, &new)| (new, old))
-                    .collect();
-                sorted_edges.sort_by_key(|(new, _)| new.0);
-                for (g_eid, old_eid) in sorted_edges {
-                    let Some(old_e) = src.edge(old_eid) else {
-                        continue;
-                    };
-                    let g_bid = local_body_to_global
-                        .get(&old_e.body_id)
-                        .copied()
-                        .unwrap_or(BodyId(0));
-                    let aabb_mm = edge_aabbs
-                        .get(&g_eid)
-                        .copied()
-                        .filter(|b| b.is_valid())
-                        .unwrap_or_else(|| transform_aabb_mirrored(old_e.aabb_mm, &mxf));
-                    let curve = if is_id {
-                        old_e.curve
-                    } else {
-                        transform_curve_mirrored(old_e.curve, &mxf)
-                    };
-                    let sig = if is_id {
-                        old_e.signature.clone()
-                    } else {
-                        transform_signature_mirrored(&old_e.signature, &mxf, aabb_mm)
-                    };
-                    prov.edge_to_local
-                        .insert(g_eid, (part.key.clone(), old_eid));
-                    prov.local_to_edge
-                        .insert((part.key.clone(), old_eid), g_eid);
-                    edges.push(BRepEdge {
-                        id: g_eid,
-                        body_id: g_bid,
-                        curve,
-                        length_mm: old_e.length_mm,
-                        aabb_mm,
-                        adjacent_faces: old_e
-                            .adjacent_faces
-                            .iter()
-                            .filter_map(|fid| local_face_to_global.get(fid).copied())
-                            .collect(),
-                        loops: old_e
-                            .loops
-                            .iter()
-                            .filter_map(|lid| local_loop_to_global.get(lid).copied())
-                            .collect(),
-                        signature: sig,
-                    });
-                }
-
-                // Append transformed loops in deterministic global LoopId order
-                let mut sorted_loops: Vec<(LoopId, LoopId)> = local_loop_to_global
-                    .iter()
-                    .map(|(&old, &new)| (new, old))
-                    .collect();
-                sorted_loops.sort_by_key(|(new, _)| new.0);
-                for (g_lid, old_lid) in sorted_loops {
-                    let Some(old_lp) = src.brep_loop(old_lid) else {
-                        continue;
-                    };
-                    let Some(&g_fid) = local_face_to_global.get(&old_lp.face_id) else {
-                        continue;
-                    };
-                    let mut mapped_uses: Vec<OrientedEdgeUse> = old_lp
-                        .edges
-                        .iter()
-                        .filter_map(|eu| {
-                            local_edge_to_global
-                                .get(&eu.edge_id)
-                                .map(|&g_eid| OrientedEdgeUse {
-                                    edge_id: g_eid,
-                                    forward: if is_odd { !eu.forward } else { eu.forward },
-                                })
-                        })
-                        .collect();
-                    if is_odd {
-                        mapped_uses.reverse();
-                    }
-                    let mut lp_aabb = Aabb3::EMPTY;
-                    for eu in &mapped_uses {
-                        if let Some(e) = edges.get(eu.edge_id.0 as usize) {
-                            lp_aabb = lp_aabb.union(&e.aabb_mm);
-                        }
-                    }
-                    if !lp_aabb.is_valid() {
-                        lp_aabb = transform_aabb_mirrored(old_lp.signature.aabb_mm, &mxf);
-                    }
-                    let sig = if is_id {
-                        old_lp.signature.clone()
-                    } else {
-                        transform_signature_mirrored(&old_lp.signature, &mxf, lp_aabb)
-                    };
-                    prov.loop_to_local
-                        .insert(g_lid, (part.key.clone(), old_lid));
-                    prov.local_to_loop
-                        .insert((part.key.clone(), old_lid), g_lid);
-                    loops.push(BRepLoop {
-                        id: g_lid,
-                        face_id: g_fid,
-                        is_outer: old_lp.is_outer,
-                        edges: mapped_uses,
-                        signature: sig,
-                    });
-                }
-
-                // Append transformed faces in deterministic global FaceId order
-                let mut sorted_faces: Vec<(FaceId, FaceId)> = local_face_to_global
-                    .iter()
-                    .map(|(&old, &new)| (new, old))
-                    .collect();
-                sorted_faces.sort_by_key(|(new, _)| new.0);
-                for (g_fid, old_fid) in sorted_faces {
-                    let Some(old_f) = src.face(old_fid) else {
-                        continue;
-                    };
-                    let g_bid = local_body_to_global
-                        .get(&old_f.body_id)
-                        .copied()
-                        .unwrap_or(BodyId(0));
-                    let aabb_mm = face_aabbs
-                        .get(&g_fid)
-                        .copied()
-                        .filter(|b| b.is_valid())
-                        .unwrap_or_else(|| transform_aabb_mirrored(old_f.aabb_mm, &mxf));
-                    let surface = if is_id {
-                        old_f.surface
-                    } else {
-                        transform_surface_mirrored(old_f.surface, &mxf)
-                    };
-                    let sig = if is_id {
-                        old_f.signature.clone()
-                    } else {
-                        transform_signature_mirrored(&old_f.signature, &mxf, aabb_mm)
-                    };
-                    prov.face_to_local
-                        .insert(g_fid, (part.key.clone(), old_fid));
-                    prov.local_to_face
-                        .insert((part.key.clone(), old_fid), g_fid);
-                    faces.push(BRepFace {
-                        id: g_fid,
-                        body_id: g_bid,
-                        surface,
-                        area_mm2: old_f.area_mm2,
-                        aabb_mm,
-                        outer_loop: old_f
-                            .outer_loop
-                            .and_then(|l| local_loop_to_global.get(&l).copied()),
-                        inner_loops: old_f
-                            .inner_loops
-                            .iter()
-                            .filter_map(|l| local_loop_to_global.get(l).copied())
-                            .collect(),
-                        signature: sig,
-                    });
-                }
+                let (local_face_to_global, local_edge_to_global) = append_transformed_topology(
+                    src,
+                    &part.key,
+                    &mxf,
+                    &local_body_to_global,
+                    &body_face_ids,
+                    &body_edge_ids,
+                    &mut faces,
+                    &mut loops,
+                    &mut edges,
+                    &mut render_mesh,
+                    &mut prov,
+                );
 
                 // Append SolidBody records with tight recomputed AABBs
                 for src_body in &matching_bodies {
@@ -1039,8 +785,10 @@ impl CadDocument {
                 }
             }
 
-            // 2. Compose imported triangle meshes (`STL`/`OBJ`/`3MF`) with globally unique BodyIds
-            //    and distinct non-colliding per-mesh pick sentinel FaceIds!
+            // 2. Compose imported triangle meshes (`STL`/`OBJ`/`3MF`) with globally unique BodyIds,
+            //    distinct non-colliding per-mesh pick sentinel FaceIds, and full preservation +
+            //    remapping of segmented 2.5D mesh features (`faces`, `loops`, `edges`, provenance)
+            //    across multi-model, patterned, and mirrored Setups!
             let matching_meshes: Vec<&TriangleMeshBody> = src
                 .meshes
                 .iter()
@@ -1070,14 +818,46 @@ impl CadDocument {
                 transformed_mesh.id = g_bid;
                 transformed_mesh.name = disp_name.clone();
 
-                let mesh_rm =
-                    build_render_mesh_for_triangle_mesh(&transformed_mesh, 35.0, sentinel);
-                let base_v = render_mesh.vertices.len() as u32;
-                render_mesh.vertices.extend(mesh_rm.vertices);
-                render_mesh
-                    .indices
-                    .extend(mesh_rm.indices.into_iter().map(|idx| idx + base_v));
-                render_mesh.pick_triangles.extend(mesh_rm.pick_triangles);
+                let mesh_face_ids: Vec<FaceId> = src
+                    .faces
+                    .iter()
+                    .filter(|f| f.body_id == src_mesh.id)
+                    .map(|f| f.id)
+                    .collect();
+
+                if mesh_face_ids.is_empty() {
+                    let mesh_rm =
+                        build_render_mesh_for_triangle_mesh(&transformed_mesh, 35.0, sentinel);
+                    let base_v = render_mesh.vertices.len() as u32;
+                    render_mesh.vertices.extend(mesh_rm.vertices);
+                    render_mesh
+                        .indices
+                        .extend(mesh_rm.indices.into_iter().map(|idx| idx + base_v));
+                    render_mesh.pick_triangles.extend(mesh_rm.pick_triangles);
+                } else {
+                    let mesh_edge_ids: Vec<EdgeId> = src
+                        .edges
+                        .iter()
+                        .filter(|e| e.body_id == src_mesh.id)
+                        .map(|e| e.id)
+                        .collect();
+                    let mut local_body_to_global: HashMap<BodyId, BodyId> =
+                        HashMap::with_capacity(1);
+                    local_body_to_global.insert(src_mesh.id, g_bid);
+                    append_transformed_topology(
+                        src,
+                        &part.key,
+                        &mxf,
+                        &local_body_to_global,
+                        &mesh_face_ids,
+                        &mesh_edge_ids,
+                        &mut faces,
+                        &mut loops,
+                        &mut edges,
+                        &mut render_mesh,
+                        &mut prov,
+                    );
+                }
 
                 doc_aabb = doc_aabb.union(&transformed_mesh.aabb_mm);
 
@@ -1124,6 +904,340 @@ impl CadDocument {
             provenance: prov,
         }
     }
+}
+
+struct ExtractedTopologySubset {
+    faces: Vec<BRepFace>,
+    loops: Vec<BRepLoop>,
+    edges: Vec<BRepEdge>,
+    aabb_mm: Aabb3,
+    render_mesh: RenderMesh,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_transformed_topology(
+    src: &CadDocument,
+    part_key: &PartKey,
+    mxf: &MirrorRigidTransform,
+    local_body_to_global: &HashMap<BodyId, BodyId>,
+    src_face_ids: &[FaceId],
+    src_edge_ids: &[EdgeId],
+    faces: &mut Vec<BRepFace>,
+    loops: &mut Vec<BRepLoop>,
+    edges: &mut Vec<BRepEdge>,
+    render_mesh: &mut RenderMesh,
+    prov: &mut ComposedCadProvenance,
+) -> (HashMap<FaceId, FaceId>, HashMap<EdgeId, EdgeId>) {
+    let is_id = mxf.is_identity();
+    let is_odd = mxf.is_odd_reflection();
+
+    let mut local_face_to_global: HashMap<FaceId, FaceId> =
+        HashMap::with_capacity(src_face_ids.len());
+    let mut local_edge_to_global: HashMap<EdgeId, EdgeId> =
+        HashMap::with_capacity(src_edge_ids.len());
+    let mut local_loop_to_global: HashMap<LoopId, LoopId> = HashMap::new();
+
+    for &old_fid in src_face_ids {
+        if src.face(old_fid).is_some() && !local_face_to_global.contains_key(&old_fid) {
+            let g_fid = FaceId(faces.len() as u32 + local_face_to_global.len() as u32);
+            local_face_to_global.insert(old_fid, g_fid);
+        }
+    }
+    for &old_eid in src_edge_ids {
+        if src.edge(old_eid).is_some() && !local_edge_to_global.contains_key(&old_eid) {
+            let g_eid = EdgeId(edges.len() as u32 + local_edge_to_global.len() as u32);
+            local_edge_to_global.insert(old_eid, g_eid);
+        }
+    }
+    for &old_fid in src_face_ids {
+        let Some(f) = src.face(old_fid) else {
+            continue;
+        };
+        for old_lid in f
+            .outer_loop
+            .into_iter()
+            .chain(f.inner_loops.iter().copied())
+        {
+            if let Some(lp) = src.brep_loop(old_lid) {
+                if !local_loop_to_global.contains_key(&old_lid) {
+                    let g_lid = LoopId(loops.len() as u32 + local_loop_to_global.len() as u32);
+                    local_loop_to_global.insert(old_lid, g_lid);
+                }
+                for eu in &lp.edges {
+                    if src.edge(eu.edge_id).is_some()
+                        && !local_edge_to_global.contains_key(&eu.edge_id)
+                    {
+                        let g_eid = EdgeId(edges.len() as u32 + local_edge_to_global.len() as u32);
+                        local_edge_to_global.insert(eu.edge_id, g_eid);
+                    }
+                }
+            }
+        }
+    }
+
+    // Append transformed pick_triangles, render vertices/indices, and edge polylines first
+    // so we compute tight transformed per-face & per-edge AABBs in exact `f64` mm!
+    let mut face_aabbs: HashMap<FaceId, Aabb3> = HashMap::new();
+    for t in &src.render_mesh.pick_triangles {
+        let Some(&g_fid) = local_face_to_global.get(&t.face_id) else {
+            continue;
+        };
+        let v0 = if is_id {
+            t.v0_mm
+        } else {
+            mxf.map_point(t.v0_mm)
+        };
+        let v1 = if is_id {
+            t.v1_mm
+        } else {
+            mxf.map_point(t.v1_mm)
+        };
+        let v2 = if is_id {
+            t.v2_mm
+        } else {
+            mxf.map_point(t.v2_mm)
+        };
+        let (v1_out, v2_out) = if is_odd { (v2, v1) } else { (v1, v2) };
+        let ent = face_aabbs.entry(g_fid).or_insert(Aabb3::EMPTY);
+        ent.extend_point(v0);
+        ent.extend_point(v1_out);
+        ent.extend_point(v2_out);
+        render_mesh.pick_triangles.push(FaceTriangle {
+            face_id: g_fid,
+            v0_mm: v0,
+            v1_mm: v1_out,
+            v2_mm: v2_out,
+        });
+    }
+
+    let mut vert_remap: HashMap<u32, u32> = HashMap::new();
+    for tri in src.render_mesh.indices.as_chunks::<3>().0 {
+        let Some(v0) = src.render_mesh.vertices.get(tri[0] as usize) else {
+            continue;
+        };
+        let Some(&g_fid) = local_face_to_global.get(&FaceId(v0.face_id)) else {
+            continue;
+        };
+        let ordered = if is_odd {
+            [tri[0], tri[2], tri[1]]
+        } else {
+            *tri
+        };
+        for old_vi in ordered {
+            let Some(v) = src.render_mesh.vertices.get(old_vi as usize) else {
+                continue;
+            };
+            let new_vi = *vert_remap.entry(old_vi).or_insert_with(|| {
+                let idx = render_mesh.vertices.len() as u32;
+                let (pos_mm, norm) = if is_id {
+                    (v.position_mm, v.normal)
+                } else {
+                    let p = mxf.map_point(DVec3::new(
+                        f64::from(v.position_mm[0]),
+                        f64::from(v.position_mm[1]),
+                        f64::from(v.position_mm[2]),
+                    ));
+                    let n = mxf.map_dir_norm(DVec3::new(
+                        f64::from(v.normal[0]),
+                        f64::from(v.normal[1]),
+                        f64::from(v.normal[2]),
+                    ));
+                    (
+                        [p.x as f32, p.y as f32, p.z as f32],
+                        [n.x as f32, n.y as f32, n.z as f32],
+                    )
+                };
+                render_mesh.vertices.push(RenderVertex {
+                    position_mm: pos_mm,
+                    normal: norm,
+                    face_id: g_fid.0,
+                });
+                idx
+            });
+            render_mesh.indices.push(new_vi);
+        }
+    }
+
+    let mut edge_aabbs: HashMap<EdgeId, Aabb3> = HashMap::new();
+    for ep in &src.render_mesh.edge_polylines {
+        let Some(&g_eid) = local_edge_to_global.get(&ep.edge_id) else {
+            continue;
+        };
+        let pts: Vec<DVec3> = if is_id {
+            ep.points_mm.clone()
+        } else {
+            ep.points_mm.iter().map(|&p| mxf.map_point(p)).collect()
+        };
+        let ent = edge_aabbs.entry(g_eid).or_insert(Aabb3::EMPTY);
+        for &p in &pts {
+            ent.extend_point(p);
+        }
+        render_mesh.edge_polylines.push(EdgePolyline {
+            edge_id: g_eid,
+            points_mm: pts,
+        });
+    }
+
+    // Append transformed edges in deterministic global EdgeId order
+    let mut sorted_edges: Vec<(EdgeId, EdgeId)> = local_edge_to_global
+        .iter()
+        .map(|(&old, &new)| (new, old))
+        .collect();
+    sorted_edges.sort_by_key(|(new, _)| new.0);
+    for (g_eid, old_eid) in sorted_edges {
+        let Some(old_e) = src.edge(old_eid) else {
+            continue;
+        };
+        let g_bid = local_body_to_global
+            .get(&old_e.body_id)
+            .copied()
+            .unwrap_or(BodyId(0));
+        let aabb_mm = edge_aabbs
+            .get(&g_eid)
+            .copied()
+            .filter(|b| b.is_valid())
+            .unwrap_or_else(|| transform_aabb_mirrored(old_e.aabb_mm, mxf));
+        let curve = if is_id {
+            old_e.curve
+        } else {
+            transform_curve_mirrored(old_e.curve, mxf)
+        };
+        let sig = if is_id {
+            old_e.signature.clone()
+        } else {
+            transform_signature_mirrored(&old_e.signature, mxf, aabb_mm)
+        };
+        prov.edge_to_local
+            .insert(g_eid, (part_key.clone(), old_eid));
+        prov.local_to_edge
+            .insert((part_key.clone(), old_eid), g_eid);
+        edges.push(BRepEdge {
+            id: g_eid,
+            body_id: g_bid,
+            curve,
+            length_mm: old_e.length_mm,
+            aabb_mm,
+            adjacent_faces: old_e
+                .adjacent_faces
+                .iter()
+                .filter_map(|fid| local_face_to_global.get(fid).copied())
+                .collect(),
+            loops: old_e
+                .loops
+                .iter()
+                .filter_map(|lid| local_loop_to_global.get(lid).copied())
+                .collect(),
+            signature: sig,
+        });
+    }
+
+    // Append transformed loops in deterministic global LoopId order
+    let mut sorted_loops: Vec<(LoopId, LoopId)> = local_loop_to_global
+        .iter()
+        .map(|(&old, &new)| (new, old))
+        .collect();
+    sorted_loops.sort_by_key(|(new, _)| new.0);
+    for (g_lid, old_lid) in sorted_loops {
+        let Some(old_lp) = src.brep_loop(old_lid) else {
+            continue;
+        };
+        let Some(&g_fid) = local_face_to_global.get(&old_lp.face_id) else {
+            continue;
+        };
+        let mut mapped_uses: Vec<OrientedEdgeUse> = old_lp
+            .edges
+            .iter()
+            .filter_map(|eu| {
+                local_edge_to_global
+                    .get(&eu.edge_id)
+                    .map(|&g_eid| OrientedEdgeUse {
+                        edge_id: g_eid,
+                        forward: if is_odd { !eu.forward } else { eu.forward },
+                    })
+            })
+            .collect();
+        if is_odd {
+            mapped_uses.reverse();
+        }
+        let mut lp_aabb = Aabb3::EMPTY;
+        for eu in &mapped_uses {
+            if let Some(e) = edges.get(eu.edge_id.0 as usize) {
+                lp_aabb = lp_aabb.union(&e.aabb_mm);
+            }
+        }
+        if !lp_aabb.is_valid() {
+            lp_aabb = transform_aabb_mirrored(old_lp.signature.aabb_mm, mxf);
+        }
+        let sig = if is_id {
+            old_lp.signature.clone()
+        } else {
+            transform_signature_mirrored(&old_lp.signature, mxf, lp_aabb)
+        };
+        prov.loop_to_local
+            .insert(g_lid, (part_key.clone(), old_lid));
+        prov.local_to_loop
+            .insert((part_key.clone(), old_lid), g_lid);
+        loops.push(BRepLoop {
+            id: g_lid,
+            face_id: g_fid,
+            is_outer: old_lp.is_outer,
+            edges: mapped_uses,
+            signature: sig,
+        });
+    }
+
+    // Append transformed faces in deterministic global FaceId order
+    let mut sorted_faces: Vec<(FaceId, FaceId)> = local_face_to_global
+        .iter()
+        .map(|(&old, &new)| (new, old))
+        .collect();
+    sorted_faces.sort_by_key(|(new, _)| new.0);
+    for (g_fid, old_fid) in sorted_faces {
+        let Some(old_f) = src.face(old_fid) else {
+            continue;
+        };
+        let g_bid = local_body_to_global
+            .get(&old_f.body_id)
+            .copied()
+            .unwrap_or(BodyId(0));
+        let aabb_mm = face_aabbs
+            .get(&g_fid)
+            .copied()
+            .filter(|b| b.is_valid())
+            .unwrap_or_else(|| transform_aabb_mirrored(old_f.aabb_mm, mxf));
+        let surface = if is_id {
+            old_f.surface
+        } else {
+            transform_surface_mirrored(old_f.surface, mxf)
+        };
+        let sig = if is_id {
+            old_f.signature.clone()
+        } else {
+            transform_signature_mirrored(&old_f.signature, mxf, aabb_mm)
+        };
+        prov.face_to_local
+            .insert(g_fid, (part_key.clone(), old_fid));
+        prov.local_to_face
+            .insert((part_key.clone(), old_fid), g_fid);
+        faces.push(BRepFace {
+            id: g_fid,
+            body_id: g_bid,
+            surface,
+            area_mm2: old_f.area_mm2,
+            aabb_mm,
+            outer_loop: old_f
+                .outer_loop
+                .and_then(|l| local_loop_to_global.get(&l).copied()),
+            inner_loops: old_f
+                .inner_loops
+                .iter()
+                .filter_map(|l| local_loop_to_global.get(l).copied())
+                .collect(),
+            signature: sig,
+        });
+    }
+
+    (local_face_to_global, local_edge_to_global)
 }
 
 #[derive(Debug, Clone, Copy)]
