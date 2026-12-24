@@ -180,7 +180,8 @@ fn generate_edge_chamfer(
                     adjacent_lower_floor_z_wcs: *adjacent_lower_floor_z_wcs,
                 });
             }
-            ExtractedFeature25D::CylindricalHole { .. } => {}
+            ExtractedFeature25D::CylindricalHole { .. }
+            | ExtractedFeature25D::VerticalWall { .. } => {}
         }
     }
 

@@ -1,5 +1,6 @@
 mod brep;
 mod sketch;
+mod vertical_wall;
 
 use chip_cad::{BodyId, CadDocument, EdgeId, FaceId, OrientedEdgeUse, PartKey, SelectionBinding};
 use chip_math::{ArcPolyline2D, DVec2, DVec3, RigidFrame3};
@@ -196,6 +197,20 @@ pub enum ExtractedFeature25D {
         bottom_z_wcs: f64,
         is_through_hole: bool,
     },
+    VerticalWall {
+        source_face_id: Option<FaceId>,
+        /// 2D wall curve in Setup WCS XY, oriented deterministically with air (`+n_xy`) on the LEFT.
+        wall_curve_wcs: ArcPolyline2D,
+        /// Outward unit normal into air at the start of `wall_curve_wcs`.
+        start_outward_normal_xy: DVec2,
+        /// Outward unit normal into air at the end of `wall_curve_wcs`.
+        end_outward_normal_xy: DVec2,
+        /// `true` when extracted from a convex external vertical cylinder (e.g., rounded bar end).
+        is_convex_arc: bool,
+        top_z_wcs: f64,
+        bottom_z_wcs: f64,
+        area_mm2: f64,
+    },
 }
 
 /// 3D arrow indicator rendered in the viewport to show chain travel direction and offset side.
@@ -311,14 +326,20 @@ fn extract_selection_features_inner(
                 };
                 match extract_planar_face(&mut acc, binding) {
                     Ok(()) => {}
-                    Err(CamError::FaceNotHorizontalInWcs { .. })
-                        if allow_arbitrary_3d_orientation =>
-                    {
-                        let fid = doc
-                            .resolve_face_binding(binding)
-                            .unwrap_or(FaceId(binding.last_index));
-                        if !highlight_faces.contains(&fid) {
-                            highlight_faces.push(fid);
+                    Err(CamError::FaceNotHorizontalInWcs { .. }) => {
+                        match vertical_wall::extract_vertical_wall_binding(&mut acc, binding) {
+                            Ok(()) => {}
+                            Err(CamError::FaceNotHorizontalInWcs { .. })
+                                if allow_arbitrary_3d_orientation =>
+                            {
+                                let fid = doc
+                                    .resolve_face_binding(binding)
+                                    .unwrap_or(FaceId(binding.last_index));
+                                if !highlight_faces.contains(&fid) {
+                                    highlight_faces.push(fid);
+                                }
+                            }
+                            Err(err) => return Err(err),
                         }
                     }
                     Err(err) => return Err(err),

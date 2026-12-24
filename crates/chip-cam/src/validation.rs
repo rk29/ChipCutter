@@ -416,6 +416,25 @@ pub fn validate_operation_extracted_geometry(
 ) -> Vec<CamValidationIssue> {
     let mut issues = Vec::new();
 
+    if op.kind == OperationKind::Pocket2D {
+        for feat in &summary.features {
+            if let ExtractedFeature25D::ModeledChamfer {
+                source_face_id,
+                bevel_half_angle_rad,
+                ..
+            } = feat
+            {
+                let face_lbl = source_face_id
+                    .map(|f| format!("#{}", f.0))
+                    .unwrap_or_else(|| "(unknown)".to_string());
+                issues.push(CamValidationIssue::error(format!(
+                    "Selected face {face_lbl} is sloped ({:.1}° from vertical) and is unsupported for 2D Pocket; select a horizontal floor face or a vertical planar/cylindrical wall.",
+                    bevel_half_angle_rad.to_degrees()
+                )));
+            }
+        }
+    }
+
     if let Some(boundary) = op.resolved_strategy().machining_boundary()
         && boundary.boundary_mode == MachiningBoundaryMode::SelectedRegions
     {
@@ -503,6 +522,9 @@ pub fn validate_operation_extracted_geometry(
                         DVec2::new(center_wcs.x - r, center_wcs.y - r),
                         DVec2::new(center_wcs.x + r, center_wcs.y + r),
                     ]));
+                }
+                ExtractedFeature25D::VerticalWall { wall_curve_wcs, .. } => {
+                    extend_aabb(wall_curve_wcs.exact_aabb());
                 }
             }
         }

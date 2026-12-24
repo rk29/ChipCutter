@@ -272,7 +272,9 @@ pub fn show_geometry_tab(ui: &mut egui::Ui, ctx: GeometryTabCtx<'_>) {
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .selectable_label(is_faces, "Planar Faces")
-                    .on_hover_text("Pick horizontal or angled planar pocket/chamfer faces")
+                    .on_hover_text(
+                        "Pick horizontal planar floors, angled chamfer faces, or vertical planar/cylindrical faces for open 2D pockets",
+                    )
                     .clicked()
                 {
                     *pick_mode = ViewportPickMode::OpPlanarFaces { setup_idx, op_idx };
@@ -811,6 +813,36 @@ fn show_extracted_feature_rows(
                     if *is_through_hole { "Through" } else { "Blind" },
                     display_unit.from_mm(center_wcs.x),
                     display_unit.from_mm(center_wcs.y),
+                    display_unit.format_length(*bottom_z_wcs),
+                    display_unit.format_length(*top_z_wcs),
+                ));
+            }
+            ExtractedFeature25D::VerticalWall {
+                source_face_id,
+                wall_curve_wcs,
+                is_convex_arc,
+                top_z_wcs,
+                bottom_z_wcs,
+                ..
+            } => {
+                let tag = match source_face_id {
+                    Some(fid) => format!("Vertical Wall #{}", fid.0),
+                    None => "Vertical Wall".to_string(),
+                };
+                let kind_lbl = if *is_convex_arc {
+                    "Convex Cylindrical"
+                } else if wall_curve_wcs
+                    .segments
+                    .iter()
+                    .any(|s| matches!(s, ArcSegment2D::Arc { .. }))
+                {
+                    "Concave Cylindrical"
+                } else {
+                    "Planar/Extruded"
+                };
+                ui.weak(format!(
+                    "• {tag} ({kind_lbl}, Open Pocket): len={}, Z={}..{}",
+                    display_unit.format_length(wall_curve_wcs.perimeter()),
                     display_unit.format_length(*bottom_z_wcs),
                     display_unit.format_length(*top_z_wcs),
                 ));

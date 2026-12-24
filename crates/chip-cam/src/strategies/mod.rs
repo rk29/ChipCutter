@@ -614,7 +614,15 @@ fn generate_operation_toolpath_inner(
     let selection = if op.kind.is_rotary_native() {
         extract_rotary_selection_features(doc, sketches, setup, &op.selections)?
     } else {
-        extract_selection_features_with_sketches(doc, sketches, setup, &op.selections)?
+        match extract_selection_features_with_sketches(doc, sketches, setup, &op.selections) {
+            Ok(sel) => sel,
+            Err(CamError::FaceNotHorizontalInWcs { face_id, cos_z })
+                if op.kind == OperationKind::Pocket2D =>
+            {
+                return Err(CamError::UnsupportedPocketFaceOrientation { face_id, cos_z });
+            }
+            Err(err) => return Err(err),
+        }
     };
     if op.kind != OperationKind::Facing && !op.kind.is_3d_surface() && selection.features.is_empty()
     {

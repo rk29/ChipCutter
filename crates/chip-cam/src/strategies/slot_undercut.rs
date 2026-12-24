@@ -941,7 +941,8 @@ pub(crate) fn extract_slot_centerlines_and_bores(
                     ));
                 }
             }
-            ExtractedFeature25D::ModeledChamfer { .. } => {}
+            ExtractedFeature25D::ModeledChamfer { .. }
+            | ExtractedFeature25D::VerticalWall { .. } => {}
         }
     }
 

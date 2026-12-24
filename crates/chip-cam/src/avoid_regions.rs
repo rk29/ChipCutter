@@ -471,6 +471,20 @@ fn extract_avoid_selections_2d(
                             }
                         }
                         ExtractedFeature25D::ModeledChamfer { .. } => {}
+                        ExtractedFeature25D::VerticalWall {
+                            source_face_id: Some(fid),
+                            ..
+                        } => {
+                            let projected =
+                                project_cad_face_xy(doc, *fid, &setup.frame, slab_z_lo, slab_z_hi);
+                            if !projected.is_empty() {
+                                sets.push(projected);
+                            }
+                        }
+                        ExtractedFeature25D::VerticalWall {
+                            source_face_id: None,
+                            ..
+                        } => {}
                     }
                 }
             }

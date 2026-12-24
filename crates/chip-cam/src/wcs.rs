@@ -31,6 +31,10 @@ pub enum CamError {
     )]
     FaceNotHorizontalInWcs { face_id: u32, cos_z: f64 },
     #[error(
+        "selected face #{face_id} has unsupported orientation for 2D pocket (must be horizontal or vertical in Setup WCS; |n·Z| = {cos_z:.4})"
+    )]
+    UnsupportedPocketFaceOrientation { face_id: u32, cos_z: f64 },
+    #[error(
         "selected hole #{face_id} axis is not parallel to Setup WCS +Z (|axis·Z| = {cos_z:.4})"
     )]
     HoleNotAlignedWithWcsZ { face_id: u32, cos_z: f64 },

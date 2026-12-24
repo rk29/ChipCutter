@@ -252,6 +252,9 @@ pub fn project_selections_onto_rotary_axis(
                     u_min = u_min.min(cu - r);
                     u_max = u_max.max(cu + r);
                 }
+                ExtractedFeature25D::VerticalWall { wall_curve_wcs, .. } => {
+                    extend_xy_box(wall_curve_wcs.exact_aabb(), &mut u_min, &mut u_max);
+                }
             }
         }
     }

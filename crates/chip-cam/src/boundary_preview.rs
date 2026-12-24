@@ -23,6 +23,9 @@ use crate::{
     resolve_3d_boundary_config_detailed, resolve_rotary_window,
     rotary::RotaryWindowInput,
     stock_xy_region,
+    strategies::pocket2d::vertical_wall::{
+        VerticalWallRegionInput, resolve_vertical_wall_pocket_regions,
+    },
 };
 use chip_cad::CadDocument;
 use chip_geom2d::PocketRegion2D;
@@ -181,7 +184,7 @@ impl BoundaryPreviewCache {
             return self.overlay.clone();
         }
 
-        let needs_surface = needs_surface_mesh(input.op);
+        let needs_surface = needs_surface_mesh(input.op, input.extracted);
         let surface_opt = if needs_surface {
             self.ensure_surface(input.doc, input.cad_rev, &input.resolved_setup.frame)
                 .map(|s| s as *const SurfaceMesh3D)
@@ -289,8 +292,17 @@ impl BoundaryPreviewCache {
     }
 }
 
-fn needs_surface_mesh(op: &Operation) -> bool {
+fn needs_surface_mesh(op: &Operation, extracted: Option<&ExtractedSelectionSummary>) -> bool {
     if op.kind.is_rotary_native() {
+        return true;
+    }
+    if op.kind == OperationKind::Pocket2D
+        && extracted.is_some_and(|e| {
+            e.features
+                .iter()
+                .any(|f| matches!(f, ExtractedFeature25D::VerticalWall { .. }))
+        })
+    {
         return true;
     }
     if let Some(b) = op.machining_boundary() {
@@ -393,6 +405,25 @@ fn compute_boundary_preview_signature(input: &BoundaryPreviewInput<'_>) -> u64 {
         3_u8.hash(&mut h);
         std::mem::discriminant(&p.boundary_mode).hash(&mut h);
         p.treat_outer_boundary_as_open.hash(&mut h);
+        p.open_edge_overhang.value_mm.to_bits().hash(&mut h);
+        p.open_edge_overhang.expr.hash(&mut h);
+        p.finish_wall_pass.hash(&mut h);
+        p.finish_wall_stepover.value_mm.to_bits().hash(&mut h);
+        input
+            .op
+            .passes
+            .stock_to_leave_radial
+            .value_mm
+            .to_bits()
+            .hash(&mut h);
+        input
+            .op
+            .passes
+            .stock_to_leave_axial
+            .value_mm
+            .to_bits()
+            .hash(&mut h);
+        format!("{:?}", input.op.selections).hash(&mut h);
     } else {
         0_u8.hash(&mut h);
     }
@@ -731,18 +762,61 @@ fn compute_overlay(
         });
     }
 
-    // 3. Pocket2D / Adaptive2D `ClearOutsideSelectedToStock`
-    if let StrategyParams::Pocket2D(p) = op.resolved_strategy()
-        && p.boundary_mode == PocketBoundaryMode::ClearOutsideSelectedToStock
-    {
-        return Some(BoundaryPreviewOverlay::StockOuterEnvelope {
-            stock_region: stock_xy_region(rs),
-            avoid_nominal_region: avoid_2d.nominal_region,
-            avoid_effective_region: avoid_2d.effective_region,
-            top_z_wcs,
-            bottom_z_wcs,
-            warnings: avoid_2d.warnings,
-        });
+    // 3. Pocket2D / Adaptive2D: live vertical-wall open-pocket preview OR `ClearOutsideSelectedToStock`
+    if let StrategyParams::Pocket2D(p_raw) = op.resolved_strategy() {
+        if let Some(sel) = input.extracted
+            && sel
+                .features
+                .iter()
+                .any(|f| matches!(f, ExtractedFeature25D::VerticalWall { .. }))
+        {
+            let mut p = p_raw.clone();
+            p.reevaluate(&eval_ctx);
+            let mut passes = op.passes.clone();
+            passes.reevaluate(&eval_ctx);
+            let radial_leave = passes.stock_to_leave_radial.value_mm;
+            let axial_leave = passes.stock_to_leave_axial.value_mm;
+            let finish_allowance = if p.finish_wall_pass {
+                p.finish_wall_stepover.value_mm.max(0.0)
+            } else {
+                0.0
+            };
+            let resolved_vw = resolve_vertical_wall_pocket_regions(&VerticalWallRegionInput {
+                features: &sel.features,
+                setup: rs,
+                surface_mesh,
+                tool_diameter_mm: 2.0 * tool_r,
+                radial_leave_mm: radial_leave,
+                finish_allowance_mm: finish_allowance,
+                open_edge_overhang_mm: p.open_edge_overhang.value_mm,
+                top_z_wcs,
+                target_bottom_z_wcs: bottom_z_wcs + axial_leave,
+            });
+            if !resolved_vw.clearing_region.is_empty() {
+                let d_finish = (tool_r + radial_leave).max(0.01);
+                let effective_region = resolved_vw.clearing_region.erode_inward(d_finish);
+                return Some(BoundaryPreviewOverlay::Planar2D {
+                    nominal_region: resolved_vw.nominal_region,
+                    effective_region,
+                    show_effective: true,
+                    avoid_nominal_region: avoid_2d.nominal_region,
+                    avoid_effective_region: avoid_2d.effective_region,
+                    top_z_wcs,
+                    bottom_z_wcs,
+                    warnings: avoid_2d.warnings,
+                });
+            }
+        }
+        if p_raw.boundary_mode == PocketBoundaryMode::ClearOutsideSelectedToStock {
+            return Some(BoundaryPreviewOverlay::StockOuterEnvelope {
+                stock_region: stock_xy_region(rs),
+                avoid_nominal_region: avoid_2d.nominal_region,
+                avoid_effective_region: avoid_2d.effective_region,
+                top_z_wcs,
+                bottom_z_wcs,
+                warnings: avoid_2d.warnings,
+            });
+        }
     }
 
     // 4. All other 2.5D strategies (`Pocket2D`, `Contour2D`, `DrillBore`, `VCarve`, etc.):

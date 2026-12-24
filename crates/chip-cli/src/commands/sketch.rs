@@ -2086,6 +2086,19 @@ pub fn run_sketch_extract_features(
                         center_wcs: None,
                         diameter_mm: None,
                     },
+                    ExtractedFeature25D::VerticalWall {
+                        wall_curve_wcs,
+                        area_mm2,
+                        ..
+                    } => ExtractedFeatureJson {
+                        kind: "vertical_wall".to_string(),
+                        area_mm2: Some(*area_mm2),
+                        island_count: None,
+                        segment_count: Some(wall_curve_wcs.segments.len()),
+                        closed: Some(wall_curve_wcs.closed),
+                        center_wcs: None,
+                        diameter_mm: None,
+                    },
                 })
                 .collect();
 
