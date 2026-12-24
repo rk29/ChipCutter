@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -228,7 +230,70 @@ diff --git a/crates/chip-cli/tests/golden/grbl/torture.nc b/crates/chip-cli/test
         self.assertEqual(rc2, 1)
         self.assertIn("CODE_OR_BEHAVIOR_CHANGED", buf2.getvalue())
 
+    def test_live_git_diff_in_isolated_temp_repo(self) -> None:
+        """Exercises real `git diff` subprocesses independently of CI checkout depth."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def run_git(*args: str) -> None:
+                subprocess.run(
+                    ["git", *args],
+                    cwd=str(repo),
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+
+            run_git("init", "-q")
+            run_git("config", "user.name", "Test")
+            run_git("config", "user.email", "test@example.com")
+
+            (repo / "Cargo.toml").write_text(
+                '[workspace.package]\nversion = "0.50.0"\n',
+                encoding="utf-8",
+            )
+            (repo / "docs").mkdir()
+            (repo / "docs/index.html").write_text("<p>v0.50.0</p>\n", encoding="utf-8")
+            (repo / "scripts").mkdir()
+            (repo / "scripts/update_progression.py").write_text("X = 1\n", encoding="utf-8")
+            run_git("add", "Cargo.toml", "docs/index.html", "scripts/update_progression.py")
+            run_git("commit", "-q", "-m", "base")
+
+            # Pure non-code release bump
+            (repo / "Cargo.toml").write_text(
+                '[workspace.package]\nversion = "0.51.0"\n',
+                encoding="utf-8",
+            )
+            (repo / "docs/index.html").write_text("<p>v0.51.0</p>\n", encoding="utf-8")
+            run_git("add", "Cargo.toml", "docs/index.html")
+            run_git("commit", "-q", "-m", "bump")
+
+            ok_res = crd.inspect_git_release_diff(repo, "HEAD~1", "HEAD")
+            self.assertTrue(ok_res.is_non_code_bump, f"unexpected rejections: {ok_res.rejections}")
+            self.assertEqual(ok_res.rejections, ())
+
+            # Touching scripts/ must fail closed
+            (repo / "scripts/update_progression.py").write_text("X = 2\n", encoding="utf-8")
+            run_git("add", "scripts/update_progression.py")
+            run_git("commit", "-q", "-m", "script-change")
+
+            fail_res = crd.inspect_git_release_diff(repo, "HEAD~2", "HEAD")
+            self.assertFalse(fail_res.is_non_code_bump)
+            self.assertEqual([r.path for r in fail_res.rejections], ["scripts/update_progression.py"])
+
     def test_live_git_diff_against_real_v0500_release_commit(self) -> None:
+        # Shallow CI checkouts (`fetch-depth: 1`) do not fetch historical release tags.
+        for rev in ("v0.50.0^{commit}", "v0.50.0~1^{commit}"):
+            probe = subprocess.run(
+                ["git", "rev-parse", "--verify", "-q", rev],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if probe.returncode != 0:
+                self.skipTest(f"shallow git checkout does not contain {rev}")
+
         # v0.50.0 bumped version + 1 line in scripts/update_progression.py -> must fail closed on scripts/!
         res = crd.inspect_git_release_diff(REPO_ROOT, "v0.50.0~1", "v0.50.0")
         self.assertFalse(res.is_non_code_bump)
