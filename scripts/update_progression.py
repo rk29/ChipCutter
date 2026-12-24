@@ -357,6 +357,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+10,951 Rust SLOC (+43 #[test] + +36 BDD -> 2,782 distinct tests: 1,414 #[test] + 1,368 Active BDD), "
         "69/69 Python tests, 0 new Rust deps, template-aware reuse 585/2,201 (26.58%, 3.07x across 6,757 inv, 424 templates), avg_fn_cx 4.24 (-0.01), max prod file 2,420 (-31), 0 files >2.5k"
     ),
+    "v0.51.0": (
+        "Phase 51 (p51-m1\u2013p51-m4): BDD Step-Graph Source Links, Parallel Runner Benchmark, & Single-Pass Release Pipeline \u2014 "
+        "extended crates/chip-bdd/build.rs, StepRegistry (#[track_caller]), & bdd-report --catalog-json (schema_version=2) to export exact 1-based .feature scenario/Examples row lines (scenario_line) and repo-relative Rust step locations (source_file, source_line) (p51-m1), "
+        "surfaced one-click offline-safe GitHub .feature#L<line> and .rs#L<line> provenance links across docs/bdd-step-graph.html with deterministic --github-repo/--git-ref resolution & --check parity (p51-m2), "
+        "added configurable multi-threaded bdd-report execution (--jobs / CHIP_BDD_JOBS) & 4 prefix-cache concurrency modes (--cache-mode off|per-thread|prefix-partitioned|shared-arc) backed by a compile-time Send + Sync proof on PrefixSnapshot and a 14-point empirical benchmark selecting 4t / prefix-partitioned as default (2.07x\u20132.18x faster, 99.7% sequential Given reuse retained, < 3.6 GB Peak RSS, 3/3 3,788/3,788 PASS + 770/770 trace parity) (p51-m3), "
+        "and unified seed-0 correctness + LLVM coverage/telemetry into a single pass (bdd-report --seed/--seeds/--seed-offset/--report-json + scripts/bdd_coverage.py --cov-jobs 1), deduplicated workspace test sweeps (--exclude chip-bdd), & added the mechanical fail-closed non-code release-diff classifier (scripts/check_release_diff.py -> NON_CODE_RELEASE_BUMP on v0.51.0, slashing convergence+release driver runs from 34\u201338 to 16) (p51-m4); "
+        "0 product-crate edits, 0 .feature edits (1,368 Active BDD across 139 features, 3,788/3,788 per seed verified inside live v0.51.0 LLVM coverage, 0 NYS, 0 @ignore, 17/17 honesty_guards at 0 allowlists); "
+        "verified live 4-backend LLVM 23.1.5 coverage (Core 18: 80.68% L [158,868/196,920] / 60.16% B [25,407/42,232]; All 20: 81.04% L [168,019/207,321] / 60.11% B [26,121/43,452]; 16/20 >= 80.0%, 5/5 proofs, 0 double-counting, 15 history); "
+        "+2,744 Rust SLOC (100% chip-bdd; +14 #[test] -> 2,796 distinct tests: 1,428 #[test] + 1,368 Active BDD), "
+        "89/89 Python tests (+20), 0 new Rust deps, template-aware reuse 585/2,201 (26.58%, 3.07x across 6,757 inv, 424 templates), avg_fn_cx 4.24 (+/-0.00), max prod file 2,420, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -466,6 +477,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "770602d": [220],  # p51-m1
     "ec9687c": [221],  # p51-m2
     "3235232": [222],  # p51-m3
+    "173cf75": [223],  # p51-m4
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -599,6 +611,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798065982,
         "label": "Phase 50 \u00b7 v0.50.0 SSOT Consolidation & Guards",
         "detail": "p50-m1\u2013p50-m6: Canonical HolderProfile & revolved_assembly_profile() (80B GpuToolProfile across 6 CPU/GPU stock sim kernels [+437 WGSL], 3D mesh & 2D schematic <= 0.01 mm parity), chip-cl::header_schema (all 11 HeaderCutterKind variants, unit-safe inch headers, deduplicated WCS Zero), canonical multi-part placements/mirrored AABBs & circumscribed rotary bounds, CutterGeometry::default_for_kind & shared GUI/CLI/MCP domain parsers, unified chip_demos::SampleId/MachineDefinition limits/workholding validation; +36 BDD scenarios across +5 .feature files -> 1,368 Active across 139 features (3,788/3,788 per seed = 11,364/11,364 over 3 seeds; 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5: Core 18 80.68% L (+0.37pp) / 60.16% B (+0.32pp), All 20 81.04% L (+0.33pp) / 60.11% B (+0.30pp) (16/20 >= 80%, 5/5 proofs, 0 double-counting, 13 history); +10,951 SLOC, 2,782 tests + 69 Py, reuse 585/2,201 (26.58%, 3.07x across 6,757 inv, 424 templates), all-time low Cx 4.24 (-0.01), max 2,420 (-31), 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798097695,
+        "label": "Phase 51 \u00b7 v0.51.0 BDD Links, Parallel & Single-Pass",
+        "detail": "p51-m1\u2013p51-m4 (0 product-crate edits, 0 .feature edits): schema_version=2 catalog provenance (scenario_line + #[track_caller] Rust source_file/source_line) + clickable offline-safe GitHub source links in docs/bdd-step-graph.html, multi-threaded bdd-report (--jobs / --cache-mode) backed by a 14-point benchmark selecting 4t / prefix-partitioned (2.07x\u20132.18x faster, 99.7% sequential Given reuse, < 3.6 GB RSS, 100% pass/trace parity), & single-pass seed-0 correctness + LLVM coverage/telemetry pipeline (scripts/bdd_coverage.py + --seed-offset/--report-json + fail-closed scripts/check_release_diff.py -> NON_CODE_RELEASE_BUMP on v0.51.0, 34\u201338 -> 16 driver runs); 1,368 Active BDD across 139 features (3,788/3,788 live verified, 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5: Core 18 80.68% L / 60.16% B, All 20 81.04% L / 60.11% B (16/20 >= 80%, 5/5 proofs, 0 double-counting, 15 history); +2,744 chip-bdd SLOC, 2,796 tests (+14) + 89 Py (+20), 0 new deps, Cx 4.24, 0 >2.5k",
         "kind": "milestone",
     },
 ]
