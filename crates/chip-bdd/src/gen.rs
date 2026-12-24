@@ -20,12 +20,40 @@ pub fn fnv1a_64(text: &str) -> u64 {
     hash
 }
 
+/// Parses a `--seed` / `CHIP_BDD_SEED` unsigned 64-bit base seed.
+pub fn parse_seed_str(raw: &str) -> Result<u64, String> {
+    let trimmed = raw.trim();
+    trimmed.parse::<u64>().map_err(|_| {
+        format!("invalid seed value `{trimmed}` (expected an unsigned 64-bit integer)")
+    })
+}
+
+/// Parses a positive integer `--seeds` / `CHIP_BDD_SEEDS` iteration count (`>= 1`).
+pub fn parse_seeds_str(raw: &str) -> Result<usize, String> {
+    let trimmed = raw.trim();
+    match trimmed.parse::<usize>() {
+        Ok(n) if n >= 1 => Ok(n),
+        Ok(_) => Err("invalid seeds value `0` (must be an integer >= 1)".to_string()),
+        Err(_) => Err(format!(
+            "invalid seeds value `{trimmed}` (expected a positive integer >= 1)"
+        )),
+    }
+}
+
+/// Parses a non-negative integer `--seed-offset` / `CHIP_BDD_SEED_OFFSET` starting iteration index.
+pub fn parse_seed_offset_str(raw: &str) -> Result<usize, String> {
+    let trimmed = raw.trim();
+    trimmed.parse::<usize>().map_err(|_| {
+        format!("invalid seed-offset value `{trimmed}` (expected a non-negative integer >= 0)")
+    })
+}
+
 /// Reads optional `CHIP_BDD_SEED=<u64>` from environment, falling back to [`DEFAULT_BASE_SEED`].
 #[must_use]
 pub fn configured_base_seed() -> u64 {
     std::env::var("CHIP_BDD_SEED")
         .ok()
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .and_then(|raw| parse_seed_str(&raw).ok())
         .unwrap_or(DEFAULT_BASE_SEED)
 }
 
@@ -34,8 +62,17 @@ pub fn configured_base_seed() -> u64 {
 pub fn configured_seed_iterations() -> usize {
     std::env::var("CHIP_BDD_SEEDS")
         .ok()
-        .and_then(|raw| raw.trim().parse::<usize>().ok())
-        .map_or(1, |n| n.max(1))
+        .and_then(|raw| parse_seeds_str(&raw).ok())
+        .unwrap_or(1)
+}
+
+/// Reads optional `CHIP_BDD_SEED_OFFSET=<usize>` from environment (default `0`).
+#[must_use]
+pub fn configured_seed_offset() -> usize {
+    std::env::var("CHIP_BDD_SEED_OFFSET")
+        .ok()
+        .and_then(|raw| parse_seed_offset_str(&raw).ok())
+        .unwrap_or(0)
 }
 
 /// Deterministic SplitMix64 PRNG with recorded parameter audit log.

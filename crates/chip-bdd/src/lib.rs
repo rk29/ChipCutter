@@ -95,16 +95,22 @@ mod vars_tests;
 
 use std::{collections::BTreeMap, fmt::Write as _, time::Instant};
 
+use serde::Serialize;
+
 pub use catalog_export::{
     CATALOG_EXPORT_SCHEMA_VERSION, CatalogExport, CatalogScenarioRecord, CatalogStepRecord,
     export_scenario_catalog,
 };
 use driver::DriverKind;
 pub use driver::{DriverSelection, configured_driver_selection};
-use gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations};
+use gen_ctx::GenCtx;
+pub use gen_ctx::{
+    configured_base_seed, configured_seed_iterations, configured_seed_offset,
+    parse_seed_offset_str, parse_seed_str, parse_seeds_str,
+};
 pub use parallel_runner::{
     DEFAULT_BDD_JOBS, RunOptions, configured_jobs, default_bdd_jobs, parse_jobs_str,
-    run_default_multi_driver_report_with_run_options,
+    run_default_multi_driver_report_with_run_options, run_default_multi_driver_report_with_seeds,
     run_multi_driver_suite_report_with_run_options, run_suite_report_for_driver_with_run_options,
 };
 pub use prefix_cache::{
@@ -757,6 +763,82 @@ impl ScenarioFailureSummary {
     }
 }
 
+/// Schema version emitted by `bdd-report --report-json <path>`.
+pub const REPORT_JSON_SCHEMA_VERSION: u32 = 1;
+
+/// Machine-readable JSON summary of per-driver [`PrefixCacheStats`].
+#[derive(Debug, Clone, Serialize)]
+pub struct PrefixCacheStatsJson {
+    pub scenarios_total: usize,
+    pub scenarios_with_hit: usize,
+    pub scenarios_full_given_hit: usize,
+    pub scenario_hit_rate_pct: f64,
+    pub given_steps_total: usize,
+    pub given_steps_reused: usize,
+    pub given_steps_executed: usize,
+    pub given_step_reuse_pct: f64,
+    pub snapshots_stored: usize,
+    pub snapshots_bypassed_ineligible: usize,
+}
+
+impl From<&PrefixCacheStats> for PrefixCacheStatsJson {
+    fn from(st: &PrefixCacheStats) -> Self {
+        Self {
+            scenarios_total: st.scenarios_total,
+            scenarios_with_hit: st.scenarios_with_hit,
+            scenarios_full_given_hit: st.scenarios_full_given_hit,
+            scenario_hit_rate_pct: (st.scenario_hit_rate_pct() * 100.0).round() / 100.0,
+            given_steps_total: st.given_steps_total,
+            given_steps_reused: st.given_steps_reused,
+            given_steps_executed: st.given_steps_executed,
+            given_step_reuse_pct: (st.given_step_reuse_pct() * 100.0).round() / 100.0,
+            snapshots_stored: st.snapshots_stored,
+            snapshots_bypassed_ineligible: st.snapshots_bypassed_ineligible,
+        }
+    }
+}
+
+/// Machine-readable JSON summary of a single driver's [`SuiteReport`].
+#[derive(Debug, Clone, Serialize)]
+pub struct DriverReportJson {
+    pub driver: String,
+    pub ok: bool,
+    pub total: usize,
+    pub applicable: usize,
+    pub supported: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub ignored: usize,
+    pub ignored_known_fail: usize,
+    pub ignored_now_passing: usize,
+    pub disabled: usize,
+    pub unsupported: usize,
+    pub not_applicable: usize,
+    pub base_seed: u64,
+    pub seed_offset: usize,
+    pub seed_iterations: usize,
+    pub jobs: usize,
+    pub cache_mode: String,
+    pub elapsed_secs: f64,
+    pub prefix_cache_stats: Option<PrefixCacheStatsJson>,
+}
+
+/// Machine-readable JSON summary of [`MultiDriverReport`] emitted by `bdd-report --report-json`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MultiDriverReportJson {
+    pub schema_version: u32,
+    pub ok: bool,
+    pub base_seed: u64,
+    pub seed_offset: usize,
+    pub seed_iterations: usize,
+    pub jobs: usize,
+    pub cache_mode: String,
+    pub elapsed_secs: f64,
+    pub total_unsupported: usize,
+    pub total_ignored: usize,
+    pub drivers: Vec<DriverReportJson>,
+}
+
 /// Aggregated statistics and listings produced by running the full BDD scenario catalog on a
 /// single [`DriverKind`].
 #[derive(Debug, Clone)]
@@ -776,6 +858,7 @@ pub struct SuiteReport {
     pub unsupported_by_driver: usize,
     pub not_applicable_to_driver: usize,
     pub base_seed: u64,
+    pub seed_offset: usize,
     pub seed_iterations: usize,
     pub elapsed_secs: f64,
     pub jobs: usize,
@@ -820,6 +903,36 @@ impl SuiteReport {
         self.applicable_count()
             .saturating_sub(self.unsupported_by_driver)
             .saturating_sub(self.disabled_total)
+    }
+
+    /// Builds a deterministic machine-readable JSON DTO for this driver's report.
+    #[must_use]
+    pub fn to_json_report(&self) -> DriverReportJson {
+        DriverReportJson {
+            driver: self.driver.as_str().to_string(),
+            ok: self.is_ok(),
+            total: self.total_scenarios,
+            applicable: self.applicable_count(),
+            supported: self.supported_count(),
+            passed: self.active_passed,
+            failed: self.active_failed,
+            ignored: self.ignored_total,
+            ignored_known_fail: self.ignored_known_fail,
+            ignored_now_passing: self.ignored_now_passing,
+            disabled: self.disabled_total,
+            unsupported: self.unsupported_by_driver,
+            not_applicable: self.not_applicable_to_driver,
+            base_seed: self.base_seed,
+            seed_offset: self.seed_offset,
+            seed_iterations: self.seed_iterations,
+            jobs: self.jobs,
+            cache_mode: self.cache_mode.as_str().to_string(),
+            elapsed_secs: (self.elapsed_secs * 1000.0).round() / 1000.0,
+            prefix_cache_stats: self
+                .prefix_cache_stats
+                .as_ref()
+                .map(PrefixCacheStatsJson::from),
+        }
     }
 
     /// Formats a clean ASCII/Unicode terminal summary table suitable for local runs and CI logs.
@@ -876,11 +989,19 @@ impl SuiteReport {
             "  Not Applicable:         {:>4}",
             self.not_applicable_to_driver
         );
-        let _ = writeln!(
-            out,
-            "  Seed / Iterations:      CHIP_BDD_SEED={} (x{}), elapsed {:.2}s",
-            self.base_seed, self.seed_iterations, self.elapsed_secs
-        );
+        if self.seed_offset > 0 {
+            let _ = writeln!(
+                out,
+                "  Seed / Iterations:      CHIP_BDD_SEED={} (x{}, offset {}), elapsed {:.2}s",
+                self.base_seed, self.seed_iterations, self.seed_offset, self.elapsed_secs
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "  Seed / Iterations:      CHIP_BDD_SEED={} (x{}), elapsed {:.2}s",
+                self.base_seed, self.seed_iterations, self.elapsed_secs
+            );
+        }
         let _ = writeln!(
             out,
             "  Concurrency:            jobs={}, cache-mode={}",
@@ -1008,11 +1129,24 @@ impl SuiteReport {
             "| Not Applicable | {} |",
             self.not_applicable_to_driver
         );
-        let _ = writeln!(
-            out,
-            "\n_Seed:_ `CHIP_BDD_SEED={}` (`CHIP_BDD_SEEDS={}`) · _Concurrency:_ `jobs={}`, `cache-mode={}` · _Elapsed:_ `{:.2}s`",
-            self.base_seed, self.seed_iterations, self.jobs, self.cache_mode, self.elapsed_secs
-        );
+        if self.seed_offset > 0 {
+            let _ = writeln!(
+                out,
+                "\n_Seed:_ `CHIP_BDD_SEED={}` (`CHIP_BDD_SEEDS={}`, `offset={}`) · _Concurrency:_ `jobs={}`, `cache-mode={}` · _Elapsed:_ `{:.2}s`",
+                self.base_seed,
+                self.seed_iterations,
+                self.seed_offset,
+                self.jobs,
+                self.cache_mode,
+                self.elapsed_secs
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "\n_Seed:_ `CHIP_BDD_SEED={}` (`CHIP_BDD_SEEDS={}`) · _Concurrency:_ `jobs={}`, `cache-mode={}` · _Elapsed:_ `{:.2}s`",
+                self.base_seed, self.seed_iterations, self.jobs, self.cache_mode, self.elapsed_secs
+            );
+        }
 
         self.append_markdown_details(&mut out);
         out
@@ -1071,6 +1205,7 @@ impl SuiteReport {
 pub struct MultiDriverReport {
     pub reports: Vec<SuiteReport>,
     pub base_seed: u64,
+    pub seed_offset: usize,
     pub seed_iterations: usize,
     pub elapsed_secs: f64,
     pub jobs: usize,
@@ -1107,6 +1242,28 @@ impl MultiDriverReport {
     #[must_use]
     pub fn total_ignored(&self) -> usize {
         self.reports.iter().map(|r| r.ignored_total).sum()
+    }
+
+    /// Builds a deterministic machine-readable JSON summary suitable for `bdd-report --report-json`.
+    #[must_use]
+    pub fn to_json_report(&self) -> MultiDriverReportJson {
+        MultiDriverReportJson {
+            schema_version: REPORT_JSON_SCHEMA_VERSION,
+            ok: self.is_ok(),
+            base_seed: self.base_seed,
+            seed_offset: self.seed_offset,
+            seed_iterations: self.seed_iterations,
+            jobs: self.jobs,
+            cache_mode: self.cache_mode.as_str().to_string(),
+            elapsed_secs: (self.elapsed_secs * 1000.0).round() / 1000.0,
+            total_unsupported: self.total_unsupported(),
+            total_ignored: self.total_ignored(),
+            drivers: self
+                .reports
+                .iter()
+                .map(SuiteReport::to_json_report)
+                .collect(),
+        }
     }
 
     /// Formats a crisp multi-driver parity scoreboard table + per-driver failure/ignored details.
@@ -1160,11 +1317,19 @@ impl MultiDriverReport {
             out,
             "---------------------------------------------------------------------------------------------------------------"
         );
-        let _ = writeln!(
-            out,
-            "  Seed / Iterations: CHIP_BDD_SEED={} (x{}), total elapsed {:.2}s",
-            self.base_seed, self.seed_iterations, self.elapsed_secs
-        );
+        if self.seed_offset > 0 {
+            let _ = writeln!(
+                out,
+                "  Seed / Iterations: CHIP_BDD_SEED={} (x{}, offset {}), total elapsed {:.2}s",
+                self.base_seed, self.seed_iterations, self.seed_offset, self.elapsed_secs
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "  Seed / Iterations: CHIP_BDD_SEED={} (x{}), total elapsed {:.2}s",
+                self.base_seed, self.seed_iterations, self.elapsed_secs
+            );
+        }
         let _ = writeln!(
             out,
             "  Concurrency:       jobs={}, cache-mode={}",
@@ -1240,11 +1405,24 @@ impl MultiDriverReport {
                 r.elapsed_secs
             );
         }
-        let _ = writeln!(
-            out,
-            "\n_Seed:_ `CHIP_BDD_SEED={}` (`CHIP_BDD_SEEDS={}`) · _Concurrency:_ `jobs={}`, `cache-mode={}` · _Total Elapsed:_ `{:.2}s`",
-            self.base_seed, self.seed_iterations, self.jobs, self.cache_mode, self.elapsed_secs
-        );
+        if self.seed_offset > 0 {
+            let _ = writeln!(
+                out,
+                "\n_Seed:_ `CHIP_BDD_SEED={}` (`CHIP_BDD_SEEDS={}`, `offset={}`) · _Concurrency:_ `jobs={}`, `cache-mode={}` · _Total Elapsed:_ `{:.2}s`",
+                self.base_seed,
+                self.seed_iterations,
+                self.seed_offset,
+                self.jobs,
+                self.cache_mode,
+                self.elapsed_secs
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "\n_Seed:_ `CHIP_BDD_SEED={}` (`CHIP_BDD_SEEDS={}`) · _Concurrency:_ `jobs={}`, `cache-mode={}` · _Total Elapsed:_ `{:.2}s`",
+                self.base_seed, self.seed_iterations, self.jobs, self.cache_mode, self.elapsed_secs
+            );
+        }
 
         for r in &self.reports {
             r.append_markdown_details(&mut out);
@@ -1281,6 +1459,7 @@ pub fn run_suite_report_for_driver_with_options(
             capture_trace,
             jobs: 1,
             cache_mode,
+            seed_offset: 0,
         },
     )
 }
@@ -1373,6 +1552,7 @@ pub fn run_multi_driver_suite_report_with_options(
             capture_trace,
             jobs: 1,
             cache_mode,
+            seed_offset: 0,
         },
     )
 }

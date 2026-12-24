@@ -153,6 +153,13 @@ class DriverRunStats:
     disabled: int
     unsupported: int
     not_applicable: int
+    elapsed_secs: float | None = None
+    jobs: int | None = None
+    cache_mode: str | None = None
+    base_seed: int | None = None
+    seed_offset: int = 0
+    seed_iterations: int = 1
+    prefix_cache_stats: Mapping[str, Any] | None = None
 
     @property
     def active(self) -> int:
@@ -1990,16 +1997,126 @@ def parse_bdd_report_output(stdout: str, expected_driver: str) -> DriverRunStats
     )
 
 
+def parse_bdd_report_json(
+    report_source: Mapping[str, Any] | Path, expected_driver: str
+) -> DriverRunStats:
+    """Parse structured telemetry written by `bdd-report --report-json <path>`."""
+    if isinstance(report_source, Path):
+        data = json.loads(report_source.read_text(encoding="utf-8"))
+    else:
+        data = report_source
+
+    if not isinstance(data, Mapping):
+        raise ValueError("bdd-report --report-json root must be a JSON object")
+    schema_version = data.get("schema_version")
+    if not _is_non_bool_int(schema_version) or schema_version != 1:
+        raise ValueError(
+            f"Unsupported bdd-report --report-json schema_version: {schema_version!r} (expected 1)"
+        )
+    drivers = data.get("drivers")
+    if not isinstance(drivers, list):
+        raise ValueError("bdd-report --report-json missing 'drivers' list")
+
+    for entry in drivers:
+        if not isinstance(entry, Mapping) or entry.get("driver") != expected_driver:
+            continue
+        int_fields = (
+            "total",
+            "applicable",
+            "supported",
+            "passed",
+            "failed",
+            "ignored",
+            "disabled",
+            "unsupported",
+            "not_applicable",
+        )
+        parsed_ints: dict[str, int] = {}
+        for field in int_fields:
+            val = entry.get(field)
+            if not _is_non_bool_int(val) or val < 0:
+                raise ValueError(
+                    f"bdd-report --report-json driver {expected_driver!r}: "
+                    f"invalid integer field {field!r}={val!r}"
+                )
+            parsed_ints[field] = int(val)
+
+        elapsed_raw = entry.get("elapsed_secs")
+        elapsed_secs = float(elapsed_raw) if _is_number(elapsed_raw) else None
+        jobs_raw = entry.get("jobs")
+        jobs = int(jobs_raw) if _is_non_bool_int(jobs_raw) else None
+        cache_mode_raw = entry.get("cache_mode")
+        cache_mode = str(cache_mode_raw) if isinstance(cache_mode_raw, str) else None
+        base_seed_raw = entry.get("base_seed")
+        base_seed = int(base_seed_raw) if _is_non_bool_int(base_seed_raw) else None
+        seed_offset_raw = entry.get("seed_offset", 0)
+        seed_offset = int(seed_offset_raw) if _is_non_bool_int(seed_offset_raw) else 0
+        seed_iters_raw = entry.get("seed_iterations", 1)
+        seed_iterations = int(seed_iters_raw) if _is_non_bool_int(seed_iters_raw) else 1
+        pcs_raw = entry.get("prefix_cache_stats")
+        prefix_cache_stats = dict(pcs_raw) if isinstance(pcs_raw, Mapping) else None
+
+        return DriverRunStats(
+            driver=expected_driver,
+            total=parsed_ints["total"],
+            applicable=parsed_ints["applicable"],
+            supported=parsed_ints["supported"],
+            passed=parsed_ints["passed"],
+            failed=parsed_ints["failed"],
+            ignored=parsed_ints["ignored"],
+            disabled=parsed_ints["disabled"],
+            unsupported=parsed_ints["unsupported"],
+            not_applicable=parsed_ints["not_applicable"],
+            elapsed_secs=elapsed_secs,
+            jobs=jobs,
+            cache_mode=cache_mode,
+            base_seed=base_seed,
+            seed_offset=seed_offset,
+            seed_iterations=seed_iterations,
+            prefix_cache_stats=prefix_cache_stats,
+        )
+
+    raise ValueError(
+        f"bdd-report --report-json missing driver entry for {expected_driver!r}"
+    )
+
+
+def format_driver_telemetry_line(stats: DriverRunStats) -> str:
+    """Format a compact one-line summary of single-pass correctness, timing, and cache telemetry."""
+    parts = [f"{stats.driver}: {stats.passed}/{stats.applicable} PASS"]
+    if stats.elapsed_secs is not None:
+        parts.append(f"{stats.elapsed_secs:.2f}s")
+    if stats.jobs is not None and stats.cache_mode is not None:
+        parts.append(f"jobs={stats.jobs}/{stats.cache_mode}")
+    if isinstance(stats.prefix_cache_stats, Mapping):
+        hit = stats.prefix_cache_stats.get("scenario_hit_rate_pct")
+        reuse = stats.prefix_cache_stats.get("given_step_reuse_pct")
+        if _is_number(hit) and _is_number(reuse):
+            parts.append(f"cache hit={float(hit):.1f}% / Given reuse={float(reuse):.1f}%")
+    return " | ".join(parts)
+
+
 def run_bdd_driver(
     binary: Path,
     driver: str,
     raw_dir: Path,
     repo_root: Path,
+    *,
+    cov_jobs: int = 1,
+    seed: int | None = None,
+    report_json_path: Path | None = None,
 ) -> tuple[DriverRunStats, list[Path]]:
-    """Run `bdd-report` for one driver with isolated `.profraw` output."""
+    """Run instrumented `bdd-report` for one driver (seed 0) with isolated `.profraw` & telemetry."""
+    if cov_jobs < 1:
+        raise ValueError(f"cov_jobs must be >= 1, got {cov_jobs}")
     if raw_dir.exists():
         shutil.rmtree(raw_dir)
     raw_dir.mkdir(parents=True, exist_ok=True)
+
+    resolved_report_json = report_json_path or (raw_dir.parent.parent / "reports" / f"{driver}.json")
+    resolved_report_json.parent.mkdir(parents=True, exist_ok=True)
+    if resolved_report_json.exists():
+        resolved_report_json.unlink()
 
     env = os.environ.copy()
     env["LLVM_PROFILE_FILE"] = str(raw_dir / "prof-%p-%m.profraw")
@@ -2017,10 +2134,24 @@ def run_bdd_driver(
         str(binary),
         "--driver",
         driver,
+        "--jobs",
+        str(cov_jobs),
+        "--seeds",
+        "1",
+        "--seed-offset",
+        "0",
         "--fail-on-unsupported",
         "--fail-on-ignored",
+        "--report-json",
+        str(resolved_report_json),
     ]
-    print(f"[bdd-coverage] Running bdd-report --driver {driver}...", file=sys.stderr)
+    if seed is not None:
+        cmd.extend(["--seed", str(seed)])
+
+    print(
+        f"[bdd-coverage] Running single-pass seed-0 bdd-report --driver {driver} --jobs {cov_jobs}...",
+        file=sys.stderr,
+    )
     proc = subprocess.run(
         cmd,
         cwd=repo_root,
@@ -2042,8 +2173,103 @@ def run_bdd_driver(
             f"No .profraw files produced by bdd-report --driver {driver} in {raw_dir}"
         )
 
-    stats = parse_bdd_report_output(proc.stdout, driver)
+    if resolved_report_json.is_file():
+        stats = parse_bdd_report_json(resolved_report_json, driver)
+    else:
+        stats = parse_bdd_report_output(proc.stdout, driver)
+
+    if stats.failed > 0 or stats.unsupported > 0 or stats.ignored > 0:
+        raise RuntimeError(
+            f"Single-pass correctness gate failed for driver {driver!r}: "
+            f"failed={stats.failed}, unsupported={stats.unsupported}, ignored={stats.ignored}"
+        )
+
+    print(f"[bdd-coverage] {format_driver_telemetry_line(stats)}", file=sys.stderr)
     return stats, profraws
+
+
+def run_extra_fuzz_seeds(
+    repo_root: Path,
+    drivers: Sequence[str],
+    extra_seeds: int,
+    *,
+    seed: int | None = None,
+    report_json_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Run extra uninstrumented release-mode fuzz seeds (`--seed-offset 1 --seeds <K>`).
+
+    Uses `bdd-report`'s empirically selected parallel default (`4t / prefix-partitioned`) and
+    strictly starts at `--seed-offset 1` so seed 0 (already verified inside LLVM coverage) is
+    never executed twice.
+    """
+    if extra_seeds < 1:
+        raise ValueError(f"extra_seeds must be >= 1, got {extra_seeds}")
+
+    env = os.environ.copy()
+    env.pop("GITHUB_STEP_SUMMARY", None)
+    env.setdefault("WGPU_BACKEND", "vulkan")
+
+    driver_args: list[str] = (
+        ["all"] if tuple(drivers) == CANONICAL_DRIVERS else list(drivers)
+    )
+    last_report: dict[str, Any] | None = None
+    for idx, drv_sel in enumerate(driver_args):
+        cmd = [
+            "cargo",
+            "run",
+            "--release",
+            "--locked",
+            "-p",
+            "chip-bdd",
+            "--bin",
+            "bdd-report",
+            "--",
+            "--driver",
+            drv_sel,
+            "--seed-offset",
+            "1",
+            "--seeds",
+            str(extra_seeds),
+            "--fail-on-unsupported",
+            "--fail-on-ignored",
+        ]
+        if seed is not None:
+            cmd.extend(["--seed", str(seed)])
+        out_json: Path | None = None
+        if report_json_path is not None:
+            out_json = (
+                report_json_path
+                if len(driver_args) == 1
+                else report_json_path.with_name(
+                    f"{report_json_path.stem}-{idx}-{drv_sel}{report_json_path.suffix}"
+                )
+            )
+            out_json.parent.mkdir(parents=True, exist_ok=True)
+            cmd.extend(["--report-json", str(out_json)])
+
+        print(
+            f"[bdd-coverage] Running extra uninstrumented fuzz seeds "
+            f"(--driver {drv_sel} --seed-offset 1 --seeds {extra_seeds})...",
+            file=sys.stderr,
+        )
+        proc = subprocess.run(
+            cmd,
+            cwd=repo_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            sys.stderr.write(proc.stdout)
+            sys.stderr.write(proc.stderr)
+            raise RuntimeError(
+                f"Extra fuzz seeds (--driver {drv_sel} --seed-offset 1 --seeds {extra_seeds}) "
+                f"exited with status {proc.returncode}"
+            )
+        if out_json is not None and out_json.is_file():
+            last_report = json.loads(out_json.read_text(encoding="utf-8"))
+    return last_report
 
 
 def merge_profdata(
@@ -2197,6 +2423,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--work-dir", type=Path, default=None, help="Working directory for raw .profraw, merged .profdata, and export JSONs.")
     parser.add_argument("--keep-work-dir", "--keep-profdata", dest="keep_work_dir", action="store_true", help="Retain raw .profraw, merged .profdata, and exported JSON files on exit.")
     parser.add_argument("--drivers", default=None, help="Comma-separated BDD drivers to execute (default: in-process,cli,gui,mcp; in --from-exports-dir mode auto-detects present exports).")
+    parser.add_argument("--cov-jobs", type=int, default=1, help="Worker threads per LLVM-instrumented bdd-report driver process (default: 1 alongside 4 concurrent driver OS processes to prevent .profraw counter false sharing).")
+    parser.add_argument("--seed", type=int, default=None, help="Optional deterministic base seed forwarded to seed-0 coverage and any extra fuzz seeds.")
+    parser.add_argument("--extra-seeds", type=int, default=None, help="Additional uninstrumented release-mode fuzz seeds to run via --seed-offset 1 --seeds <K> after seed-0 coverage (zero duplicate seed-0 execution).")
+    parser.add_argument("--total-seeds", type=int, default=None, help="Total seeds (>= 1): runs seed 0 inside LLVM coverage plus (N-1) uninstrumented parallel fuzz seeds via --seed-offset 1 (mutually exclusive with --extra-seeds).")
     parser.add_argument("--ledger", type=Path, default=None, help="Path to monotonic coverage ledger (default: <repo>/docs/bdd-coverage.json).")
     parser.add_argument("--update-ledger", nargs="?", const="__DEFAULT__", default=None, help="Upsert verified coverage snapshot into monotonic ledger (optional path; defaults to --ledger / docs/bdd-coverage.json).")
     parser.add_argument("--json-out", type=Path, default=None, help="Write verified schema_version=2 coverage JSON output to this path.")
@@ -2276,6 +2506,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         target = _resolve_ledger_path(repo_root, args.ledger, args.check_invariants)
         return _run_offline_ledger_check(target)
 
+    if args.cov_jobs < 1:
+        print(f"error: --cov-jobs must be >= 1, got {args.cov_jobs}", file=sys.stderr)
+        return 2
+    if args.extra_seeds is not None and args.total_seeds is not None:
+        print("error: --extra-seeds and --total-seeds are mutually exclusive", file=sys.stderr)
+        return 2
+    if args.extra_seeds is not None and args.extra_seeds < 0:
+        print(f"error: --extra-seeds must be >= 0, got {args.extra_seeds}", file=sys.stderr)
+        return 2
+    if args.total_seeds is not None and args.total_seeds < 1:
+        print(f"error: --total-seeds must be >= 1, got {args.total_seeds}", file=sys.stderr)
+        return 2
+
+    resolved_extra_seeds = (
+        args.extra_seeds
+        if args.extra_seeds is not None
+        else ((args.total_seeds - 1) if args.total_seeds is not None else 0)
+    )
+
     explicit_drivers: tuple[str, ...] | None = None
     if args.drivers is not None:
         try:
@@ -2344,7 +2593,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             with ThreadPoolExecutor(max_workers=max(1, len(drivers))) as pool:
                 futures = {
                     drv: pool.submit(
-                        run_bdd_driver, binary, drv, work_dir / "raw" / drv, repo_root
+                        run_bdd_driver,
+                        binary,
+                        drv,
+                        work_dir / "raw" / drv,
+                        repo_root,
+                        cov_jobs=args.cov_jobs,
+                        seed=args.seed,
+                        report_json_path=work_dir / "reports" / f"{drv}.json",
                     )
                     for drv in drivers
                 }
@@ -2354,6 +2610,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     merged_path = work_dir / "merged" / f"{drv}.profdata"
                     merge_profdata(llvm_profdata, profraws, merged_path)
                     driver_profdatas[drv] = merged_path
+
+            if resolved_extra_seeds > 0:
+                run_extra_fuzz_seeds(
+                    repo_root,
+                    drivers,
+                    resolved_extra_seeds,
+                    seed=args.seed,
+                    report_json_path=work_dir / "reports" / "extra-seeds.json",
+                )
 
             combined_profdata = work_dir / "merged" / "combined.profdata"
             merge_profdata(

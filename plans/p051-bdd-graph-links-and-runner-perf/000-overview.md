@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 51 — BDD Step-Graph Source Links, Parallel Runner Benchmark, & Single-Pass Release Pipeline (Planned — p51-m1–p51-m4)
+# Phase 51 — BDD Step-Graph Source Links, Parallel Runner Benchmark, & Single-Pass Release Pipeline (Completed — p51-m1–p51-m4)
 
 Delivers ChipCutter's scheduled **Process Improvements** across the `chip-bdd` test harness, interactive BDD Step Graph explorer (`docs/bdd-step-graph.html`), LLVM behavior-test coverage pipeline (`scripts/bdd_coverage.py`), and release verification workflow (`AGENTS.md`) with **zero new external Rust crates** and **zero modifications to product CAM/CAD/GUI crates or existing `.feature` scenarios**. Builds directly on `v0.50.0` (`823bf4ee`) across three cohesive themes moved atomically from `BACKLOG.md`:
 
@@ -130,17 +130,37 @@ main (v0.50.0 / 823bf4ee — Phase 51 planning baseline)
 
 ---
 
-## Empirical Parallel Runner & Prefix-Cache Benchmark Results *(Recorded in `p51-m3`)*
+## Empirical Parallel Runner & Prefix-Cache Benchmark Results *(Verified in `p51-m3`)*
 
-> Placeholder table populated during `p51-m3` with live measurements on release-mode `bdd-report --driver all` (`1,368` scenarios, `3,788` applicable executions, seed `0`) and mirrored into `specs/12-behavior-testing.md`:
+Measured on live release-mode `bdd-report --driver all --fail-on-unsupported --fail-on-ignored` (`1,368` Active scenarios, `3,788` applicable executions across `in-process 1,066`, `cli 853`, `gui 1,099`, `mcp 770`, seed `0`, `WGPU_BACKEND=vulkan`, `CHIP_BDD_PROFILE=1`) via `scripts/benchmark_bdd_runner.py` (mirrored into `specs/12-behavior-testing.md`):
 
-| Workers (`--jobs`) | Cache Mode (`--cache-mode`) | `in-process` (s) | `cli` (s) | `gui` (s) | `mcp` (s) | Combined Wall (s) | Speedup vs. `1t/per-thread` | `Given` / `When` Split | Scenario Hit % / `Given` Reuse % | Peak RSS (MB) | Parity vs. `1t` |
-| :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | ---: | :---: |
-| `1` | `off` | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | `0.0% / 0.0%` | *TBD* | Baseline |
-| `1` | `per-thread` | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | `1.00×` | *TBD* | *TBD* | *TBD* | `3,788/3,788` |
-| `2` | `off` / `per-thread` / `prefix-partitioned` / `shared-arc` | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| `4` | `off` / `per-thread` / `prefix-partitioned` / `shared-arc` | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| `8` | `off` / `per-thread` / `prefix-partitioned` / `shared-arc` | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| Workers (`--jobs`) | Cache Mode (`--cache-mode`) | `in-process` (s) | `cli` (s) | `gui` (s) | `mcp` (s) | Combined Wall (s) | Speedup vs. `1t/per-thread` | `Given` / `When` Split | Scenario Hit % / `Given` Reuse % | Snapshots Stored | Peak RSS (MB) | Parity vs. `1t` |
+| :---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | ---: | ---: | :---: |
+| `1` | `off` | `320.57` | `301.34` | `308.18` | `297.63` | `1,227.73` | `0.97×` | `4.5% / 94.9%` | `0.0% / 0.0%` | `0` | `2,173.2` | `3,782/3,788` *(unseeded-prefix draws)* |
+| `1` | `per-thread` *(baseline)* | `296.11` | `298.40` | `306.24` | `295.11` | `1,195.86` | `1.00×` | `3.8% / 95.6%` | `46.2% / 40.8%` | `1,003` | `2,225.2` | **Baseline (`3,788/3,788`)** |
+| `2` | `off` | `191.02` | `186.43` | `204.73` | `184.19` | `766.38` | `1.56×` | `4.4% / 95.0%` | `0.0% / 0.0%` | `0` | `3,013.2` | `3,782/3,788` |
+| `2` | `per-thread` | `187.68` | `185.29` | `209.28` | `180.51` | `762.76` | `1.57×` | `4.4% / 95.0%` | `43.5% / 37.4%` | `1,457` | `3,586.9` | `3,788/3,788` |
+| `2` | `prefix-partitioned` | `178.04` | `178.78` | `205.07` | `175.68` | `737.57` | `1.62×` | `4.1% / 95.3%` | `46.1% / 40.8%` | `1,006` | `3,286.4` | `3,788/3,788` |
+| `2` | `shared-arc` | `182.56` | `181.36` | `207.46` | `177.75` | `749.13` | `1.60×` | `3.7% / 95.7%` | `46.2% / 40.8%` | `1,003` | `3,376.4` | `3,788/3,788` |
+| `4` | `off` | `133.02` | `132.67` | `173.02` | `126.95` | `565.68` | `2.11×` | `4.9% / 94.6%` | `0.0% / 0.0%` | `0` | `4,126.8` | `3,782/3,788` |
+| `4` | `per-thread` | `131.50` | `129.16` | `167.53` | `124.66` | `552.86` | `2.16×` | `4.7% / 94.8%` | `40.5% / 33.9%` | `1,909` | `3,981.5` *(repeat `4,570.1`)* | `3,788/3,788` *(GUI repeat flake)* |
+| **`4`** | **`prefix-partitioned` *(SELECTED DEFAULT)*** | **`130.94`** | **`130.20`** | **`187.17`** | **`128.19`** | **`576.51`** *(range `547.31–588.13`)* | **`2.07×–2.18×`** | **`5.2% / 94.3%`** | **`46.0% / 40.7%`** | **`1,025`** | **`3,569.5`** *(range `3,380.9–3,569.5`)* | **`3/3` PASS (`3,788/3,788`) + `770/770` trace parity** |
+| `4` | `shared-arc` | `129.24` | `139.01` | `171.54` | `134.03` | `573.83` | `2.08×` | `3.6% / 95.8%` | `46.2% / 40.8%` | `1,003` | `4,023.5` | `3,788/3,788` |
+| `8` | `off` | `117.08` | `110.10` | `172.25` | `108.99` | `508.42` | `2.35×` | `5.0% / 94.7%` | `0.0% / 0.0%` | `0` | `4,687.3` | `3,782/3,788` |
+| `8` | `per-thread` | `115.29` | `108.65` | `159.83` | `105.51` | `489.30` | `2.44×` | `4.6% / 95.0%` | `36.1% / 29.2%` | `2,537` | `4,864.9` | `3,787/3,788` *(GUI mismatch)* |
+| `8` | `prefix-partitioned` | `112.99` | `112.82` | `176.82` | `109.53` | `512.16` | `2.33×` | `5.4% / 94.3%` | `45.8% / 40.4%` | `1,060` | `4,117.5` | `3,788/3,788` |
+| `8` | `shared-arc` | `115.60` | `124.24` | `187.33` | `119.93` | `547.10` | `2.19×` | `4.6% / 95.1%` | `46.2% / 40.8%` | `1,003` | `5,338.7` | `3,788/3,788` |
+
+### Default Selection Rationale (`DEFAULT_BDD_JOBS = 4`, `DEFAULT_PREFIX_CACHE_MODE = PrefixPartitioned`)
+- **Throughput & Cache Retention:** `4t / prefix-partitioned` cuts combined 4-driver wall-clock time from `1,195.86s` to **`547.31s–588.13s`** (**`2.07×–2.18×`** speedup) while retaining **`99.7%`** of sequential `Given`-step reuse (`46.0%` scenario hit / `40.7%` `Given` reuse vs. `46.2%` / `40.8%` at `1t`).
+- **Memory Safety & Determinism:** Peak RSS stays at **`3,380.9–3,569.5 MB`** (well below the `4,096 MB` ceiling), passing **`3/3`** consecutive 4-driver runs (`3,788/3,788`) plus **`770/770`** identical `--trace-json` records vs. `1t`.
+- **Why Alternatives Were Rejected:**
+  - `4t / per-thread` lost `-6.9 pp` `Given` reuse (`33.9%`), duplicated cached snapshots (`1,909` vs. `1,003`), exceeded `4 GB` RSS on repeat (`4,570.1 MB`), and flaked on a GUI repeat (`1,098/1,099`).
+  - `4t / shared-arc` ran within `0.5%` wall-clock time (`573.83s`) but incurred **`+454 MB`** higher Peak RSS (`4,023.5 MB`, right against the `4 GB` ceiling).
+  - All `8t` configurations breached the `4 GB` RSS ceiling (`4,117.5–5,338.7 MB`) while `gui` plateaued at `172–187s` due to `GuiWorkerPermit` (`MAX_CONCURRENT_GUI_WORKERS = 4`) and inner `rayon` contention.
+- **Single-Pass Pipeline Execution Reduction (`p51-m4`):**
+  - **Before Phase 51:** `34–38` full driver runs across phase convergence + version-bump release (`1` debug workspace `in-process` + `4` debug `cargo test -p chip-bdd` + `12` uninstrumented 3-seed `bdd-report` + `4` LLVM `bdd_coverage.py`, repeated `13–17×` on the release bump).
+  - **After Phase 51:** **`12` driver runs** for full 3-seed phase convergence (`4` single-pass seed-0 LLVM coverage+correctness runs at `--jobs 1` + `8` parallel `4t / prefix-partitioned` extra-seed runs via `--seed-offset 1 --seeds 2`, zero duplicate seed 0, zero debug `in-process` BDD runs) + **`4` driver runs** on a pure non-code version-bump release verified by `scripts/check_release_diff.py` = **`16` total driver runs** (**`-53%` to `-58%`** fewer runs with 100% test & seed coverage preserved!).
 
 ---
 
@@ -170,8 +190,8 @@ main (v0.50.0 / 823bf4ee — Phase 51 planning baseline)
 
 ## Phase Exit Criteria
 
-- [ ] `bdd-report --catalog-json` (`schema_version = 2`) deterministically exports valid 1-based `scenario_line` for all `1,368` scenarios (including exact `Examples:` data-row lines) and normalized repo-relative `source_file` + valid 1-based `source_line` for 100% of Active step bindings (`null` for unbound `@ignore`/`@disabled` steps), verified by Rust unit tests against real repository files (`p51-m1`).
-- [ ] `docs/bdd-step-graph.html` surfaces clickable GitHub `.feature#L<scenario_line>` and Rust `.rs#L<source_line>` links (`target="_blank" rel="noopener noreferrer"`) across Detail Inspector scenario cards, step headers, breadcrumbs, outgoing branches, trace banner, and tooltips with zero runtime network fetches, deterministic `--github-repo` / `--git-ref` CLI resolution, passing `scripts/tests/test_generate_bdd_step_graph.py`, and byte-for-byte `python3 scripts/generate_bdd_step_graph.py --check` parity (`p51-m2`).
-- [ ] `bdd-report` supports `--jobs <N>` / `CHIP_BDD_JOBS` and `--cache-mode off|per-thread|prefix-partitioned|shared-arc` with compile-time `Send + Sync` proof on `PrefixSnapshot`, deterministic catalog-sorted report/trace output, `100%` pass/fail/NYS/trace parity (`3,788/3,788`) vs. `--jobs 1` across all 4 drivers, empirical `1/2/4/8 × 4-mode` benchmark table recorded in `000-overview.md` and `specs/12-behavior-testing.md`, and empirically chosen default concurrency settings (`p51-m3`).
-- [ ] Single-pass correctness + coverage/telemetry execution (`scripts/bdd_coverage.py` + `bdd-report --seed-offset` + `--report-json`), deduplicated workspace test command (`--exclude chip-bdd` + fast `chip-bdd` unit/meta/honesty guards), and auditable non-code version-bump gate (`scripts/check_release_diff.py`) are implemented, tested, and documented in `AGENTS.md` and `specs/12-behavior-testing.md` (`p51-m4`).
-- [ ] All `1,368` Active BDD scenarios across `139` `.feature` files remain strictly untouched and passing (`3,788/3,788` per seed, `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`, `17/17` `honesty_guards` at `0` allowlists), `5/5` coverage deduplication proofs pass, `docs/progression.html` and `docs/bdd-step-graph.html` pass `--check`, all Rust and Python test suites pass, every `.rs` file stays `<= 2,500` LOC, and zero new external Rust crates are added (`p51-m4`).
+- [x] `bdd-report --catalog-json` (`schema_version = 2`) deterministically exports valid 1-based `scenario_line` for all `1,368` scenarios (including exact `Examples:` data-row lines) and normalized repo-relative `source_file` + valid 1-based `source_line` for 100% of Active step bindings (`null` for unbound `@ignore`/`@disabled` steps), verified by Rust unit tests against real repository files (`p51-m1`).
+- [x] `docs/bdd-step-graph.html` surfaces clickable GitHub `.feature#L<scenario_line>` and Rust `.rs#L<source_line>` links (`target="_blank" rel="noopener noreferrer"`) across Detail Inspector scenario cards, step headers, breadcrumbs, outgoing branches, trace banner, and tooltips with zero runtime network fetches, deterministic `--github-repo` / `--git-ref` CLI resolution, passing `scripts/tests/test_generate_bdd_step_graph.py`, and byte-for-byte `python3 scripts/generate_bdd_step_graph.py --check` parity (`p51-m2`).
+- [x] `bdd-report` supports `--jobs <N>` / `CHIP_BDD_JOBS` and `--cache-mode off|per-thread|prefix-partitioned|shared-arc` with compile-time `Send + Sync` proof on `PrefixSnapshot`, deterministic catalog-sorted report/trace output, `100%` pass/fail/NYS/trace parity (`3,788/3,788`) vs. `--jobs 1` across all 4 drivers, empirical `1/2/4/8 × 4-mode` benchmark table recorded in `000-overview.md` and `specs/12-behavior-testing.md`, and empirically chosen default concurrency settings (`p51-m3`).
+- [x] Single-pass correctness + coverage/telemetry execution (`scripts/bdd_coverage.py` + `bdd-report --seed-offset` + `--report-json`), deduplicated workspace test command (`--exclude chip-bdd` + fast `chip-bdd` unit/meta/honesty guards), and auditable non-code version-bump gate (`scripts/check_release_diff.py`) are implemented, tested, and documented in `AGENTS.md` and `specs/12-behavior-testing.md` (`p51-m4`).
+- [x] All `1,368` Active BDD scenarios across `139` `.feature` files remain strictly untouched and passing (`3,788/3,788` per seed, `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported`, `17/17` `honesty_guards` at `0` allowlists), `5/5` coverage deduplication proofs pass, `docs/progression.html` and `docs/bdd-step-graph.html` pass `--check`, all Rust and Python test suites pass, every `.rs` file stays `<= 2,500` LOC, and zero new external Rust crates are added (`p51-m4`).

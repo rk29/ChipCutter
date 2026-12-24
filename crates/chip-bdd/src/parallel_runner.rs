@@ -33,7 +33,7 @@ use crate::{
     catalog::ALL_SCENARIOS,
     configured_profile_enabled,
     driver::{DriverKind, DriverSelection},
-    gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations},
+    gen_ctx::{GenCtx, configured_base_seed, configured_seed_iterations, configured_seed_offset},
     prefix_cache::{
         ActivePrefixCache, DEFAULT_MAX_ENTRIES_PER_BACKEND, DEFAULT_PREFIX_CACHE_MODE, PrefixCache,
         PrefixCacheMode, PrefixCacheStats, SharedPrefixCache, compute_shared_prefixes,
@@ -84,12 +84,15 @@ pub fn configured_jobs() -> Result<usize, String> {
     }
 }
 
-/// Execution options controlling tracing, worker concurrency, and prefix-cache strategy.
+/// Execution options controlling tracing, worker concurrency, prefix-cache strategy, and seed
+/// iteration offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunOptions {
     pub capture_trace: bool,
     pub jobs: usize,
     pub cache_mode: PrefixCacheMode,
+    /// Starting seed iteration index (`iteration = seed_offset + local_idx`).
+    pub seed_offset: usize,
 }
 
 impl Default for RunOptions {
@@ -98,6 +101,7 @@ impl Default for RunOptions {
             capture_trace: false,
             jobs: default_bdd_jobs(),
             cache_mode: DEFAULT_PREFIX_CACHE_MODE,
+            seed_offset: 0,
         }
     }
 }
@@ -113,12 +117,13 @@ impl RunOptions {
     }
 
     /// Resolves defaults from environment variables (`CHIP_BDD_JOBS`, `CHIP_BDD_CACHE_MODE`,
-    /// `CHIP_BDD_PREFIX_CACHE`) with the requested trace flag.
+    /// `CHIP_BDD_PREFIX_CACHE`, `CHIP_BDD_SEED_OFFSET`) with the requested trace flag.
     pub fn from_env(capture_trace: bool) -> Result<Self, String> {
         Ok(Self {
             capture_trace,
             jobs: configured_jobs()?,
             cache_mode: configured_prefix_cache_mode()?,
+            seed_offset: configured_seed_offset(),
         })
     }
 }
@@ -320,6 +325,7 @@ fn execute_scenario_collecting_traces(
     registry: &StepRegistry,
     driver_kind: DriverKind,
     base_seed: u64,
+    seed_offset: usize,
     iterations: usize,
     capture_trace: bool,
     traces: &mut Vec<ScenarioTraceRecord>,
@@ -329,7 +335,7 @@ fn execute_scenario_collecting_traces(
     let mode = match spec.execution_mode_from_tags() {
         Ok(m) => m,
         Err(msg) => {
-            let gen_ctx = GenCtx::for_scenario(spec.id, base_seed, 0);
+            let gen_ctx = GenCtx::for_scenario(spec.id, base_seed, seed_offset);
             let fallback_step = spec.steps.first().copied().unwrap_or(StepSpec {
                 kind: StepKind::Given,
                 text: "<lifecycle tag validation>",
@@ -340,7 +346,7 @@ fn execute_scenario_collecting_traces(
                 file_path: spec.file_path,
                 scenario_name: spec.scenario_name,
                 base_seed,
-                iteration: 0,
+                iteration: seed_offset,
                 scenario_seed: gen_ctx.seed(),
                 failing_step_idx: 0,
                 failing_step: fallback_step,
@@ -353,7 +359,8 @@ fn execute_scenario_collecting_traces(
 
     let mut first_ignored_failure: Option<Box<ScenarioFailure>> = None;
     let total_iters = iterations.max(1);
-    for iteration in 0..total_iters {
+    for local_idx in 0..total_iters {
+        let iteration = seed_offset.saturating_add(local_idx);
         match run_scenario_once_with_driver_traced_profiled(
             spec,
             registry,
@@ -426,6 +433,7 @@ fn run_indexed_scenario(
     registry: &StepRegistry,
     driver_kind: DriverKind,
     base_seed: u64,
+    seed_offset: usize,
     total_iters: usize,
     capture_trace: bool,
     profile: Option<&mut DriverProfileAccum>,
@@ -441,6 +449,7 @@ fn run_indexed_scenario(
                 registry,
                 driver_kind,
                 base_seed,
+                seed_offset,
                 total_iters,
                 capture_trace,
                 &mut traces,
@@ -472,6 +481,7 @@ fn run_indexed_scenario(
                 registry,
                 driver_kind,
                 base_seed,
+                seed_offset,
                 total_iters,
                 capture_trace,
                 &mut traces,
@@ -496,7 +506,7 @@ fn run_indexed_scenario(
             failing_step: "<lifecycle tag validation>".to_string(),
             error: err,
             repro_seed: base_seed,
-            iteration: 0,
+            iteration: seed_offset,
             value_log: ExecutionValueLog::new().format_block(),
         }),
     };
@@ -577,6 +587,7 @@ pub fn run_suite_report_for_driver_with_run_options(
         unsupported_by_driver: 0,
         not_applicable_to_driver: 0,
         base_seed,
+        seed_offset: opts.seed_offset,
         seed_iterations: total_iters,
         elapsed_secs: 0.0,
         jobs: opts.jobs,
@@ -605,6 +616,7 @@ pub fn run_suite_report_for_driver_with_run_options(
                         registry,
                         driver_kind,
                         base_seed,
+                        opts.seed_offset,
                         total_iters,
                         opts.capture_trace,
                         profile.as_mut(),
@@ -622,6 +634,7 @@ pub fn run_suite_report_for_driver_with_run_options(
                         registry,
                         driver_kind,
                         base_seed,
+                        opts.seed_offset,
                         total_iters,
                         opts.capture_trace,
                         profile.as_mut(),
@@ -640,6 +653,7 @@ pub fn run_suite_report_for_driver_with_run_options(
                         registry,
                         driver_kind,
                         base_seed,
+                        opts.seed_offset,
                         total_iters,
                         opts.capture_trace,
                         profile.as_mut(),
@@ -686,6 +700,7 @@ pub fn run_suite_report_for_driver_with_run_options(
                                 registry,
                                 driver_kind,
                                 base_seed,
+                                opts.seed_offset,
                                 total_iters,
                                 opts.capture_trace,
                                 local_profile.as_mut(),
@@ -738,6 +753,7 @@ pub fn run_suite_report_for_driver_with_run_options(
                                 registry,
                                 driver_kind,
                                 base_seed,
+                                opts.seed_offset,
                                 total_iters,
                                 opts.capture_trace,
                                 local_profile.as_mut(),
@@ -800,6 +816,7 @@ pub fn run_suite_report_for_driver_with_run_options(
                                     registry,
                                     driver_kind,
                                     base_seed,
+                                    opts.seed_offset,
                                     total_iters,
                                     opts.capture_trace,
                                     local_profile.as_mut(),
@@ -859,6 +876,7 @@ pub fn run_suite_report_for_driver_with_run_options(
                                 registry,
                                 driver_kind,
                                 base_seed,
+                                opts.seed_offset,
                                 total_iters,
                                 opts.capture_trace,
                                 local_profile.as_mut(),
@@ -936,11 +954,32 @@ pub fn run_multi_driver_suite_report_with_run_options(
     MultiDriverReport {
         reports,
         base_seed,
+        seed_offset: opts.seed_offset,
         seed_iterations: total_iters,
         elapsed_secs: t_start.elapsed().as_secs_f64(),
         jobs: opts.jobs,
         cache_mode: opts.cache_mode,
     }
+}
+
+/// Runs the complete compile-time discovered catalog across `selection` using the default
+/// [`StepRegistry`], explicit `base_seed` / `iterations`, and explicit [`RunOptions`].
+#[must_use]
+pub fn run_default_multi_driver_report_with_seeds(
+    selection: DriverSelection,
+    base_seed: u64,
+    iterations: usize,
+    options: RunOptions,
+) -> MultiDriverReport {
+    let registry = build_default_registry();
+    run_multi_driver_suite_report_with_run_options(
+        ALL_SCENARIOS,
+        &registry,
+        selection,
+        base_seed,
+        iterations,
+        options,
+    )
 }
 
 /// Runs the complete compile-time discovered catalog across `selection` using the default
@@ -950,15 +989,7 @@ pub fn run_default_multi_driver_report_with_run_options(
     selection: DriverSelection,
     options: RunOptions,
 ) -> MultiDriverReport {
-    let registry = build_default_registry();
     let base_seed = configured_base_seed();
     let iterations = configured_seed_iterations();
-    run_multi_driver_suite_report_with_run_options(
-        ALL_SCENARIOS,
-        &registry,
-        selection,
-        base_seed,
-        iterations,
-        options,
-    )
+    run_default_multi_driver_report_with_seeds(selection, base_seed, iterations, options)
 }

@@ -12,14 +12,15 @@ use std::{
 };
 
 use crate::{
-    ExecutionMode, PrefixCacheKey, PrefixCacheMode, PrefixCacheStats, PrefixSnapshot, RunOptions,
-    ScenarioSpec, SharedPrefixCache, StepError, StepKind, StepRegistry, StepSpec,
-    build_default_registry,
+    DriverSelection, ExecutionMode, PrefixCacheKey, PrefixCacheMode, PrefixCacheStats,
+    PrefixSnapshot, REPORT_JSON_SCHEMA_VERSION, RunOptions, ScenarioSpec, SharedPrefixCache,
+    StepError, StepKind, StepRegistry, StepSpec, build_default_registry,
     catalog::ALL_SCENARIOS,
     driver::DriverKind,
-    gen_ctx::{DEFAULT_BASE_SEED, GenCtx},
+    gen_ctx::{DEFAULT_BASE_SEED, GenCtx, parse_seed_offset_str, parse_seed_str, parse_seeds_str},
     parallel_runner::{
         build_prefix_partitions, build_shared_arc_dispatch_order, parse_jobs_str,
+        run_multi_driver_suite_report_with_run_options,
         run_suite_report_for_driver_with_run_options,
     },
     world::BddWorld,
@@ -196,6 +197,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
         ScenarioSpec {
             id: "test/par::00_slow_pass_a",
             file_path: "behavior/test/par.feature",
+            scenario_line: 10,
             feature_name: "Parallel Determinism",
             feature_description: "As a CNC Machinist",
             tags: &[],
@@ -208,6 +210,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
         ScenarioSpec {
             id: "test/par::01_fast_fail_a",
             file_path: "behavior/test/par.feature",
+            scenario_line: 20,
             feature_name: "Parallel Determinism",
             feature_description: "As a CNC Machinist",
             tags: &[],
@@ -220,6 +223,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
         ScenarioSpec {
             id: "test/par::02_disabled",
             file_path: "behavior/test/par.feature",
+            scenario_line: 30,
             feature_name: "Parallel Determinism",
             feature_description: "As a CNC Machinist",
             tags: DISABLED_TAG,
@@ -232,6 +236,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
         ScenarioSpec {
             id: "test/par::03_ignored_fail",
             file_path: "behavior/test/par.feature",
+            scenario_line: 40,
             feature_name: "Parallel Determinism",
             feature_description: "As a CNC Machinist",
             tags: IGNORE_TAG,
@@ -244,6 +249,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
         ScenarioSpec {
             id: "test/par::04_ignored_passing",
             file_path: "behavior/test/par.feature",
+            scenario_line: 50,
             feature_name: "Parallel Determinism",
             feature_description: "As a CNC Machinist",
             tags: IGNORE_TAG,
@@ -256,6 +262,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
         ScenarioSpec {
             id: "test/par::05_fast_pass_b",
             file_path: "behavior/test/par.feature",
+            scenario_line: 60,
             feature_name: "Parallel Determinism",
             feature_description: "As a CNC Machinist",
             tags: &[],
@@ -268,6 +275,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
         ScenarioSpec {
             id: "test/par::06_fast_fail_a_second",
             file_path: "behavior/test/par.feature",
+            scenario_line: 70,
             feature_name: "Parallel Determinism",
             feature_description: "As a CNC Machinist",
             tags: &[],
@@ -289,6 +297,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
             capture_trace: true,
             jobs: 1,
             cache_mode: PrefixCacheMode::Off,
+            seed_offset: 0,
         },
     );
 
@@ -335,6 +344,7 @@ fn parallel_execution_preserves_deterministic_ordering_across_jobs_and_cache_mod
                     capture_trace: true,
                     jobs,
                     cache_mode,
+                    seed_offset: 0,
                 },
             );
             assert_eq!(rep.jobs, jobs);
@@ -451,6 +461,7 @@ fn prefix_partitioned_colocates_shared_roots_and_matches_sequential_reuse() {
                 "test/part::b"
             },
             file_path: "behavior/test/part.feature",
+            scenario_line: 10 + i * 5,
             feature_name: "Partition Test",
             feature_description: "As a CNC Machinist",
             tags: &[],
@@ -503,6 +514,7 @@ fn prefix_partitioned_colocates_shared_roots_and_matches_sequential_reuse() {
             capture_trace: false,
             jobs: 1,
             cache_mode: PrefixCacheMode::PerThread,
+            seed_offset: 0,
         },
     );
     let Some(seq_stats) = seq.prefix_cache_stats else {
@@ -523,6 +535,7 @@ fn prefix_partitioned_colocates_shared_roots_and_matches_sequential_reuse() {
             capture_trace: false,
             jobs: 2,
             cache_mode: PrefixCacheMode::PrefixPartitioned,
+            seed_offset: 0,
         },
     );
     let Some(par_stats) = par.prefix_cache_stats else {
@@ -622,6 +635,7 @@ fn live_catalog_slice_parallel_matches_sequential_across_modes() {
                 capture_trace: true,
                 jobs: 1,
                 cache_mode: PrefixCacheMode::PerThread,
+                seed_offset: 0,
             },
         );
         assert!(seq.is_ok(), "sequential run on {driver} must pass");
@@ -642,6 +656,7 @@ fn live_catalog_slice_parallel_matches_sequential_across_modes() {
                     capture_trace: true,
                     jobs: 4,
                     cache_mode: mode,
+                    seed_offset: 0,
                 },
             );
             assert!(par.is_ok(), "parallel run on {driver} ({mode}) must pass");
@@ -657,4 +672,278 @@ fn live_catalog_slice_parallel_matches_sequential_across_modes() {
             );
         }
     }
+}
+
+#[test]
+fn seed_cli_parsers_validate_strictly() {
+    assert_eq!(parse_seed_str("0"), Ok(0));
+    assert_eq!(parse_seed_str(" 42 "), Ok(42));
+    assert_eq!(parse_seed_str("18446744073709551615"), Ok(u64::MAX));
+    assert!(parse_seed_str("-1").is_err());
+    assert!(parse_seed_str("abc").is_err());
+    assert!(parse_seed_str("").is_err());
+
+    assert_eq!(parse_seeds_str("1"), Ok(1));
+    assert_eq!(parse_seeds_str(" 3 "), Ok(3));
+    assert!(parse_seeds_str("0").is_err());
+    assert!(parse_seeds_str("-2").is_err());
+    assert!(parse_seeds_str("three").is_err());
+
+    assert_eq!(parse_seed_offset_str("0"), Ok(0));
+    assert_eq!(parse_seed_offset_str(" 1 "), Ok(1));
+    assert_eq!(parse_seed_offset_str("5"), Ok(5));
+    assert!(parse_seed_offset_str("-1").is_err());
+    assert!(parse_seed_offset_str("nope").is_err());
+}
+
+#[test]
+fn seed_offset_matches_equivalent_slice_of_multi_seed_run() {
+    let mut reg = StepRegistry::new();
+    crate::vars::register(&mut reg);
+
+    reg.given("shared seeded setup", |world| {
+        let g = world.rng.f64_range("setup_dim", 10.0, 50.0);
+        world.record_observation("setup_dim", format!("{g:.4}"));
+        Ok(())
+    });
+    reg.when("tail work draws random parameter", |world| {
+        let w = world.rng.f64_range("tail_val", 1.0, 100.0);
+        world.record_observation("tail_val", format!("{w:.4}"));
+        Ok(())
+    });
+    reg.then("tail assertion succeeds", |_world| Ok(()));
+
+    const STEPS_1: &[StepSpec] = &[
+        StepSpec {
+            kind: StepKind::Given,
+            text: "shared seeded setup",
+        },
+        StepSpec {
+            kind: StepKind::When,
+            text: "tail work draws random parameter",
+        },
+        StepSpec {
+            kind: StepKind::Then,
+            text: "tail assertion succeeds",
+        },
+    ];
+    const STEPS_2: &[StepSpec] = &[
+        StepSpec {
+            kind: StepKind::Given,
+            text: "shared seeded setup",
+        },
+        StepSpec {
+            kind: StepKind::When,
+            text: "tail work draws random parameter",
+        },
+        StepSpec {
+            kind: StepKind::Then,
+            text: "tail assertion succeeds",
+        },
+    ];
+
+    let suite = vec![
+        ScenarioSpec {
+            id: "test/seed_slice::alpha",
+            file_path: "behavior/test/seed_slice.feature",
+            scenario_line: 5,
+            feature_name: "Seed Slice Equivalence",
+            feature_description: "As a CNC Machinist",
+            tags: &[],
+            execution_mode: ExecutionMode::Active,
+            scenario_name: "Alpha",
+            outline_name: None,
+            example_row: None,
+            steps: STEPS_1,
+        },
+        ScenarioSpec {
+            id: "test/seed_slice::beta",
+            file_path: "behavior/test/seed_slice.feature",
+            scenario_line: 12,
+            feature_name: "Seed Slice Equivalence",
+            feature_description: "As a CNC Machinist",
+            tags: &[],
+            execution_mode: ExecutionMode::Active,
+            scenario_name: "Beta",
+            outline_name: None,
+            example_row: None,
+            steps: STEPS_2,
+        },
+    ];
+
+    for cache_mode in [PrefixCacheMode::Off, PrefixCacheMode::PrefixPartitioned] {
+        let full = run_suite_report_for_driver_with_run_options(
+            &suite,
+            &reg,
+            DriverKind::InProcess,
+            DEFAULT_BASE_SEED,
+            3,
+            RunOptions {
+                capture_trace: true,
+                jobs: 2,
+                cache_mode,
+                seed_offset: 0,
+            },
+        );
+        assert!(full.is_ok());
+        assert_eq!(full.seed_offset, 0);
+        assert_eq!(full.seed_iterations, 3);
+        assert_eq!(full.traces.len(), 6);
+
+        let sliced = run_suite_report_for_driver_with_run_options(
+            &suite,
+            &reg,
+            DriverKind::InProcess,
+            DEFAULT_BASE_SEED,
+            2,
+            RunOptions {
+                capture_trace: true,
+                jobs: 2,
+                cache_mode,
+                seed_offset: 1,
+            },
+        );
+        assert!(sliced.is_ok());
+        assert_eq!(sliced.seed_offset, 1);
+        assert_eq!(sliced.seed_iterations, 2);
+        assert_eq!(sliced.traces.len(), 4);
+
+        let expected_tail: Vec<_> = full
+            .traces
+            .iter()
+            .filter(|t| t.iteration == 1 || t.iteration == 2)
+            .collect();
+        assert_eq!(expected_tail.len(), sliced.traces.len());
+
+        for (got, exp) in sliced.traces.iter().zip(expected_tail.iter()) {
+            assert_eq!(got.scenario_id, exp.scenario_id);
+            assert_eq!(got.base_seed, exp.base_seed);
+            assert_eq!(got.iteration, exp.iteration);
+            assert_eq!(got.scenario_seed, exp.scenario_seed);
+            assert_eq!(got.outcome, exp.outcome);
+            let got_json = serde_json::to_string(&got.entries);
+            let exp_json = serde_json::to_string(&exp.entries);
+            assert_eq!(
+                got_json.ok(),
+                exp_json.ok(),
+                "value log diverged for {} iter {} ({cache_mode})",
+                got.scenario_id,
+                got.iteration
+            );
+        }
+    }
+}
+
+#[test]
+fn multi_driver_report_json_schema_contains_all_telemetry_fields() {
+    let mut reg = StepRegistry::new();
+    reg.given("shared telemetry root", |_world| Ok(()));
+    reg.when("telemetry action runs", |_world| Ok(()));
+    reg.then("telemetry passes", |_world| Ok(()));
+
+    const STEPS: &[StepSpec] = &[
+        StepSpec {
+            kind: StepKind::Given,
+            text: "shared telemetry root",
+        },
+        StepSpec {
+            kind: StepKind::When,
+            text: "telemetry action runs",
+        },
+        StepSpec {
+            kind: StepKind::Then,
+            text: "telemetry passes",
+        },
+    ];
+    let suite = vec![
+        ScenarioSpec {
+            id: "test/json::one",
+            file_path: "behavior/test/json.feature",
+            scenario_line: 3,
+            feature_name: "Report JSON",
+            feature_description: "As a CNC Machinist",
+            tags: &[],
+            execution_mode: ExecutionMode::Active,
+            scenario_name: "One",
+            outline_name: None,
+            example_row: None,
+            steps: STEPS,
+        },
+        ScenarioSpec {
+            id: "test/json::two",
+            file_path: "behavior/test/json.feature",
+            scenario_line: 9,
+            feature_name: "Report JSON",
+            feature_description: "As a CNC Machinist",
+            tags: &[],
+            execution_mode: ExecutionMode::Active,
+            scenario_name: "Two",
+            outline_name: None,
+            example_row: None,
+            steps: STEPS,
+        },
+    ];
+
+    let report = run_multi_driver_suite_report_with_run_options(
+        &suite,
+        &reg,
+        DriverSelection::Single(DriverKind::InProcess),
+        99,
+        2,
+        RunOptions {
+            capture_trace: false,
+            jobs: 1,
+            cache_mode: PrefixCacheMode::PrefixPartitioned,
+            seed_offset: 1,
+        },
+    );
+
+    let rendered = match serde_json::to_value(report.to_json_report()) {
+        Ok(v) => v,
+        Err(err) => panic!("failed to serialize report JSON: {err}"),
+    };
+    assert_eq!(rendered["schema_version"], REPORT_JSON_SCHEMA_VERSION);
+    assert_eq!(rendered["ok"], true);
+    assert_eq!(rendered["base_seed"], 99);
+    assert_eq!(rendered["seed_offset"], 1);
+    assert_eq!(rendered["seed_iterations"], 2);
+    assert_eq!(rendered["jobs"], 1);
+    assert_eq!(rendered["cache_mode"], "prefix-partitioned");
+    assert_eq!(rendered["total_unsupported"], 0);
+    assert_eq!(rendered["total_ignored"], 0);
+    assert!(rendered["elapsed_secs"].is_f64());
+
+    let Some(drivers) = rendered["drivers"].as_array() else {
+        panic!("expected drivers array in report JSON");
+    };
+    assert_eq!(drivers.len(), 1);
+    let drv = &drivers[0];
+    assert_eq!(drv["driver"], "in-process");
+    assert_eq!(drv["ok"], true);
+    assert_eq!(drv["total"], 2);
+    assert_eq!(drv["applicable"], 2);
+    assert_eq!(drv["supported"], 2);
+    assert_eq!(drv["passed"], 2);
+    assert_eq!(drv["failed"], 0);
+    assert_eq!(drv["ignored"], 0);
+    assert_eq!(drv["disabled"], 0);
+    assert_eq!(drv["unsupported"], 0);
+    assert_eq!(drv["not_applicable"], 0);
+    assert_eq!(drv["base_seed"], 99);
+    assert_eq!(drv["seed_offset"], 1);
+    assert_eq!(drv["seed_iterations"], 2);
+    assert_eq!(drv["jobs"], 1);
+    assert_eq!(drv["cache_mode"], "prefix-partitioned");
+    let stats = &drv["prefix_cache_stats"];
+    assert_eq!(stats["scenarios_total"], 4);
+    assert_eq!(stats["scenarios_with_hit"], 2);
+    assert_eq!(stats["given_steps_total"], 4);
+    assert_eq!(stats["given_steps_reused"], 2);
+    assert_eq!(stats["snapshots_stored"], 2);
+    assert_eq!(stats["snapshots_bypassed_ineligible"], 0);
+    assert!(stats["scenario_hit_rate_pct"].is_f64());
+    assert!(stats["given_step_reuse_pct"].is_f64());
+
+    assert!(report.format_terminal().contains("offset 1"));
+    assert!(report.format_markdown().contains("`offset=1`"));
 }

@@ -1429,6 +1429,227 @@ class TestBddReportParsingMarkdownAndCli(unittest.TestCase):
                 self.assertEqual(cov, bin_dir / "llvm-cov")
                 self.assertEqual(tc_desc, "rustc 1.100.1 (LLVM 23.1.5)")
 
+    def test_parse_bdd_report_json_and_telemetry_line(self) -> None:
+        payload = {
+            "schema_version": 1,
+            "ok": True,
+            "base_seed": 12345,
+            "seed_offset": 0,
+            "seed_iterations": 1,
+            "jobs": 1,
+            "cache_mode": "prefix-partitioned",
+            "elapsed_secs": 142.35,
+            "total_unsupported": 0,
+            "total_ignored": 0,
+            "drivers": [
+                {
+                    "driver": "cli",
+                    "ok": True,
+                    "total": 1368,
+                    "applicable": 853,
+                    "supported": 853,
+                    "passed": 853,
+                    "failed": 0,
+                    "ignored": 0,
+                    "ignored_known_fail": 0,
+                    "ignored_now_passing": 0,
+                    "disabled": 0,
+                    "unsupported": 0,
+                    "not_applicable": 515,
+                    "base_seed": 12345,
+                    "seed_offset": 0,
+                    "seed_iterations": 1,
+                    "jobs": 1,
+                    "cache_mode": "prefix-partitioned",
+                    "elapsed_secs": 142.35,
+                    "prefix_cache_stats": {
+                        "scenarios_total": 853,
+                        "scenarios_with_hit": 392,
+                        "scenarios_full_given_hit": 310,
+                        "scenario_hit_rate_pct": 45.96,
+                        "given_steps_total": 3100,
+                        "given_steps_reused": 1265,
+                        "given_steps_executed": 1835,
+                        "given_step_reuse_pct": 40.81,
+                        "snapshots_stored": 250,
+                        "snapshots_bypassed_ineligible": 4,
+                    },
+                }
+            ],
+        }
+        stats = bc.parse_bdd_report_json(payload, "cli")
+        self.assertEqual(stats.driver, "cli")
+        self.assertEqual(stats.passed, 853)
+        self.assertEqual(stats.applicable, 853)
+        self.assertEqual(stats.jobs, 1)
+        self.assertEqual(stats.cache_mode, "prefix-partitioned")
+        self.assertEqual(stats.elapsed_secs, 142.35)
+        self.assertEqual(stats.seed_offset, 0)
+        self.assertEqual(stats.seed_iterations, 1)
+        self.assertIsNotNone(stats.prefix_cache_stats)
+
+        line = bc.format_driver_telemetry_line(stats)
+        self.assertIn("cli: 853/853 PASS", line)
+        self.assertIn("142.35s", line)
+        self.assertIn("jobs=1/prefix-partitioned", line)
+        self.assertIn("46.0%", line)
+
+        with self.assertRaisesRegex(ValueError, "missing driver entry"):
+            bc.parse_bdd_report_json(payload, "gui")
+
+        bad_schema = dict(payload, schema_version=99)
+        with self.assertRaisesRegex(ValueError, "schema_version"):
+            bc.parse_bdd_report_json(bad_schema, "cli")
+
+    def test_run_bdd_driver_passes_jobs_1_seed_0_and_parses_report_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            raw_dir = tmp / "raw" / "mcp"
+            report_json = tmp / "reports" / "mcp.json"
+            fake_bin = tmp / "bdd-report"
+            fake_bin.write_text("", encoding="utf-8")
+
+            captured_cmds: list[list[str]] = []
+            captured_envs: list[dict[str, str]] = []
+
+            def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+                captured_cmds.append(list(cmd))
+                captured_envs.append(dict(kwargs.get("env") or {}))
+                (raw_dir / "prof-1-0.profraw").write_bytes(b"profraw")
+                report_json.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "ok": True,
+                            "base_seed": 77,
+                            "seed_offset": 0,
+                            "seed_iterations": 1,
+                            "jobs": 1,
+                            "cache_mode": "prefix-partitioned",
+                            "elapsed_secs": 88.5,
+                            "total_unsupported": 0,
+                            "total_ignored": 0,
+                            "drivers": [
+                                {
+                                    "driver": "mcp",
+                                    "ok": True,
+                                    "total": 1368,
+                                    "applicable": 770,
+                                    "supported": 770,
+                                    "passed": 770,
+                                    "failed": 0,
+                                    "ignored": 0,
+                                    "ignored_known_fail": 0,
+                                    "ignored_now_passing": 0,
+                                    "disabled": 0,
+                                    "unsupported": 0,
+                                    "not_applicable": 598,
+                                    "base_seed": 77,
+                                    "seed_offset": 0,
+                                    "seed_iterations": 1,
+                                    "jobs": 1,
+                                    "cache_mode": "prefix-partitioned",
+                                    "elapsed_secs": 88.5,
+                                    "prefix_cache_stats": {
+                                        "scenarios_total": 770,
+                                        "scenarios_with_hit": 360,
+                                        "scenarios_full_given_hit": 300,
+                                        "scenario_hit_rate_pct": 46.75,
+                                        "given_steps_total": 2500,
+                                        "given_steps_reused": 1020,
+                                        "given_steps_executed": 1480,
+                                        "given_step_reuse_pct": 40.8,
+                                        "snapshots_stored": 240,
+                                        "snapshots_bypassed_ineligible": 2,
+                                    },
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            buf_err = io.StringIO()
+            with (
+                mock.patch.object(bc.subprocess, "run", side_effect=fake_run),
+                redirect_stderr(buf_err),
+            ):
+                stats, profraws = bc.run_bdd_driver(
+                    fake_bin,
+                    "mcp",
+                    raw_dir,
+                    REPO_ROOT,
+                    cov_jobs=1,
+                    seed=77,
+                    report_json_path=report_json,
+                )
+
+            self.assertEqual(len(captured_cmds), 1)
+            cmd = captured_cmds[0]
+            self.assertIn("--driver", cmd)
+            self.assertEqual(cmd[cmd.index("--driver") + 1], "mcp")
+            self.assertIn("--jobs", cmd)
+            self.assertEqual(cmd[cmd.index("--jobs") + 1], "1")
+            self.assertIn("--seeds", cmd)
+            self.assertEqual(cmd[cmd.index("--seeds") + 1], "1")
+            self.assertIn("--seed-offset", cmd)
+            self.assertEqual(cmd[cmd.index("--seed-offset") + 1], "0")
+            self.assertIn("--seed", cmd)
+            self.assertEqual(cmd[cmd.index("--seed") + 1], "77")
+            self.assertIn("--fail-on-unsupported", cmd)
+            self.assertIn("--fail-on-ignored", cmd)
+            self.assertIn("--report-json", cmd)
+            self.assertEqual(captured_envs[0]["RAYON_NUM_THREADS"], "1")
+            self.assertEqual(stats.passed, 770)
+            self.assertEqual(stats.jobs, 1)
+            self.assertEqual(len(profraws), 1)
+
+    def test_run_extra_fuzz_seeds_starts_at_seed_offset_1_zero_duplicate_seed_0(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            report_path = Path(tmpdir) / "extra.json"
+            captured_cmds: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+                captured_cmds.append(list(cmd))
+                report_path.write_text(
+                    json.dumps({"schema_version": 1, "ok": True, "seed_offset": 1, "seed_iterations": 2, "drivers": []}),
+                    encoding="utf-8",
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            buf_err = io.StringIO()
+            with (
+                mock.patch.object(bc.subprocess, "run", side_effect=fake_run),
+                redirect_stderr(buf_err),
+            ):
+                res = bc.run_extra_fuzz_seeds(
+                    REPO_ROOT,
+                    bc.CANONICAL_DRIVERS,
+                    extra_seeds=2,
+                    seed=999,
+                    report_json_path=report_path,
+                )
+
+            self.assertEqual(len(captured_cmds), 1)
+            cmd = captured_cmds[0]
+            self.assertIn("--release", cmd)
+            self.assertEqual(cmd[cmd.index("--driver") + 1], "all")
+            self.assertEqual(cmd[cmd.index("--seed-offset") + 1], "1")
+            self.assertEqual(cmd[cmd.index("--seeds") + 1], "2")
+            self.assertEqual(cmd[cmd.index("--seed") + 1], "999")
+            self.assertIn("--fail-on-unsupported", cmd)
+            self.assertIn("--fail-on-ignored", cmd)
+            self.assertNotIn("--jobs", cmd)  # uses bdd-report's default 4t/prefix-partitioned
+            self.assertIsNotNone(res)
+            self.assertEqual(res["seed_offset"], 1)
+            self.assertEqual(res["seed_iterations"], 2)
+
+        buf_err = io.StringIO()
+        with redirect_stderr(buf_err):
+            rc_conflict = bc.main(["--extra-seeds", "2", "--total-seeds", "3"])
+        self.assertEqual(rc_conflict, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

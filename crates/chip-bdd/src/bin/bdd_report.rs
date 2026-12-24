@@ -13,13 +13,15 @@ use std::{env, fs, io::Write as _, path::PathBuf, process::ExitCode, str::FromSt
 
 use chip_bdd::{
     DriverSelection, PrefixCacheMode, RunOptions, ScenarioTraceRecord, build_default_registry,
-    catalog::ALL_SCENARIOS, configured_driver_selection, configured_jobs,
-    configured_prefix_cache_mode, configured_trace_enabled, export_scenario_catalog,
-    parse_jobs_str, run_default_multi_driver_report_with_run_options,
+    catalog::ALL_SCENARIOS, configured_base_seed, configured_driver_selection, configured_jobs,
+    configured_prefix_cache_mode, configured_seed_iterations, configured_seed_offset,
+    configured_trace_enabled, export_scenario_catalog, parse_jobs_str, parse_seed_offset_str,
+    parse_seed_str, parse_seeds_str, run_default_multi_driver_report_with_seeds,
 };
 
 fn main() -> ExitCode {
     let mut markdown_out: Option<PathBuf> = None;
+    let mut report_json_out: Option<PathBuf> = None;
     let mut trace_json_out: Option<PathBuf> = None;
     let mut trace_print = false;
     let mut driver_override: Option<DriverSelection> = None;
@@ -28,6 +30,9 @@ fn main() -> ExitCode {
     let mut no_prefix_cache = false;
     let mut jobs_override: Option<usize> = None;
     let mut cache_mode_override: Option<PrefixCacheMode> = None;
+    let mut seed_override: Option<u64> = None;
+    let mut seeds_override: Option<usize> = None;
+    let mut seed_offset_override: Option<usize> = None;
     let mut step_stats = false;
     let mut catalog_json = false;
     let mut json_out = false;
@@ -56,6 +61,56 @@ fn main() -> ExitCode {
                     markdown_out = Some(PathBuf::from(p));
                 } else {
                     eprintln!("error: --markdown requires a file path argument");
+                    return ExitCode::from(2);
+                }
+            }
+            "--report-json" => {
+                if let Some(p) = args.next() {
+                    report_json_out = Some(PathBuf::from(p));
+                } else {
+                    eprintln!("error: --report-json requires a file path argument");
+                    return ExitCode::from(2);
+                }
+            }
+            "--seed" => {
+                if let Some(raw) = args.next() {
+                    match parse_seed_str(&raw) {
+                        Ok(s) => seed_override = Some(s),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else {
+                    eprintln!("error: --seed requires an unsigned 64-bit integer argument");
+                    return ExitCode::from(2);
+                }
+            }
+            "--seeds" => {
+                if let Some(raw) = args.next() {
+                    match parse_seeds_str(&raw) {
+                        Ok(n) => seeds_override = Some(n),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else {
+                    eprintln!("error: --seeds requires a positive integer argument (>= 1)");
+                    return ExitCode::from(2);
+                }
+            }
+            "--seed-offset" => {
+                if let Some(raw) = args.next() {
+                    match parse_seed_offset_str(&raw) {
+                        Ok(k) => seed_offset_override = Some(k),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else {
+                    eprintln!("error: --seed-offset requires a non-negative integer argument");
                     return ExitCode::from(2);
                 }
             }
@@ -120,12 +175,17 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--jobs <N>] [--cache-mode <off|per-thread|prefix-partitioned|shared-arc>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--no-prefix-cache] [--trace] [--trace-json <path>] [--step-stats [--json]] [--catalog-json]\n\n\
+                    "Usage: bdd-report [--driver <in-process|cli|gui|mcp|all>] [--jobs <N>] [--cache-mode <off|per-thread|prefix-partitioned|shared-arc>] [--seed <u64>] [--seeds <N>] [--seed-offset <K>] [--report-json <path>] [--markdown <path>] [--fail-on-unsupported] [--fail-on-ignored] [--no-prefix-cache] [--trace] [--trace-json <path>] [--step-stats [--json]] [--catalog-json]\n\n\
                      Flags:\n  \
                        --driver <sel>          Driver(s) to execute (`in-process`, `cli`, `gui`, `mcp`, or `all`)\n  \
                        --jobs <N>              Worker thread count per driver (>= 1; overrides `CHIP_BDD_JOBS`)\n  \
                        --cache-mode <mode>     Prefix cache concurrency strategy (`off`, `per-thread`,\n                          \
                                                `prefix-partitioned`, or `shared-arc`; overrides `CHIP_BDD_CACHE_MODE`)\n  \
+                       --seed <u64>            Pin deterministic base seed (overrides `CHIP_BDD_SEED`)\n  \
+                       --seeds <N>             Iterations per scenario (>= 1; overrides `CHIP_BDD_SEEDS`)\n  \
+                       --seed-offset <K>       Starting seed iteration index (>= 0; runs iterations `K .. K+N`;\n                          \
+                                               overrides `CHIP_BDD_SEED_OFFSET`)\n  \
+                       --report-json <path>    Write structured machine-readable multi-driver telemetry JSON to `<path>`\n  \
                        --markdown <path>       Write GitHub-Flavored Markdown parity report to `<path>`\n  \
                        --fail-on-unsupported   Exit non-zero if any selected driver reports `Not Yet Supported > 0`\n  \
                                                (permanently out-of-surface `Not Applicable` scenarios remain allowed)\n  \
@@ -145,6 +205,7 @@ fn main() -> ExitCode {
                        CHIP_BDD_CACHE_MODE     Default prefix cache mode (`off`, `per-thread`, `prefix-partitioned`, `shared-arc`)\n  \
                        CHIP_BDD_SEED=<u64>     Pin deterministic base seed\n  \
                        CHIP_BDD_SEEDS=<usize>  Iterations per scenario (default: 1)\n  \
+                       CHIP_BDD_SEED_OFFSET=<K> Starting seed iteration index (default: 0)\n  \
                        CHIP_BDD_PREFIX_CACHE=0 Disable per-backend Given-prefix snapshot caching\n  \
                        CHIP_BDD_TRACE=1        Emit per-scenario execution value logs on passing runs\n  \
                        GITHUB_STEP_SUMMARY     Append Markdown report to GitHub Actions summary"
@@ -176,6 +237,36 @@ fn main() -> ExitCode {
                             return ExitCode::from(2);
                         }
                     }
+                } else if let Some(raw) = other.strip_prefix("--seed=") {
+                    match parse_seed_str(raw) {
+                        Ok(s) => seed_override = Some(s),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else if let Some(raw) = other.strip_prefix("--seeds=") {
+                    match parse_seeds_str(raw) {
+                        Ok(n) => seeds_override = Some(n),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else if let Some(raw) = other.strip_prefix("--seed-offset=") {
+                    match parse_seed_offset_str(raw) {
+                        Ok(k) => seed_offset_override = Some(k),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                } else if let Some(p) = other.strip_prefix("--report-json=") {
+                    report_json_out = Some(PathBuf::from(p));
+                } else if let Some(p) = other.strip_prefix("--markdown=") {
+                    markdown_out = Some(PathBuf::from(p));
+                } else if let Some(p) = other.strip_prefix("--trace-json=") {
+                    trace_json_out = Some(PathBuf::from(p));
                 } else {
                     eprintln!("error: unknown argument `{other}` (pass --help for usage)");
                     return ExitCode::from(2);
@@ -292,16 +383,55 @@ fn main() -> ExitCode {
         }
     };
 
+    let base_seed = seed_override.unwrap_or_else(configured_base_seed);
+    let iterations = seeds_override.unwrap_or_else(configured_seed_iterations);
+    let seed_offset = seed_offset_override.unwrap_or_else(configured_seed_offset);
+
     let capture_trace = trace_print || trace_json_out.is_some() || configured_trace_enabled();
-    let report = run_default_multi_driver_report_with_run_options(
+    let report = run_default_multi_driver_report_with_seeds(
         selection,
+        base_seed,
+        iterations,
         RunOptions {
             capture_trace,
             jobs,
             cache_mode,
+            seed_offset,
         },
     );
     print!("{}", report.format_terminal());
+
+    let mut io_failed = false;
+    if let Some(path) = report_json_out {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            eprintln!(
+                "error: failed to create parent directory for report JSON '{}': {e}",
+                path.display()
+            );
+            io_failed = true;
+        }
+        if !io_failed {
+            let json_payload = report.to_json_report();
+            match serde_json::to_string_pretty(&json_payload) {
+                Ok(rendered) => {
+                    if let Err(e) = fs::write(&path, format!("{rendered}\n")) {
+                        eprintln!(
+                            "error: failed to write report JSON to '{}': {e}",
+                            path.display()
+                        );
+                        io_failed = true;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: failed to serialize report JSON: {e}");
+                    io_failed = true;
+                }
+            }
+        }
+    }
 
     if trace_print || configured_trace_enabled() {
         for r in &report.reports {
@@ -361,7 +491,7 @@ fn main() -> ExitCode {
         }
     }
 
-    if !report.is_ok() {
+    if io_failed || !report.is_ok() {
         return ExitCode::FAILURE;
     }
 
