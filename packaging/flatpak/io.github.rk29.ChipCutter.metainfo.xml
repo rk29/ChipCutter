@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.52.0" date="2026-12-25">
+      <description>
+        <p>2.5D CAM cut-quality &amp; feature release completing Phase 52 V-Carve Arc Guards, Vertical-Face Open Pockets, &amp; STL Mesh 2.5D Feature Extraction (p52-m1–p52-m5 + showcase samples &amp; tutorials 34–35):</p>
+        <ul>
+          <li>Eliminated physical-machine V-Carve crop-circle and Error 33 anomalies across four defense-in-depth layers: quantization-exact f64 and f32 GRBL/Smoothieware/LinuxCNC arc validation with automatic G1 linearization fallback and dialect-aware G91.1 headers in chip-post, micro-arc and huge-radius degeneration guards across chip-cl, chip-math, chip-geom2d, chip-sketch, and chip-cam, and strict 0.005 mm radius-mismatch plus f32 wraparound and implicit full-circle diagnostics in chip-gcode.</li>
+          <li>Enabled 2D Pocket (ContourParallel, ZigZag) and 2D Adaptive open-pocket clearing directly from a single selected vertical planar, convex vertical cylindrical (for rounding bar ends), concave vertical cylindrical, or vertical extruded NURBS face without constructing a closed XY sketch loop—with stock-bounded open half-space regions, convex tangent overrun eliminating corner cusps, automatic Top/Bottom Z inference, part Z-slab anti-gouge protection, and live 3D boundary previews.</li>
+          <li>Added pure-Rust zero-dependency STL/OBJ/3MF triangle-mesh 2.5D feature extraction in chip-cad (automatically detecting selectable flat Z-planes, internal cylindrical holes, external cylindrical bosses with tangent flat-wall exclusion, and arc-preserving outer silhouettes surviving transforms, patterns, and mirrors), exposed across GUI Entity Inspector, CLI inspect, and MCP summaries so prismatic meshes execute fast 2.5D CAM strategies and vertical-face open pockets end-to-end.</li>
+          <li>Shipped two new zero-warning built-in sample projects (vertical-wall-bar-rounding and stl-prismatic-25d; 57 catalog samples / 40 documented gallery projects) with illustrated Tutorials 34–35 (36 tutorials total) and promoted all 24 incoming Phase 52 BDD scenarios across all 4 drivers (1,392 Active scenarios across 142 features; 3,884/3,884 per seed / 11,652/11,652 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 17/17 honesty_guards at 0 allowlists; 0 new external Rust crates).</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.51.0" date="2026-12-24">
       <description>
         <p>Developer tooling &amp; behavioral verification pipeline release completing Phase 51 BDD Step-Graph Source Links, Parallel Runner Benchmark, &amp; Single-Pass Release Pipeline (p51-m1–p51-m4):</p>

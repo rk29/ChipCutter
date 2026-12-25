@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 52 — 2.5D CAM Cut-Quality Fixes, Vertical-Face Open Pockets, & Mesh 2.5D Feature Extraction (Completed — p52-m1–p52-m5)
+# Phase 52 — 2.5D CAM Cut-Quality Fixes, Vertical-Face Open Pockets, & Mesh 2.5D Feature Extraction (Shipped — v0.52.0, p52-m1–p52-m5)
 
 Delivers three high-impact 2.5D CAM cut-quality and usability upgrades across ChipCutter's 21-crate workspace with **zero new external Rust crates** and **zero breaking `.chip.toml` schema changes**. Builds directly on `v0.51.0` (`fdc09275`) by uniting three scheduled 2.5D CAM capabilities moved atomically from `BACKLOG.md`:
 
