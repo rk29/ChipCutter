@@ -1395,6 +1395,18 @@ fn create_vp_bind_group(
     })
 }
 
+/// Process-wide serialization lock for [`ViewportRenderer::new`] shader & render-pipeline
+/// compilation. On Windows DX12 with FXC (`d3dcompiler_47.dll`), `wgpu-hal`'s shader cache shares
+/// `ID3DBlob` objects whose COM `AddRef`/`Release` is non-atomic; serializing pipeline builds
+/// prevents concurrent thread races inside FXC during offscreen rendering.
+fn with_viewport_pipeline_compile_lock<R>(f: impl FnOnce() -> R) -> R {
+    static PIPELINE_COMPILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = PIPELINE_COMPILE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
 /// Renders a scene headless on an existing shared `(wgpu::Device, wgpu::Queue)` (so zero-readback
 /// [`SimStockRenderSource::GpuGrid`] handles from [`chip_sim::GpuSimContext`] can be rendered on
 /// the exact same device) and returns tightly-packed RGBA8 pixel bytes (`width * height * 4`).
@@ -1407,7 +1419,7 @@ pub fn render_offscreen_rgba_on_device(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, String> {
-    let mut vp = ViewportRenderer::new(device);
+    let mut vp = with_viewport_pipeline_compile_lock(|| ViewportRenderer::new(device));
     vp.targets = Some(FrameTargets::create(device, width, height));
     vp.render_internal(
         device,

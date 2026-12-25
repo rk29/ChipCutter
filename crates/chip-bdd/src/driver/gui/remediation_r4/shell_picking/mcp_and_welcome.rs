@@ -180,22 +180,30 @@ pub(crate) fn run_extended_mcp_controls_positive(
 
     let inline_nc = "G21 G90 G17\nT1 M6\nS12000 M3\nG0 Z15.0\nG0 X0.0 Y0.0\nG1 Z-1.5 F250\nG1 X25.0 F700\nG0 Z15.0\nM5\nM30\n";
     req_id += 1;
-    let (bp_err, _) = call_live_mcp_tool(
-        app,
-        ctx,
-        session_id,
-        auth_token,
-        req_id,
-        "gui_open_gcode_backplot",
-        json!({
-            "gcode_text": inline_nc,
-            "engine": "tridexel",
-            "resolution": "standard",
-            "backend": "cpu",
-            "wait_for_completion": true
-        }),
-    )?;
-    cap.backplot_opened_and_passed = !bp_err && app.is_gcode_backplot_mode();
+    let (bp_err, bp_resp) = {
+        let _permit = super::super::GuiWorkerPermit::acquire();
+        call_live_mcp_tool(
+            app,
+            ctx,
+            session_id,
+            auth_token,
+            req_id,
+            "gui_open_gcode_backplot",
+            json!({
+                "gcode_text": inline_nc,
+                "engine": "tridexel",
+                "resolution": "standard",
+                "backend": "cpu",
+                "wait_for_completion": true
+            }),
+        )?
+    };
+    if bp_err {
+        return Err(StepError::Execution(format!(
+            "live MCP tool 'gui_open_gcode_backplot' returned error: {bp_resp}"
+        )));
+    }
+    cap.backplot_opened_and_passed = app.is_gcode_backplot_mode();
     cap.workspace_restored_to_cam_mode = !app.is_gcode_backplot_mode();
 
     Ok(GuiR4Outcome::ExtendedMcpControls(cap))
@@ -272,6 +280,11 @@ pub(crate) fn run_extended_mcp_controls_invalid(
     Ok(GuiR4Outcome::ExtendedMcpControls(cap))
 }
 
+/// Poll and HTTP read timeout for live embedded GUI MCP tool calls, set comfortably above
+/// `HEAVY_UI_TIMEOUT` (`120s`) so heavy tools like `gui_open_gcode_backplot` never time out
+/// prematurely on loaded CI runners.
+const LIVE_MCP_TOOL_TIMEOUT: Duration = Duration::from_secs(150);
+
 fn call_live_mcp_tool(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
@@ -304,7 +317,7 @@ fn call_live_mcp_tool(
         res
     });
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + LIVE_MCP_TOOL_TIMEOUT;
     while !done.load(Ordering::Acquire) {
         if Instant::now() >= deadline {
             return Err(StepError::Execution(format!(
@@ -338,7 +351,7 @@ fn send_loopback_http(
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
         .map_err(|e| StepError::Execution(format!("connect MCP HTTP {addr}: {e}")))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(60)))
+        .set_read_timeout(Some(LIVE_MCP_TOOL_TIMEOUT))
         .map_err(|e| StepError::Execution(format!("set_read_timeout: {e}")))?;
     let mut req = format!(
         "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nMcp-Session-Id: {session_id}\r\nContent-Length: {}\r\nConnection: close\r\n",

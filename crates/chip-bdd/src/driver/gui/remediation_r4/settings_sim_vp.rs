@@ -443,8 +443,11 @@ fn prepare_split_tool_gcode_workspace(
         app.project_mut().setups[0].operations[1].tool_id = Some(tools[1].id.clone());
     }
     app.project_mut().setups[0].post_profile = "grbl".to_string();
-    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
-        .map_err(StepError::Execution)?;
+    {
+        let _permit = super::GuiWorkerPermit::acquire();
+        app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
+            .map_err(StepError::Execution)?;
+    }
     Ok(())
 }
 
@@ -571,8 +574,9 @@ pub(super) fn run_gcode_export_safety_gates(
         &mut cap.exotic_glyph_violations,
     );
 
-    let mut sim_res = app
-        .simulate_setup_with_options_headless(
+    let mut sim_res = {
+        let _permit = super::GuiWorkerPermit::acquire();
+        app.simulate_setup_with_options_headless(
             ctx,
             0,
             &HeadlessSimOptions {
@@ -587,7 +591,8 @@ pub(super) fn run_gcode_export_safety_gates(
             },
             HEADLESS_GUI_TIMEOUT,
         )
-        .map_err(StepError::Execution)?;
+        .map_err(StepError::Execution)?
+    };
     sim_res.diagnostics.push(SimDiagnostic {
         severity: SimSeverity::CriticalError,
         kind: SimIssueKind::RapidIntoStock,
@@ -640,6 +645,7 @@ pub(super) fn run_gcode_export_safety_gates(
 
 fn ensure_simulated_setup(app: &mut ChipCutterApp, ctx: &egui::Context) -> Result<(), StepError> {
     if app.sim_panel_mut().active_result.is_none() {
+        let _permit = super::GuiWorkerPermit::acquire();
         app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
             .map_err(StepError::Execution)?;
         if app.project().setups[0].operations.len() < 2 {
@@ -955,7 +961,10 @@ pub(super) fn run_simulation_inspect_metrology_cards(
     cap.pane_frames_audited += 1;
     cap.metrology_and_finish_cards_rendered = !err_texts.is_empty() && !fin_texts.is_empty();
 
-    let _ = app.simulate_all_setups_and_wait_headless(ctx, HEADLESS_GUI_TIMEOUT);
+    {
+        let _permit = super::GuiWorkerPermit::acquire();
+        let _ = app.simulate_all_setups_and_wait_headless(ctx, HEADLESS_GUI_TIMEOUT);
+    }
     let (_, sum_texts, v_s) =
         pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
             app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline);
@@ -976,6 +985,7 @@ pub(super) fn run_sim_heatmap_visual(
     ctx: &egui::Context,
     mode: SimHeatmapVisualMode,
 ) -> Result<GuiR4Outcome, StepError> {
+    let _permit = super::GuiWorkerPermit::acquire();
     let mut cap = GuiR4SimHeatmapCapture {
         mode,
         ..Default::default()
@@ -1068,6 +1078,7 @@ pub(super) fn run_viewport_extended_modes(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
+    let _permit = super::GuiWorkerPermit::acquire();
     let mut cap = GuiR4ViewportExtendedCapture::default();
     let mut ft = 1.0_f64;
 

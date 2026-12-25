@@ -37,6 +37,31 @@ struct OwnedSimOp {
     toolpath: Arc<GeneratedToolpath>,
 }
 
+/// Spawns a simulation worker on a dedicated OS thread so blocking GPU waits
+/// (`wgpu::Device::poll(wait_indefinitely())`) and mutex locks never occupy or starve
+/// Rayon's global compute pool while inner CPU `.par_chunks_mut()` work still runs on Rayon.
+/// Falls back gracefully to `rayon::spawn` if OS thread creation fails.
+fn spawn_sim_worker_thread<F: FnOnce() + Send + 'static>(job: F) {
+    let shared = Arc::new(Mutex::new(Some(job)));
+    let thread_job = Arc::clone(&shared);
+    let spawned = thread::Builder::new()
+        .name("chip-sim-worker".to_string())
+        .spawn(move || {
+            let f = thread_job.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(f) = f {
+                f();
+            }
+        });
+    if spawned.is_err() {
+        rayon::spawn(move || {
+            let f = shared.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(f) = f {
+                f();
+            }
+        });
+    }
+}
+
 pub(super) enum SimWorkerMsg {
     Finished {
         run_id: u64,
@@ -819,7 +844,7 @@ impl SimulationPanelState {
 
         let tx = self.tx.clone();
         let part_cads_owned = self.part_cads.clone();
-        rayon::spawn(move || {
+        spawn_sim_worker_thread(move || {
             let t0 = Instant::now();
             if let Some((proj_owned, cache_owned, proj_dir_owned)) = carryover_bundle {
                 // Multi-setup carryover path: resolves upstream Setup chain on this background
@@ -924,7 +949,7 @@ impl SimulationPanelState {
         });
     }
 
-    /// Spawns a non-blocking `rayon` background job to simulate every Setup in `project`
+    /// Spawns a non-blocking background worker thread to simulate every Setup in `project`
     /// sequentially (reusing Tri-Dexel carryover stock) and capture per-setup + cumulative
     /// end-of-job metrology (`M89`).
     pub fn trigger_simulate_all_setups(&mut self, args: SimTriggerArgs<'_>) {
@@ -990,7 +1015,7 @@ impl SimulationPanelState {
 
         let tx = self.tx.clone();
         let part_cads_owned = self.part_cads.clone();
-        rayon::spawn(move || {
+        spawn_sim_worker_thread(move || {
             let t0 = Instant::now();
             let all_req = AllSetupsSimRequest {
                 project: &proj_owned,

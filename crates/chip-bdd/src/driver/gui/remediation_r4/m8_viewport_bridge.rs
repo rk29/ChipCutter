@@ -43,10 +43,15 @@ use crate::{
     registry::StepError,
 };
 
-use super::{HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, make_temp_dir, pump_checked_frame};
+use super::{
+    GuiWorkerPermit, HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, make_temp_dir, pump_checked_frame,
+};
 
 const OFFSCREEN_W: u32 = 320;
 const OFFSCREEN_H: u32 = 240;
+/// Poll and HTTP read timeout for live GUI-MCP bridge tool calls, comfortably above
+/// `HEAVY_UI_TIMEOUT` (`120s`).
+const BRIDGE_MCP_TIMEOUT: Duration = Duration::from_secs(150);
 
 // ── Scenario 2: Offscreen Viewport GPU HF Stock, Cutters, Measure HUD & Rotary Sector ─────────
 
@@ -54,6 +59,7 @@ pub(super) fn run_m8_viewport_gpu_heightfield_cutters_measure(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
+    let _permit = GuiWorkerPermit::acquire();
     let mut cap = GuiM8ViewportOverlayCapture::default();
     let mut ft = 1.0_f64;
 
@@ -219,6 +225,7 @@ pub(super) fn run_m8_viewport_rotary_sector_and_gpu_cylinder(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
+    let _permit = GuiWorkerPermit::acquire();
     let mut cap = GuiM8ViewportOverlayCapture::default();
 
     let _ = app.attach_shared_headless_gpu_sim_ctx();
@@ -333,7 +340,7 @@ fn post_bridge_jsonrpc_pumped(
     let handle = std::thread::spawn(move || -> Result<(u16, String), StepError> {
         let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
             .map_err(|e| StepError::Execution(format!("connect bridge {addr}: {e}")))?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(60)));
+        let _ = stream.set_read_timeout(Some(BRIDGE_MCP_TIMEOUT));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
         let req = format!(
             "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nMcp-Session-Id: {sid}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -358,7 +365,7 @@ fn post_bridge_jsonrpc_pumped(
         Ok((status, resp_body.to_string()))
     });
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + BRIDGE_MCP_TIMEOUT;
     while !done.load(Ordering::Acquire) {
         if Instant::now() >= deadline {
             return Err(StepError::Execution(
@@ -385,6 +392,7 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<GuiR4Outcome, StepError> {
+    let _permit = GuiWorkerPermit::acquire();
     let mut cap = GuiM8BridgeFocusJobsCapture::default();
     let mut ft = 1.0_f64;
 

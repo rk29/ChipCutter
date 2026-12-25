@@ -199,10 +199,11 @@ pub(super) fn run_m8_palette_status_diagnostics(
     // Run fast simulation and attach mixed Critical / Warning diagnostics to exercise DiagnosticsLog filters.
     app.load_catalog_sample_headless(ctx, SampleId::MachinedPlate)
         .map_err(StepError::Execution)?;
-    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
-        .map_err(StepError::Execution)?;
-    let mut sim_res = app
-        .simulate_setup_with_options_headless(
+    let mut sim_res = {
+        let _permit = super::GuiWorkerPermit::acquire();
+        app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
+            .map_err(StepError::Execution)?;
+        app.simulate_setup_with_options_headless(
             ctx,
             0,
             &HeadlessSimOptions {
@@ -217,7 +218,8 @@ pub(super) fn run_m8_palette_status_diagnostics(
             },
             HEADLESS_GUI_TIMEOUT,
         )
-        .map_err(StepError::Execution)?;
+        .map_err(StepError::Execution)?
+    };
     sim_res.diagnostics.push(SimDiagnostic {
         severity: SimSeverity::CriticalError,
         kind: SimIssueKind::RapidIntoStock,

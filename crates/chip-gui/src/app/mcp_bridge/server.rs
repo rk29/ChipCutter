@@ -124,6 +124,7 @@ impl McpBackend for GuiMcpBackend {
                 | "project_open"
                 | "samples_manage"
                 | "gui_capture_viewport"
+                | "gui_open_gcode_backplot"
         ) {
             HEAVY_UI_TIMEOUT
         } else {

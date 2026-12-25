@@ -697,8 +697,11 @@ pub(super) fn run_m8_gcode_split_preview_export(
         app.add_operation(OperationKind::Facing);
         app.add_operation(OperationKind::Contour2D);
     }
-    app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
-        .map_err(StepError::Execution)?;
+    {
+        let _permit = super::GuiWorkerPermit::acquire();
+        app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT)
+            .map_err(StepError::Execution)?;
+    }
     app.gcode_panel_mut().invalidate_preview();
     let (_, gc_texts, v_gc) =
         pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {

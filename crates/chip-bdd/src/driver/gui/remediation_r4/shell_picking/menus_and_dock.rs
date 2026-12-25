@@ -360,7 +360,10 @@ pub(crate) fn run_dock_panes_and_diagnostics(
         op.feed_overrides.spindle_rpm = Some(1200.0);
         op.feed_overrides.cutting_feed_mm_min = Some(6500.0);
     }
-    let _ = app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT);
+    {
+        let _permit = super::super::GuiWorkerPermit::acquire();
+        let _ = app.generate_filtered_and_wait_headless(ctx, None, None, HEADLESS_GUI_TIMEOUT);
+    }
 
     app.set_active_setup_idx(0);
     app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });

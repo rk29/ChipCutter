@@ -154,4 +154,6 @@ jobs:
           cargo test --release -p chip-bdd --test behavior_scenarios -- all_discovered_feature_steps_are_bound all_feature_personas_are_defined no_runner_mechanic_tags_in_feature_files
 
       - name: Run BDD behavior suite (${{ matrix.driver }}) & publish report
+        env:
+          CHIP_BDD_JOBS: ${{ (matrix.os == 'windows-latest' && matrix.driver == 'gui') && '1' || '' }}
         run: cargo run --release -p chip-bdd --bin bdd-report -- --driver ${{ matrix.driver }} --fail-on-unsupported
