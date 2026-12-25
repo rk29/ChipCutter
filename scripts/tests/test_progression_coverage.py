@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+from html.parser import HTMLParser
 import json
 import re
 import shutil
@@ -1062,6 +1063,316 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(proc.returncode, 0, msg=f"JS syntax error:\n{proc.stderr}")
+
+    def test_html_recommendations_panel_tag_nesting_and_zero_stale_v047_markup(self) -> None:
+        static_html = re.sub(r"^const DATA = \{.*\};$", "", self.html_text, count=1, flags=re.M)
+        for token in (
+            'id="recommendations-panel"',
+            'id="recs-panel-title"',
+            'id="recs-panel-sub"',
+            'id="recs-highlights-grid"',
+            'id="recs-scorecard-heading"',
+            'id="recs-scorecard-thead"',
+            'id="recs-scorecard-tbody"',
+            'id="recs-next-heading"',
+            'id="recs-list"',
+            "renderRecommendations",
+            "fmtInlineCode",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, static_html)
+
+        # Ensure zero stale hardcoded v0.47.0 / v0.46.0 / Phase 48+ static HTML remains
+        for stale in (
+            "v0.47.0",
+            "v0.46.0",
+            "Phase 48+",
+            "e9e2036",
+            "6efcd71",
+            "Prior (<code>v0.46.0</code>)",
+            "v0.47.0 (PHASE 47)",
+        ):
+            with self.subTest(stale=stale):
+                self.assertNotIn(stale, static_html, f"Found stale static markup {stale!r} in progression.html")
+
+        # Verify strict HTML tag nesting on the recommendations panel and overall body markup
+        void_tags = {
+            "area", "base", "br", "col", "embed", "hr", "img", "input",
+            "link", "meta", "param", "source", "track", "wbr",
+        }
+
+        class _TagBalanceParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__(convert_charrefs=False)
+                self.stack: list[str] = []
+                self.errors: list[str] = []
+
+            def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                t = tag.lower()
+                if t not in void_tags:
+                    self.stack.append(t)
+
+            def handle_endtag(self, tag: str) -> None:
+                t = tag.lower()
+                if t in void_tags:
+                    return
+                if not self.stack or self.stack[-1] != t:
+                    top = self.stack[-1] if self.stack else "<empty>"
+                    self.errors.append(f"Mismatched </{t}> (expected </{top}>)")
+                else:
+                    self.stack.pop()
+
+        sec_m = re.search(
+            r'<section class="panel" id="recommendations-panel">[\s\S]*?</section>',
+            static_html,
+        )
+        self.assertIsNotNone(sec_m, "Expected `#recommendations-panel` <section> block")
+        assert sec_m is not None
+        p_sec = _TagBalanceParser()
+        p_sec.feed(sec_m.group(0))
+        p_sec.close()
+        self.assertEqual(p_sec.errors, [], f"Tag nesting errors in #recommendations-panel: {p_sec.errors}")
+        self.assertEqual(p_sec.stack, [], f"Unclosed tags in #recommendations-panel: {p_sec.stack}")
+
+        # Full document markup check (stripping <script> and <style> raw text bodies)
+        doc_no_raw = re.sub(r"<script[\s\S]*?</script>", "", self.html_text, flags=re.I)
+        doc_no_raw = re.sub(r"<style[\s\S]*?</style>", "", doc_no_raw, flags=re.I)
+        p_doc = _TagBalanceParser()
+        p_doc.feed(doc_no_raw)
+        p_doc.close()
+        self.assertEqual(p_doc.errors, [], f"Tag nesting errors in docs/progression.html: {p_doc.errors}")
+        self.assertEqual(p_doc.stack, [], f"Unclosed tags in docs/progression.html: {p_doc.stack}")
+
+
+class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
+    def test_parse_backlog_priorities_real_file_and_dynamic_updates(self) -> None:
+        real_backlog = REPO_ROOT / "BACKLOG.md"
+        parsed = up.parse_backlog_priorities(real_backlog)
+        self.assertGreaterEqual(len(parsed), 5)
+        cat_names = [c["category"] for c in parsed]
+        self.assertTrue(cat_names[0].startswith("Desktop UX Polish"))
+        self.assertIn("4-Axis Simultaneous Milling Speed & Reachability", cat_names)
+        self.assertIn("Test Improvements", cat_names)
+
+        # Ensure brittle numeric item prefixes like "1.1 " or "8.1 " are stripped cleanly
+        for cat in parsed:
+            self.assertFalse(re.match(r"^\d+\.", cat["category"]), f"Numeric prefix leaked in {cat['category']!r}")
+            self.assertGreater(len(cat["items"]), 0)
+            for item in cat["items"]:
+                self.assertFalse(
+                    re.match(r"^\d+\.\d+\b", item["title"]),
+                    f"Brittle numeric backlog prefix leaked in {item['title']!r}",
+                )
+
+        # Verify dynamic response to BACKLOG.md edits & missing file fallback
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_bl = Path(tmpdir) / "BACKLOG.md"
+            tmp_bl.write_text(
+                "# Custom Backlog\n\n"
+                "1. **Custom Spindle Control:**\n"
+                "   - **1.1 Adaptive Chipload Feed Override:** Keep chipload steady in corners.\n"
+                "   - **1.2 Spindle Warmup Cycle:** Ramp RPM safely.\n"
+                "2. **Test Improvements:**\n"
+                "   - **2.1 Measure Stock Via User Tool:** Avoid internal harness peeks.\n",
+                encoding="utf-8",
+            )
+            custom = up.parse_backlog_priorities(tmp_bl)
+            self.assertEqual(len(custom), 2)
+            self.assertEqual(custom[0]["category"], "Custom Spindle Control")
+            self.assertEqual(
+                [i["title"] for i in custom[0]["items"]],
+                ["Adaptive Chipload Feed Override", "Spindle Warmup Cycle"],
+            )
+            self.assertEqual(custom[1]["category"], "Test Improvements")
+            self.assertEqual([i["title"] for i in custom[1]["items"]], ["Measure Stock Via User Tool"])
+
+            self.assertEqual(up.parse_backlog_priorities(Path(tmpdir) / "missing.md"), [])
+
+    def test_build_recommendations_snapshot_live_metrics_and_empty_watchlists(self) -> None:
+        html_text = (REPO_ROOT / "docs" / "progression.html").read_text(encoding="utf-8")
+        m = re.search(r"^const DATA = (\{.*\});$", html_text, re.M)
+        self.assertIsNotNone(m)
+        assert m is not None
+        data = json.loads(m.group(1))
+        cov_ledger = up.load_coverage_ledger(REPO_ROOT / "docs" / "bdd-coverage.json")
+        self.assertIsNotNone(cov_ledger)
+        assert cov_ledger is not None
+        backlog = up.parse_backlog_priorities(REPO_ROOT / "BACKLOG.md")
+
+        snap = up.build_recommendations_snapshot(
+            series=data["series"],
+            releases=data["releases"],
+            meta=data["meta"],
+            bdd_coverage=data["bdd_coverage"],
+            bdd_step_reuse=data["bdd_step_reuse"],
+            coverage_ledger=cov_ledger,
+            top_prod_files=data["top_prod_files"],
+            top_bdd_files=data["top_bdd_files"],
+            backlog_priorities=backlog,
+        )
+
+        lr = snap["latest_release"]
+        self.assertEqual(lr["tag"], cov_ledger["latest"]["git_tag"])
+        self.assertEqual(lr["tag"], "v0.52.0")
+        self.assertEqual(lr["phase"], 52)
+        self.assertEqual(lr["next_phase"], 53)
+        self.assertEqual(lr["previous_tag"], "v0.51.0")
+        self.assertEqual(len(snap["highlights"]), 4)
+        self.assertGreaterEqual(len(snap["scorecard"]), 5)
+        self.assertEqual([r["kind"] for r in snap["recommendations"]], ["backlog", "coverage", "modularity", "bdd_quality"])
+
+        # Exact live coverage watchlist < 80.0% matching docs/bdd-coverage.json sorted lowest-first
+        expected_below = sorted(
+            (
+                {
+                    "crate": c["name"],
+                    "pct": round(float(c["lines"]["combined"]["pct"]), 2),
+                    "missed": int(c["lines"]["total"]) - int(c["lines"]["combined"]["covered"]),
+                }
+                for c in cov_ledger["latest"]["crates"]
+                if float(c["lines"]["combined"]["pct"]) < 80.0
+            ),
+            key=lambda x: (x["pct"], x["crate"]),
+        )
+        actual_below = [
+            {"crate": c["crate"], "pct": c["lines_pct"], "missed": c["missed_lines"]}
+            for c in snap["watchlists"]["coverage_below_floor"]
+        ]
+        self.assertEqual(actual_below, expected_below)
+
+        # Exact live modularity watchlist >= 2,250 LOC matching top_prod_files
+        expected_mod = [
+            {"path": f["path"], "phys": f["phys"], "headroom": 2500 - f["phys"]}
+            for f in data["top_prod_files"]
+            if f["phys"] >= 2250
+        ]
+        actual_mod = [
+            {"path": f["path"], "phys": f["phys"], "headroom": f["headroom"]}
+            for f in snap["watchlists"]["modularity_prod"]
+        ]
+        self.assertEqual(actual_mod, expected_mod)
+
+        # Live BACKLOG.md top categories present without brittle Rule N / Backlog X.Y citations
+        serialized = json.dumps(snap)
+        self.assertNotRegex(serialized, r"\bRule\s+\d+\b")
+        self.assertNotRegex(serialized, r"\bBacklog\s+\d+\.\d+\b")
+        self.assertEqual(
+            snap["watchlists"]["backlog_categories"][0]["category"],
+            backlog[0]["category"],
+        )
+
+        # Synthetic branch: all 20 crates >= 80.0% and zero production files >= 2,250 LOC
+        all_high_cov = copy.deepcopy(cov_ledger)
+        for cr in all_high_cov["latest"]["crates"]:
+            tot = cr["lines"]["total"]
+            cov_85 = int(tot * 0.85)
+            cr["lines"]["combined"]["covered"] = cov_85
+            cr["lines"]["combined"]["pct"] = round(100.0 * cov_85 / tot, 2)
+        small_prod = [
+            {"path": "crates/chip-math/src/lib.rs", "phys": 1400, "sloc": 1200, "fns": 40, "inline_test_sloc": 100}
+        ]
+        snap_clear = up.build_recommendations_snapshot(
+            series=data["series"],
+            releases=data["releases"],
+            meta=data["meta"],
+            bdd_coverage=data["bdd_coverage"],
+            bdd_step_reuse=data["bdd_step_reuse"],
+            coverage_ledger=all_high_cov,
+            top_prod_files=small_prod,
+            top_bdd_files=[],
+            backlog_priorities=[],
+        )
+        self.assertEqual(snap_clear["watchlists"]["coverage_below_floor"], [])
+        self.assertEqual(snap_clear["watchlists"]["modularity_prod"], [])
+        cov_card = next(r for r in snap_clear["recommendations"] if r["kind"] == "coverage")
+        mod_card = next(r for r in snap_clear["recommendations"] if r["kind"] == "modularity")
+        self.assertIn("All 20 Workspace Crates Hold", cov_card["title"])
+        self.assertIn("Modularity Watchlist Clear", mod_card["title"])
+        cov_score = next(s for s in snap_clear["scorecard"] if "LLVM behavior coverage" in s["metric"])
+        self.assertEqual(cov_score["status"], "PASS")
+
+    def test_check_recommendations_freshness_live_pass_and_drift_detection(self) -> None:
+        html_path = REPO_ROOT / "docs" / "progression.html"
+        cov_path = REPO_ROOT / "docs" / "bdd-coverage.json"
+        backlog_path = REPO_ROOT / "BACKLOG.md"
+        cov_ledger = up.load_coverage_ledger(cov_path)
+
+        self.assertEqual(
+            up.check_recommendations_freshness(html_path, cov_ledger, backlog_path),
+            [],
+        )
+
+        # CLI --check-recommendations on live repo passes
+        proc_ok = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "update_progression.py"),
+                "--repo",
+                str(REPO_ROOT),
+                "--check-recommendations",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_ok.returncode, 0, msg=proc_ok.stderr)
+        self.assertIn("PASS: Progression recommendations verified", proc_ok.stdout)
+        self.assertIn("v0.52.0 -> Phase 53+", proc_ok.stdout)
+
+        # Drift detection against modified temp BACKLOG.md and tampered embedded DATA
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_dir = Path(tmpdir)
+            tmp_html = tmp_dir / "progression.html"
+            tmp_backlog = tmp_dir / "BACKLOG.md"
+            tmp_html.write_text(html_path.read_text(encoding="utf-8"), encoding="utf-8")
+            tmp_backlog.write_text(
+                backlog_path.read_text(encoding="utf-8")
+                + "\n9. **Brand New Priority Track:**\n   - **9.1 Live Probe:** Added dynamically.\n",
+                encoding="utf-8",
+            )
+            violations_bl = up.check_recommendations_freshness(tmp_html, cov_ledger, tmp_backlog)
+            self.assertTrue(
+                any("backlog_categories" in v for v in violations_bl),
+                f"Expected backlog drift violation, got: {violations_bl}",
+            )
+
+            # Tamper embedded DATA.recommendations.latest_release.tag and next_phase
+            raw = html_path.read_text(encoding="utf-8")
+            m = re.search(r"^const DATA = (\{.*\});$", raw, re.M)
+            assert m is not None
+            tampered = json.loads(m.group(1))
+            tampered["recommendations"]["latest_release"]["tag"] = "v0.47.0"
+            tampered["recommendations"]["latest_release"]["next_phase"] = 48
+            tampered["recommendations"]["watchlists"]["coverage_below_floor"] = []
+            tampered["recommendations"]["watchlists"]["modularity_prod"] = []
+            tampered_html = tmp_dir / "tampered.html"
+            payload = "const DATA = " + json.dumps(tampered, separators=(",", ":")) + ";"
+            tampered_html.write_text(
+                re.sub(r"^const DATA = \{.*\};$", lambda _: payload, raw, count=1, flags=re.M),
+                encoding="utf-8",
+            )
+            violations_t = up.check_recommendations_freshness(tampered_html, cov_ledger, backlog_path)
+            self.assertTrue(any("latest_tag" in v for v in violations_t), violations_t)
+            self.assertTrue(any("git_tag" in v for v in violations_t), violations_t)
+            self.assertTrue(any("coverage_below_floor" in v for v in violations_t), violations_t)
+            self.assertTrue(any("modularity_prod" in v for v in violations_t), violations_t)
+
+            proc_fail = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "update_progression.py"),
+                    "--repo",
+                    str(REPO_ROOT),
+                    "--html",
+                    str(tampered_html),
+                    "--check-recommendations",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(proc_fail.returncode, 0)
+            self.assertIn("FAIL: Progression recommendations freshness check", proc_fail.stderr)
 
 
 if __name__ == "__main__":

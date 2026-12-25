@@ -442,33 +442,47 @@ Tracked deterministically in the privacy-safe aggregate ledger [`docs/token-usag
 
 ---
 
-## 4. Prior (`v0.43.0`) Recommendations — Status Scorecard
+## 4. Engineering Health Scorecard (`v0.51.0` → `v0.52.0` · `d077924 → 34a2d7b`)
 
-| # | `v0.43.0` Recommendation | Status | Exact Before → After Evidence (`026c0a7 → 2fec6f3`) |
+> **Live auto-sync:** The interactive companion panel in [`docs/progression.html`](./progression.html) (`#recommendations-panel`) is generated automatically on every release by [`scripts/update_progression.py`](../scripts/update_progression.py) from git telemetry, [`docs/bdd-coverage.json`](./bdd-coverage.json), and [`BACKLOG.md`](../BACKLOG.md), and freshness-verified by `--check-coverage-ledger`.
+
+| # | Engineering Health Gate | Status | Live Evidence (`v0.51.0` `d077924` → `v0.52.0` `34a2d7b`) |
 |---:|---|---|---|
-| **1** | **Use the Live `docs/bdd-coverage.json` Baseline to Target High-Headroom Crates (`chip-gui`, `chip-mcp`, `chip-cad`, `chip-cli`, `chip-mesh-io`)** | **Delivered & Exceeded (`p44-m1–p44-m7`)!** | Every targeted high-headroom crate surged: `chip-mcp` `25.92% → 75.27%` (`+49.35 pp`), `chip-mesh-io` `18.52% → 63.83%` (`+45.31 pp`), `chip-gui` `31.16% → 63.53%` (`+32.37 pp`), `chip-cad` `39.56% → 70.97%` (`+31.41 pp`), `chip-sketch` `45.41% → 76.38%` (`+30.97 pp`), `chip-cli` `41.36% → 71.98%` (`+30.62 pp`), lifting `Core 18` lines `+21.45 pp` (`73.09%`) and `All 20` lines `+24.27 pp` (`74.15%`). |
-| **2** | **Pull `avg_fn_cx` Back Below `< 4.75` (`4.77` → `<= 4.73`)** | **Achieved (`4.70`)!** | Workspace `avg_fn_cx` dropped **`-0.07`** (`4.77 → 4.70`), clearing both the `4.75` watch ceiling and the `<= 4.73` target. |
-| **3** | **Pre-Touch Modularization of `app/mod.rs` (`2,424` LOC), `pocket2d.rs` (`2,405` LOC), & `envelope.rs` (`2,370` LOC)** | **Cleanly Held (`0` Files `> 2,500`)** | All three remained completely untouched in Phase 44 (`0` shipped files `> 2,500` LOC; `0` `chip-bdd` files `> 2,500` LOC) and stay queued ahead of the next GUI/CAM feature phase. |
-| **4** | **Lift BDD Step Reuse Back Above `25%`** | **Stabilized (`3.27×` · `76.5%` inv)** | Absorbing `+52` scenarios across `13` new subsystems held canonical reuse flat (`23.08% → 23.00%`) while lifting reuse ratio (`3.18× → 3.27×`), templates (`69 → 84`), and reused invocation share (`75.8% → 76.5%`). |
-| **5** | **Schedule Next Domain Feature Track from [`BACKLOG.md`](../BACKLOG.md) & Preserve CI/Release Hygiene** | **CI Expanded + Domain Tracks Ready** | Expanded CI to 4-driver `bdd-suite` + 4-backend `bdd-coverage` (`60/60` Python tests, `1,063/1,063` BDD parity, `0` `@ignore`, dual `clippy`/`deny`); domain feature tracks in [`BACKLOG.md`](../BACKLOG.md) are ready for Phase 45+. |
+| **1** | **Modularity Ceiling (`<= 2,500` LOC)** | **IMPROVED** | **`0`** shipped & **`0`** `chip-bdd` files `> 2,500` LOC; max shipped file dropped **`-35`** LOC (`2,420 → 2,385` in `crates/chip-cli/src/commands/sketch.rs`) after modularizing `pocket2d.rs` and `catalog.rs`; `2` production files currently sit `>= 2,250` LOC. |
+| **2** | **Live 4-Backend LLVM Coverage (`>= 80.0%` Floor)** | **WATCH** | **`Core 18: 80.56%`** L (`-0.12 pp`, `162,160/201,299`) / **`60.24%`** B (`+0.08 pp`, `26,263/43,594`); **`All 20: 80.61%`** L / **`60.11%`** B; **`14 / 20`** crates `>= 80.0%` (`6` below floor: `chip-cli`, `chip-fixtures`, `chip-mcp`, `chip-post`, `chip-sketch`, `chip-cad`). |
+| **3** | **BDD Behavioral Suite & Template Reuse** | **IMPROVED** | **`1,392`** Active scenarios (`+24`) across `142` features (`0` `@ignore`, `0` `@disabled`, `0` NYS), **`3,884 / 3,884`** 4-driver parity (`11,652/11,652` across 3 seeds); canonical reuse lifted **`+0.4 pp`** (`26.6% → 27.0%`, `606/2,246`, `3.09×`, `441` templates covering `50.2%` of invocations). |
+| **4** | **Cyclomatic Complexity (`< 4.75` Ceiling)** | **HOLD** | Workspace `avg_fn_cx` holds at **`4.27`** (`+0.03` vs `4.24`, comfortably below `4.75`), backed by **`2,872`** distinct Rust/BDD tests (`1,480` `#[test]` + `1,392` BDD, `54.6%` verification SLOC). |
+| **5** | **Release & Telemetry Hygiene Gates** | **PASS** | **`5 / 5`** LLVM set-union & weighted inclusion-exclusion proofs (`0` double-counting, `17` history entries), `0` new external Rust deps, `0` external CDN links, `17/17` static honesty guards (`0` allowlists), `--check-step-stats-parity`, `--check-coverage-ledger`, & `bdd-step-graph.html --check` passing. |
 
 ---
 
-## 5. Next Recommendations & Watch-Items Going Into Phase 45+ (`2fec6f3` · `v0.44.0` Released)
+## 5. Next Recommendations & Watchlists Going Into Phase 53+ (`34a2d7b` · `v0.52.0` Released)
 
-1. **Schedule High-Leverage Domain Feature Tracks from [`BACKLOG.md`](../BACKLOG.md) on Top of the 4-Driver / `73.1%`-Line Safety Net:**
-   - With `292` Active BDD scenarios, `1,063/1,063` 4-driver parity (`InProcess`, `CLI`, `GUI`, `MCP`), `Core 18: 73.09%` / `All 20: 74.15%` verified LLVM line coverage, and `avg_fn_cx = 4.70`, ChipCutter has a strong regression shield for the next high-value manufacturing tracks in [`BACKLOG.md`](../BACKLOG.md):
-     - **4-Axis Simultaneous Speed Control (`G93`) & Reachability Audit** (constant-engagement inverse-time feed modulation, eccentric orbital helical finishing, `rotary_2linear` sub-axis vs. empty-air distinction, and `z_part` flank contact smoothing),
-     - **Adaptive/Progressive STEP Tessellation & Local Binary Cache** (accelerating large multi-body STEP assemblies built on Phase 42's `step_assembly.rs` / `CadDocument::compose`), or
-     - **Guided Operation Setup & Reusable Machining Recipes** / **Live CAD Auto-Reload, Tool Library Interop, & Simulation Video Export**.
-2. **Pre-Touch Modularization of `crates/chip-gui/src/app/mod.rs` (`2,424` LOC), `pocket2d.rs` (`2,405` LOC), `envelope.rs` (`2,370` LOC), & `setups_workholding.rs` (`2,201` LOC):**
-   - `app/mod.rs` (`2,424` LOC, `-76` margin) remains closest to the `2,500`-LOC shipped ceiling, followed by `pocket2d.rs` (`2,405` LOC, `-95` margin), `envelope.rs` (`2,370` LOC, `-130` margin), and newly grown `chip-mcp/src/executor/setups_workholding.rs` (`2,201` LOC, `-299` margin). Split `app/mod.rs` workspace-mode/backplot/multi-model dispatch into sibling `app/` submodules before adding new GUI workflows.
-3. **Target Branch Coverage Headroom (`53.35%` → `60%+`) & High-Value Remaining Error Paths:**
-   - Core kernels now sit at `70%–97%` line coverage, while branch coverage (`53.35%` Core 18 / `53.62%` All 20) reflects remaining untested negative/boundary branches in `chip-gui` (`39.99%` B), `chip-cad` (`48.54%` B), `chip-cli` (`53.24%` B), and `chip-mcp` (`53.76%` B). Pair every future Phase 45+ feature with explicit negative/rejection BDD scenarios so branch coverage climbs alongside line coverage.
-4. **Consolidate Repeated Phase 42–44 Domain Steps onto Parameterized Templates (`23.0%` → `> 25%`):**
-   - Now that Phase 44's `13` new `.feature` files are active and stable (`141/613` = `23.00%`, `3.27×`, `76.5%` of invocations reused), future domain phases can reuse the `84` existing `StepParam` templates and fold repeated CLI/MCP/GUI assertion phrasing into compact templates to lift canonical reuse back above `25%`.
-5. **Preserve 4-Driver Release Gate, Live `schema_version = 2` Coverage Refresh, & CI Hygiene:**
-   - Keep `bdd-report --driver all --fail-on-unsupported --fail-on-ignored`, `python3 scripts/bdd_coverage.py --check-invariants --ledger docs/bdd-coverage.json`, `python3 scripts/update_progression.py --check-step-stats-parity --check-coverage-ledger`, `python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v` (`60/60`), and dual `cargo deny` / `clippy` green on every milestone and release, continuing to append verified release points to `docs/bdd-coverage.json`'s multi-release `history[]` trend.
+1. **Next Scheduled Backlog Priorities (from [`BACKLOG.md`](../BACKLOG.md)):**
+   - Top priority unscheduled tracks ready for Phase 53+ planning on top of the `1,392`-scenario 4-driver safety net:
+     - **Desktop UX Polish, Backplot Ergonomics, & Live CAD Prep:** *Friendly Operation Inspector Layout & Visual Hierarchy*, *Improve G-Code Import & Backplot UX*, *Live CAD Auto-Reload & Diff Preview*, and *User-Facing Geometric & Stock Measurement Tool*.
+     - **4-Axis Simultaneous Milling Speed & Reachability:** *Consistent Speed Control for 4-Axis Simultaneous Milling* (`G93` / kinematics-aware feed modulation) and *4-Axis Milling Reachability Audit & Additional Rotary Strategies*.
+     - **Next up:** *Guided Operation Setup, Reusable Recipes, & Illustrated Guides* alongside the **Test Improvements** queue.
+2. **Crates Below `80.0%` Behavior-Test Line Coverage (Live from [`docs/bdd-coverage.json`](./bdd-coverage.json)):**
+   - Sorted lowest-first (`14 / 20` crates `>= 80.0%`, `Core 18: 80.56%` L / `60.24%` B):
+     - `chip-cli`: **`67.67%`** L (`-12.33 pp` to floor, `4,675` missed lines, `51.87%` B)
+     - `chip-fixtures`: **`75.03%`** L (`-4.97 pp`, `745` missed lines, `67.24%` B)
+     - `chip-mcp`: **`78.97%`** L (`-1.03 pp`, `2,364` missed lines, `55.41%` B)
+     - `chip-post`: **`79.69%`** L (`-0.31 pp`, `474` missed lines, `62.78%` B)
+     - `chip-sketch`: **`79.71%`** L (`-0.29 pp`, `751` missed lines, `53.79%` B)
+     - `chip-cad`: **`79.80%`** L (`-0.20 pp`, `2,235` missed lines, `57.79%` B)
+   - Pair upcoming Phase 53+ features with honest, single-target behavioral scenarios and unit tests for internal edge branches to bring `chip-cad`, `chip-sketch`, `chip-post`, and `chip-mcp` back over `80.0%` while lifting branch coverage toward `65%+`.
+3. **Modularity Watchlist (Production Files `>= 2,250` LOC):**
+   - Only **`2`** shipped production `.rs` files currently exceed `2,250` LOC (zero above `2,500` LOC):
+     - `crates/chip-cli/src/commands/sketch.rs`: **`2,385`** LOC (`115` LOC headroom before `2,500`)
+     - `crates/chip-stock/src/gpu/tridexel.rs`: **`2,269`** LOC (`231` LOC headroom before `2,500`)
+   - Split these files into sibling submodules before adding new functionality to them; likewise keep an eye on ceiling-adjacent `chip-bdd` harness files (`modals.rs` `2,449` LOC, `p50_ssot_parity.rs` `2,420` LOC).
+4. **BDD Quality, User-Accessibility, & Coverage Leverage:**
+   - Build on `606 / 2,246` (`27.0%`, `3.09×`) canonical step reuse and `441` parameterized templates (`50.2%` of `6,942` invocations) under the behavior testing rules (`behavior/RULES.md`) while executing the **Test Improvements** queue in [`BACKLOG.md`](../BACKLOG.md):
+     - Route BDD stock simulation through real user configuration instead of harness-injected engine/backend overrides,
+     - Compose precondition steps over user-accessible mechanisms without embedded side-work or implicit assertions,
+     - Codify user-visible simulation metrics assertions and migrate internal-state checks to the user-facing measurement tool,
+     - Mechanically track and ratchet harness-bypass mechanisms over time, and make expected scenario values explicit instead of hidden builder computations.
 
 ---
 

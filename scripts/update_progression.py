@@ -3457,12 +3457,948 @@ def build_bdd_coverage_by_area(
     return rows
 
 
+MODULARITY_CEILING_LOC = 2500
+MODULARITY_WATCH_FLOOR_LOC = 2250
+COVERAGE_FLOOR_PCT = 80.0
+COMPLEXITY_WATCH_CEILING = 4.75
+RE_BACKLOG_CATEGORY = re.compile(r"^\d+\.\s+\*\*(.+?)\*\*:?\s*(.*)$")
+RE_BACKLOG_SUBITEM = re.compile(r"^\s+-\s+\*\*(?:\d+(?:\.\d+)*\s+)?(.+?)\*\*:?\s*(.*)$")
+RE_RELEASE_PHASE = re.compile(r"^v0\.(\d+)\.\d+$")
+RE_STALE_RECOMMENDATIONS_HTML = re.compile(
+    r"Prior\s*\(<code>v0\.46\.0</code>\)"
+    r"|Next Recommendations Going Into Phase 48\+"
+    r"|v0\.47\.0\s*\(PHASE 47\)\s*HIGHLIGHTS"
+    r"|<code>v0\.47\.0</code>\s*\(Phase 47",
+    re.I,
+)
+
+
+def _clean_markdown_inline(text: str) -> str:
+    """Strip bold/italic markdown emphasis while preserving inline backticks cleanly."""
+    cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    cleaned = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"\1", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def _first_sentence(text: str, max_len: int = 200) -> str:
+    """Return a concise single-sentence summary trimmed to `max_len` characters."""
+    cleaned = _clean_markdown_inline(text)
+    if not cleaned:
+        return ""
+    m = re.search(r"(?<=[.!?])\s+(?=[A-Z`])", cleaned)
+    sent = cleaned[: m.start()].strip() if m else cleaned
+    if len(sent) > max_len:
+        sent = sent[: max_len - 1].rstrip(" ,;:-") + "\u2026"
+    return sent
+
+
+def parse_backlog_priorities(backlog_path: Path) -> list[dict[str, Any]]:
+    """Parse `BACKLOG.md` into priority-ordered categories and descriptive sub-item titles.
+
+    Strips brittle numeric prefixes (such as `1.1`, `2.2`, `8.1`) so rendered labels stay
+    stable and self-explanatory whenever backlog entries are reordered or renumbered.
+    """
+    if not backlog_path.is_file():
+        return []
+    categories: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for raw_line in backlog_path.read_text(encoding="utf-8").splitlines():
+        m_cat = RE_BACKLOG_CATEGORY.match(raw_line)
+        if m_cat:
+            title = _clean_markdown_inline(m_cat.group(1)).rstrip(":").strip()
+            current = {"category": title, "items": []}
+            categories.append(current)
+            continue
+        m_sub = RE_BACKLOG_SUBITEM.match(raw_line)
+        if m_sub and current is not None:
+            item_title = _clean_markdown_inline(m_sub.group(1)).rstrip(":").strip()
+            item_summary = _first_sentence(m_sub.group(2))
+            if item_title:
+                current["items"].append({"title": item_title, "summary": item_summary})
+    return categories
+
+
+def parse_phase_from_tag(tag: str) -> int | None:
+    m = RE_RELEASE_PHASE.match((tag or "").strip())
+    return int(m.group(1)) if m else None
+
+
+def _extract_release_headline(summary: str) -> str:
+    """Extract a concise release headline from a release summary string."""
+    s = (summary or "").strip()
+    if not s:
+        return ""
+    head = s.split(" \u2014 ", 1)[0].strip()
+    head = re.sub(r"^Phase\s+\d+(?:\s*\([^)]*\))?(?:\s*\+[^:]+)?:\s*", "", head)
+    if len(head) > 140:
+        head = head[:139].rstrip(" ,;:-") + "\u2026"
+    return head
+
+
+def _fmt_signed_int(val: int) -> str:
+    if val == 0:
+        return "\u00b10"
+    return f"{val:+,}"
+
+
+def _fmt_signed_pp(val: float | None, digits: int = 2) -> str:
+    if val is None:
+        return "n/a"
+    if abs(val) < (10 ** (-digits)) / 2:
+        return f"\u00b1{0.0:.{digits}f} pp"
+    return f"{val:+.{digits}f} pp"
+
+
+def _find_prior_coverage_history(
+    coverage_ledger: dict[str, Any],
+    prev_tag: str,
+    prev_sha: str,
+    latest_tag: str,
+) -> dict[str, Any] | None:
+    history = coverage_ledger.get("history")
+    if not isinstance(history, list) or not history:
+        return None
+    if prev_tag:
+        for entry in reversed(history):
+            if isinstance(entry, dict) and entry.get("label") == prev_tag:
+                return entry
+    if prev_sha:
+        for entry in reversed(history):
+            if isinstance(entry, dict) and str(entry.get("git_sha") or "").startswith(prev_sha):
+                return entry
+    # Fallback: most recent tagged entry prior to latest_tag, else second-to-last entry
+    for entry in reversed(history[:-1]):
+        if isinstance(entry, dict):
+            lbl = str(entry.get("label") or "")
+            if lbl.startswith("v") and lbl != latest_tag:
+                return entry
+    if len(history) >= 2 and isinstance(history[-2], dict):
+        return history[-2]
+    return None
+
+
+def _compute_coverage_below_floor(
+    coverage_ledger: dict[str, Any] | None,
+    floor_pct: float = COVERAGE_FLOOR_PCT,
+) -> list[dict[str, Any]]:
+    if not isinstance(coverage_ledger, dict):
+        return []
+    latest = coverage_ledger.get("latest")
+    if not isinstance(latest, dict):
+        return []
+    crates = latest.get("crates")
+    if not isinstance(crates, list):
+        return []
+    below: list[dict[str, Any]] = []
+    for cr in crates:
+        if not isinstance(cr, dict):
+            continue
+        lines = cr.get("lines") or {}
+        branches = cr.get("branches") or {}
+        comb_l = lines.get("combined") or {}
+        comb_b = branches.get("combined") or {}
+        pct_l = float(comb_l.get("pct", 0.0))
+        if pct_l < floor_pct:
+            total_l = int(lines.get("total", 0))
+            cov_l = int(comb_l.get("covered", 0))
+            below.append(
+                {
+                    "crate": str(cr.get("name", "")),
+                    "group": str(cr.get("group", "core")),
+                    "lines_pct": round(pct_l, 2),
+                    "lines_covered": cov_l,
+                    "lines_total": total_l,
+                    "missed_lines": max(0, total_l - cov_l),
+                    "gap_pp": round(floor_pct - pct_l, 2),
+                    "branches_pct": round(float(comb_b.get("pct", 0.0)), 2),
+                }
+            )
+    below.sort(key=lambda item: (item["lines_pct"], item["crate"]))
+    return below
+
+
+def _compute_modularity_watchlist(
+    files: list[dict[str, Any]],
+    *,
+    ceiling: int = MODULARITY_CEILING_LOC,
+    watch_floor: int = MODULARITY_WATCH_FLOOR_LOC,
+) -> list[dict[str, Any]]:
+    watch: list[dict[str, Any]] = []
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        phys = int(f.get("phys", 0))
+        if phys >= watch_floor:
+            watch.append(
+                {
+                    "path": str(f.get("path", "")),
+                    "phys": phys,
+                    "sloc": int(f.get("sloc", 0)),
+                    "fns": int(f.get("fns", 0)),
+                    "headroom": ceiling - phys,
+                }
+            )
+    watch.sort(key=lambda item: (-item["phys"], item["path"]))
+    return watch
+
+
+def build_recommendations_snapshot(
+    *,
+    series: list[dict[str, Any]],
+    releases: list[dict[str, Any]],
+    meta: dict[str, Any],
+    bdd_coverage: dict[str, Any],
+    bdd_step_reuse: dict[str, Any],
+    coverage_ledger: dict[str, Any] | None,
+    top_prod_files: list[dict[str, Any]],
+    top_bdd_files: list[dict[str, Any]],
+    backlog_priorities: list[dict[str, Any]],
+    modularity_ceiling: int = MODULARITY_CEILING_LOC,
+    modularity_watch_floor: int = MODULARITY_WATCH_FLOOR_LOC,
+    coverage_floor_pct: float = COVERAGE_FLOOR_PCT,
+) -> dict[str, Any]:
+    """Build a 100% data-driven Highlights, Scorecard, & Next-Phase Recommendations payload."""
+    head_pt = series[-1] if series else {}
+    latest_rel = releases[-1] if releases else None
+    prev_rel = releases[-2] if len(releases) >= 2 else None
+    prev_pt = series[prev_rel["idx"]] if (prev_rel and prev_rel["idx"] < len(series)) else None
+
+    latest_tag = (
+        str(latest_rel["tag"])
+        if latest_rel
+        else str(meta.get("latest_tag") or meta.get("head_tag_label") or "")
+    )
+    latest_phase = parse_phase_from_tag(latest_tag)
+    next_phase = (latest_phase + 1) if latest_phase is not None else None
+    latest_sha = str(latest_rel["sha"]) if latest_rel else str(meta.get("head_sha") or head_pt.get("sha") or "")
+    latest_ts = int(latest_rel["ts"]) if latest_rel else int(head_pt.get("ts") or 0)
+    latest_date_utc = (
+        datetime.fromtimestamp(latest_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        if latest_ts > 0
+        else ""
+    )
+    latest_ms_range = str(latest_rel.get("ms_range") or "") if latest_rel else ""
+    commits_in_rel = int(latest_rel.get("commits_in_rel", 0)) if latest_rel else len(series)
+    latest_summary = str(latest_rel.get("summary") or "") if latest_rel else str(head_pt.get("subj") or "")
+    latest_title = _extract_release_headline(latest_summary)
+
+    prev_tag = str(prev_rel["tag"]) if prev_rel else ""
+    prev_sha = str(prev_rel["sha"]) if prev_rel else ""
+
+    rust_sloc = int(head_pt.get("rust_sloc", 0))
+    d_rust_sloc = int(latest_rel["d_rust_sloc"]) if latest_rel else 0
+    crates_count = int(head_pt.get("crates", 0))
+    unit_tests = int(head_pt.get("tests", 0))
+    d_unit_tests = int(latest_rel["d_tests"]) if latest_rel else 0
+    bdd_features = int(bdd_coverage.get("features", head_pt.get("bdd_features", 0)))
+    bdd_active = int(bdd_coverage.get("active_scenarios", head_pt.get("bdd_active_scenarios", 0)))
+    bdd_ignored = int(bdd_coverage.get("ignored_scenarios", head_pt.get("bdd_ignored_scenarios", 0)))
+    bdd_disabled = int(bdd_coverage.get("disabled_scenarios", head_pt.get("bdd_disabled_scenarios", 0)))
+    d_bdd_scenarios = int(latest_rel["d_bdd_scenarios"]) if latest_rel else 0
+    bdd_scen_kloc = float(bdd_coverage.get("scenarios_per_kloc", head_pt.get("bdd_scenarios_per_kloc", 0.0)))
+    distinct_tests = unit_tests + bdd_active
+    verif_pct = float(meta.get("verif_pct", 0.0))
+
+    avg_fn_cx = float(head_pt.get("avg_fn_cx", 0.0))
+    prev_avg_fn_cx = float(prev_pt.get("avg_fn_cx", avg_fn_cx)) if prev_pt else avg_fn_cx
+    d_avg_fn_cx = round(avg_fn_cx - prev_avg_fn_cx, 2)
+
+    max_prod_loc = int(head_pt.get("max_file_loc", 0))
+    max_prod_name = str(head_pt.get("max_file_name", ""))
+    d_max_prod_loc = int(latest_rel["d_max_file"]) if latest_rel else 0
+    prod_over_ceiling = sum(1 for f in top_prod_files if int(f.get("phys", 0)) > modularity_ceiling)
+    if max_prod_loc > modularity_ceiling and prod_over_ceiling == 0:
+        prod_over_ceiling = 1
+    max_bdd_loc = int(head_pt.get("max_bdd_loc", 0))
+    bdd_over_ceiling = sum(1 for f in top_bdd_files if int(f.get("phys", 0)) > modularity_ceiling)
+    if max_bdd_loc > modularity_ceiling and bdd_over_ceiling == 0:
+        bdd_over_ceiling = 1
+
+    reuse_pct = float(bdd_step_reuse.get("reuse_pct", 0.0))
+    prev_reuse_pct = float(prev_rel.get("bdd_step_reuse_pct", reuse_pct)) if prev_rel else reuse_pct
+    d_reuse_pct = round(reuse_pct - prev_reuse_pct, 1)
+    reuse_ratio = float(bdd_step_reuse.get("reuse_ratio", 0.0))
+    reused_steps = int(bdd_step_reuse.get("reused_steps", 0))
+    unique_steps = int(bdd_step_reuse.get("unique_steps", 0))
+    invocations = int(bdd_step_reuse.get("invocations", 0))
+    param_templates = int(bdd_step_reuse.get("parameterized_templates", 0))
+    param_invocations = int(bdd_step_reuse.get("parameterized_invocations", 0))
+    param_inv_share_pct = round(100.0 * param_invocations / invocations, 1) if invocations > 0 else 0.0
+
+    # Live 4-driver parity & LLVM coverage telemetry
+    bp = meta.get("bdd_parity") or {}
+    cov_latest = coverage_ledger.get("latest") if isinstance(coverage_ledger, dict) else None
+    cov_scen = (cov_latest.get("bdd_scenarios") or {}) if isinstance(cov_latest, dict) else {}
+    if cov_scen and cov_scen.get("mcp"):
+        parity = {
+            "drivers": list(cov_latest.get("drivers_executed") or ["in-process", "cli", "gui", "mcp"]),
+            "in_process": str(cov_scen.get("in_process") or bp.get("in_process") or f"{bdd_active}/{bdd_active}"),
+            "cli": str(cov_scen.get("cli") or bp.get("cli") or f"{bdd_active}/{bdd_active}"),
+            "gui": str(cov_scen.get("gui") or bp.get("gui") or f"{bdd_active}/{bdd_active}"),
+            "mcp": str(cov_scen.get("mcp")),
+            "total_executions": int(cov_scen.get("total_executions") or bp.get("total_executions") or 0),
+            "unsupported": int(bp.get("unsupported", 0)),
+        }
+    else:
+        parity = {
+            "drivers": ["in-process", "cli", "gui"],
+            "in_process": str(bp.get("in_process") or f"{bdd_active}/{bdd_active}"),
+            "cli": str(bp.get("cli") or f"{bdd_active}/{bdd_active}"),
+            "gui": str(bp.get("gui") or f"{bdd_active}/{bdd_active}"),
+            "mcp": None,
+            "total_executions": int(bp.get("total_executions") or 0),
+            "unsupported": int(bp.get("unsupported", 0)),
+        }
+
+    coverage_below_floor = _compute_coverage_below_floor(coverage_ledger, coverage_floor_pct)
+    modularity_prod_watch = _compute_modularity_watchlist(
+        top_prod_files, ceiling=modularity_ceiling, watch_floor=modularity_watch_floor
+    )
+    modularity_bdd_watch = _compute_modularity_watchlist(
+        top_bdd_files, ceiling=modularity_ceiling, watch_floor=modularity_watch_floor
+    )
+
+    cov_info: dict[str, Any] = {"available": False}
+    if isinstance(coverage_ledger, dict) and isinstance(cov_latest, dict):
+        scopes = cov_latest.get("scopes") or {}
+        c18 = scopes.get("core_18") or {}
+        a20 = scopes.get("all_20") or {}
+        c18_l = c18.get("lines") or {}
+        c18_b = c18.get("branches") or {}
+        a20_l = a20.get("lines") or {}
+        a20_b = a20.get("branches") or {}
+        crates_list = cov_latest.get("crates") or []
+        crates_total = len(crates_list)
+        crates_ge_floor = crates_total - len(coverage_below_floor)
+        verif_map = cov_latest.get("verification") or {}
+        verif_total = len(verif_map)
+        verif_passed = sum(1 for v in verif_map.values() if v is True)
+        prior_hist = _find_prior_coverage_history(coverage_ledger, prev_tag, prev_sha, latest_tag)
+        c18_l_pct = float((c18_l.get("combined") or {}).get("pct", 0.0))
+        c18_b_pct = float((c18_b.get("combined") or {}).get("pct", 0.0))
+        a20_l_pct = float((a20_l.get("combined") or {}).get("pct", 0.0))
+        a20_b_pct = float((a20_b.get("combined") or {}).get("pct", 0.0))
+        d_c18_l = d_c18_b = d_a20_l = d_a20_b = None
+        if isinstance(prior_hist, dict):
+            ph_c18 = prior_hist.get("core_18") or {}
+            ph_a20 = prior_hist.get("all_20") or {}
+            if "lines_pct" in ph_c18:
+                d_c18_l = round(c18_l_pct - float(ph_c18["lines_pct"]), 2)
+            if "branches_pct" in ph_c18:
+                d_c18_b = round(c18_b_pct - float(ph_c18["branches_pct"]), 2)
+            if "lines_pct" in ph_a20:
+                d_a20_l = round(a20_l_pct - float(ph_a20["lines_pct"]), 2)
+            if "branches_pct" in ph_a20:
+                d_a20_b = round(a20_b_pct - float(ph_a20["branches_pct"]), 2)
+        cov_info = {
+            "available": True,
+            "git_tag": str(cov_latest.get("git_tag") or ""),
+            "git_sha": str(cov_latest.get("git_sha") or ""),
+            "toolchain": str(cov_latest.get("toolchain") or ""),
+            "drivers_executed": list(cov_latest.get("drivers_executed") or []),
+            "core_18_lines_pct": c18_l_pct,
+            "core_18_lines_covered": int((c18_l.get("combined") or {}).get("covered", 0)),
+            "core_18_lines_total": int(c18_l.get("total", 0)),
+            "core_18_branches_pct": c18_b_pct,
+            "core_18_branches_covered": int((c18_b.get("combined") or {}).get("covered", 0)),
+            "core_18_branches_total": int(c18_b.get("total", 0)),
+            "all_20_lines_pct": a20_l_pct,
+            "all_20_lines_covered": int((a20_l.get("combined") or {}).get("covered", 0)),
+            "all_20_lines_total": int(a20_l.get("total", 0)),
+            "all_20_branches_pct": a20_b_pct,
+            "all_20_branches_covered": int((a20_b.get("combined") or {}).get("covered", 0)),
+            "all_20_branches_total": int(a20_b.get("total", 0)),
+            "d_core_18_lines_pp": d_c18_l,
+            "d_core_18_branches_pp": d_c18_b,
+            "d_all_20_lines_pp": d_a20_l,
+            "d_all_20_branches_pp": d_a20_b,
+            "prior_label": str(prior_hist.get("label") or prev_tag) if isinstance(prior_hist, dict) else prev_tag,
+            "crates_ge_floor": crates_ge_floor,
+            "crates_total": crates_total,
+            "verification_passed": verif_passed,
+            "verification_total": verif_total,
+            "history_count": len(coverage_ledger.get("history") or []),
+        }
+
+    # --- 1. Highlights Cards (4 cards) ---
+    phase_prefix = f"Phase {latest_phase}" if latest_phase is not None else "Latest Release"
+    ms_suffix = f" ({latest_ms_range})" if latest_ms_range and latest_ms_range != "\u2014" else ""
+    max_prod_base = max_prod_name.rsplit("/", 1)[-1] if max_prod_name else "\u2014"
+    prev_cmp = f" vs `{prev_tag}`" if prev_tag else ""
+
+    highlights: list[dict[str, Any]] = [
+        {
+            "title": f"{phase_prefix}{ms_suffix} \u00b7 {latest_title or latest_tag}",
+            "badge": f"{latest_tag} \u00b7 {_fmt_signed_int(d_rust_sloc)} SLOC",
+            "badge_status": "exceeded",
+            "accent": "#38bdf8",
+            "body": (
+                f"`{latest_tag}` (`{latest_sha}`, `{latest_date_utc or 'HEAD'}`) shipped across "
+                f"`{commits_in_rel}` commit(s) reaching `{rust_sloc:,}` Rust SLOC "
+                f"(`{_fmt_signed_int(d_rust_sloc)}`{prev_cmp}, `{crates_count}` workspace crates) and "
+                f"`{distinct_tests:,}` distinct tests (`{unit_tests:,}` `#[test]` "
+                f"[`{_fmt_signed_int(d_unit_tests)}`] + `{bdd_active:,}` Active BDD "
+                f"[`{_fmt_signed_int(d_bdd_scenarios)}`]) with `{verif_pct:.1f}%` verification SLOC."
+            ),
+            "show_parity_strip": False,
+        }
+    ]
+
+    if cov_info["available"]:
+        cov_badge_status = "exceeded" if len(coverage_below_floor) == 0 else "good"
+        cov_delta_txt = (
+            f" (`{_fmt_signed_pp(cov_info['d_core_18_lines_pp'])}` L / "
+            f"`{_fmt_signed_pp(cov_info['d_core_18_branches_pp'])}` B vs `{cov_info['prior_label']}`)"
+            if cov_info["d_core_18_lines_pp"] is not None
+            else ""
+        )
+        highlights.append(
+            {
+                "title": f"Live {len(cov_info['drivers_executed'])}-Backend LLVM Coverage (`{cov_info['git_tag'] or latest_tag}`)",
+                "badge": f"Core {cov_info['core_18_lines_pct']:.2f}% \u00b7 All {cov_info['all_20_lines_pct']:.2f}%",
+                "badge_status": cov_badge_status,
+                "accent": "#a78bfa",
+                "body": (
+                    f"Behavior-test-only coverage (`{cov_info['toolchain']}`) holds "
+                    f"`Core 18: {cov_info['core_18_lines_pct']:.2f}%` L "
+                    f"(`{cov_info['core_18_lines_covered']:,}/{cov_info['core_18_lines_total']:,}`) / "
+                    f"`{cov_info['core_18_branches_pct']:.2f}%` B{cov_delta_txt} and "
+                    f"`All 20: {cov_info['all_20_lines_pct']:.2f}%` L / `{cov_info['all_20_branches_pct']:.2f}%` B, "
+                    f"with `{cov_info['crates_ge_floor']}/{cov_info['crates_total']}` crates `>= {coverage_floor_pct:.1f}%`, "
+                    f"`{cov_info['verification_passed']}/{cov_info['verification_total']}` deduplication proofs (`0` double-counting), "
+                    f"and `{cov_info['history_count']}` history entries."
+                ),
+                "show_parity_strip": False,
+            }
+        )
+    else:
+        highlights.append(
+            {
+                "title": "Behavior-Test Coverage Ledger",
+                "badge": "Pending Capture",
+                "badge_status": "amber",
+                "accent": "#a78bfa",
+                "body": (
+                    "No committed `docs/bdd-coverage.json` snapshot found for this repository. "
+                    "Run `python3 scripts/bdd_coverage.py --update-ledger` to measure live 4-backend LLVM line and branch coverage."
+                ),
+                "show_parity_strip": False,
+            }
+        )
+
+    mod_badge_status = "good" if (prod_over_ceiling == 0 and bdd_over_ceiling == 0) else "warn"
+    highlights.append(
+        {
+            "title": "Modularity Ceiling & Cyclomatic Complexity",
+            "badge": f"{prod_over_ceiling} >2.5k \u00b7 Cx {avg_fn_cx:.2f}",
+            "badge_status": mod_badge_status,
+            "accent": "#34d399",
+            "body": (
+                f"Maintained `{prod_over_ceiling}` shipped production and `{bdd_over_ceiling}` `chip-bdd` files above "
+                f"the `{modularity_ceiling:,}`-LOC ceiling: largest shipped file `{max_prod_base}` sits at "
+                f"`{max_prod_loc:,}` LOC (`{_fmt_signed_int(d_max_prod_loc)}`{prev_cmp}, "
+                f"`{modularity_ceiling - max_prod_loc:,}` headroom; `-{float(meta.get('monolith_drop_pct', 0.0)):.1f}%` off peak). "
+                f"Workspace complexity holds at `avg_fn_cx {avg_fn_cx:.2f}` "
+                f"(`{d_avg_fn_cx:+.2f}`{prev_cmp}, watch ceiling `< {COMPLEXITY_WATCH_CEILING:.2f}`)."
+            ),
+            "show_parity_strip": False,
+        }
+    )
+
+    parity_ok = bdd_ignored == 0 and bdd_disabled == 0 and parity["unsupported"] == 0
+    driver_count = len(parity["drivers"])
+    highlights.append(
+        {
+            "title": f"Behavioral Suite, {driver_count}-Driver Parity, & Template Reuse",
+            "badge": f"{parity['total_executions']:,}/{parity['total_executions']:,} \u00b7 {bdd_ignored} @ignore",
+            "badge_status": "good" if parity_ok else "warn",
+            "accent": "#22c55e",
+            "body": (
+                f"`{bdd_active:,}` Active BDD scenarios across `{bdd_features}` `.feature` files "
+                f"(`{bdd_scen_kloc:.2f}` active scen/kLOC, `{bdd_ignored}` `@ignore`, `{bdd_disabled}` `@disabled`, "
+                f"`{parity['unsupported']}` NYS) with `{reused_steps:,}/{unique_steps:,}` canonical steps reused "
+                f"(`{reuse_pct:.1f}%`, `{reuse_ratio:.2f}\u00d7` across `{invocations:,}` invocations; "
+                f"`{param_templates}` parameterized templates matching `{param_invocations:,}` = `{param_inv_share_pct:.1f}%`)."
+            ),
+            "show_parity_strip": True,
+        }
+    )
+
+    # --- 2. Quantitative Engineering Health Scorecard ---
+    scorecard: list[dict[str, Any]] = []
+
+    # Row 1: Modularity ceiling
+    if prod_over_ceiling > 0 or bdd_over_ceiling > 0:
+        mod_st, mod_cls = "WATCH", "status-warn"
+    elif d_max_prod_loc < 0:
+        mod_st, mod_cls = "IMPROVED", "status-exceeded"
+    else:
+        mod_st, mod_cls = "PASS", "status-good"
+    scorecard.append(
+        {
+            "index": 1,
+            "metric": f"Modularity ceiling (`<= {modularity_ceiling:,}` LOC)",
+            "status": mod_st,
+            "status_class": mod_cls,
+            "detail": (
+                f"`{prod_over_ceiling}` prod & `{bdd_over_ceiling}` `chip-bdd` files `> {modularity_ceiling:,}` LOC; "
+                f"max prod `{max_prod_loc:,}` LOC (`{max_prod_base}`, `{_fmt_signed_int(d_max_prod_loc)}`{prev_cmp}); "
+                f"`{len(modularity_prod_watch)}` prod file(s) `>= {modularity_watch_floor:,}` LOC"
+            ),
+        }
+    )
+
+    # Row 2: Live 4-backend LLVM coverage
+    if not cov_info["available"]:
+        cov_st, cov_cls = "WATCH", "status-amber"
+        cov_detail = "Coverage ledger not loaded; run `scripts/bdd_coverage.py --update-ledger`"
+    else:
+        c18_l_pct = cov_info["core_18_lines_pct"]
+        if c18_l_pct >= coverage_floor_pct and len(coverage_below_floor) == 0:
+            cov_st, cov_cls = "PASS", "status-good"
+        elif c18_l_pct >= coverage_floor_pct:
+            cov_st, cov_cls = "WATCH", "status-amber"
+        else:
+            cov_st, cov_cls = "WATCH", "status-warn"
+        delta_part = (
+            f" (`{_fmt_signed_pp(cov_info['d_core_18_lines_pp'])}` L / `{_fmt_signed_pp(cov_info['d_core_18_branches_pp'])}` B)"
+            if cov_info["d_core_18_lines_pp"] is not None
+            else ""
+        )
+        cov_detail = (
+            f"Core 18 `{c18_l_pct:.2f}%` L / `{cov_info['core_18_branches_pct']:.2f}%` B{delta_part}; "
+            f"All 20 `{cov_info['all_20_lines_pct']:.2f}%` L / `{cov_info['all_20_branches_pct']:.2f}%` B; "
+            f"`{cov_info['crates_ge_floor']}/{cov_info['crates_total']}` crates `>= {coverage_floor_pct:.1f}%`"
+        )
+    scorecard.append(
+        {
+            "index": 2,
+            "metric": f"Live LLVM behavior coverage (`>= {coverage_floor_pct:.1f}%` floor)",
+            "status": cov_st,
+            "status_class": cov_cls,
+            "detail": cov_detail,
+        }
+    )
+
+    # Row 3: BDD behavioral suite & step reuse
+    if not parity_ok:
+        bdd_st, bdd_cls = "WATCH", "status-warn"
+    elif d_bdd_scenarios > 0 or d_reuse_pct > 0:
+        bdd_st, bdd_cls = "IMPROVED", "status-exceeded"
+    else:
+        bdd_st, bdd_cls = "PASS", "status-good"
+    scorecard.append(
+        {
+            "index": 3,
+            "metric": "BDD behavioral suite & template reuse",
+            "status": bdd_st,
+            "status_class": bdd_cls,
+            "detail": (
+                f"`{bdd_active:,}` active (`{_fmt_signed_int(d_bdd_scenarios)}`{prev_cmp}), "
+                f"`{bdd_ignored}` `@ignore`, `{bdd_disabled}` `@disabled`, "
+                f"`{parity['total_executions']:,}/{parity['total_executions']:,}` {driver_count}-driver parity; "
+                f"reuse `{reuse_pct:.1f}%` (`{_fmt_signed_pp(d_reuse_pct, 1)}`, `{reuse_ratio:.2f}\u00d7`, `{param_templates}` templates)"
+            ),
+        }
+    )
+
+    # Row 4: Cyclomatic complexity & verification density
+    if avg_fn_cx >= COMPLEXITY_WATCH_CEILING:
+        cx_st, cx_cls = "WATCH", "status-warn"
+    elif d_avg_fn_cx < -0.005:
+        cx_st, cx_cls = "IMPROVED", "status-exceeded"
+    else:
+        cx_st, cx_cls = "HOLD", "status-good"
+    scorecard.append(
+        {
+            "index": 4,
+            "metric": f"Cyclomatic complexity (`< {COMPLEXITY_WATCH_CEILING:.2f}` ceiling)",
+            "status": cx_st,
+            "status_class": cx_cls,
+            "detail": (
+                f"`avg_fn_cx {avg_fn_cx:.2f}` (`{d_avg_fn_cx:+.2f}`{prev_cmp}); "
+                f"`{distinct_tests:,}` distinct tests (`{unit_tests:,}` `#[test]` + `{bdd_active:,}` BDD, `{verif_pct:.1f}%` verif SLOC)"
+            ),
+        }
+    )
+
+    # Row 5: Release verification & proof hygiene
+    proofs_ok = (
+        cov_info["available"]
+        and cov_info["verification_total"] > 0
+        and cov_info["verification_passed"] == cov_info["verification_total"]
+    )
+    hyg_st = "PASS" if (proofs_ok and parity_ok) else "WATCH"
+    hyg_cls = "status-good" if hyg_st == "PASS" else "status-amber"
+    proof_txt = (
+        f"`{cov_info['verification_passed']}/{cov_info['verification_total']}` LLVM dedup proofs (`0` double-counting)"
+        if cov_info["available"]
+        else "coverage ledger pending"
+    )
+    scorecard.append(
+        {
+            "index": 5,
+            "metric": "Release & telemetry hygiene gates",
+            "status": hyg_st,
+            "status_class": hyg_cls,
+            "detail": (
+                f"{proof_txt}; `0` external CDN deps; `--check-step-stats-parity`, "
+                f"`--check-coverage-ledger`, & `bdd-step-graph.html --check` enforced; "
+                f"`{len(backlog_priorities)}` `BACKLOG.md` categories synced"
+            ),
+        }
+    )
+
+    # --- 3. Dynamic Next-Phase Recommendations (4 cards) ---
+    recommendations: list[dict[str, Any]] = []
+
+    # Separate product backlog categories from the Test Improvements category
+    test_cat = next(
+        (c for c in backlog_priorities if "test" in c["category"].lower()),
+        None,
+    )
+    product_cats = [c for c in backlog_priorities if c is not test_cat]
+
+    # Card 1: Next Scheduled Backlog Priorities (live from BACKLOG.md)
+    top_product = product_cats[:2]
+    backlog_bullets: list[str] = []
+    for cat in top_product:
+        sub_titles = [it["title"] for it in cat["items"][:4]]
+        if sub_titles:
+            backlog_bullets.append(f"{cat['category']}: {' · '.join(sub_titles)}")
+        else:
+            backlog_bullets.append(cat["category"])
+    if len(product_cats) >= 3:
+        backlog_bullets.append(f"Next up: {product_cats[2]['category']}")
+    if test_cat is not None:
+        backlog_bullets.append(f"Quality track: {test_cat['category']} ({len(test_cat['items'])} item(s))")
+
+    if top_product:
+        backlog_body = (
+            f"Parsed directly from `BACKLOG.md` ({len(backlog_priorities)} priority-ordered categories). "
+            f"Top unscheduled tracks ready for planning on top of the `{bdd_active:,}`-scenario "
+            f"`{driver_count}`-driver safety net:"
+        )
+    else:
+        backlog_body = (
+            "No unscheduled `BACKLOG.md` categories detected; add priority-ordered tracks to `BACKLOG.md` "
+            "to populate upcoming phase recommendations automatically."
+        )
+    recommendations.append(
+        {
+            "index": 1,
+            "kind": "backlog",
+            "title": "Next Scheduled Backlog Priorities (from `BACKLOG.md`)",
+            "body": backlog_body,
+            "bullets": backlog_bullets,
+        }
+    )
+
+    # Card 2: Crates Below 80.0% Behavior-Test Line Coverage (live from docs/bdd-coverage.json)
+    if not cov_info["available"]:
+        cov_rec_title = f"Capture Live LLVM Behavior-Test Coverage (`>= {coverage_floor_pct:.1f}%` Floor)"
+        cov_rec_body = (
+            "Run `python3 scripts/bdd_coverage.py --update-ledger` to populate per-crate line and branch "
+            "coverage watchlists automatically."
+        )
+        cov_bullets: list[str] = []
+    elif not coverage_below_floor:
+        cov_rec_title = f"All {cov_info['crates_total']} Workspace Crates Hold `>= {coverage_floor_pct:.1f}%` Line Coverage"
+        tightest = sorted(
+            cov_latest.get("crates") or [],
+            key=lambda c: (float(((c.get("lines") or {}).get("combined") or {}).get("pct", 0.0)), str(c.get("name", ""))),
+        )[:4]
+        cov_rec_body = (
+            f"Every workspace crate exceeds the `{coverage_floor_pct:.1f}%` behavior-test line floor "
+            f"(`Core 18: {cov_info['core_18_lines_pct']:.2f}%` L / `{cov_info['core_18_branches_pct']:.2f}%` B). "
+            "Protect the tightest-margin crates and keep lifting branch coverage toward `65%+`:"
+        )
+        cov_bullets = [
+            f"`{c['name']}`: `{float(c['lines']['combined']['pct']):.2f}%` L "
+            f"(`{int(c['lines']['total']) - int(c['lines']['combined']['covered']):,}` missed lines, "
+            f"`{float(c['branches']['combined']['pct']):.2f}%` B)"
+            for c in tightest
+        ]
+    else:
+        cov_rec_title = (
+            f"{len(coverage_below_floor)} Crate(s) Below `{coverage_floor_pct:.1f}%` Behavior-Test Line Coverage"
+        )
+        cov_rec_body = (
+            f"Pulled live from `docs/bdd-coverage.json` (`Core 18: {cov_info['core_18_lines_pct']:.2f}%` L / "
+            f"`{cov_info['core_18_branches_pct']:.2f}%` B; `{cov_info['crates_ge_floor']}/{cov_info['crates_total']}` "
+            f"`>= {coverage_floor_pct:.1f}%`). Sorted lowest-first so future phases close the largest honest gaps first:"
+        )
+        cov_bullets = [
+            f"`{c['crate']}`: `{c['lines_pct']:.2f}%` L (`-{c['gap_pp']:.2f} pp` to floor, "
+            f"`{c['missed_lines']:,}` missed lines, `{c['branches_pct']:.2f}%` B)"
+            for c in coverage_below_floor
+        ]
+    recommendations.append(
+        {
+            "index": 2,
+            "kind": "coverage",
+            "title": cov_rec_title,
+            "body": cov_rec_body,
+            "bullets": cov_bullets,
+        }
+    )
+
+    # Card 3: Modularity Watchlist (Production files >= 2,250 LOC)
+    if modularity_prod_watch:
+        mod_rec_title = (
+            f"Modularity Watchlist: {len(modularity_prod_watch)} Production File(s) `>= {modularity_watch_floor:,}` LOC"
+        )
+        mod_rec_body = (
+            f"Pulled live from `top_prod_files` (`{prod_over_ceiling}` files above `{modularity_ceiling:,}` LOC). "
+            "Split these ceiling-adjacent production files into sibling submodules before adding new features to them:"
+        )
+        mod_bullets = [
+            f"`{f['path']}`: `{f['phys']:,}` LOC ("
+            + (
+                f"`{f['headroom']:,}` LOC headroom before `{modularity_ceiling:,}`"
+                if f["headroom"] >= 0
+                else f"`+{abs(f['headroom']):,}` LOC OVER `{modularity_ceiling:,}` ceiling!"
+            )
+            + ")"
+            for f in modularity_prod_watch
+        ]
+    else:
+        mod_rec_title = f"Modularity Watchlist Clear (`0` Production Files `>= {modularity_watch_floor:,}` LOC)"
+        mod_rec_body = (
+            f"All shipped production files sit comfortably below `{modularity_watch_floor:,}` LOC "
+            f"(largest: `{max_prod_name or 'none'}` at `{max_prod_loc:,}` LOC, "
+            f"`{modularity_ceiling - max_prod_loc:,}` LOC headroom below `{modularity_ceiling:,}`)."
+        )
+        mod_bullets = []
+    if modularity_bdd_watch:
+        top_bdd_str = ", ".join(
+            f"`{f['path'].rsplit('/', 1)[-1]}` (`{f['phys']:,}` LOC)"
+            for f in modularity_bdd_watch[:3]
+        )
+        mod_bullets.append(
+            f"`chip-bdd` harness watch (`{len(modularity_bdd_watch)}` file(s) `>= {modularity_watch_floor:,}` LOC): {top_bdd_str}"
+        )
+    recommendations.append(
+        {
+            "index": 3,
+            "kind": "modularity",
+            "title": mod_rec_title,
+            "body": mod_rec_body,
+            "bullets": mod_bullets,
+        }
+    )
+
+    # Card 4: BDD Quality, User-Accessibility, & Coverage Leverage
+    bdd_bullets: list[str] = [
+        f"Live step reuse: `{reused_steps:,}/{unique_steps:,}` (`{reuse_pct:.1f}%`, `{reuse_ratio:.2f}\u00d7`) "
+        f"with `{param_templates}` parameterized templates matching `{param_invocations:,}/{invocations:,}` (`{param_inv_share_pct:.1f}%`) invocations"
+    ]
+    if test_cat is not None:
+        for item in test_cat["items"][:4]:
+            bdd_bullets.append(item["title"])
+    recommendations.append(
+        {
+            "index": 4,
+            "kind": "bdd_quality",
+            "title": "BDD Quality, User-Accessibility, & Coverage Leverage",
+            "body": (
+                f"Keep `{bdd_active:,}` Active scenarios at `0 @ignore` / `0` NYS under the behavior testing rules "
+                "(`behavior/RULES.md`) while executing the Test Improvements queue from `BACKLOG.md`:"
+            ),
+            "bullets": bdd_bullets,
+        }
+    )
+
+    return {
+        "latest_release": {
+            "tag": latest_tag,
+            "phase": latest_phase,
+            "next_phase": next_phase,
+            "sha": latest_sha,
+            "date_utc": latest_date_utc,
+            "ms_range": latest_ms_range,
+            "commits_in_rel": commits_in_rel,
+            "title": latest_title,
+            "summary": latest_summary,
+            "previous_tag": prev_tag,
+            "previous_sha": prev_sha,
+            "rust_sloc": rust_sloc,
+            "d_rust_sloc": d_rust_sloc,
+            "crates": crates_count,
+            "tests": unit_tests,
+            "d_tests": d_unit_tests,
+            "distinct_tests": distinct_tests,
+            "verif_pct": verif_pct,
+            "bdd_features": bdd_features,
+            "bdd_active_scenarios": bdd_active,
+            "d_bdd_scenarios": d_bdd_scenarios,
+            "bdd_ignored_scenarios": bdd_ignored,
+            "bdd_disabled_scenarios": bdd_disabled,
+            "bdd_scenarios_per_kloc": bdd_scen_kloc,
+            "avg_fn_cx": avg_fn_cx,
+            "d_avg_fn_cx": d_avg_fn_cx,
+            "max_prod_file_loc": max_prod_loc,
+            "max_prod_file_name": max_prod_name,
+            "d_max_prod_file_loc": d_max_prod_loc,
+            "prod_over_ceiling": prod_over_ceiling,
+            "max_bdd_file_loc": max_bdd_loc,
+            "bdd_over_ceiling": bdd_over_ceiling,
+            "reuse_pct": reuse_pct,
+            "d_reuse_pct": d_reuse_pct,
+            "reuse_ratio": reuse_ratio,
+            "reused_steps": reused_steps,
+            "unique_steps": unique_steps,
+            "invocations": invocations,
+            "parameterized_templates": param_templates,
+            "parameterized_invocations": param_invocations,
+            "parity": parity,
+            "coverage": cov_info,
+        },
+        "highlights": highlights,
+        "scorecard": scorecard,
+        "watchlists": {
+            "coverage_floor_pct": coverage_floor_pct,
+            "coverage_below_floor": coverage_below_floor,
+            "modularity_ceiling": modularity_ceiling,
+            "modularity_watch_floor": modularity_watch_floor,
+            "modularity_prod": modularity_prod_watch,
+            "modularity_bdd": modularity_bdd_watch,
+            "backlog_categories": [
+                {
+                    "category": c["category"],
+                    "items": [it["title"] for it in c["items"]],
+                }
+                for c in backlog_priorities
+            ],
+        },
+        "recommendations": recommendations,
+    }
+
+
+def check_recommendations_freshness(
+    html_path: Path,
+    coverage_ledger: dict[str, Any] | None,
+    backlog_path: Path,
+) -> list[str]:
+    """Verify `docs/progression.html` embeds fresh, dynamic `DATA.recommendations` matching live artifacts."""
+    violations: list[str] = []
+    if not html_path.is_file():
+        return [f"Progression HTML not found at {html_path}"]
+    html_text = html_path.read_text(encoding="utf-8")
+
+    # Strip the single-line `const DATA = {...};` payload before checking static HTML markup
+    static_html = re.sub(r"^const DATA = \{.*\};$", "", html_text, count=1, flags=re.M)
+    if 'id="recommendations-panel"' not in static_html:
+        violations.append('Missing dynamic container `id="recommendations-panel"` in progression HTML')
+    if "renderRecommendations" not in static_html:
+        violations.append("Missing client-side `renderRecommendations` renderer in progression HTML")
+    stale_hit = RE_STALE_RECOMMENDATIONS_HTML.search(static_html)
+    if stale_hit:
+        violations.append(f"Found stale hardcoded recommendations markup in progression HTML: {stale_hit.group(0)!r}")
+
+    m = re.search(r"^const DATA = (\{.*\});$", html_text, re.M)
+    if not m:
+        violations.append("Missing `const DATA = {...};` JSON block in progression HTML")
+        return violations
+    try:
+        data = json.loads(m.group(1))
+    except json.JSONDecodeError as exc:
+        violations.append(f"Invalid `const DATA` JSON in progression HTML: {exc}")
+        return violations
+
+    recs = data.get("recommendations")
+    if not isinstance(recs, dict):
+        violations.append("Missing or non-object `DATA.recommendations` in progression HTML")
+        return violations
+
+    latest_rel = recs.get("latest_release")
+    if not isinstance(latest_rel, dict):
+        violations.append("Missing `DATA.recommendations.latest_release`")
+        return violations
+
+    meta_latest_tag = str((data.get("meta") or {}).get("latest_tag") or "")
+    rec_tag = str(latest_rel.get("tag") or "")
+    if not rec_tag:
+        violations.append("`DATA.recommendations.latest_release.tag` is empty")
+    elif meta_latest_tag and rec_tag != meta_latest_tag:
+        violations.append(
+            f"`DATA.recommendations.latest_release.tag` ({rec_tag!r}) != `DATA.meta.latest_tag` ({meta_latest_tag!r})"
+        )
+
+    expected_phase = parse_phase_from_tag(rec_tag)
+    if expected_phase is not None:
+        if latest_rel.get("phase") != expected_phase:
+            violations.append(
+                f"`DATA.recommendations.latest_release.phase` ({latest_rel.get('phase')!r}) != {expected_phase}"
+            )
+        if latest_rel.get("next_phase") != expected_phase + 1:
+            violations.append(
+                f"`DATA.recommendations.latest_release.next_phase` ({latest_rel.get('next_phase')!r}) != {expected_phase + 1}"
+            )
+
+    if isinstance(coverage_ledger, dict) and isinstance(coverage_ledger.get("latest"), dict):
+        cov_tag = str(coverage_ledger["latest"].get("git_tag") or "")
+        if cov_tag and rec_tag != cov_tag:
+            violations.append(
+                f"`DATA.recommendations.latest_release.tag` ({rec_tag!r}) != coverage ledger git_tag ({cov_tag!r})"
+            )
+
+    if not isinstance(recs.get("highlights"), list) or len(recs["highlights"]) < 3:
+        violations.append("`DATA.recommendations.highlights` must contain at least 3 cards")
+    if not isinstance(recs.get("scorecard"), list) or len(recs["scorecard"]) < 4:
+        violations.append("`DATA.recommendations.scorecard` must contain at least 4 rows")
+    if not isinstance(recs.get("recommendations"), list) or len(recs["recommendations"]) < 4:
+        violations.append("`DATA.recommendations.recommendations` must contain at least 4 items")
+
+    watchlists = recs.get("watchlists")
+    if not isinstance(watchlists, dict):
+        violations.append("Missing `DATA.recommendations.watchlists`")
+        return violations
+
+    # Verify live coverage watchlist matches coverage_ledger
+    if isinstance(coverage_ledger, dict):
+        floor_pct = float(watchlists.get("coverage_floor_pct", COVERAGE_FLOOR_PCT))
+        expected_cov_watch = _compute_coverage_below_floor(coverage_ledger, floor_pct)
+        actual_cov_watch = watchlists.get("coverage_below_floor")
+        if actual_cov_watch != expected_cov_watch:
+            violations.append(
+                "Stale `DATA.recommendations.watchlists.coverage_below_floor` vs live coverage ledger "
+                f"(embedded={[c.get('crate') for c in (actual_cov_watch or [])]}, "
+                f"expected={[c['crate'] for c in expected_cov_watch]})"
+            )
+
+    # Verify modularity watchlist matches DATA.top_prod_files
+    expected_mod_watch = _compute_modularity_watchlist(
+        data.get("top_prod_files") or [],
+        ceiling=int(watchlists.get("modularity_ceiling", MODULARITY_CEILING_LOC)),
+        watch_floor=int(watchlists.get("modularity_watch_floor", MODULARITY_WATCH_FLOOR_LOC)),
+    )
+    if watchlists.get("modularity_prod") != expected_mod_watch:
+        violations.append("Stale `DATA.recommendations.watchlists.modularity_prod` vs `DATA.top_prod_files`")
+
+    # Verify live BACKLOG.md priorities match embedded watchlists.backlog_categories
+    if backlog_path.is_file():
+        expected_backlog = [
+            {"category": c["category"], "items": [it["title"] for it in c["items"]]}
+            for c in parse_backlog_priorities(backlog_path)
+        ]
+        if watchlists.get("backlog_categories") != expected_backlog:
+            violations.append(
+                f"Stale `DATA.recommendations.watchlists.backlog_categories` vs live {backlog_path.name} "
+                "(re-run `python3 scripts/update_progression.py --update-html`)"
+            )
+
+    return violations
+
+
 def build_progression_data(
     repo_dir: Path,
     ref: str,
     html_path: Path,
     ledger: dict[str, Any] | None = None,
     coverage_ledger: dict[str, Any] | None = None,
+    backlog_path: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if coverage_ledger is not None:
         validate_coverage_ledger(coverage_ledger)
@@ -3970,6 +4906,20 @@ def build_progression_data(
         for phys, sloc, fn, _, path in head_details.get("bdd_files", [])[:6]
     ]
 
+    effective_backlog_path = backlog_path if backlog_path is not None else (repo_dir / "BACKLOG.md")
+    backlog_priorities = parse_backlog_priorities(effective_backlog_path)
+    recommendations = build_recommendations_snapshot(
+        series=series,
+        releases=releases,
+        meta=meta,
+        bdd_coverage=bdd_coverage,
+        bdd_step_reuse=bdd_step_reuse,
+        coverage_ledger=coverage_ledger,
+        top_prod_files=top_prod_files,
+        top_bdd_files=top_bdd_files,
+        backlog_priorities=backlog_priorities,
+    )
+
     data = {
         "meta": meta,
         "bdd_step_reuse": bdd_step_reuse,
@@ -3980,6 +4930,7 @@ def build_progression_data(
         "token_usage": token_usage,
         "top_prod_files": top_prod_files,
         "top_bdd_files": top_bdd_files,
+        "recommendations": recommendations,
         "top_crates": top_crates,
         "other_crates": other_crates,
         "all_crates": all_crates,
@@ -4199,7 +5150,17 @@ def main() -> int:
     parser.add_argument(
         "--check-coverage-ledger",
         action="store_true",
-        help="Validate --coverage-ledger schema and non-double-counting invariants offline without modifying files",
+        help="Validate --coverage-ledger schema, non-double-counting invariants, and embedded recommendations freshness offline without modifying files",
+    )
+    parser.add_argument(
+        "--check-recommendations",
+        action="store_true",
+        help="Validate that --html embeds fresh, live-synced DATA.recommendations matching --coverage-ledger and --backlog without modifying files",
+    )
+    parser.add_argument(
+        "--backlog",
+        default="BACKLOG.md",
+        help="Path to BACKLOG.md parsed for dynamic next-phase recommendations (default: BACKLOG.md)",
     )
     parser.add_argument(
         "--antigravity-dir",
@@ -4256,8 +5217,10 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_dir = Path(args.repo).resolve()
+    html_path = (repo_dir / args.html).resolve() if not os.path.isabs(args.html) else Path(args.html)
+    backlog_path = (repo_dir / args.backlog).resolve() if not os.path.isabs(args.backlog) else Path(args.backlog)
 
-    if args.check_step_stats_parity or args.check_coverage_ledger:
+    if args.check_step_stats_parity or args.check_coverage_ledger or args.check_recommendations:
         check_rc = 0
         if args.check_step_stats_parity:
             stats_json_path = Path(args.bdd_stats_json).resolve() if args.bdd_stats_json else None
@@ -4286,12 +5249,15 @@ def main() -> int:
                     print(f"  ... and {len(diffs) - 40} more mismatch(es)", file=sys.stderr)
                 check_rc = 1
 
+        validated_cov: dict[str, Any] | None = None
+        cov_path = (
+            (repo_dir / args.coverage_ledger).resolve()
+            if not os.path.isabs(args.coverage_ledger)
+            else Path(args.coverage_ledger)
+        )
+        default_repo_cov_path = (repo_dir / "docs" / "bdd-coverage.json").resolve()
+
         if args.check_coverage_ledger:
-            cov_path = (
-                (repo_dir / args.coverage_ledger).resolve()
-                if not os.path.isabs(args.coverage_ledger)
-                else Path(args.coverage_ledger)
-            )
             if not cov_path.is_file():
                 print(f"FAIL: BDD coverage ledger not found at {cov_path}", file=sys.stderr)
                 check_rc = 1
@@ -4317,6 +5283,7 @@ def main() -> int:
                             print(f"  ... and {len(violations) - 40} more violation(s)", file=sys.stderr)
                         check_rc = 1
                     else:
+                        validated_cov = raw_cov
                         cov_latest = raw_cov["latest"]
                         print(
                             f"PASS: BDD coverage ledger verified ({cov_path.name}, schema v{raw_cov['schema_version']}, "
@@ -4325,9 +5292,45 @@ def main() -> int:
                         )
                         for line in format_coverage_ledger_summary_lines(raw_cov):
                             print(line)
+
+        should_check_recs = args.check_recommendations or (
+            args.check_coverage_ledger
+            and validated_cov is not None
+            and cov_path == default_repo_cov_path
+            and html_path.is_file()
+        )
+        if should_check_recs:
+            cov_for_recs = validated_cov
+            if cov_for_recs is None and cov_path.is_file():
+                try:
+                    cov_for_recs = load_coverage_ledger(cov_path)
+                except ValueError as exc:
+                    print(f"FAIL: Unable to validate coverage ledger {cov_path}: {exc}", file=sys.stderr)
+                    check_rc = 1
+                    cov_for_recs = None
+            rec_violations = check_recommendations_freshness(html_path, cov_for_recs, backlog_path)
+            if rec_violations:
+                print(
+                    f"FAIL: Progression recommendations freshness check found {len(rec_violations)} issue(s):",
+                    file=sys.stderr,
+                )
+                for v in rec_violations[:40]:
+                    print(f"  - {v}", file=sys.stderr)
+                check_rc = 1
+            else:
+                embedded = load_existing_data(html_path).get("recommendations") or {}
+                lr = embedded.get("latest_release") or {}
+                wl = embedded.get("watchlists") or {}
+                next_ph = lr.get("next_phase")
+                next_lbl = f"Phase {next_ph}+" if next_ph is not None else "Next Phase"
+                print(
+                    f"PASS: Progression recommendations verified ({lr.get('tag') or '-'} -> {next_lbl}, "
+                    f"backlog={len(wl.get('backlog_categories') or [])} categories, "
+                    f"cov<80%={len(wl.get('coverage_below_floor') or [])} crates, "
+                    f"mod>=2250={len(wl.get('modularity_prod') or [])} prod files)"
+                )
         return check_rc
 
-    html_path = (repo_dir / args.html).resolve() if not os.path.isabs(args.html) else Path(args.html)
     ledger_path = (repo_dir / args.ledger).resolve() if not os.path.isabs(args.ledger) else Path(args.ledger)
     coverage_ledger_path = (
         (repo_dir / args.coverage_ledger).resolve()
@@ -4365,6 +5368,7 @@ def main() -> int:
         html_path,
         ledger=ledger,
         coverage_ledger=coverage_ledger,
+        backlog_path=backlog_path,
     )
 
     if args.json_out:
