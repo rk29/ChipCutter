@@ -5,6 +5,7 @@
 //! schemas, validation, JSON outputs, and diagnostics stay 100% identical.
 
 pub mod backplot;
+pub(crate) mod inspect_measure;
 pub(crate) mod nesting_patterns;
 pub(crate) mod ops_pipeline;
 pub(crate) mod project_cad;
@@ -14,7 +15,7 @@ pub(crate) mod tools_profiles;
 pub(crate) mod workholding_helpers;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
 };
 
@@ -30,6 +31,7 @@ use chip_project::{
     ProjectDocument, ProjectSession, TempExtractGuard, ToolpathCache, compose_setup_cad_document,
     load_project_or_chipz, load_project_part_cads,
 };
+use chip_sim::SetupSimulationResult;
 use chip_tools::{
     ProjectMaterialSelection, Tool, ToolLibrary, builtin_workpiece_material_by_id,
     default_global_tool_library_path, load_user_global_tool_library_from,
@@ -184,6 +186,9 @@ pub struct McpSessionState {
     pub session: ProjectSession,
     pub assets: LoadedCadAssets,
     pub toolpath_cache: ToolpathCache,
+    /// Per-setup cached simulation results keyed by `Setup.id`, populated by `simulate` and
+    /// invalidated automatically whenever project/setup/operation/stock/WCS/geometry state mutates.
+    pub sim_results: BTreeMap<String, SetupSimulationResult>,
     pub context: McpSessionContext,
     pub(crate) _chipz_temp_guard: Option<TempExtractGuard>,
 }
@@ -200,6 +205,7 @@ impl McpSessionState {
             session: ProjectSession::new(proj),
             assets: LoadedCadAssets::default(),
             toolpath_cache: ToolpathCache::new(256),
+            sim_results: BTreeMap::new(),
             context: McpSessionContext {
                 project_path: None,
                 project_dir: None,
@@ -236,6 +242,7 @@ impl McpSessionState {
         }
         self.session.replace_document(loaded.proj);
         self.toolpath_cache = ToolpathCache::new(256);
+        self.sim_results.clear();
         self.context.project_path = Some(path.to_path_buf());
         self.context.project_dir = dir;
         self._chipz_temp_guard = loaded._guard;
@@ -243,20 +250,177 @@ impl McpSessionState {
     }
 }
 
-/// Stateless dispatcher executing all 53 core CAM tools and 9 resource endpoints against
-/// `(&mut ProjectSession, &mut LoadedCadAssets, &mut ToolpathCache, &mut McpSessionContext)`.
+/// Computes the set of setup IDs (starting from `seed_setup_id`) transitively impacted by a setup
+/// or operation mutation via `carryover_from_setup_id`.
+fn collect_setup_and_carryover_dependents(
+    project: &ProjectDocument,
+    seed_setup_id: &str,
+) -> Vec<String> {
+    let mut visited = Vec::new();
+    let mut queue = VecDeque::new();
+    visited.push(seed_setup_id.to_string());
+    queue.push_back(seed_setup_id.to_string());
+    while let Some(cur) = queue.pop_front() {
+        for s in &project.setups {
+            if s.carryover_from_setup_id.as_deref() == Some(cur.as_str())
+                && !visited.iter().any(|v| v == &s.id)
+            {
+                visited.push(s.id.clone());
+                queue.push_back(s.id.clone());
+            }
+        }
+    }
+    visited
+}
+
+enum SimInvalidationPlan {
+    None,
+    All,
+    Setups(Vec<String>),
+}
+
+fn plan_sim_invalidation(
+    project: &ProjectDocument,
+    name: &str,
+    args: &Value,
+) -> SimInvalidationPlan {
+    let action = arg_str(args, "action").unwrap_or("");
+    match name {
+        "project_new" | "project_open" => SimInvalidationPlan::All,
+        "samples_manage" if action.eq_ignore_ascii_case("load") => SimInvalidationPlan::All,
+        "project_set_properties" | "cad_import_mesh" | "cad_import_2d" | "workholding_wizard" => {
+            SimInvalidationPlan::All
+        }
+        "project_swap_machine" if !arg_bool(args, "dry_run").unwrap_or(false) => {
+            SimInvalidationPlan::All
+        }
+        "project_models" if !action.eq_ignore_ascii_case("list") => SimInvalidationPlan::All,
+        "sketch_manage" if !matches!(action, "inspect" | "extract_features") => {
+            SimInvalidationPlan::All
+        }
+        "keepout_manage" if !action.eq_ignore_ascii_case("list") => SimInvalidationPlan::All,
+        "tools_manage" if !action.eq_ignore_ascii_case("inspect") => SimInvalidationPlan::All,
+        "advisor_fix" => {
+            if let Some(sf) = arg_str(args, "setup")
+                && let Ok(si) = find_setup_index(project, Some(sf))
+            {
+                SimInvalidationPlan::Setups(collect_setup_and_carryover_dependents(
+                    project,
+                    &project.setups[si].id,
+                ))
+            } else {
+                SimInvalidationPlan::All
+            }
+        }
+        "setup_manage" => {
+            if matches!(
+                action,
+                "remove" | "reorder" | "set_target_bodies" | "set_carryover"
+            ) {
+                if let Ok(si) = find_setup_index(project, arg_str(args, "setup")) {
+                    SimInvalidationPlan::Setups(collect_setup_and_carryover_dependents(
+                        project,
+                        &project.setups[si].id,
+                    ))
+                } else {
+                    SimInvalidationPlan::All
+                }
+            } else {
+                SimInvalidationPlan::None
+            }
+        }
+        "op_add" => {
+            if let Ok(si) = find_setup_index(project, arg_str(args, "setup")) {
+                SimInvalidationPlan::Setups(collect_setup_and_carryover_dependents(
+                    project,
+                    &project.setups[si].id,
+                ))
+            } else {
+                SimInvalidationPlan::All
+            }
+        }
+        "op_edit" | "op_select" | "op_manage" => {
+            if let Some(op_sel) = arg_str(args, "op")
+                && let Ok((si, _)) = find_op_indices(project, op_sel, arg_str(args, "setup"))
+            {
+                SimInvalidationPlan::Setups(collect_setup_and_carryover_dependents(
+                    project,
+                    &project.setups[si].id,
+                ))
+            } else {
+                SimInvalidationPlan::All
+            }
+        }
+        "setup_set_stock"
+        | "setup_set_wcs"
+        | "setup_set_model_pose"
+        | "setup_set_part_pose"
+        | "setup_arrange_parts"
+        | "setup_align_parts"
+        | "setup_pattern_parts"
+        | "setup_nest_sheet"
+        | "setup_set_rotary"
+        | "workholding_add"
+        | "workholding_remove" => {
+            if name == "setup_pattern_parts" && action.eq_ignore_ascii_case("list") {
+                return SimInvalidationPlan::None;
+            }
+            let sf = arg_str(args, "setup").or_else(|| arg_str(args, "setup_id"));
+            if let Ok(si) = find_setup_index(project, sf) {
+                SimInvalidationPlan::Setups(collect_setup_and_carryover_dependents(
+                    project,
+                    &project.setups[si].id,
+                ))
+            } else {
+                SimInvalidationPlan::All
+            }
+        }
+        _ => SimInvalidationPlan::None,
+    }
+}
+
+/// Stateless dispatcher executing all 56 core CAM tools and 9 resource endpoints against
+/// `(&mut ProjectSession, &mut LoadedCadAssets, &mut ToolpathCache, &mut BTreeMap<String, SetupSimulationResult>, &mut McpSessionContext)`.
 pub struct McpSessionExecutor;
 
 impl McpSessionExecutor {
-    /// Executes a core CAM tool against a [`ProjectSession`] with write-gate enforcement.
-    ///
-    /// Migrated Setup & Operation Lifecycle tools (`setup_manage`, `op_add`, `op_manage`)
-    /// execute directly via [`ProjectSession::execute`]; unmigrated domains temporarily borrow
-    /// [`ProjectSession::legacy_doc_mut`].
+    /// Backward-compatible entrypoint executing a core CAM tool without an external simulation
+    /// cache (uses a transient empty per-call cache). Prefer [`Self::execute_tool_in_session_with_sim`]
+    /// when a stateful session simulation cache is available.
     pub fn execute_tool_in_session(
         session: &mut ProjectSession,
         assets: &mut LoadedCadAssets,
         cache: &mut ToolpathCache,
+        ctx: &mut McpSessionContext,
+        temp_guard: &mut Option<TempExtractGuard>,
+        name: &str,
+        args: Value,
+    ) -> Result<CallToolResult, McpError> {
+        let mut transient_sim = BTreeMap::new();
+        Self::execute_tool_in_session_with_sim(
+            session,
+            assets,
+            cache,
+            &mut transient_sim,
+            ctx,
+            temp_guard,
+            name,
+            args,
+        )
+    }
+
+    /// Executes a core CAM tool against a [`ProjectSession`] and per-setup simulation cache
+    /// (`sim_results`) with write-gate enforcement.
+    ///
+    /// Migrated Setup & Operation Lifecycle tools (`setup_manage`, `op_add`, `op_manage`)
+    /// execute directly via [`ProjectSession::execute`]; read-only measurement & inspection tools
+    /// route directly through [`ProjectSession::query`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_tool_in_session_with_sim(
+        session: &mut ProjectSession,
+        assets: &mut LoadedCadAssets,
+        cache: &mut ToolpathCache,
+        sim_results: &mut BTreeMap<String, SetupSimulationResult>,
         ctx: &mut McpSessionContext,
         temp_guard: &mut Option<TempExtractGuard>,
         name: &str,
@@ -268,123 +432,225 @@ impl McpSessionExecutor {
             return Ok(denied);
         }
 
-        let res = match name {
+        let inv_plan = plan_sim_invalidation(session.doc(), name, &args);
+        let simulate_query_only =
+            name == "simulate" && arg_bool(&args, "query_only").unwrap_or(false);
+
+        enum PostQueryStage {
+            Done(Result<Value, String>),
+            GenerateSummary(chip_project::BatchGenerationReport),
+            SimulateSummary(ops_pipeline::SimulateRunMeta),
+        }
+
+        let stage = match name {
             // Migrated Setup & Operation Lifecycle tools
-            "setup_manage" => setups_workholding::tool_setup_manage(session, &args),
-            "op_add" => ops_pipeline::tool_op_add(session, ctx, &args),
-            "op_manage" => ops_pipeline::tool_op_manage(session, &args),
+            "setup_manage" => {
+                PostQueryStage::Done(setups_workholding::tool_setup_manage(session, &args))
+            }
+            "op_add" => PostQueryStage::Done(ops_pipeline::tool_op_add(session, ctx, &args)),
+            "op_manage" => PostQueryStage::Done(ops_pipeline::tool_op_manage(session, &args)),
 
             // Read-only tools (never need mutable document access)
-            "project_info" => project_cad::tool_project_info(session.doc(), ctx),
-            "cad_inspect" => project_cad::tool_cad_inspect(session.doc(), assets, ctx, &args),
-            "measure" => project_cad::tool_measure(session.doc(), assets, ctx, &args),
-            "reach_analyze" => project_cad::tool_reach_analyze(session.doc(), assets, &args),
-            "sketch_list" => project_cad::tool_sketch_list(session.doc()),
-            "setup_list" => setups_workholding::tool_setup_list(session.doc()),
-            "setup_inspect" => setups_workholding::tool_setup_inspect(session.doc(), assets, &args),
-            "workholding_list" => {
-                setups_workholding::tool_workholding_list(session.doc(), assets, ctx, &args)
+            "project_info" => {
+                PostQueryStage::Done(project_cad::tool_project_info(session.doc(), ctx))
             }
-            "tools_list" => tools_profiles::tool_tools_list(session.doc(), ctx, &args),
-            "tools_calc" => tools_profiles::tool_tools_calc(&args),
-            "tools_match_preset" => {
-                tools_profiles::tool_tools_match_preset(session.doc(), ctx, &args)
+            "cad_inspect" => PostQueryStage::Done(inspect_measure::tool_cad_inspect(
+                session, assets, ctx, &args,
+            )),
+            "measure" => PostQueryStage::Done(inspect_measure::tool_measure(
+                session,
+                assets,
+                cache,
+                sim_results,
+                ctx,
+                &args,
+            )),
+            "toolpath_inspect" => PostQueryStage::Done(inspect_measure::tool_toolpath_inspect(
+                session, assets, cache, ctx, &args,
+            )),
+            "sketch_inspect" => PostQueryStage::Done(inspect_measure::tool_sketch_inspect(
+                session, assets, ctx, &args,
+            )),
+            "tools_inspect" => {
+                PostQueryStage::Done(inspect_measure::tool_tools_inspect(session, ctx, &args))
             }
-            "materials_list" => tools_profiles::tool_materials_list(),
-            "machines_manage" => tools_profiles::tool_machines_manage(ctx, &args),
-            "posts_manage" => tools_profiles::tool_posts_manage(ctx, &args),
-            "op_list" => ops_pipeline::tool_op_list(session.doc(), &args),
-            "op_inspect" => ops_pipeline::tool_op_inspect(session.doc(), &args),
-            "advisor_check" => ops_pipeline::tool_advisor_check(session.doc(), assets, ctx, &args),
-            "verify_gcode" => backplot::tool_verify_gcode(session.doc(), ctx, &args),
+            "reach_analyze" => PostQueryStage::Done(inspect_measure::tool_reach_analyze(
+                session.doc(),
+                assets,
+                &args,
+            )),
+            "sketch_list" => PostQueryStage::Done(project_cad::tool_sketch_list(session.doc())),
+            "setup_list" => {
+                PostQueryStage::Done(setups_workholding::tool_setup_list(session.doc()))
+            }
+            "setup_inspect" => PostQueryStage::Done(setups_workholding::tool_setup_inspect(
+                session, assets, ctx, &args,
+            )),
+            "workholding_list" => PostQueryStage::Done(setups_workholding::tool_workholding_list(
+                session.doc(),
+                assets,
+                ctx,
+                &args,
+            )),
+            "tools_list" => {
+                PostQueryStage::Done(tools_profiles::tool_tools_list(session.doc(), ctx, &args))
+            }
+            "tools_calc" => PostQueryStage::Done(tools_profiles::tool_tools_calc(&args)),
+            "tools_match_preset" => PostQueryStage::Done(tools_profiles::tool_tools_match_preset(
+                session.doc(),
+                ctx,
+                &args,
+            )),
+            "materials_list" => PostQueryStage::Done(tools_profiles::tool_materials_list()),
+            "machines_manage" => {
+                PostQueryStage::Done(tools_profiles::tool_machines_manage(ctx, &args))
+            }
+            "posts_manage" => PostQueryStage::Done(tools_profiles::tool_posts_manage(ctx, &args)),
+            "op_list" => PostQueryStage::Done(ops_pipeline::tool_op_list(session.doc(), &args)),
+            "op_inspect" => {
+                PostQueryStage::Done(ops_pipeline::tool_op_inspect(session.doc(), &args))
+            }
+            "advisor_check" => PostQueryStage::Done(ops_pipeline::tool_advisor_check(
+                session.doc(),
+                assets,
+                ctx,
+                &args,
+            )),
+            "verify_gcode" => {
+                PostQueryStage::Done(backplot::tool_verify_gcode(session.doc(), ctx, &args))
+            }
+            "simulate" if simulate_query_only => {
+                PostQueryStage::Done(ops_pipeline::tool_simulate_query_only(
+                    session,
+                    assets,
+                    cache,
+                    sim_results,
+                    ctx,
+                    &args,
+                ))
+            }
 
-            // Unmigrated mutating tools (routed via legacy_doc_mut until their phase lands)
+            // Unmigrated mutating & pipeline tools (routed via legacy_doc_mut until their phase lands)
             _ => {
                 let project = session.legacy_doc_mut();
                 match name {
                     // Project & Models
-                    "project_new" => {
-                        project_cad::tool_project_new(project, assets, cache, ctx, &args)
-                    }
-                    "project_open" => project_cad::tool_project_open(
+                    "project_new" => PostQueryStage::Done(project_cad::tool_project_new(
+                        project, assets, cache, ctx, &args,
+                    )),
+                    "project_open" => PostQueryStage::Done(project_cad::tool_project_open(
                         project, assets, cache, ctx, temp_guard, &args,
+                    )),
+                    "project_save" => {
+                        PostQueryStage::Done(project_cad::tool_project_save(project, ctx, &args))
+                    }
+                    "project_set_properties" => PostQueryStage::Done(
+                        project_cad::tool_project_set_properties(project, ctx, &args),
                     ),
-                    "project_save" => project_cad::tool_project_save(project, ctx, &args),
-                    "project_set_properties" => {
-                        project_cad::tool_project_set_properties(project, ctx, &args)
-                    }
-                    "project_swap_machine" => {
-                        project_cad::tool_project_swap_machine(project, ctx, &args)
-                    }
-                    "project_models" => {
-                        project_cad::tool_project_models(project, assets, cache, ctx, &args)
-                    }
+                    "project_swap_machine" => PostQueryStage::Done(
+                        project_cad::tool_project_swap_machine(project, ctx, &args),
+                    ),
+                    "project_models" => PostQueryStage::Done(project_cad::tool_project_models(
+                        project, assets, cache, ctx, &args,
+                    )),
 
                     // CAD, Mesh, & Sketch mutations
-                    "cad_import_mesh" => {
-                        project_cad::tool_cad_import_mesh(project, assets, cache, ctx, &args)
-                    }
-                    "cad_import_2d" => {
-                        project_cad::tool_cad_import_2d(project, assets, cache, ctx, &args)
-                    }
-                    "sketch_manage" => project_cad::tool_sketch_manage(project, assets, ctx, &args),
+                    "cad_import_mesh" => PostQueryStage::Done(project_cad::tool_cad_import_mesh(
+                        project, assets, cache, ctx, &args,
+                    )),
+                    "cad_import_2d" => PostQueryStage::Done(project_cad::tool_cad_import_2d(
+                        project, assets, cache, ctx, &args,
+                    )),
+                    "sketch_manage" => PostQueryStage::Done(project_cad::tool_sketch_manage(
+                        project, assets, ctx, &args,
+                    )),
 
                     // Setup properties, WCS, Stock, Placement, & Rotary
-                    "setup_set_stock" => setups_workholding::tool_setup_set_stock(project, &args),
-                    "setup_set_wcs" => {
-                        setups_workholding::tool_setup_set_wcs(project, assets, &args)
-                    }
-                    "setup_set_model_pose" => {
-                        setups_workholding::tool_setup_set_model_pose(project, assets, &args)
-                    }
-                    "setup_set_part_pose" => {
-                        setups_workholding::tool_setup_set_part_pose(project, assets, &args)
-                    }
-                    "setup_arrange_parts" => {
-                        setups_workholding::tool_setup_arrange_parts(project, assets, &args)
-                    }
-                    "setup_align_parts" => {
-                        setups_workholding::tool_setup_align_parts(project, assets, &args)
-                    }
-                    "setup_pattern_parts" => {
-                        nesting_patterns::tool_setup_pattern_parts(project, assets, &args)
-                    }
-                    "setup_nest_sheet" => {
-                        nesting_patterns::tool_setup_nest_sheet(project, assets, &args)
-                    }
-                    "setup_set_rotary" => setups_workholding::tool_setup_set_rotary(project, &args),
+                    "setup_set_stock" => PostQueryStage::Done(
+                        setups_workholding::tool_setup_set_stock(project, &args),
+                    ),
+                    "setup_set_wcs" => PostQueryStage::Done(
+                        setups_workholding::tool_setup_set_wcs(project, assets, &args),
+                    ),
+                    "setup_set_model_pose" => PostQueryStage::Done(
+                        setups_workholding::tool_setup_set_model_pose(project, assets, &args),
+                    ),
+                    "setup_set_part_pose" => PostQueryStage::Done(
+                        setups_workholding::tool_setup_set_part_pose(project, assets, &args),
+                    ),
+                    "setup_arrange_parts" => PostQueryStage::Done(
+                        setups_workholding::tool_setup_arrange_parts(project, assets, &args),
+                    ),
+                    "setup_align_parts" => PostQueryStage::Done(
+                        setups_workholding::tool_setup_align_parts(project, assets, &args),
+                    ),
+                    "setup_pattern_parts" => PostQueryStage::Done(
+                        nesting_patterns::tool_setup_pattern_parts(project, assets, &args),
+                    ),
+                    "setup_nest_sheet" => PostQueryStage::Done(
+                        nesting_patterns::tool_setup_nest_sheet(project, assets, &args),
+                    ),
+                    "setup_set_rotary" => PostQueryStage::Done(
+                        setups_workholding::tool_setup_set_rotary(project, &args),
+                    ),
 
                     // Workholding & Keep-Outs
-                    "workholding_add" => {
-                        setups_workholding::tool_workholding_add(project, assets, &args)
-                    }
-                    "workholding_remove" => {
-                        setups_workholding::tool_workholding_remove(project, &args)
-                    }
-                    "workholding_wizard" => {
-                        setups_workholding::tool_workholding_wizard(project, assets, ctx, &args)
-                    }
-                    "keepout_manage" => setups_workholding::tool_keepout_manage(project, &args),
+                    "workholding_add" => PostQueryStage::Done(
+                        setups_workholding::tool_workholding_add(project, assets, &args),
+                    ),
+                    "workholding_remove" => PostQueryStage::Done(
+                        setups_workholding::tool_workholding_remove(project, &args),
+                    ),
+                    "workholding_wizard" => PostQueryStage::Done(
+                        setups_workholding::tool_workholding_wizard(project, assets, ctx, &args),
+                    ),
+                    "keepout_manage" => PostQueryStage::Done(
+                        setups_workholding::tool_keepout_manage(project, &args),
+                    ),
 
                     // Tools
-                    "tools_manage" => tools_profiles::tool_tools_manage(project, ctx, &args),
+                    "tools_manage" => {
+                        PostQueryStage::Done(tools_profiles::tool_tools_manage(project, ctx, &args))
+                    }
 
                     // Operations (non-lifecycle)
-                    "op_edit" => ops_pipeline::tool_op_edit(project, ctx, &args),
-                    "op_select" => ops_pipeline::tool_op_select(project, assets, &args),
+                    "op_edit" => {
+                        PostQueryStage::Done(ops_pipeline::tool_op_edit(project, ctx, &args))
+                    }
+                    "op_select" => {
+                        PostQueryStage::Done(ops_pipeline::tool_op_select(project, assets, &args))
+                    }
 
                     // Advisor, Pipeline, Bundles, & Samples
-                    "advisor_fix" => ops_pipeline::tool_advisor_fix(project, assets, ctx, &args),
-                    "validate" => ops_pipeline::tool_validate(project, assets, cache, ctx, &args),
-                    "generate" => ops_pipeline::tool_generate(project, assets, cache, ctx, &args),
-                    "simulate" => ops_pipeline::tool_simulate(project, assets, cache, ctx, &args),
-                    "build_gcode" => {
-                        ops_pipeline::tool_build_gcode(project, assets, cache, ctx, &args)
+                    "advisor_fix" => PostQueryStage::Done(ops_pipeline::tool_advisor_fix(
+                        project, assets, ctx, &args,
+                    )),
+                    "validate" => PostQueryStage::Done(ops_pipeline::tool_validate(
+                        project, assets, cache, ctx, &args,
+                    )),
+                    "generate" => PostQueryStage::GenerateSummary(
+                        ops_pipeline::exec_generate_mutation(project, assets, cache, ctx),
+                    ),
+                    "simulate" => match ops_pipeline::exec_simulate_mutation(
+                        project,
+                        assets,
+                        cache,
+                        sim_results,
+                        ctx,
+                        &args,
+                    ) {
+                        Ok(meta) => PostQueryStage::SimulateSummary(meta),
+                        Err(e) => PostQueryStage::Done(Err(e)),
+                    },
+                    "build_gcode" => PostQueryStage::Done(ops_pipeline::tool_build_gcode(
+                        project, assets, cache, ctx, &args,
+                    )),
+                    "bundle_manage" => {
+                        PostQueryStage::Done(ops_pipeline::tool_bundle_manage(project, ctx, &args))
                     }
-                    "bundle_manage" => ops_pipeline::tool_bundle_manage(project, ctx, &args),
-                    "samples_manage" => {
-                        project_cad::tool_samples_manage(project, assets, cache, ctx, &args)
-                    }
+                    "samples_manage" => PostQueryStage::Done(project_cad::tool_samples_manage(
+                        project, assets, cache, ctx, &args,
+                    )),
 
                     other => {
                         return Err(McpError::ToolNotFound(format!(
@@ -395,8 +661,36 @@ impl McpSessionExecutor {
             }
         };
 
-        if matches!(name, "project_new" | "project_open") && res.is_ok() {
-            session.clear_history();
+        let res = match stage {
+            PostQueryStage::Done(r) => r,
+            PostQueryStage::GenerateSummary(rep) => {
+                ops_pipeline::build_generate_response(session, assets, cache, &args, rep)
+            }
+            PostQueryStage::SimulateSummary(meta) => ops_pipeline::build_simulate_response(
+                session,
+                assets,
+                cache,
+                sim_results,
+                ctx,
+                &args,
+                meta,
+            ),
+        };
+
+        if res.is_ok() {
+            if matches!(name, "project_new" | "project_open") {
+                session.clear_history();
+            }
+            match inv_plan {
+                SimInvalidationPlan::None => {}
+                SimInvalidationPlan::All => sim_results.clear(),
+                SimInvalidationPlan::Setups(ids) => {
+                    for id in ids {
+                        sim_results.remove(&id);
+                    }
+                    sim_results.retain(|k, _| session.doc().setups.iter().any(|s| s.id == *k));
+                }
+            }
         }
 
         match res {

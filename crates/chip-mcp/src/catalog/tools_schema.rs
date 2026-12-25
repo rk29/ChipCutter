@@ -1,4 +1,4 @@
-//! Complete JSON Schema Draft 2020-12 definitions for all 53 core CAM tools
+//! Complete JSON Schema Draft 2020-12 definitions for all 56 core CAM tools
 //! (`specs/13-mcp-automation.md` §6).
 
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ fn tool_open(
     }
 }
 
-/// Returns all 53 core CAM tool definitions shared between standalone headless and GUI MCP modes.
+/// Returns all 56 core CAM tool definitions shared between standalone headless and GUI MCP modes.
 #[must_use]
 pub fn core_tool_definitions() -> Vec<ToolDefinition> {
     vec![
@@ -190,14 +190,17 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             &["action"],
             rw_annotations(false),
         ),
-        // ── 2. CAD, Mesh, Sketch, & Analysis (7) ───────────────────────────────
+        // ── 2. CAD, Mesh, Sketch, & Analysis (8) ───────────────────────────────
         tool(
             "cad_inspect",
-            "Inspect any 3D STEP (.step/.stp), Triangle Mesh (.stl/.obj/.3mf), or 2D Vector (.dxf/.svg) file (or any loaded model in the active project, with per-body STEP details) for bounds, faces, holes, triangles, or vector regions.",
+            "Inspect any 3D STEP (.step/.stp), Triangle Mesh (.stl/.obj/.3mf), or 2D Vector (.dxf/.svg) file (or any loaded model in the active project, with per-body STEP details, units, watertight/signed-volume mesh diagnostics, and optional per-face surface topology & expansion previews).",
             json!({
                 "path": { "type": "string", "description": "Optional file path to inspect (defaults to active project's primary model or model_id)." },
                 "model_id": { "type": "string", "description": "Optional project model ID to inspect when 'path' is omitted." },
-                "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional mesh/vector unit override." }
+                "unit_override": { "type": "string", "enum": ["mm", "in", "cm", "m"], "description": "Optional mesh/vector unit override." },
+                "include_topology": { "type": "boolean", "description": "Include per-face surface kind, outward-normal check, area, inner hole loop count, and periodic seam closure details." },
+                "expand_face": { "type": "integer", "description": "Optional seed B-Rep face ID to preview coplanar faces, coaxial hole faces, tangent edge chains, and pocket wall faces." },
+                "expansion_seed_face": { "type": "integer", "description": "Alias for 'expand_face'." }
             }),
             &[],
             ro_annotations(),
@@ -237,13 +240,49 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
         ),
         tool(
             "measure",
-            "Perform exact f64 B-Rep and Setup WCS geometric measurements: list measurable entities, inspect a single cylindrical bore, measure bore-to-bore pitch & wall thickness, or measure face-to-face gap/angle.",
+            "Perform exact f64 B-Rep/mesh/sketch measurements in Setup WCS, measure Setup part/pattern/nesting/workholding clearances ('layout_clearances'), or probe cached post-simulation stock with the interactive caliper (source='simulated_stock': point, ray, verify_tabs, groove_section, rotary_u_zones).",
             json!({
-                "mode": { "type": "string", "enum": ["entities", "bore", "bores", "faces"], "description": "Measurement mode (default 'entities')." },
+                "source": { "type": "string", "enum": ["cad", "simulated_stock"], "description": "Measurement source: 'cad' (default) or 'simulated_stock' for stateless post-simulation caliper probing." },
+                "mode": { "type": "string", "enum": ["entities", "bore", "bores", "face", "faces", "edge", "edges", "vertex", "vertices", "sketch_pair", "mesh_point", "targets", "layout_clearances"], "description": "CAD/setup measurement mode (default 'entities', or 'targets' when target_a is supplied)." },
                 "path": { "type": "string", "description": "Optional external STEP/mesh path (defaults to active project's CAD model in Setup WCS)." },
-                "setup": { "type": "string", "description": "Setup ID, name, or 0-based index for WCS coordinate frame." },
-                "face_a": { "type": "integer", "description": "Primary B-Rep face ID (required for 'bore', 'bores', 'faces')." },
-                "face_b": { "type": "integer", "description": "Secondary B-Rep face ID (required for 'bores' and 'faces')." }
+                "setup": { "type": ["string", "integer"], "description": "Setup ID, name, or 0-based index for WCS coordinate frame, layout_clearances, or simulated_stock." },
+                "face_a": { "type": "integer", "description": "Primary B-Rep face ID (required for 'bore', 'bores', 'face', 'faces')." },
+                "face_b": { "type": "integer", "description": "Secondary B-Rep face ID (required for 'bores' and 'faces')." },
+                "edge_a": { "type": "integer", "description": "Primary B-Rep edge ID (required for 'edge', 'edges')." },
+                "edge_b": { "type": "integer", "description": "Secondary B-Rep edge ID (required for 'edges')." },
+                "vertex_a": { "type": "integer", "description": "Primary welded B-Rep vertex index (required for 'vertex', 'vertices')." },
+                "vertex_b": { "type": "integer", "description": "Secondary welded B-Rep vertex index (required for 'vertices')." },
+                "sketch_a": { "type": "string", "description": "Primary sketch ID/name/index (for 'sketch_pair')." },
+                "sketch": { "type": "string", "description": "Alias for 'sketch_a'." },
+                "entity_a": { "type": "integer", "description": "0-based entity index inside sketch_a (for 'sketch_pair')." },
+                "sketch_b": { "type": "string", "description": "Optional secondary sketch ID/name/index (defaults to sketch_a for 'sketch_pair')." },
+                "entity_b": { "type": "integer", "description": "Optional 0-based entity index inside sketch_b (for 'sketch_pair')." },
+                "point_a": { "type": "array", "items": { "type": "number" }, "description": "Primary 3D mesh surface point [x, y, z] in world mm (for 'mesh_point')." },
+                "normal_a": { "type": "array", "items": { "type": "number" }, "description": "Optional primary mesh normal [nx, ny, nz] (default [0, 0, 1])." },
+                "point_b": { "type": "array", "items": { "type": "number" }, "description": "Optional secondary 3D mesh surface point [x, y, z] in world mm (for 'mesh_point')." },
+                "normal_b": { "type": "array", "items": { "type": "number" }, "description": "Optional secondary mesh normal [nx, ny, nz] (default [0, 0, 1])." },
+                "target_a": { "type": "object", "description": "Typed CadMeasureTargetSpec object for generic single/pair measurement ('targets' mode)." },
+                "target_b": { "type": "object", "description": "Optional second typed CadMeasureTargetSpec object ('targets' mode)." },
+                "probe_kind": { "type": "string", "enum": ["point", "ray", "verify_tabs", "groove_section", "rotary_u_zones"], "description": "Caliper probe kind when source='simulated_stock'." },
+                "point_wcs": { "type": "array", "items": { "type": "number" }, "description": "3D WCS point [x, y, z] for probe_kind='point'." },
+                "origin_wcs": { "type": "array", "items": { "type": "number" }, "description": "3D WCS ray origin [x, y, z] for probe_kind='ray'." },
+                "dir_wcs": { "type": "array", "items": { "type": "number" }, "description": "Non-zero 3D WCS ray direction [dx, dy, dz] for probe_kind='ray'." },
+                "start_xy_wcs": { "type": "array", "items": { "type": "number" }, "description": "2D WCS start point [x, y] for probe_kind='groove_section'." },
+                "end_xy_wcs": { "type": "array", "items": { "type": "number" }, "description": "2D WCS end point [x, y] for probe_kind='groove_section'." },
+                "z_ref_wcs": { "type": "number", "description": "Reference top Z plane in WCS mm for probe_kind='groove_section' (default 0.0)." },
+                "zones": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "u_min_mm": { "type": "number" },
+                            "u_max_mm": { "type": "number" }
+                        },
+                        "required": ["u_min_mm", "u_max_mm"]
+                    },
+                    "description": "Axial U-intervals [{u_min_mm, u_max_mm}] for probe_kind='rotary_u_zones'."
+                },
+                "tolerance_mm": { "type": "number", "description": "In-tolerance threshold in mm for probe_kind='rotary_u_zones' (default 0.05)." }
             }),
             &[],
             ro_annotations(),
@@ -264,6 +303,23 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             "List all 2D Sketch Layers in the active project with entity counts, region counts, and anchor planes.",
             json!({}),
             &[],
+            ro_annotations(),
+        ),
+        tool(
+            "sketch_inspect",
+            "Inspect evaluated 2D sketch entities (bounds, lengths, diameters, bolt-circle/linear hole centers, text stroke/cap-height/mirror state), closed regions & inner islands, open/healed chains, resolved face-anchored 3D WCS plane, and optional inter-entity distance.",
+            json!({
+                "sketch": { "type": ["string", "integer"], "description": "Target Sketch ID, name, or 0-based index." },
+                "setup": { "type": ["string", "integer"], "description": "Optional Setup ID, name, or 0-based index for resolving face-anchored 3D WCS plane." },
+                "entity_a": { "type": "integer", "description": "Optional 0-based first entity index for inter-entity distance measurement (requires entity_b)." },
+                "entity_b": { "type": "integer", "description": "Optional 0-based second entity index for inter-entity distance measurement (requires entity_a)." },
+                "measure_pair": {
+                    "type": "array",
+                    "items": { "type": "integer" },
+                    "description": "Optional 2-element array [entity_a, entity_b] for inter-entity distance measurement."
+                }
+            }),
+            &["sketch"],
             ro_annotations(),
         ),
         tool_open(
@@ -691,7 +747,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             &["action"],
             rw_annotations(false),
         ),
-        // ── 5. Tools, Materials, Machines, & Posts (7) ─────────────────────────
+        // ── 5. Tools, Materials, Machines, & Posts (8) ─────────────────────────
         tool(
             "tools_list",
             "List tools in the active project or the Unified Global Tool Library (built-in + user custom tools).",
@@ -700,6 +756,21 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "machine": { "type": "string", "description": "Optional machine ID to highlight preferred tools in global scope." }
             }),
             &[],
+            ro_annotations(),
+        ),
+        tool(
+            "tools_inspect",
+            "Inspect canonical derived cutter dimensions, stepped holder profile table, and evaluate exact axial radius R(dZ), diameter Dia(dZ), and profile zone (tip/flute/taper/neck/shank/holder) at arbitrary axial heights dZ >= 0 above the cutter tip.",
+            json!({
+                "tool": { "type": "string", "description": "Tool ID, tool number ('T1' or '1'), or tool name." },
+                "scope": { "type": "string", "enum": ["auto", "project", "global"], "description": "Tool lookup scope (default 'auto': checks project tools then global library)." },
+                "probe_dz_mm": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "description": "Optional list of axial heights dZ >= 0 in mm above the cutter tip to evaluate R(dZ), Dia(dZ), and profile zone."
+                }
+            }),
+            &["tool"],
             ro_annotations(),
         ),
         tool_open(
@@ -799,7 +870,7 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             &["action"],
             rw_annotations(false),
         ),
-        // ── 6. Operations (6) ──────────────────────────────────────────────────
+        // ── 6. Operations (7) ──────────────────────────────────────────────────
         tool(
             "op_list",
             "List CAM operations in the active project (optionally filtered to a single Setup) with strategy, tool, status, and selection counts.",
@@ -815,6 +886,17 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
             json!({
                 "op": { "type": "string", "description": "Operation ID, name, or 0-based index." },
                 "setup": { "type": "string", "description": "Optional Setup disambiguator (ID, name, or index)." }
+            }),
+            &["op"],
+            ro_annotations(),
+        ),
+        tool(
+            "toolpath_inspect",
+            "Inspect generated toolpath geometry, kinematics, spatial/rotary envelopes, distinct cutting Z levels, stepdown/stepover/cusp, entry/tab alignment, climb-vs-conventional share, corner feed slowdown, and optional minimum clearances to fixtures, keep-out regions, rotary chuck/tailstock, islands, walls, and relieved cutter neck.",
+            json!({
+                "op": { "type": ["string", "integer"], "description": "Operation ID, name, or 0-based index." },
+                "setup": { "type": ["string", "integer"], "description": "Optional Setup ID, name, or 0-based index." },
+                "include_clearances": { "type": "boolean", "description": "When true, compute minimum clearances to fixtures, keep-outs, rotary chuck/tailstock, islands, walls, and relieved cutter neck (default false)." }
             }),
             &["op"],
             ro_annotations(),
@@ -983,7 +1065,8 @@ pub fn core_tool_definitions() -> Vec<ToolDefinition> {
                 "resolution": { "type": "string", "enum": ["standard", "fine", "ultra"], "description": "Grid resolution tier (default 'standard')." },
                 "tolerance_mm": { "type": "number", "description": "Surface deviation pass tolerance in mm (default 0.05)." },
                 "gouge_tol_mm": { "type": "number", "description": "Target-part gouge verification tolerance in mm (default 0.05)." },
-                "all_setups": { "type": "boolean", "description": "Simulate all Setups sequentially with volumetric stock carryover." },
+                "all_setups": { "type": "boolean", "description": "Simulate all Setups sequentially with volumetric stock carryover (or query cumulative multi-setup metrics when query_only=true)." },
+                "query_only": { "type": "boolean", "description": "When true, read cached per-setup simulation metrology (and optional probes) via ProjectSession::query without re-running simulation." },
                 "surface_finish": { "type": "boolean", "description": "Evaluate per-vertex effective cutting speed, rubbing/dwell/spike zones, and theoretical surface finish roughness." },
                 "verify_tabs": { "type": "boolean", "description": "Verify uncut holding-tab bridges remain intact." },
                 "initial_stock_from_part": { "type": "boolean", "description": "Initialize volumetric Tri-Dexel stock directly from the target 3D part solid." },

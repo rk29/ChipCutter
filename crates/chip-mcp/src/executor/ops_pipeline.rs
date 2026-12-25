@@ -18,14 +18,19 @@ use chip_post::{
     validate_safe_output_filename,
 };
 use chip_project::{
-    AllSetupsSimRequest, CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession,
-    SetupPostRequest, SetupSimRequest, ToolpathCache, analyze_project_machinability,
-    export_chipz_bundle, generate_project_blocking_with_parts, mark_ops_dirty_with_rest,
-    post_process_project_setup, resolve_setup_kinematics, setup_requires_volumetric_sim,
-    simulate_all_setups_with_parts, simulate_project_setup_with_parts, unpack_chipz_bundle,
+    AllSetupsSimRequest, BatchGenerationReport, CommandOutcome, ProjectCommand, ProjectDocument,
+    ProjectQuery, ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest,
+    ToolpathCache, analyze_project_machinability, export_chipz_bundle,
+    generate_project_blocking_with_parts, mark_ops_dirty_with_rest, post_process_project_setup,
+    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
+    simulate_project_setup_with_parts, unpack_chipz_bundle,
     validate_project_with_machine_and_parts,
 };
-use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution, SimVerificationConfig};
+use chip_sim::{
+    SetupSimulationResult, SimComputeBackendChoice, SimEngineKind, SimResolution,
+    SimVerificationConfig, SmoothPreviewReport, StockCaliperProbe, StockCaliperReport,
+    evaluate_smooth_preview,
+};
 use chip_tools::{AUTO_MATERIAL_PRESET_ID, builtin_workpiece_materials};
 use serde_json::{Value, json};
 
@@ -721,24 +726,42 @@ pub(crate) fn tool_validate(
     }))
 }
 
-pub(crate) fn tool_generate(
+/// Runs blocking parallel toolpath generation against `project` (Phase 1 of MCP `generate`).
+pub(crate) fn exec_generate_mutation(
     project: &mut ProjectDocument,
     assets: &LoadedCadAssets,
     cache: &mut ToolpathCache,
     ctx: &McpSessionContext,
-    args: &Value,
-) -> Result<Value, String> {
-    let rep = generate_project_blocking_with_parts(
+) -> BatchGenerationReport {
+    generate_project_blocking_with_parts(
         project,
         &assets.part_cads,
         ctx.project_dir.as_deref(),
         cache,
         assets.cad_revision,
-    );
+    )
+}
+
+/// Projects `generate` MCP JSON output via [`ProjectQuery::InspectToolpathSummary`] (Part A4),
+/// preserving all existing response keys while adding canonical pass counts, move-type counts,
+/// feedrate bounds, tab markers, rapid lifts, and XYZ bounds.
+pub(crate) fn build_generate_response(
+    session: &ProjectSession,
+    assets: &LoadedCadAssets,
+    cache: &ToolpathCache,
+    args: &Value,
+    rep: BatchGenerationReport,
+) -> Result<Value, String> {
+    let project = session.doc();
+    let qctx = QueryContext::empty()
+        .with_primary_cad(assets.primary_cad())
+        .with_cad_docs(&assets.part_cads)
+        .with_toolpath_cache(cache, assets.cad_revision);
 
     let mut ops_out = Vec::new();
+    let mut setup_summaries = Vec::new();
     let mut cl_ops = BTreeMap::new();
-    let mut total_est_sec = 0.0f64;
+    let mut total_est_sec = 0.0_f64;
 
     for (si, s) in project.setups.iter().enumerate() {
         if let Some(sf) = arg_str(args, "setup")
@@ -748,35 +771,49 @@ pub(crate) fn tool_generate(
         {
             continue;
         }
-        for (oi, o) in s.operations.iter().enumerate() {
+        let QueryOutcome::ToolpathSummary(summary) = session
+            .query(
+                ProjectQuery::InspectToolpathSummary {
+                    setup_idx: si,
+                    op_idx: None,
+                },
+                &qctx,
+            )
+            .map_err(|e| super::inspect_measure::format_query_error(&e))?
+        else {
+            return Err("unexpected query outcome for InspectToolpathSummary".to_string());
+        };
+
+        for op_sum in &summary.operations {
             if let Some(of) = arg_str(args, "op")
-                && !o.id.eq_ignore_ascii_case(of)
-                && !o.name.eq_ignore_ascii_case(of)
+                && !op_sum.op_id.eq_ignore_ascii_case(of)
+                && !op_sum.op_name.eq_ignore_ascii_case(of)
             {
                 continue;
             }
-            if let Some((_, tp)) = cache.get_for_operation(project, si, oi, assets.cad_revision) {
-                total_est_sec += tp.stats.total_est_time_sec;
-                ops_out.push(json!({
-                    "setup_id": s.id,
-                    "op_id": o.id,
-                    "op_name": o.name,
-                    "segment_count": tp.segments_wcs.len(),
-                    "cutting_distance_mm": tp.stats.cutting_distance_mm,
-                    "rapid_distance_mm": tp.stats.rapid_distance_mm,
-                    "est_time_sec": tp.stats.total_est_time_sec,
-                    "warnings": tp.warnings,
-                }));
+            total_est_sec += op_sum.total_est_time_sec;
+            let mut op_val = serde_json::to_value(op_sum).map_err(|e| e.to_string())?;
+            if let Some(map) = op_val.as_object_mut() {
+                map.insert("setup_id".to_string(), json!(s.id));
+                map.insert("est_time_sec".to_string(), json!(op_sum.total_est_time_sec));
+            }
+            ops_out.push(op_val);
+
+            if arg_str(args, "emit_cl_path").is_some()
+                && let Some(oi) = s.operations.iter().position(|o| o.id == op_sum.op_id)
+                && let Some((_, tp)) = cache.get_for_operation(project, si, oi, assets.cad_revision)
+            {
                 cl_ops.insert(
-                    format!("{}/{}", s.id, o.id),
+                    format!("{}/{}", s.id, op_sum.op_id),
                     json!({
                         "setup_id": s.id,
-                        "op_id": o.id,
+                        "op_id": op_sum.op_id,
                         "toolpath": tp.as_ref(),
                     }),
                 );
             }
         }
+        setup_summaries.push(summary);
     }
 
     let emitted_cl = if let Some(emit_path) = arg_str(args, "emit_cl_path") {
@@ -807,27 +844,45 @@ pub(crate) fn tool_generate(
         "total_est_time_sec": total_est_sec,
         "emitted_cl_path": emitted_cl,
         "operations": ops_out,
+        "setup_summaries": setup_summaries,
     }))
 }
 
-pub(crate) fn tool_simulate(
+pub(crate) struct SimulatedSetupRunMeta {
+    pub(crate) setup_idx: usize,
+    pub(crate) smooth_preview: Option<SmoothPreviewReport>,
+    pub(crate) exported_stl: Option<String>,
+    pub(crate) exported_stl_triangles: Option<usize>,
+}
+
+pub(crate) struct SimulateRunMeta {
+    pub(crate) all_setups: bool,
+    pub(crate) surface_finish: bool,
+    pub(crate) tolerance_mm: f64,
+    pub(crate) setups: Vec<SimulatedSetupRunMeta>,
+}
+
+/// Runs simulation (Phase 1 of MCP `simulate`) and populates `sim_results[setup.id]` for every
+/// simulated setup.
+pub(crate) fn exec_simulate_mutation(
     project: &mut ProjectDocument,
     assets: &LoadedCadAssets,
     cache: &mut ToolpathCache,
+    sim_results: &mut BTreeMap<String, SetupSimulationResult>,
     ctx: &McpSessionContext,
     args: &Value,
-) -> Result<Value, String> {
+) -> Result<SimulateRunMeta, String> {
     use super::sim_parity::{
-        build_setup_sim_json, evaluate_rotary_u_zones, evaluate_smooth_preview,
-        load_cl_bundle_into_cache, parse_probe_rays_arg, parse_rotary_u_zones_arg, probe_stock_ray,
-        simulate_setup_from_part_solid, verify_setup_tabs, write_stock_mesh_stl,
+        load_cl_bundle_into_cache, parse_probe_rays_arg, parse_rotary_u_zones_arg,
+        simulate_setup_from_part_solid, write_stock_mesh_stl,
     };
 
-    let parsed_rays = parse_probe_rays_arg(args)?;
-    let parsed_rotary_zones = parse_rotary_u_zones_arg(args)?;
+    // Validate probe/zone arguments eagerly before spending compute on simulation.
+    let _ = parse_probe_rays_arg(args)?;
+    let _ = parse_rotary_u_zones_arg(args)?;
+
     let initial_stock_from_part = arg_bool(args, "initial_stock_from_part").unwrap_or(false);
     let smooth_preview_enabled = arg_bool(args, "smooth_preview").unwrap_or(false);
-    let verify_tabs = arg_bool(args, "verify_tabs").unwrap_or(false);
     let tolerance_mm = arg_f64(args, "tolerance_mm")
         .unwrap_or(0.05)
         .abs()
@@ -876,7 +931,8 @@ pub(crate) fn tool_simulate(
 
     let surface_finish = arg_bool(args, "surface_finish").unwrap_or(false);
     let all_setups = arg_bool(args, "all_setups").unwrap_or(false);
-    let report = if all_setups {
+
+    if all_setups {
         let mut all = if initial_stock_from_part {
             let mut sims = Vec::with_capacity(project.setups.len());
             for si in 0..project.setups.len() {
@@ -908,82 +964,41 @@ pub(crate) fn tool_simulate(
         };
 
         let sim_count = all.len();
-        let mut passed = true;
-        let mut total_verified_tabs = 0usize;
-        let mut cumulative_error_report = None;
-        let mut setups_json = Vec::with_capacity(sim_count);
-
-        for (si, res) in all.iter_mut().enumerate() {
+        let mut meta_setups = Vec::with_capacity(sim_count);
+        for (si, mut res) in all.drain(..).enumerate() {
             if (tolerance_mm - 0.05).abs() > 1e-6
                 && let Some(recomputed) = res.compute_error_report_at_tolerance(tolerance_mm)
             {
                 res.error_report = Some(recomputed);
             }
-            let counts = res.diagnostic_counts();
-            if !counts.passed() {
-                passed = false;
-            }
-            let sp = smooth_preview_enabled.then(|| evaluate_smooth_preview(res, tolerance_mm));
-            let rays: Vec<_> = parsed_rays
-                .iter()
-                .map(|&(o, d)| probe_stock_ray(&res.final_stock, o, d))
-                .collect();
-            let tv = if verify_tabs {
-                let t = verify_setup_tabs(project, si, cache, assets.cad_revision, res);
-                total_verified_tabs += t.total_tabs;
-                if !t.passed {
-                    passed = false;
-                }
-                Some(t)
-            } else {
-                None
-            };
-            let rz = if parsed_rotary_zones.is_empty() {
-                None
-            } else {
-                evaluate_rotary_u_zones(res, &parsed_rotary_zones)
-            };
-            let (exported_stl, exported_tris) = if let Some(stl_path) =
+            let smooth_preview =
+                smooth_preview_enabled.then(|| evaluate_smooth_preview(&res, tolerance_mm));
+            let (exported_stl, exported_stl_triangles) = if let Some(stl_path) =
                 arg_str(args, "export_stock_stl")
                 && si + 1 == sim_count
             {
                 let p = PathBuf::from(stl_path);
-                let tris = write_stock_mesh_stl(res, smooth_preview_enabled, &p)?;
+                let tris = write_stock_mesh_stl(&res, smooth_preview_enabled, &p)?;
                 (Some(p.display().to_string()), Some(tris))
             } else {
                 (None, None)
             };
-            if let Some(ref er) = res.error_report {
-                cumulative_error_report = Some(er.clone());
+            if let Some(setup_ref) = project.setups.get(si) {
+                sim_results.insert(setup_ref.id.clone(), res);
             }
-            let setup_ref = project.setups.get(si);
-            setups_json.push(build_setup_sim_json(
-                setup_ref.map(|s| s.id.as_str()).unwrap_or(""),
-                setup_ref.map(|s| s.name.as_str()).unwrap_or(""),
-                res,
-                sp.as_ref(),
-                &rays,
-                tv.as_ref(),
-                rz.as_ref(),
-                exported_stl.as_deref(),
-                exported_tris,
-            ));
+            meta_setups.push(SimulatedSetupRunMeta {
+                setup_idx: si,
+                smooth_preview,
+                exported_stl,
+                exported_stl_triangles,
+            });
         }
-        if verify_tabs && total_verified_tabs == 0 {
-            passed = false;
-        }
-        let mut out = json!({
-            "project_name": project.project_name,
-            "passed": passed,
-            "all_setups": true,
-            "setups": setups_json,
-        });
-        if let Some(cum) = cumulative_error_report
-            && let Some(map) = out.as_object_mut()
-        {
-            map.insert("cumulative_error_report".to_string(), json!(cum));
-        }
-        out
+        Ok(SimulateRunMeta {
+            all_setups: true,
+            surface_finish,
+            tolerance_mm,
+            setups: meta_setups,
+        })
     } else {
         let si = find_setup_index(project, arg_str(args, "setup"))?;
         let explicit_engine = arg_str(args, "engine").is_some();
@@ -1032,29 +1047,9 @@ pub(crate) fn tool_simulate(
             res.error_report = Some(recomputed);
         }
 
-        let counts = res.diagnostic_counts();
-        let sp = smooth_preview_enabled.then(|| evaluate_smooth_preview(&res, tolerance_mm));
-        let rays: Vec<_> = parsed_rays
-            .iter()
-            .map(|&(o, d)| probe_stock_ray(&res.final_stock, o, d))
-            .collect();
-        let tv = if verify_tabs {
-            Some(verify_setup_tabs(
-                project,
-                si,
-                cache,
-                assets.cad_revision,
-                &res,
-            ))
-        } else {
-            None
-        };
-        let rz = if parsed_rotary_zones.is_empty() {
-            None
-        } else {
-            evaluate_rotary_u_zones(&res, &parsed_rotary_zones)
-        };
-        let (exported_stl, exported_tris) =
+        let smooth_preview =
+            smooth_preview_enabled.then(|| evaluate_smooth_preview(&res, tolerance_mm));
+        let (exported_stl, exported_stl_triangles) =
             if let Some(stl_path) = arg_str(args, "export_stock_stl") {
                 let p = PathBuf::from(stl_path);
                 let tris = write_stock_mesh_stl(&res, smooth_preview_enabled, &p)?;
@@ -1062,25 +1057,399 @@ pub(crate) fn tool_simulate(
             } else {
                 (None, None)
             };
-        let tabs_ok = tv.as_ref().is_none_or(|t| t.passed && t.total_tabs > 0);
-        let passed = counts.passed() && tabs_ok;
-        let setup_obj = build_setup_sim_json(
-            &project.setups[si].id,
-            &project.setups[si].name,
-            &res,
-            sp.as_ref(),
+
+        sim_results.insert(project.setups[si].id.clone(), res);
+        Ok(SimulateRunMeta {
+            all_setups: false,
+            surface_finish,
+            tolerance_mm,
+            setups: vec![SimulatedSetupRunMeta {
+                setup_idx: si,
+                smooth_preview,
+                exported_stl,
+                exported_stl_triangles,
+            }],
+        })
+    }
+}
+
+/// Projects `simulate` MCP JSON response via [`ProjectQuery::QuerySimulationMetrics`] and
+/// [`ProjectQuery::ProbeSimulatedStock`] (retiring all duplicated probers in `sim_parity.rs`).
+pub(crate) fn build_simulate_response(
+    session: &ProjectSession,
+    assets: &LoadedCadAssets,
+    cache: &ToolpathCache,
+    sim_results: &BTreeMap<String, SetupSimulationResult>,
+    ctx: &McpSessionContext,
+    args: &Value,
+    meta: SimulateRunMeta,
+) -> Result<Value, String> {
+    use super::sim_parity::{build_setup_sim_json, parse_probe_rays_arg, parse_rotary_u_zones_arg};
+
+    let project = session.doc();
+    let parsed_rays = parse_probe_rays_arg(args)?;
+    let parsed_rotary_zones = parse_rotary_u_zones_arg(args)?;
+    let verify_tabs = arg_bool(args, "verify_tabs").unwrap_or(false);
+    let catalog = load_global_catalog_for_session(ctx, Some(project.effective_machine_id()));
+    let mut qctx = QueryContext::empty()
+        .with_primary_cad(assets.primary_cad())
+        .with_cad_docs(&assets.part_cads)
+        .with_toolpath_cache(cache, assets.cad_revision)
+        .with_sim_results(sim_results)
+        .with_tool_library(&catalog.library);
+    if let Some(dir) = ctx.project_dir.as_deref() {
+        qctx = qctx.with_project_dir(dir);
+    }
+
+    let sim_count = meta.setups.len();
+    let mut passed = true;
+    let mut total_verified_tabs = 0usize;
+    let mut cumulative_error_report = None;
+    let mut multi_setup_summary = None;
+    let mut setups_json = Vec::with_capacity(sim_count);
+
+    for (pos, entry) in meta.setups.iter().enumerate() {
+        let si = entry.setup_idx;
+        let is_last = pos + 1 == sim_count;
+        let QueryOutcome::SimulationMetrics(metrics) = session
+            .query(
+                ProjectQuery::QuerySimulationMetrics {
+                    setup_idx: Some(si),
+                    include_multi_setup: meta.all_setups && is_last,
+                    include_surface_finish: meta.surface_finish,
+                },
+                &qctx,
+            )
+            .map_err(|e| super::inspect_measure::format_query_error(&e))?
+        else {
+            return Err("unexpected query outcome for QuerySimulationMetrics".to_string());
+        };
+
+        if !metrics.passed {
+            passed = false;
+        }
+
+        let mut rays = Vec::with_capacity(parsed_rays.len());
+        for &(origin, dir) in &parsed_rays {
+            let QueryOutcome::StockCaliper(StockCaliperReport::Ray(ray_rep)) = session
+                .query(
+                    ProjectQuery::ProbeSimulatedStock {
+                        setup_idx: si,
+                        probe: StockCaliperProbe::Ray {
+                            origin_wcs: [origin.x, origin.y, origin.z],
+                            dir_wcs: [dir.x, dir.y, dir.z],
+                        },
+                    },
+                    &qctx,
+                )
+                .map_err(|e| super::inspect_measure::format_query_error(&e))?
+            else {
+                return Err("unexpected query outcome for Ray probe".to_string());
+            };
+            rays.push(ray_rep);
+        }
+
+        let tv = if verify_tabs {
+            let QueryOutcome::StockCaliper(StockCaliperReport::VerifyTabs(tab_rep)) = session
+                .query(
+                    ProjectQuery::ProbeSimulatedStock {
+                        setup_idx: si,
+                        probe: StockCaliperProbe::VerifyTabs,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| super::inspect_measure::format_query_error(&e))?
+            else {
+                return Err("unexpected query outcome for VerifyTabs probe".to_string());
+            };
+            total_verified_tabs += tab_rep.total_tabs;
+            if !tab_rep.passed {
+                passed = false;
+            }
+            Some(tab_rep)
+        } else {
+            None
+        };
+
+        let rz = if parsed_rotary_zones.is_empty() {
+            None
+        } else {
+            match session.query(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx: si,
+                    probe: StockCaliperProbe::RotaryUZones {
+                        zones: parsed_rotary_zones.clone(),
+                        tolerance_mm: meta.tolerance_mm,
+                    },
+                },
+                &qctx,
+            ) {
+                Ok(QueryOutcome::StockCaliper(StockCaliperReport::RotaryUZones(rot_rep))) => {
+                    Some(rot_rep)
+                }
+                // Preserve legacy behavior: non-cylindrical setups omit rotary_zone_metrics.
+                Err(_) => None,
+                Ok(_) => None,
+            }
+        };
+
+        if let Some(ref er) = metrics.error_report {
+            cumulative_error_report = Some(er.clone());
+        }
+        if let Some(ref ms) = metrics.multi_setup {
+            multi_setup_summary = Some(ms.clone());
+        }
+
+        setups_json.push(build_setup_sim_json(
+            &metrics,
+            entry.smooth_preview.as_ref(),
             &rays,
             tv.as_ref(),
             rz.as_ref(),
-            exported_stl.as_deref(),
-            exported_tris,
-        );
+            entry.exported_stl.as_deref(),
+            entry.exported_stl_triangles,
+        ));
+    }
+
+    if verify_tabs && total_verified_tabs == 0 {
+        passed = false;
+    }
+
+    let mut report = if meta.all_setups {
         json!({
             "project_name": project.project_name,
             "passed": passed,
-            "setups": [setup_obj],
+            "all_setups": true,
+            "setups": setups_json,
+        })
+    } else {
+        json!({
+            "project_name": project.project_name,
+            "passed": passed,
+            "setups": setups_json,
         })
     };
+    if let Some(map) = report.as_object_mut() {
+        if meta.all_setups
+            && let Some(cum) = cumulative_error_report
+        {
+            map.insert("cumulative_error_report".to_string(), json!(cum));
+        }
+        if let Some(ms) = multi_setup_summary {
+            map.insert("multi_setup".to_string(), json!(ms));
+        }
+    }
+
+    if let Some(rp) = arg_str(args, "report_path") {
+        let p = PathBuf::from(rp);
+        if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create dir '{}': {e}", parent.display()))?;
+        }
+        let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+        std::fs::write(&p, text)
+            .map_err(|e| format!("failed to write simulation report '{}': {e}", p.display()))?;
+    }
+
+    Ok(report)
+}
+
+/// Read-only `simulate(query_only = true)` handler backed strictly by cached `sim_results` and
+/// [`ProjectQuery::QuerySimulationMetrics`] (plus optional [`ProjectQuery::ProbeSimulatedStock`]).
+pub(crate) fn tool_simulate_query_only(
+    session: &ProjectSession,
+    assets: &LoadedCadAssets,
+    cache: &ToolpathCache,
+    sim_results: &BTreeMap<String, SetupSimulationResult>,
+    ctx: &McpSessionContext,
+    args: &Value,
+) -> Result<Value, String> {
+    use super::sim_parity::{build_setup_sim_json, parse_probe_rays_arg, parse_rotary_u_zones_arg};
+
+    let project = session.doc();
+    let parsed_rays = parse_probe_rays_arg(args)?;
+    let parsed_rotary_zones = parse_rotary_u_zones_arg(args)?;
+    let verify_tabs = arg_bool(args, "verify_tabs").unwrap_or(false);
+    let include_multi_setup = arg_bool(args, "all_setups")
+        .or_else(|| arg_bool(args, "include_multi_setup"))
+        .unwrap_or(false);
+    let include_surface_finish = arg_bool(args, "surface_finish")
+        .or_else(|| arg_bool(args, "include_surface_finish"))
+        .unwrap_or(true);
+    let tolerance_mm = arg_f64(args, "tolerance_mm")
+        .unwrap_or(0.05)
+        .abs()
+        .max(1e-4);
+
+    let setup_idx_opt = match super::inspect_measure::arg_selector(args, "setup") {
+        Some(sel) => Some(super::inspect_measure::resolve_setup_idx_for_query(
+            project,
+            Some(&sel),
+        )?),
+        None => None,
+    };
+
+    let catalog = load_global_catalog_for_session(ctx, Some(project.effective_machine_id()));
+    let mut qctx = QueryContext::empty()
+        .with_primary_cad(assets.primary_cad())
+        .with_cad_docs(&assets.part_cads)
+        .with_toolpath_cache(cache, assets.cad_revision)
+        .with_sim_results(sim_results)
+        .with_tool_library(&catalog.library);
+    if let Some(dir) = ctx.project_dir.as_deref() {
+        qctx = qctx.with_project_dir(dir);
+    }
+
+    let QueryOutcome::SimulationMetrics(primary_metrics) = session
+        .query(
+            ProjectQuery::QuerySimulationMetrics {
+                setup_idx: setup_idx_opt,
+                include_multi_setup,
+                include_surface_finish,
+            },
+            &qctx,
+        )
+        .map_err(|e| super::inspect_measure::format_query_error(&e))?
+    else {
+        return Err("unexpected query outcome for QuerySimulationMetrics".to_string());
+    };
+
+    let target_indices: Vec<usize> = if include_multi_setup && setup_idx_opt.is_none() {
+        project
+            .setups
+            .iter()
+            .enumerate()
+            .filter_map(|(si, s)| sim_results.contains_key(&s.id).then_some(si))
+            .collect()
+    } else {
+        let resolved_idx = setup_idx_opt.unwrap_or_else(|| {
+            project
+                .setups
+                .iter()
+                .position(|s| s.id == primary_metrics.setup_id)
+                .unwrap_or(0)
+        });
+        vec![resolved_idx]
+    };
+
+    let mut passed = true;
+    let mut total_verified_tabs = 0usize;
+    let mut setups_json = Vec::with_capacity(target_indices.len());
+
+    for (pos, &si) in target_indices.iter().enumerate() {
+        let is_last = pos + 1 == target_indices.len();
+        let QueryOutcome::SimulationMetrics(metrics) = session
+            .query(
+                ProjectQuery::QuerySimulationMetrics {
+                    setup_idx: Some(si),
+                    include_multi_setup: include_multi_setup && is_last,
+                    include_surface_finish,
+                },
+                &qctx,
+            )
+            .map_err(|e| super::inspect_measure::format_query_error(&e))?
+        else {
+            return Err("unexpected query outcome for QuerySimulationMetrics".to_string());
+        };
+        if !metrics.passed {
+            passed = false;
+        }
+
+        let mut rays = Vec::with_capacity(parsed_rays.len());
+        for &(origin, dir) in &parsed_rays {
+            let QueryOutcome::StockCaliper(StockCaliperReport::Ray(ray_rep)) = session
+                .query(
+                    ProjectQuery::ProbeSimulatedStock {
+                        setup_idx: si,
+                        probe: StockCaliperProbe::Ray {
+                            origin_wcs: [origin.x, origin.y, origin.z],
+                            dir_wcs: [dir.x, dir.y, dir.z],
+                        },
+                    },
+                    &qctx,
+                )
+                .map_err(|e| super::inspect_measure::format_query_error(&e))?
+            else {
+                return Err("unexpected query outcome for Ray probe".to_string());
+            };
+            rays.push(ray_rep);
+        }
+
+        let tv = if verify_tabs {
+            let QueryOutcome::StockCaliper(StockCaliperReport::VerifyTabs(tab_rep)) = session
+                .query(
+                    ProjectQuery::ProbeSimulatedStock {
+                        setup_idx: si,
+                        probe: StockCaliperProbe::VerifyTabs,
+                    },
+                    &qctx,
+                )
+                .map_err(|e| super::inspect_measure::format_query_error(&e))?
+            else {
+                return Err("unexpected query outcome for VerifyTabs probe".to_string());
+            };
+            total_verified_tabs += tab_rep.total_tabs;
+            if !tab_rep.passed {
+                passed = false;
+            }
+            Some(tab_rep)
+        } else {
+            None
+        };
+
+        let rz = if parsed_rotary_zones.is_empty() {
+            None
+        } else {
+            match session.query(
+                ProjectQuery::ProbeSimulatedStock {
+                    setup_idx: si,
+                    probe: StockCaliperProbe::RotaryUZones {
+                        zones: parsed_rotary_zones.clone(),
+                        tolerance_mm,
+                    },
+                },
+                &qctx,
+            ) {
+                Ok(QueryOutcome::StockCaliper(StockCaliperReport::RotaryUZones(rot_rep))) => {
+                    Some(rot_rep)
+                }
+                _ => None,
+            }
+        };
+
+        setups_json.push(build_setup_sim_json(
+            &metrics,
+            None,
+            &rays,
+            tv.as_ref(),
+            rz.as_ref(),
+            None,
+            None,
+        ));
+    }
+
+    if verify_tabs && total_verified_tabs == 0 {
+        passed = false;
+    }
+
+    let mut report = json!({
+        "project_name": project.project_name,
+        "query_only": true,
+        "passed": passed,
+        "setups": setups_json,
+        "metrics": primary_metrics,
+    });
+    if let Some(map) = report.as_object_mut() {
+        if include_multi_setup {
+            map.insert("all_setups".to_string(), json!(true));
+        }
+        if let Some(ref ms) = primary_metrics.multi_setup {
+            map.insert("multi_setup".to_string(), json!(ms));
+            if let Some(ref cum) = ms.final_error_report {
+                map.insert("cumulative_error_report".to_string(), json!(cum));
+            }
+        }
+    }
 
     if let Some(rp) = arg_str(args, "report_path") {
         let p = PathBuf::from(rp);
@@ -1364,9 +1733,11 @@ pub(crate) fn read_core_resource(
         }
         _ => {
             if let Some(setup_id) = uri.strip_prefix("chipcutter://setup/") {
+                let tmp_session = ProjectSession::new(project.clone());
                 let val = super::setups_workholding::tool_setup_inspect(
-                    project,
+                    &tmp_session,
                     assets,
+                    ctx,
                     &json!({ "setup": setup_id }),
                 )
                 .map_err(McpError::ResourceNotFound)?;

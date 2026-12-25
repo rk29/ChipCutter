@@ -24,9 +24,10 @@ pub fn tool_requires_write(tool_name: &str, args: &Value) -> bool {
     match tool_name {
         // Strictly read-only inspection, analysis, calculation, and validation tools
         "project_open" | "project_info" | "cad_inspect" | "measure" | "reach_analyze"
-        | "sketch_list" | "setup_list" | "setup_inspect" | "workholding_list" | "tools_list"
-        | "tools_calc" | "tools_match_preset" | "materials_list" | "op_list" | "op_inspect"
-        | "advisor_check" | "validate" => false,
+        | "sketch_list" | "sketch_inspect" | "setup_list" | "setup_inspect"
+        | "workholding_list" | "tools_list" | "tools_inspect" | "tools_calc"
+        | "tools_match_preset" | "materials_list" | "op_list" | "op_inspect"
+        | "toolpath_inspect" | "advisor_check" | "validate" => false,
 
         // Read-only in-memory execution unless a file export path is requested
         "generate" => args

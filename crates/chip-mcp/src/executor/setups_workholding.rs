@@ -13,15 +13,15 @@ use chip_cam::{
 use chip_math::{DVec3, ParamLength};
 use chip_project::{
     ArrangePartsOptions, CommandOutcome, FixturePlateWorkflowConfig, FlipAxis, FlipJigConfig,
-    FlipJigPinCount, PartAlignMode, ProjectCommand, ProjectDocument, ProjectSession,
-    QuickFixturePreset, SetupArrangeMode, SoftJawConfig, UndoHistory, ZGroundMode,
-    add_block123_fixture_in_setup, add_fixture_plate_in_setup, add_fixture_preset_in_setup,
-    add_parallels_fixture_in_setup, add_plate_clamp, add_plate_dowel_pin,
-    add_rotary_module_fixture_in_setup, add_vblock_fixture_in_setup, add_vise_preset_in_setup,
-    align_setup_parts, apply_fixture_plate_workflow_plan, apply_flip_jig_plan, apply_soft_jaw_plan,
-    arrange_setup_parts, build_fixture_plate_workflow, build_soft_jaw_plan,
-    build_two_sided_flip_jig, mark_shared_avoid_dependents_dirty, next_shared_avoid_id_and_name,
-    set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
+    FlipJigPinCount, PartAlignMode, ProjectCommand, ProjectDocument, ProjectQuery, ProjectSession,
+    QueryContext, QueryError, QueryOutcome, QuickFixturePreset, SetupArrangeMode, SoftJawConfig,
+    UndoHistory, ZGroundMode, add_block123_fixture_in_setup, add_fixture_plate_in_setup,
+    add_fixture_preset_in_setup, add_parallels_fixture_in_setup, add_plate_clamp,
+    add_plate_dowel_pin, add_rotary_module_fixture_in_setup, add_vblock_fixture_in_setup,
+    add_vise_preset_in_setup, align_setup_parts, apply_fixture_plate_workflow_plan,
+    apply_flip_jig_plan, apply_soft_jaw_plan, arrange_setup_parts, build_fixture_plate_workflow,
+    build_soft_jaw_plan, build_two_sided_flip_jig, mark_shared_avoid_dependents_dirty,
+    next_shared_avoid_id_and_name, set_shared_avoid_for_all_setup_ops, toggle_shared_avoid_link,
 };
 use serde_json::{Value, json};
 
@@ -61,28 +61,67 @@ pub(crate) fn tool_setup_list(project: &ProjectDocument) -> Result<Value, String
 }
 
 pub(crate) fn tool_setup_inspect(
-    project: &ProjectDocument,
+    session: &ProjectSession,
     assets: &LoadedCadAssets,
+    ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let idx = find_setup_index(project, arg_str(args, "setup"))?;
-    let setup = &project.setups[idx];
+    let project = session.doc();
+    let idx = super::inspect_measure::resolve_setup_idx_for_query(
+        project,
+        super::inspect_measure::arg_selector(args, "setup").as_deref(),
+    )?;
+
+    let mut qctx = QueryContext::empty()
+        .with_primary_cad(assets.primary_cad())
+        .with_cad_docs(&assets.part_cads);
+    if let Some(dir) = ctx.project_dir.as_deref() {
+        qctx = qctx.with_project_dir(dir);
+    }
+
+    let inspection_opt = match session.query(ProjectQuery::InspectSetup { setup_idx: idx }, &qctx) {
+        Ok(QueryOutcome::SetupInspection(rep)) => Some(rep),
+        Err(QueryError::SetupResolutionFailed { .. }) => None,
+        Err(e) => return Err(super::inspect_measure::format_query_error(&e)),
+        Ok(_) => return Err("unexpected query outcome for InspectSetup".to_string()),
+    };
+
+    let setup = project.setups.get(idx).ok_or_else(|| {
+        format!(
+            "[out-of-range-setup-index] setup index {idx} out of range (project has {} setup(s))",
+            project.setups.len()
+        )
+    })?;
     let composed_doc = assets
         .composed_setup_cad(project, idx)
         .unwrap_or_else(|_| assets.primary_cad().clone());
     let resolved_opt = setup
         .resolve_with_sketches(&composed_doc, &project.sketches, project.display_units)
         .ok();
-    let wcs_frame_json = resolved_opt.as_ref().map(|r| {
-        let f = r.frame;
-        json!({
-            "origin_mm": [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
-            "origin_world_mm": [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
-            "x_axis": [f.x_axis.x, f.x_axis.y, f.x_axis.z],
-            "y_axis": [f.y_axis.x, f.y_axis.y, f.y_axis.z],
-            "z_axis": [f.z_axis.x, f.z_axis.y, f.z_axis.z],
+
+    let wcs_frame_json = inspection_opt
+        .as_ref()
+        .map(|rep| {
+            json!({
+                "origin_mm": rep.wcs_origin_world_mm,
+                "origin_world_mm": rep.wcs_origin_world_mm,
+                "x_axis": rep.wcs_x_axis,
+                "y_axis": rep.wcs_y_axis,
+                "z_axis": rep.wcs_z_axis,
+            })
         })
-    });
+        .or_else(|| {
+            resolved_opt.as_ref().map(|r| {
+                let f = r.frame;
+                json!({
+                    "origin_mm": [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
+                    "origin_world_mm": [f.origin_mm.x, f.origin_mm.y, f.origin_mm.z],
+                    "x_axis": [f.x_axis.x, f.x_axis.y, f.x_axis.z],
+                    "y_axis": [f.y_axis.x, f.y_axis.y, f.y_axis.z],
+                    "z_axis": [f.z_axis.x, f.z_axis.y, f.z_axis.z],
+                })
+            })
+        });
     let rotary_envelope_json = resolved_opt.as_ref().and_then(|r| {
         r.rotary.map(|rot| {
             json!({
@@ -124,25 +163,26 @@ pub(crate) fn tool_setup_inspect(
         })),
         ResolvedStockGeometry::Box { .. } => None,
     });
-    let probed_pin_datum_json = resolved_opt
+    let probed_pin_datum_json = inspection_opt
         .as_ref()
-        .and_then(|r| r.probed_pin_datum.as_ref())
+        .and_then(|rep| rep.probed_pin_datum.as_ref())
         .map(|d| json!(d));
-    let resolved_json = resolved_opt.as_ref().map(|r| {
-        let sa = r.stock.aabb_wcs();
-        let ma = r.model_aabb_wcs;
+    let resolved_json = inspection_opt.as_ref().map(|rep| {
         json!({
             "wcs_frame": wcs_frame_json,
-            "stock_aabb_min_wcs": [sa.min.x, sa.min.y, sa.min.z],
-            "stock_aabb_max_wcs": [sa.max.x, sa.max.y, sa.max.z],
-            "stock_size_mm": [sa.size().x, sa.size().y, sa.size().z],
+            "stock_kind": rep.stock_kind,
+            "stock_aabb_min_wcs": rep.stock_aabb_min_wcs,
+            "stock_aabb_max_wcs": rep.stock_aabb_max_wcs,
+            "stock_size_mm": rep.stock_size_mm,
             "stock_cylinder": stock_cylinder_json,
-            "model_aabb_min_wcs": [ma.min.x, ma.min.y, ma.min.z],
-            "model_aabb_max_wcs": [ma.max.x, ma.max.y, ma.max.z],
-            "clearance_z_wcs": r.clearance_z_wcs,
-            "retract_z_wcs": r.retract_z_wcs,
+            "model_aabb_min_wcs": rep.model_aabb_min_wcs,
+            "model_aabb_max_wcs": rep.model_aabb_max_wcs,
+            "model_size_mm": rep.model_size_mm,
+            "clearance_z_wcs": rep.clearance_z_wcs,
+            "retract_z_wcs": rep.retract_z_wcs,
             "rotary_envelope": rotary_envelope_json,
             "probed_pin_datum": probed_pin_datum_json,
+            "fixtures": rep.fixtures,
         })
     });
 
@@ -204,6 +244,7 @@ pub(crate) fn tool_setup_inspect(
             "status": format!("{:?}", o.runtime_status),
         })).collect::<Vec<_>>(),
         "resolved": resolved_json,
+        "setup_inspection": inspection_opt,
     }))
 }
 

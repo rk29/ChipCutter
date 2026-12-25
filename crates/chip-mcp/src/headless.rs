@@ -73,10 +73,11 @@ impl McpBackend for HeadlessMcpBackend {
     }
 
     fn call_tool(&mut self, name: &str, args: Value) -> Result<CallToolResult, McpError> {
-        McpSessionExecutor::execute_tool_in_session(
+        McpSessionExecutor::execute_tool_in_session_with_sim(
             &mut self.state.session,
             &mut self.state.assets,
             &mut self.state.toolpath_cache,
+            &mut self.state.sim_results,
             &mut self.state.context,
             &mut self.state._chipz_temp_guard,
             name,
