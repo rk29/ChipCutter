@@ -106,10 +106,16 @@ pub fn snapshot_rest_upstream_ids(setup: &Setup) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// Marks any `FromPrecedingOperations` Rest Machining operation `Dirty` if its resolved upstream
-/// operation list changed compared to `before`.
-pub fn invalidate_changed_rest_dependents(setup: &mut Setup, before: &[(String, Vec<String>)]) {
+fn collect_changed_rest_indices(
+    setup: &Setup,
+    before: &[(String, Vec<String>)],
+    ignore_idx: Option<usize>,
+) -> Vec<usize> {
+    let mut changed = Vec::new();
     for idx in 0..setup.operations.len() {
+        if ignore_idx == Some(idx) {
+            continue;
+        }
         if !matches!(
             setup.operations[idx].passes.rest_machining.mode,
             RestMachiningMode::FromPrecedingOperations { .. }
@@ -126,16 +132,39 @@ pub fn invalidate_changed_rest_dependents(setup: &mut Setup, before: &[(String, 
             .find(|(id, _)| id == op_id)
             .is_some_and(|(_, prev)| prev == &after_ids);
         if !unchanged {
-            setup.operations[idx].mark_dirty();
+            changed.push(idx);
         }
     }
+    changed
+}
+
+/// Marks any `FromPrecedingOperations` Rest Machining operation `Dirty` if its resolved upstream
+/// operation list changed compared to `before` (and propagates transitively to downstream Rest
+/// dependents), returning the exact ordered list of invalidated operation IDs.
+pub(crate) fn invalidate_changed_rest_dependents_returning_ids(
+    setup: &mut Setup,
+    before: &[(String, Vec<String>)],
+    ignore_idx: Option<usize>,
+) -> Vec<String> {
+    let changed = collect_changed_rest_indices(setup, before, ignore_idx);
+    mark_ops_dirty_with_rest_returning_ids(setup, &changed)
+}
+
+/// Marks any `FromPrecedingOperations` Rest Machining operation `Dirty` if its resolved upstream
+/// operation list changed compared to `before`.
+pub fn invalidate_changed_rest_dependents(setup: &mut Setup, before: &[(String, Vec<String>)]) {
+    let _ = invalidate_changed_rest_dependents_returning_ids(setup, before, None);
 }
 
 /// Marks `changed_op_indices` in `setup` as `Dirty`, plus any downstream
-/// `FromPrecedingOperations` Rest Machining operations whose upstream coverage includes them.
-pub fn mark_ops_dirty_with_rest(setup: &mut Setup, changed_op_indices: &[usize]) {
+/// `FromPrecedingOperations` Rest Machining operations whose upstream coverage includes them,
+/// returning the exact ordered list of operation IDs marked `Dirty`.
+pub(crate) fn mark_ops_dirty_with_rest_returning_ids(
+    setup: &mut Setup,
+    changed_op_indices: &[usize],
+) -> Vec<String> {
     if changed_op_indices.is_empty() {
-        return;
+        return Vec::new();
     }
     let mut dirty_mask = vec![false; setup.operations.len()];
     for &idx in changed_op_indices {
@@ -162,6 +191,37 @@ pub fn mark_ops_dirty_with_rest(setup: &mut Setup, changed_op_indices: &[usize])
             }
         }
     }
+    setup
+        .operations
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| dirty_mask[*idx])
+        .map(|(_, op)| op.id.clone())
+        .collect()
+}
+
+/// Marks `changed_op_indices` in `setup` as `Dirty`, plus any downstream
+/// `FromPrecedingOperations` Rest Machining operations whose upstream coverage includes them.
+pub fn mark_ops_dirty_with_rest(setup: &mut Setup, changed_op_indices: &[usize]) {
+    let _ = mark_ops_dirty_with_rest_returning_ids(setup, changed_op_indices);
+}
+
+/// Updates `suppressed` on `setup.operations[op_idx]`, snapshots upstream Rest IDs beforehand,
+/// runs both changed-upstream and transitive Rest Machining invalidation, and returns the exact
+/// ordered list of invalidated operation IDs.
+pub(crate) fn set_operation_suppressed_with_report(
+    setup: &mut Setup,
+    op_idx: usize,
+    suppressed: bool,
+) -> Option<Vec<String>> {
+    if op_idx >= setup.operations.len() {
+        return None;
+    }
+    let before_rest = snapshot_rest_upstream_ids(setup);
+    setup.operations[op_idx].suppressed = suppressed;
+    let mut dirty_seeds = collect_changed_rest_indices(setup, &before_rest, None);
+    dirty_seeds.push(op_idx);
+    Some(mark_ops_dirty_with_rest_returning_ids(setup, &dirty_seeds))
 }
 
 /// Marks every operation across all Setups referencing `shared_id` (plus downstream Rest ops) `Dirty`.
@@ -231,24 +291,34 @@ fn resolve_target_index(len: usize, from_idx: usize, to_slot: usize) -> Option<u
 }
 
 /// Moves `setup.operations[from_idx]` to insertion slot `to_slot` (`0..=operations.len()`),
-/// returning the new operation index if its position actually changed, and marking any affected
-/// `FromPrecedingOperations` Rest Machining dependents `Dirty`.
-pub fn move_operation_to_slot(setup: &mut Setup, from_idx: usize, to_slot: usize) -> Option<usize> {
+/// returning `(new_idx, invalidated_op_ids)` if its position actually changed.
+pub(crate) fn move_operation_to_slot_with_report(
+    setup: &mut Setup,
+    from_idx: usize,
+    to_slot: usize,
+) -> Option<(usize, Vec<String>)> {
     let dst_idx = resolve_target_index(setup.operations.len(), from_idx, to_slot)?;
     let before_rest = snapshot_rest_upstream_ids(setup);
     let moved = setup.operations.remove(from_idx);
     setup.operations.insert(dst_idx, moved);
-    invalidate_changed_rest_dependents(setup, &before_rest);
-    Some(dst_idx)
+    let invalidated = invalidate_changed_rest_dependents_returning_ids(setup, &before_rest, None);
+    Some((dst_idx, invalidated))
 }
 
-/// Moves `project.setups[from_idx]` to insertion slot `to_slot` (`0..=setups.len()`),
-/// marking any Setup using `carryover_from_setup_id` `Dirty` if its upstream setup ordering changed.
-pub fn move_setup_to_slot_in_project(
+/// Moves `setup.operations[from_idx]` to insertion slot `to_slot` (`0..=operations.len()`),
+/// returning the new operation index if its position actually changed, and marking any affected
+/// `FromPrecedingOperations` Rest Machining dependents `Dirty`.
+pub fn move_operation_to_slot(setup: &mut Setup, from_idx: usize, to_slot: usize) -> Option<usize> {
+    move_operation_to_slot_with_report(setup, from_idx, to_slot).map(|(dst, _)| dst)
+}
+
+/// Moves `project.setups[from_idx]` to insertion slot `to_slot` (`0..=setups.len()`), returning
+/// `(dst_idx, invalidated_setup_ids)` for setups whose carryover upstream ordering changed.
+pub(crate) fn move_setup_to_slot_with_report(
     project: &mut ProjectDocument,
     from_idx: usize,
     to_slot: usize,
-) -> Option<usize> {
+) -> Option<(usize, Vec<String>)> {
     let dst_idx = resolve_target_index(project.setups.len(), from_idx, to_slot)?;
     let before_carryover: Vec<(String, Vec<String>)> = project
         .setups
@@ -265,6 +335,7 @@ pub fn move_setup_to_slot_in_project(
     project.setups.insert(dst_idx, moved);
 
     let setup_ids: Vec<String> = project.setups.iter().map(|s| s.id.clone()).collect();
+    let mut invalidated_setup_ids = Vec::new();
     for (idx, setup) in project.setups.iter_mut().enumerate() {
         if setup.carryover_from_setup_id.is_none() {
             continue;
@@ -278,10 +349,21 @@ pub fn move_setup_to_slot_in_project(
             for op in &mut setup.operations {
                 op.mark_dirty();
             }
+            invalidated_setup_ids.push(setup.id.clone());
         }
     }
 
-    Some(dst_idx)
+    Some((dst_idx, invalidated_setup_ids))
+}
+
+/// Moves `project.setups[from_idx]` to insertion slot `to_slot` (`0..=setups.len()`),
+/// marking any Setup using `carryover_from_setup_id` `Dirty` if its upstream setup ordering changed.
+pub fn move_setup_to_slot_in_project(
+    project: &mut ProjectDocument,
+    from_idx: usize,
+    to_slot: usize,
+) -> Option<usize> {
+    move_setup_to_slot_with_report(project, from_idx, to_slot).map(|(dst, _)| dst)
 }
 
 /// Moves `project.sketches[from_idx]` to insertion slot `to_slot` (`0..=sketches.len()`).
@@ -340,9 +422,12 @@ pub fn move_fixture_to_slot_in_project(
     Some(dst_idx)
 }
 
-/// Duplicates `setup.operations[op_idx]` immediately below `op_idx`, returning the new index and
-/// propagating Rest Machining dirty invalidation to downstream dependents.
-pub fn duplicate_operation_in_setup(setup: &mut Setup, op_idx: usize) -> Option<usize> {
+/// Duplicates `setup.operations[op_idx]` immediately below `op_idx`, returning
+/// `(new_idx, invalidated_op_ids)` for downstream Rest Machining dependents.
+pub(crate) fn duplicate_operation_in_setup_with_report(
+    setup: &mut Setup,
+    op_idx: usize,
+) -> Option<(usize, Vec<String>)> {
     if op_idx >= setup.operations.len() {
         return None;
     }
@@ -361,20 +446,39 @@ pub fn duplicate_operation_in_setup(setup: &mut Setup, op_idx: usize) -> Option<
     dup.mark_dirty();
     let new_idx = op_idx + 1;
     setup.operations.insert(new_idx, dup);
-    invalidate_changed_rest_dependents(setup, &before_rest);
-    Some(new_idx)
+    let invalidated =
+        invalidate_changed_rest_dependents_returning_ids(setup, &before_rest, Some(new_idx));
+    Some((new_idx, invalidated))
+}
+
+/// Duplicates `setup.operations[op_idx]` immediately below `op_idx`, returning the new index and
+/// propagating Rest Machining dirty invalidation to downstream dependents.
+pub fn duplicate_operation_in_setup(setup: &mut Setup, op_idx: usize) -> Option<usize> {
+    duplicate_operation_in_setup_with_report(setup, op_idx).map(|(new_idx, _)| new_idx)
+}
+
+/// Removes `setup.operations[op_idx]` and returns the ordered list of downstream Rest Machining
+/// operation IDs invalidated by the removal.
+pub(crate) fn delete_operation_in_setup_with_report(
+    setup: &mut Setup,
+    op_idx: usize,
+) -> Option<Vec<String>> {
+    if op_idx >= setup.operations.len() {
+        return None;
+    }
+    let before_rest = snapshot_rest_upstream_ids(setup);
+    setup.operations.remove(op_idx);
+    Some(invalidate_changed_rest_dependents_returning_ids(
+        setup,
+        &before_rest,
+        None,
+    ))
 }
 
 /// Removes `setup.operations[op_idx]`, propagating Rest Machining dirty invalidation to downstream
 /// dependents.
 pub fn delete_operation_in_setup(setup: &mut Setup, op_idx: usize) -> bool {
-    if op_idx >= setup.operations.len() {
-        return false;
-    }
-    let before_rest = snapshot_rest_upstream_ids(setup);
-    setup.operations.remove(op_idx);
-    invalidate_changed_rest_dependents(setup, &before_rest);
-    true
+    delete_operation_in_setup_with_report(setup, op_idx).is_some()
 }
 
 fn next_unique_op_id(setup: &Setup, setup_idx: usize, suffix: &str) -> String {
@@ -497,16 +601,30 @@ pub fn next_work_offset_slot(project: &ProjectDocument) -> WorkOffsetSlot {
     WorkOffsetSlot::G55
 }
 
-/// Appends a new default clamping [`Setup`] to `project` and returns `(new_idx, setup_number)`.
+/// Scans `[G54, G55, G56, G57, G58, G59]` in order and returns the first [`WorkOffsetSlot`]
+/// not used by any existing setup in `project`, falling back to [`WorkOffsetSlot::G59`] when all
+/// six standard slots are already occupied.
+pub(crate) fn next_unused_work_offset_slot(project: &ProjectDocument) -> WorkOffsetSlot {
+    for slot in [
+        WorkOffsetSlot::G54,
+        WorkOffsetSlot::G55,
+        WorkOffsetSlot::G56,
+        WorkOffsetSlot::G57,
+        WorkOffsetSlot::G58,
+        WorkOffsetSlot::G59,
+    ] {
+        if !project.setups.iter().any(|s| s.wcs_slot == slot) {
+            return slot;
+        }
+    }
+    WorkOffsetSlot::G59
+}
+
+/// Appends a new default clamping [`Setup`] to `project` using the first unused `G54..=G59`
+/// work offset slot and returns `(new_idx, setup_number)`.
 pub fn add_setup_in_project(project: &mut ProjectDocument) -> (usize, usize) {
     let next_n = project.setups.len() + 1;
-    let slot = match next_n {
-        1 => WorkOffsetSlot::G54,
-        2 => WorkOffsetSlot::G55,
-        3 => WorkOffsetSlot::G56,
-        4 => WorkOffsetSlot::G57,
-        _ => WorkOffsetSlot::G58,
-    };
+    let slot = next_unused_work_offset_slot(project);
     let id = next_unique_setup_id(project);
     project.setups.push(Setup::new(
         id,
@@ -516,7 +634,8 @@ pub fn add_setup_in_project(project: &mut ProjectDocument) -> (usize, usize) {
     (project.setups.len() - 1, next_n)
 }
 
-/// Duplicates `project.setups[setup_idx]` immediately below it with unique ID and dirty cloned ops.
+/// Duplicates `project.setups[setup_idx]` immediately below it with a unique ID, the first unused
+/// `G54..=G59` work offset slot, and all cloned operations marked `Dirty`.
 pub fn duplicate_setup_in_project(
     project: &mut ProjectDocument,
     setup_idx: usize,
@@ -524,12 +643,51 @@ pub fn duplicate_setup_in_project(
     let mut copy = project.setups.get(setup_idx)?.clone();
     copy.id = next_unique_setup_id(project);
     copy.name = format!("{} (Copy)", copy.name);
+    copy.wcs_slot = next_unused_work_offset_slot(project);
     for op in &mut copy.operations {
         op.mark_dirty();
     }
     let dst = setup_idx + 1;
     project.setups.insert(dst, copy);
     Some(dst)
+}
+
+/// Metadata returned by [`remove_setup_in_project`] after removing a setup and cleaning up
+/// downstream stock carryover references.
+pub(crate) struct RemovedSetupInfo {
+    pub removed_id: String,
+    pub removed_name: String,
+    pub cleared_carryover_setup_ids: Vec<String>,
+    pub remaining_setups: usize,
+}
+
+/// Removes `project.setups[setup_idx]`, clears any downstream `carryover_from_setup_id`
+/// references pointing to the removed setup, and marks all operations in affected setups `Dirty`.
+/// Returns `None` if `setup_idx` is out of range or `project.setups.len() <= 1`.
+pub(crate) fn remove_setup_in_project(
+    project: &mut ProjectDocument,
+    setup_idx: usize,
+) -> Option<RemovedSetupInfo> {
+    if project.setups.len() <= 1 || setup_idx >= project.setups.len() {
+        return None;
+    }
+    let removed = project.setups.remove(setup_idx);
+    let mut cleared_carryover_setup_ids = Vec::new();
+    for setup in &mut project.setups {
+        if setup.carryover_from_setup_id.as_deref() == Some(removed.id.as_str()) {
+            setup.carryover_from_setup_id = None;
+            for op in &mut setup.operations {
+                op.mark_dirty();
+            }
+            cleared_carryover_setup_ids.push(setup.id.clone());
+        }
+    }
+    Some(RemovedSetupInfo {
+        removed_id: removed.id,
+        removed_name: removed.name,
+        cleared_carryover_setup_ids,
+        remaining_setups: project.setups.len(),
+    })
 }
 
 /// Duplicates `project.sketches[sketch_idx]` immediately below it with a unique ID.

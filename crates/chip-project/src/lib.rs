@@ -13,6 +13,7 @@ pub(crate) mod patterns;
 pub(crate) mod pipeline;
 pub(crate) mod placement;
 pub(crate) mod reload;
+pub(crate) mod session;
 pub(crate) mod toml_io;
 pub(crate) mod validation;
 pub(crate) mod wizards;
@@ -95,6 +96,7 @@ pub use placement::{
     parse_part_key_selector, parse_part_selector,
 };
 pub use reload::{CadReloadReport, OperationReloadOutcome, rebind_project_to_reloaded_cad};
+pub use session::{CommandError, CommandOutcome, ProjectCommand, ProjectSession};
 pub use toml_io::ProjectIoError;
 pub use validation::{
     DiagnosticSeverity, ProjectMachinabilityReport, ProjectValidationReport, ValidationDiagnostic,
