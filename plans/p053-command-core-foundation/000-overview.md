@@ -1,6 +1,6 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 53 — Command-Based Core Architecture Foundation: ProjectSession & Setup/Operation Lifecycle (Completed — p53-m1–p53-m5)
+# Phase 53 — Command-Based Core Architecture Foundation: ProjectSession & Setup/Operation Lifecycle (Shipped — v0.53.0, p53-m1–p53-m5)
 
 Establishes **Slice 1** of ChipCutter's piecewise migration to a compile-time-enforced **Command-Based Core Architecture** across the 21-crate workspace with **zero new external Rust crates** and **zero breaking `.chip.toml` schema changes**. Builds directly on `v0.52.0` (`3755691d`) by introducing `ProjectSession` in `chip-project`—owning a private `ProjectDocument` alongside `UndoHistory`—and routing all **10 Setup & Operation Lifecycle mutations** identically across desktop GUI, CLI, and MCP through `ProjectSession::execute(ProjectCommand)`:
 

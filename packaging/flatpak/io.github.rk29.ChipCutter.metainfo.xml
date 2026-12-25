@@ -50,6 +50,17 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.53.0" date="2026-12-25">
+      <description>
+        <p>Architecture &amp; cross-surface parity release completing Phase 53 Command-Based Core Architecture Foundation: ProjectSession &amp; Setup/Operation Lifecycle (p53-m1–p53-m5):</p>
+        <ul>
+          <li>Introduced ProjectSession and 10 serde-serializable ProjectCommand setup/operation lifecycle commands in chip-project privately owning ProjectDocument and UndoHistory with read-only doc(), built-in undo()/redo(), automatic unused G54..G59 work-offset allocation on AddSetup and DuplicateSetup, downstream carryover cleanup on RemoveSetup, non-blank setup name validation on RenameSetup, and unified Rest Machining upstream DAG invalidation across all operation mutations.</li>
+          <li>Adopted ProjectSession across all three product surfaces—replacing ProjectTab.{project, history} in chip-gui (Browser, Command Palette, Setup Inspector inline blank-name validation, headless API, and unified MCP bridge), migrating CLI setup/op lifecycle commands while adding chipcutter setup rename (with full CLI docs &amp; skill parity), and wrapping McpSessionState in ProjectSession via execute_tool_in_session—closing all five audited v0.52.0 cross-surface divergences.</li>
+          <li>Locked all 8 migrated mutations.rs lifecycle helpers to pub(crate) with an automated zero-slack workspace encapsulation ratchet guard (command_encapsulation_guard.rs), and resolved GUI cache-reconciliation and headless scene re-sync Undo parity defects so duplicated setups and upstream Rest duplications stay Dirty across frames while Undo cleanly restores Clean toolpaths.</li>
+          <li>Promoted all 13 incoming 4-driver BDD parity scenarios (1,405 Active scenarios across 143 features; 3,932/3,932 per seed / 11,796/11,796 over 3 seeds; 0 @ignore, 0 @disabled, 0 unsupported; 17/17 honesty_guards at 0 allowlists; 0 new external Rust crates), made progression dashboard Highlights/Scorecard/Recommendations data-driven, escaped @tag tokens in extracted release notes, and resolved Rust 1.101 Clippy lints.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.52.0" date="2026-12-25">
       <description>
         <p>2.5D CAM cut-quality &amp; feature release completing Phase 52 V-Carve Arc Guards, Vertical-Face Open Pockets, &amp; STL Mesh 2.5D Feature Extraction (p52-m1–p52-m5 + showcase samples &amp; tutorials 34–35):</p>
