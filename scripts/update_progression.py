@@ -35,6 +35,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+import command_burndown as cb  # noqa: E402
+
 TOKEN_LEDGER_SCHEMA_VERSION = 1
 COVERAGE_LEDGER_SCHEMA_VERSION = 2
 COVERAGE_SUPPORTED_SCHEMA_VERSIONS = (1, 2)
@@ -4945,6 +4951,12 @@ def build_progression_data(
         backlog_priorities=backlog_priorities,
     )
 
+    command_burndown = cb.build_command_burndown(
+        repo_dir,
+        ref=ref,
+        scan_working_tree=(ref == "HEAD"),
+    )
+
     data = {
         "meta": meta,
         "bdd_step_reuse": bdd_step_reuse,
@@ -4952,6 +4964,7 @@ def build_progression_data(
         "bdd_coverage_by_area": bdd_coverage_by_area,
         "bdd_areas": bdd_areas,
         "bdd_code_coverage": coverage_ledger,
+        "command_burndown": command_burndown,
         "token_usage": token_usage,
         "top_prod_files": top_prod_files,
         "top_bdd_files": top_bdd_files,
@@ -5004,6 +5017,12 @@ def print_summary(
             f"\n=== BDD CODE COVERAGE (LINE & BRANCH · {cov_latest.get('git_tag') or cov_latest.get('git_sha', 'HEAD')}) ==="
         )
         for line in format_coverage_ledger_summary_lines(code_cov):
+            print(line)
+
+    burndown = data.get("command_burndown")
+    if isinstance(burndown, dict) and isinstance(burndown.get("points"), list):
+        print("\n=== COMMAND ARCHITECTURE BURNDOWN ===")
+        for line in cb.format_command_burndown_summary_lines(burndown):
             print(line)
 
     reuse = data.get("bdd_step_reuse", {})
@@ -5183,6 +5202,11 @@ def main() -> int:
         help="Validate that --html embeds fresh, live-synced DATA.recommendations matching --coverage-ledger and --backlog without modifying files",
     )
     parser.add_argument(
+        "--check-command-burndown",
+        action="store_true",
+        help="Validate that --html embeds fresh, live-synced DATA.command_burndown matching live repo releases & HEAD without modifying files",
+    )
+    parser.add_argument(
         "--backlog",
         default="BACKLOG.md",
         help="Path to BACKLOG.md parsed for dynamic next-phase recommendations (default: BACKLOG.md)",
@@ -5245,7 +5269,12 @@ def main() -> int:
     html_path = (repo_dir / args.html).resolve() if not os.path.isabs(args.html) else Path(args.html)
     backlog_path = (repo_dir / args.backlog).resolve() if not os.path.isabs(args.backlog) else Path(args.backlog)
 
-    if args.check_step_stats_parity or args.check_coverage_ledger or args.check_recommendations:
+    if (
+        args.check_step_stats_parity
+        or args.check_coverage_ledger
+        or args.check_recommendations
+        or args.check_command_burndown
+    ):
         check_rc = 0
         if args.check_step_stats_parity:
             stats_json_path = Path(args.bdd_stats_json).resolve() if args.bdd_stats_json else None
@@ -5353,6 +5382,40 @@ def main() -> int:
                     f"backlog={len(wl.get('backlog_categories') or [])} categories, "
                     f"cov<80%={len(wl.get('coverage_below_floor') or [])} crates, "
                     f"mod>=2250={len(wl.get('modularity_prod') or [])} prod files)"
+                )
+
+        should_check_burndown = args.check_command_burndown or (
+            args.check_coverage_ledger
+            and validated_cov is not None
+            and cov_path == default_repo_cov_path
+            and html_path.is_file()
+        )
+        if should_check_burndown:
+            bd_violations = cb.check_command_burndown_freshness(
+                repo_dir,
+                html_path,
+                ref=args.ref,
+                scan_working_tree=(args.ref == "HEAD"),
+            )
+            if bd_violations:
+                print(
+                    f"FAIL: Command architecture burndown freshness check found {len(bd_violations)} issue(s):",
+                    file=sys.stderr,
+                )
+                for v in bd_violations[:40]:
+                    print(f"  - {v}", file=sys.stderr)
+                check_rc = 1
+            else:
+                embedded_bd = load_existing_data(html_path).get("command_burndown") or {}
+                pts = embedded_bd.get("points") or []
+                first_lbl = pts[0]["label"] if pts else "-"
+                last_pt = pts[-1] if pts else {}
+                last_lbl = last_pt.get("label", "-")
+                tot = last_pt.get("total") or {}
+                print(
+                    f"PASS: Command architecture burndown verified (points={len(pts)} "
+                    f"[{first_lbl}..{last_lbl}], Total: {tot.get('direct_sites', 0)} direct / "
+                    f"{tot.get('command_sites', 0)} cmd, {tot.get('command_pct', 0.0):.1f}% cmd-routed)"
                 )
         return check_rc
 
