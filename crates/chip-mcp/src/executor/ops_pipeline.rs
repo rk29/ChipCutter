@@ -1765,10 +1765,9 @@ mod tests {
         assert_eq!(rem["removed_op_id"], json!(dup_id));
         assert_eq!(rest_status(&state), OperationStatus::Dirty);
 
-        // 5. Wave 2 execute_tool compatibility shim routes through execute_tool_in_session
-        let mut raw_doc = state.session.clone().into_document();
-        let shim_res = McpSessionExecutor::execute_tool(
-            &mut raw_doc,
+        // 5. execute_tool_in_session rejects blank setup rename cleanly
+        let err_res = McpSessionExecutor::execute_tool_in_session(
+            &mut state.session,
             &mut state.assets,
             &mut state.toolpath_cache,
             &mut state.context,
@@ -1777,6 +1776,6 @@ mod tests {
             json!({ "action": "rename", "setup": "0", "name": "   " }),
         )
         .unwrap();
-        assert!(shim_res.is_error);
+        assert!(err_res.is_error);
     }
 }

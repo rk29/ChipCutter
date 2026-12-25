@@ -12,6 +12,7 @@ pub(crate) mod p47_ops;
 pub(crate) mod p49_ops;
 pub(crate) mod p50_ops;
 mod p52_ops;
+mod p53_ops;
 mod sim_post_bundle;
 mod workholding;
 
@@ -60,6 +61,7 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct InProcessDriver {
     pub(super) undo_history: UndoHistory,
+    pub(super) p53_session: Option<chip_project::ProjectSession>,
 }
 
 impl InProcessDriver {
@@ -1293,6 +1295,22 @@ impl BddDriver for InProcessDriver {
         req: crate::driver::p52_types::P52CoreRequest,
     ) -> Result<crate::driver::p52_types::P52CoreOutcome, StepError> {
         self.p52_execute_impl(project, model_files, req)
+    }
+
+    fn p53_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        _model_files: &std::collections::BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        req: crate::driver::p53_types::P53LifecycleRequest,
+    ) -> Result<crate::driver::p53_types::P53LifecycleOutcome, StepError> {
+        self.p53_execute_impl(project, req)
+    }
+
+    fn is_prefix_snapshot_eligible(&self) -> bool {
+        self.p53_session.is_none()
     }
 
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {

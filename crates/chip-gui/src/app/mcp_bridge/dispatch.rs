@@ -174,8 +174,16 @@ impl ChipCutterApp {
             }
         }
 
+        let is_session_command_tool = matches!(name, "op_add" | "op_manage")
+            || (name == "setup_manage"
+                && args.get("action").and_then(Value::as_str).is_some_and(|a| {
+                    matches!(
+                        a.trim(),
+                        "add" | "duplicate" | "remove" | "reorder" | "rename"
+                    )
+                }));
         let might_mutate = is_project_replacement || tool_requires_write(name, &args);
-        let before_snapshot = if might_mutate {
+        let before_snapshot = if might_mutate && !is_session_command_tool {
             self.tab_manager.active_tab().map(|t| t.project().clone())
         } else {
             None
@@ -190,8 +198,8 @@ impl ChipCutterApp {
             let Some(tab) = self.tab_manager.active_tab_mut() else {
                 return Ok(CallToolResult::error(NO_TAB_OPEN_MCP_ERROR));
             };
-            McpSessionExecutor::execute_tool(
-                tab.doc_session.legacy_doc_mut(),
+            McpSessionExecutor::execute_tool_in_session(
+                &mut tab.doc_session,
                 &mut assets,
                 &mut tab.toolpath_cache,
                 &mut mcp_ctx,
@@ -209,10 +217,14 @@ impl ChipCutterApp {
             return Ok(result);
         }
 
-        let project_changed = before_snapshot
-            .as_ref()
-            .zip(self.tab_manager.active_tab())
-            .is_some_and(|(before, tab)| before != tab.project());
+        let project_changed = if is_session_command_tool {
+            true
+        } else {
+            before_snapshot
+                .as_ref()
+                .zip(self.tab_manager.active_tab())
+                .is_some_and(|(before, tab)| before != tab.project())
+        };
 
         if is_project_replacement {
             self.clear_bundle_extract_dir();
@@ -255,7 +267,9 @@ impl ChipCutterApp {
         }
 
         if project_changed {
-            if let (Some(before), Some(tab)) = (before_snapshot, self.tab_manager.active_tab_mut())
+            if !is_session_command_tool
+                && let (Some(before), Some(tab)) =
+                    (before_snapshot, self.tab_manager.active_tab_mut())
             {
                 tab.doc_session.legacy_history_mut().record_before_edit(
                     format!("MCP: {name}"),
@@ -323,7 +337,7 @@ impl ChipCutterApp {
         }
     }
 
-    pub(super) fn clamp_selection_bounds(&mut self) {
+    pub(crate) fn clamp_selection_bounds(&mut self) {
         let Some(tab) = self.tab_manager.active_tab_mut() else {
             return;
         };

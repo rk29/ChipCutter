@@ -494,6 +494,10 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "03ec581": [226],  # p52-m3
     "299a813": [227],  # p52-m4
     "941f273": [228],  # p52-m5
+    "0d6314e": [229],  # p53-m1
+    "dfd849e": [230],  # p53-m2
+    "c9da153": [231],  # p53-m3
+    "d6fcfca": [232],  # p53-m4
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -2107,6 +2111,8 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
         found.add(219 + int(m.group(1)))
     for m in re.finditer(r"\bp52-m([1-5])\b", subj, re.I):
         found.add(223 + int(m.group(1)))
+    for m in re.finditer(r"\bp53-m([1-5])\b", subj, re.I):
+        found.add(228 + int(m.group(1)))
     return sorted(found)
 
 
@@ -2141,6 +2147,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p51-m{m - 219}"
     if 224 <= m <= 228:
         return f"p52-m{m - 223}"
+    if 229 <= m <= 233:
+        return f"p53-m{m - 228}"
     return f"M{m}"
 
 

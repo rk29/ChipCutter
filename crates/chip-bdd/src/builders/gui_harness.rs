@@ -24,7 +24,7 @@ use chip_gui::{
 };
 use chip_machines::{MachineDefinition, builtin_machine_definitions};
 use chip_math::{EvalContext, ParamLength};
-use chip_project::{ProjectDocument, ToolpathCache, UndoHistory};
+use chip_project::{ProjectDocument, ProjectSession, ToolpathCache, UndoHistory};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::{ToolLibrary, default_starter_tool_library};
 use egui::{Pos2, Rect};
@@ -192,16 +192,19 @@ impl HeadlessBrowserSession {
         let toolpath_cache = external_cache.unwrap_or(&self.cache);
         let empty_parts = std::collections::BTreeMap::new();
         let mut sel_part = None;
-        pump_ui_frame(&self.ctx, self.screen_size, self.time, events, |ui| {
+        let mut doc_session = ProjectSession::from_parts(
+            std::mem::replace(project, ProjectDocument::new("")),
+            std::mem::take(&mut self.history),
+        );
+        let shapes = pump_ui_frame(&self.ctx, self.screen_size, self.time, events, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let _ = show_cam_browser(
                     ui,
                     CamBrowserCtx {
-                        project,
+                        doc_session: &mut doc_session,
                         global_tools: &self.global_tools,
                         active_machine: None,
                         resolved_active_setup: None,
-                        history: &mut self.history,
                         toolpath_cache,
                         cad_doc: None,
                         part_cads: &empty_parts,
@@ -219,7 +222,10 @@ impl HeadlessBrowserSession {
                     },
                 );
             });
-        })
+        });
+        self.history = std::mem::take(doc_session.legacy_history_mut());
+        *project = doc_session.into_document();
+        shapes
     }
 
     /// Renders the Inspector panel matching the current [`InspectorFocus`] and returns all drawn
@@ -315,12 +321,15 @@ impl HeadlessBrowserSession {
                         let mut imp_f = false;
                         let mut fj = false;
                         let mut sj = false;
+                        let mut doc_session = ProjectSession::from_parts(
+                            std::mem::replace(project, ProjectDocument::new("")),
+                            std::mem::take(&mut self.history),
+                        );
                         let _ = show_setup_inspector(
                             ui,
                             SetupInspectorCtx {
-                                project,
+                                doc_session: &mut doc_session,
                                 setup_idx,
-                                history: &mut self.history,
                                 project_dir: None,
                                 cad_doc: None,
                                 resolved: None,
@@ -344,6 +353,8 @@ impl HeadlessBrowserSession {
                                 multi_part: None,
                             },
                         );
+                        self.history = std::mem::take(doc_session.legacy_history_mut());
+                        *project = doc_session.into_document();
                     }
                     InspectorFocus::Operation { setup_idx, op_idx } => {
                         let mut lock_cl = true;

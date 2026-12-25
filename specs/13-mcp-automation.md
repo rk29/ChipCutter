@@ -282,3 +282,11 @@ sequenceDiagram
 
 - **Enriched CAD Inspection Parity (`crates/chip-mcp/src/executor/project_cad.rs`):**
   - Extends `summarize_cad_doc` (returned by `cad_import_mesh` and `cad_inspect`) with `horizontal_planar_face_count`, `vertical_planar_face_count`, `internal_hole_face_count`, `external_cylinder_face_count`, `loop_count`, `line_edge_count`, `arc_edge_count`, `internal_holes[]`, and `external_cylinders[]` (`face_id`, `diameter_mm`, `center_mm`, `axis`) in exact structural parity with `chipcutter inspect --json`, enabling AI agents to import prismatic STLs, inspect detected 2.5D features, measure entities (`measure`), and bind 2.5D or vertical-face open-pocket selections (`op_select`) directly without converting to STEP.
+
+---
+
+## 17. Phase 53 Extensions — `ProjectSession` Execution & Lifecycle Parity (`53` Core / `62` GUI Tools, `p53-m4`, `p53-m5`)
+
+- **Unified `McpSessionState.session` & Embedded GUI Bridge (`crates/chip-mcp/src/executor/{mod.rs, setups_workholding.rs, ops_pipeline.rs}`, `crates/chip-gui/src/app/mcp_bridge/{dispatch.rs, jobs.rs}`):**
+  - Wraps `McpSessionState` around `session: ProjectSession` (with read-only `state.project()`) and routes both standalone `HeadlessMcpBackend` and the desktop GUI MCP bridge through `McpSessionExecutor::execute_tool_in_session(&mut session, ...)`, retiring raw `&mut ProjectDocument` tool execution.
+  - Routes all `10` Setup & Operation Lifecycle actions across `setup_manage` (`add`, `duplicate`, `remove`, `reorder`, `rename`), `op_add`, and `op_manage` (`suppress`, `unsuppress`, `duplicate`, `remove`, `reorder`) through `ProjectSession::execute`, automatically closing MCP's `setup_manage("remove")` downstream `carryover_from_setup_id` leak and `setup_manage("rename")` blank-name validation gap with zero MCP tool schema breakage.

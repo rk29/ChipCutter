@@ -275,3 +275,13 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
 
 - **CLI `inspect` Mesh 2.5D Feature Reporting (`crates/chip-cli/src/commands/inspect.rs`, `p52-m4`):**
   - Loads `.stl`, `.obj`, and `.3mf` inputs via `chip_cad::load_mesh_cad_document` (with automatic 2.5D feature extraction enabled by default) and extends both human-readable terminal output and `--json` payloads with extracted `face_count`, `planar_faces`, `horizontal_planar_faces`, `vertical_planar_faces`, `internal_hole_faces`, `external_cylinder_faces`, `logical_hole_count`, `loop_count`, `edge_count`, `line_edges`, `arc_edges`, `other_edges`, `internal_holes[]`, and `external_cylinders[]` (each reporting `face_id`, `diameter_mm`, `center_mm`, `axis`, and `is_internal`) while preserving 100% backward compatibility for all existing mesh topology/bounds fields and `schema_version = 3` `.chip.toml` manifests.
+
+---
+
+## Phase 53 (Completed — p53-m3, p53-m5) — `ProjectSession` Lifecycle Parity & `chipcutter setup rename`
+
+- **Unified Setup & Operation Lifecycle Execution (`crates/chip-cli/src/commands/{setup/crud.rs, op.rs}`):**
+  - Routes `setup add|duplicate|remove|reorder|rename` and `op add|suppress|unsuppress|duplicate|remove|reorder` through one-shot `ProjectSession::execute(ProjectCommand)` invocations, eliminating duplicated WCS slot allocation, downstream carryover cleanup, and Rest Machining invalidation code.
+  - Emits structured `cleared_carryover_setup_ids` on `setup remove --json` and `invalidated_op_ids` on `op suppress|unsuppress|duplicate|remove|reorder --json` directly from `CommandOutcome` (matching `op edit --json`).
+- **New `chipcutter setup rename` Subcommand (`crates/chip-cli/src/commands/setup/{args.rs, crud.rs}`):**
+  - Closes the CLI setup-rename parity gap (`chipcutter setup rename <project> --setup <id|index> --name <title> [--output <path>] [--json]`), enforcing the exact same trimmed non-blank `CommandError::EmptyName` rejection and clean-operation hash preservation as desktop GUI and MCP, synchronized with CLI reference docs (`cli_docs_parity`) and the `chipcutter-cli` Agent Skill (`cli_skill_parity`).

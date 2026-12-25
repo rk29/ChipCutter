@@ -204,8 +204,8 @@ pub fn run_setup_remove(args: SetupRemoveArgs) -> Result<CliExitCode, Box<dyn st
     let CommandOutcome::SetupRemoved {
         removed_id,
         removed_name,
+        cleared_carryover_setup_ids,
         remaining_setups,
-        ..
     } = session.execute(ProjectCommand::RemoveSetup { setup_idx: idx })?
     else {
         return Err("unexpected command outcome for RemoveSetup".into());
@@ -218,12 +218,14 @@ pub fn run_setup_remove(args: SetupRemoveArgs) -> Result<CliExitCode, Box<dyn st
         struct Resp {
             removed_id: String,
             removed_name: String,
+            cleared_carryover_setup_ids: Vec<String>,
             remaining_setups: usize,
             output_path: String,
         }
         print_json(&Resp {
             removed_id,
             removed_name,
+            cleared_carryover_setup_ids,
             remaining_setups,
             output_path: dest.display().to_string(),
         })?;

@@ -687,6 +687,9 @@ impl HashMemo {
         if self.setup_header_bytes[setup_idx].is_none() {
             let setup = &project.setups[setup_idx];
             let mut buf = Vec::new();
+            buf.extend_from_slice(b"setup_id:");
+            buf.extend_from_slice(&(setup.id.len() as u32).to_le_bytes());
+            buf.extend_from_slice(setup.id.as_bytes());
             for b in &setup.target_bodies {
                 buf.extend_from_slice(&b.0.to_le_bytes());
             }
@@ -941,6 +944,18 @@ impl HashMemo {
 
         // Fold upstream Rest Machining operation hashes recursively (`u_idx < op_idx` guarantees DAG acyclicity;
         // skipped completely when `rest_machining` is disabled or `FromPreviousTool` so v1 hashes stay bit-identical!)
+        if matches!(
+            op.passes.rest_machining.mode,
+            RestMachiningMode::FromPrecedingOperations { .. }
+        ) {
+            hasher.update(b"|rest_preceding_ids:");
+            for u_op in setup.operations.iter().take(op_idx) {
+                if !u_op.suppressed {
+                    hasher.update(u_op.id.as_bytes());
+                    hasher.update(b",");
+                }
+            }
+        }
         let upstream_indices = resolve_upstream_rest_op_indices(setup, op_idx);
         if !upstream_indices.is_empty() {
             hasher.update(b"|rest_upstream:");

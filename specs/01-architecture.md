@@ -221,6 +221,16 @@ flowchart LR
 
 ---
 
+## Command-Based Core Architecture & Compile-Time Encapsulation (`ProjectSession`)
+- **Single Authoritative Mutation Boundary (`crates/chip-project/src/session.rs`):** `ProjectSession` privately owns `ProjectDocument` alongside `UndoHistory` and exposes read-only `doc(&self) -> &ProjectDocument`, `undo()` / `redo()`, and transactional `execute(&mut self, cmd: ProjectCommand) -> Result<CommandOutcome, CommandError>`.
+- **Migrated Setup & Operation Lifecycle Domain (`10` Typed Commands):** Desktop GUI (`ProjectTab.doc_session`), CLI (`chipcutter setup`/`op` one-shot sessions), and MCP (`McpSessionState.session` and the embedded GUI MCP bridge via `McpSessionExecutor::execute_tool_in_session`) all execute `AddSetup`, `DuplicateSetup`, `RemoveSetup`, `ReorderSetup`, `RenameSetup`, `AddOperation`, `DuplicateOperation`, `RemoveOperation`, `ReorderOperation`, and `SetOperationSuppressed` exclusively through `ProjectSession::execute`, enforcing identical unused `G54..=G59` work offset allocation, downstream carryover reference cleanup, non-blank name validation, Rest Machining upstream DAG invalidation, and atomic Undo/Redo snapshots.
+- **Compile-Time Encapsulation Lock & Mechanical Ratchet Guard:** All `8` migrated `chip-project/src/mutations.rs` lifecycle helpers (`add_setup_in_project`, `duplicate_setup_in_project`, `move_setup_to_slot_in_project`, `create_default_operation_in_setup`, `create_adaptive_2d_operation_in_setup`, `duplicate_operation_in_setup`, `delete_operation_in_setup`, `move_operation_to_slot`) are restricted to `pub(crate)` and removed from `chip_project`'s public API. `crates/chip-project/tests/command_encapsulation_guard.rs` mechanically enforces:
+  1. `0` references to any locked lifecycle helper anywhere outside `crates/chip-project/`.
+  2. `0` direct `.setups.push(`, `.setups.remove(`, `.operations.push(`, `.operations.remove(`, or operation `.suppressed =` mutations in production `chip-gui`, `chip-cli`, or `chip-mcp` code (with a zero-stale allowlist strictly for non-lifecycle keep-out region toggles and temporary CLI `generate --op` filtering).
+  3. Zero-slack ratcheting ceilings over remaining transitional `legacy_doc_mut()`, `legacy_doc_and_history_mut()`, `&mut ProjectDocument`, and `let mut proj` sites across `chip-gui`, `chip-cli`, and `chip-mcp` so subsequent migration slices monotonically burn escape hatches down to `0`.
+
+---
+
 ## Concurrency, DAG Ordering, & Non-Blocking Remeshing Model
 - **UI Thread (`chip-gui`):** Never runs STEP/STL/OBJ/3MF/DXF/SVG parsing, tessellation, polygon offsetting, Voronoi construction, simulation sweeps, or interactive stock remeshing synchronously.
 - **Background Worker Pool & Content-Addressed Cache (`chip-project`):** `rayon` thread pool managed by a central `JobDispatcher` communicating over `crossbeam-channel` with epoch guards, `Arc<AtomicBool>` cancellation tokens, and `GenerationProgressSnapshot` reporting. `ToolpathCache` keys every generated toolpath by a deterministic SHA-256 `OperationInputHash` over CAD revision, model hashes, Setup WCS/stock/heights/fixtures, sketches, primary + secondary `clearing_tool`, operation parameters, recursive upstream rest hashes, and carryover digests.

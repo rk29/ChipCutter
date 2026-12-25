@@ -8,12 +8,11 @@ use chip_gui::panels::{
     InspectorFocus,
     browser::{
         DragSection, DraggedTreeItem, move_avoid_region_to_slot, move_fixture_to_slot,
-        move_operation_to_slot, move_setup_to_slot, move_sketch_to_slot,
-        resolve_drop_slot_for_section,
+        move_setup_to_slot, move_sketch_to_slot, resolve_drop_slot_for_section,
     },
 };
 use chip_math::ParamLength;
-use chip_project::{ModelEntry, ProjectDocument, UndoHistory};
+use chip_project::{ModelEntry, ProjectCommand, ProjectDocument, ProjectSession, UndoHistory};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_tools::default_starter_tool_library;
 use egui::{Pos2, Rect};
@@ -300,8 +299,19 @@ pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), S
     // 1. Reorder Setup: move setup_3 (idx 2) before setup_2 (slot 1) -> focus follows setup_2 to idx 2
     let mut active_setup = 1usize;
     let mut setup_focus = InspectorFocus::Setup { setup_idx: 1 };
-    let _ = move_setup_to_slot(project, 2, 1, &mut active_setup, &mut setup_focus);
-    obs.setup_order_after = project.setups.iter().map(|s| s.id.clone()).collect();
+    let mut doc_session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+    if move_setup_to_slot(&mut doc_session, 2, 1, &mut active_setup, &mut setup_focus).is_none() {
+        *project = doc_session.into_document();
+        return Err(StepError::Execution(
+            "move_setup_to_slot(2 -> slot 1) returned None".to_string(),
+        ));
+    }
+    obs.setup_order_after = doc_session
+        .doc()
+        .setups
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
     obs.expected_setup_order = vec![
         "setup_1".to_string(),
         "setup_3".to_string(),
@@ -310,10 +320,16 @@ pub(super) fn when_reorder_within_sections(world: &mut BddWorld) -> Result<(), S
     obs.setup_focus_after = Some(setup_focus);
     obs.expected_setup_focus = Some(InspectorFocus::Setup { setup_idx: 2 });
     obs.carryover_op_dirty =
-        project.setups[2].operations[0].runtime_status == OperationStatus::Dirty;
+        doc_session.doc().setups[2].operations[0].runtime_status == OperationStatus::Dirty;
 
     // 2. Reorder Operations in Setup 0: move op_2 (idx 1) after op_3 (slot 3) -> Rest op becomes Dirty
-    let _ = move_operation_to_slot(&mut project.setups[0], 1, 3);
+    let op_reorder_res = doc_session.execute(ProjectCommand::ReorderOperation {
+        setup_idx: 0,
+        from_idx: 1,
+        to_slot: 3,
+    });
+    *project = doc_session.into_document();
+    op_reorder_res.map_err(|e| StepError::Execution(format!("ReorderOperation failed: {e}")))?;
     obs.op_order_after = project.setups[0]
         .operations
         .iter()

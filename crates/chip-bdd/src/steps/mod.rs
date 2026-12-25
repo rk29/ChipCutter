@@ -27,6 +27,7 @@ pub mod p50_ssot_parity;
 pub mod p52_mesh_features;
 pub mod p52_vcarve_arcs;
 pub mod p52_vertical_pocket;
+pub mod p53_lifecycle_parity;
 pub mod params;
 pub mod post;
 pub mod project;
@@ -85,5 +86,6 @@ pub fn build_default_registry() -> StepRegistry {
     p52_vcarve_arcs::register(&mut reg);
     p52_vertical_pocket::register(&mut reg);
     p52_mesh_features::register(&mut reg);
+    p53_lifecycle_parity::register(&mut reg);
     reg
 }

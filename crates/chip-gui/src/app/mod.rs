@@ -824,7 +824,9 @@ impl ChipCutterApp {
             tab.assets.clear_parts();
             tab.assets.insert_part(primary_id, state.clone());
             tab.assets.model = Some(state);
-            tab.doc_session.replace_document(project);
+            if tab.doc_session.doc() != &project {
+                tab.doc_session.replace_document(project);
+            }
             tab.toolpath_cache = cache;
             tab.selection.active_setup_idx =
                 active_setup_idx.min(tab.project().setups.len().saturating_sub(1));
@@ -876,7 +878,9 @@ impl ChipCutterApp {
                 tab.assets.insert_part(model_id.clone(), state);
             }
             tab.assets.model = first_state;
-            tab.doc_session.replace_document(project);
+            if tab.doc_session.doc() != &project {
+                tab.doc_session.replace_document(project);
+            }
             tab.toolpath_cache = cache;
             tab.selection.active_setup_idx =
                 active_setup_idx.min(tab.project().setups.len().saturating_sub(1));

@@ -21,6 +21,7 @@ mod p47_tabs_ui;
 mod p49_ops;
 mod p50_ops;
 mod p52_ops;
+mod p53_ops;
 pub(crate) mod remediation_r3;
 pub(crate) mod remediation_r4;
 mod sim_post_bundle;
@@ -1456,6 +1457,18 @@ impl BddDriver for GuiDriver {
     ) -> Result<crate::driver::p52_types::P52CoreOutcome, StepError> {
         self.dirty_live_gui_state = true;
         self.p52_execute_impl(project, model_files, req)
+    }
+
+    fn p53_execute(
+        &mut self,
+        project: &mut ProjectDocument,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        req: crate::driver::p53_types::P53LifecycleRequest,
+    ) -> Result<crate::driver::p53_types::P53LifecycleOutcome, StepError> {
+        self.p53_execute_impl(project, cad_doc, cad_revision, cache, req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

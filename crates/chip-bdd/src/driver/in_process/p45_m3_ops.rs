@@ -18,16 +18,17 @@ use chip_cad::{
     snap_brep_face_to_measure_target, snap_brep_pick_to_measure_target,
     snap_mesh_hit_to_measure_target,
 };
-use chip_cam::{FixturePlateClamp, FixturePlatePin, RotaryFixturePreset, VisePreset};
+use chip_cam::{
+    FixturePlateClamp, FixturePlatePin, OperationKind, RotaryFixturePreset, VisePreset,
+};
 use chip_math::{DVec3, DisplayUnit, Ray3, RigidFrame3};
 use chip_project::{
-    JobDispatcher, ProjectDocument, QuickFixturePreset, ToolpathCache, UndoHistory,
-    add_fixture_preset_in_setup, add_setup_in_project, create_adaptive_2d_operation_in_setup,
-    create_and_link_shared_avoid, delete_operation_in_setup, detach_shared_avoid_to_local,
-    duplicate_operation_in_setup, export_all_setups_to_dir, is_flatpak_document_portal_path,
-    move_fixture_to_slot_in_project, move_operation_to_slot, move_sketch_to_slot_in_project,
-    pick_pin_tool, promote_local_avoid_to_shared, remove_plate_hardware, toggle_shared_avoid_link,
-    update_plate_clamp, update_plate_dowel_pin,
+    CommandOutcome, JobDispatcher, ProjectCommand, ProjectDocument, ProjectSession,
+    QuickFixturePreset, ToolpathCache, UndoHistory, add_fixture_preset_in_setup,
+    create_and_link_shared_avoid, detach_shared_avoid_to_local, export_all_setups_to_dir,
+    is_flatpak_document_portal_path, move_fixture_to_slot_in_project,
+    move_sketch_to_slot_in_project, pick_pin_tool, promote_local_avoid_to_shared,
+    remove_plate_hardware, toggle_shared_avoid_link, update_plate_clamp, update_plate_dowel_pin,
 };
 use chip_tools::default_starter_tool_library;
 
@@ -425,14 +426,25 @@ impl InProcessDriver {
             )));
         }
         let op_slot = if op_to > op_from { op_to + 1 } else { op_to };
-        let setup = project
-            .setups
-            .get_mut(setup_idx)
-            .ok_or_else(|| StepError::Execution(format!("invalid setup_idx {setup_idx}")))?;
-        if move_operation_to_slot(setup, op_from, op_slot).is_none() {
-            return Err(StepError::Execution(format!(
-                "move_operation_to_slot(setup={setup_idx}, {op_from} -> slot {op_slot}) returned None"
-            )));
+        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        let op_reorder = session.execute(ProjectCommand::ReorderOperation {
+            setup_idx,
+            from_idx: op_from,
+            to_slot: op_slot,
+        });
+        *project = session.into_document();
+        match op_reorder {
+            Ok(CommandOutcome::OperationReordered { changed: true, .. }) => {}
+            Ok(_) => {
+                return Err(StepError::Execution(format!(
+                    "ReorderOperation(setup={setup_idx}, {op_from} -> slot {op_slot}) did not change order"
+                )));
+            }
+            Err(e) => {
+                return Err(StepError::Execution(format!(
+                    "ReorderOperation(setup={setup_idx}, {op_from} -> slot {op_slot}) failed: {e}"
+                )));
+            }
         }
         // Verify deterministic TOML round-trip preserves reordered sequence.
         let toml = project
@@ -524,15 +536,35 @@ impl InProcessDriver {
         // Also exercise canonical setup/op/keep-out/fixture-preset mutation helpers on a
         // short-lived scratch lifecycle, cleaning up temporary additions so validation stays clean.
         let starter = default_starter_tool_library();
-        if let Some(adap_idx) = create_adaptive_2d_operation_in_setup(project, &starter, setup_idx)
-        {
-            if let Some(dup_idx) =
-                duplicate_operation_in_setup(&mut project.setups[setup_idx], adap_idx)
-            {
-                let _ = delete_operation_in_setup(&mut project.setups[setup_idx], dup_idx);
+        let mut scratch_session =
+            ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        if let Ok(CommandOutcome::OperationAdded {
+            op_idx: adap_idx, ..
+        }) = scratch_session.execute(ProjectCommand::AddOperation {
+            setup_idx,
+            kind: OperationKind::Pocket2D,
+            adaptive_2d: true,
+            name: None,
+            tool_library: Some(starter.clone()),
+        }) {
+            if let Ok(CommandOutcome::OperationDuplicated {
+                op_idx: dup_idx, ..
+            }) = scratch_session.execute(ProjectCommand::DuplicateOperation {
+                setup_idx,
+                op_idx: adap_idx,
+                name: None,
+            }) {
+                let _ = scratch_session.execute(ProjectCommand::RemoveOperation {
+                    setup_idx,
+                    op_idx: dup_idx,
+                });
             }
-            let _ = delete_operation_in_setup(&mut project.setups[setup_idx], adap_idx);
+            let _ = scratch_session.execute(ProjectCommand::RemoveOperation {
+                setup_idx,
+                op_idx: adap_idx,
+            });
         }
+        *project = scratch_session.into_document();
         let toggled_off =
             toggle_shared_avoid_link(project, &mut history, setup_idx, op_idx, &created_shared_id);
         let toggled_on =
@@ -589,8 +621,20 @@ impl InProcessDriver {
         let _ =
             is_flatpak_document_portal_path(Path::new("/var/run/user/1000/doc/abc123/part.step"));
         let _ = is_flatpak_document_portal_path(Path::new("/tmp/part.step"));
-        let (tmp_setup_idx, _) = add_setup_in_project(project);
-        project.setups.remove(tmp_setup_idx);
+        let mut setup_session =
+            ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
+        if let Ok(CommandOutcome::SetupAdded {
+            setup_idx: tmp_setup_idx,
+            ..
+        }) = setup_session.execute(ProjectCommand::AddSetup {
+            name: None,
+            work_offset: None,
+        }) {
+            let _ = setup_session.execute(ProjectCommand::RemoveSetup {
+                setup_idx: tmp_setup_idx,
+            });
+        }
+        *project = setup_session.into_document();
 
         Ok(DriverKeepoutPlateMutationOutcome {
             promoted_shared_id,

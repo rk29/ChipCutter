@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use chip_cam::OperationStatus;
 use chip_math::DVec3;
 use chip_mcp::{CallToolResult, McpError, McpSessionExecutor};
+use chip_project::ProjectSession;
 use chip_sim::{SimComputeBackendChoice, SimEngineKind, SimResolution};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use serde_json::{Value, json};
@@ -443,7 +444,7 @@ impl ChipCutterApp {
                 ))));
                 return;
             };
-            let mut project_clone = tab.project().clone();
+            let mut session_clone = ProjectSession::new(tab.project().clone());
             let mut assets_clone = self.snapshot_mcp_cad_assets();
             let mut cache_clone = tab.toolpath_cache.clone();
             let mut mcp_ctx = self.build_mcp_session_context();
@@ -452,8 +453,8 @@ impl ChipCutterApp {
             let (res_tx, res_rx) = bounded(1);
             std::thread::spawn(move || {
                 let mut guard = None;
-                let res = McpSessionExecutor::execute_tool(
-                    &mut project_clone,
+                let res = McpSessionExecutor::execute_tool_in_session(
+                    &mut session_clone,
                     &mut assets_clone,
                     &mut cache_clone,
                     &mut mcp_ctx,

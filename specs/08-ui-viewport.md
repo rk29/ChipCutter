@@ -316,3 +316,14 @@ See [`specs/13-mcp-automation.md`](13-mcp-automation.md) for the complete protoc
 2. **Segmented STL/Mesh 2.5D Feature Summary in Entity & Model Inspectors (`app/pane_behavior.rs`, `panels/model_inspector.rs`, `p52-m4`):**
    - Surfaces an ASCII-clean `"Extracted 2.5D Features"` section (`Planar Faces:` horizontal/vertical counts, `Internal Holes:` with fitted diameters, `External Bosses:` with fitted diameters, and `Selectable Edges:` line/arc counts) alongside triangle/watertight mesh stats whenever an imported STL/OBJ/3MF model is inspected, without short-circuiting per-entity `PickTarget::Face`/`Edge`/`Loop` inspection.
    - Verified with 10-frame headless `egui` layout stability (`<= 1.0 px`) and zero forbidden exotic Unicode glyphs (`crates/chip-gui/tests/mesh_25d_inspector.rs`).
+
+---
+
+## Phase 53 Extensions — `ProjectSession` Command Ownership, Inline Setup-Name Validation, & Unified Undo/Redo (`p53-m2`, `p53-m5`)
+
+1. **`ProjectTab.doc_session` Command Boundary (`app/tabs.rs`, `app/commands.rs`, `panels/browser/`, `app/headless_api/`, `app/mcp_bridge/`):**
+   - Replaces raw `ProjectTab.{project, history}` fields with `pub(crate) doc_session: ProjectSession` (keeping `tab.session: TabSessionState` unchanged for file-session metadata) and routes all 10 Setup & Operation Lifecycle interactions—Project Browser menus/drag-reorder, Command Palette `NewSetup`/add/duplicate/move/delete operation, headless API hooks, and the embedded MCP bridge (`McpSessionExecutor::execute_tool_in_session`)—exclusively through `ProjectSession::execute(ProjectCommand)`.
+   - Eliminates Command Palette `G55` hardcoding, duplicate setup work-offset collisions, and headless suppression skipping Rest Machining invalidation, while `ToolpathCache` hashes `setup.id` and preceding Rest operation IDs so duplicated setups and upstream operation duplications remain accurately flagged `Dirty` across UI frames yet restore `Clean` instantaneously on Undo.
+2. **Setup Inspector Blank-Name Rejection & Unified Undo/Redo (`panels/setup_inspector/mod.rs`, `app/mod.rs`):**
+   - Routes Setup Name edits through `ProjectCommand::RenameSetup`, rejecting empty or whitespace-only titles with an inline error banner (`"Setup name must not be empty"`) while keeping the existing title and clean operation statuses intact.
+   - Routes `perform_undo`, `perform_redo`, and `undo_headless` directly through `tab.doc_session.undo()` / `redo()`, preserving live Undo history when headless read-only scene queries re-sync an unchanged document.

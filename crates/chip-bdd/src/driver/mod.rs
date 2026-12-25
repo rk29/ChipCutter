@@ -20,6 +20,7 @@ pub mod p47_types;
 pub mod p49_types;
 pub mod p50_types;
 pub mod p52_types;
+pub mod p53_types;
 pub mod remediation_r1_types;
 pub mod remediation_r2_types;
 pub mod remediation_r3_types;
@@ -1746,6 +1747,17 @@ pub trait BddDriver {
         _req: p52_types::P52CoreRequest,
     ) -> Result<p52_types::P52CoreOutcome, StepError> {
         Err(not_applicable(self.kind(), "Phase 52 core workflow"))
+    }
+    fn p53_execute(
+        &mut self,
+        _project: &mut ProjectDocument,
+        _model_files: &BTreeMap<String, Vec<u8>>,
+        _cad_doc: Option<&CadDocument>,
+        _cad_revision: u64,
+        _cache: &mut ToolpathCache,
+        _req: p53_types::P53LifecycleRequest,
+    ) -> Result<p53_types::P53LifecycleOutcome, StepError> {
+        Err(not_applicable(self.kind(), "Phase 53 lifecycle workflow"))
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

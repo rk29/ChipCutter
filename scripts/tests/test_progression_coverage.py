@@ -931,13 +931,18 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             226: "p52-m3",
             227: "p52-m4",
             228: "p52-m5",
+            229: "p53-m1",
+            230: "p53-m2",
+            231: "p53-m3",
+            232: "p53-m4",
+            233: "p53-m5",
             145: "M145",
-            229: "M229",
+            234: "M234",
         }
         for ms_num, label in expected.items():
             self.assertEqual(up.fmt_ms_id(ms_num), label)
 
-        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..196
+        # Verify inline JS fmtMs matches Python fmt_ms_id for every milestone 145..234
         m = re.search(r"const fmtMs = m => \{([\s\S]*?)\n\s*\};", self.html_text)
         self.assertIsNotNone(m, "Expected inline `const fmtMs = m => { ... };` in docs/progression.html")
         assert m is not None
@@ -958,6 +963,7 @@ class TestProgressionHtmlCoverageIntegrity(unittest.TestCase):
             "m >= 214 && m <= 219",
             "m >= 220 && m <= 223",
             "m >= 224 && m <= 228",
+            "m >= 229 && m <= 233",
         ):
             self.assertIn(phrase, js_body)
 
@@ -1212,7 +1218,8 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
         )
 
         lr = snap["latest_release"]
-        self.assertEqual(lr["tag"], cov_ledger["latest"]["git_tag"])
+        expected_tag = cov_ledger["latest"]["git_tag"] or data["meta"]["latest_tag"]
+        self.assertEqual(lr["tag"], expected_tag)
         self.assertEqual(lr["tag"], "v0.52.0")
         self.assertEqual(lr["phase"], 52)
         self.assertEqual(lr["next_phase"], 53)
@@ -1351,7 +1358,10 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
                 re.sub(r"^const DATA = \{.*\};$", lambda _: payload, raw, count=1, flags=re.M),
                 encoding="utf-8",
             )
-            violations_t = up.check_recommendations_freshness(tampered_html, cov_ledger, backlog_path)
+            cov_tagged = copy.deepcopy(cov_ledger)
+            if cov_tagged["latest"]["git_tag"] is None:
+                cov_tagged["latest"]["git_tag"] = "v0.52.0"
+            violations_t = up.check_recommendations_freshness(tampered_html, cov_tagged, backlog_path)
             self.assertTrue(any("latest_tag" in v for v in violations_t), violations_t)
             self.assertTrue(any("git_tag" in v for v in violations_t), violations_t)
             self.assertTrue(any("coverage_below_floor" in v for v in violations_t), violations_t)

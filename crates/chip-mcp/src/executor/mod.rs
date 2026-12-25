@@ -405,24 +405,6 @@ impl McpSessionExecutor {
         }
     }
 
-    /// Transitional Wave 2 compatibility shim executing a core CAM tool against a raw
-    /// `&mut ProjectDocument` so `chip-gui`'s MCP bridge compiles cleanly until `p53-m5`.
-    pub fn execute_tool(
-        project: &mut ProjectDocument,
-        assets: &mut LoadedCadAssets,
-        cache: &mut ToolpathCache,
-        ctx: &mut McpSessionContext,
-        temp_guard: &mut Option<TempExtractGuard>,
-        name: &str,
-        args: Value,
-    ) -> Result<CallToolResult, McpError> {
-        let mut session = ProjectSession::new(std::mem::replace(project, ProjectDocument::new("")));
-        let res =
-            Self::execute_tool_in_session(&mut session, assets, cache, ctx, temp_guard, name, args);
-        *project = session.into_document();
-        res
-    }
-
     /// Reads any of the 7 core static resources or 2 parameterized resource templates.
     pub fn read_resource(
         project: &ProjectDocument,

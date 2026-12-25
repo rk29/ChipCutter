@@ -16,11 +16,11 @@ use crate::{
     history::UndoHistory,
     mutations::{
         add_setup_in_project, create_adaptive_2d_operation_in_setup,
-        create_default_operation_in_setup, delete_operation_in_setup_with_report,
-        duplicate_operation_in_setup_with_report, duplicate_setup_in_project,
-        invalidate_changed_rest_dependents_returning_ids, mark_ops_dirty_with_rest_returning_ids,
-        move_operation_to_slot_with_report, move_setup_to_slot_with_report,
-        remove_setup_in_project, set_operation_suppressed_with_report, snapshot_rest_upstream_ids,
+        create_default_operation_in_setup, delete_operation_in_setup, duplicate_operation_in_setup,
+        duplicate_setup_in_project, invalidate_changed_rest_dependents_returning_ids,
+        mark_ops_dirty_with_rest_returning_ids, move_operation_to_slot,
+        move_setup_to_slot_in_project, remove_setup_in_project,
+        set_operation_suppressed_with_report, snapshot_rest_upstream_ids,
     },
 };
 
@@ -403,7 +403,7 @@ impl ProjectSession {
                 self.history
                     .record_before_edit("Reorder Setup", None, &self.doc);
                 let (to_idx, invalidated_setup_ids) =
-                    move_setup_to_slot_with_report(&mut self.doc, from_idx, to_slot).ok_or(
+                    move_setup_to_slot_in_project(&mut self.doc, from_idx, to_slot).ok_or(
                         CommandError::SlotOutOfRange {
                             slot: to_slot,
                             max_slot: setup_count,
@@ -503,15 +503,14 @@ impl ProjectSession {
                 let custom_name = validate_optional_name(name, "operation")?;
                 self.history
                     .record_before_edit("Duplicate Operation", None, &self.doc);
-                let (new_idx, invalidated_op_ids) = duplicate_operation_in_setup_with_report(
-                    &mut self.doc.setups[setup_idx],
-                    op_idx,
-                )
-                .ok_or(CommandError::OperationOutOfRange {
-                    setup_idx,
-                    op_idx,
-                    op_count,
-                })?;
+                let (new_idx, invalidated_op_ids) =
+                    duplicate_operation_in_setup(&mut self.doc.setups[setup_idx], op_idx).ok_or(
+                        CommandError::OperationOutOfRange {
+                            setup_idx,
+                            op_idx,
+                            op_count,
+                        },
+                    )?;
                 if let Some(n) = custom_name {
                     self.doc.setups[setup_idx].operations[new_idx].name = n;
                 }
@@ -531,12 +530,13 @@ impl ProjectSession {
                 self.history
                     .record_before_edit("Delete Operation", None, &self.doc);
                 let invalidated_op_ids =
-                    delete_operation_in_setup_with_report(&mut self.doc.setups[setup_idx], op_idx)
-                        .ok_or(CommandError::OperationOutOfRange {
+                    delete_operation_in_setup(&mut self.doc.setups[setup_idx], op_idx).ok_or(
+                        CommandError::OperationOutOfRange {
                             setup_idx,
                             op_idx,
                             op_count,
-                        })?;
+                        },
+                    )?;
                 Ok(CommandOutcome::OperationRemoved {
                     setup_idx,
                     removed_id,
@@ -563,15 +563,12 @@ impl ProjectSession {
                 }
                 self.history
                     .record_before_edit("Reorder Operation", None, &self.doc);
-                let (to_idx, invalidated_op_ids) = move_operation_to_slot_with_report(
-                    &mut self.doc.setups[setup_idx],
-                    from_idx,
-                    to_slot,
-                )
-                .ok_or(CommandError::SlotOutOfRange {
-                    slot: to_slot,
-                    max_slot: op_count,
-                })?;
+                let (to_idx, invalidated_op_ids) =
+                    move_operation_to_slot(&mut self.doc.setups[setup_idx], from_idx, to_slot)
+                        .ok_or(CommandError::SlotOutOfRange {
+                            slot: to_slot,
+                            max_slot: op_count,
+                        })?;
                 Ok(CommandOutcome::OperationReordered {
                     setup_idx,
                     from_idx,

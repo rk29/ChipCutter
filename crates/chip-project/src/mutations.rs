@@ -291,8 +291,9 @@ fn resolve_target_index(len: usize, from_idx: usize, to_slot: usize) -> Option<u
 }
 
 /// Moves `setup.operations[from_idx]` to insertion slot `to_slot` (`0..=operations.len()`),
-/// returning `(new_idx, invalidated_op_ids)` if its position actually changed.
-pub(crate) fn move_operation_to_slot_with_report(
+/// returning `(new_idx, invalidated_op_ids)` if its position actually changed, and marking any
+/// affected `FromPrecedingOperations` Rest Machining dependents `Dirty`.
+pub(crate) fn move_operation_to_slot(
     setup: &mut Setup,
     from_idx: usize,
     to_slot: usize,
@@ -305,16 +306,9 @@ pub(crate) fn move_operation_to_slot_with_report(
     Some((dst_idx, invalidated))
 }
 
-/// Moves `setup.operations[from_idx]` to insertion slot `to_slot` (`0..=operations.len()`),
-/// returning the new operation index if its position actually changed, and marking any affected
-/// `FromPrecedingOperations` Rest Machining dependents `Dirty`.
-pub fn move_operation_to_slot(setup: &mut Setup, from_idx: usize, to_slot: usize) -> Option<usize> {
-    move_operation_to_slot_with_report(setup, from_idx, to_slot).map(|(dst, _)| dst)
-}
-
 /// Moves `project.setups[from_idx]` to insertion slot `to_slot` (`0..=setups.len()`), returning
 /// `(dst_idx, invalidated_setup_ids)` for setups whose carryover upstream ordering changed.
-pub(crate) fn move_setup_to_slot_with_report(
+pub(crate) fn move_setup_to_slot_in_project(
     project: &mut ProjectDocument,
     from_idx: usize,
     to_slot: usize,
@@ -354,16 +348,6 @@ pub(crate) fn move_setup_to_slot_with_report(
     }
 
     Some((dst_idx, invalidated_setup_ids))
-}
-
-/// Moves `project.setups[from_idx]` to insertion slot `to_slot` (`0..=setups.len()`),
-/// marking any Setup using `carryover_from_setup_id` `Dirty` if its upstream setup ordering changed.
-pub fn move_setup_to_slot_in_project(
-    project: &mut ProjectDocument,
-    from_idx: usize,
-    to_slot: usize,
-) -> Option<usize> {
-    move_setup_to_slot_with_report(project, from_idx, to_slot).map(|(dst, _)| dst)
 }
 
 /// Moves `project.sketches[from_idx]` to insertion slot `to_slot` (`0..=sketches.len()`).
@@ -424,7 +408,7 @@ pub fn move_fixture_to_slot_in_project(
 
 /// Duplicates `setup.operations[op_idx]` immediately below `op_idx`, returning
 /// `(new_idx, invalidated_op_ids)` for downstream Rest Machining dependents.
-pub(crate) fn duplicate_operation_in_setup_with_report(
+pub(crate) fn duplicate_operation_in_setup(
     setup: &mut Setup,
     op_idx: usize,
 ) -> Option<(usize, Vec<String>)> {
@@ -446,23 +430,29 @@ pub(crate) fn duplicate_operation_in_setup_with_report(
     dup.mark_dirty();
     let new_idx = op_idx + 1;
     setup.operations.insert(new_idx, dup);
-    let invalidated =
+    let mut invalidated =
         invalidate_changed_rest_dependents_returning_ids(setup, &before_rest, Some(new_idx));
+    let mut direct_rest_dependents = Vec::new();
+    for idx in (new_idx + 1)..setup.operations.len() {
+        if matches!(
+            setup.operations[idx].passes.rest_machining.mode,
+            RestMachiningMode::FromPrecedingOperations { .. }
+        ) && resolve_upstream_rest_op_indices(setup, idx).contains(&op_idx)
+        {
+            direct_rest_dependents.push(idx);
+        }
+    }
+    for id in mark_ops_dirty_with_rest_returning_ids(setup, &direct_rest_dependents) {
+        if !invalidated.contains(&id) {
+            invalidated.push(id);
+        }
+    }
     Some((new_idx, invalidated))
-}
-
-/// Duplicates `setup.operations[op_idx]` immediately below `op_idx`, returning the new index and
-/// propagating Rest Machining dirty invalidation to downstream dependents.
-pub fn duplicate_operation_in_setup(setup: &mut Setup, op_idx: usize) -> Option<usize> {
-    duplicate_operation_in_setup_with_report(setup, op_idx).map(|(new_idx, _)| new_idx)
 }
 
 /// Removes `setup.operations[op_idx]` and returns the ordered list of downstream Rest Machining
 /// operation IDs invalidated by the removal.
-pub(crate) fn delete_operation_in_setup_with_report(
-    setup: &mut Setup,
-    op_idx: usize,
-) -> Option<Vec<String>> {
+pub(crate) fn delete_operation_in_setup(setup: &mut Setup, op_idx: usize) -> Option<Vec<String>> {
     if op_idx >= setup.operations.len() {
         return None;
     }
@@ -473,12 +463,6 @@ pub(crate) fn delete_operation_in_setup_with_report(
         &before_rest,
         None,
     ))
-}
-
-/// Removes `setup.operations[op_idx]`, propagating Rest Machining dirty invalidation to downstream
-/// dependents.
-pub fn delete_operation_in_setup(setup: &mut Setup, op_idx: usize) -> bool {
-    delete_operation_in_setup_with_report(setup, op_idx).is_some()
 }
 
 fn next_unique_op_id(setup: &Setup, setup_idx: usize, suffix: &str) -> String {
@@ -494,7 +478,7 @@ fn next_unique_op_id(setup: &Setup, setup_idx: usize, suffix: &str) -> String {
 
 /// Creates a default [`Operation`] of `kind` inside `project.setups[setup_idx]`, automatically
 /// selecting and embedding the first compatible cutter from `project.tools` or `global_tools`.
-pub fn create_default_operation_in_setup(
+pub(crate) fn create_default_operation_in_setup(
     project: &mut ProjectDocument,
     global_tools: &ToolLibrary,
     setup_idx: usize,
@@ -531,7 +515,7 @@ pub fn create_default_operation_in_setup(
 }
 
 /// Creates a **2D Adaptive Clearing** operation inside `project.setups[setup_idx]`.
-pub fn create_adaptive_2d_operation_in_setup(
+pub(crate) fn create_adaptive_2d_operation_in_setup(
     project: &mut ProjectDocument,
     global_tools: &ToolLibrary,
     setup_idx: usize,
@@ -622,7 +606,7 @@ pub(crate) fn next_unused_work_offset_slot(project: &ProjectDocument) -> WorkOff
 
 /// Appends a new default clamping [`Setup`] to `project` using the first unused `G54..=G59`
 /// work offset slot and returns `(new_idx, setup_number)`.
-pub fn add_setup_in_project(project: &mut ProjectDocument) -> (usize, usize) {
+pub(crate) fn add_setup_in_project(project: &mut ProjectDocument) -> (usize, usize) {
     let next_n = project.setups.len() + 1;
     let slot = next_unused_work_offset_slot(project);
     let id = next_unique_setup_id(project);
@@ -636,7 +620,7 @@ pub fn add_setup_in_project(project: &mut ProjectDocument) -> (usize, usize) {
 
 /// Duplicates `project.setups[setup_idx]` immediately below it with a unique ID, the first unused
 /// `G54..=G59` work offset slot, and all cloned operations marked `Dirty`.
-pub fn duplicate_setup_in_project(
+pub(crate) fn duplicate_setup_in_project(
     project: &mut ProjectDocument,
     setup_idx: usize,
 ) -> Option<usize> {

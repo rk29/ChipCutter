@@ -1179,6 +1179,7 @@ pub fn run_op_set_suppressed(
     let CommandOutcome::OperationSuppressedChanged {
         op_id,
         suppressed: final_suppressed,
+        invalidated_op_ids,
         ..
     } = session.execute(ProjectCommand::SetOperationSuppressed {
         setup_idx: si,
@@ -1197,12 +1198,14 @@ pub fn run_op_set_suppressed(
             setup_id: String,
             op_id: String,
             suppressed: bool,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
             setup_id: proj.setups[si].id.clone(),
             op_id,
             suppressed: final_suppressed,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -1226,12 +1229,15 @@ pub fn run_op_duplicate(args: OpDuplicateArgs) -> Result<CliExitCode, Box<dyn st
     let proj = ProjectDocument::load_from_path(&args.project)?;
     let (si, oi) = find_op_indices(&proj, &args.op, args.setup.as_deref())?;
     let mut session = ProjectSession::new(proj);
-    let CommandOutcome::OperationDuplicated { op_idx: new_oi, .. } =
-        session.execute(ProjectCommand::DuplicateOperation {
-            setup_idx: si,
-            op_idx: oi,
-            name: args.name,
-        })?
+    let CommandOutcome::OperationDuplicated {
+        op_idx: new_oi,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::DuplicateOperation {
+        setup_idx: si,
+        op_idx: oi,
+        name: args.name,
+    })?
     else {
         return Err("unexpected command outcome for DuplicateOperation".into());
     };
@@ -1247,6 +1253,7 @@ pub fn run_op_duplicate(args: OpDuplicateArgs) -> Result<CliExitCode, Box<dyn st
             op_index: usize,
             id: String,
             name: String,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
@@ -1255,6 +1262,7 @@ pub fn run_op_duplicate(args: OpDuplicateArgs) -> Result<CliExitCode, Box<dyn st
             op_index: new_oi,
             id: op.id.clone(),
             name: op.name.clone(),
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -1278,6 +1286,7 @@ pub fn run_op_remove(args: OpRemoveArgs) -> Result<CliExitCode, Box<dyn std::err
         removed_id,
         removed_name,
         remaining_ops,
+        invalidated_op_ids,
         ..
     } = session.execute(ProjectCommand::RemoveOperation {
         setup_idx: si,
@@ -1296,6 +1305,7 @@ pub fn run_op_remove(args: OpRemoveArgs) -> Result<CliExitCode, Box<dyn std::err
             removed_id: String,
             removed_name: String,
             remaining_operations: usize,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
@@ -1303,6 +1313,7 @@ pub fn run_op_remove(args: OpRemoveArgs) -> Result<CliExitCode, Box<dyn std::err
             removed_id,
             removed_name,
             remaining_operations: remaining_ops,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {
@@ -1324,12 +1335,15 @@ pub fn run_op_reorder(args: OpReorderArgs) -> Result<CliExitCode, Box<dyn std::e
     let len = proj.setups[si].operations.len();
     let slot = dest_index_to_slot(len, from_oi, args.to)?;
     let mut session = ProjectSession::new(proj);
-    let CommandOutcome::OperationReordered { to_idx: new_oi, .. } =
-        session.execute(ProjectCommand::ReorderOperation {
-            setup_idx: si,
-            from_idx: from_oi,
-            to_slot: slot,
-        })?
+    let CommandOutcome::OperationReordered {
+        to_idx: new_oi,
+        invalidated_op_ids,
+        ..
+    } = session.execute(ProjectCommand::ReorderOperation {
+        setup_idx: si,
+        from_idx: from_oi,
+        to_slot: slot,
+    })?
     else {
         return Err("unexpected command outcome for ReorderOperation".into());
     };
@@ -1349,6 +1363,7 @@ pub fn run_op_reorder(args: OpReorderArgs) -> Result<CliExitCode, Box<dyn std::e
             from_index: usize,
             to_index: usize,
             operation_order: Vec<String>,
+            invalidated_op_ids: Vec<String>,
             output_path: String,
         }
         print_json(&Resp {
@@ -1357,6 +1372,7 @@ pub fn run_op_reorder(args: OpReorderArgs) -> Result<CliExitCode, Box<dyn std::e
             from_index: from_oi,
             to_index: new_oi,
             operation_order: order,
+            invalidated_op_ids,
             output_path: dest.display().to_string(),
         })?;
     } else {

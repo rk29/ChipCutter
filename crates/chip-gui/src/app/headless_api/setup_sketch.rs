@@ -6,7 +6,10 @@ use chip_cam::{
     StrategyParams, WcsConfig, extract_selection_features_with_sketches,
 };
 use chip_math::{ArcPolyline2D, ParamLength};
-use chip_project::{ProjectCommand, mark_ops_dirty_with_rest, mark_sketch_dependent_ops_dirty};
+use chip_project::{
+    CommandError, CommandOutcome, ProjectCommand, mark_ops_dirty_with_rest,
+    mark_sketch_dependent_ops_dirty,
+};
 use chip_sketch::{
     PointPatternSpec, SketchEntity, SketchEntityEntry, SketchFontSource, SketchLayer,
     SketchTextSpec, validate_ttf_font_bytes,
@@ -104,9 +107,16 @@ impl ChipCutterApp {
     pub fn push_setup_headless(&mut self, setup: Setup) -> usize {
         let idx = {
             let tab = self.ensure_active_tab_mut();
-            let project = tab.legacy_doc_mut();
-            project.setups.push(setup);
-            project.setups.len().saturating_sub(1)
+            let name = (!setup.name.trim().is_empty()).then(|| setup.name.clone());
+            let idx = match tab.doc_session.execute(ProjectCommand::AddSetup {
+                name,
+                work_offset: Some(setup.wcs_slot),
+            }) {
+                Ok(CommandOutcome::SetupAdded { setup_idx, .. }) => setup_idx,
+                _ => return tab.project().setups.len().saturating_sub(1),
+            };
+            tab.legacy_doc_mut().setups[idx] = setup;
+            idx
         };
         self.invalidate_headless_preview_caches();
         idx
@@ -198,14 +208,22 @@ impl ChipCutterApp {
                 .tab_manager
                 .active_tab_mut()
                 .ok_or_else(|| "no active project tab".to_string())?;
-            let (project, history) = tab.legacy_doc_and_history_mut();
-            history.record_before_edit("Add Operation", None, project);
-            let setup = project
-                .setups
-                .get_mut(setup_idx)
-                .ok_or_else(|| format!("invalid setup index {setup_idx}"))?;
-            setup.operations.push(op);
-            setup.operations.len().saturating_sub(1)
+            let name = (!op.name.trim().is_empty()).then(|| op.name.clone());
+            let out = tab
+                .doc_session
+                .execute(ProjectCommand::AddOperation {
+                    setup_idx,
+                    kind: op.kind,
+                    adaptive_2d: false,
+                    name,
+                    tool_library: None,
+                })
+                .map_err(|e| e.to_string())?;
+            let CommandOutcome::OperationAdded { op_idx, .. } = out else {
+                return Err("unexpected AddOperation outcome".to_string());
+            };
+            tab.legacy_doc_mut().setups[setup_idx].operations[op_idx] = op;
+            op_idx
         };
         self.invalidate_headless_preview_caches();
         Ok(idx)
@@ -270,6 +288,19 @@ impl ChipCutterApp {
         history.record_before_edit("Edit Sketch Entity Name", None, project);
         project.sketches[sketch_idx].entities[entity_idx].name = new_name;
         Ok(())
+    }
+
+    /// Executes a typed [`ProjectCommand`] against the active tab's [`chip_project::ProjectSession`],
+    /// invalidating dependent preview caches on success.
+    pub fn execute_project_command_headless(
+        &mut self,
+        cmd: ProjectCommand,
+    ) -> Result<CommandOutcome, CommandError> {
+        let tab = self.ensure_active_tab_mut();
+        let outcome = tab.execute_command(cmd)?;
+        self.clamp_selection_bounds();
+        self.invalidate_headless_preview_caches();
+        Ok(outcome)
     }
 
     /// Suppresses operation `op_id` in the active tab's `project.setups[setup_idx]` through
