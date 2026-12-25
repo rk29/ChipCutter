@@ -368,6 +368,17 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+2,744 Rust SLOC (100% chip-bdd; +14 #[test] -> 2,796 distinct tests: 1,428 #[test] + 1,368 Active BDD), "
         "89/89 Python tests (+20), 0 new Rust deps, template-aware reuse 585/2,201 (26.58%, 3.07x across 6,757 inv, 424 templates), avg_fn_cx 4.24 (+/-0.00), max prod file 2,420, 0 files >2.5k"
     ),
+    "v0.52.0": (
+        "Phase 52 (p52-m1\u2013p52-m5 + showcase samples & tutorials 34\u201335): V-Carve Arc Guards, Vertical-Face Open Pockets, & STL Mesh 2.5D Feature Extraction \u2014 "
+        "eliminated physical-machine V-Carve crop-circle & Error 33 anomalies across 4 defense-in-depth layers (quantization-exact f64+f32 GRBL/Smoothieware/LinuxCNC arc checks with auto G1 fallback, 175 deg R-cap, G19 fix, & dialect-aware G91.1 headers in chip-post; micro-arc & huge-R degeneration guards across chip-cl/chip-math/chip-geom2d/chip-sketch/chip-cam; strict 0.005 mm radius-mismatch + f32 wraparound/implicit-full-circle diagnostics in chip-gcode) backed by a faithful GRBL/Smoothieware f32 oracle (p52-m1), "
+        "enabled open 2D Pocket & 2D Adaptive clearing from a single vertical planar, convex/concave cylindrical, or vertical NURBS face (selection/vertical_wall.rs -> ExtractedFeature25D::VerticalWall, stock half-space + convex tangent overrun + automatic Z heights + part Z-slab anti-gouge + live boundary preview) while splitting pocket2d.rs (2,406 LOC) into <1,200-LOC submodules (p52-m2), "
+        "added pure-Rust zero-dependency STL/OBJ/3MF 2.5D feature extraction in chip-cad::mesh::{features,cylinder_fit,loops} (flat Z-planes, internal holes, external bosses with tangent flat-wall exclusion, & arc-preserving silhouettes surviving ModelTransform, CadDocument::compose, & simulation without double-counting) surfaced across GUI Entity Inspector, CLI inspect, & MCP summaries with end-to-end 2.5D STL CAM & vertical-face bar-rounding synergy (p52-m3\u2013p52-m4), "
+        "shipped two zero-warning built-in samples (vertical-wall-bar-rounding & stl-prismatic-25d; 57 catalog samples / 40 gallery pages) & illustrated Tutorials 34\u201335 (36 tutorials) while modularizing catalog.rs (2,420 -> <1,600 LOC), "
+        "and promoted all 24 incoming Phase 52 scenarios across 3 new .feature files (0 edits to 139 existing) to 1,392 Active BDD scenarios across 142 features (3,884/3,884 per seed = 11,652/11,652 over 3 seeds: 1,090 IP, 877 CLI, 1,123 GUI, 794 MCP; 0 NYS, 0 @ignore, 0 @disabled; 17/17 honesty_guards at 0 allowlists; 14/14 p52_negative_tests) (p52-m5); "
+        "verified live 4-backend LLVM 23.1.5 coverage at v0.52.0 (Core 18: 80.56% L [162,160/201,299] / 60.24% B [+0.08pp, 26,263/43,594]; All 20: 80.61% L [171,311/212,528] / 60.11% B [26,977/44,880]; chip-cad +2.55pp to 79.80%, chip-gcode +2.05pp to 80.67%, 14/20 >= 80.0%, 5/5 proofs, 0 double-counting, 17 history); "
+        "+18,037 Rust SLOC (+52 #[test] + +24 BDD -> 2,872 distinct tests: 1,480 #[test] + 1,392 Active BDD), "
+        "90/90 Python tests (+1), 0 new Rust deps, template-aware reuse 606/2,246 (26.98%, 3.09x across 6,942 inv, 441 templates), avg_fn_cx 4.27 (+0.03), max prod file 2,385 (-35), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -482,6 +493,7 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "56bb78e": [225],  # p52-m2
     "03ec581": [226],  # p52-m3
     "299a813": [227],  # p52-m4
+    "941f273": [228],  # p52-m5
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -621,6 +633,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798097695,
         "label": "Phase 51 \u00b7 v0.51.0 BDD Links, Parallel & Single-Pass",
         "detail": "p51-m1\u2013p51-m4 (0 product-crate edits, 0 .feature edits): schema_version=2 catalog provenance (scenario_line + #[track_caller] Rust source_file/source_line) + clickable offline-safe GitHub source links in docs/bdd-step-graph.html, multi-threaded bdd-report (--jobs / --cache-mode) backed by a 14-point benchmark selecting 4t / prefix-partitioned (2.07x\u20132.18x faster, 99.7% sequential Given reuse, < 3.6 GB RSS, 100% pass/trace parity), & single-pass seed-0 correctness + LLVM coverage/telemetry pipeline (scripts/bdd_coverage.py + --seed-offset/--report-json + fail-closed scripts/check_release_diff.py -> NON_CODE_RELEASE_BUMP on v0.51.0, 34\u201338 -> 16 driver runs); 1,368 Active BDD across 139 features (3,788/3,788 live verified, 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5: Core 18 80.68% L / 60.16% B, All 20 81.04% L / 60.11% B (16/20 >= 80%, 5/5 proofs, 0 double-counting, 15 history); +2,744 chip-bdd SLOC, 2,796 tests (+14) + 89 Py (+20), 0 new deps, Cx 4.24, 0 >2.5k",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798164533,
+        "label": "Phase 52 \u00b7 v0.52.0 V-Carve, Vertical Pockets & STL 2.5D",
+        "detail": "p52-m1\u2013p52-m5 + samples & tutorials 34\u201335: 4-layer V-Carve arc hygiene & quantization-exact GRBL/Carvera/LinuxCNC crop-circle/Error 33 guards + strict 0.005 mm backplot audit, open 2D Pocket/Adaptive from a single vertical planar/cylindrical/NURBS face (pocket2d.rs split <1,200 LOC), zero-dep STL/OBJ/3MF 2.5D feature extraction across GUI/CLI/MCP & vertical-face STL synergy, 2 zero-warning samples (57 catalog / 40 gallery) & Tutorials 34\u201335 (36 total, catalog.rs modularized), +24 BDD across +3 .feature files -> 1,392 Active across 142 features (3,884/3,884 per seed = 11,652/11,652 over 3 seeds; 0 NYS, 0 @ignore, 17/17 honesty_guards); live 4-backend LLVM 23.1.5 at v0.52.0: Core 18 80.56% L / 60.24% B (+0.08pp), All 20 80.61% L / 60.11% B (chip-cad +2.55pp, chip-gcode +2.05pp, 14/20 >= 80%, 5/5 proofs, 0 double-counting, 17 history); +18,037 SLOC, 2,872 tests (+76) + 90 Py (+1), reuse 606/2,246 (26.98%, 3.09x, 441 templates), Cx 4.27, max 2,385 (-35), 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
